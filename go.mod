@@ -20,7 +20,7 @@ require (
 	github.com/oapi-codegen/runtime v1.9.1
 	github.com/openai/openai-go/v3 v3.107.0
 	github.com/pion/mediadevices v0.10.1
-	github.com/pressly/goose/v3 v3.30.1
+	github.com/pressly/goose/v3 v3.30.2
 	github.com/rickar/cal/v2 v2.1.34
 	github.com/rivo/uniseg v0.4.7
 	github.com/rs/cors v1.11.1
@@ -74,7 +74,6 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
-	github.com/sethvargo/go-retry v0.5.0 // indirect
 	github.com/standard-webhooks/standard-webhooks/libraries v0.0.1 // indirect
 	github.com/theory/jsonpath v0.12.3 // indirect
 	github.com/tidwall/gjson v1.20.1 // indirect
