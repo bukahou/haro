@@ -173,9 +173,70 @@ func TestUpdateMeValidation(t *testing.T) {
 	if status, body := f.call(t, "PATCH", "/api/v1/me", f.adminKey.AccessToken, `{"default_currency": "yen"}`); status != 400 {
 		t.Errorf("币种写错：%d %v", status, body)
 	}
+	// 几项都不对：errors 里一项一项列出来（请求体里的位置是 JSON Pointer），说明按语言；detail 把它们连成一句
+	both := `{"display_name": "` + strings.Repeat("长", 41) + `", "default_currency": "yen"}`
+	status, body := f.call(t, "PATCH", "/api/v1/me", f.adminKey.AccessToken, both)
+	if got := problemErrors(body); status != 400 || len(got) != 2 || got["#/display_name"] != "最多 40 个字" || got["#/default_currency"] != "格式不对" ||
+		!strings.Contains(body["detail"].(string), "display_name：最多 40 个字") {
+		t.Errorf("两项都不对：%d %v", status, body)
+	}
+	status, body = f.call(t, "PATCH", "/api/v1/me", f.adminKey.AccessToken, both, "Accept-Language", "en")
+	if got := problemErrors(body); status != 400 || got["#/display_name"] != "must be at most 40 characters" {
+		t.Errorf("英语的说明：%d %v", status, body)
+	}
+	// 查询参数不对：parameter 是参数名
+	status, body = f.call(t, "GET", "/api/v1/calendar/occurrences?from=yesterday", f.adminKey.AccessToken, "")
+	if got := problemErrors(body); status != 400 || got["from"] != "格式不对" || got["to"] != "必须填" {
+		t.Errorf("查询参数：%d %v", status, body)
+	}
+	// 套在 allOf 里的（可以是 null 的对象）：位置接上外层
+	status, body = f.call(t, "PUT", "/api/v1/me/home", f.adminKey.AccessToken, `{"place": {"name": "鹤见"}, "holidays_country": "jp"}`)
+	if got := problemErrors(body); status != 400 || len(got) != 3 || got["#/place/latitude"] != "必须填" || got["#/place/longitude"] != "必须填" ||
+		got["#/holidays_country"] != "格式不对" {
+		t.Errorf("allOf 里的：%d %v", status, body)
+	}
+	// 没登录时先说没登录（请求体不对也一样）
+	if status, body := f.call(t, "PATCH", "/api/v1/me", "", both); status != 401 || body["code"] != "unauthorized" || body["errors"] != nil {
+		t.Errorf("没登录：%d %v", status, body)
+	}
+	// 请求体不是 JSON：指不出是哪一项，没有 errors
+	if status, body := f.call(t, "PATCH", "/api/v1/me", f.adminKey.AccessToken, `{`); status != 400 || body["errors"] != nil {
+		t.Errorf("不是 JSON：%d %v", status, body)
+	}
 	if status, body := f.call(t, "PATCH", "/api/v1/me", f.adminKey.AccessToken, `{"display_name": "老板", "default_currency": "CNY"}`); status != 200 ||
 		body["display_name"] != "老板" || body["default_currency"] != "CNY" {
 		t.Errorf("改显示名、默认货币：%d %v", status, body)
+	}
+}
+
+// problemErrors 是 problem 的 errors：位置（pointer 或 parameter）→ 说明。
+func problemErrors(body map[string]any) map[string]string {
+	got := map[string]string{}
+	items, _ := body["errors"].([]any)
+	for _, item := range items {
+		entry := item.(map[string]any)
+		where, _ := entry["pointer"].(string)
+		if parameter, ok := entry["parameter"].(string); ok {
+			where = parameter
+		}
+		got[where] = entry["detail"].(string)
+	}
+	return got
+}
+
+func TestJSONPointerFragment(t *testing.T) {
+	for _, c := range []struct {
+		path []string
+		want string
+	}{
+		{[]string{"start"}, "#/start"},
+		{[]string{"items", "0", "name"}, "#/items/0/name"},
+		{[]string{"a/b", "m~n"}, "#/a~1b/m~0n"},
+		{[]string{"空 格"}, "#/%E7%A9%BA%20%E6%A0%BC"},
+	} {
+		if got := jsonPointerFragment(c.path); got != c.want {
+			t.Errorf("%v：%s，应为 %s", c.path, got, c.want)
+		}
 	}
 }
 
@@ -212,6 +273,9 @@ func TestAdminOnly(t *testing.T) {
 	if status != 200 || overview["admin"].(map[string]any)["pending_accounts"] != float64(1) ||
 		overview["account"].(map[string]any)["role"] != "admin" || overview["account"].(map[string]any)["display_name"] != "主人" {
 		t.Errorf("概览里管理员看得到等同意的账号数：%d %v", status, overview)
+	}
+	if overview["calendar"] != nil || overview["expenses"] != nil {
+		t.Errorf("没开日历、记账时概览里没有那两块：%v", overview)
 	}
 	guest, _ := f.store.BySubject(ctx, "sub-guest")
 	guestKey, _ := f.store.IssueTokens(ctx, guest.ID)

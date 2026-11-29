@@ -57,6 +57,15 @@ func TestThreadsLifecycle(t *testing.T) {
 	if older, _ := store.ThreadTurns(ctx, "主人", "t1", page[0].Seq, 2); len(older) != 1 || older[0].Seq != 1 {
 		t.Errorf("再往前：%+v", older)
 	}
+	if newer, err := store.ThreadTurnsAfter(ctx, "主人", "t1", 0, 2); err != nil || len(newer) != 2 || newer[0].Seq != 1 || newer[1].Seq != 2 {
+		t.Errorf("往后：最早的两轮、旧的在前：%+v %v", newer, err)
+	}
+	if newer, _ := store.ThreadTurnsAfter(ctx, "主人", "t1", 2, 2); len(newer) != 1 || newer[0].Seq != 3 {
+		t.Errorf("接着往后：%+v", newer)
+	}
+	if newer, _ := store.ThreadTurnsAfter(ctx, "别人", "t1", 0, 2); len(newer) != 0 {
+		t.Errorf("不是这个人的：%+v", newer)
+	}
 }
 
 // 无痕线程的轮次不算向量（长期记忆按意思找不到）。

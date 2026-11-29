@@ -7,7 +7,8 @@
  *
  * 约定：
  * - 鉴权：`Authorization: Bearer <访问令牌>`（haro 自己发的令牌，登录见 `/api/v1/auth/oidc/start`）。
- * - 出错：RFC 9457（`application/problem+json`），App 按 `code` 判断，`detail` 是给人看的说明（按 `Accept-Language` 的语言）。
+ * - 出错：RFC 9457（`application/problem+json`），App 按 `code` 判断，`detail` 是给人看的说明（按 `Accept-Language` 的语言）；
+ *   是某几项不对时另有 `errors`（每一项：`pointer` 指到请求体里的那一项、或 `parameter` 是参数名，加上那一项的 `detail`），App 把那几项标出来。
  * - 时间：ISO 8601、UTC；App 按设备时区显示。
  * - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
  * - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
@@ -15,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.15.0
+ * OpenAPI spec version: 0.17.0
  */
 import type {
   Expense,
@@ -25,6 +26,7 @@ import type {
   ExpenseSummary,
   ListExpensesParams,
   Receipt,
+  SearchExpensesParams,
   SummarizeExpensesParams,
   UploadReceiptParams
 } from '../model';
@@ -105,6 +107,18 @@ export const confirmReceipt = (
       {url: `/api/v1/receipts/${receiptId}/confirm`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: expenseInput
+    },
+      );
+    }
+  /**
+ * @summary 搜账目：店名、明细的名称、说明里含有这几个字的（不限月份，新的在前）
+ */
+export const searchExpenses = (
+    params: SearchExpensesParams,
+ ) => {
+      return apiRequest<Expense[]>(
+      {url: `/api/v1/expenses/search`, method: 'GET',
+        params
     },
       );
     }
@@ -234,6 +248,7 @@ export type GetReceiptResult = NonNullable<Awaited<ReturnType<typeof getReceipt>
 export type DiscardReceiptResult = NonNullable<Awaited<ReturnType<typeof discardReceipt>>>
 export type GetReceiptImageResult = NonNullable<Awaited<ReturnType<typeof getReceiptImage>>>
 export type ConfirmReceiptResult = NonNullable<Awaited<ReturnType<typeof confirmReceipt>>>
+export type SearchExpensesResult = NonNullable<Awaited<ReturnType<typeof searchExpenses>>>
 export type ListExpensesResult = NonNullable<Awaited<ReturnType<typeof listExpenses>>>
 export type CreateExpenseResult = NonNullable<Awaited<ReturnType<typeof createExpense>>>
 export type SummarizeExpensesResult = NonNullable<Awaited<ReturnType<typeof summarizeExpenses>>>

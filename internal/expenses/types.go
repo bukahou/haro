@@ -30,6 +30,7 @@ const (
 	MaxNoteRunes     = 1000
 	parseConcurrency = 2  // 同时解析几张（所有人一起）
 	MaxPending       = 10 // 一个人同时在解析的小票最多几张
+	SearchLimit      = 50 // 搜账目一次最多给几笔
 	parseTimeout     = 2 * time.Minute
 	// ReceiptRetention：交上来以后这么久还没确认的小票连原图一起删；确认过的小票记录也删（原图跟着账目走，留着）。
 	// App 经 client-config 拿到它（按天）
@@ -87,6 +88,11 @@ type Receipt struct {
 	Failure                  string
 	ExpenseID                string
 	CreatedAt, UpdatedAt     time.Time
+}
+
+// AwaitsOwner 表示这张小票在等主人处理：解析好了等确认，或者没解析成、要重拍或重交（还在解析的不算）。
+func (r Receipt) AwaitsOwner() bool {
+	return r.Status == StatusReady || r.Status == StatusFailed
 }
 
 // Expense 是一笔账。

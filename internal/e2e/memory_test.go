@@ -47,7 +47,7 @@ func TestRememberThroughSession(t *testing.T) {
 
 	braintest.Done(t, braintest.Ask(t, session, stream, braintest.Utterance{Text: "我不吃香菜", Speaker: "主人", SpeakerChecked: true}))
 	braintest.Done(t, braintest.Ask(t, session, stream, braintest.Utterance{Text: "记一下车停在 C3", CheckFailed: true}))
-	list, total, err := store.List(ctx, "主人", 10)
+	list, total, err := store.List(ctx, "主人", 0, 10)
 	if err != nil || total != 1 || list[0].Content != "不吃香菜" || list[0].Person != "主人" || list[0].Source != notes.SourceModel {
 		t.Fatalf("声纹认出的那句记在主人名下，没认出的不记：%+v %v", list, err)
 	}

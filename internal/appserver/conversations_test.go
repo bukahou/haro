@@ -179,6 +179,19 @@ func TestChatOverHTTP(t *testing.T) {
 	if blocks := turns[0].(map[string]any)["reply"].([]any); len(blocks) != 1 || blocks[0].(map[string]any)["text"] != "好的，**记下了**。" {
 		t.Errorf("记录里的回答（不带情绪标记）：%v", blocks)
 	}
+	seq := int64(turns[0].(map[string]any)["seq"].(float64))
+	if status, page := f.call(t, "GET", fmt.Sprintf("/api/v1/conversations/%s/turns?after=%d", id, seq-1), key, ""); status != 200 ||
+		len(page["turns"].([]any)) != 1 || page["next_after"] != nil || page["next_before"] != nil {
+		t.Errorf("比手上的新的：%d %v", status, page)
+	}
+	if status, page := f.call(t, "GET", fmt.Sprintf("/api/v1/conversations/%s/turns?after=%d", id, seq), key, ""); status != 200 ||
+		len(page["turns"].([]any)) != 0 {
+		t.Errorf("没有新的：%d %v", status, page)
+	}
+	if status, body := f.call(t, "GET", "/api/v1/conversations/"+id+"/turns?after=1&before=9", key, ""); status != 400 ||
+		len(problemErrors(body)) != 1 || problemErrors(body)["after"] != "不能和 before 一起带" {
+		t.Errorf("before 和 after 不能一起带：%d %v", status, body)
+	}
 	waitTitle := time.Now().Add(2 * time.Second)
 	for {
 		listed := f.list(t, "/api/v1/conversations", "zh")

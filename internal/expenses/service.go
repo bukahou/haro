@@ -363,6 +363,11 @@ func (s *Service) Expenses(ctx context.Context, person string, filter Filter) ([
 	return s.store.list(ctx, person, filter)
 }
 
+// Search 找这个人的账目：店名、明细的名称、说明里含有 text 的（不限月份，新的在前），最多 SearchLimit 笔。
+func (s *Service) Search(ctx context.Context, person, text string) ([]Expense, error) {
+	return s.store.search(ctx, person, text, SearchLimit)
+}
+
 // Update 整笔替换（原图、建的时间不变）。
 func (s *Service) Update(ctx context.Context, person, id string, draft Draft) (Expense, error) {
 	original, err := s.Expense(ctx, person, id)

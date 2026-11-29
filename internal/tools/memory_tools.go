@@ -18,7 +18,7 @@ import (
 type MemoryDesk interface {
 	Remember(ctx context.Context, person, content string, source notes.Source, resident bool) (notes.Note, error)
 	Recall(ctx context.Context, person, query string) (memory.Recollection, error)
-	List(ctx context.Context, person string, withForgotten bool) (memory.Listing, error)
+	List(ctx context.Context, person string, before int64, withForgotten bool) (memory.Listing, error)
 	Forget(ctx context.Context, person string, id int64) (notes.Note, error)
 	Restore(ctx context.Context, person string, id int64) (notes.Note, error)
 }
@@ -90,7 +90,7 @@ func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) 
 			Description: "列出记住的事（带编号，新的在前）。主人问「你记得我什么」、要忘掉或找回某一条时用；" +
 				"要找回忘掉的，include_forgotten 填 true。"},
 			func(ctx context.Context, in listMemoriesInput) (memoryListOutput, error) {
-				listing, err := desk.List(ctx, brain.SpeakerFrom(ctx), in.IncludeForgotten)
+				listing, err := desk.List(ctx, brain.SpeakerFrom(ctx), 0, in.IncludeForgotten)
 				if err != nil {
 					return memoryListOutput{}, err
 				}

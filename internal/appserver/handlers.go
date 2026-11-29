@@ -1,6 +1,7 @@
 package appserver
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strings"
@@ -21,12 +22,17 @@ const pageSize = 20
 
 // fail 是出错的回答（说明按这次请求的语言）。
 func (s *Server) fail(ctx context.Context, status int, code appapi.ErrorCode, values map[string]string) problemReply {
-	language := languageFrom(ctx)
-	if language == "" {
-		language = s.texts.Default
-	}
-	detail := s.texts.say(language, "problem."+string(code), values)
-	return problemReply{problem: appapi.Problem{Type: problemType, Title: http.StatusText(status), Status: status, Code: code, Detail: &detail}}
+	return problemReply{problem: s.problemIn(s.languageOf(ctx), status, code, values)}
+}
+
+// invalid 是业务规则查出来某几项不对的 400：和按契约查出来的同一个写法（errors 里一项一项列出来）。
+func (s *Server) invalid(ctx context.Context, issues ...fieldIssue) problemReply {
+	return problemReply{problem: s.invalidProblem(s.languageOf(ctx), issues)}
+}
+
+// languageOf 是这次请求的语言（没有时用默认语言）。
+func (s *Server) languageOf(ctx context.Context) string {
+	return cmp.Or(languageFrom(ctx), s.texts.Default)
 }
 
 // notImplemented 是契约里有、这一步还没做的接口（分批上线）：如实回 501，⛔ 不装成成功。
@@ -184,10 +190,18 @@ func (s *Server) UpdateMe(ctx context.Context, request appapi.UpdateMeRequestObj
 }
 
 // GetOverview 实现 appapi.StrictServerInterface。
-func (s *Server) GetOverview(ctx context.Context, _ appapi.GetOverviewRequestObject) (appapi.GetOverviewResponseObject, error) {
+func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequestObject) (appapi.GetOverviewResponseObject, error) {
 	account, denied := s.me(ctx)
 	if denied != nil {
 		return *denied, nil
+	}
+	location := time.Local // 不带时区时按服务端的（和日历、记账一样：TZ）
+	if zone := request.Params.TimeZone; zone != nil {
+		loaded, err := time.LoadLocation(*zone)
+		if err != nil {
+			return s.invalid(ctx, fieldIssue{parameter: "time_zone", rule: "time_zone"}), nil
+		}
+		location = loaded
 	}
 	var overview appapi.Overview
 	overview.Account.DisplayName, overview.Account.Role = account.DisplayName, appapi.Role(account.Role)
@@ -215,6 +229,31 @@ func (s *Server) GetOverview(ctx context.Context, _ appapi.GetOverviewRequestObj
 		return s.internalError(ctx, "花费", err), nil
 	}
 	overview.Spending = s.monthSpending(ctx, summary)
+	if s.opts.Calendar != nil {
+		today := startOfDay(time.Now(), location)
+		occurrences, err := s.opts.Calendar.Occurrences(ctx, account.OwnerPerson, today, today.AddDate(0, 0, 1))
+		if err != nil {
+			return s.internalError(ctx, "数今天的日程", err), nil
+		}
+		overview.Calendar = &struct {
+			TodayOccurrences int `json:"today_occurrences"`
+		}{TodayOccurrences: len(occurrences)}
+	}
+	if s.opts.Expenses != nil {
+		receipts, err := s.opts.Expenses.OpenReceipts(ctx, account.OwnerPerson)
+		if err != nil {
+			return s.internalError(ctx, "数小票", err), nil
+		}
+		pending := 0
+		for _, receipt := range receipts {
+			if receipt.AwaitsOwner() {
+				pending++
+			}
+		}
+		overview.Expenses = &struct {
+			PendingReceipts int `json:"pending_receipts"`
+		}{PendingReceipts: pending}
+	}
 	if account.Role == accounts.RoleAdmin {
 		pending, err := s.pendingAccounts(ctx)
 		if err != nil {
@@ -226,6 +265,12 @@ func (s *Server) GetOverview(ctx context.Context, _ appapi.GetOverviewRequestObj
 		}{PendingAccounts: pending}
 	}
 	return appapi.GetOverview200JSONResponse(overview), nil
+}
+
+// startOfDay 是 at 那天（按 location）的零点。
+func startOfDay(at time.Time, location *time.Location) time.Time {
+	year, month, day := at.In(location).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, location)
 }
 
 // spendingFor 是这个账号看到的花费：管理员看全局的（所有账号一起、全局的上限），别的账号看自己的（管理员给它定的上限）。

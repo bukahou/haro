@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
 // ErrAttachmentNotFound 是没有这张图（不是这个人的、或者没传过）。
@@ -60,7 +61,7 @@ const notDeletedThread = `NOT EXISTS (SELECT 1 FROM threads h WHERE h.person = t
 // SearchTurns 按文字找这个人以前的对话：主人说的或 haro 答的里含着 query（子串匹配，不分大小写，不按语言分词），
 // 新的在前，最多 limit 轮；删了的对话里的不算。系统附注、工具的结果不算。
 func (s *SQLiteStore) SearchTurns(ctx context.Context, person, query string, limit int) ([]FoundTurn, error) {
-	pattern := "%" + escapeLike(query) + "%"
+	pattern := sqliteschema.ContainsPattern(query)
 	return s.foundTurns(ctx, `SELECT t.thread, t.seq, t.at, t.messages FROM transcript t
 		WHERE t.person = ? AND `+notDeletedThread+` AND EXISTS (SELECT 1 FROM json_each(t.messages) m
 			WHERE json_extract(m.value, '$.role') IN ('user', 'assistant') AND COALESCE(json_extract(m.value, '$.synthetic'), 0) = 0
@@ -105,11 +106,6 @@ func (s *SQLiteStore) foundTurns(ctx context.Context, query string, args ...any)
 		found = append(found, turn)
 	}
 	return found, rows.Err()
-}
-
-// escapeLike 把 LIKE 的通配符（% _）和转义符本身转义掉：主人搜的字照字面找。
-func escapeLike(text string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(text)
 }
 
 // decodeMessages 解一轮存下的消息（JSON）。

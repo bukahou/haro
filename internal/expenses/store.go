@@ -270,6 +270,14 @@ func (s *Store) list(ctx context.Context, person string, filter Filter) ([]Expen
 	return s.expenses(ctx, query+` ORDER BY spent_at DESC, created_at DESC`, args...)
 }
 
+// search 是这个人店名、明细的名称或说明里含有 text 的账目（不限月份，新的在前），最多 limit 笔。
+func (s *Store) search(ctx context.Context, person, text string, limit int) ([]Expense, error) {
+	pattern := sqliteschema.ContainsPattern(text)
+	return s.expenses(ctx, `SELECT `+expenseColumns+` FROM expenses WHERE person = ? AND (merchant LIKE ? ESCAPE '\'
+		OR note LIKE ? ESCAPE '\' OR EXISTS (SELECT 1 FROM json_each(items) WHERE json_extract(value, '$.name') LIKE ? ESCAPE '\'))
+		ORDER BY spent_at DESC, created_at DESC LIMIT ?`, person, pattern, pattern, pattern, limit)
+}
+
 // deleteExpense 删一笔账和它来自的那张小票的记录（同一个事务）。
 func (s *Store) deleteExpense(ctx context.Context, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)

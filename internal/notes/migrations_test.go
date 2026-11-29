@@ -45,7 +45,7 @@ func TestOpenSQLiteKeepsPreMigrationDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("打开迁移之前建的库：%v", err)
 	}
-	if list, total, err := store.List(ctx, "", 10); err != nil || total != 1 || list[0].ID != 1 || list[0].Content != "车停在 C3" {
+	if list, total, err := store.List(ctx, "", 0, 10); err != nil || total != 1 || list[0].ID != 1 || list[0].Content != "车停在 C3" {
 		t.Errorf("原来的记录应都在：%+v total=%d %v", list, total, err)
 	}
 	if deleted, err := store.Deleted(ctx, "", 10); err != nil || len(deleted) != 1 || deleted[0].ID != 2 {
@@ -64,7 +64,7 @@ func TestOpenSQLiteKeepsPreMigrationDB(t *testing.T) {
 	if version := schemaVersion(t, store.db); version != 3 {
 		t.Errorf("应升到最新的第 3 版：%d", version)
 	}
-	if _, total, err := store.List(ctx, "", 10); err != nil || total != 2 {
+	if _, total, err := store.List(ctx, "", 0, 10); err != nil || total != 2 {
 		t.Errorf("再打开后记录照旧：total=%d %v", total, err)
 	}
 }
@@ -115,7 +115,7 @@ func TestUnixTimeMigrationKeepsEveryNote(t *testing.T) {
 		t.Errorf("应升到最新的第 3 版：%d", version)
 	}
 
-	list, total, err := store.List(ctx, "", 10)
+	list, total, err := store.List(ctx, "", 0, 10)
 	if err != nil || total != 3 {
 		t.Fatalf("没删的三条都应在：total=%d %v", total, err)
 	}
@@ -235,7 +235,7 @@ func TestMemoryMigrationKeepsOldNotesAsShared(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	list, _, err := store.List(ctx, "主人", 10)
+	list, _, err := store.List(ctx, "主人", 0, 10)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("旧记事应看得到：%+v %v", list, err)
 	}

@@ -58,10 +58,11 @@ type Spending interface {
 	AccountCap(ctx context.Context, account string) (money.Amount, error)
 }
 
-// Memory 是某个人记着的事（memory.Keeper 实现）：有几条、列出、忘掉、找回。
+// Memory 是某个人记着的事（memory.Keeper 实现）：有几条、列出（往前翻）、搜、忘掉、找回。
 type Memory interface {
 	Counts(ctx context.Context, person string) (resident, notes int, err error)
-	List(ctx context.Context, person string, withForgotten bool) (memory.Listing, error)
+	List(ctx context.Context, person string, before int64, withForgotten bool) (memory.Listing, error)
+	Search(ctx context.Context, person, query string) ([]notes.Note, error)
 	Forget(ctx context.Context, person string, id int64) (notes.Note, error)
 	Restore(ctx context.Context, person string, id int64) (notes.Note, error)
 }
@@ -179,7 +180,8 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 		},
 	})
 	validator := middleware.OapiRequestValidatorWithOptions(spec, &middleware.Options{
-		Options: openapi3filter.Options{AuthenticationFunc: server.authenticate, MultiError: false},
+		// MultiError：一次查完所有参数和请求体，出错时把不对的几项都列出来（Problem 的 errors）
+		Options: openapi3filter.Options{AuthenticationFunc: server.authenticate, MultiError: true},
 		ErrorHandlerWithOpts: func(ctx context.Context, err error, w http.ResponseWriter, r *http.Request,
 			opts middleware.ErrorHandlerOpts) {
 			server.rejectRequest(w, r, opts.StatusCode, err)
@@ -261,8 +263,13 @@ func (s *Server) rejectRequest(w http.ResponseWriter, r *http.Request, status in
 		s.writeProblem(w, r, http.StatusInternalServerError, appapi.ErrorCodeInternal, nil)
 		return
 	}
-	s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed,
-		map[string]string{"detail": firstLine(err.Error())})
+	language := s.texts.pick(r.Header.Get("Accept-Language"))
+	if issues := requestIssues(err); len(issues) > 0 {
+		writeProblemJSON(w, s.invalidProblem(language, issues))
+		return
+	}
+	writeProblemJSON(w, s.problemIn(language, http.StatusBadRequest, appapi.ErrorCodeValidationFailed,
+		map[string]string{"detail": firstLine(err.Error())}))
 }
 
 // firstLine 只留错误说明的第一行（校验库的说明后面会带整段 schema，不给 App 看）。

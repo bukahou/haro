@@ -120,6 +120,10 @@ func TestExpensesOverHTTP(t *testing.T) {
 	}
 	receiptID := uploaded["receipt_id"].(string)
 	receipt := f.waitReceipt(t, receiptID)
+	if status, overview := f.call(t, "GET", "/api/v1/me/overview", key, ""); status != 200 ||
+		overview["expenses"].(map[string]any)["pending_receipts"] != float64(1) {
+		t.Errorf("首页的摘要：等确认的小票：%d %v", status, overview)
+	}
 	if open := f.list(t, "/api/v1/receipts", "zh"); len(open) != 1 || open[0]["receipt_id"] != receiptID || open[0]["status"] != "ready" {
 		t.Errorf("还没入账的小票：%v", open)
 	}
@@ -140,6 +144,9 @@ func TestExpensesOverHTTP(t *testing.T) {
 		t.Fatalf("入账：%d %v", status, expense)
 	}
 	expenseID := expense["expense_id"].(string)
+	if _, overview := f.call(t, "GET", "/api/v1/me/overview", key, ""); overview["expenses"].(map[string]any)["pending_receipts"] != float64(0) {
+		t.Errorf("入账以后不用再处理：%v", overview)
+	}
 	if status, _ := f.call(t, "POST", "/api/v1/receipts/"+receiptID+"/confirm", key, confirm); status != 409 {
 		t.Errorf("确认两次：%d", status)
 	}
@@ -168,6 +175,13 @@ func TestExpensesOverHTTP(t *testing.T) {
 	}
 	if status, _ := f.call(t, "GET", "/api/v1/expenses?month=2026-13", key, ""); status != 400 {
 		t.Errorf("月份不对：%d", status)
+	}
+	if found := f.list(t, "/api/v1/expenses/search?q=%E6%B7%98", "zh"); len(found) != 1 || found[0]["expense_id"] != other["expense_id"] ||
+		found[0]["category"].(map[string]any)["name"] != "已删的分类" {
+		t.Errorf("搜账目（形状和按月列的一样）：%v", found)
+	}
+	if found := f.list(t, "/api/v1/expenses/search?q=nothing", "zh"); len(found) != 0 {
+		t.Errorf("搜不到：%v", found)
 	}
 	status, summary := f.call(t, "GET", "/api/v1/expenses/summary?month=2026-11", key, "")
 	total, _ := summary["total"].(map[string]any)

@@ -8,10 +8,12 @@
 package memory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -49,6 +51,10 @@ const (
 	// recallNotes、recallTurns：一次查给模型几条记住的事、几轮以前的对话（模型自己判断哪些相关）。定值
 	recallNotes = 5
 	recallTurns = 3
+	// searchLimit、searchByMeaning：App 里搜记住的事时最多给几条、其中按意思找的取最像的几条（按文字找到的都算上，
+	// 到 searchLimit 为止）。和搜以前的对话同一个口径（chat 的 searchLimit）；定值
+	searchLimit     = 20
+	searchByMeaning = 5
 	// maxContentRunes：记住的一件事最长多少字：一两句话；长篇的材料不是记忆。定值
 	maxContentRunes = 500
 	// syncEmbedTimeout：记住时当场算向量最多等这么久，等不到就交给后台补（主人不用等）。定值
@@ -121,23 +127,30 @@ func (k *Keeper) Remember(ctx context.Context, person, content string, source no
 	return note, nil
 }
 
-// Listing 是一个人记住的事：最近的几条和一共几条，要的时候再加上最近忘掉的。
+// Listing 是一个人记住的事：一页（最多 listLimit 条）和一共几条，要的时候再加上最近忘掉的。
+// NextBefore 是再往前翻时带的编号（这一页最后一条）；0 = 到头了。
 type Listing struct {
-	Notes     []notes.Note
-	Total     int
-	Forgotten []notes.Note
+	Notes      []notes.Note
+	Total      int
+	NextBefore int64
+	Forgotten  []notes.Note
 }
 
 // forgottenListLimit：列出最近忘掉的最多几条（找回用）。定值
 const forgottenListLimit = 20
 
-// List 列出 person 看得到的、记住的事（新的在前）；withForgotten 时再列最近忘掉的。
-func (k *Keeper) List(ctx context.Context, person string, withForgotten bool) (Listing, error) {
-	list, total, err := k.notes.List(ctx, person, k.listLimit)
+// List 列出 person 看得到的、记住的事（新的在前）：before 为 0 时从最新的开始，否则接着编号为 before 的那条往前；
+// withForgotten 时再列最近忘掉的。
+func (k *Keeper) List(ctx context.Context, person string, before int64, withForgotten bool) (Listing, error) {
+	list, total, err := k.notes.List(ctx, person, before, k.listLimit+1) // 多取一条：看还有没有更早的
 	if err != nil {
 		return Listing{}, err
 	}
 	listing := Listing{Notes: list, Total: total}
+	if len(list) > k.listLimit {
+		listing.Notes = list[:k.listLimit]
+		listing.NextBefore = listing.Notes[k.listLimit-1].ID
+	}
 	if withForgotten {
 		listing.Forgotten, err = k.notes.Deleted(ctx, person, forgottenListLimit)
 	}
@@ -226,8 +239,45 @@ func (k *Keeper) Recall(ctx context.Context, person, query string) (Recollection
 }
 
 func (k *Keeper) recent(ctx context.Context, person, why string) (Recollection, error) {
-	list, _, err := k.notes.List(ctx, person, k.listLimit)
+	list, _, err := k.notes.List(ctx, person, 0, k.listLimit)
 	return Recollection{Notes: list, Note: why}, err
+}
+
+// Search 找 person 看得到的、记住的事（App 里主人搜）：内容里含有这几个字的，和按意思最像的 searchByMeaning 条合在一起，
+// 新的在前，最多 searchLimit 条（忘掉的不算）。按意思找不了（没配或连不上嵌入服务）时只给按文字找到的。
+func (k *Keeper) Search(ctx context.Context, person, query string) ([]notes.Note, error) {
+	found, err := k.notes.Search(ctx, person, query, searchLimit)
+	if err != nil {
+		return nil, err
+	}
+	if k.embedder != nil {
+		vector, err := k.embedQuery(ctx, query)
+		if err != nil {
+			k.logger.Warn("搜记住的事：问句没算出向量，只给按文字找到的", "err", err)
+		} else {
+			var ids []int64
+			for _, hit := range k.index.Search(vector, KindNote, []string{person, ""}, searchByMeaning) {
+				ids = append(ids, hit.ID)
+			}
+			byMeaning, err := k.notes.Get(ctx, person, ids)
+			if err != nil {
+				return nil, err
+			}
+			found = append(found, byMeaning...)
+		}
+	}
+	seen := map[int64]bool{}
+	merged := make([]notes.Note, 0, len(found))
+	for _, note := range found {
+		if !seen[note.ID] && note.DeletedAt.IsZero() { // 索引和库之间刚好有人忘掉了：不给
+			seen[note.ID] = true
+			merged = append(merged, note)
+		}
+	}
+	slices.SortFunc(merged, func(a, b notes.Note) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(b.ID, a.ID))
+	})
+	return merged[:min(len(merged), searchLimit)], nil
 }
 
 // Brief 实现 brain.Briefer：这个人的（和全家共用的）常驻记忆，每轮附在情况说明里。新的在前，最多 residentMaxItems 条、
@@ -280,7 +330,7 @@ const countResidentLimit = 10_000
 
 // Counts 是 person 记着的事有几条：常驻的、一般的（App 的概览用；忘掉的不算）。
 func (k *Keeper) Counts(ctx context.Context, person string) (resident, others int, err error) {
-	_, total, err := k.notes.List(ctx, person, 1)
+	_, total, err := k.notes.List(ctx, person, 0, 1)
 	if err != nil {
 		return 0, 0, err
 	}

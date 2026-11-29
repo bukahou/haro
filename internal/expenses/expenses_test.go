@@ -361,3 +361,38 @@ func TestErasePerson(t *testing.T) {
 		t.Errorf("别人的原图：%v", err)
 	}
 }
+
+// 搜账目：店名、明细的名称、说明里含有这几个字的，不限月份，新的在前；通配符照字面比；别人的不出现。
+func TestSearch(t *testing.T) {
+	service, _ := newService(t, fakeParser{})
+	ctx := context.Background()
+	add := func(person string, draft Draft, at time.Time) Expense {
+		t.Helper()
+		draft.SpentAt, draft.Currency = &at, "JPY"
+		expense, err := service.Create(ctx, person, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return expense
+	}
+	november := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+	cleaner := add("主人", Draft{Merchant: "ヨドバシカメラ", Total: "59800", Items: []DraftItem{{Name: "ダイソン 掃除機 V12", Amount: "59800"}}},
+		november.AddDate(0, -5, 0))
+	gift := add("主人", Draft{Merchant: "无印良品", Total: "1500", Note: "给妈妈的掃除機配件 100%"}, november)
+	_ = add("主人", Draft{Merchant: "ロピア", Total: "2300", Items: []DraftItem{{Name: "白菜", Amount: "198"}}}, november)
+	_ = add("别人", Draft{Merchant: "ビックカメラ", Total: "30000", Items: []DraftItem{{Name: "掃除機", Amount: "30000"}}}, november)
+
+	found, err := service.Search(ctx, "主人", "掃除機")
+	if err != nil || len(found) != 2 || found[0].ID != gift.ID || found[1].ID != cleaner.ID {
+		t.Fatalf("明细和说明里都找、不限月份、新的在前、别人的不出现：%+v %v", found, err)
+	}
+	if found, _ := service.Search(ctx, "主人", "ヨドバシ"); len(found) != 1 || found[0].ID != cleaner.ID {
+		t.Errorf("按店名找：%+v", found)
+	}
+	if found, _ := service.Search(ctx, "主人", "100%"); len(found) != 1 || found[0].ID != gift.ID {
+		t.Errorf("百分号照字面比：%+v", found)
+	}
+	if found, _ := service.Search(ctx, "主人", "_"); len(found) != 0 {
+		t.Errorf("下划线照字面比：%+v", found)
+	}
+}

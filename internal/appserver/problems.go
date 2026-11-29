@@ -14,15 +14,25 @@ const problemType = "about:blank"
 
 // problem 是一个出错的回答：HTTP 状态、稳定的错误码、给人看的说明（按语言）。
 func (s *Server) problem(r *http.Request, status int, code appapi.ErrorCode, values map[string]string) appapi.Problem {
-	detail := s.texts.say(s.texts.pick(r.Header.Get("Accept-Language")), "problem."+string(code), values)
+	return s.problemIn(s.texts.pick(r.Header.Get("Accept-Language")), status, code, values)
+}
+
+// problemIn 是用 language 写说明的出错回答。
+func (s *Server) problemIn(language string, status int, code appapi.ErrorCode, values map[string]string) appapi.Problem {
+	detail := s.texts.say(language, "problem."+string(code), values)
 	return appapi.Problem{Type: problemType, Title: http.StatusText(status), Status: status, Code: code, Detail: &detail}
 }
 
 // writeProblem 直接写出一个出错的回答（中间件、手写挂载的接口用；生成的接口用各自的响应类型）。
 func (s *Server) writeProblem(w http.ResponseWriter, r *http.Request, status int, code appapi.ErrorCode, values map[string]string) {
+	writeProblemJSON(w, s.problem(r, status, code, values))
+}
+
+// writeProblemJSON 写出一个出错的回答（application/problem+json，状态取 problem.Status）。
+func writeProblemJSON(w http.ResponseWriter, problem appapi.Problem) {
 	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(s.problem(r, status, code, values))
+	w.WriteHeader(problem.Status)
+	_ = json.NewEncoder(w).Encode(problem)
 }
 
 // accountProblem 是账号、令牌的错误对应的状态和错误码（按错误的类型分，⛔ 不看文字）；认不出的是 500。

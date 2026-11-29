@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -145,7 +146,20 @@ func (s *SQLiteStore) ThreadTurns(ctx context.Context, person, thread string, be
 		query += ` AND seq < ?`
 		args = append(args, before)
 	}
-	rows, err := s.db.QueryContext(ctx, query+` ORDER BY seq DESC LIMIT ?`, append(args, limit)...)
+	turns, err := s.recordedTurns(ctx, person, query+` ORDER BY seq DESC LIMIT ?`, append(args, limit)...)
+	slices.Reverse(turns)
+	return turns, err
+}
+
+// ThreadTurnsAfter 是一条对话里编号大于 after 的最早 limit 轮（旧的在前）：看有没有新的一轮。
+func (s *SQLiteStore) ThreadTurnsAfter(ctx context.Context, person, thread string, after int64, limit int) ([]RecordedTurn, error) {
+	return s.recordedTurns(ctx, person, `SELECT seq, at, messages FROM transcript WHERE person = ? AND thread = ? AND seq > ?
+		ORDER BY seq LIMIT ?`, person, thread, after, limit)
+}
+
+// recordedTurns 读 query 查出的几轮（列：seq, at, messages），照查出的顺序。
+func (s *SQLiteStore) recordedTurns(ctx context.Context, person, query string, args ...any) ([]RecordedTurn, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("读对话记录: %w", err)
 	}
@@ -166,11 +180,5 @@ func (s *SQLiteStore) ThreadTurns(ctx context.Context, person, thread string, be
 		}
 		turns = append(turns, turn)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i, j := 0, len(turns)-1; i < j; i, j = i+1, j-1 {
-		turns[i], turns[j] = turns[j], turns[i]
-	}
-	return turns, nil
+	return turns, rows.Err()
 }

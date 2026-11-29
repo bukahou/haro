@@ -61,6 +61,7 @@ func (p problemReply) VisitDeleteBackstoryItemResponse(w http.ResponseWriter) er
 	return p.write(w)
 }
 func (p problemReply) VisitListNotesResponse(w http.ResponseWriter) error         { return p.write(w) }
+func (p problemReply) VisitSearchNotesResponse(w http.ResponseWriter) error       { return p.write(w) }
 func (p problemReply) VisitForgetNoteResponse(w http.ResponseWriter) error        { return p.write(w) }
 func (p problemReply) VisitRestoreNoteResponse(w http.ResponseWriter) error       { return p.write(w) }
 func (p problemReply) VisitListResearchTasksResponse(w http.ResponseWriter) error { return p.write(w) }
@@ -81,6 +82,7 @@ func (p problemReply) VisitGetReceiptResponse(w http.ResponseWriter) error      
 func (p problemReply) VisitDiscardReceiptResponse(w http.ResponseWriter) error    { return p.write(w) }
 func (p problemReply) VisitConfirmReceiptResponse(w http.ResponseWriter) error    { return p.write(w) }
 func (p problemReply) VisitListExpensesResponse(w http.ResponseWriter) error      { return p.write(w) }
+func (p problemReply) VisitSearchExpensesResponse(w http.ResponseWriter) error    { return p.write(w) }
 func (p problemReply) VisitCreateExpenseResponse(w http.ResponseWriter) error     { return p.write(w) }
 func (p problemReply) VisitGetExpenseResponse(w http.ResponseWriter) error        { return p.write(w) }
 func (p problemReply) VisitUpdateExpenseResponse(w http.ResponseWriter) error     { return p.write(w) }
