@@ -157,10 +157,12 @@ func (c *Calendar) Holiday(day time.Time) (name string, ok bool) {
 	return holiday.Name, true
 }
 
-// Day 是一个节假日：哪天（那一天 UTC 的零点，只看年月日）、库里的名字、是不是补休（原本的那天落在周日等，挪到这一天休）。
+// Day 是一个节假日：哪天（那一天 UTC 的零点，只看年月日）、库里的名字、有译名时的键（见 names.go；没有时为空）、
+// 是不是补休（原本的那天落在周日等，挪到这一天休）。
 type Day struct {
 	Date       time.Time
 	Name       string
+	NameKey    string
 	Substitute bool
 }
 
@@ -172,7 +174,7 @@ func (c *Calendar) Between(from, to time.Time) []Day {
 		if holiday == nil || !actual && !observed {
 			continue
 		}
-		days = append(days, Day{Date: day, Name: holiday.Name, Substitute: !actual})
+		days = append(days, Day{Date: day, Name: holiday.Name, NameKey: nameKeys[holiday], Substitute: !actual})
 	}
 	return days
 }

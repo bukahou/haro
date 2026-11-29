@@ -130,7 +130,11 @@ func (s *Server) ListHolidays(ctx context.Context, request appapi.ListHolidaysRe
 		out.Country = &country
 	}
 	for _, day := range days {
-		out.Days = append(out.Days, appapi.Holiday{Date: openapi_types.Date{Time: day.Date}, Name: day.Name, Substitute: day.Substitute})
+		name := day.Name // 没有译名的：节假日库里的名字
+		if day.NameKey != "" {
+			name = s.texts.say(s.languageOf(ctx), "holiday."+day.NameKey, nil)
+		}
+		out.Days = append(out.Days, appapi.Holiday{Date: openapi_types.Date{Time: day.Date}, Name: name, Substitute: day.Substitute})
 	}
 	return out, nil
 }

@@ -21,7 +21,7 @@
 
 export interface Holiday {
   date: string;
-  /** 节假日库给的名字（多数国家是英文，少数是当地语言），不按 Accept-Language 翻译 */
+  /** 节假日的名字：有译名的（日本的节假日）按 Accept-Language 给；别的国家是节假日库里的名字（多数是英文） */
   name: string;
   /** 是补休（name 那个节日原本的那天落在周日等，挪到这一天休） */
   substitute: boolean;

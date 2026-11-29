@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/holidays"
 	"github.com/bukahou/haro/internal/household"
 	"github.com/bukahou/haro/internal/weather"
 )
@@ -103,7 +104,7 @@ func TestHomeEndpoints(t *testing.T) {
 	status, holidays := f.call(t, "GET", golden, key, "")
 	days, _ := holidays["days"].([]any)
 	if status != 200 || holidays["country"] != "JP" || len(days) != 4 || days[0].(map[string]any)["date"] != "2026-05-03" ||
-		days[3].(map[string]any)["substitute"] != true {
+		days[0].(map[string]any)["name"] != "宪法纪念日" || days[3].(map[string]any)["substitute"] != true {
 		t.Errorf("节假日按账号的国家（这里是配置里的 JP）：%d %v", status, holidays)
 	}
 	if status, body := f.call(t, "GET", "/api/v1/calendar/holidays?from=2026-05-07&to=2026-05-01", key, ""); status != 400 ||
@@ -118,6 +119,10 @@ func TestHomeEndpoints(t *testing.T) {
 	}
 	if status, holidays := f.call(t, "GET", golden, key, ""); status != 200 || holidays["country"] != "US" {
 		t.Errorf("换了国家：%d %v", status, holidays)
+	}
+	july := "/api/v1/calendar/holidays?from=2026-07-04&to=2026-07-05"
+	if _, holidays := f.call(t, "GET", july, key, ""); holidays["days"].([]any)[0].(map[string]any)["name"] != "Independence Day" {
+		t.Errorf("没有译名的国家照用库里的名字：%v", holidays)
 	}
 	for _, bad := range []string{`{"place":null,"holidays_country":"XX"}`,
 		`{"place":{"name":"错","latitude":91,"longitude":0},"holidays_country":null}`} {
@@ -154,5 +159,18 @@ func TestPlacesAndCountries(t *testing.T) {
 	plain := newFixture(t)
 	if status, body := plain.call(t, "GET", "/api/v1/me/profile", plain.adminKey.AccessToken, ""); status != 501 || body["code"] != "not_implemented" {
 		t.Errorf("没有「家」那一层：%d %v", status, body)
+	}
+}
+
+// 有译名的节假日每个都有文字（loadTexts 守着每种语言都有默认语言的每一项）。
+func TestHolidayNames(t *testing.T) {
+	loaded, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range holidays.NameKeys() {
+		if loaded.Languages[loaded.Default]["holiday."+key] == "" {
+			t.Errorf("没有节假日 %s 的名字", key)
+		}
 	}
 }
