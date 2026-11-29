@@ -601,7 +601,9 @@ func TestValidateConnectors(t *testing.T) {
 		"没开 App 的接口":  func(s *ServerSettings) { s.AppPublicURL = "" },
 		"没设库":         func(s *ServerSettings) { s.ConnectorsDB = "" },
 		"只设了编号":       func(s *ServerSettings) { s.ConnectorGmailClientID = "id" },
-		"没开却设了库":      func(s *ServerSettings) { s.ConnectorKey = "" },
+		"没开却登记了客户端": func(s *ServerSettings) {
+			s.ConnectorKey, s.ConnectorGmailClientID, s.ConnectorGmailClientSecret = "", "id", "secret"
+		},
 	} {
 		settings := enabled
 		change(&settings)
@@ -614,7 +616,7 @@ func TestValidateConnectors(t *testing.T) {
 	if err := paired.validateConnectors(); err != nil {
 		t.Errorf("成对：%v", err)
 	}
-	if err := (ServerSettings{}).validateConnectors(); err != nil {
-		t.Errorf("没开：%v", err)
+	if err := (ServerSettings{ConnectorsDB: "/data/connectors.db"}).validateConnectors(); err != nil {
+		t.Errorf("没开（镜像里定了库的路径）：%v", err)
 	}
 }
