@@ -7,7 +7,8 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import type { Expense, ExpenseCategory, ExpenseDraft, ExpenseInput, ReceiptField } from "@/api/generated/model";
-import { Button, Field } from "@/components/ui";
+import type { FieldProblems } from "@/api/problem";
+import { Button, Field, FieldError } from "@/components/ui";
 import { dayKeyOf, timedISO, timeOf } from "@/lib/calendarDays";
 
 interface ItemRow {
@@ -101,6 +102,7 @@ export function ExpenseForm({
   uncertain = [],
   categories,
   busy,
+  problems = {},
   submitLabel,
   onSubmit,
   secondary,
@@ -109,6 +111,7 @@ export function ExpenseForm({
   uncertain?: ReceiptField[];
   categories: ExpenseCategory[];
   busy: boolean;
+  problems?: FieldProblems; // 服务端指出哪一项不对时，说明显示在那一项下面
   submitLabel: string;
   onSubmit: (input: ExpenseInput) => void;
   secondary?: React.ReactNode;
@@ -126,8 +129,22 @@ export function ExpenseForm({
   );
   const ready = state.merchant.trim() && state.day && state.total.trim() && state.currency.trim().length === 3;
   const itemField = (index: number, key: keyof ItemRow, placeholder: string, numeric?: boolean) => (
-    <input className={clsx("input", numeric && "num")} value={state.items[index][key]} placeholder={placeholder} aria-label={placeholder} onChange={(event) => setItem(index, { [key]: event.target.value })} />
+    <input
+      className={clsx("input", numeric && "num", problems[`/items/${index}/${key}`] && "invalid")}
+      value={state.items[index][key]}
+      placeholder={placeholder}
+      aria-label={placeholder}
+      aria-invalid={Boolean(problems[`/items/${index}/${key}`])}
+      onChange={(event) => setItem(index, { [key]: event.target.value })}
+    />
   );
+  // 明细里哪几格不对：第几行、哪一列、说明（格子本身标红）
+  const columns: Record<string, string> = { name: t("itemName"), quantity: t("quantity"), unit_price: t("unitPrice"), amount: t("amount"), tax_rate: t("taxRate") };
+  const itemProblems = Object.entries(problems).flatMap(([where, detail]) => {
+    const cell = /^\/items\/(\d+)\/(\w+)$/.exec(where);
+    if (cell) return [t("itemProblem", { row: Number(cell[1]) + 1, column: columns[cell[2]] ?? cell[2], detail })];
+    return where === "/items" ? [detail] : [];
+  });
   return (
     <form
       className="stack"
@@ -138,10 +155,10 @@ export function ExpenseForm({
       }}
     >
       <div className="form-grid">
-        <Field label={label(t("merchant"), "merchant")}>
+        <Field label={label(t("merchant"), "merchant")} error={problems["/merchant"]}>
           <input className={clsx("input", unsure("merchant") && "uncertain")} value={state.merchant} maxLength={200} onChange={(event) => set({ merchant: event.target.value })} />
         </Field>
-        <Field label={t("category")}>
+        <Field label={t("category")} error={problems["/category"]}>
           <select className="input" value={state.category} onChange={(event) => set({ category: event.target.value })}>
             <option value="">{t("noCategory")}</option>
             {categories.map((category) => (
@@ -151,7 +168,7 @@ export function ExpenseForm({
             ))}
           </select>
         </Field>
-        <Field label={label(t("date"), "spent_at")}>
+        <Field label={label(t("date"), "spent_at")} error={problems["/spent_at"]}>
           <input className={clsx("input", unsure("spent_at") && "uncertain")} type="date" value={state.day} onChange={(event) => set({ day: event.target.value })} />
         </Field>
         <Field label={label(t("time"), "spent_at")}>
@@ -188,6 +205,9 @@ export function ExpenseForm({
             ))}
           </tbody>
         </table>
+        {itemProblems.map((message) => (
+          <FieldError key={message} message={message} />
+        ))}
         <div>
           <Button small kind="plain" icon={Plus} onClick={() => set({ items: [...state.items, emptyItem()] })}>
             {t("addItem")}
@@ -195,23 +215,23 @@ export function ExpenseForm({
         </div>
       </div>
       <div className="form-grid">
-        <Field label={label(t("subtotal"), "subtotal")}>
+        <Field label={label(t("subtotal"), "subtotal")} error={problems["/subtotal"]}>
           <input className={clsx("input num", unsure("subtotal") && "uncertain")} value={state.subtotal} inputMode="decimal" onChange={(event) => set({ subtotal: event.target.value })} />
         </Field>
-        <Field label={label(t("tax"), "tax")}>
+        <Field label={label(t("tax"), "tax")} error={problems["/tax"]}>
           <input className={clsx("input num", unsure("tax") && "uncertain")} value={state.tax} inputMode="decimal" onChange={(event) => set({ tax: event.target.value })} />
         </Field>
-        <Field label={label(t("total"), "total")}>
+        <Field label={label(t("total"), "total")} error={problems["/total"]}>
           <input className={clsx("input num", unsure("total") && "uncertain")} value={state.total} inputMode="decimal" onChange={(event) => set({ total: event.target.value })} />
         </Field>
-        <Field label={label(t("currency"), "currency")}>
+        <Field label={label(t("currency"), "currency")} error={problems["/currency"]}>
           <input className={clsx("input uppercase", unsure("currency") && "uncertain")} value={state.currency} maxLength={3} onChange={(event) => set({ currency: event.target.value })} />
         </Field>
-        <Field label={label(t("payment"), "payment_method")}>
+        <Field label={label(t("payment"), "payment_method")} error={problems["/payment_method"]}>
           <input className={clsx("input", unsure("payment_method") && "uncertain")} value={state.payment} maxLength={200} placeholder={t("paymentPlaceholder")} onChange={(event) => set({ payment: event.target.value })} />
         </Field>
       </div>
-      <Field label={t("note")}>
+      <Field label={t("note")} error={problems["/note"]}>
         <input className="input" value={state.note} maxLength={1000} placeholder={t("optional")} onChange={(event) => set({ note: event.target.value })} />
       </Field>
       <div className="actions">

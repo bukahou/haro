@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 
 import { createEvent } from "@/api/generated/calendar/calendar";
-import { problemMessage } from "@/api/problem";
+import { fieldProblemsOf, problemMessage, type FieldProblems } from "@/api/problem";
 import { EventForm, inputOf, newDraft } from "@/components/calendar/EventForm";
 import { occurrenceHref } from "@/components/calendar/repeat";
 import { showToast } from "@/components/overlay";
@@ -18,12 +18,14 @@ function NewEvent() {
   const router = useRouter();
   const date = useSearchParams().get("date");
   const [busy, setBusy] = useState(false);
+  const [problems, setProblems] = useState<FieldProblems>({});
   const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayKey();
   return (
     <Page title={t("newEvent")} back="/calendar">
       <EventForm
         initial={newDraft(day)}
         busy={busy}
+        problems={problems}
         onCancel={() => router.push("/calendar")}
         onSave={async (draft) => {
           setBusy(true);
@@ -32,6 +34,7 @@ function NewEvent() {
             showToast(t("saved"));
             router.replace(occurrenceHref({ event: created, start: created.start, end: created.end, recurring: created.rrule !== null }));
           } catch (failure) {
+            setProblems(fieldProblemsOf(failure));
             showToast(problemMessage(failure));
             setBusy(false);
           }

@@ -377,7 +377,7 @@ export function Thread({ conversationId }: { conversationId: string }) {
   const t = useTranslations("chat");
   const conversation = useConversations((state) => state.list?.find((item) => item.conversation_id === conversationId));
   const state = useChat((store) => store.threads[conversationId]);
-  const { load, loadOlder, send, retry, stop, dismiss } = useChat.getState();
+  const { load, loadOlder, catchUp, send, retry, stop, dismiss } = useChat.getState();
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true); // 在底部时，新内容进来跟着滚到底
   const olderAnchor = useRef<number | null>(null);
@@ -385,6 +385,16 @@ export function Thread({ conversationId }: { conversationId: string }) {
   useEffect(() => {
     if (!useChat.getState().threads[conversationId]?.loaded) void load(conversationId);
   }, [conversationId, load]);
+
+  // 回到这个窗口时补上别处（终端、手机）新说的几轮；这边正在回答时不读（答完会自己补）
+  useEffect(() => {
+    const onVisible = () => {
+      const current = useChat.getState().threads[conversationId];
+      if (document.visibilityState === "visible" && current?.loaded && !current.live?.answering) void catchUp(conversationId);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [conversationId, catchUp]);
 
   const turns = state?.turns;
   const live = state?.live ?? null;

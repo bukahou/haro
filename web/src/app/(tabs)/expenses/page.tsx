@@ -1,38 +1,20 @@
 "use client";
 
 // 记账：一个月的账目（合计、和上个月比、按分类筛、按天列），还没入账的小票在顶上提醒。合计、换算都是后端算好的。
-import { BarChart3, Camera, Pencil, Receipt as ReceiptIcon } from "lucide-react";
-import Link from "next/link";
+import { BarChart3, Camera, Pencil, Receipt as ReceiptIcon, Search } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useCallback, useMemo, useState } from "react";
 
 import { listExpenses, listReceipts, summarizeExpenses } from "@/api/generated/expenses/expenses";
 import type { Expense } from "@/api/generated/model";
+import { ExpenseRow } from "@/components/expenses/ExpenseRow";
 import { MonthSwitch } from "@/components/expenses/month";
-import { Banner, Button, Chip, Empty, Failure, Ico, Loading, MoneyAmount, Page } from "@/components/ui";
-import { dateOfKey, dayKeyOf, timeOf } from "@/lib/calendarDays";
+import { Banner, Button, Chip, Empty, Failure, Loading, MoneyAmount, Page } from "@/components/ui";
+import { dateOfKey, dayKeyOf } from "@/lib/calendarDays";
 import { useMoneyFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
 
 const loadReceipts = () => listReceipts();
-
-function ExpenseRow({ expense }: { expense: Expense }) {
-  const t = useTranslations("expenses");
-  const money = useMoneyFormat();
-  return (
-    <Link className="row" href={`/expenses/${expense.expense_id}`}>
-      <Ico icon={expense.has_image ? ReceiptIcon : Pencil} tone={expense.has_image ? "accent" : "neutral"} />
-      <span className="grow">
-        <span className="ell block">{expense.merchant}</span>
-        <span className="cap">
-          {expense.category?.name ?? t("uncategorized")} · {timeOf(expense.spent_at)}
-          {expense.payment_method && ` · ${expense.payment_method}`}
-        </span>
-      </span>
-      <span className="amount">{money(expense.total)}</span>
-    </Link>
-  );
-}
 
 function OpenReceipts() {
   const t = useTranslations("expenses");
@@ -76,6 +58,9 @@ export default function ExpensesPage() {
       title={t("title")}
       actions={
         <>
+          <Button small href="/expenses/search" icon={Search}>
+            {t("search")}
+          </Button>
           <Button small href="/expenses/stats" icon={BarChart3}>
             {t("stats")}
           </Button>

@@ -369,7 +369,10 @@
     "forgotten": "忘掉了",
     "restored": "找回来了",
     "forgottenSection": "忘掉的",
-    "empty": "还没有记下什么"
+    "empty": "还没有记下什么",
+    "older": "更早的",
+    "searchPlaceholder": "搜记过的事",
+    "searchNone": "没有找到和「{q}」相关的"
   },
   "research": {
     "title": "后台调查",
@@ -462,7 +465,8 @@
       "syncedAt": "上次同步 {time}",
       "none": "还没有同步过系统日历"
     },
-    "alertsLabel": "提醒"
+    "alertsLabel": "提醒",
+    "substituteHoliday": "{name}（补休）"
   },
   "expenses": {
     "title": "记账",
@@ -549,7 +553,13 @@
       "paymentPlaceholder": "现金、信用卡、PayPay……",
       "note": "说明",
       "optional": "可以不填",
-      "unsure": "看不清，请核对"
-    }
+      "unsure": "看不清，请核对",
+      "itemProblem": "第 {row} 行的{column}：{detail}"
+    },
+    "search": "搜索",
+    "searchTitle": "搜账目",
+    "searchHint": "在店名、明细、说明里找，意思相近的也算（例如搜「吸尘器」也能找到「掃除機」）。",
+    "searchPlaceholder": "店名、买了什么……",
+    "searchNone": "没有找到和「{q}」相关的账目"
   }
 }

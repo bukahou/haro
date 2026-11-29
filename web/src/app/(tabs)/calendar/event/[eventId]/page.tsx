@@ -9,7 +9,7 @@ import { Suspense, useCallback, useState } from "react";
 
 import { deleteEvent, getEvent, updateEvent } from "@/api/generated/calendar/calendar";
 import type { CalendarEvent, EditScopeParameter, EventInput } from "@/api/generated/model";
-import { problemMessage } from "@/api/problem";
+import { fieldProblemsOf, problemMessage, type FieldProblems } from "@/api/problem";
 import { draftOf, EventForm, inputOf, useAlertLabel } from "@/components/calendar/EventForm";
 import { occurrenceHref, useRepeatLabel } from "@/components/calendar/repeat";
 import { confirmDialog, openDialog, showToast } from "@/components/overlay";
@@ -32,6 +32,7 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
   const alertLabel = useAlertLabel();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [problems, setProblems] = useState<FieldProblems>({});
   const recurring = event.rrule !== null;
 
   const save = async (input: EventInput, scope: EditScopeParameter) => {
@@ -45,6 +46,7 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
       router.replace(next);
       reload();
     } catch (failure) {
+      setProblems(fieldProblemsOf(failure));
       showToast(problemMessage(failure));
     } finally {
       setBusy(false);
@@ -74,6 +76,7 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
         <EventForm
           initial={draftOf(event, start, end)}
           busy={busy}
+          problems={problems}
           onCancel={() => setEditing(false)}
           onSave={(draft) => {
             const input = inputOf(draft);

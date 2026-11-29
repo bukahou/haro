@@ -6,7 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 
 import { getExpense, updateExpense } from "@/api/generated/expenses/expenses";
-import { problemMessage } from "@/api/problem";
+import { fieldProblemsOf, problemMessage, type FieldProblems } from "@/api/problem";
 import { ExpenseForm, stateOfExpense } from "@/components/expenses/ExpenseForm";
 import { useCategories } from "@/components/expenses/useCategories";
 import { showToast } from "@/components/overlay";
@@ -20,6 +20,7 @@ export default function EditExpensePage() {
   const categories = useCategories();
   const { data, error, loading } = useApi(useCallback(() => getExpense(expenseId), [expenseId]));
   const [busy, setBusy] = useState(false);
+  const [problems, setProblems] = useState<FieldProblems>({});
   const back = `/expenses/${expenseId}`;
   return (
     <Page title={t("expenses.editTitle")} back={back}>
@@ -31,6 +32,7 @@ export default function EditExpensePage() {
             initial={stateOfExpense(data)}
             categories={categories}
             busy={busy}
+            problems={problems}
             submitLabel={t("common.save")}
             secondary={
               <Button kind="plain" href={back}>
@@ -44,6 +46,7 @@ export default function EditExpensePage() {
                 showToast(t("common.saved"));
                 router.replace(back);
               } catch (failure) {
+                setProblems(fieldProblemsOf(failure));
                 showToast(problemMessage(failure));
                 setBusy(false);
               }

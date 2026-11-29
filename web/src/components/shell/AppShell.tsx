@@ -30,7 +30,7 @@ import { ConversationList } from "@/components/chat/ConversationList";
 import { OverlayHost, confirmDialog } from "@/components/overlay";
 import { Avatar, Badge } from "@/components/ui";
 import { useWide } from "@/lib/useWide";
-import { pendingCount, useAccount } from "@/stores/account";
+import { pendingCount, sectionBadge, useAccount } from "@/stores/account";
 import { useClientConfig } from "@/stores/clientConfig";
 import { useConversations } from "@/stores/conversations";
 import { applyTheme, useUI } from "@/stores/ui";
@@ -169,7 +169,7 @@ function Sidebar() {
           }}
         />
         {sections.map((section) => (
-          <RailItem key={section.key} icon={section.icon} label={t(`tabs.${section.key}`)} href={section.href} on={meOn(section.href)} badge={section.key === "me" ? pending : 0} />
+          <RailItem key={section.key} icon={section.icon} label={t(`tabs.${section.key}`)} href={section.href} on={meOn(section.href)} badge={sectionBadge(overview, section.key)} />
         ))}
         <button type="button" className="rail-me" onClick={() => setMenuOpen(true)} aria-label={t("shell.menu")}>
           <Avatar name={name} />
@@ -213,7 +213,7 @@ function Sidebar() {
         <Link key={section.key} className={clsx("nav-item", meOn(section.href) && "on")} href={section.href} aria-current={meOn(section.href) ? "page" : undefined}>
           <section.icon size={20} aria-hidden />
           {t(`tabs.${section.key}`)}
-          {section.key === "me" && <Badge count={pending} />}
+          <Badge count={sectionBadge(overview, section.key)} />
         </Link>
       ))}
       <label className="search">
