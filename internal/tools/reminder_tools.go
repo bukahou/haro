@@ -44,7 +44,8 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				"text 写到点时要直接对主人说的完整一句话，用主人说话的语言（例如「该吃药了」）。" +
 				"时间二选一：after_seconds（多少秒以后，「十分钟后」这种用它）；at（RFC 3339，带时区偏移，例如 2026-11-27T07:00:00+09:00，" +
 				"「明早七点」这种用它，按情况说明里现在的日期和时间算）。每天、每周这种重复的再加 rrule（RFC 5545，例如 FREQ=DAILY、" +
-				"FREQ=WEEKLY;BYDAY=MO），第一次到点的时间用 at 给。定好后简短告诉主人什么时候提醒；这不是记事，不用说「记下了」。"},
+				"FREQ=WEEKLY;BYDAY=MO），第一次到点的时间用 at 给。定好后简短告诉主人什么时候提醒；这不是记事，不用说「记下了」。" +
+				"只想记在日历上、不用到点说出来的安排用记日程的工具。"},
 			func(ctx context.Context, in setReminderInput) (reminderOutput, error) {
 				if !brain.VoiceVerifiedFrom(ctx) {
 					return reminderOutput{}, errNotVerified
