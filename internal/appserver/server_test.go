@@ -138,6 +138,10 @@ func TestClientConfig(t *testing.T) {
 	if limits["receipt_keep_days"] != float64(expenses.ReceiptRetention/(24*time.Hour)) {
 		t.Errorf("小票留几天：%v", limits)
 	}
+	// 日历列表每次取的天数：一次取得完（不超过 listOccurrences 的上限）
+	if days := limits["calendar_list_days"].(float64); days != calendarListDays || time.Duration(days)*24*time.Hour > maxOccurrenceSpan {
+		t.Errorf("日历列表每次取几天：%v", limits)
+	}
 	alerts := body["calendar_alert_options"].([]any)
 	if len(alerts) != len(calendar.AlertChoices) || alerts[0] != float64(0) || alerts[len(alerts)-1] != float64(24*60*60) {
 		t.Errorf("提醒档位：%v", alerts)

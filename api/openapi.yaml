@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.19.0
+  version: 0.20.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -2632,7 +2632,7 @@ components:
     Limits:
       type: object
       required: [profile_max_chars, display_name_max_chars, terminal_name_max_chars, page_size, attachment_max_bytes,
-        calendar_sync_days_back, calendar_sync_days_ahead, receipt_keep_days, receipt_max_images]
+        calendar_sync_days_back, calendar_sync_days_ahead, calendar_list_days, receipt_keep_days, receipt_max_images]
       properties:
         attachment_max_bytes:
           type: integer
@@ -2643,6 +2643,9 @@ components:
         calendar_sync_days_ahead:
           type: integer
           description: 同步系统日历时往后交多少天的日程
+        calendar_list_days:
+          type: integer
+          description: 日历的列表（时间轴）每次取多少天（往前、往后翻时各再取这么多；不超过 listOccurrences 一次的上限 92 天）
         receipt_keep_days:
           type: integer
           description: 交上来的小票这么多天还没确认，就连原图一起删掉

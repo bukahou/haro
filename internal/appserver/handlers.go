@@ -122,7 +122,7 @@ func (s *Server) monthSpending(ctx context.Context, summary spending.Summary) ap
 func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRequestObject) (appapi.GetClientConfigResponseObject, error) {
 	config := appapi.ClientConfig{ServerVersion: serverVersion(), ApiVersion: s.spec.Info.Version, MinAppVersion: s.opts.MinAppVersion,
 		Limits: appapi.Limits{ProfileMaxChars: s.opts.ProfileMaxChars, PageSize: pageSize, AttachmentMaxBytes: attachmentMaxBytes,
-			CalendarSyncDaysBack: calendarSyncDaysBack, CalendarSyncDaysAhead: calendarSyncDaysAhead,
+			CalendarSyncDaysBack: calendarSyncDaysBack, CalendarSyncDaysAhead: calendarSyncDaysAhead, CalendarListDays: calendarListDays,
 			ReceiptKeepDays:     int(expenses.ReceiptRetention / (24 * time.Hour)),
 			ReceiptMaxImages:    expenses.MaxImages,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
