@@ -16,12 +16,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.19.0
+ * OpenAPI spec version: 0.20.0
  */
 
 export interface Holiday {
   date: string;
-  /** 节假日库给的名字（多数国家是英文，少数是当地语言），不按 Accept-Language 翻译 */
+  /** 节假日的名字：有译名的（日本的节假日）按 Accept-Language 给；别的国家是节假日库里的名字（多数是英文） */
   name: string;
   /** 是补休（name 那个节日原本的那天落在周日等，挪到这一天休） */
   substitute: boolean;

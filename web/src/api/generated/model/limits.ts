@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.19.0
+ * OpenAPI spec version: 0.20.0
  */
 
 export interface Limits {
@@ -26,6 +26,8 @@ export interface Limits {
   calendar_sync_days_back: number;
   /** 同步系统日历时往后交多少天的日程 */
   calendar_sync_days_ahead: number;
+  /** 日历的列表（时间轴）每次取多少天（往前、往后翻时各再取这么多；不超过 listOccurrences 一次的上限 92 天） */
+  calendar_list_days: number;
   /** 交上来的小票这么多天还没确认，就连原图一起删掉 */
   receipt_keep_days: number;
   /** 一笔（小票或账目）最多几张图 */

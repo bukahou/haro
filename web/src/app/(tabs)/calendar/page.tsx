@@ -14,9 +14,9 @@ import { occurrenceHref, useRepeatLabel } from "@/components/calendar/repeat";
 import { Button, Empty, Failure, IconButton, Loading, Page, SecTitle, Seg, Tag } from "@/components/ui";
 import { addDays, dateOfKey, daysOf, monthCells, rangeOf, timeOf, todayKey, type DayKey } from "@/lib/calendarDays";
 import { useApi } from "@/lib/useApi";
+import { useClientConfig } from "@/stores/clientConfig";
 
 type View = "month" | "list";
-const listDays = 30;
 
 // haro 自己的绿色，同步进来的蓝色
 const colorOf = (occurrence: Occurrence) => (occurrence.event.source === "haro" ? "var(--accent)" : "var(--blue)");
@@ -196,7 +196,11 @@ function ListView() {
   const t = useTranslations("calendar");
   const format = useFormatter();
   const from = todayKey();
-  const load = useCallback(() => listOccurrences(rangeOf(from, addDays(from, listDays - 1))), [from]);
+  const listDays = useClientConfig((state) => state.config?.limits.calendar_list_days ?? 0); // 后端下发的业务参数
+  const load = useCallback(
+    () => (listDays ? listOccurrences(rangeOf(from, addDays(from, listDays - 1))) : Promise.resolve([])),
+    [from, listDays],
+  );
   const { data, error, loading } = useApi(load);
   const days = useMemo(() => [...byDay(data ?? []).entries()].filter(([day]) => day >= from).sort(([a], [b]) => a.localeCompare(b)), [data, from]);
   if (loading) return <Loading />;

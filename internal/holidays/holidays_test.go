@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rickar/cal/v2/jp"
 )
 
 func day(t *testing.T, text string) time.Time {
@@ -95,5 +97,28 @@ func TestBetween(t *testing.T) {
 	}
 	if days := calendar.Between(day(t, "2026-11-24"), day(t, "2026-11-24")); len(days) != 0 {
 		t.Errorf("空的一段：%+v", days)
+	}
+}
+
+// 日本的每个节假日都有译名的键（库里加了新节日时这里会失败：在 names.go 和 App 接口的文字里补上）；一段时间里的节假日带着键。
+func TestJapanHolidaysHaveNames(t *testing.T) {
+	for _, holiday := range jp.Holidays {
+		if nameKeys[holiday] == "" {
+			t.Errorf("日本的节假日「%s」没有译名的键", holiday.Name)
+		}
+	}
+	calendar, err := ForCountry("JP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if days := calendar.Between(day(t, "2026-01-12"), day(t, "2026-01-13")); len(days) != 1 || days[0].NameKey != "jp.coming_of_age" {
+		t.Errorf("成人の日：%+v", days)
+	}
+	us, err := ForCountry("US")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if days := us.Between(day(t, "2026-07-04"), day(t, "2026-07-05")); len(days) != 1 || days[0].NameKey != "" || days[0].Name == "" {
+		t.Errorf("没译的国家照用库里的名字：%+v", days)
 	}
 }

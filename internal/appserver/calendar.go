@@ -17,6 +17,8 @@ import (
 const (
 	calendarSyncDaysBack  = 30
 	calendarSyncDaysAhead = 90
+	// calendarListDays 是日历的列表（时间轴）每次取多少天：App、网页原来写死的 30 天；不超过 maxOccurrenceSpan
+	calendarListDays = 30
 	// maxOccurrenceSpan 是一次最多查多长一段（和契约 listOccurrences 的说明一致）。
 	maxOccurrenceSpan = 92 * 24 * time.Hour
 	// maxAlertsAhead 是手机的提醒清单最多往后多久。
@@ -128,7 +130,11 @@ func (s *Server) ListHolidays(ctx context.Context, request appapi.ListHolidaysRe
 		out.Country = &country
 	}
 	for _, day := range days {
-		out.Days = append(out.Days, appapi.Holiday{Date: openapi_types.Date{Time: day.Date}, Name: day.Name, Substitute: day.Substitute})
+		name := day.Name // 没有译名的：节假日库里的名字
+		if day.NameKey != "" {
+			name = s.texts.say(s.languageOf(ctx), "holiday."+day.NameKey, nil)
+		}
+		out.Days = append(out.Days, appapi.Holiday{Date: openapi_types.Date{Time: day.Date}, Name: name, Substitute: day.Substitute})
 	}
 	return out, nil
 }
