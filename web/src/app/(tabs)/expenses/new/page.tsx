@@ -1,17 +1,20 @@
 "use client";
 
-// 记一笔：交小票、发票、收据或订单页的截图（可以先点分类、写一句说明），后台读成草稿；还没入账的小票列在上面。
+// 记一笔：交小票、发票、收据或订单页的截图，一张或几张（一张长小票分几段拍、小票加刷卡单……；交之前能调顺序、去掉），
+// 可以先点分类、写一句说明，后台把几张一起读成一份草稿；还没入账的列在下面。
 import { Receipt as ReceiptIcon, Upload } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
-import { listReceipts, uploadReceipt } from "@/api/generated/expenses/expenses";
+import { listReceipts } from "@/api/generated/expenses/expenses";
 import type { ReceiptStatus } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
+import { uploadReceiptImages } from "@/api/receipts";
+import { ImageStrip, imageTypes, moved } from "@/components/expenses/ImageStrip";
 import { useCategories } from "@/components/expenses/useCategories";
 import { showToast } from "@/components/overlay";
-import { Card, Field, Group, ListRow, Page, SecTitle, Spinner, Tag } from "@/components/ui";
+import { Button, Card, Field, Group, ListRow, Page, SecTitle, Spinner, Tag } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
 import { useClientConfig } from "@/stores/clientConfig";
@@ -25,22 +28,37 @@ export default function NewReceiptPage() {
   const time = useTimeFormat();
   const categories = useCategories();
   const maxBytes = useClientConfig((state) => state.config?.limits.attachment_max_bytes);
+  const maxImages = useClientConfig((state) => state.config?.limits.receipt_max_images ?? 1);
   const keepDays = useClientConfig((state) => state.config?.limits.receipt_keep_days);
   const open = useApi(loadReceipts);
   const [category, setCategory] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
+  // 选好、还没交的几张（按顺序）；编号只在本页用
+  const [picked, setPicked] = useState<{ key: string; file: File }[]>([]);
+  const pickedFiles = useMemo(() => new Map(picked.map((item) => [item.key, item.file])), [picked]);
+  const loadPicked = useCallback((key: string) => Promise.resolve(pickedFiles.get(key) ?? new Blob()), [pickedFiles]);
 
-  const send = async (file: File | undefined) => {
-    if (!file) return;
-    if (maxBytes && file.size > maxBytes) {
+  const pick = (files: File[]) => {
+    const images = files.filter((file) => file.type.startsWith("image/"));
+    if (maxBytes && images.some((file) => file.size > maxBytes)) {
       showToast(t("imageTooLarge", { mb: Math.floor(maxBytes / 1024 / 1024) }));
       return;
     }
+    const room = maxImages - picked.length;
+    if (images.length > room) showToast(t("images.tooMany", { max: maxImages }));
+    setPicked([...picked, ...images.slice(0, Math.max(room, 0)).map((file) => ({ key: crypto.randomUUID(), file }))]);
+  };
+
+  const send = async () => {
+    if (!picked.length) return;
     setBusy(true);
     try {
-      const receipt = await uploadReceipt(file, { ...(category ? { category } : {}), ...(note.trim() ? { note: note.trim() } : {}) });
+      const receipt = await uploadReceiptImages(
+        picked.map((item) => item.file),
+        { ...(category ? { category } : {}), ...(note.trim() ? { note: note.trim() } : {}) },
+      );
       router.push(`/expenses/receipt/${receipt.receipt_id}`);
     } catch (failure) {
       showToast(problemMessage(failure));
@@ -61,15 +79,47 @@ export default function NewReceiptPage() {
         onDrop={(event) => {
           event.preventDefault();
           setDragging(false);
-          void send([...event.dataTransfer.files].find((file) => file.type.startsWith("image/")));
+          pick([...event.dataTransfer.files]);
         }}
       >
         {busy ? <Spinner large /> : <Upload size={32} aria-hidden />}
         <span className="b">{busy ? t("uploading") : t("dropTitle")}</span>
-        <span className="sub">{t("dropHint")}</span>
+        <span className="sub">{t("dropHint", { max: maxImages })}</span>
         <span className="btn sm solid mt-1.5">{t("pick")}</span>
-        <input type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={busy} onChange={(event) => void send(event.target.files?.[0])} />
+        <input
+          type="file"
+          accept={imageTypes}
+          multiple
+          hidden
+          disabled={busy || picked.length >= maxImages}
+          onChange={(event) => {
+            pick([...(event.target.files ?? [])]);
+            event.target.value = "";
+          }}
+        />
       </label>
+      {picked.length > 0 && (
+        <Card title={t("images.pickedTitle", { count: picked.length })} className="mt-4">
+          <p className="sub mb-3">{t("images.pickedHint")}</p>
+          <ImageStrip
+            grid
+            ids={picked.map((item) => item.key)}
+            load={loadPicked}
+            busy={busy}
+            onMove={(from, to) => setPicked(moved(picked, from, to))}
+            onRemove={(key) => setPicked(picked.filter((item) => item.key !== key))}
+            onAdd={(file) => pick([file])}
+          />
+          <div className="actions">
+            <Button kind="solid" disabled={busy} onClick={() => void send()}>
+              {t("images.send", { count: picked.length })}
+            </Button>
+            <Button kind="plain" disabled={busy} onClick={() => setPicked([])}>
+              {t("images.clear")}
+            </Button>
+          </div>
+        </Card>
+      )}
       <Card title={t("hintTitle")} className="mt-4">
         <div className="form-grid">
           <Field label={t("form.category")}>

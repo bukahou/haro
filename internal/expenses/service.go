@@ -11,11 +11,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
-	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/fieldissue"
 	"github.com/bukahou/haro/internal/money"
@@ -39,6 +39,9 @@ type Service struct {
 	now      func() time.Time
 	logger   *slog.Logger
 	slots    chan struct{} // 同时解析几张
+	// 在后台解析的小票：编号 → 那一次的 revision 和取消。改了图要重新读时先取消上一次（只按最后一次的图读）
+	parseMu sync.Mutex
+	parses  map[string]parseRun
 	// 按意思找（见 meaning.go）：embedder 为 nil 时只按文字找
 	embedder Embedder
 	index    *vectorindex.Index[vectorKey]
@@ -65,7 +68,7 @@ func NewService(lifetime context.Context, opts Options) *Service {
 	}
 	return &Service{lifetime: lifetime, store: opts.Store, images: opts.Images, parser: opts.Parser, location: cmp.Or(opts.Location, time.Local),
 		now: now, logger: opts.Logger.With("component", "expenses"), slots: make(chan struct{}, parseConcurrency),
-		embedder: opts.Embedder, index: newVectorIndex(), wake: make(chan struct{}, 1)}
+		embedder: opts.Embedder, index: newVectorIndex(), wake: make(chan struct{}, 1), parses: map[string]parseRun{}}
 }
 
 // SearchesByMeaning 表示搜账目时也按意思找（配了嵌入服务）。
@@ -110,11 +113,7 @@ func (s *Service) Prune(ctx context.Context) error {
 		if err := s.store.dropReceipt(ctx, receipt.ID); err != nil {
 			return err
 		}
-		if receipt.Status != StatusConfirmed {
-			if err := s.images.Remove(receipt.AttachmentID); err != nil {
-				s.logger.Warn("删过期小票的原图出错（记录已删）", "receipt", receipt.ID, "err", err)
-			}
-		}
+		s.removeImages(receipt.Images, "过期的小票", receipt.ID) // 入账了的小票，图已经跟着账目走了（这里是空的）
 	}
 	if len(stale) > 0 {
 		s.logger.Info("清掉过期的小票", "receipts", len(stale))
@@ -122,8 +121,13 @@ func (s *Service) Prune(ctx context.Context) error {
 	return nil
 }
 
-// Upload 交一张小票（图片：JPEG / PNG / WebP）：存成 JPEG、开始在后台解析，返回小票（状态 parsing）。
-func (s *Service) Upload(ctx context.Context, person string, data []byte, hint Hint) (Receipt, error) {
+// Upload 交一笔：1–MaxImages 张图（JPEG / PNG / WebP，按顺序：一张长小票分几段拍、小票加刷卡单……），存成 JPEG、
+// 开始在后台把几张一起读成一份草稿，返回小票（状态 parsing）。
+func (s *Service) Upload(ctx context.Context, person string, images [][]byte, hint Hint) (Receipt, error) {
+	if len(images) == 0 || len(images) > MaxImages {
+		return Receipt{}, fieldissue.InBody(ErrInvalid, "maxItems", map[string]string{"limit": strconv.Itoa(MaxImages)},
+			fmt.Sprintf("一笔要 1 到 %d 张图", MaxImages), "images")
+	}
 	if hint.Category != "" {
 		if ok, err := s.knownCategory(ctx, person, hint.Category); err != nil {
 			return Receipt{}, err
@@ -140,54 +144,59 @@ func (s *Service) Upload(ctx context.Context, person string, data []byte, hint H
 	} else if pending >= MaxPending {
 		return Receipt{}, ErrTooMany
 	}
-	encoded, _, _, err := attachments.Normalize(data)
-	if err != nil {
-		return Receipt{}, err
-	}
 	id, err := randomID()
 	if err != nil {
 		return Receipt{}, err
 	}
-	attachment, err := randomID()
+	stored, err := s.storeImages(images)
 	if err != nil {
 		return Receipt{}, err
 	}
-	if err := s.images.Write(attachment, encoded); err != nil {
-		return Receipt{}, err
-	}
 	now := s.now().UTC().Truncate(time.Second)
-	receipt := Receipt{ID: id, Person: person, AttachmentID: attachment, CategoryHint: hint.Category, NoteHint: strings.TrimSpace(hint.Note),
+	receipt := Receipt{ID: id, Person: person, Images: stored, CategoryHint: hint.Category, NoteHint: strings.TrimSpace(hint.Note),
 		Status: StatusParsing, CreatedAt: now, UpdatedAt: now}
 	if err := s.store.insertReceipt(ctx, receipt); err != nil {
-		return Receipt{}, errors.Join(err, s.images.Remove(attachment))
+		s.removeImages(stored, "没存成的小票", id)
+		return Receipt{}, err
 	}
 	go s.parse(receipt)
 	return receipt, nil
 }
 
-// parse 在后台解析一张小票（同时最多 parseConcurrency 张），结果存回小票。
+// parse 在后台把一张小票的几张图一起读成草稿（同时最多 parseConcurrency 张），结果存回小票。
+// 同一张小票又改了图（又开始了一次）时这次取消、结果不存：只按最后一次的图读。
 func (s *Service) parse(receipt Receipt) {
+	superseded, stop := context.WithCancel(s.lifetime)
+	defer stop()
+	s.beginParse(receipt, stop)
+	defer s.endParse(receipt)
 	select {
 	case s.slots <- struct{}{}:
-	case <-s.lifetime.Done():
+	case <-superseded.Done():
 		return
 	}
 	defer func() { <-s.slots }()
-	ctx, cancel := context.WithTimeout(s.lifetime, parseTimeout)
+	ctx, cancel := context.WithTimeout(superseded, parseTimeout)
 	defer cancel()
-	image, err := s.images.Read(receipt.AttachmentID)
-	if err != nil {
-		s.finishParse(receipt, nil, FailureUnreadable, err)
-		return
+	images := make([][]byte, 0, len(receipt.Images))
+	for _, id := range receipt.Images {
+		image, err := s.images.Read(id)
+		if err != nil {
+			s.finishParse(receipt, nil, FailureUnreadable, err)
+			return
+		}
+		images = append(images, image)
 	}
 	categories, err := s.Categories(ctx, receipt.Person)
 	if err != nil {
 		s.finishParse(receipt, nil, FailureUnavailable, err)
 		return
 	}
-	draft, err := s.parser.Parse(brain.WithBillingPerson(ctx, receipt.Person), image, categories, Hint{Category: receipt.CategoryHint, Note: receipt.NoteHint})
+	draft, err := s.parser.Parse(brain.WithBillingPerson(ctx, receipt.Person), images, categories, Hint{Category: receipt.CategoryHint, Note: receipt.NoteHint})
 	switch {
 	case s.lifetime.Err() != nil: // 服务端在停：留着 parsing，重启后接着解析
+		return
+	case superseded.Err() != nil: // 又改了图：按新的那次读
 		return
 	case errors.Is(err, ErrUnreadable):
 		s.finishParse(receipt, nil, FailureUnreadable, nil)
@@ -227,13 +236,13 @@ func (s *Service) Receipt(ctx context.Context, person, id string) (Receipt, erro
 	return receipt, nil
 }
 
-// ReceiptImage 是这个人一张小票的原图（JPEG）。
-func (s *Service) ReceiptImage(ctx context.Context, person, id string) ([]byte, error) {
+// ReceiptImage 是这个人一张小票的一张原图（JPEG）：imageID 为空时是第一张；入账了的小票，图在账目那边（ErrNotFound）。
+func (s *Service) ReceiptImage(ctx context.Context, person, id, imageID string) ([]byte, error) {
 	receipt, err := s.Receipt(ctx, person, id)
 	if err != nil {
 		return nil, err
 	}
-	return s.images.Read(receipt.AttachmentID)
+	return s.imageIn(receipt.Images, imageID)
 }
 
 // Confirm 交回（可能改过的）草稿：校验后入账，小票标成已入账。解析中、解析失败、已经入账的不行（ErrState）。
@@ -249,8 +258,8 @@ func (s *Service) Confirm(ctx context.Context, person, id string, draft Draft) (
 	if err != nil {
 		return Expense{}, err
 	}
-	expense.AttachmentID = receipt.AttachmentID
-	if err := s.store.confirm(ctx, receipt.ID, draft, expense); err != nil {
+	expense.Images = receipt.Images
+	if err := s.store.confirm(ctx, receipt.ID, receipt.Revision, draft, expense); err != nil {
 		return Expense{}, err
 	}
 	s.poke()
@@ -266,9 +275,7 @@ func (s *Service) Discard(ctx context.Context, person, id string) error {
 	if err := s.store.deleteReceipt(ctx, id); err != nil {
 		return err
 	}
-	if err := s.images.Remove(receipt.AttachmentID); err != nil {
-		s.logger.Warn("删小票的原图出错（小票已删）", "receipt", id, "err", err)
-	}
+	s.removeImages(receipt.Images, "作废的小票", id)
 	return nil
 }
 
@@ -381,16 +388,13 @@ func (s *Service) Expense(ctx context.Context, person, id string) (Expense, erro
 	return expense, nil
 }
 
-// ExpenseImage 是一笔账的原图（手记的没有：ErrNotFound）。
-func (s *Service) ExpenseImage(ctx context.Context, person, id string) ([]byte, error) {
+// ExpenseImage 是一笔账的一张原图：imageID 为空时是第一张（没有图的：ErrNotFound）。
+func (s *Service) ExpenseImage(ctx context.Context, person, id, imageID string) ([]byte, error) {
 	expense, err := s.Expense(ctx, person, id)
 	if err != nil {
 		return nil, err
 	}
-	if expense.AttachmentID == "" {
-		return nil, ErrNotFound
-	}
-	return s.images.Read(expense.AttachmentID)
+	return s.imageIn(expense.Images, imageID)
 }
 
 // Expenses 是这个人符合条件的账目（新的在前）。
@@ -426,7 +430,7 @@ func (s *Service) Search(ctx context.Context, person, text string) ([]Expense, e
 	return found[:min(len(found), SearchLimit)], nil
 }
 
-// Update 整笔替换（原图、建的时间不变）。
+// Update 整笔替换内容（图、建的时间不变；图另有接口改）。
 func (s *Service) Update(ctx context.Context, person, id string, draft Draft) (Expense, error) {
 	original, err := s.Expense(ctx, person, id)
 	if err != nil {
@@ -436,7 +440,7 @@ func (s *Service) Update(ctx context.Context, person, id string, draft Draft) (E
 	if err != nil {
 		return Expense{}, err
 	}
-	updated.ID, updated.AttachmentID, updated.CreatedAt = original.ID, original.AttachmentID, original.CreatedAt
+	updated.ID, updated.Images, updated.CreatedAt = original.ID, original.Images, original.CreatedAt
 	if err := s.store.putExpense(ctx, updated); err != nil {
 		return Expense{}, err
 	}
@@ -455,11 +459,7 @@ func (s *Service) Delete(ctx context.Context, person, id string) error {
 		return err
 	}
 	s.index.Remove(vectorKey{expense.Person, id})
-	if expense.AttachmentID != "" {
-		if err := s.images.Remove(expense.AttachmentID); err != nil {
-			s.logger.Warn("删原图出错（账目已删）", "expense", id, "err", err)
-		}
-	}
+	s.removeImages(expense.Images, "删掉的账目", id)
 	return nil
 }
 

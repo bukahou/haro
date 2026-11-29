@@ -30,8 +30,11 @@ const (
 	MaxNoteRunes     = 1000
 	parseConcurrency = 2  // 同时解析几张（所有人一起）
 	MaxPending       = 10 // 一个人同时在解析的小票最多几张
-	SearchLimit      = 50 // 搜账目一次最多给几笔
-	parseTimeout     = 2 * time.Minute
+	// MaxImages：一笔最多几张图（一张长小票分几段拍、小票加刷卡单、订单页……）。模型一次看的图越多越慢越贵；
+	// App 经 client-config 拿到它。来历：用户 2026-11-29「照推荐」（5 张）
+	MaxImages    = 5
+	SearchLimit  = 50 // 搜账目一次最多给几笔
+	parseTimeout = 2 * time.Minute
 	// ReceiptRetention：交上来以后这么久还没确认的小票连原图一起删；确认过的小票记录也删（原图跟着账目走，留着）。
 	// App 经 client-config 拿到它（按天）
 	ReceiptRetention = 30 * 24 * time.Hour
@@ -44,6 +47,9 @@ var (
 	ErrInvalid  = errors.New("账目不合规")
 	ErrState    = errors.New("这张小票现在不能这样做（还在解析、已经入账、或者解析失败了）")
 	ErrTooMany  = errors.New("在解析的小票太多了，等解析完再交")
+	// ErrImageLimit：这一笔的图已经到了 MaxImages 张；ErrLastImage：小票至少要留一张图（全不要了就作废这张小票）
+	ErrImageLimit = errors.New("这一笔的图已经够多了")
+	ErrLastImage  = errors.New("小票至少要留一张图")
 )
 
 // Item 是一行明细。金额是原始币种；数量、税率可以没有（零值）。
@@ -79,15 +85,18 @@ type DraftItem struct {
 	TaxRate   string `json:"tax_rate,omitempty"`
 }
 
-// Receipt 是交上来的一张小票。
+// Receipt 是交上来的一笔：一张或几张图（按顺序）读成一份草稿。入账后图跟着账目走（Images 变空）。
 type Receipt struct {
-	ID, Person, AttachmentID string
-	CategoryHint, NoteHint   string
-	Status                   string
-	Draft                    *Draft
-	Failure                  string
-	ExpenseID                string
-	CreatedAt, UpdatedAt     time.Time
+	ID, Person             string
+	Images                 []string // 原图的编号（按顺序）
+	CategoryHint, NoteHint string
+	Status                 string
+	Draft                  *Draft
+	Failure                string
+	ExpenseID              string
+	// Revision：图每改一次加一。后台解析带着开始时的号，存结果时号不对（中途又改了图）就不存：只按最后一次的图读
+	Revision             int64
+	CreatedAt, UpdatedAt time.Time
 }
 
 // AwaitsOwner 表示这张小票在等主人处理：解析好了等确认，或者没解析成、要重拍或重交（还在解析的不算）。
@@ -105,7 +114,7 @@ type Expense struct {
 	PaymentMethod        string
 	Category, Note       string
 	Items                []Item
-	AttachmentID         string // 原图；手记的为空
+	Images               []string // 原图的编号（按顺序）；手记的可以没有
 	CreatedAt, UpdatedAt time.Time
 }
 

@@ -82,7 +82,8 @@
       "field.category": "没有这个分类",
       "field.currency": "不认识这个币种（要 ISO 4217 的代码，例如 JPY）",
       "field.amount": "不是金额（十进制数，小数位不能超过这个币种的）",
-      "field.number": "不是数字"
+      "field.number": "不是数字",
+      "field.images_order": "要是这一笔现有的图，每张正好一次"
     },
     "ja": {
       "purpose.chat": "会話",
@@ -165,7 +166,8 @@
       "field.category": "この分類はありません",
       "field.currency": "通貨が認識できません（ISO 4217 のコード、例：JPY）",
       "field.amount": "金額ではありません（10 進数、小数の桁はその通貨まで）",
-      "field.number": "数値ではありません"
+      "field.number": "数値ではありません",
+      "field.images_order": "このレシートの画像を、それぞれ 1 回ずつ並べてください"
     },
     "en": {
       "purpose.chat": "Chat",
@@ -248,7 +250,8 @@
       "field.category": "no such category",
       "field.currency": "is not a known currency (use an ISO 4217 code such as JPY)",
       "field.amount": "is not an amount (decimal, no more fraction digits than the currency allows)",
-      "field.number": "is not a number"
+      "field.number": "is not a number",
+      "field.images_order": "must list each of this entry's images exactly once"
     }
   }
 }

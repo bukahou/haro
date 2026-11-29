@@ -22,6 +22,7 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/buildinfo"
 	"github.com/bukahou/haro/internal/conversationstore"
+	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
@@ -195,6 +196,10 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 	mux.Handle(receiptUploadPattern, limiter.wrap(http.HandlerFunc(server.uploadReceipt), server))
 	mux.Handle(receiptImagePattern, limiter.wrap(http.HandlerFunc(server.getReceiptImage), server))
 	mux.Handle(expenseImagePattern, limiter.wrap(http.HandlerFunc(server.getExpenseImage), server))
+	mux.Handle(receiptAddImagePattern, limiter.wrap(http.HandlerFunc(server.addReceiptImage), server))
+	mux.Handle(receiptImageByIDPattern, limiter.wrap(http.HandlerFunc(server.getReceiptImageByID), server))
+	mux.Handle(expenseAddImagePattern, limiter.wrap(http.HandlerFunc(server.addExpenseImage), server))
+	mux.Handle(expenseImageByIDPattern, limiter.wrap(http.HandlerFunc(server.getExpenseImageByID), server))
 	mux.Handle(PathPrefix, limiter.wrap(validator(generated), server))
 	// 跨域套在限流外面：被限流、出错的回答也带上跨域的头，网页版才读得到 429 / problem（预检由 cors 直接回）
 	withCrossOrigin, err := crossOrigin(spec, opts.WebURL, mux)
@@ -209,15 +214,20 @@ var largeBodies = func() *http.ServeMux {
 	routes := http.NewServeMux()
 	routes.Handle(uploadPattern, http.NotFoundHandler())
 	routes.Handle(receiptUploadPattern, http.NotFoundHandler())
+	routes.Handle(receiptAddImagePattern, http.NotFoundHandler())
+	routes.Handle(expenseAddImagePattern, http.NotFoundHandler())
 	routes.Handle(syncPattern, http.NotFoundHandler())
 	return routes
 }()
 
-// bodyLimit 是这个请求的请求体上限：传图片、交小票的 attachmentMaxBytes，同步系统日历的 syncMaxBytes，其余 maxBodyBytes。
+// bodyLimit 是这个请求的请求体上限：传一张图片的 attachmentMaxBytes，交一笔（最多几张图，multipart）的乘上张数再留点余量，
+// 同步系统日历的 syncMaxBytes，其余 maxBodyBytes。
 func bodyLimit(r *http.Request) int64 {
 	switch _, pattern := largeBodies.Handler(r); pattern {
-	case uploadPattern, receiptUploadPattern:
+	case uploadPattern, receiptAddImagePattern, expenseAddImagePattern:
 		return attachmentMaxBytes
+	case receiptUploadPattern:
+		return attachmentMaxBytes*expenses.MaxImages + maxBodyBytes // multipart 的分隔、各部分的头
 	case syncPattern:
 		return syncMaxBytes
 	}
