@@ -5,11 +5,12 @@ import { Search } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useCallback } from "react";
 
 import { searchTurns } from "@/api/generated/conversations/conversations";
 import { useConversationTitle } from "@/components/chat/ConversationList";
 import { Markdown } from "@/components/chat/Markdown";
+import { SearchField } from "@/components/SearchField";
 import { Empty, Failure, Group, Loading, Page } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
@@ -51,23 +52,13 @@ function SearchPanel() {
   const t = useTranslations("chat");
   const router = useRouter();
   const q = useSearchParams().get("q")?.trim() ?? "";
-  const [input, setInput] = useState(q);
   return (
     <Page title={t("searchTitle")} back="/chat">
-      <label className="search mx-0 mb-4" style={{ background: "var(--card)" }}>
-        <Search size={18} aria-hidden />
-        <input
-          placeholder={t("searchPlaceholder")}
-          aria-label={t("searchPlaceholder")}
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing && input.trim()) {
-              router.replace(`/chat/search?${new URLSearchParams({ q: input.trim() }).toString()}`);
-            }
-          }}
-        />
-      </label>
+      <SearchField
+        initial={q}
+        placeholder={t("searchPlaceholder")}
+        onSearch={(next) => next && router.replace(`/chat/search?${new URLSearchParams({ q: next }).toString()}`)}
+      />
       {q && <Results key={q} q={q} />}
     </Page>
   );

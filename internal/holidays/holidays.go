@@ -157,6 +157,31 @@ func (c *Calendar) Holiday(day time.Time) (name string, ok bool) {
 	return holiday.Name, true
 }
 
+// Day 是一个节假日：哪天（那一天 UTC 的零点，只看年月日）、库里的名字、是不是补休（原本的那天落在周日等，挪到这一天休）。
+type Day struct {
+	Date       time.Time
+	Name       string
+	Substitute bool
+}
+
+// Between 是 [from, to) 这几天里的节假日（按日期，先后排）；from、to 只看年月日。
+func (c *Calendar) Between(from, to time.Time) []Day {
+	var days []Day
+	for day := dateOf(from); day.Before(dateOf(to)); day = day.AddDate(0, 0, 1) {
+		actual, observed, holiday := c.cal.IsHoliday(day)
+		if holiday == nil || !actual && !observed {
+			continue
+		}
+		days = append(days, Day{Date: day, Name: holiday.Name, Substitute: !actual})
+	}
+	return days
+}
+
+// dateOf 是 t 的年月日（UTC 的零点）。
+func dateOf(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+}
+
 // Brief 是给模型的说明：今天、明天是节假日时各一行，都不是时没有（平常不多占地方）。按服务端的时区算日期，
 // 和每轮告诉模型的「现在是……」一致。
 func (c *Calendar) Brief(string) []string {

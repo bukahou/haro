@@ -399,6 +399,10 @@ func serve(ctx context.Context, settings config.ServerSettings, components brain
 	}
 	logger.Info("haro-server 启动", "version", buildinfo.Version, "listen", listener.Addr().String(), "public", public,
 		"model", activeModel(settings), "tts", settings.TTS, "personas", len(options.Personas), "terminal_max_online", settings.TerminalMaxOnline)
+	if settings.LLMProvider != config.LLMLocal && settings.CloudLLMAPI == config.CloudAPIAnthropic { // 思考和力度只有 anthropic 的接口认
+		logger.Info("前台模型的思考", "thinking", settings.CloudLLMThinking, "effort", settings.CloudLLMEffort,
+			"max_tokens", settings.CloudMaxTokens, "cache_ttl", settings.CloudLLMCacheTTL)
+	}
 	if _, err := graceful.ServeAll(ctx, endpoints, graceful.Timing{Shutdown: shutdownRequests, Drain: shutdownSessions},
 		logger); err != nil {
 		return err

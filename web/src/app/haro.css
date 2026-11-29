@@ -198,6 +198,8 @@ a.row:hover, button.row:hover { background: var(--fill); }
 .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: #fff; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field > span { font-size: 13px; color: var(--muted); }
+.field > span.field-error, .field-error { font-size: 13px; color: var(--danger); }
+.field.invalid .input, .input.invalid { border-color: var(--danger); }
 .input, select.input, textarea.input {
   width: 100%; min-height: 42px; border-radius: 10px; background: var(--tile); border: 1.5px solid var(--line); padding: 9px 12px; font-size: 15px;
 }

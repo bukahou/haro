@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,8 +116,21 @@ func TestCalendarOverHTTP(t *testing.T) {
 	}
 	bad := fmt.Sprintf(`{"title":"错","start":%q,"end":%q,"all_day":false,"rrule":"FREQ=NEVER","alerts":[],"alert_terminal":true,"alert_phone":true}`,
 		start.Format(time.RFC3339), start.Format(time.RFC3339))
-	if status, body := f.call(t, "POST", "/api/v1/calendar/events", key, bad); status != 400 || body["code"] != "validation_failed" {
-		t.Errorf("不合规的规则：%d %v", status, body)
+	if status, body := f.call(t, "POST", "/api/v1/calendar/events", key, bad); status != 400 || body["code"] != "validation_failed" ||
+		problemErrors(body)["#/rrule"] == "" {
+		t.Errorf("不合规的规则（errors 指出 rrule）：%d %v", status, body)
+	}
+	// 业务规则查出来的错也指出是哪一项（领域包的 fieldissue → errors）
+	backwards := fmt.Sprintf(`{"title":"倒着","start":%q,"end":%q,"all_day":false,"alerts":[],"alert_terminal":false,"alert_phone":false}`,
+		start.Format(time.RFC3339), start.Add(-time.Hour).Format(time.RFC3339))
+	if status, body := f.call(t, "POST", "/api/v1/calendar/events", key, backwards); status != 400 ||
+		problemErrors(body)["#/end"] != "不能早于 start" {
+		t.Errorf("结束早于开始：%d %v", status, body)
+	}
+	span := "/api/v1/calendar/occurrences?from=" + start.Format(time.RFC3339) + "&to=" + start.AddDate(0, 4, 0).Format(time.RFC3339)
+	if status, body := f.call(t, "GET", strings.ReplaceAll(span, "+", "%2B"), key, ""); status != 400 ||
+		problemErrors(body)["to"] != "离 from 最多 92 天" {
+		t.Errorf("一次查太长：%d %v", status, body)
 	}
 	if status, _ := f.call(t, "DELETE", "/api/v1/calendar/events/"+id, key, ""); status != 204 {
 		t.Errorf("删：%d", status)

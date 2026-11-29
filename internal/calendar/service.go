@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bukahou/haro/internal/fieldissue"
 	"github.com/bukahou/haro/internal/reminders"
 )
 
@@ -72,19 +73,28 @@ type Input struct {
 // validate 校验内容；全天的按日期对齐。
 func (s *Service) validate(input *Input) error {
 	input.Title = strings.TrimSpace(input.Title)
+	textLimit := map[string]string{"limit": strconv.Itoa(MaxTextRunes)}
 	switch {
 	case input.Title == "":
-		return fmt.Errorf("%w：标题不能为空", ErrInvalid)
+		return fieldissue.InBody(ErrInvalid, "required", nil, "标题不能为空", "title")
 	case utf8.RuneCountInString(input.Title) > MaxTitleRunes:
-		return fmt.Errorf("%w：标题最多 %d 字", ErrInvalid, MaxTitleRunes)
-	case utf8.RuneCountInString(input.Location) > MaxTextRunes || utf8.RuneCountInString(input.Notes) > MaxTextRunes:
-		return fmt.Errorf("%w：地点、备注最多 %d 字", ErrInvalid, MaxTextRunes)
+		return fieldissue.InBody(ErrInvalid, "maxLength", map[string]string{"limit": strconv.Itoa(MaxTitleRunes)},
+			fmt.Sprintf("标题最多 %d 字", MaxTitleRunes), "title")
+	case utf8.RuneCountInString(input.Location) > MaxTextRunes:
+		return fieldissue.InBody(ErrInvalid, "maxLength", textLimit, fmt.Sprintf("地点最多 %d 字", MaxTextRunes), "location")
+	case utf8.RuneCountInString(input.Notes) > MaxTextRunes:
+		return fieldissue.InBody(ErrInvalid, "maxLength", textLimit, fmt.Sprintf("备注最多 %d 字", MaxTextRunes), "notes")
 	case len(input.Alerts) > MaxAlerts:
-		return fmt.Errorf("%w：提醒最多 %d 个", ErrInvalid, MaxAlerts)
+		return fieldissue.InBody(ErrInvalid, "maxItems", map[string]string{"limit": strconv.Itoa(MaxAlerts)},
+			fmt.Sprintf("提醒最多 %d 个", MaxAlerts), "alerts")
 	}
-	for _, lead := range input.Alerts {
-		if lead < 0 || lead > MaxAlertLead {
-			return fmt.Errorf("%w：提醒最多提前 %d 天", ErrInvalid, int(MaxAlertLead.Hours()/24))
+	for i, lead := range input.Alerts {
+		switch {
+		case lead < 0:
+			return fieldissue.InBody(ErrInvalid, "minimum", map[string]string{"limit": "0"}, "提醒不能在开始之后", "alerts", strconv.Itoa(i))
+		case lead > MaxAlertLead:
+			return fieldissue.InBody(ErrInvalid, "maximum", map[string]string{"limit": strconv.Itoa(int(MaxAlertLead.Seconds()))},
+				fmt.Sprintf("提醒最多提前 %d 天", int(MaxAlertLead.Hours()/24)), "alerts", strconv.Itoa(i))
 		}
 	}
 	if input.AllDay {
@@ -96,7 +106,7 @@ func (s *Service) validate(input *Input) error {
 	} else {
 		input.Start, input.End = input.Start.UTC().Truncate(time.Second), input.End.UTC().Truncate(time.Second)
 		if input.End.Before(input.Start) {
-			return fmt.Errorf("%w：结束不能早于开始", ErrInvalid)
+			return fieldissue.InBody(ErrInvalid, "not_before", map[string]string{"other": "start"}, "结束不能早于开始", "end")
 		}
 	}
 	slices.Sort(input.Alerts)
@@ -259,7 +269,8 @@ func (s *Service) scopeKind(event Event, scope Scope) (string, error) {
 		return ScopeAll, nil
 	}
 	if scope.Kind != ScopeThis && scope.Kind != ScopeFuture {
-		return "", fmt.Errorf("%w：scope 只能是 all、this、future", ErrInvalid)
+		return "", fieldissue.InQuery(ErrInvalid, "scope", "enum", map[string]string{"allowed": ScopeAll + " / " + ScopeThis + " / " + ScopeFuture},
+			"scope 只能是 all、this、future")
 	}
 	if scope.Kind == ScopeFuture && !scope.At.After(event.Start) {
 		return ScopeAll, nil
@@ -269,7 +280,7 @@ func (s *Service) scopeKind(event Event, scope Scope) (string, error) {
 		return "", err
 	}
 	if next, ok := ex.after(scope.At.Add(-time.Second)); !ok || !next.Equal(scope.At.UTC()) {
-		return "", fmt.Errorf("%w：这条日程在那个时间没有一次", ErrInvalid)
+		return "", fieldissue.InQuery(ErrInvalid, "occurrence", "occurrence", nil, "这条日程在那个时间没有一次")
 	}
 	return scope.Kind, nil
 }

@@ -74,3 +74,26 @@ func TestUnknownCountry(t *testing.T) {
 		t.Errorf("不支持的代码应报错并列出支持的：%v", err)
 	}
 }
+
+// 一段时间里的节假日：按日期先后，补休标出来，to 那天不算。
+func TestBetween(t *testing.T) {
+	calendar, err := ForCountry("JP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	days := calendar.Between(day(t, "2026-05-01"), day(t, "2026-05-06"))
+	var got []string
+	for _, holiday := range days {
+		got = append(got, holiday.Date.Format(time.DateOnly))
+	}
+	if strings.Join(got, ",") != "2026-05-03,2026-05-04,2026-05-05" {
+		t.Errorf("五月头几天（到 5 日为止，不含 6 日）：%v", got)
+	}
+	if days := calendar.Between(day(t, "2026-05-06"), day(t, "2026-05-07")); len(days) != 1 || !days[0].Substitute ||
+		days[0].Name != "Constitution Memorial Day" {
+		t.Errorf("补休：%+v", days)
+	}
+	if days := calendar.Between(day(t, "2026-11-24"), day(t, "2026-11-24")); len(days) != 0 {
+		t.Errorf("空的一段：%+v", days)
+	}
+}

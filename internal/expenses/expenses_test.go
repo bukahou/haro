@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
 	"iter"
 	"log/slog"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -394,5 +397,147 @@ func TestSearch(t *testing.T) {
 	}
 	if found, _ := service.Search(ctx, "主人", "_"); len(found) != 0 {
 		t.Errorf("下划线照字面比：%+v", found)
+	}
+}
+
+// scriptedEmbedder 是嵌入服务的替身：每段文字的向量由测试指定（不按内容自己算）；没指定的报错；down 时一律连不上。
+type scriptedEmbedder struct {
+	mu      sync.Mutex
+	vectors map[string][]float32
+	down    bool
+}
+
+func (e *scriptedEmbedder) vector(text string) ([]float32, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.down {
+		return nil, errors.New("嵌入服务连不上")
+	}
+	if vector, ok := e.vectors[text]; ok {
+		return vector, nil
+	}
+	return nil, fmt.Errorf("测试没给「%s」的向量", text)
+}
+
+func (e *scriptedEmbedder) set(text string, vector []float32) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.vectors[text] = vector
+}
+
+func (e *scriptedEmbedder) EmbedQuery(_ context.Context, text string) ([]float32, error) {
+	return e.vector(text)
+}
+
+func (e *scriptedEmbedder) EmbedDocuments(_ context.Context, texts []string) ([][]float32, error) {
+	var vectors [][]float32
+	for _, text := range texts {
+		vector, err := e.vector(text)
+		if err != nil {
+			return nil, err
+		}
+		vectors = append(vectors, vector)
+	}
+	return vectors, nil
+}
+
+func (e *scriptedEmbedder) Model() string { return "test-embedding" }
+
+func expenseIDs(list []Expense) []string {
+	var ids []string
+	for _, expense := range list {
+		ids = append(ids, expense.ID)
+	}
+	return ids
+}
+
+// 按意思找：文字对不上（小票是日文、搜的是中文）也找得到；只找自己的；向量存在库里、重开时载入；改账后按新内容重算；
+// 删掉的不再出现；嵌入服务连不上时只按文字找、不报错。
+func TestSearchByMeaning(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenStore(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	files, err := attachments.OpenFiles(filepath.Join(t.TempDir(), "images"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedder := &scriptedEmbedder{vectors: map[string][]float32{"吸尘器": {1, 0.1}, "白菜": {0, 1}}}
+	service := NewService(ctx, Options{Store: store, Images: files, Parser: fakeParser{}, Location: time.UTC, Logger: quiet, Embedder: embedder})
+	add := func(person string, draft Draft, vector []float32) Expense {
+		t.Helper()
+		at := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+		draft.SpentAt, draft.Currency, draft.Total = &at, "JPY", "100"
+		expense, err := service.Create(ctx, person, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		embedder.set(meaningText(expense), vector)
+		return expense
+	}
+	cleaner := add("主人", Draft{Merchant: "ヨドバシカメラ", Items: []DraftItem{{Name: "掃除機", Amount: "100"}}}, []float32{1, 0})
+	groceries := add("主人", Draft{Merchant: "ロピア", Note: "週末の買い出し"}, []float32{0, 1})
+	others := add("别人", Draft{Merchant: "ビックカメラ", Items: []DraftItem{{Name: "掃除機", Amount: "100"}}}, []float32{1, 0})
+	if !service.loadVectors(ctx) {
+		t.Fatal("载入向量")
+	}
+	service.indexPending(ctx)
+
+	found, err := service.Search(ctx, "主人", "吸尘器")
+	if err != nil || !slices.Contains(expenseIDs(found), cleaner.ID) || slices.Contains(expenseIDs(found), others.ID) {
+		t.Fatalf("文字对不上也按意思找到、别人的不出现：%v %v", expenseIDs(found), err)
+	}
+
+	// 重开（服务端重启）：库里的向量载入，不用重算
+	reopened := NewService(ctx, Options{Store: store, Images: files, Parser: fakeParser{}, Location: time.UTC, Logger: quiet, Embedder: embedder})
+	if !reopened.loadVectors(ctx) || reopened.index.Len() != 3 {
+		t.Fatalf("重开时载入库里的向量：%d", reopened.index.Len())
+	}
+	if pending, err := store.unindexed(ctx, embedder.Model(), 10); err != nil || len(pending) != 0 {
+		t.Fatalf("都算过了：%d %v", len(pending), err)
+	}
+
+	// 改账：旧向量作废（不再拿来比），按新内容重算
+	updated, err := service.Update(ctx, "主人", cleaner.ID, Draft{Merchant: "ヨドバシカメラ", SpentAt: &cleaner.SpentAt, Currency: "JPY", Total: "100",
+		Items: []DraftItem{{Name: "白菜", Amount: "100"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := service.Search(ctx, "主人", "吸尘器"); slices.Contains(expenseIDs(found), cleaner.ID) {
+		t.Errorf("改过的账不再按旧的意思找到：%v", expenseIDs(found))
+	}
+	embedder.set(meaningText(updated), []float32{0, 1})
+	service.indexPending(ctx)
+	if hits := service.byMeaning(ctx, "主人", "白菜"); len(hits) != 2 || !slices.Contains(hits, cleaner.ID) {
+		t.Errorf("按新内容重算以后找得到：%v", hits)
+	}
+
+	// 删账：索引里也去掉
+	if err := service.Delete(ctx, "主人", groceries.ID); err != nil {
+		t.Fatal(err)
+	}
+	if hits := service.byMeaning(ctx, "主人", "白菜"); slices.Contains(hits, groceries.ID) {
+		t.Errorf("删掉的不再出现：%v", hits)
+	}
+
+	// 嵌入服务连不上：只按文字找，不报错
+	embedder.mu.Lock()
+	embedder.down = true
+	embedder.mu.Unlock()
+	if found, err := service.Search(ctx, "主人", "ヨドバシ"); err != nil || len(found) != 1 || found[0].ID != cleaner.ID {
+		t.Errorf("连不上嵌入服务时只按文字找：%v %v", expenseIDs(found), err)
+	}
+
+	// 彻底删账号：向量跟着删
+	if err := service.ErasePerson(ctx, "别人"); err != nil {
+		t.Fatal(err)
+	}
+	if vectors, _ := store.vectors(ctx, embedder.Model()); len(vectors) != 1 || vectors[0].ID != cleaner.ID {
+		t.Errorf("删账号时向量跟着删：%+v", vectors)
+	}
+	if service.index.Len() != 1 {
+		t.Errorf("索引里也去掉：%d", service.index.Len())
 	}
 }

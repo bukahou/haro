@@ -99,11 +99,25 @@ func TestHomeEndpoints(t *testing.T) {
 		body["place"] != nil || body["updated_at"] != nil {
 		t.Errorf("没设过：%d %v", status, body)
 	}
+	golden := "/api/v1/calendar/holidays?from=2026-05-01&to=2026-05-07"
+	status, holidays := f.call(t, "GET", golden, key, "")
+	days, _ := holidays["days"].([]any)
+	if status != 200 || holidays["country"] != "JP" || len(days) != 4 || days[0].(map[string]any)["date"] != "2026-05-03" ||
+		days[3].(map[string]any)["substitute"] != true {
+		t.Errorf("节假日按账号的国家（这里是配置里的 JP）：%d %v", status, holidays)
+	}
+	if status, body := f.call(t, "GET", "/api/v1/calendar/holidays?from=2026-05-07&to=2026-05-01", key, ""); status != 400 ||
+		problemErrors(body)["to"] != "要晚于 from" {
+		t.Errorf("to 不晚于 from：%d %v", status, body)
+	}
 	osaka := `{"place":{"name":"大阪市","country_code":"JP","latitude":34.69,"longitude":135.5},"holidays_country":"US"}`
 	status, body := f.call(t, "PUT", "/api/v1/me/home", key, osaka)
 	place, _ := body["place"].(map[string]any)
 	if status != 200 || body["holidays_country"] != "US" || place["name"] != "大阪市" || body["updated_at"] == nil {
 		t.Errorf("替换：%d %v", status, body)
+	}
+	if status, holidays := f.call(t, "GET", golden, key, ""); status != 200 || holidays["country"] != "US" {
+		t.Errorf("换了国家：%d %v", status, holidays)
 	}
 	for _, bad := range []string{`{"place":null,"holidays_country":"XX"}`,
 		`{"place":{"name":"错","latitude":91,"longitude":0},"holidays_country":null}`} {
@@ -114,6 +128,10 @@ func TestHomeEndpoints(t *testing.T) {
 	if status, body := f.call(t, "PUT", "/api/v1/me/home", key, `{"place":null,"holidays_country":null}`); status != 200 ||
 		body["place"] != nil || body["holidays_country"] != nil {
 		t.Errorf("清掉：%d %v", status, body)
+	}
+	if status, holidays := f.call(t, "GET", golden, key, ""); status != 200 || holidays["country"] != nil ||
+		len(holidays["days"].([]any)) != 0 {
+		t.Errorf("没设国家时没有节假日：%d %v", status, holidays)
 	}
 }
 

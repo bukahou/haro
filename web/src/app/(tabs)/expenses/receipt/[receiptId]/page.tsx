@@ -8,12 +8,13 @@ import { useCallback, useEffect, useState } from "react";
 
 import { confirmReceipt, discardReceipt, getReceipt, getReceiptImage } from "@/api/generated/expenses/expenses";
 import type { Receipt } from "@/api/generated/model";
-import { problemMessage } from "@/api/problem";
+import { fieldProblemsOf, problemMessage, type FieldProblems } from "@/api/problem";
 import { BlobImage } from "@/components/BlobImage";
 import { ExpenseForm, stateOfDraft } from "@/components/expenses/ExpenseForm";
 import { useCategories } from "@/components/expenses/useCategories";
 import { confirmDialog, showToast } from "@/components/overlay";
 import { Banner, Button, Failure, Loading, Page, Spinner } from "@/components/ui";
+import { useAccount } from "@/stores/account";
 
 const pollMillis = 2000;
 
@@ -25,6 +26,7 @@ export default function ReceiptPage() {
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [problems, setProblems] = useState<FieldProblems>({});
   const loadImage = useCallback(() => getReceiptImage(receiptId), [receiptId]);
 
   useEffect(() => {
@@ -55,6 +57,7 @@ export default function ReceiptPage() {
       cancel: t("common.cancel"),
       run: async () => {
         await discardReceipt(receiptId);
+        void useAccount.getState().refresh(); // 侧栏上待处理小票的红点
         router.replace("/expenses");
       },
     });
@@ -137,6 +140,7 @@ export default function ReceiptPage() {
             uncertain={receipt.draft.uncertain}
             categories={categories}
             busy={busy}
+            problems={problems}
             submitLabel={t("expenses.confirm")}
             secondary={
               <Button kind="plain" onClick={discard}>
@@ -147,9 +151,11 @@ export default function ReceiptPage() {
               setBusy(true);
               try {
                 const expense = await confirmReceipt(receiptId, input);
+                void useAccount.getState().refresh(); // 侧栏上待处理小票的红点
                 showToast(t("expenses.confirmed"));
                 router.replace(`/expenses/${expense.expense_id}`);
               } catch (failure) {
+                setProblems(fieldProblemsOf(failure));
                 showToast(problemMessage(failure));
                 setBusy(false);
               }

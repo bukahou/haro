@@ -53,6 +53,9 @@ func (s *Server) expensesProblem(ctx context.Context, what string, err error) pr
 	case errors.Is(err, expenses.ErrState), errors.Is(err, expenses.ErrTooMany):
 		return s.fail(ctx, http.StatusConflict, appapi.ErrorCodeConflict, nil)
 	case errors.Is(err, expenses.ErrInvalid):
+		if issue, ok := businessIssue(err); ok {
+			return s.invalid(ctx, issue)
+		}
 		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": err.Error()})
 	case errors.Is(err, attachments.ErrUnsupported):
 		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "image"})

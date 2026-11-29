@@ -5,7 +5,7 @@
 import { create } from "zustand";
 
 import { createConversation, listTurns, stopTurn, uploadAttachment } from "@/api/generated/conversations/conversations";
-import type { ChatEvent, ConfirmationCard, Conversation, ResearchCard, Turn } from "@/api/generated/model";
+import type { ChatEvent, ConfirmationCard, Conversation, ResearchCard, Turn, TurnPage } from "@/api/generated/model";
 import { problemMessage, problemOf } from "@/api/problem";
 import { decideStream, sendMessageStream, StreamCutError } from "@/api/stream";
 
@@ -77,6 +77,7 @@ interface ChatState {
   threads: Record<string, ThreadState>;
   load: (conversationId: string) => Promise<void>;
   loadOlder: (conversationId: string) => Promise<void>;
+  catchUp: (conversationId: string) => Promise<void>;
   start: (incognito: boolean) => Promise<Conversation>;
   send: (conversationId: string, text: string, image: File | null) => Promise<void>;
   decide: (conversationId: string, actionId: string, confirm: boolean) => Promise<void>;
@@ -135,9 +136,9 @@ export const useChat = create<ChatState>((set, get) => {
       });
     }
     patchLive(conversationId, { answering: false });
-    // 收下了的这一轮以服务端存的为准（含工具和卡片）：重新读最新一页；没收下的那句留着，可以重发
+    // 收下了的这一轮以服务端存的为准（含工具和卡片）：接着读新的几轮；没收下的那句留着，可以重发
     if (accepted || !thread(conversationId).live?.notSent) {
-      await get().load(conversationId);
+      await get().catchUp(conversationId);
       const settled = thread(conversationId).live;
       if (settled && !settled.failure && !settled.ending) {
         if (settled.imageURL) URL.revokeObjectURL(settled.imageURL);
@@ -175,6 +176,27 @@ export const useChat = create<ChatState>((set, get) => {
         patch(conversationId, { turns: [...page.turns, ...thread(conversationId).turns], nextBefore: page.next_before, loadingOlder: false });
       } catch (failure) {
         patch(conversationId, { loadingOlder: false, error: problemMessage(failure) });
+      }
+    },
+
+    // catchUp 只读手上最后一轮起新的（listTurns 的 after）：最后一轮也重读（读的时候可能还没答完），更早的不动。
+    // 还没读过时读最新一页。
+    catchUp: async (conversationId) => {
+      const current = thread(conversationId);
+      const last = current.turns.at(-1);
+      if (!current.loaded || !last) return get().load(conversationId);
+      try {
+        const fresh: Turn[] = [];
+        let after: number | null = Math.max(last.seq - 1, 0);
+        while (after !== null) {
+          const page: TurnPage = await listTurns(conversationId, { after });
+          fresh.push(...page.turns);
+          after = page.next_after ?? null;
+        }
+        const kept = thread(conversationId).turns.filter((turn) => turn.seq < last.seq);
+        patch(conversationId, { turns: [...kept, ...fresh], error: null });
+      } catch (failure) {
+        patch(conversationId, { error: problemMessage(failure) });
       }
     },
 

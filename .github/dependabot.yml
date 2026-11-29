@@ -43,6 +43,10 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
+    ignore:
+      # TypeScript 7：typescript-eslint 还不支持（lint 直接报错退出）；它支持以后去掉这一条
+      - dependency-name: typescript
+        versions: [">=7"]
     groups:
       web:
         patterns: ["*"]

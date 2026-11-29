@@ -1,17 +1,17 @@
 "use client";
 
 // 日历：月视图（点一天看当天的安排）和列表（今天起 30 天）。haro 自己的日程能改；从系统日历同步进来的只读。
-// 重复的日程由后端展开成每一次（occurrences），这里只按天摆。
+// 重复的日程由后端展开成每一次（occurrences），这里只按天摆；节假日（按账号设的国家）由后端给，月视图里标红。
 import clsx from "clsx";
 import { Bell, ChevronLeft, ChevronRight, Plus, RefreshCw, Repeat } from "lucide-react";
 import Link from "next/link";
 import { useFormatter, useTranslations } from "next-intl";
 import { useCallback, useMemo, useState } from "react";
 
-import { listOccurrences } from "@/api/generated/calendar/calendar";
-import type { Occurrence } from "@/api/generated/model";
+import { listHolidays, listOccurrences } from "@/api/generated/calendar/calendar";
+import type { Holiday, Occurrence } from "@/api/generated/model";
 import { occurrenceHref, useRepeatLabel } from "@/components/calendar/repeat";
-import { Button, Empty, Failure, IconButton, Loading, Page, SecTitle, Seg } from "@/components/ui";
+import { Button, Empty, Failure, IconButton, Loading, Page, SecTitle, Seg, Tag } from "@/components/ui";
 import { addDays, dateOfKey, daysOf, monthCells, rangeOf, timeOf, todayKey, type DayKey } from "@/lib/calendarDays";
 import { useApi } from "@/lib/useApi";
 
@@ -72,13 +72,16 @@ function OccurrenceRow({ occurrence }: { occurrence: Occurrence }) {
   );
 }
 
-function DayList({ day, occurrences }: { day: DayKey; occurrences: Occurrence[] }) {
+function DayList({ day, occurrences, holiday }: { day: DayKey; occurrences: Occurrence[]; holiday?: Holiday }) {
   const t = useTranslations("calendar");
   const format = useFormatter();
   return (
     <>
       <div className="between px-1 pt-0.5 pb-2.5">
-        <span className="b">{format.dateTime(dateOfKey(day), { month: "long", day: "numeric", weekday: "short" })}</span>
+        <span className="hstack">
+          <span className="b">{format.dateTime(dateOfKey(day), { month: "long", day: "numeric", weekday: "short" })}</span>
+          {holiday && <Tag tone="danger">{holidayName(t, holiday)}</Tag>}
+        </span>
         <Button small href={`/calendar/new?date=${day}`} icon={Plus}>
           {t("new")}
         </Button>
@@ -95,6 +98,10 @@ function DayList({ day, occurrences }: { day: DayKey; occurrences: Occurrence[] 
     </>
   );
 }
+
+// 节假日的名字（后端给的是节假日库里的名字）；补休加上说明
+const holidayName = (t: ReturnType<typeof useTranslations<"calendar">>, holiday: Holiday) =>
+  holiday.substitute ? t("substituteHoliday", { name: holiday.name }) : holiday.name;
 
 function byDay(occurrences: Occurrence[]): Map<DayKey, Occurrence[]> {
   const map = new Map<DayKey, Occurrence[]>();
@@ -120,6 +127,9 @@ function MonthView({ year, month, selected, onSelect, onMonth }: { year: number;
   }, [cells]);
   const { data, error, loading } = useApi(load);
   const days = useMemo(() => byDay(data ?? []), [data]);
+  // 节假日只是标记：读不到时不标，不挡日程
+  const holidays = useApi(useCallback(() => listHolidays({ from: cells[0], to: addDays(cells[cells.length - 1], 1) }), [cells]));
+  const holidayOf = useMemo(() => new Map((holidays.data?.days ?? []).map((holiday) => [holiday.date, holiday])), [holidays.data]);
   const today = todayKey();
   const weekdays = cells.slice(0, 7).map((day) => format.dateTime(dateOfKey(day), { weekday: "narrow" }));
   return (
@@ -142,11 +152,13 @@ function MonthView({ year, month, selected, onSelect, onMonth }: { year: number;
           {cells.map((day) => {
             const list = days.get(day) ?? [];
             const other = dateOfKey(day).getMonth() !== month;
+            const holiday = holidayOf.get(day);
             return (
               <button
                 key={day}
                 type="button"
-                className={clsx("day", other && "other", day === today && "today", day === selected && "sel")}
+                title={holiday && holidayName(t, holiday)}
+                className={clsx("day", other && "other", holiday && "holiday", day === today && "today", day === selected && "sel")}
                 onClick={() => onSelect(day)}
                 aria-label={t("dayLabel", { day: format.dateTime(dateOfKey(day), { month: "long", day: "numeric" }), count: list.length })}
                 aria-pressed={day === selected}
@@ -173,7 +185,7 @@ function MonthView({ year, month, selected, onSelect, onMonth }: { year: number;
         </div>
       </div>
       <div>
-        {loading && !data ? <Loading /> : <DayList day={selected} occurrences={days.get(selected) ?? []} />}
+        {loading && !data ? <Loading /> : <DayList day={selected} occurrences={days.get(selected) ?? []} holiday={holidayOf.get(selected)} />}
         <Failure message={error} />
       </div>
     </div>

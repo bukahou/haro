@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/calendar"
@@ -65,6 +68,9 @@ func (s *Server) calendarProblem(ctx context.Context, what string, err error) pr
 	case errors.Is(err, calendar.ErrReadOnly):
 		return s.fail(ctx, http.StatusConflict, appapi.ErrorCodeConflict, nil)
 	case errors.Is(err, calendar.ErrInvalid):
+		if issue, ok := businessIssue(err); ok {
+			return s.invalid(ctx, issue)
+		}
 		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": err.Error()})
 	}
 	return s.internalError(ctx, what, err)
@@ -80,8 +86,12 @@ func (s *Server) ListOccurrences(ctx context.Context, request appapi.ListOccurre
 		return s.notImplemented(ctx), nil
 	}
 	from, to := request.Params.From, request.Params.To
-	if !to.After(from) || to.Sub(from) > maxOccurrenceSpan {
-		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "from / to"}), nil
+	switch {
+	case !to.After(from):
+		return s.invalid(ctx, fieldIssue{parameter: "to", rule: "after", values: map[string]string{"other": "from"}}), nil
+	case to.Sub(from) > maxOccurrenceSpan:
+		return s.invalid(ctx, fieldIssue{parameter: "to", rule: "max_span",
+			values: map[string]string{"other": "from", "limit": strconv.Itoa(int(maxOccurrenceSpan.Hours() / 24))}}), nil
 	}
 	occurrences, err := s.opts.Calendar.Occurrences(ctx, account.OwnerPerson, from, to)
 	if err != nil {
@@ -91,6 +101,34 @@ func (s *Server) ListOccurrences(ctx context.Context, request appapi.ListOccurre
 	for _, occurrence := range occurrences {
 		out = append(out, appapi.Occurrence{Event: eventOf(occurrence.Event), Start: occurrence.Start, End: occurrence.End,
 			Recurring: occurrence.Event.Rule != ""})
+	}
+	return out, nil
+}
+
+// ListHolidays 实现 appapi.StrictServerInterface。按账号设的节假日国家（和告诉 haro 的是同一个）；不要日历开着。
+func (s *Server) ListHolidays(ctx context.Context, request appapi.ListHolidaysRequestObject) (appapi.ListHolidaysResponseObject, error) {
+	account, denied := s.me(ctx)
+	if denied != nil {
+		return *denied, nil
+	}
+	if s.opts.Household == nil {
+		return s.notImplemented(ctx), nil
+	}
+	from, to := request.Params.From.Time, request.Params.To.Time
+	switch {
+	case !to.After(from):
+		return s.invalid(ctx, fieldIssue{parameter: "to", rule: "after", values: map[string]string{"other": "from"}}), nil
+	case to.Sub(from) > maxOccurrenceSpan:
+		return s.invalid(ctx, fieldIssue{parameter: "to", rule: "max_span",
+			values: map[string]string{"other": "from", "limit": strconv.Itoa(int(maxOccurrenceSpan.Hours() / 24))}}), nil
+	}
+	country, days := s.opts.Household.Holidays(account.OwnerPerson, from, to)
+	out := appapi.ListHolidays200JSONResponse{Days: []appapi.Holiday{}}
+	if country != "" {
+		out.Country = &country
+	}
+	for _, day := range days {
+		out.Days = append(out.Days, appapi.Holiday{Date: openapi_types.Date{Time: day.Date}, Name: day.Name, Substitute: day.Substitute})
 	}
 	return out, nil
 }
@@ -188,7 +226,8 @@ func (s *Server) ListPhoneAlerts(ctx context.Context, request appapi.ListPhoneAl
 		return s.notImplemented(ctx), nil
 	}
 	if time.Until(request.Params.Until) > maxAlertsAhead {
-		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "until"}), nil
+		return s.invalid(ctx, fieldIssue{parameter: "until", rule: "max_ahead",
+			values: map[string]string{"limit": strconv.Itoa(int(maxAlertsAhead.Hours() / 24))}}), nil
 	}
 	alerts, err := s.opts.Calendar.PhoneAlerts(ctx, account.OwnerPerson, request.Params.Until)
 	if err != nil {

@@ -29,3 +29,21 @@ export function problemMessage(error: unknown): string {
   }
   return error instanceof Error ? error.message : String(error);
 }
+
+// FieldProblems 是「哪一项不对」：请求体里的位置（JSON Pointer，例如 /end、/items/0/name）或查询参数名 → 那一项的说明。
+// 表单把说明显示在对应的输入框下面；没有 errors 的出错（整体的）是空的。
+export type FieldProblems = Record<string, string>;
+
+export function fieldProblemsOf(error: unknown): FieldProblems {
+  const fields: FieldProblems = {};
+  for (const item of problemOf(error)?.errors ?? []) {
+    if (item.parameter) {
+      fields[item.parameter] = item.detail;
+    } else if (item.pointer) {
+      // URI 片段写法（#/items/0/name，按 URI 转义过）→ JSON Pointer；再按 RFC 6901 还原每一段里的 ~1、~0
+      const pointer = decodeURIComponent(item.pointer.replace(/^#/, ""));
+      fields[pointer.split("/").map((token) => token.replaceAll("~1", "/").replaceAll("~0", "~")).join("/")] = item.detail;
+    }
+  }
+  return fields;
+}

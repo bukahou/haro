@@ -7,7 +7,7 @@ import { useState } from "react";
 
 import { createExpense } from "@/api/generated/expenses/expenses";
 import { getMe } from "@/api/generated/me/me";
-import { problemMessage } from "@/api/problem";
+import { fieldProblemsOf, problemMessage, type FieldProblems } from "@/api/problem";
 import { blankExpense, ExpenseForm } from "@/components/expenses/ExpenseForm";
 import { useCategories } from "@/components/expenses/useCategories";
 import { showToast } from "@/components/overlay";
@@ -22,6 +22,7 @@ export default function ManualExpensePage() {
   const categories = useCategories();
   const me = useApi(loadMe);
   const [busy, setBusy] = useState(false);
+  const [problems, setProblems] = useState<FieldProblems>({});
   return (
     <Page title={t("manualTitle")} back="/expenses">
       {me.loading && <Loading />}
@@ -32,6 +33,7 @@ export default function ManualExpensePage() {
             initial={blankExpense(me.data.default_currency)}
             categories={categories}
             busy={busy}
+            problems={problems}
             submitLabel={t("record")}
             onSubmit={async (input) => {
               setBusy(true);
@@ -40,6 +42,7 @@ export default function ManualExpensePage() {
                 showToast(t("recorded"));
                 router.replace(`/expenses/${expense.expense_id}`);
               } catch (failure) {
+                setProblems(fieldProblemsOf(failure));
                 showToast(problemMessage(failure));
                 setBusy(false);
               }

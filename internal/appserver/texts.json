@@ -70,7 +70,19 @@
       "field.enum": "只能是这几个之一：{allowed}",
       "field.invalid": "这一项不对",
       "field.time_zone": "不认识这个时区（要 IANA 的名字，例如 Asia/Tokyo）",
-      "field.exclusive": "不能和 {other} 一起带"
+      "field.exclusive": "不能和 {other} 一起带",
+      "field.not_before": "不能早于 {other}",
+      "field.after": "要晚于 {other}",
+      "field.max_span": "离 {other} 最多 {limit} 天",
+      "field.max_ahead": "最多往后 {limit} 天",
+      "field.rrule": "不是合法的重复规则（RFC 5545 的 RRULE，写一行，不带 DTSTART）",
+      "field.rrule_start": "开始时间不符合重复规则",
+      "field.rrule_gap": "重复得太密：两次之间至少 {minutes} 分钟",
+      "field.occurrence": "这条日程在这个时间没有一次",
+      "field.category": "没有这个分类",
+      "field.currency": "不认识这个币种（要 ISO 4217 的代码，例如 JPY）",
+      "field.amount": "不是金额（十进制数，小数位不能超过这个币种的）",
+      "field.number": "不是数字"
     },
     "ja": {
       "purpose.chat": "会話",
@@ -141,7 +153,19 @@
       "field.enum": "次のいずれかにしてください：{allowed}",
       "field.invalid": "この項目が正しくありません",
       "field.time_zone": "タイムゾーンが認識できません（IANA の名前、例：Asia/Tokyo）",
-      "field.exclusive": "{other} と同時には指定できません"
+      "field.exclusive": "{other} と同時には指定できません",
+      "field.not_before": "{other} より前にはできません",
+      "field.after": "{other} より後にしてください",
+      "field.max_span": "{other} から {limit} 日以内にしてください",
+      "field.max_ahead": "{limit} 日先までにしてください",
+      "field.rrule": "繰り返しルールが正しくありません（RFC 5545 の RRULE を 1 行で、DTSTART なし）",
+      "field.rrule_start": "開始時刻が繰り返しルールに合いません",
+      "field.rrule_gap": "繰り返しの間隔が短すぎます（{minutes} 分以上あけてください）",
+      "field.occurrence": "この時刻にはこの予定の回がありません",
+      "field.category": "この分類はありません",
+      "field.currency": "通貨が認識できません（ISO 4217 のコード、例：JPY）",
+      "field.amount": "金額ではありません（10 進数、小数の桁はその通貨まで）",
+      "field.number": "数値ではありません"
     },
     "en": {
       "purpose.chat": "Chat",
@@ -212,7 +236,19 @@
       "field.enum": "must be one of: {allowed}",
       "field.invalid": "is not valid",
       "field.time_zone": "is not a known time zone (use an IANA name such as Asia/Tokyo)",
-      "field.exclusive": "cannot be used together with {other}"
+      "field.exclusive": "cannot be used together with {other}",
+      "field.not_before": "must not be before {other}",
+      "field.after": "must be after {other}",
+      "field.max_span": "must be at most {limit} days after {other}",
+      "field.max_ahead": "must be at most {limit} days ahead",
+      "field.rrule": "is not a valid RFC 5545 RRULE (one line, no DTSTART)",
+      "field.rrule_start": "the start does not match the recurrence rule",
+      "field.rrule_gap": "repeats too often (at least {minutes} minutes apart)",
+      "field.occurrence": "the event has no occurrence at this time",
+      "field.category": "no such category",
+      "field.currency": "is not a known currency (use an ISO 4217 code such as JPY)",
+      "field.amount": "is not an amount (decimal, no more fraction digits than the currency allows)",
+      "field.number": "is not a number"
     }
   }
 }

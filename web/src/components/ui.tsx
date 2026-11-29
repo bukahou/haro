@@ -267,14 +267,29 @@ export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChang
   return <button type="button" className={clsx("toggle", on && "on")} role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />;
 }
 
-export function Field({ label, children, note }: { label: React.ReactNode; children: React.ReactNode; note?: React.ReactNode }) {
+// error 是服务端指出这一项不对时的说明（problem 的 errors），显示在输入框下面。
+export function Field({ label, children, note, error }: { label: React.ReactNode; children: React.ReactNode; note?: React.ReactNode; error?: string | null }) {
   return (
-    <label className="field">
+    <label className={clsx("field", error && "invalid")}>
       <span>{label}</span>
       {children}
       {note && <span className="cap self-end">{note}</span>}
+      {error && (
+        <span className="field-error" role="alert">
+          {error}
+        </span>
+      )}
     </label>
   );
+}
+
+// FieldError 是不在 Field 里的那几项（几个开关、明细表格）的说明。
+export function FieldError({ message }: { message: string | null | undefined }) {
+  return message ? (
+    <span className="field-error" role="alert">
+      {message}
+    </span>
+  ) : null;
 }
 
 // ---------- 进度、提示 ----------

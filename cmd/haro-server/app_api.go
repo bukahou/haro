@@ -176,12 +176,16 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		}
 		shutdown.add("账目的库", books.Close)
 		// 按月汇总的「月」按服务端的时区（和提醒、日历一样：time.Local，即 TZ）
+		var embedder expenses.Embedder // 没配嵌入服务时是 nil 接口：搜账目只按文字找
+		if deps.embedder != nil {
+			embedder = deps.embedder
+		}
 		service := expenses.NewService(ctx, expenses.Options{Store: books, Images: images,
-			Parser: expenses.AgentParser{Agent: *assembled.receipt}, Logger: logger})
+			Parser: expenses.AgentParser{Agent: *assembled.receipt}, Logger: logger, Embedder: embedder})
 		go service.Run(ctx)
 		options.Expenses, options.Rates = service, deps.rates
 		personData = append(personData, accounts.NamedData{Name: dataExpenses, Data: service})
-		logger.Info("记账：交小票由代理读成草稿，主人确认才入账", "db", settings.ExpensesDB)
+		logger.Info("记账：交小票由代理读成草稿，主人确认才入账", "db", settings.ExpensesDB, "search_by_meaning", service.SearchesByMeaning())
 	}
 	personData = append(personData, accounts.NamedData{Name: dataVoiceprints,
 		Data: voiceprintEraser{asrURL: settings.ASRURL, client: deps.httpClient}})

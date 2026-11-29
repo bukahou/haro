@@ -10,8 +10,9 @@ import { getOverview } from "@/api/generated/me/me";
 import { MonthSpendingCard } from "@/components/me/MonthSpendingCard";
 import { Avatar, Badge, Button, Failure, Grid2, Group, ListRow, Loading, Page, SecTitle } from "@/components/ui";
 import { useApi } from "@/lib/useApi";
+import { deviceTimeZone } from "@/stores/account";
 
-const loadOverview = () => getOverview();
+const loadOverview = () => getOverview({ time_zone: deviceTimeZone() });
 
 export default function MePage() {
   const t = useTranslations("me");
