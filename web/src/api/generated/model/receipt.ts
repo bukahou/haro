@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.18.0
+ * OpenAPI spec version: 0.19.0
  */
 import type { ExpenseDraft } from './expenseDraft';
 import type { ReceiptFailure } from './receiptFailure';
@@ -24,6 +24,8 @@ import type { ReceiptStatus } from './receiptStatus';
 
 export interface Receipt {
   receipt_id: string;
+  /** 这一笔的原图编号（按顺序，取图用 getReceiptImageById）；入账以后图跟着账目，这里为空 */
+  images: string[];
   status: ReceiptStatus;
   /** 解析出的草稿（解析好了以后有；确认后是确认时交的） */
   draft?: ExpenseDraft | null;

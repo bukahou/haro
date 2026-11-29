@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.18.0
+ * OpenAPI spec version: 0.19.0
  */
 import type { ExpenseCategory } from './expenseCategory';
 import type { ExpenseItem } from './expenseItem';
@@ -36,8 +36,10 @@ export interface Expense {
   /** @nullable */
   note?: string | null;
   items: ExpenseItem[];
-  /** 有原图（getExpenseImage）；手记的没有 */
+  /** 有原图（= images 不为空；旧版 App 用） */
   has_image: boolean;
+  /** 原图编号（按顺序，取图用 getExpenseImageById）；手记的可以没有 */
+  images: string[];
   created_at: string;
   updated_at: string;
 }

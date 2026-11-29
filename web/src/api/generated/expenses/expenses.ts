@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.18.0
+ * OpenAPI spec version: 0.19.0
  */
 import type {
   Expense,
@@ -24,10 +24,12 @@ import type {
   ExpenseCategoryInput,
   ExpenseInput,
   ExpenseSummary,
+  ImageOrder,
   ListExpensesParams,
   Receipt,
   SearchExpensesParams,
   SummarizeExpensesParams,
+  UploadReceiptBodyOne,
   UploadReceiptParams
 } from '../model';
 
@@ -47,16 +49,18 @@ export const listReceipts = (
       );
     }
   /**
- * 一个人同时在解析的最多 10 张（多了回 409）。交上来 30 天还没确认的小票连原图一起删掉。
- * @summary 交一张小票、发票、收据或订单页的截图（请求体就是图片）：存好原图，开始在后台解析；之后用 getReceipt 看草稿
+ * 一笔的几张图是同一笔消费的单据（一张长小票分几段拍、小票加刷卡单、订单页的几屏），一起读成一份草稿。
+ * 一张图时请求体可以就是图片；几张图用 multipart/form-data，每张一个名为 images 的部分（按顺序，最多 limits.receipt_max_images 张，
+ * 每张最多 limits.attachment_max_bytes 字节）。
+ * 一个人同时在解析的最多 10 笔（多了回 409）。交上来 30 天还没确认的连原图一起删掉。
+ * @summary 交一笔：小票、发票、收据或订单页的截图，一张或几张（按顺序）；存好原图，开始在后台读成一份草稿；之后用 getReceipt 看
  */
 export const uploadReceipt = (
-    uploadReceiptBody: Blob,
+    uploadReceiptBody: UploadReceiptBodyOne | Blob,
     params?: UploadReceiptParams,
  ) => {
       return apiRequest<Receipt>(
       {url: `/api/v1/receipts`, method: 'POST',
-      headers: {'Content-Type': 'image/jpeg', },
       data: uploadReceiptBody,
         params
     },
@@ -85,7 +89,7 @@ export const discardReceipt = (
       );
     }
   /**
- * @summary 小票的原图（存成 JPEG 的那张）
+ * @summary 这一笔的第一张原图（JPEG；几张图时用 getReceiptImageById）
  */
 export const getReceiptImage = (
     receiptId: string,
@@ -97,7 +101,63 @@ export const getReceiptImage = (
       );
     }
   /**
- * @summary 交回（可能改过的）草稿，入账；原图跟着这笔账。只有解析好了的（status = ready）能确认，别的回 409
+ * 之前没读完的那次取消，只按最后一次的图读；草稿里手改过、还没确认的内容会被新读出的盖掉（App 先提醒）。
+ * 已经入账的回 409（改账目的图用 addExpenseImage）；已经有 limits.receipt_max_images 张的回 409。
+ * @summary 给还没入账的一笔加一张图（排在最后；请求体就是图片），按新的几张重新读草稿（回到 parsing）
+ */
+export const addReceiptImage = (
+    receiptId: string,
+    addReceiptImageBody: Blob,
+ ) => {
+      return apiRequest<Receipt>(
+      {url: `/api/v1/receipts/${receiptId}/images`, method: 'POST',
+      headers: {'Content-Type': 'image/jpeg', },
+      data: addReceiptImageBody
+    },
+      );
+    }
+  /**
+ * @summary 给还没入账的一笔的图调顺序，按新的顺序重新读草稿（回到 parsing）；已经入账的回 409
+ */
+export const reorderReceiptImages = (
+    receiptId: string,
+    imageOrder: ImageOrder,
+ ) => {
+      return apiRequest<Receipt>(
+      {url: `/api/v1/receipts/${receiptId}/images/order`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: imageOrder
+    },
+      );
+    }
+  /**
+ * @summary 这一笔的一张原图（JPEG；编号见 Receipt.images）
+ */
+export const getReceiptImageById = (
+    receiptId: string,
+    imageId: string,
+ ) => {
+      return apiRequest<Blob>(
+      {url: `/api/v1/receipts/${receiptId}/images/${imageId}`, method: 'GET',
+        responseType: 'blob'
+    },
+      );
+    }
+  /**
+ * 最后一张不能去掉（409：整笔不要了用 discardReceipt）；已经入账的回 409
+ * @summary 从还没入账的一笔里去掉一张图（文件跟着删），按剩下的重新读草稿（回到 parsing）
+ */
+export const removeReceiptImage = (
+    receiptId: string,
+    imageId: string,
+ ) => {
+      return apiRequest<Receipt>(
+      {url: `/api/v1/receipts/${receiptId}/images/${imageId}`, method: 'DELETE'
+    },
+      );
+    }
+  /**
+ * @summary 交回（可能改过的）草稿，入账；原图都跟着这笔账（Receipt.images 变空）。只有解析好了的（status = ready）能确认，别的回 409
  */
 export const confirmReceipt = (
     receiptId: string,
@@ -198,7 +258,7 @@ export const deleteExpense = (
       );
     }
   /**
- * @summary 一笔账的原图（手记的没有：404）
+ * @summary 一笔账的第一张原图（没有图的：404；几张图时用 getExpenseImageById）
  */
 export const getExpenseImage = (
     expenseId: string,
@@ -206,6 +266,60 @@ export const getExpenseImage = (
       return apiRequest<Blob>(
       {url: `/api/v1/expenses/${expenseId}/image`, method: 'GET',
         responseType: 'blob'
+    },
+      );
+    }
+  /**
+ * 已经有 limits.receipt_max_images 张的回 409
+ * @summary 给一笔账加一张图（排在最后；请求体就是图片；手记的也能补）。入账了的不重新读，金额照旧
+ */
+export const addExpenseImage = (
+    expenseId: string,
+    addExpenseImageBody: Blob,
+ ) => {
+      return apiRequest<Expense>(
+      {url: `/api/v1/expenses/${expenseId}/images`, method: 'POST',
+      headers: {'Content-Type': 'image/jpeg', },
+      data: addExpenseImageBody
+    },
+      );
+    }
+  /**
+ * @summary 给一笔账的图调顺序（不重新读）
+ */
+export const reorderExpenseImages = (
+    expenseId: string,
+    imageOrder: ImageOrder,
+ ) => {
+      return apiRequest<Expense>(
+      {url: `/api/v1/expenses/${expenseId}/images/order`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: imageOrder
+    },
+      );
+    }
+  /**
+ * @summary 一笔账的一张原图（JPEG；编号见 Expense.images）
+ */
+export const getExpenseImageById = (
+    expenseId: string,
+    imageId: string,
+ ) => {
+      return apiRequest<Blob>(
+      {url: `/api/v1/expenses/${expenseId}/images/${imageId}`, method: 'GET',
+        responseType: 'blob'
+    },
+      );
+    }
+  /**
+ * @summary 从一笔账里去掉一张图（文件跟着删；一张都不剩也行；不重新读）
+ */
+export const removeExpenseImage = (
+    expenseId: string,
+    imageId: string,
+ ) => {
+      return apiRequest<Expense>(
+      {url: `/api/v1/expenses/${expenseId}/images/${imageId}`, method: 'DELETE'
     },
       );
     }
@@ -249,6 +363,10 @@ export type UploadReceiptResult = NonNullable<Awaited<ReturnType<typeof uploadRe
 export type GetReceiptResult = NonNullable<Awaited<ReturnType<typeof getReceipt>>>
 export type DiscardReceiptResult = NonNullable<Awaited<ReturnType<typeof discardReceipt>>>
 export type GetReceiptImageResult = NonNullable<Awaited<ReturnType<typeof getReceiptImage>>>
+export type AddReceiptImageResult = NonNullable<Awaited<ReturnType<typeof addReceiptImage>>>
+export type ReorderReceiptImagesResult = NonNullable<Awaited<ReturnType<typeof reorderReceiptImages>>>
+export type GetReceiptImageByIdResult = NonNullable<Awaited<ReturnType<typeof getReceiptImageById>>>
+export type RemoveReceiptImageResult = NonNullable<Awaited<ReturnType<typeof removeReceiptImage>>>
 export type ConfirmReceiptResult = NonNullable<Awaited<ReturnType<typeof confirmReceipt>>>
 export type SearchExpensesResult = NonNullable<Awaited<ReturnType<typeof searchExpenses>>>
 export type ListExpensesResult = NonNullable<Awaited<ReturnType<typeof listExpenses>>>
@@ -258,6 +376,10 @@ export type GetExpenseResult = NonNullable<Awaited<ReturnType<typeof getExpense>
 export type UpdateExpenseResult = NonNullable<Awaited<ReturnType<typeof updateExpense>>>
 export type DeleteExpenseResult = NonNullable<Awaited<ReturnType<typeof deleteExpense>>>
 export type GetExpenseImageResult = NonNullable<Awaited<ReturnType<typeof getExpenseImage>>>
+export type AddExpenseImageResult = NonNullable<Awaited<ReturnType<typeof addExpenseImage>>>
+export type ReorderExpenseImagesResult = NonNullable<Awaited<ReturnType<typeof reorderExpenseImages>>>
+export type GetExpenseImageByIdResult = NonNullable<Awaited<ReturnType<typeof getExpenseImageById>>>
+export type RemoveExpenseImageResult = NonNullable<Awaited<ReturnType<typeof removeExpenseImage>>>
 export type ListExpenseCategoriesResult = NonNullable<Awaited<ReturnType<typeof listExpenseCategories>>>
 export type AddExpenseCategoryResult = NonNullable<Awaited<ReturnType<typeof addExpenseCategory>>>
 export type DeleteExpenseCategoryResult = NonNullable<Awaited<ReturnType<typeof deleteExpenseCategory>>>

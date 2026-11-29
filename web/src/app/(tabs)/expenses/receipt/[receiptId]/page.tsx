@@ -1,16 +1,25 @@
 "use client";
 
-// 一张小票：在读时等着（每隔一会儿问一次），读好了核对草稿（看不清的标黄）再入账，没读成的说原因（重拍 / 丢掉）。
+// 一笔：在读时等着（每隔一会儿问一次），读好了核对草稿（看不清的标黄）再入账，没读成的说原因（补一张 / 丢掉）。
+// 几张图都列着，能加、去掉、调顺序：改了就按新的几张重新读（服务端只按最后一次读）；草稿已经读好时先提醒手改的会被盖掉。
 import { AlertTriangle } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
-import { confirmReceipt, discardReceipt, getReceipt, getReceiptImage } from "@/api/generated/expenses/expenses";
+import {
+  addReceiptImage,
+  confirmReceipt,
+  discardReceipt,
+  getReceipt,
+  getReceiptImageById,
+  removeReceiptImage,
+  reorderReceiptImages,
+} from "@/api/generated/expenses/expenses";
 import type { Receipt } from "@/api/generated/model";
 import { fieldProblemsOf, problemMessage, type FieldProblems } from "@/api/problem";
-import { BlobImage } from "@/components/BlobImage";
 import { ExpenseForm, stateOfDraft } from "@/components/expenses/ExpenseForm";
+import { ImageStrip, moved } from "@/components/expenses/ImageStrip";
 import { useCategories } from "@/components/expenses/useCategories";
 import { confirmDialog, showToast } from "@/components/overlay";
 import { Banner, Button, Failure, Loading, Page, Spinner } from "@/components/ui";
@@ -27,7 +36,8 @@ export default function ReceiptPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problems, setProblems] = useState<FieldProblems>({});
-  const loadImage = useCallback(() => getReceiptImage(receiptId), [receiptId]);
+  const [round, setRound] = useState(0); // 改了图：重新开始问
+  const loadImage = useCallback((imageId: string) => getReceiptImageById(receiptId, imageId), [receiptId]);
 
   useEffect(() => {
     let alive = true;
@@ -47,7 +57,35 @@ export default function ReceiptPage() {
       alive = false;
       clearTimeout(timer);
     };
-  }, [receiptId]);
+  }, [receiptId, round]);
+
+  // 改图：服务端按新的几张重新读（回到 parsing）；草稿已经读好时先确认（手改过、还没入账的会被新读出的盖掉）
+  const changeImages = (change: () => Promise<Receipt>) => {
+    const run = async () => {
+      setBusy(true);
+      try {
+        setReceipt(await change());
+        setProblems({});
+        setRound((value) => value + 1);
+        void useAccount.getState().refresh(); // 侧栏上待处理小票的红点（重新读时不算等处理）
+      } catch (failure) {
+        showToast(problemMessage(failure));
+      } finally {
+        setBusy(false);
+      }
+    };
+    if (receipt?.status !== "ready") {
+      void run();
+      return;
+    }
+    confirmDialog({
+      title: t("expenses.images.rereadTitle"),
+      body: t("expenses.images.rereadBody"),
+      confirm: t("expenses.images.reread"),
+      cancel: t("common.cancel"),
+      run,
+    });
+  };
 
   const discard = () =>
     confirmDialog({
@@ -62,7 +100,17 @@ export default function ReceiptPage() {
       },
     });
 
-  const image = <BlobImage load={loadImage} alt={t("expenses.receiptImage")} className="receipt-img" />;
+  const images = receipt && (
+    <ImageStrip
+      ids={receipt.images}
+      load={loadImage}
+      busy={busy}
+      minCount={1}
+      onMove={(from, to) => changeImages(() => reorderReceiptImages(receiptId, { image_ids: moved(receipt.images, from, to) }))}
+      onRemove={(imageId) => changeImages(() => removeReceiptImage(receiptId, imageId))}
+      onAdd={(file) => changeImages(() => addReceiptImage(receiptId, file))}
+    />
+  );
 
   if (error) {
     return (
@@ -81,8 +129,8 @@ export default function ReceiptPage() {
   if (receipt.status === "parsing") {
     return (
       <Page title={t("expenses.receipt")} back="/expenses/new">
-        <div className="card flex flex-wrap items-center gap-5">
-          <div className="w-40">{image}</div>
+        <div className="card flex flex-wrap items-start gap-5">
+          <div className="w-40">{images}</div>
           <div className="stack" style={{ gap: 8 }}>
             <span className="hstack b">
               <Spinner large />
@@ -102,7 +150,8 @@ export default function ReceiptPage() {
           <Banner tone="danger" icon={AlertTriangle}>
             {receipt.failure_message ?? t("expenses.failedFallback")}
           </Banner>
-          <div className="w-40">{image}</div>
+          <p className="sub">{t("expenses.images.failedHint")}</p>
+          <div className="w-40">{images}</div>
           <div className="actions justify-center">
             <Button kind="solid" href="/expenses/new">
               {t("expenses.retake")}
@@ -133,7 +182,7 @@ export default function ReceiptPage() {
         <Banner>{t("expenses.reviewHint")}</Banner>
       </div>
       <div className="draft-layout">
-        {image}
+        <div>{images}</div>
         <div className="card">
           <ExpenseForm
             initial={stateOfDraft(receipt.draft)}

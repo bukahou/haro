@@ -1,26 +1,47 @@
 "use client";
 
-// 一笔账：合计、时间、分类、付款、说明、明细、原图；能改、能删（原图一起删）。
+// 一笔账：合计、时间、分类、付款、说明、明细、原图（几张，能加、去掉、调顺序：入账了的不重新读，金额照旧手改）；
+// 能改、能删（原图一起删）。
 import { Pencil, Trash2 } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useParams, useRouter } from "next/navigation";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
-import { deleteExpense, getExpense, getExpenseImage } from "@/api/generated/expenses/expenses";
+import {
+  addExpenseImage,
+  deleteExpense,
+  getExpense,
+  getExpenseImageById,
+  removeExpenseImage,
+  reorderExpenseImages,
+} from "@/api/generated/expenses/expenses";
 import type { Expense } from "@/api/generated/model";
-import { BlobImage } from "@/components/BlobImage";
+import { problemMessage } from "@/api/problem";
+import { ImageStrip, moved } from "@/components/expenses/ImageStrip";
 import { confirmDialog, showToast } from "@/components/overlay";
 import { Button, Card, Empty, Failure, KV, KVRow, Loading, Page } from "@/components/ui";
 import { timeOf } from "@/lib/calendarDays";
 import { useMoneyFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
 
-function ExpenseView({ expense }: { expense: Expense }) {
+function ExpenseView({ initial }: { initial: Expense }) {
   const t = useTranslations();
   const format = useFormatter();
   const money = useMoneyFormat();
   const router = useRouter();
-  const loadImage = useCallback(() => getExpenseImage(expense.expense_id), [expense.expense_id]);
+  const [expense, setExpense] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const loadImage = useCallback((imageId: string) => getExpenseImageById(initial.expense_id, imageId), [initial.expense_id]);
+  const changeImages = async (change: () => Promise<Expense>) => {
+    setBusy(true);
+    try {
+      setExpense(await change());
+    } catch (failure) {
+      showToast(problemMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Page
       title={expense.merchant}
@@ -33,14 +54,16 @@ function ExpenseView({ expense }: { expense: Expense }) {
     >
       <div className="draft-layout">
         <div>
-          {expense.has_image ? (
-            <>
-              <BlobImage load={loadImage} alt={t("expenses.receiptImage")} className="receipt-img" />
-              <p className="cap mt-1.5">{t("expenses.imageNote")}</p>
-            </>
-          ) : (
-            <Empty>{t("expenses.noImage")}</Empty>
-          )}
+          {expense.images.length === 0 && <Empty>{t("expenses.noImage")}</Empty>}
+          <ImageStrip
+            ids={expense.images}
+            load={loadImage}
+            busy={busy}
+            onMove={(from, to) => void changeImages(() => reorderExpenseImages(expense.expense_id, { image_ids: moved(expense.images, from, to) }))}
+            onRemove={(imageId) => void changeImages(() => removeExpenseImage(expense.expense_id, imageId))}
+            onAdd={(file) => void changeImages(() => addExpenseImage(expense.expense_id, file))}
+          />
+          {expense.images.length > 0 && <p className="cap mt-1.5">{t("expenses.imageNote")}</p>}
         </div>
         <div className="stack">
           <div className="card m-0">
@@ -119,7 +142,7 @@ export default function ExpensePage() {
   const t = useTranslations("expenses");
   const { expenseId } = useParams<{ expenseId: string }>();
   const { data, error, loading } = useApi(useCallback(() => getExpense(expenseId), [expenseId]));
-  if (data) return <ExpenseView expense={data} />;
+  if (data) return <ExpenseView initial={data} />;
   return (
     <Page title={t("expense")} back="/expenses">
       {loading ? <Loading /> : <Failure message={error} />}
