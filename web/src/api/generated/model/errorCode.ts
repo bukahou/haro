@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.20.0
+ * OpenAPI spec version: 0.21.0
  */
 
 /**
@@ -42,5 +42,7 @@ export const ErrorCode = {
   upgrade_required: 'upgrade_required',
   not_implemented: 'not_implemented',
   generation_failed: 'generation_failed',
+  connector_unsupported: 'connector_unsupported',
+  connector_unreachable: 'connector_unreachable',
   internal: 'internal',
 } as const;

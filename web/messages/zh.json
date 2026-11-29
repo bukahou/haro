@@ -70,7 +70,8 @@
       "invites": "邀请码",
       "backstory": "背景记录池",
       "memory": "长期记忆",
-      "research": "后台调查"
+      "research": "后台调查",
+      "connectors": "连接器"
     },
     "overview": {
       "online": "/ {total} 台在线",
@@ -80,7 +81,8 @@
       "memory": "常驻 {resident} 条 · 记事 {notes} 条",
       "research": "{count} 个在查",
       "profile": "haro 每轮都会看到的、你和家里的情况",
-      "home": "问天气、「家附近」按这里算"
+      "home": "问天气、「家附近」按这里算",
+      "connectors": "邮箱这类外部服务：接好了 haro 就能帮你查"
     },
     "records": "记录",
     "aboutHome": "关于我和家",
@@ -577,6 +579,47 @@
       "rereadBody": "按新的几张图重新读一份草稿；你在草稿里改过、还没入账的会被盖掉。",
       "reread": "改，并重新读",
       "failedHint": "可以补一张看得清的、去掉不对的那张，改了会马上重新读。"
+    }
+  },
+  "connectors": {
+    "title": "连接器",
+    "hint": "你自己接的外部服务，别的账号看不到。接好、开着的工具，打字时和认出是你的声音时，haro 都能用来帮你查。",
+    "empty": "还没接任何服务。",
+    "addTitle": "添加",
+    "connect": "接入",
+    "added": "已添加",
+    "notRegistered": "管理员还没在对方那里登记 haro，现在加不了。",
+    "urlLabel": "填服务的地址",
+    "urlHint": "MCP 服务的 https 地址；要支持自动登记客户端",
+    "connectedNow": "接好了：{name}",
+    "connectedAt": "{time}接入",
+    "reconnect": "重新接入",
+    "remove": "断开",
+    "removeTitle": "断开「{name}」？",
+    "removeConfirm": "haro 存的授权会删掉（对方支持时一并作废），之后要用得重新接入。",
+    "removed": "断开了",
+    "toolsHint": "开着的工具 haro 才会用。不是只读的工具，每次用之前都要你确认。",
+    "readOnly": "只读",
+    "needsConfirm": "要确认",
+    "status": {
+      "connected": "已接入",
+      "authorization_pending": "还没同意完",
+      "authorization_denied": "没有同意",
+      "authorization_expired": "要重新接入",
+      "unreachable": "连不上"
+    },
+    "statusHint": {
+      "authorization_pending": "还没在对方那里登录、同意完。点「重新接入」接着做。",
+      "authorization_denied": "在对方那里没有同意，haro 用不了这个服务。",
+      "authorization_expired": "授权过期了或被撤销了，点「重新接入」再同意一次。",
+      "unreachable": "连不上这个服务，或者读不出它的工具。过一会儿再试，或者重新接入。"
+    },
+    "result": {
+      "connected": "接好了",
+      "denied": "没有同意，没接上",
+      "unreachable": "授权好了，但连不上这个服务",
+      "failed": "没接上，请再试一次",
+      "flow_expired": "授权超时了，请重新接入"
     }
   }
 }
