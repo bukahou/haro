@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.16.0
+ * OpenAPI spec version: 0.17.0
  */
 
 export type ListTurnsParams = {
@@ -25,4 +25,9 @@ export type ListTurnsParams = {
    * @minimum 1
    */
   before?: number;
+  /**
+   * 只要编号比它大的（手上最新一轮的 seq）：给最早的 page_size 轮，旧的在前；没有新的时 turns 是空的。 页面开着时隔一会儿带上它读一次，就知道终端上、别的设备上有没有新说的。不能和 before 一起带
+   * @minimum 0
+   */
+  after?: number;
 };

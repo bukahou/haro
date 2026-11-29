@@ -54,8 +54,11 @@ type NoteVector struct {
 type Repository interface {
 	// Save 记一条（内容为空、来源不认得时报错）。
 	Save(ctx context.Context, note NewNote) (Note, error)
-	// List 返回这个人能看到的最近 limit 条（新的在前）和一共有几条（没删掉的）。
-	List(ctx context.Context, person string, limit int) (notes []Note, total int, err error)
+	// List 返回这个人能看到的最近 limit 条（新的在前）和一共有几条（没删掉的）。before 不为 0 时只要排在编号为 before 的
+	// 那条之后的（往前翻：上一页最后一条的编号）。
+	List(ctx context.Context, person string, before int64, limit int) (notes []Note, total int, err error)
+	// Search 返回这个人能看到的、内容里含有 text 的（没删掉的，新的在前），最多 limit 条。
+	Search(ctx context.Context, person, text string, limit int) ([]Note, error)
 	// Deleted 返回这个人能看到的、最近删掉的 limit 条（最近删的在前）。
 	Deleted(ctx context.Context, person string, limit int) ([]Note, error)
 	// Resident 返回这个人能看到的常驻记事（没删掉的，新的在前），最多 limit 条。

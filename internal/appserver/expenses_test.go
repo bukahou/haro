@@ -176,6 +176,13 @@ func TestExpensesOverHTTP(t *testing.T) {
 	if status, _ := f.call(t, "GET", "/api/v1/expenses?month=2026-13", key, ""); status != 400 {
 		t.Errorf("月份不对：%d", status)
 	}
+	if found := f.list(t, "/api/v1/expenses/search?q=%E6%B7%98", "zh"); len(found) != 1 || found[0]["expense_id"] != other["expense_id"] ||
+		found[0]["category"].(map[string]any)["name"] != "已删的分类" {
+		t.Errorf("搜账目（形状和按月列的一样）：%v", found)
+	}
+	if found := f.list(t, "/api/v1/expenses/search?q=nothing", "zh"); len(found) != 0 {
+		t.Errorf("搜不到：%v", found)
+	}
 	status, summary := f.call(t, "GET", "/api/v1/expenses/summary?month=2026-11", key, "")
 	total, _ := summary["total"].(map[string]any)
 	if status != 200 || summary["count"] != float64(2) || total["total"].(map[string]any)["amount"] != "2310" ||

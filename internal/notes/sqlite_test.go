@@ -29,7 +29,7 @@ func TestListNewestFirstWithTotal(t *testing.T) {
 		}
 		saved = append(saved, note)
 	}
-	list, total, err := store.List(ctx, "", 2)
+	list, total, err := store.List(ctx, "", 0, 2)
 	if err != nil || total != 3 || len(list) != 2 || list[0].ID != saved[2].ID || list[1].ID != saved[1].ID {
 		t.Fatalf("应给最近的 2 条（新的在前）、一共 3 条：%+v total=%d %v", list, total, err)
 	}
@@ -49,7 +49,7 @@ func TestSoftDeleteAndRestore(t *testing.T) {
 	if err != nil || deleted.Content != "第一条" || deleted.DeletedAt.IsZero() {
 		t.Fatalf("删除返回 %+v %v", deleted, err)
 	}
-	if list, total, _ := store.List(ctx, "", 10); total != 1 || len(list) != 1 || list[0].ID != second.ID {
+	if list, total, _ := store.List(ctx, "", 0, 10); total != 1 || len(list) != 1 || list[0].ID != second.ID {
 		t.Errorf("删除后不应再列出：%+v total=%d", list, total)
 	}
 	if _, err := store.Delete(ctx, "", first.ID); !errors.Is(err, ErrNotFound) {
@@ -67,7 +67,7 @@ func TestSoftDeleteAndRestore(t *testing.T) {
 	if err != nil || restored.ID != first.ID || !restored.DeletedAt.IsZero() {
 		t.Fatalf("恢复返回 %+v %v", restored, err)
 	}
-	if _, total, _ := store.List(ctx, "", 10); total != 2 {
+	if _, total, _ := store.List(ctx, "", 0, 10); total != 2 {
 		t.Errorf("恢复后应重新列出：一共 %d 条", total)
 	}
 	if _, err := store.Restore(ctx, "", second.ID); !errors.Is(err, ErrNotFound) {
@@ -129,7 +129,7 @@ func TestNotesArePerPerson(t *testing.T) {
 		t.Error("不认得的来源应拒绝")
 	}
 
-	list, total, err := store.List(ctx, "主人", 10)
+	list, total, err := store.List(ctx, "主人", 0, 10)
 	if err != nil || total != 2 || len(list) != 2 || list[0].ID != mine.ID || list[1].ID != shared.ID {
 		t.Fatalf("主人看得到自己的和全家共用的：%+v %d %v", list, total, err)
 	}
@@ -210,7 +210,7 @@ func TestErasePerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	for person, want := range map[string]int{"走的人": 1, "别人": 2} { // 列出时带着全家共用的那条
-		if _, total, err := store.List(ctx, person, 10); err != nil || total != want {
+		if _, total, err := store.List(ctx, person, 0, 10); err != nil || total != want {
 			t.Errorf("%s：%d %v", person, total, err)
 		}
 	}

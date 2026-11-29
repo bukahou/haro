@@ -16,15 +16,17 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.16.0
+ * OpenAPI spec version: 0.17.0
  */
 import type {
   Backstory,
   BackstoryItemUpdate,
   BackstoryUpdate,
+  ListNotesParams,
   Note,
   NoteList,
-  ResearchTask
+  ResearchTask,
+  SearchNotesParams
 } from '../model';
 
 import { apiRequest } from '../../request';
@@ -81,13 +83,26 @@ export const deleteBackstoryItem = (
       );
     }
   /**
- * @summary 记过的事（常驻的、一般的；新的在前）和最近忘掉的（找回用）
+ * @summary 记过的事（常驻的、一般的；新的在前，一页一页往前翻）和最近忘掉的（找回用）
  */
 export const listNotes = (
-
+    params?: ListNotesParams,
  ) => {
       return apiRequest<NoteList>(
-      {url: `/api/v1/memory/notes`, method: 'GET'
+      {url: `/api/v1/memory/notes`, method: 'GET',
+        params
+    },
+      );
+    }
+  /**
+ * @summary 搜记过的事（按文字和按意思找到的合在一起，新的在前；忘掉的不算）
+ */
+export const searchNotes = (
+    params: SearchNotesParams,
+ ) => {
+      return apiRequest<Note[]>(
+      {url: `/api/v1/memory/notes/search`, method: 'GET',
+        params
     },
       );
     }
@@ -140,6 +155,7 @@ export type UpdateBackstoryResult = NonNullable<Awaited<ReturnType<typeof update
 export type EditBackstoryItemResult = NonNullable<Awaited<ReturnType<typeof editBackstoryItem>>>
 export type DeleteBackstoryItemResult = NonNullable<Awaited<ReturnType<typeof deleteBackstoryItem>>>
 export type ListNotesResult = NonNullable<Awaited<ReturnType<typeof listNotes>>>
+export type SearchNotesResult = NonNullable<Awaited<ReturnType<typeof searchNotes>>>
 export type ForgetNoteResult = NonNullable<Awaited<ReturnType<typeof forgetNote>>>
 export type RestoreNoteResult = NonNullable<Awaited<ReturnType<typeof restoreNote>>>
 export type ListResearchTasksResult = NonNullable<Awaited<ReturnType<typeof listResearchTasks>>>

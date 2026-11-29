@@ -16,15 +16,20 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.16.0
+ * OpenAPI spec version: 0.17.0
  */
 import type { Turn } from './turn';
 
 export interface TurnPage {
   turns: Turn[];
   /**
-     * 再往前翻时带的 before；null = 到头了
+     * 再往前翻时带的 before；null = 到头了（带 after 时总是 null）
      * @nullable
      */
   next_before: number | null;
+  /**
+     * 带 after、新的还没给完时：接着取时带的 after；其余时候 null
+     * @nullable
+     */
+  next_after?: number | null;
 }

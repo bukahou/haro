@@ -67,16 +67,28 @@ const noteColumns = `id, content, created_at, deleted_at, person, source, reside
 // visible 是「这个人能看到的」条件：自己的和全家共用的（参数：person）。
 const visible = `person IN (?, '')`
 
-// List 返回这个人能看到的最近 limit 条（没删掉的，新的在前）和一共有几条。
-func (s *SQLiteStore) List(ctx context.Context, person string, limit int) ([]Note, int, error) {
+// List 返回这个人能看到的最近 limit 条（没删掉的，新的在前）和一共有几条；before 不为 0 时从编号为 before 的那条之后接着
+// 往前（按同一个顺序：建的时间、编号）。
+func (s *SQLiteStore) List(ctx context.Context, person string, before int64, limit int) ([]Note, int, error) {
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND `+visible, person).
 		Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	notes, err := s.query(ctx, `SELECT `+noteColumns+` FROM notes WHERE deleted_at IS NULL AND `+visible+`
-		ORDER BY created_at DESC, id DESC LIMIT ?`, person, limit)
+	query := `SELECT ` + noteColumns + ` FROM notes WHERE deleted_at IS NULL AND ` + visible
+	args := []any{person}
+	if before > 0 {
+		query += ` AND (created_at, id) < (SELECT created_at, id FROM notes WHERE id = ?)`
+		args = append(args, before)
+	}
+	notes, err := s.query(ctx, query+` ORDER BY created_at DESC, id DESC LIMIT ?`, append(args, limit)...)
 	return notes, total, err
+}
+
+// Search 返回这个人能看到的、内容里含有 text 的 limit 条（没删掉的，新的在前）。
+func (s *SQLiteStore) Search(ctx context.Context, person, text string, limit int) ([]Note, error) {
+	return s.query(ctx, `SELECT `+noteColumns+` FROM notes WHERE deleted_at IS NULL AND `+visible+`
+		AND content LIKE ? ESCAPE '\' ORDER BY created_at DESC, id DESC LIMIT ?`, person, sqliteschema.ContainsPattern(text), limit)
 }
 
 // Deleted 返回这个人能看到的、最近删掉的 limit 条。

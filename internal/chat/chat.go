@@ -39,6 +39,7 @@ type Store interface {
 	DeleteThread(ctx context.Context, person, id string, now time.Time) error
 	RestoreThread(ctx context.Context, person, id string) error
 	ThreadTurns(ctx context.Context, person, thread string, before int64, limit int) ([]conversationstore.RecordedTurn, error)
+	ThreadTurnsAfter(ctx context.Context, person, thread string, after int64, limit int) ([]conversationstore.RecordedTurn, error)
 	SetThreadTitle(ctx context.Context, person, id, title string) error
 	AddAttachment(ctx context.Context, attachment conversationstore.Attachment) error
 	AttachmentOf(ctx context.Context, person, id string) (conversationstore.Attachment, error)
@@ -368,6 +369,14 @@ func (s *Service) Turns(ctx context.Context, person, thread string, before int64
 		return nil, err
 	}
 	return s.store.ThreadTurns(ctx, person, thread, before, limit)
+}
+
+// TurnsAfter 是这条对话里编号大于 after 的最早 limit 轮（旧的在前）：App 开着这条对话时看有没有新的一轮。
+func (s *Service) TurnsAfter(ctx context.Context, person, thread string, after int64, limit int) ([]conversationstore.RecordedTurn, error) {
+	if err := s.CheckThread(ctx, person, thread); err != nil {
+		return nil, err
+	}
+	return s.store.ThreadTurnsAfter(ctx, person, thread, after, limit)
 }
 
 // ErrNoImages 是没开收图片（没配存图片的目录）。

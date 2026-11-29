@@ -470,7 +470,7 @@ func frontState(t *testing.T, ctx context.Context, kit frontCaseKit, person stri
 		}
 		reminderLines = append(reminderLines, line)
 	}
-	list, _, err := kit.notes.List(ctx, person, 50)
+	list, _, err := kit.notes.List(ctx, person, 0, 50)
 	if err != nil {
 		t.Fatal(err)
 	}

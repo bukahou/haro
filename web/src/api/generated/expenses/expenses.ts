@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.16.0
+ * OpenAPI spec version: 0.17.0
  */
 import type {
   Expense,
@@ -26,6 +26,7 @@ import type {
   ExpenseSummary,
   ListExpensesParams,
   Receipt,
+  SearchExpensesParams,
   SummarizeExpensesParams,
   UploadReceiptParams
 } from '../model';
@@ -106,6 +107,18 @@ export const confirmReceipt = (
       {url: `/api/v1/receipts/${receiptId}/confirm`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: expenseInput
+    },
+      );
+    }
+  /**
+ * @summary 搜账目：店名、明细的名称、说明里含有这几个字的（不限月份，新的在前）
+ */
+export const searchExpenses = (
+    params: SearchExpensesParams,
+ ) => {
+      return apiRequest<Expense[]>(
+      {url: `/api/v1/expenses/search`, method: 'GET',
+        params
     },
       );
     }
@@ -235,6 +248,7 @@ export type GetReceiptResult = NonNullable<Awaited<ReturnType<typeof getReceipt>
 export type DiscardReceiptResult = NonNullable<Awaited<ReturnType<typeof discardReceipt>>>
 export type GetReceiptImageResult = NonNullable<Awaited<ReturnType<typeof getReceiptImage>>>
 export type ConfirmReceiptResult = NonNullable<Awaited<ReturnType<typeof confirmReceipt>>>
+export type SearchExpensesResult = NonNullable<Awaited<ReturnType<typeof searchExpenses>>>
 export type ListExpensesResult = NonNullable<Awaited<ReturnType<typeof listExpenses>>>
 export type CreateExpenseResult = NonNullable<Awaited<ReturnType<typeof createExpense>>>
 export type SummarizeExpensesResult = NonNullable<Awaited<ReturnType<typeof summarizeExpenses>>>

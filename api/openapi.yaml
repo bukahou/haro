@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.16.0
+  version: 0.17.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -402,7 +402,7 @@ paths:
     get:
       tags: [conversations]
       operationId: listTurns
-      summary: 往前翻这条对话（一页 page_size 轮，旧的在前）
+      summary: 往前翻这条对话（一页 page_size 轮，旧的在前）；带 after 时是看有没有新的一轮
       parameters:
         - name: before
           in: query
@@ -412,6 +412,16 @@ paths:
             type: integer
             format: int64
             minimum: 1
+        - name: after
+          in: query
+          required: false
+          description: >-
+            只要编号比它大的（手上最新一轮的 seq）：给最早的 page_size 轮，旧的在前；没有新的时 turns 是空的。
+            页面开着时隔一会儿带上它读一次，就知道终端上、别的设备上有没有新说的。不能和 before 一起带
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
       responses:
         '200':
           description: 这一页
@@ -421,6 +431,8 @@ paths:
                 $ref: '#/components/schemas/TurnPage'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/conversations/{conversationId}/messages:
@@ -677,7 +689,16 @@ paths:
     get:
       tags: [memory]
       operationId: listNotes
-      summary: 记过的事（常驻的、一般的；新的在前）和最近忘掉的（找回用）
+      summary: 记过的事（常驻的、一般的；新的在前，一页一页往前翻）和最近忘掉的（找回用）
+      parameters:
+        - name: before
+          in: query
+          required: false
+          description: 接着上一页往前翻（上一页的 next_before）；不带 = 从最新的开始
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
       responses:
         '200':
           description: 记过的事
@@ -685,6 +706,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NoteList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/memory/notes/search:
+    get:
+      tags: [memory]
+      operationId: searchNotes
+      summary: 搜记过的事（按文字和按意思找到的合在一起，新的在前；忘掉的不算）
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      responses:
+        '200':
+          description: 找到的
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Note'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/v1/memory/notes/{noteId}:
@@ -1109,6 +1156,32 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/expenses/search:
+    get:
+      tags: [expenses]
+      operationId: searchExpenses
+      summary: 搜账目：店名、明细的名称、说明里含有这几个字的（不限月份，新的在前）
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      responses:
+        '200':
+          description: 找到的账目
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Expense'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/v1/expenses:
     get:
       tags: [expenses]
@@ -2642,7 +2715,12 @@ components:
           type: integer
           format: int64
           nullable: true
-          description: 再往前翻时带的 before；null = 到头了
+          description: 再往前翻时带的 before；null = 到头了（带 after 时总是 null）
+        next_after:
+          type: integer
+          format: int64
+          nullable: true
+          description: 带 after、新的还没给完时：接着取时带的 after；其余时候 null
     Turn:
       type: object
       description: 一轮：主人说的一句 + haro 的回答（工具往来只给名字）
@@ -2855,7 +2933,7 @@ components:
           maxLength: 500
     NoteList:
       type: object
-      required: [notes, total, forgotten]
+      required: [notes, total, next_before, forgotten]
       properties:
         notes:
           type: array
@@ -2863,10 +2941,15 @@ components:
             $ref: '#/components/schemas/Note'
         total:
           type: integer
-          description: 一共记了几条（notes 只给最近的一部分时比它多）
+          description: 一共记了几条（notes 只给一页时比它多）
+        next_before:
+          type: integer
+          format: int64
+          nullable: true
+          description: 再往前翻时带的 before；null = 到头了
         forgotten:
           type: array
-          description: 最近忘掉的（找回用）
+          description: 最近忘掉的（找回用；不随 before 变，每页都一样）
           items:
             $ref: '#/components/schemas/Note'
     Note:

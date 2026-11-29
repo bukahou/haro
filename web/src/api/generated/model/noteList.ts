@@ -16,14 +16,19 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.16.0
+ * OpenAPI spec version: 0.17.0
  */
 import type { Note } from './note';
 
 export interface NoteList {
   notes: Note[];
-  /** 一共记了几条（notes 只给最近的一部分时比它多） */
+  /** 一共记了几条（notes 只给一页时比它多） */
   total: number;
-  /** 最近忘掉的（找回用） */
+  /**
+     * 再往前翻时带的 before；null = 到头了
+     * @nullable
+     */
+  next_before: number | null;
+  /** 最近忘掉的（找回用；不随 before 变，每页都一样） */
   forgotten: Note[];
 }

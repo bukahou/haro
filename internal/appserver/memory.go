@@ -127,7 +127,7 @@ func noteOf(note notes.Note) appapi.Note {
 }
 
 // ListNotes 实现 appapi.StrictServerInterface。
-func (s *Server) ListNotes(ctx context.Context, _ appapi.ListNotesRequestObject) (appapi.ListNotesResponseObject, error) {
+func (s *Server) ListNotes(ctx context.Context, request appapi.ListNotesRequestObject) (appapi.ListNotesResponseObject, error) {
 	account, denied := s.me(ctx)
 	if denied != nil {
 		return *denied, nil
@@ -135,11 +135,14 @@ func (s *Server) ListNotes(ctx context.Context, _ appapi.ListNotesRequestObject)
 	if s.opts.Memory == nil {
 		return s.notImplemented(ctx), nil
 	}
-	listing, err := s.opts.Memory.List(ctx, account.OwnerPerson, true)
+	listing, err := s.opts.Memory.List(ctx, account.OwnerPerson, deref(request.Params.Before), true)
 	if err != nil {
 		return s.internalError(ctx, "读记过的事", err), nil
 	}
 	out := appapi.NoteList{Notes: []appapi.Note{}, Forgotten: []appapi.Note{}, Total: listing.Total}
+	if listing.NextBefore != 0 {
+		out.NextBefore = &listing.NextBefore
+	}
 	for _, note := range listing.Notes {
 		out.Notes = append(out.Notes, noteOf(note))
 	}
@@ -147,6 +150,26 @@ func (s *Server) ListNotes(ctx context.Context, _ appapi.ListNotesRequestObject)
 		out.Forgotten = append(out.Forgotten, noteOf(note))
 	}
 	return appapi.ListNotes200JSONResponse(out), nil
+}
+
+// SearchNotes 实现 appapi.StrictServerInterface。
+func (s *Server) SearchNotes(ctx context.Context, request appapi.SearchNotesRequestObject) (appapi.SearchNotesResponseObject, error) {
+	account, denied := s.me(ctx)
+	if denied != nil {
+		return *denied, nil
+	}
+	if s.opts.Memory == nil {
+		return s.notImplemented(ctx), nil
+	}
+	found, err := s.opts.Memory.Search(ctx, account.OwnerPerson, request.Params.Q)
+	if err != nil {
+		return s.internalError(ctx, "搜记过的事", err), nil
+	}
+	reply := appapi.SearchNotes200JSONResponse{}
+	for _, note := range found {
+		reply = append(reply, noteOf(note))
+	}
+	return reply, nil
 }
 
 // ForgetNote 实现 appapi.StrictServerInterface。

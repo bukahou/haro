@@ -255,7 +255,7 @@ func TestDestructiveToolNeedsConfirmation(t *testing.T) {
 			t.Errorf("%s：应拒绝执行：%v", label, err)
 		}
 	}
-	if list, _, err := store.List(ctx, "主人", 10); err != nil || len(list) != 1 {
+	if list, _, err := store.List(ctx, "主人", 0, 10); err != nil || len(list) != 1 {
 		t.Fatalf("没确认的忘掉不该执行：%v %v", list, err)
 	}
 	forgotten, err := callJSONWith[forgetOutput](t, brain.WithSpeaker(confirmedFor(ForgetTool), "主人"), box, ForgetTool, forget)

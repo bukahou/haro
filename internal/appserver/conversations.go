@@ -43,6 +43,7 @@ type Chat interface {
 	Delete(ctx context.Context, person, thread string) error
 	Restore(ctx context.Context, person, thread string) (conversationstore.Thread, error)
 	Turns(ctx context.Context, person, thread string, before int64, limit int) ([]conversationstore.RecordedTurn, error)
+	TurnsAfter(ctx context.Context, person, thread string, after int64, limit int) ([]conversationstore.RecordedTurn, error)
 }
 
 // threadOf 把接口里的对话编号换成存储里的线程。
@@ -149,7 +150,7 @@ func (s *Server) RestoreConversation(ctx context.Context, request appapi.Restore
 	return appapi.RestoreConversation200JSONResponse(conversationOf(thread)), nil
 }
 
-// ListTurns 实现 appapi.StrictServerInterface：一页 page_size 轮，旧的在前。
+// ListTurns 实现 appapi.StrictServerInterface：一页 page_size 轮，旧的在前（往前翻，或者带 after 看有没有新的）。
 func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestObject) (appapi.ListTurnsResponseObject, error) {
 	account, denied := s.me(ctx)
 	if denied != nil {
@@ -158,11 +159,17 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 	if s.opts.Chat == nil {
 		return s.notImplemented(ctx), nil
 	}
-	var before int64
-	if request.Params.Before != nil {
-		before = *request.Params.Before
+	if request.Params.Before != nil && request.Params.After != nil {
+		return s.invalid(ctx, fieldIssue{parameter: "after", rule: "exclusive", values: map[string]string{"other": "before"}}), nil
 	}
-	recorded, err := s.opts.Chat.Turns(ctx, account.OwnerPerson, threadOf(request.ConversationId), before, pageSize)
+	thread := threadOf(request.ConversationId)
+	var recorded []conversationstore.RecordedTurn
+	var err error
+	if request.Params.After != nil {
+		recorded, err = s.opts.Chat.TurnsAfter(ctx, account.OwnerPerson, thread, *request.Params.After, pageSize)
+	} else {
+		recorded, err = s.opts.Chat.Turns(ctx, account.OwnerPerson, thread, deref(request.Params.Before), pageSize)
+	}
 	switch {
 	case errors.Is(err, chat.ErrNotFound):
 		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil), nil
@@ -171,9 +178,14 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 	}
 	page := appapi.TurnPage{Turns: []appapi.Turn{}}
 	for _, turn := range recorded {
-		page.Turns = append(page.Turns, s.turnOf(ctx, account.OwnerPerson, threadOf(request.ConversationId), turn))
+		page.Turns = append(page.Turns, s.turnOf(ctx, account.OwnerPerson, thread, turn))
 	}
-	if len(recorded) == pageSize && recorded[0].Seq > 1 {
+	switch {
+	case len(recorded) < pageSize:
+	case request.Params.After != nil: // 新的可能还没给完：接着从这一页最后一轮往后取
+		next := recorded[len(recorded)-1].Seq
+		page.NextAfter = &next
+	case recorded[0].Seq > 1:
 		next := recorded[0].Seq
 		page.NextBefore = &next
 	}

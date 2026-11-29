@@ -172,9 +172,11 @@ func optional(value string) *string {
 	return &value
 }
 
-func deref(value *string) string {
+// deref 是 value 指着的值；没带（nil）时是零值。
+func deref[T any](value *T) T {
 	if value == nil {
-		return ""
+		var zero T
+		return zero
 	}
 	return *value
 }

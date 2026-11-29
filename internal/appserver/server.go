@@ -58,10 +58,11 @@ type Spending interface {
 	AccountCap(ctx context.Context, account string) (money.Amount, error)
 }
 
-// Memory 是某个人记着的事（memory.Keeper 实现）：有几条、列出、忘掉、找回。
+// Memory 是某个人记着的事（memory.Keeper 实现）：有几条、列出（往前翻）、搜、忘掉、找回。
 type Memory interface {
 	Counts(ctx context.Context, person string) (resident, notes int, err error)
-	List(ctx context.Context, person string, withForgotten bool) (memory.Listing, error)
+	List(ctx context.Context, person string, before int64, withForgotten bool) (memory.Listing, error)
+	Search(ctx context.Context, person, query string) ([]notes.Note, error)
 	Forget(ctx context.Context, person string, id int64) (notes.Note, error)
 	Restore(ctx context.Context, person string, id int64) (notes.Note, error)
 }

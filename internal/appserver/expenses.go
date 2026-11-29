@@ -27,6 +27,7 @@ type Expenses interface {
 	Expense(ctx context.Context, person, id string) (expenses.Expense, error)
 	ExpenseImage(ctx context.Context, person, id string) ([]byte, error)
 	Expenses(ctx context.Context, person string, filter expenses.Filter) ([]expenses.Expense, error)
+	Search(ctx context.Context, person, text string) ([]expenses.Expense, error)
 	Update(ctx context.Context, person, id string, draft expenses.Draft) (expenses.Expense, error)
 	Delete(ctx context.Context, person, id string) error
 	Categories(ctx context.Context, person string) ([]expenses.Category, error)
@@ -340,6 +341,27 @@ func (s *Server) ListExpenses(ctx context.Context, request appapi.ListExpensesRe
 		return s.expensesProblem(ctx, "读分类", err), nil
 	}
 	reply := appapi.ListExpenses200JSONResponse{}
+	for _, expense := range list {
+		reply = append(reply, namer.expense(expense))
+	}
+	return reply, nil
+}
+
+// SearchExpenses 实现 appapi.StrictServerInterface。
+func (s *Server) SearchExpenses(ctx context.Context, request appapi.SearchExpensesRequestObject) (appapi.SearchExpensesResponseObject, error) {
+	person, denied := s.expensesFor(ctx)
+	if denied != nil {
+		return *denied, nil
+	}
+	list, err := s.opts.Expenses.Search(ctx, person, request.Params.Q)
+	if err != nil {
+		return s.expensesProblem(ctx, "搜账目", err), nil
+	}
+	namer, err := s.categoryNamer(ctx, person)
+	if err != nil {
+		return s.expensesProblem(ctx, "读分类", err), nil
+	}
+	reply := appapi.SearchExpenses200JSONResponse{}
 	for _, expense := range list {
 		reply = append(reply, namer.expense(expense))
 	}

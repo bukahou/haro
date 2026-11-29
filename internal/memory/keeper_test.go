@@ -315,3 +315,80 @@ func TestRecallDoesNotWaitForStuckEmbedder(t *testing.T) {
 		t.Fatalf("卡住时等 %v 左右就只给最近记的：%+v %v（等了 %v）", queryEmbedTimeout, recollection, err, elapsed)
 	}
 }
+
+// 往前翻：一页 listLimit 条，NextBefore 接着往前，到头时为 0；全家共用的也在里面，别人的不在。
+func TestListPages(t *testing.T) {
+	ctx := context.Background()
+	store := openNotes(t)
+	keeper := NewKeeper(store, nil, nil, 2, quiet)
+	var saved []notes.Note
+	for _, content := range []string{"第一条", "第二条", "第三条"} {
+		note, err := keeper.Remember(ctx, "主人", content, notes.SourceOwner, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved = append(saved, note)
+	}
+	_, _ = keeper.Remember(ctx, "老大", "别人的", notes.SourceOwner, false)
+	first, err := keeper.List(ctx, "主人", 0, false)
+	if err != nil || first.Total != 3 || len(first.Notes) != 2 || first.Notes[0].ID != saved[2].ID || first.NextBefore != saved[1].ID {
+		t.Fatalf("第一页：最新的两条、接着翻的编号是第二条：%+v %v", first, err)
+	}
+	second, err := keeper.List(ctx, "主人", first.NextBefore, false)
+	if err != nil || len(second.Notes) != 1 || second.Notes[0].ID != saved[0].ID || second.NextBefore != 0 {
+		t.Fatalf("第二页：剩下的一条、到头了：%+v %v", second, err)
+	}
+}
+
+// 搜：按文字找到的和按意思最像的合在一起（新的在前、不重复），忘掉的和别人的不出现；嵌入服务连不上时只给按文字找到的。
+func TestSearchMergesTextAndMeaning(t *testing.T) {
+	ctx := context.Background()
+	store := openNotes(t)
+	embedder := &scriptedEmbedder{vectors: map[string][]float32{
+		"不吃香菜": {1, 0, 0}, "车停在 C3 的 7 号位": {0, 1, 0}, "周五要交作业": {0, 0, 1}, "C3": {0, 1, 0}, "我有什么忌口": {1, 0, 0},
+		"作业": {0, 0, 1},
+	}}
+	keeper := NewKeeper(store, embedder, nil, 20, quiet)
+	food, _ := keeper.Remember(ctx, "主人", "不吃香菜", notes.SourceModel, true)
+	car, _ := keeper.Remember(ctx, "主人", "车停在 C3 的 7 号位", notes.SourceOwner, false)
+	_, _ = keeper.Remember(ctx, "老大", "周五要交作业", notes.SourceOwner, false)
+
+	found, err := keeper.Search(ctx, "主人", "我有什么忌口")
+	if err != nil || len(found) == 0 || !containsNote(found, food.ID) {
+		t.Fatalf("按意思找得到（字面上对不上）：%+v %v", found, err)
+	}
+	for i := 1; i < len(found); i++ {
+		if found[i].ID == found[i-1].ID || found[i].CreatedAt.After(found[i-1].CreatedAt) {
+			t.Errorf("新的在前、不重复：%+v", found)
+		}
+	}
+	others, _ := keeper.Search(ctx, "主人", "作业")
+	for _, note := range others {
+		if note.Person == "老大" {
+			t.Errorf("别人的不出现：%+v", note)
+		}
+	}
+	if _, err := keeper.Forget(ctx, "主人", car.ID); err != nil {
+		t.Fatal(err)
+	}
+	if found, _ := keeper.Search(ctx, "主人", "C3"); containsNote(found, car.ID) {
+		t.Errorf("忘掉的不出现：%+v", found)
+	}
+	if _, err := keeper.Restore(ctx, "主人", car.ID); err != nil {
+		t.Fatal(err)
+	}
+	embedder.setDown(true)
+	found, err = keeper.Search(ctx, "主人", "C3")
+	if err != nil || len(found) != 1 || found[0].ID != car.ID {
+		t.Errorf("连不上嵌入服务时只给按文字找到的：%+v %v", found, err)
+	}
+}
+
+func containsNote(list []notes.Note, id int64) bool {
+	for _, note := range list {
+		if note.ID == id {
+			return true
+		}
+	}
+	return false
+}

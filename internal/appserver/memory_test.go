@@ -48,12 +48,20 @@ func TestResearchStatusesMatchContract(t *testing.T) {
 	}
 }
 
-// fakeMemory 是两条记过的事。
-type fakeMemory struct{ forgotten map[int64]bool }
+// fakeMemory 是两条记过的事；从最新的开始列时假装还能往前翻（NextBefore = 7）。记下收到的 before 和搜的字。
+type fakeMemory struct {
+	forgotten map[int64]bool
+	before    int64
+	query     string
+}
 
 func (f *fakeMemory) Counts(context.Context, string) (int, int, error) { return 1, 1, nil }
-func (f *fakeMemory) List(context.Context, string, bool) (memory.Listing, error) {
+func (f *fakeMemory) List(_ context.Context, _ string, before int64, _ bool) (memory.Listing, error) {
+	f.before = before
 	listing := memory.Listing{Total: 2}
+	if before == 0 {
+		listing.NextBefore = 7
+	}
 	for _, note := range []notes.Note{{ID: 1, Content: "猫叫小橘", Resident: true}, {ID: 2, Content: "周三倒垃圾"}} {
 		if f.forgotten[note.ID] {
 			note.DeletedAt = time.Now()
@@ -63,6 +71,10 @@ func (f *fakeMemory) List(context.Context, string, bool) (memory.Listing, error)
 		}
 	}
 	return listing, nil
+}
+func (f *fakeMemory) Search(_ context.Context, _ string, query string) ([]notes.Note, error) {
+	f.query = query
+	return []notes.Note{{ID: 1, Content: "猫叫小橘", Resident: true}}, nil
 }
 func (f *fakeMemory) Forget(_ context.Context, _ string, id int64) (notes.Note, error) {
 	if id > 2 {
@@ -102,8 +114,9 @@ func TestBackstoryAndNotesOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	remembered := &fakeMemory{forgotten: map[int64]bool{}}
 	handler, err := NewHandler(ctx, Options{Accounts: store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
-		ProfileMaxChars: 10000, Backstory: pool, Memory: &fakeMemory{forgotten: map[int64]bool{}}, Logger: quietLogger})
+		ProfileMaxChars: 10000, Backstory: pool, Memory: remembered, Logger: quietLogger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,8 +146,20 @@ func TestBackstoryAndNotesOverHTTP(t *testing.T) {
 	if status, _ := f.call(t, "DELETE", "/api/v1/memory/backstory/items/b1", key, ""); status != 204 {
 		t.Errorf("删：%d", status)
 	}
-	if status, body := f.call(t, "GET", "/api/v1/memory/notes", key, ""); status != 200 || len(body["notes"].([]any)) != 2 {
+	if status, body := f.call(t, "GET", "/api/v1/memory/notes", key, ""); status != 200 || len(body["notes"].([]any)) != 2 ||
+		body["next_before"] != float64(7) {
 		t.Errorf("记过的事：%d %v", status, body)
+	}
+	if status, body := f.call(t, "GET", "/api/v1/memory/notes?before=7", key, ""); status != 200 || remembered.before != 7 ||
+		body["next_before"] != nil {
+		t.Errorf("往前翻：%d %v（收到的 before：%d）", status, body, remembered.before)
+	}
+	if found := f.list(t, "/api/v1/memory/notes/search?q=%E7%8C%AB", ""); remembered.query != "猫" || len(found) != 1 ||
+		found[0]["content"] != "猫叫小橘" {
+		t.Errorf("搜：%v（收到的：%q）", found, remembered.query)
+	}
+	if status, _ := f.call(t, "GET", "/api/v1/memory/notes/search", key, ""); status != 400 {
+		t.Errorf("没带 q：%d", status)
 	}
 	if status, _ := f.call(t, "DELETE", "/api/v1/memory/notes/2", key, ""); status != 204 {
 		t.Errorf("忘掉：%d", status)
