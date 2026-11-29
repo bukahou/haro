@@ -83,6 +83,7 @@ func (p problemReply) VisitDiscardReceiptResponse(w http.ResponseWriter) error  
 func (p problemReply) VisitConfirmReceiptResponse(w http.ResponseWriter) error    { return p.write(w) }
 func (p problemReply) VisitListExpensesResponse(w http.ResponseWriter) error      { return p.write(w) }
 func (p problemReply) VisitSearchExpensesResponse(w http.ResponseWriter) error    { return p.write(w) }
+func (p problemReply) VisitListHolidaysResponse(w http.ResponseWriter) error      { return p.write(w) }
 func (p problemReply) VisitCreateExpenseResponse(w http.ResponseWriter) error     { return p.write(w) }
 func (p problemReply) VisitGetExpenseResponse(w http.ResponseWriter) error        { return p.write(w) }
 func (p problemReply) VisitUpdateExpenseResponse(w http.ResponseWriter) error     { return p.write(w) }

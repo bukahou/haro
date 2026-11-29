@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
@@ -197,8 +198,17 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+// putExpense 存一笔账（新的或整笔替换），和删掉旧向量在同一个事务里。
 func (s *Store) putExpense(ctx context.Context, expense Expense) error {
-	return putExpense(ctx, s.db, expense)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := putExpense(ctx, tx, expense); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func putExpense(ctx context.Context, db execer, expense Expense) error {
@@ -224,6 +234,10 @@ func putExpense(ctx context.Context, db execer, expense Expense) error {
 	}
 	if expense.AttachmentID != "" {
 		attachment = expense.AttachmentID
+	}
+	// 改过的账先删掉向量（店名、明细、说明可能变了），后台按新的内容重算
+	if _, err := db.ExecContext(ctx, `DELETE FROM expense_vectors WHERE expense_id = ?`, expense.ID); err != nil {
+		return fmt.Errorf("删账目的向量: %w", err)
 	}
 	_, err = db.ExecContext(ctx, `INSERT INTO expenses (`+expenseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET merchant = excluded.merchant, spent_at = excluded.spent_at, currency = excluded.currency,
@@ -288,6 +302,9 @@ func (s *Store) deleteExpense(ctx context.Context, id string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM receipts WHERE expense_id = ?`, id); err != nil {
 		return fmt.Errorf("删账目的小票: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM expense_vectors WHERE expense_id = ?`, id); err != nil {
+		return fmt.Errorf("删账目的向量: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM expenses WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("删账目: %w", err)
 	}
@@ -333,6 +350,55 @@ func (s *Store) expenses(ctx context.Context, query string, args ...any) ([]Expe
 		expenses = append(expenses, expense)
 	}
 	return expenses, rows.Err()
+}
+
+// --- 按意思找用的向量
+
+// expenseVector 是一笔账的向量和它属于谁。
+type expenseVector struct {
+	ID, Person string
+	Vector     []float32
+}
+
+// unindexed 是还没有这个模型的向量的账目（早记的在前），最多 limit 笔。
+func (s *Store) unindexed(ctx context.Context, model string, limit int) ([]Expense, error) {
+	return s.expenses(ctx, `SELECT `+expenseColumns+` FROM expenses e
+		WHERE NOT EXISTS (SELECT 1 FROM expense_vectors v WHERE v.expense_id = e.id AND v.model = ?)
+		ORDER BY created_at, id LIMIT ?`, model, limit)
+}
+
+// saveVector 存一笔账的向量（再存就替换）。账目已经删了时不存（后台算的时候主人可能刚删掉）。
+func (s *Store) saveVector(ctx context.Context, id, model string, vector []float32) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO expense_vectors (expense_id, model, vector)
+		SELECT id, ?, ? FROM expenses WHERE id = ?
+		ON CONFLICT (expense_id) DO UPDATE SET model = excluded.model, vector = excluded.vector`, model, embedding.EncodeVector(vector), id)
+	if err != nil {
+		return fmt.Errorf("存账目的向量: %w", err)
+	}
+	return nil
+}
+
+// vectors 是这个模型的全部账目向量。
+func (s *Store) vectors(ctx context.Context, model string) ([]expenseVector, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id, e.person, v.vector FROM expenses e JOIN expense_vectors v ON v.expense_id = e.id
+		WHERE v.model = ?`, model)
+	if err != nil {
+		return nil, fmt.Errorf("读账目的向量: %w", err)
+	}
+	defer rows.Close()
+	var vectors []expenseVector
+	for rows.Next() {
+		var item expenseVector
+		var data []byte
+		if err := rows.Scan(&item.ID, &item.Person, &data); err != nil {
+			return nil, err
+		}
+		if item.Vector, err = embedding.DecodeVector(data); err != nil {
+			return nil, fmt.Errorf("账目 %s 的向量解不开: %w", item.ID, err)
+		}
+		vectors = append(vectors, item)
+	}
+	return vectors, rows.Err()
 }
 
 // --- 分类
@@ -393,7 +459,8 @@ func (s *Store) erasePerson(ctx context.Context, person string) ([]string, error
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	err = sqliteschema.ErasePerson(ctx, s.db, person, `DELETE FROM receipts WHERE person = ?`, `DELETE FROM expenses WHERE person = ?`,
+	err = sqliteschema.ErasePerson(ctx, s.db, person, `DELETE FROM receipts WHERE person = ?`,
+		`DELETE FROM expense_vectors WHERE expense_id IN (SELECT id FROM expenses WHERE person = ?)`, `DELETE FROM expenses WHERE person = ?`,
 		`DELETE FROM categories WHERE person = ?`)
 	return images, err
 }

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.17.0
+  version: 0.18.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -841,6 +841,36 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/v1/calendar/holidays:
+    get:
+      tags: [calendar]
+      operationId: listHolidays
+      summary: 一段日子里的节假日（按账号设的节假日国家，见 getHome 的 holidays_country；日期先后）
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          description: 不含；from 到 to 最多 92 天
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: 节假日
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HolidayList'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/v1/calendar/events:
     post:
       tags: [calendar]
@@ -1160,7 +1190,10 @@ paths:
     get:
       tags: [expenses]
       operationId: searchExpenses
-      summary: 搜账目：店名、明细的名称、说明里含有这几个字的（不限月份，新的在前）
+      summary: 搜账目：店名、明细的名称、说明里含有这几个字的，加上意思上最像的几笔（不限月份，新的在前）
+      description: |
+        按意思找时文字对不上也找得到（小票上是「掃除機」，搜「吸尘器」）；没设分数门槛，总会带上最像的几笔，和搜记过的事同一个口径。
+        服务端没配嵌入服务、或者这次算不出问句的向量时只按文字找。最多 50 笔。
       parameters:
         - name: q
           in: query
@@ -3104,6 +3137,31 @@ components:
           format: date-time
         recurring:
           type: boolean
+    HolidayList:
+      type: object
+      required: [country, days]
+      properties:
+        country:
+          type: string
+          nullable: true
+          description: 按哪个国家（ISO 3166-1 两位代码）；账号没设节假日国家时为 null，days 是空的
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/Holiday'
+    Holiday:
+      type: object
+      required: [date, name, substitute]
+      properties:
+        date:
+          type: string
+          format: date
+        name:
+          type: string
+          description: 节假日库给的名字（多数国家是英文，少数是当地语言），不按 Accept-Language 翻译
+        substitute:
+          type: boolean
+          description: 是补休（name 那个节日原本的那天落在周日等，挪到这一天休）
     PhoneAlert:
       type: object
       required: [event_id, title, occurrence_start, at, lead_seconds]

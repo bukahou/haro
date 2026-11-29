@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.17.0
+ * OpenAPI spec version: 0.18.0
  */
 import type {
   Expense,
@@ -111,7 +111,9 @@ export const confirmReceipt = (
       );
     }
   /**
- * @summary 搜账目：店名、明细的名称、说明里含有这几个字的（不限月份，新的在前）
+ * 按意思找时文字对不上也找得到（小票上是「掃除機」，搜「吸尘器」）；没设分数门槛，总会带上最像的几笔，和搜记过的事同一个口径。
+ * 服务端没配嵌入服务、或者这次算不出问句的向量时只按文字找。最多 50 笔。
+ * @summary 搜账目：店名、明细的名称、说明里含有这几个字的，加上意思上最像的几笔（不限月份，新的在前）
  */
 export const searchExpenses = (
     params: SearchExpensesParams,

@@ -173,8 +173,8 @@ func TestExpensesOverHTTP(t *testing.T) {
 	if list := f.list(t, "/api/v1/expenses?month=2026-11&category=groceries", "zh"); len(list) != 1 {
 		t.Errorf("按分类列：%v", list)
 	}
-	if status, _ := f.call(t, "GET", "/api/v1/expenses?month=2026-13", key, ""); status != 400 {
-		t.Errorf("月份不对：%d", status)
+	if status, body := f.call(t, "GET", "/api/v1/expenses?month=2026-13", key, ""); status != 400 || problemErrors(body)["month"] != "格式不对" {
+		t.Errorf("月份不对（errors 指出 month）：%d %v", status, body)
 	}
 	if found := f.list(t, "/api/v1/expenses/search?q=%E6%B7%98", "zh"); len(found) != 1 || found[0]["expense_id"] != other["expense_id"] ||
 		found[0]["category"].(map[string]any)["name"] != "已删的分类" {
@@ -197,8 +197,12 @@ func TestExpensesOverHTTP(t *testing.T) {
 		t.Errorf("各组占的比例加起来应是 1：%v", groups)
 	}
 	if status, body := f.call(t, "POST", "/api/v1/expenses", key, `{"merchant":"店","spent_at":"2026-11-12T03:00:00Z","currency":"JPY","total":"一百"}`); status != 400 ||
-		body["code"] != "validation_failed" {
-		t.Errorf("合计不是数：%d %v", status, body)
+		problemErrors(body)["#/total"] == "" {
+		t.Errorf("合计不是数（errors 指出 total）：%d %v", status, body)
+	}
+	unknown := `{"merchant":"店","spent_at":"2026-11-12T03:00:00Z","currency":"JPY","total":"100","category":"custom-nope"}`
+	if status, body := f.call(t, "POST", "/api/v1/expenses", key, unknown); status != 400 || problemErrors(body)["#/category"] != "没有这个分类" {
+		t.Errorf("分类不存在（errors 指出 category）：%d %v", status, body)
 	}
 	if status, _ := f.call(t, "DELETE", "/api/v1/expenses/"+expenseID, key, ""); status != 204 {
 		t.Errorf("删账目：%d", status)

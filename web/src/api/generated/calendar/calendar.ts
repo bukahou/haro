@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.17.0
+ * OpenAPI spec version: 0.18.0
  */
 import type {
   CalendarEvent,
@@ -25,6 +25,8 @@ import type {
   CalendarSyncResult,
   DeleteEventParams,
   EventInput,
+  HolidayList,
+  ListHolidaysParams,
   ListOccurrencesParams,
   ListPhoneAlertsParams,
   Occurrence,
@@ -44,6 +46,18 @@ export const listOccurrences = (
  ) => {
       return apiRequest<Occurrence[]>(
       {url: `/api/v1/calendar/occurrences`, method: 'GET',
+        params
+    },
+      );
+    }
+  /**
+ * @summary 一段日子里的节假日（按账号设的节假日国家，见 getHome 的 holidays_country；日期先后）
+ */
+export const listHolidays = (
+    params: ListHolidaysParams,
+ ) => {
+      return apiRequest<HolidayList>(
+      {url: `/api/v1/calendar/holidays`, method: 'GET',
         params
     },
       );
@@ -150,6 +164,7 @@ export const unsyncCalendar = (
       );
     }
   export type ListOccurrencesResult = NonNullable<Awaited<ReturnType<typeof listOccurrences>>>
+export type ListHolidaysResult = NonNullable<Awaited<ReturnType<typeof listHolidays>>>
 export type CreateEventResult = NonNullable<Awaited<ReturnType<typeof createEvent>>>
 export type GetEventResult = NonNullable<Awaited<ReturnType<typeof getEvent>>>
 export type UpdateEventResult = NonNullable<Awaited<ReturnType<typeof updateEvent>>>

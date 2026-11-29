@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -24,6 +25,8 @@ type Household interface {
 	ReplaceProfile(ctx context.Context, accountID, household, owner string) (household.ProfileView, error)
 	HomeOf(accountID string) household.HomeView
 	ReplaceHome(ctx context.Context, accountID string, place *weather.Place, holidaysCountry string) (household.HomeView, error)
+	// Holidays：这个人所在账号设的节假日国家（空 = 没设）和 [from, to) 里的节假日
+	Holidays(person string, from, to time.Time) (country string, days []holidays.Day)
 }
 
 // PlaceFinder 按地名找地方（天气用的地名库）。

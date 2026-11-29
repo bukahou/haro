@@ -58,23 +58,40 @@ func (s *Service) holidayCountry(person string) string {
 
 // HolidayNote 是节假日的情况说明（brain.BriefLines）：这个人所在账号设了国家、今天或明天是那里的节假日时各一行。
 func (s *Service) HolidayNote(person string) []string {
+	calendar := s.holidayCalendar(person)
+	if calendar == nil {
+		return nil
+	}
+	return calendar.Brief(person)
+}
+
+// Holidays 是这个人所在账号设的节假日国家、[from, to) 这几天里那里的节假日（按日期）；没设国家时 country 为空、没有节假日。
+func (s *Service) Holidays(person string, from, to time.Time) (country string, days []holidays.Day) {
+	calendar := s.holidayCalendar(person)
+	if calendar == nil {
+		return "", nil
+	}
+	return calendar.Country(), calendar.Between(from, to)
+}
+
+// holidayCalendar 是这个人所在账号设的国家的节假日日历（建过的留着）；没设国家时为 nil。
+func (s *Service) holidayCalendar(person string) *holidays.Calendar {
 	country := s.holidayCountry(person)
 	if country == "" {
 		return nil
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	calendar, ok := s.calendars[country]
 	if !ok {
 		var err error
 		if calendar, err = holidays.ForCountry(country); err != nil { // 存进去之前校验过，不该发生
-			s.mu.Unlock()
 			s.logger.Warn("节假日：国家代码不认识", "country", country, "err", err)
 			return nil
 		}
 		s.calendars[country] = calendar
 	}
-	s.mu.Unlock()
-	return calendar.Brief(person)
+	return calendar
 }
 
 // HomeView 是 App 里看到的家：位置（nil = 没设）、节假日的国家（空 = 不告诉）；

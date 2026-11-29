@@ -9,13 +9,17 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/fieldissue"
 	"github.com/bukahou/haro/internal/money"
+	"github.com/bukahou/haro/internal/vectorindex"
 )
 
 // Images 存、取、删原图（attachments.Files 实现）。
@@ -35,6 +39,11 @@ type Service struct {
 	now      func() time.Time
 	logger   *slog.Logger
 	slots    chan struct{} // 同时解析几张
+	// 按意思找（见 meaning.go）：embedder 为 nil 时只按文字找
+	embedder Embedder
+	index    *vectorindex.Index[vectorKey]
+	wake     chan struct{}
+	failing  atomic.Bool // 嵌入服务正连不上（开始失败、恢复时各记一条日志）
 }
 
 // Options 是记账的部件。
@@ -45,6 +54,7 @@ type Options struct {
 	Location *time.Location // nil = time.Local
 	Now      func() time.Time
 	Logger   *slog.Logger
+	Embedder Embedder // nil = 没配嵌入服务：搜账目只按文字找
 }
 
 // NewService 建记账；后台解析随 lifetime 停。
@@ -54,11 +64,18 @@ func NewService(lifetime context.Context, opts Options) *Service {
 		now = time.Now
 	}
 	return &Service{lifetime: lifetime, store: opts.Store, images: opts.Images, parser: opts.Parser, location: cmp.Or(opts.Location, time.Local),
-		now: now, logger: opts.Logger.With("component", "expenses"), slots: make(chan struct{}, parseConcurrency)}
+		now: now, logger: opts.Logger.With("component", "expenses"), slots: make(chan struct{}, parseConcurrency),
+		embedder: opts.Embedder, index: newVectorIndex(), wake: make(chan struct{}, 1)}
 }
 
-// Run 先把服务端重启时还没解析完的小票接着解析，之后每天清一次过期的小票；ctx 结束时返回。
+// SearchesByMeaning 表示搜账目时也按意思找（配了嵌入服务）。
+func (s *Service) SearchesByMeaning() bool { return s.embedder != nil }
+
+// Run 先把服务端重启时还没解析完的小票接着解析，之后每天清一次过期的小票；配了嵌入服务时后台补账目的向量。ctx 结束时返回。
 func (s *Service) Run(ctx context.Context) {
+	if s.embedder != nil {
+		go s.runIndex(ctx)
+	}
 	pending, err := s.store.parsingReceipts(ctx)
 	if err != nil {
 		s.logger.Error("读没解析完的小票出错", "err", err)
@@ -108,12 +125,15 @@ func (s *Service) Prune(ctx context.Context) error {
 // Upload 交一张小票（图片：JPEG / PNG / WebP）：存成 JPEG、开始在后台解析，返回小票（状态 parsing）。
 func (s *Service) Upload(ctx context.Context, person string, data []byte, hint Hint) (Receipt, error) {
 	if hint.Category != "" {
-		if ok, err := s.knownCategory(ctx, person, hint.Category); err != nil || !ok {
-			return Receipt{}, errors.Join(fmt.Errorf("%w：没有这个分类", ErrInvalid), err)
+		if ok, err := s.knownCategory(ctx, person, hint.Category); err != nil {
+			return Receipt{}, err
+		} else if !ok {
+			return Receipt{}, fieldissue.InQuery(ErrInvalid, "category", "category", nil, "没有这个分类")
 		}
 	}
 	if utf8.RuneCountInString(hint.Note) > MaxNoteRunes {
-		return Receipt{}, fmt.Errorf("%w：说明最多 %d 字", ErrInvalid, MaxNoteRunes)
+		return Receipt{}, fieldissue.InQuery(ErrInvalid, "note", "maxLength", map[string]string{"limit": strconv.Itoa(MaxNoteRunes)},
+			fmt.Sprintf("说明最多 %d 字", MaxNoteRunes))
 	}
 	if pending, err := s.store.pendingCount(ctx, person); err != nil {
 		return Receipt{}, err
@@ -233,6 +253,7 @@ func (s *Service) Confirm(ctx context.Context, person, id string, draft Draft) (
 	if err := s.store.confirm(ctx, receipt.ID, draft, expense); err != nil {
 		return Expense{}, err
 	}
+	s.poke()
 	return expense, nil
 }
 
@@ -257,36 +278,47 @@ func (s *Service) Create(ctx context.Context, person string, draft Draft) (Expen
 	if err != nil {
 		return Expense{}, err
 	}
-	return expense, s.store.putExpense(ctx, expense)
+	if err := s.store.putExpense(ctx, expense); err != nil {
+		return Expense{}, err
+	}
+	s.poke()
+	return expense, nil
 }
 
 // expenseOf 校验草稿、换成账目（金额精确解析；币种按 ISO 4217）。
 func (s *Service) expenseOf(ctx context.Context, person string, draft Draft) (Expense, error) {
-	invalid := func(format string, args ...any) error {
-		return fmt.Errorf("%w：%s", ErrInvalid, fmt.Sprintf(format, args...))
+	// invalid 是草稿里 pointer 那一项不对（rule 是违反的规则，message 是给模型、日志看的说明）
+	invalid := func(rule string, values map[string]string, message string, pointer ...string) error {
+		return fieldissue.InBody(ErrInvalid, rule, values, message, pointer...)
 	}
+	textLimit := map[string]string{"limit": strconv.Itoa(MaxTextRunes)}
 	merchant := strings.TrimSpace(draft.Merchant)
 	switch {
 	case merchant == "":
-		return Expense{}, invalid("要有店名")
-	case utf8.RuneCountInString(merchant) > MaxTextRunes || utf8.RuneCountInString(draft.PaymentMethod) > MaxTextRunes:
-		return Expense{}, invalid("店名、付款方式最多 %d 字", MaxTextRunes)
+		return Expense{}, invalid("required", nil, "要有店名", "merchant")
+	case utf8.RuneCountInString(merchant) > MaxTextRunes:
+		return Expense{}, invalid("maxLength", textLimit, fmt.Sprintf("店名最多 %d 字", MaxTextRunes), "merchant")
+	case utf8.RuneCountInString(draft.PaymentMethod) > MaxTextRunes:
+		return Expense{}, invalid("maxLength", textLimit, fmt.Sprintf("付款方式最多 %d 字", MaxTextRunes), "payment_method")
 	case utf8.RuneCountInString(draft.Note) > MaxNoteRunes:
-		return Expense{}, invalid("说明最多 %d 字", MaxNoteRunes)
+		return Expense{}, invalid("maxLength", map[string]string{"limit": strconv.Itoa(MaxNoteRunes)}, fmt.Sprintf("说明最多 %d 字", MaxNoteRunes), "note")
 	case draft.SpentAt == nil:
-		return Expense{}, invalid("要有消费的时间")
+		return Expense{}, invalid("required", nil, "要有消费的时间", "spent_at")
 	case len(draft.Items) > MaxItems:
-		return Expense{}, invalid("明细最多 %d 行", MaxItems)
+		return Expense{}, invalid("maxItems", map[string]string{"limit": strconv.Itoa(MaxItems)}, fmt.Sprintf("明细最多 %d 行", MaxItems), "items")
+	}
+	if _, err := money.ParseCurrency(draft.Currency); err != nil {
+		return Expense{}, invalid("currency", nil, fmt.Sprintf("币种：%v", err), "currency")
 	}
 	total, err := money.ParseAmount(draft.Total, draft.Currency)
 	if err != nil {
-		return Expense{}, invalid("合计：%v", err)
+		return Expense{}, invalid("amount", nil, fmt.Sprintf("合计：%v", err), "total")
 	}
 	if draft.Category != "" {
 		if ok, err := s.knownCategory(ctx, person, draft.Category); err != nil {
 			return Expense{}, err
 		} else if !ok {
-			return Expense{}, invalid("没有这个分类")
+			return Expense{}, invalid("category", nil, "没有这个分类", "category")
 		}
 	}
 	now := s.now().UTC().Truncate(time.Second)
@@ -302,7 +334,7 @@ func (s *Service) expenseOf(ctx context.Context, person string, draft Draft) (Ex
 		}
 		amount, err := money.ParseAmount(text, total.Currency)
 		if err != nil {
-			return Expense{}, invalid("%s：%v", field, err)
+			return Expense{}, invalid("amount", nil, fmt.Sprintf("%s：%v", field, err), field)
 		}
 		if field == "subtotal" {
 			expense.Subtotal = &amount
@@ -311,24 +343,27 @@ func (s *Service) expenseOf(ctx context.Context, person string, draft Draft) (Ex
 		}
 	}
 	for i, row := range draft.Items {
-		name := strings.TrimSpace(row.Name)
-		if name == "" || utf8.RuneCountInString(name) > MaxTextRunes {
-			return Expense{}, invalid("第 %d 行明细：要有名称、最多 %d 字", i+1, MaxTextRunes)
+		name, at := strings.TrimSpace(row.Name), strconv.Itoa(i)
+		switch {
+		case name == "":
+			return Expense{}, invalid("required", nil, fmt.Sprintf("第 %d 行明细要有名称", i+1), "items", at, "name")
+		case utf8.RuneCountInString(name) > MaxTextRunes:
+			return Expense{}, invalid("maxLength", textLimit, fmt.Sprintf("第 %d 行明细的名称最多 %d 字", i+1, MaxTextRunes), "items", at, "name")
 		}
 		amount, err := money.ParseAmount(row.Amount, total.Currency)
 		if err != nil {
-			return Expense{}, invalid("第 %d 行明细的金额：%v", i+1, err)
+			return Expense{}, invalid("amount", nil, fmt.Sprintf("第 %d 行明细的金额：%v", i+1, err), "items", at, "amount")
 		}
 		item := Item{Name: name, Amount: amount, Quantity: strings.TrimSpace(row.Quantity), TaxRate: strings.TrimSpace(row.TaxRate)}
 		if strings.TrimSpace(row.UnitPrice) != "" {
 			if item.UnitPrice, err = money.ParseAmount(row.UnitPrice, total.Currency); err != nil {
-				return Expense{}, invalid("第 %d 行明细的单价：%v", i+1, err)
+				return Expense{}, invalid("amount", nil, fmt.Sprintf("第 %d 行明细的单价：%v", i+1, err), "items", at, "unit_price")
 			}
 		}
-		for _, number := range []string{item.Quantity, item.TaxRate} {
-			if number != "" {
-				if _, err := money.ParseAmount(number, total.Currency); err != nil {
-					return Expense{}, invalid("第 %d 行明细的数量 / 税率不是数字", i+1)
+		for _, number := range []struct{ field, text string }{{"quantity", item.Quantity}, {"tax_rate", item.TaxRate}} {
+			if number.text != "" {
+				if _, err := money.ParseAmount(number.text, total.Currency); err != nil {
+					return Expense{}, invalid("number", nil, fmt.Sprintf("第 %d 行明细的 %s 不是数字", i+1, number.field), "items", at, number.field)
 				}
 			}
 		}
@@ -363,9 +398,32 @@ func (s *Service) Expenses(ctx context.Context, person string, filter Filter) ([
 	return s.store.list(ctx, person, filter)
 }
 
-// Search 找这个人的账目：店名、明细的名称、说明里含有 text 的（不限月份，新的在前），最多 SearchLimit 笔。
+// Search 找这个人的账目（不限月份，新的在前，最多 SearchLimit 笔）：店名、明细的名称、说明里含有 text 的，
+// 加上意思上最像的几笔（配了嵌入服务时；算不出问句的向量时只按文字找）。
 func (s *Service) Search(ctx context.Context, person, text string) ([]Expense, error) {
-	return s.store.search(ctx, person, text, SearchLimit)
+	found, err := s.store.search(ctx, person, text, SearchLimit)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range s.byMeaning(ctx, person, text) {
+		if slices.ContainsFunc(found, func(expense Expense) bool { return expense.ID == id }) {
+			continue
+		}
+		expense, err := s.store.expense(ctx, id)
+		switch {
+		case errors.Is(err, ErrNotFound): // 刚删掉
+			continue
+		case err != nil:
+			return nil, err
+		}
+		if expense.Person == person {
+			found = append(found, expense)
+		}
+	}
+	slices.SortStableFunc(found, func(a, b Expense) int {
+		return cmp.Or(b.SpentAt.Compare(a.SpentAt), b.CreatedAt.Compare(a.CreatedAt))
+	})
+	return found[:min(len(found), SearchLimit)], nil
 }
 
 // Update 整笔替换（原图、建的时间不变）。
@@ -379,7 +437,12 @@ func (s *Service) Update(ctx context.Context, person, id string, draft Draft) (E
 		return Expense{}, err
 	}
 	updated.ID, updated.AttachmentID, updated.CreatedAt = original.ID, original.AttachmentID, original.CreatedAt
-	return updated, s.store.putExpense(ctx, updated)
+	if err := s.store.putExpense(ctx, updated); err != nil {
+		return Expense{}, err
+	}
+	s.index.Remove(vectorKey{person, id}) // 改账时库里的向量删掉了：按新的内容重算，旧的不再拿来比
+	s.poke()
+	return updated, nil
 }
 
 // Delete 删一笔账，原图跟着删。
@@ -391,6 +454,7 @@ func (s *Service) Delete(ctx context.Context, person, id string) error {
 	if err := s.store.deleteExpense(ctx, id); err != nil {
 		return err
 	}
+	s.index.Remove(vectorKey{expense.Person, id})
 	if expense.AttachmentID != "" {
 		if err := s.images.Remove(expense.AttachmentID); err != nil {
 			s.logger.Warn("删原图出错（账目已删）", "expense", id, "err", err)
@@ -423,8 +487,12 @@ func (s *Service) knownCategory(ctx context.Context, person, key string) (bool, 
 // AddCategory 加一个主人自己的分类（键随机，名字照原样）。
 func (s *Service) AddCategory(ctx context.Context, person, name string) (Category, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > MaxTextRunes {
-		return Category{}, fmt.Errorf("%w：分类的名字不能为空、最多 %d 字", ErrInvalid, MaxTextRunes)
+	switch {
+	case name == "":
+		return Category{}, fieldissue.InBody(ErrInvalid, "required", nil, "分类的名字不能为空", "name")
+	case utf8.RuneCountInString(name) > MaxTextRunes:
+		return Category{}, fieldissue.InBody(ErrInvalid, "maxLength", map[string]string{"limit": strconv.Itoa(MaxTextRunes)},
+			fmt.Sprintf("分类的名字最多 %d 字", MaxTextRunes), "name")
 	}
 	id, err := randomID()
 	if err != nil {
@@ -456,7 +524,7 @@ func (s *Service) ParseMonth(text string) (time.Time, error) {
 	}
 	month, err := time.ParseInLocation(MonthLayout, text, s.location)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%w：月份要写成 YYYY-MM", ErrInvalid)
+		return time.Time{}, fieldissue.InQuery(ErrInvalid, "month", "format", nil, "月份要写成 YYYY-MM")
 	}
 	return month, nil
 }
@@ -550,6 +618,7 @@ func (s *Service) ErasePerson(ctx context.Context, person string) error {
 	if err != nil {
 		return err
 	}
+	s.index.RemoveFunc(func(key vectorKey) bool { return key.person == person })
 	for _, id := range images {
 		if err := s.images.Remove(id); err != nil {
 			s.logger.Warn("删原图出错（记录已删）", "image", id, "err", err)

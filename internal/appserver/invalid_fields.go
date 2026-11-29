@@ -12,6 +12,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3filter"
 
 	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/fieldissue"
 )
 
 // 出错时说明是哪几项不对（Problem 的 errors，RFC 9457 的扩展成员）：位置和违反的规则都从校验库交出的结构里取
@@ -59,6 +60,15 @@ func jsonPointerFragment(path []string) string {
 		pointer.WriteString(strings.NewReplacer("~", "~0", "/", "~1").Replace(token))
 	}
 	return (&url.URL{Fragment: pointer.String()}).String()
+}
+
+// businessIssue 是领域包按业务规则查出来的「某一项不对」（fieldissue.Issue）；不是这种错时 ok = false。
+func businessIssue(err error) (fieldIssue, bool) {
+	var issue *fieldissue.Issue
+	if !errors.As(err, &issue) {
+		return fieldIssue{}, false
+	}
+	return fieldIssue{pointer: issue.Pointer, parameter: issue.Parameter, rule: issue.Rule, values: issue.Values}, true
 }
 
 // requestIssues 是校验请求时查出来、指得出位置的那几项。整体的错（请求体不是 JSON、Content-Type 不对）指不出位置，不在里面。

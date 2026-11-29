@@ -6,10 +6,13 @@ package calendar
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/teambition/rrule-go"
+
+	"github.com/bukahou/haro/internal/fieldissue"
 )
 
 // 来源。
@@ -98,22 +101,23 @@ func newExpander(event Event, location *time.Location) (expander, error) {
 func parseRule(text string, start time.Time, location *time.Location) (*rrule.RRule, error) {
 	text = strings.TrimSpace(text)
 	if strings.Contains(text, "\n") || strings.Contains(strings.ToUpper(text), "DTSTART") {
-		return nil, fmt.Errorf("%w：rrule 只写一行重复规则，不带 DTSTART", ErrInvalid)
+		return nil, fieldissue.InBody(ErrInvalid, "rrule", nil, "rrule 只写一行重复规则，不带 DTSTART", "rrule")
 	}
 	option, err := rrule.StrToROptionInLocation(text, location)
 	if err != nil {
-		return nil, fmt.Errorf("%w：rrule 不是合法的 RFC 5545 重复规则：%v", ErrInvalid, err)
+		return nil, fieldissue.InBody(ErrInvalid, "rrule", nil, fmt.Sprintf("rrule 不是合法的 RFC 5545 重复规则：%v", err), "rrule")
 	}
 	option.Dtstart = start.In(location)
 	rule, err := rrule.NewRRule(*option)
 	if err != nil {
-		return nil, fmt.Errorf("%w：rrule 不是合法的 RFC 5545 重复规则：%v", ErrInvalid, err)
+		return nil, fieldissue.InBody(ErrInvalid, "rrule", nil, fmt.Sprintf("rrule 不是合法的 RFC 5545 重复规则：%v", err), "rrule")
 	}
 	if !rule.After(start, true).Equal(start.Truncate(time.Second)) {
-		return nil, fmt.Errorf("%w：开始时间不符合重复规则（例如规则是每周一，开始却是周二）", ErrInvalid)
+		return nil, fieldissue.InBody(ErrInvalid, "rrule_start", nil, "开始时间不符合重复规则（例如规则是每周一，开始却是周二）", "start")
 	}
 	if next := rule.After(start, false); !next.IsZero() && next.Sub(start) < minRecurrenceGap {
-		return nil, fmt.Errorf("%w：重复得太密（两次之间至少 %v）", ErrInvalid, minRecurrenceGap)
+		return nil, fieldissue.InBody(ErrInvalid, "rrule_gap", map[string]string{"minutes": strconv.Itoa(int(minRecurrenceGap.Minutes()))},
+			fmt.Sprintf("重复得太密（两次之间至少 %v）", minRecurrenceGap), "rrule")
 	}
 	return rule, nil
 }
