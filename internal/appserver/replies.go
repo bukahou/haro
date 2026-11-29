@@ -77,13 +77,21 @@ func (p problemReply) VisitListCalendarSyncsResponse(w http.ResponseWriter) erro
 func (p problemReply) VisitSyncCalendarResponse(w http.ResponseWriter) error      { return p.write(w) }
 func (p problemReply) VisitUnsyncCalendarResponse(w http.ResponseWriter) error    { return p.write(w) }
 
-func (p problemReply) VisitListReceiptsResponse(w http.ResponseWriter) error      { return p.write(w) }
-func (p problemReply) VisitGetReceiptResponse(w http.ResponseWriter) error        { return p.write(w) }
-func (p problemReply) VisitDiscardReceiptResponse(w http.ResponseWriter) error    { return p.write(w) }
-func (p problemReply) VisitConfirmReceiptResponse(w http.ResponseWriter) error    { return p.write(w) }
-func (p problemReply) VisitListExpensesResponse(w http.ResponseWriter) error      { return p.write(w) }
-func (p problemReply) VisitSearchExpensesResponse(w http.ResponseWriter) error    { return p.write(w) }
-func (p problemReply) VisitListHolidaysResponse(w http.ResponseWriter) error      { return p.write(w) }
+func (p problemReply) VisitListReceiptsResponse(w http.ResponseWriter) error       { return p.write(w) }
+func (p problemReply) VisitGetReceiptResponse(w http.ResponseWriter) error         { return p.write(w) }
+func (p problemReply) VisitDiscardReceiptResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitConfirmReceiptResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitListExpensesResponse(w http.ResponseWriter) error       { return p.write(w) }
+func (p problemReply) VisitSearchExpensesResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitListHolidaysResponse(w http.ResponseWriter) error       { return p.write(w) }
+func (p problemReply) VisitRemoveReceiptImageResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitReorderReceiptImagesResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitRemoveExpenseImageResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitReorderExpenseImagesResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
 func (p problemReply) VisitCreateExpenseResponse(w http.ResponseWriter) error     { return p.write(w) }
 func (p problemReply) VisitGetExpenseResponse(w http.ResponseWriter) error        { return p.write(w) }
 func (p problemReply) VisitUpdateExpenseResponse(w http.ResponseWriter) error     { return p.write(w) }

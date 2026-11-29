@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -25,7 +27,7 @@ import (
 // scriptedParser 交回测试指定的结果（unreadable 为 true 时报看不清）。
 type scriptedParser struct{ unreadable atomic.Bool }
 
-func (p *scriptedParser) Parse(_ context.Context, _ []byte, _ []expenses.Category, hint expenses.Hint) (expenses.Draft, error) {
+func (p *scriptedParser) Parse(_ context.Context, _ [][]byte, _ []expenses.Category, hint expenses.Hint) (expenses.Draft, error) {
 	if p.unreadable.Load() {
 		return expenses.Draft{}, expenses.ErrUnreadable
 	}
@@ -229,13 +231,140 @@ func TestExpensesOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var types []string
-	for media := range contract.Paths.Find("/api/v1/receipts").Post.RequestBody.Value.Content {
-		types = append(types, media)
+	// 交一笔另收 multipart（几张图）；加一张图的两个接口和聊天的图片同样几种格式
+	for path, extra := range map[string][]string{"/api/v1/receipts": {"multipart/form-data"}, "/api/v1/receipts/{receiptId}/images": nil,
+		"/api/v1/expenses/{expenseId}/images": nil} {
+		var types []string
+		for media := range contract.Paths.Find(path).Post.RequestBody.Value.Content {
+			types = append(types, media)
+		}
+		slices.Sort(types)
+		if want := slices.Sorted(slices.Values(append(slices.Clone(uploadedTypes), extra...))); !slices.Equal(types, want) {
+			t.Errorf("契约里 %s 收的格式 %v，代码里 %v", path, types, want)
+		}
 	}
-	slices.Sort(types)
-	if want := slices.Sorted(slices.Values(uploadedTypes)); !slices.Equal(types, want) {
-		t.Errorf("契约里小票收的图片格式 %v，代码里 %v", types, want)
+	if limit := contract.Paths.Find("/api/v1/receipts").Post.RequestBody.Value.Content["multipart/form-data"].Schema.Value.
+		Properties[receiptImagesPart].Value.MaxItems; limit == nil || *limit != uint64(expenses.MaxImages) {
+		t.Errorf("契约里一笔最多几张图要和 expenses.MaxImages 一致：%v", limit)
+	}
+}
+
+// multipart 交一笔：几张图按顺序。
+func (f fixture) uploadImages(t *testing.T, images ...[]byte) (int, map[string]any) {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for i, data := range images {
+		part, err := writer.CreateFormFile(receiptImagesPart, fmt.Sprintf("%d.png", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write(data)
+	}
+	_ = writer.Close()
+	status, _, raw := f.raw(t, "POST", "/api/v1/receipts", writer.FormDataContentType(), body.Bytes())
+	var reply map[string]any
+	_ = json.Unmarshal(raw, &reply)
+	return status, reply
+}
+
+func ids(list any) []string {
+	var out []string
+	for _, item := range list.([]any) {
+		out = append(out, item.(string))
+	}
+	return out
+}
+
+// 一笔几张图：multipart 交 2 张 → 按编号取图 → 加一张（重新读）→ 调顺序（不对的 400 指出 image_ids）→ 去掉一张
+// → 入账后图跟着账目（小票那边空了）→ 账目加图、去掉、调顺序；超过张数的 400；client-config 下发最多几张。
+func TestExpenseImagesOverHTTP(t *testing.T) {
+	f, _ := newExpensesFixture(t)
+	key := f.adminKey.AccessToken
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 30, 60))); err != nil {
+		t.Fatal(err)
+	}
+	picture := encoded.Bytes()
+	status, uploaded := f.uploadImages(t, picture, picture)
+	if status != 202 || len(ids(uploaded["images"])) != 2 {
+		t.Fatalf("交 2 张：%d %v", status, uploaded)
+	}
+	receiptID := uploaded["receipt_id"].(string)
+	first := ids(uploaded["images"])[0]
+	if status, kind, _ := f.raw(t, "GET", "/api/v1/receipts/"+receiptID+"/images/"+first, "", nil); status != 200 || kind != "image/jpeg" {
+		t.Errorf("按编号取图：%d %s", status, kind)
+	}
+	f.waitReceipt(t, receiptID)
+	status, _, raw := f.raw(t, "POST", "/api/v1/receipts/"+receiptID+"/images", "image/png", picture)
+	var added map[string]any
+	_ = json.Unmarshal(raw, &added)
+	if status != 202 || added["status"] != "parsing" || len(ids(added["images"])) != 3 {
+		t.Fatalf("加一张（重新读）：%d %s", status, raw)
+	}
+	f.waitReceipt(t, receiptID)
+	order := ids(added["images"])
+	slices.Reverse(order)
+	body, _ := json.Marshal(map[string]any{"image_ids": order})
+	if status, reordered := f.call(t, "PUT", "/api/v1/receipts/"+receiptID+"/images/order", key, string(body)); status != 202 ||
+		!slices.Equal(ids(reordered["images"]), order) {
+		t.Errorf("调顺序：%d %v", status, reordered)
+	}
+	f.waitReceipt(t, receiptID)
+	bad, _ := json.Marshal(map[string]any{"image_ids": []string{order[0], order[0], order[1]}})
+	if status, problem := f.call(t, "PUT", "/api/v1/receipts/"+receiptID+"/images/order", key, string(bad)); status != 400 ||
+		problemErrors(problem)["#/image_ids"] == "" {
+		t.Errorf("顺序不对（errors 指出 image_ids）：%d %v", status, problem)
+	}
+	if status, removed := f.call(t, "DELETE", "/api/v1/receipts/"+receiptID+"/images/"+order[2], key, ""); status != 202 ||
+		len(ids(removed["images"])) != 2 {
+		t.Errorf("去掉一张：%d %v", status, removed)
+	}
+	f.waitReceipt(t, receiptID)
+	confirm := `{"merchant":"ロピア","spent_at":"2026-11-10T03:00:00Z","currency":"JPY","total":"2300","items":[{"name":"白菜","amount":"198"}]}`
+	status, expense := f.call(t, "POST", "/api/v1/receipts/"+receiptID+"/confirm", key, confirm)
+	if status != 201 || len(ids(expense["images"])) != 2 || expense["has_image"] != true {
+		t.Fatalf("入账后图跟着账目：%d %v", status, expense)
+	}
+	if _, confirmed := f.call(t, "GET", "/api/v1/receipts/"+receiptID, key, ""); len(ids(confirmed["images"])) != 0 {
+		t.Errorf("入账了的小票不再记图：%v", confirmed)
+	}
+	expenseID := expense["expense_id"].(string)
+	if status, _, _ := f.raw(t, "POST", "/api/v1/receipts/"+receiptID+"/images", "image/png", picture); status != 409 {
+		t.Errorf("入账了的小票不能再加：%d", status)
+	}
+	status, _, raw = f.raw(t, "POST", "/api/v1/expenses/"+expenseID+"/images", "image/png", picture)
+	var withMore map[string]any
+	_ = json.Unmarshal(raw, &withMore)
+	if status != 200 || len(ids(withMore["images"])) != 3 {
+		t.Fatalf("账目加一张：%d %s", status, raw)
+	}
+	images := ids(withMore["images"])
+	if status, kind, _ := f.raw(t, "GET", "/api/v1/expenses/"+expenseID+"/images/"+images[2], "", nil); status != 200 || kind != "image/jpeg" {
+		t.Errorf("账目按编号取图：%d %s", status, kind)
+	}
+	swapped, _ := json.Marshal(map[string]any{"image_ids": []string{images[2], images[0], images[1]}})
+	if status, reordered := f.call(t, "PUT", "/api/v1/expenses/"+expenseID+"/images/order", key, string(swapped)); status != 200 ||
+		ids(reordered["images"])[0] != images[2] {
+		t.Errorf("账目调顺序：%d %v", status, reordered)
+	}
+	if status, left := f.call(t, "DELETE", "/api/v1/expenses/"+expenseID+"/images/"+images[0], key, ""); status != 200 ||
+		len(ids(left["images"])) != 2 {
+		t.Errorf("账目去掉一张：%d %v", status, left)
+	}
+	if status, _, _ := f.raw(t, "GET", "/api/v1/expenses/"+expenseID+"/images/"+images[0], "", nil); status != 404 {
+		t.Errorf("去掉的图：%d", status)
+	}
+	var tooMany [][]byte
+	for range expenses.MaxImages + 1 {
+		tooMany = append(tooMany, picture)
+	}
+	if status, problem := f.uploadImages(t, tooMany...); status != 400 || problemErrors(problem)["#/images"] == "" {
+		t.Errorf("超过张数（errors 指出 images）：%d %v", status, problem)
+	}
+	if status, config := f.call(t, "GET", "/api/v1/client-config", key, ""); status != 200 ||
+		config["limits"].(map[string]any)["receipt_max_images"] != float64(expenses.MaxImages) {
+		t.Errorf("client-config 下发一笔最多几张：%d %v", status, config["limits"])
 	}
 }
 

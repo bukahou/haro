@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.18.0
+  version: 0.19.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -1064,9 +1064,12 @@ paths:
     post:
       tags: [expenses]
       operationId: uploadReceipt
-      summary: 交一张小票、发票、收据或订单页的截图（请求体就是图片）：存好原图，开始在后台解析；之后用 getReceipt 看草稿
+      summary: 交一笔：小票、发票、收据或订单页的截图，一张或几张（按顺序）；存好原图，开始在后台读成一份草稿；之后用 getReceipt 看
       description: |
-        一个人同时在解析的最多 10 张（多了回 409）。交上来 30 天还没确认的小票连原图一起删掉。
+        一笔的几张图是同一笔消费的单据（一张长小票分几段拍、小票加刷卡单、订单页的几屏），一起读成一份草稿。
+        一张图时请求体可以就是图片；几张图用 multipart/form-data，每张一个名为 images 的部分（按顺序，最多 limits.receipt_max_images 张，
+        每张最多 limits.attachment_max_bytes 字节）。
+        一个人同时在解析的最多 10 笔（多了回 409）。交上来 30 天还没确认的连原图一起删掉。
       parameters:
         - name: category
           in: query
@@ -1083,6 +1086,18 @@ paths:
       requestBody:
         required: true
         content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [images]
+              properties:
+                images:
+                  type: array
+                  minItems: 1
+                  maxItems: 5
+                  items:
+                    type: string
+                    format: binary
           image/jpeg:
             schema:
               type: string
@@ -1145,7 +1160,7 @@ paths:
     get:
       tags: [expenses]
       operationId: getReceiptImage
-      summary: 小票的原图（存成 JPEG 的那张）
+      summary: 这一笔的第一张原图（JPEG；几张图时用 getReceiptImageById）
       responses:
         '200':
           description: 图片
@@ -1158,13 +1173,119 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/receipts/{receiptId}/images:
+    parameters:
+      - $ref: '#/components/parameters/ReceiptId'
+    post:
+      tags: [expenses]
+      operationId: addReceiptImage
+      summary: 给还没入账的一笔加一张图（排在最后；请求体就是图片），按新的几张重新读草稿（回到 parsing）
+      description: |
+        之前没读完的那次取消，只按最后一次的图读；草稿里手改过、还没确认的内容会被新读出的盖掉（App 先提醒）。
+        已经入账的回 409（改账目的图用 addExpenseImage）；已经有 limits.receipt_max_images 张的回 409。
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '202':
+          description: 加上了，在重新读（status = parsing）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/receipts/{receiptId}/images/order:
+    parameters:
+      - $ref: '#/components/parameters/ReceiptId'
+    put:
+      tags: [expenses]
+      operationId: reorderReceiptImages
+      summary: 给还没入账的一笔的图调顺序，按新的顺序重新读草稿（回到 parsing）；已经入账的回 409
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImageOrder'
+      responses:
+        '202':
+          description: 调好了，在重新读（status = parsing）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/receipts/{receiptId}/images/{imageId}:
+    parameters:
+      - $ref: '#/components/parameters/ReceiptId'
+      - $ref: '#/components/parameters/ImageId'
+    get:
+      tags: [expenses]
+      operationId: getReceiptImageById
+      summary: 这一笔的一张原图（JPEG；编号见 Receipt.images）
+      responses:
+        '200':
+          description: 图片
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [expenses]
+      operationId: removeReceiptImage
+      summary: 从还没入账的一笔里去掉一张图（文件跟着删），按剩下的重新读草稿（回到 parsing）
+      description: 最后一张不能去掉（409：整笔不要了用 discardReceipt）；已经入账的回 409
+      responses:
+        '202':
+          description: 去掉了，在重新读（status = parsing）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/receipts/{receiptId}/confirm:
     parameters:
       - $ref: '#/components/parameters/ReceiptId'
     post:
       tags: [expenses]
       operationId: confirmReceipt
-      summary: 交回（可能改过的）草稿，入账；原图跟着这笔账。只有解析好了的（status = ready）能确认，别的回 409
+      summary: 交回（可能改过的）草稿，入账；原图都跟着这笔账（Receipt.images 变空）。只有解析好了的（status = ready）能确认，别的回 409
       requestBody:
         required: true
         content:
@@ -1344,7 +1465,7 @@ paths:
     get:
       tags: [expenses]
       operationId: getExpenseImage
-      summary: 一笔账的原图（手记的没有：404）
+      summary: 一笔账的第一张原图（没有图的：404；几张图时用 getExpenseImageById）
       responses:
         '200':
           description: 图片
@@ -1353,6 +1474,105 @@ paths:
               schema:
                 type: string
                 format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/expenses/{expenseId}/images:
+    parameters:
+      - $ref: '#/components/parameters/ExpenseId'
+    post:
+      tags: [expenses]
+      operationId: addExpenseImage
+      summary: 给一笔账加一张图（排在最后；请求体就是图片；手记的也能补）。入账了的不重新读，金额照旧
+      description: 已经有 limits.receipt_max_images 张的回 409
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: 加上了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Expense'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/expenses/{expenseId}/images/order:
+    parameters:
+      - $ref: '#/components/parameters/ExpenseId'
+    put:
+      tags: [expenses]
+      operationId: reorderExpenseImages
+      summary: 给一笔账的图调顺序（不重新读）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImageOrder'
+      responses:
+        '200':
+          description: 调好了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Expense'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/expenses/{expenseId}/images/{imageId}:
+    parameters:
+      - $ref: '#/components/parameters/ExpenseId'
+      - $ref: '#/components/parameters/ImageId'
+    get:
+      tags: [expenses]
+      operationId: getExpenseImageById
+      summary: 一笔账的一张原图（JPEG；编号见 Expense.images）
+      responses:
+        '200':
+          description: 图片
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [expenses]
+      operationId: removeExpenseImage
+      summary: 从一笔账里去掉一张图（文件跟着删；一张都不剩也行；不重新读）
+      responses:
+        '200':
+          description: 去掉了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Expense'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -1844,6 +2064,14 @@ components:
       schema:
         type: string
         maxLength: 64
+    ImageId:
+      name: imageId
+      in: path
+      required: true
+      description: 一张原图的编号（Receipt.images、Expense.images 里的）
+      schema:
+        type: string
+        maxLength: 64
     Month:
       name: month
       in: query
@@ -2030,12 +2258,29 @@ components:
       type: string
       description: 草稿里的一个字段（看不清、拿不准的标出来）
       enum: [merchant, spent_at, currency, items, subtotal, tax, total, payment_method]
+    ImageOrder:
+      type: object
+      required: [image_ids]
+      properties:
+        image_ids:
+          type: array
+          description: 这一笔现有的图的编号，按新的顺序（每张正好一次）
+          minItems: 1
+          maxItems: 5
+          items:
+            type: string
+            maxLength: 64
     Receipt:
       type: object
-      required: [receipt_id, status, created_at]
+      required: [receipt_id, status, images, created_at]
       properties:
         receipt_id:
           type: string
+        images:
+          type: array
+          description: 这一笔的原图编号（按顺序，取图用 getReceiptImageById）；入账以后图跟着账目，这里为空
+          items:
+            type: string
         status:
           $ref: '#/components/schemas/ReceiptStatus'
         draft:
@@ -2183,7 +2428,7 @@ components:
           nullable: true
     Expense:
       type: object
-      required: [expense_id, merchant, spent_at, total, items, has_image, created_at, updated_at]
+      required: [expense_id, merchant, spent_at, total, items, has_image, images, created_at, updated_at]
       properties:
         expense_id:
           type: string
@@ -2219,7 +2464,12 @@ components:
             $ref: '#/components/schemas/ExpenseItem'
         has_image:
           type: boolean
-          description: 有原图（getExpenseImage）；手记的没有
+          description: 有原图（= images 不为空；旧版 App 用）
+        images:
+          type: array
+          description: 原图编号（按顺序，取图用 getExpenseImageById）；手记的可以没有
+          items:
+            type: string
         created_at:
           type: string
           format: date-time
@@ -2382,7 +2632,7 @@ components:
     Limits:
       type: object
       required: [profile_max_chars, display_name_max_chars, terminal_name_max_chars, page_size, attachment_max_bytes,
-        calendar_sync_days_back, calendar_sync_days_ahead, receipt_keep_days]
+        calendar_sync_days_back, calendar_sync_days_ahead, receipt_keep_days, receipt_max_images]
       properties:
         attachment_max_bytes:
           type: integer
@@ -2396,6 +2646,9 @@ components:
         receipt_keep_days:
           type: integer
           description: 交上来的小票这么多天还没确认，就连原图一起删掉
+        receipt_max_images:
+          type: integer
+          description: 一笔（小票或账目）最多几张图
         profile_max_chars:
           type: integer
         display_name_max_chars:

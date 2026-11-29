@@ -124,6 +124,7 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 		Limits: appapi.Limits{ProfileMaxChars: s.opts.ProfileMaxChars, PageSize: pageSize, AttachmentMaxBytes: attachmentMaxBytes,
 			CalendarSyncDaysBack: calendarSyncDaysBack, CalendarSyncDaysAhead: calendarSyncDaysAhead,
 			ReceiptKeepDays:     int(expenses.ReceiptRetention / (24 * time.Hour)),
+			ReceiptMaxImages:    expenses.MaxImages,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
 		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices))}
 	for _, lead := range calendar.AlertChoices {

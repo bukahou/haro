@@ -17,15 +17,21 @@ import (
 
 // Expenses 是记账（expenses.Service 实现）。
 type Expenses interface {
-	Upload(ctx context.Context, person string, data []byte, hint expenses.Hint) (expenses.Receipt, error)
+	Upload(ctx context.Context, person string, images [][]byte, hint expenses.Hint) (expenses.Receipt, error)
 	OpenReceipts(ctx context.Context, person string) ([]expenses.Receipt, error)
 	Receipt(ctx context.Context, person, id string) (expenses.Receipt, error)
-	ReceiptImage(ctx context.Context, person, id string) ([]byte, error)
+	ReceiptImage(ctx context.Context, person, id, imageID string) ([]byte, error)
+	AddReceiptImage(ctx context.Context, person, id string, data []byte) (expenses.Receipt, error)
+	RemoveReceiptImage(ctx context.Context, person, id, imageID string) (expenses.Receipt, error)
+	ReorderReceiptImages(ctx context.Context, person, id string, order []string) (expenses.Receipt, error)
 	Confirm(ctx context.Context, person, id string, draft expenses.Draft) (expenses.Expense, error)
 	Discard(ctx context.Context, person, id string) error
 	Create(ctx context.Context, person string, draft expenses.Draft) (expenses.Expense, error)
 	Expense(ctx context.Context, person, id string) (expenses.Expense, error)
-	ExpenseImage(ctx context.Context, person, id string) ([]byte, error)
+	ExpenseImage(ctx context.Context, person, id, imageID string) ([]byte, error)
+	AddExpenseImage(ctx context.Context, person, id string, data []byte) (expenses.Expense, error)
+	RemoveExpenseImage(ctx context.Context, person, id, imageID string) (expenses.Expense, error)
+	ReorderExpenseImages(ctx context.Context, person, id string, order []string) (expenses.Expense, error)
 	Expenses(ctx context.Context, person string, filter expenses.Filter) ([]expenses.Expense, error)
 	Search(ctx context.Context, person, text string) ([]expenses.Expense, error)
 	Update(ctx context.Context, person, id string, draft expenses.Draft) (expenses.Expense, error)
@@ -38,11 +44,15 @@ type Expenses interface {
 	Summarize(ctx context.Context, person string, month time.Time, currency string, converter money.Converter) (expenses.Summary, error)
 }
 
-// 小票的上传、两张原图的取回（二进制，手写挂载；上传的请求体上限和聊天的图片一样）。
+// 交一笔、加一张图、原图的取回（二进制，手写挂载；每张图的上限和聊天的图片一样，交一笔时乘上最多几张）。
 const (
-	receiptUploadPattern = "POST " + PathPrefix + "receipts"
-	receiptImagePattern  = "GET " + PathPrefix + "receipts/{receiptId}/image"
-	expenseImagePattern  = "GET " + PathPrefix + "expenses/{expenseId}/image"
+	receiptUploadPattern    = "POST " + PathPrefix + "receipts"
+	receiptImagePattern     = "GET " + PathPrefix + "receipts/{receiptId}/image"
+	expenseImagePattern     = "GET " + PathPrefix + "expenses/{expenseId}/image"
+	receiptAddImagePattern  = "POST " + PathPrefix + "receipts/{receiptId}/images"
+	receiptImageByIDPattern = "GET " + PathPrefix + "receipts/{receiptId}/images/{imageId}"
+	expenseAddImagePattern  = "POST " + PathPrefix + "expenses/{expenseId}/images"
+	expenseImageByIDPattern = "GET " + PathPrefix + "expenses/{expenseId}/images/{imageId}"
 )
 
 // expensesProblem 是记账的错误对应的回答（按错误的类型分）；认不出的是 500。
@@ -50,7 +60,8 @@ func (s *Server) expensesProblem(ctx context.Context, what string, err error) pr
 	switch {
 	case errors.Is(err, expenses.ErrNotFound):
 		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
-	case errors.Is(err, expenses.ErrState), errors.Is(err, expenses.ErrTooMany):
+	case errors.Is(err, expenses.ErrState), errors.Is(err, expenses.ErrTooMany), errors.Is(err, expenses.ErrImageLimit),
+		errors.Is(err, expenses.ErrLastImage):
 		return s.fail(ctx, http.StatusConflict, appapi.ErrorCodeConflict, nil)
 	case errors.Is(err, expenses.ErrInvalid):
 		if issue, ok := businessIssue(err); ok {
@@ -96,8 +107,8 @@ func draftReply(draft expenses.Draft) appapi.ExpenseDraft {
 }
 
 func (s *Server) receiptReply(ctx context.Context, receipt expenses.Receipt) appapi.Receipt {
-	reply := appapi.Receipt{ReceiptId: receipt.ID, Status: appapi.ReceiptStatus(receipt.Status), CreatedAt: receipt.CreatedAt,
-		ExpenseId: optional(receipt.ExpenseID)}
+	reply := appapi.Receipt{ReceiptId: receipt.ID, Status: appapi.ReceiptStatus(receipt.Status), Images: nonNil(receipt.Images),
+		CreatedAt: receipt.CreatedAt, ExpenseId: optional(receipt.ExpenseID)}
 	if receipt.Draft != nil {
 		draft := draftReply(*receipt.Draft)
 		reply.Draft = &draft
@@ -153,7 +164,7 @@ func isBuiltinCategory(key string) bool {
 func (n categoryNamer) expense(expense expenses.Expense) appapi.Expense {
 	reply := appapi.Expense{ExpenseId: expense.ID, Merchant: expense.Merchant, SpentAt: expense.SpentAt, Total: moneyOf(expense.Total),
 		PaymentMethod: optional(expense.PaymentMethod), Note: optional(expense.Note), Items: []appapi.ExpenseItem{},
-		HasImage: expense.AttachmentID != "", CreatedAt: expense.CreatedAt, UpdatedAt: expense.UpdatedAt}
+		HasImage: len(expense.Images) > 0, Images: nonNil(expense.Images), CreatedAt: expense.CreatedAt, UpdatedAt: expense.UpdatedAt}
 	if expense.Subtotal != nil {
 		subtotal := moneyOf(*expense.Subtotal)
 		reply.Subtotal = &subtotal
@@ -192,7 +203,7 @@ func (s *Server) expensesFor(ctx context.Context) (string, *problemReply) {
 
 // --- 小票
 
-// uploadReceipt 是交一张小票：请求体就是图片，分类、说明在查询参数里。
+// uploadReceipt 是交一笔：一张图时请求体可以就是图片，几张图用 multipart（每张一个 images 部分）；分类、说明在查询参数里。
 func (s *Server) uploadReceipt(w http.ResponseWriter, r *http.Request) {
 	account, ok := s.bearerAccount(w, r)
 	if !ok {
@@ -207,11 +218,11 @@ func (s *Server) uploadReceipt(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "query"})
 		return
 	}
-	data, ok := s.readImage(w, r)
+	images, ok := s.readImages(w, r)
 	if !ok {
 		return
 	}
-	receipt, err := s.opts.Expenses.Upload(r.Context(), account.OwnerPerson, data, hint)
+	receipt, err := s.opts.Expenses.Upload(r.Context(), account.OwnerPerson, images, hint)
 	if err != nil {
 		reply := s.expensesProblem(r.Context(), "交小票", err)
 		_ = reply.write(w)
@@ -225,14 +236,14 @@ func (s *Server) uploadReceipt(w http.ResponseWriter, r *http.Request) {
 // getReceiptImage 是小票的原图。
 func (s *Server) getReceiptImage(w http.ResponseWriter, r *http.Request) {
 	s.serveExpenseImage(w, r, func(ctx context.Context, person string) ([]byte, error) {
-		return s.opts.Expenses.ReceiptImage(ctx, person, r.PathValue("receiptId"))
+		return s.opts.Expenses.ReceiptImage(ctx, person, r.PathValue("receiptId"), "")
 	})
 }
 
 // getExpenseImage 是一笔账的原图。
 func (s *Server) getExpenseImage(w http.ResponseWriter, r *http.Request) {
 	s.serveExpenseImage(w, r, func(ctx context.Context, person string) ([]byte, error) {
-		return s.opts.Expenses.ExpenseImage(ctx, person, r.PathValue("expenseId"))
+		return s.opts.Expenses.ExpenseImage(ctx, person, r.PathValue("expenseId"), "")
 	})
 }
 

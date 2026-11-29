@@ -18,7 +18,7 @@ const saveTool = "save_receipt"
 func PromptValues() map[string]any { return map[string]any{"SaveTool": saveTool} }
 
 type receiptInput struct {
-	Readable      bool          `json:"readable" jsonschema:"图里是不是一张看得清的小票、发票、收据或订单页；不是或看不清时为 false，别的都不用填"`
+	Readable      bool          `json:"readable" jsonschema:"图里是不是看得清的小票、发票、收据或订单页（几张图时合起来看）；不是或看不清时为 false，别的都不用填"`
 	Merchant      string        `json:"merchant,omitempty" jsonschema:"店名（订单页写卖家或平台）"`
 	SpentAt       string        `json:"spent_at,omitempty" jsonschema:"消费的时间（RFC 3339，带时区偏移，按店所在地；只知道日期时写那天 12:00）"`
 	Currency      string        `json:"currency,omitempty" jsonschema:"币种（ISO 4217，例如 JPY、CNY、USD）"`
@@ -45,9 +45,9 @@ var saveSpec = brain.ToolSpec{Name: saveTool, Parameters: brain.ParametersFor[re
 // Hint 是上传时主人给的：点的分类、写的一句说明。
 type Hint struct{ Category, Note string }
 
-// Parser 看图解析小票（AgentParser 实现）：交回草稿；不是小票、看不清时返回 ErrUnreadable。
+// Parser 看图解析一笔（AgentParser 实现）：几张图（按顺序，同一笔消费的几张单据）读成一份草稿；不是小票、看不清时返回 ErrUnreadable。
 type Parser interface {
-	Parse(ctx context.Context, image []byte, categories []Category, hint Hint) (Draft, error)
+	Parse(ctx context.Context, images [][]byte, categories []Category, hint Hint) (Draft, error)
 }
 
 // ErrUnreadable 是图里看不出是小票、或者看不清。
@@ -56,8 +56,9 @@ var ErrUnreadable = errors.New("看不出是小票、或者看不清")
 // AgentParser 用代理「记账」解析。
 type AgentParser struct{ Agent brain.Agent }
 
-// Parse 实现 Parser：图交给代理，它用 save_receipt 交回草稿；分类只认清单里的键。
-func (p AgentParser) Parse(ctx context.Context, image []byte, categories []Category, hint Hint) (Draft, error) {
+// Parse 实现 Parser：几张图按顺序交给代理（每张一条消息，前面标着第几张；适配层把它们并成同一轮），
+// 它用 save_receipt 交回一份草稿；分类只认清单里的键。
+func (p AgentParser) Parse(ctx context.Context, images [][]byte, categories []Category, hint Hint) (Draft, error) {
 	keys := make([]string, 0, len(categories))
 	shown := make([]string, 0, len(categories))
 	for _, category := range categories {
@@ -69,6 +70,7 @@ func (p AgentParser) Parse(ctx context.Context, image []byte, categories []Categ
 		}
 	}
 	var request strings.Builder
+	request.WriteString(fmt.Sprintf("这一笔有 %d 张图。\n", len(images)))
 	request.WriteString("可选的分类（键）：" + strings.Join(shown, "、") + "\n")
 	if hint.Category != "" {
 		request.WriteString("主人点的分类：" + hint.Category + "\n")
@@ -76,8 +78,10 @@ func (p AgentParser) Parse(ctx context.Context, image []byte, categories []Categ
 	if hint.Note != "" {
 		request.WriteString("主人写的说明：" + hint.Note + "\n")
 	}
-	messages := []brain.ChatMessage{{Role: brain.RoleSystem, Text: p.Agent.Instructions},
-		{Role: brain.RoleUser, Text: request.String(), Image: image}}
+	messages := []brain.ChatMessage{{Role: brain.RoleSystem, Text: p.Agent.Instructions}, {Role: brain.RoleUser, Text: request.String()}}
+	for i, image := range images {
+		messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: fmt.Sprintf("第 %d 张", i+1), Image: image})
+	}
 	reply, err := brain.CollectReply(ctx, p.Agent.Model, brain.ChatRequest{Messages: messages, Tools: []brain.ToolSpec{saveSpec}})
 	if err != nil {
 		return Draft{}, err
