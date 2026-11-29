@@ -89,6 +89,11 @@ type Receipt struct {
 	CreatedAt, UpdatedAt     time.Time
 }
 
+// AwaitsOwner 表示这张小票在等主人处理：解析好了等确认，或者没解析成、要重拍或重交（还在解析的不算）。
+func (r Receipt) AwaitsOwner() bool {
+	return r.Status == StatusReady || r.Status == StatusFailed
+}
+
 // Expense 是一笔账。
 type Expense struct {
 	ID, Person           string

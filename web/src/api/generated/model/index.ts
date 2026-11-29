@@ -7,7 +7,8 @@
  *
  * 约定：
  * - 鉴权：`Authorization: Bearer <访问令牌>`（haro 自己发的令牌，登录见 `/api/v1/auth/oidc/start`）。
- * - 出错：RFC 9457（`application/problem+json`），App 按 `code` 判断，`detail` 是给人看的说明（按 `Accept-Language` 的语言）。
+ * - 出错：RFC 9457（`application/problem+json`），App 按 `code` 判断，`detail` 是给人看的说明（按 `Accept-Language` 的语言）；
+ *   是某几项不对时另有 `errors`（每一项：`pointer` 指到请求体里的那一项、或 `parameter` 是参数名，加上那一项的 `detail`），App 把那几项标出来。
  * - 时间：ISO 8601、UTC；App 按设备时区显示。
  * - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
  * - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
@@ -15,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.15.0
+ * OpenAPI spec version: 0.16.0
  */
 
 export * from './acceptLanguageParameter';
@@ -61,6 +62,7 @@ export * from './expenseSummary';
 export * from './finishLoginParams';
 export * from './forbiddenResponse';
 export * from './foundTurn';
+export * from './getOverviewParams';
 export * from './home';
 export * from './homeUpdate';
 export * from './invite';
@@ -88,6 +90,8 @@ export * from './oidcError';
 export * from './overview';
 export * from './overviewAccount';
 export * from './overviewAdmin';
+export * from './overviewCalendar';
+export * from './overviewExpenses';
 export * from './overviewMemory';
 export * from './overviewResearch';
 export * from './overviewTerminals';
@@ -98,6 +102,7 @@ export * from './pendingTerminal';
 export * from './phoneAlert';
 export * from './place';
 export * from './problem';
+export * from './problemError';
 export * from './profile';
 export * from './profileUpdate';
 export * from './purposeSpending';

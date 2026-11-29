@@ -120,6 +120,10 @@ func TestExpensesOverHTTP(t *testing.T) {
 	}
 	receiptID := uploaded["receipt_id"].(string)
 	receipt := f.waitReceipt(t, receiptID)
+	if status, overview := f.call(t, "GET", "/api/v1/me/overview", key, ""); status != 200 ||
+		overview["expenses"].(map[string]any)["pending_receipts"] != float64(1) {
+		t.Errorf("首页的摘要：等确认的小票：%d %v", status, overview)
+	}
 	if open := f.list(t, "/api/v1/receipts", "zh"); len(open) != 1 || open[0]["receipt_id"] != receiptID || open[0]["status"] != "ready" {
 		t.Errorf("还没入账的小票：%v", open)
 	}
@@ -140,6 +144,9 @@ func TestExpensesOverHTTP(t *testing.T) {
 		t.Fatalf("入账：%d %v", status, expense)
 	}
 	expenseID := expense["expense_id"].(string)
+	if _, overview := f.call(t, "GET", "/api/v1/me/overview", key, ""); overview["expenses"].(map[string]any)["pending_receipts"] != float64(0) {
+		t.Errorf("入账以后不用再处理：%v", overview)
+	}
 	if status, _ := f.call(t, "POST", "/api/v1/receipts/"+receiptID+"/confirm", key, confirm); status != 409 {
 		t.Errorf("确认两次：%d", status)
 	}

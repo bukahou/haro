@@ -1,14 +1,15 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.15.0
+  version: 0.16.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
 
     约定：
     - 鉴权：`Authorization: Bearer <访问令牌>`（haro 自己发的令牌，登录见 `/api/v1/auth/oidc/start`）。
-    - 出错：RFC 9457（`application/problem+json`），App 按 `code` 判断，`detail` 是给人看的说明（按 `Accept-Language` 的语言）。
+    - 出错：RFC 9457（`application/problem+json`），App 按 `code` 判断，`detail` 是给人看的说明（按 `Accept-Language` 的语言）；
+      是某几项不对时另有 `errors`（每一项：`pointer` 指到请求体里的那一项、或 `parameter` 是参数名，加上那一项的 `detail`），App 把那几项标出来。
     - 时间：ISO 8601、UTC；App 按设备时区显示。
     - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
     - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
@@ -187,9 +188,17 @@ paths:
     get:
       tags: [me]
       operationId: getOverview
-      summary: 「我的」页的摘要（一个接口给齐）
+      summary: 「我的」页、首页的摘要（一个接口给齐）
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
+        - name: time_zone
+          in: query
+          required: false
+          description: 设备的时区（IANA 名字，例如 `Asia/Tokyo`）：「今天」按它算；不带时按服务端的时区
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
       responses:
         '200':
           description: 摘要
@@ -197,6 +206,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Overview'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/v1/me/profile:
@@ -1825,6 +1836,27 @@ components:
         detail:
           type: string
           description: 给人看的说明（按 Accept-Language）
+        errors:
+          type: array
+          description: |
+            是哪几项不对（RFC 9457 的扩展成员，写法照 RFC 9457 正文的例子）。按契约查出来的错都有；
+            没有这一栏时只有 `detail`（例如请求体不是 JSON）。
+          items:
+            $ref: '#/components/schemas/ProblemError'
+    ProblemError:
+      type: object
+      description: 不对的一项：`pointer`、`parameter` 有且只有一个
+      required: [detail]
+      properties:
+        detail:
+          type: string
+          description: 这一项哪里不对（给人看的，按 Accept-Language；可以直接写在那一项下面）
+        pointer:
+          type: string
+          description: 请求体里的那一项：JSON Pointer 的 URI 片段写法（RFC 6901），例如 `#/start`、`#/items/0/name`
+        parameter:
+          type: string
+          description: 查询参数、路径参数或请求头的名字，例如 `time_zone`
     RefreshRequest:
       type: object
       required: [refresh_token]
@@ -2354,6 +2386,24 @@ components:
               type: integer
             pending_accounts:
               type: integer
+        calendar:
+          type: object
+          nullable: true
+          description: 首页「日历」那一块；服务端没开日历时没有
+          required: [today_occurrences]
+          properties:
+            today_occurrences:
+              type: integer
+              description: 今天有几次日程（和 listOccurrences 同一个口径：自己的和系统日历同步进来的，重复的按展开后的每一次算）；「今天」按 time_zone
+        expenses:
+          type: object
+          nullable: true
+          description: 首页「记账」那一块；服务端没开记账时没有
+          required: [pending_receipts]
+          properties:
+            pending_receipts:
+              type: integer
+              description: 等主人处理的小票：读好了等确认的（ready）和没读成、要重拍或重交的（failed）；还在读的不算
     Profile:
       type: object
       description: |

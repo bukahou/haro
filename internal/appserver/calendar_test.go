@@ -46,6 +46,21 @@ func TestCalendarOverHTTP(t *testing.T) {
 		t.Fatalf("建：%d %v", status, created)
 	}
 	id := created["event_id"].(string)
+	// 首页的摘要：今天的日程（每周的那个从明天开始，不算）；「今天」按 App 带的时区
+	now := time.Now().UTC()
+	dentist := fmt.Sprintf(`{"title":"看牙","start":%q,"end":%q,"all_day":false,"alerts":[],"alert_terminal":false,"alert_phone":false}`,
+		now.Format(time.RFC3339), now.Add(time.Hour).Format(time.RFC3339))
+	if status, body := f.call(t, "POST", "/api/v1/calendar/events", key, dentist); status != 201 {
+		t.Fatalf("建今天的：%d %v", status, body)
+	}
+	status, overview := f.call(t, "GET", "/api/v1/me/overview?time_zone=UTC", key, "")
+	if today, _ := overview["calendar"].(map[string]any); status != 200 || today["today_occurrences"] != float64(1) {
+		t.Errorf("今天几个日程：%d %v", status, overview)
+	}
+	status, overview = f.call(t, "GET", "/api/v1/me/overview?time_zone=Mars%2FOlympus", key, "")
+	if got := problemErrors(overview); status != 400 || got["time_zone"] == "" {
+		t.Errorf("不认识的时区：%d %v", status, overview)
+	}
 	window := "/api/v1/calendar/occurrences?from=" + url.QueryEscape(start.Format(time.RFC3339)) +
 		"&to=" + url.QueryEscape(start.AddDate(0, 0, 21).Format(time.RFC3339))
 	occurrences := f.list(t, window, "zh")
