@@ -1,8 +1,8 @@
 "use client";
 
-// 「我的」：概览（后端一次算好：账号、这个月的花费、终端、记录、调查、管理员的待处理）+ 各页的入口。
+// 「我的」：概览（后端一次算好：账号、这个月的花费、终端、记录、调查、管理员的待处理）+ 各页的入口（连接器服务端开了才有）。
 // 宽屏时设置和管理员也在侧栏左下角的菜单里；手机上没有那个菜单，所以这里也列着。
-import { BookOpen, FlaskConical, Home, KeyRound, MonitorSmartphone, Settings, Sparkles, User, Users } from "lucide-react";
+import { BookOpen, FlaskConical, Home, KeyRound, MonitorSmartphone, Plug, Settings, Sparkles, User, Users } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 
@@ -11,12 +11,14 @@ import { MonthSpendingCard } from "@/components/me/MonthSpendingCard";
 import { Avatar, Badge, Button, Failure, Grid2, Group, ListRow, Loading, Page, SecTitle } from "@/components/ui";
 import { useApi } from "@/lib/useApi";
 import { deviceTimeZone } from "@/stores/account";
+import { useClientConfig } from "@/stores/clientConfig";
 
 const loadOverview = () => getOverview({ time_zone: deviceTimeZone() });
 
 export default function MePage() {
   const t = useTranslations("me");
   const { data, error, loading } = useApi(loadOverview);
+  const connectors = useClientConfig((state) => state.config?.features.connectors ?? false);
   return (
     <Page title={t("title")}>
       {loading && <Loading />}
@@ -59,6 +61,7 @@ export default function MePage() {
           <Group>
             <ListRow href="/me/profile" icon={User} tone="neutral" title={t("menu.profile")} sub={t("overview.profile")} />
             <ListRow href="/me/home" icon={Home} tone="neutral" title={t("menu.home")} sub={t("overview.home")} />
+            {connectors && <ListRow href="/me/connectors" icon={Plug} tone="neutral" title={t("menu.connectors")} sub={t("overview.connectors")} />}
           </Group>
           {data.admin && (
             <>

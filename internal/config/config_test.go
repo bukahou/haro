@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -584,5 +585,38 @@ func TestValidateAppWebURL(t *testing.T) {
 	}
 	if err := (ServerSettings{AppWebURL: "https://web.example.com"}).validateAppAPI(); err == nil {
 		t.Error("没开 App 的接口却设了网页版应报错")
+	}
+}
+
+// 连接器：开了要有 App 的接口、库文件、32 字节的密钥；谷歌的编号和密钥成对；没开时不能只设别的几项。
+func TestValidateConnectors(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", ConnectorKeySize)))
+	enabled := ServerSettings{AppPublicURL: "https://api.example.com", ConnectorKey: key, ConnectorsDB: "/data/connectors.db"}
+	if err := enabled.validateConnectors(); err != nil || len(enabled.ConnectorKeyBytes()) != ConnectorKeySize {
+		t.Fatalf("开着：%v", err)
+	}
+	for name, change := range map[string]func(*ServerSettings){
+		"密钥太短":        func(s *ServerSettings) { s.ConnectorKey = base64.StdEncoding.EncodeToString([]byte("short")) },
+		"密钥不是 base64": func(s *ServerSettings) { s.ConnectorKey = "not base64!" },
+		"没开 App 的接口":  func(s *ServerSettings) { s.AppPublicURL = "" },
+		"没设库":         func(s *ServerSettings) { s.ConnectorsDB = "" },
+		"只设了编号":       func(s *ServerSettings) { s.ConnectorGmailClientID = "id" },
+		"没开却登记了客户端": func(s *ServerSettings) {
+			s.ConnectorKey, s.ConnectorGmailClientID, s.ConnectorGmailClientSecret = "", "id", "secret"
+		},
+	} {
+		settings := enabled
+		change(&settings)
+		if err := settings.validateConnectors(); err == nil {
+			t.Errorf("%s 应报错", name)
+		}
+	}
+	paired := enabled
+	paired.ConnectorGmailClientID, paired.ConnectorGmailClientSecret = "id", "secret"
+	if err := paired.validateConnectors(); err != nil {
+		t.Errorf("成对：%v", err)
+	}
+	if err := (ServerSettings{ConnectorsDB: "/data/connectors.db"}).validateConnectors(); err != nil {
+		t.Errorf("没开（镜像里定了库的路径）：%v", err)
 	}
 }

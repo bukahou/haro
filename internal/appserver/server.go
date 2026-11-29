@@ -113,6 +113,7 @@ type Options struct {
 	Backstory       Backstory        // 背景记录池；nil = 没有（那几个接口回 501）
 	Calendar        Calendar         // 日历；nil = 没有（日历的接口回 501）
 	Expenses        Expenses         // 记账；nil = 没有（记账的接口回 501）
+	Connectors      Connectors       // 连接器；nil = 没开（那几个接口回 501，client-config 的 features.connectors 是 false）
 	Admin           AccountAdmin     // 管理员管账号、邀请码；nil = 没有（那几个接口回 501）
 	Rates           money.Converter  // 汇总记账时换成默认货币用的汇率；nil = 只认同一种币种
 	DefaultCurrency string           // 服务端的默认货币（账号没改时用）
@@ -200,6 +201,7 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 	mux.Handle(receiptImageByIDPattern, limiter.wrap(http.HandlerFunc(server.getReceiptImageByID), server))
 	mux.Handle(expenseAddImagePattern, limiter.wrap(http.HandlerFunc(server.addExpenseImage), server))
 	mux.Handle(expenseImageByIDPattern, limiter.wrap(http.HandlerFunc(server.getExpenseImageByID), server))
+	mux.Handle("GET "+ConnectorCallbackPath, limiter.wrap(http.HandlerFunc(server.finishConnectorAuthorization), server)) // 浏览器跳转
 	mux.Handle(PathPrefix, limiter.wrap(validator(generated), server))
 	// 跨域套在限流外面：被限流、出错的回答也带上跨域的头，网页版才读得到 429 / problem（预检由 cors 直接回）
 	withCrossOrigin, err := crossOrigin(spec, opts.WebURL, mux)

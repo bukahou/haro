@@ -169,6 +169,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	if kit.research != nil {
 		options.Research = kit.research
 	}
+	if kit.connectors != nil {
+		options.Connectors = kit.connectors
+	}
 	if settings.ExpensesDB != "" && assembled.receipt != nil { // 记账（配置校验保证了有存原图的目录）
 		books, err := expenses.OpenStore(ctx, settings.ExpensesDB)
 		if err != nil {

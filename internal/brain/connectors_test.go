@@ -1,0 +1,60 @@
+package brain_test
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/brain/braintest"
+)
+
+// fakeConnectors 是一个人接了谷歌邮箱：记下执行时拿到的人、期限、是不是本人。
+type fakeConnectors struct {
+	owner string
+
+	mu       sync.Mutex
+	person   string
+	verified bool
+	deadline time.Duration
+}
+
+func (f *fakeConnectors) SpecsFor(person string) []brain.ToolSpec {
+	if person != f.owner {
+		return nil
+	}
+	return []brain.ToolSpec{{Name: "gmail_search_threads", Description: "搜邮件", Parameters: []byte(`{"type":"object"}`),
+		Timeout: 30 * time.Second}}
+}
+
+func (f *fakeConnectors) CallFor(ctx context.Context, person string, _ brain.ToolCall) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.person, f.verified = person, brain.VoiceVerifiedFrom(ctx)
+	if deadline, ok := ctx.Deadline(); ok {
+		f.deadline = time.Until(deadline)
+	}
+	return `{"threads":[{"from":"银行"}]}`, nil
+}
+
+// 打字的本人：连接器的工具和自带的一起给、系统提示词里也介绍；执行交给连接器（带着这个人、本人、工具自己的期限）。
+func TestConnectorToolsInTextSession(t *testing.T) {
+	model := braintest.NewModel(t, braintest.Call("gmail_search_threads", map[string]any{}), braintest.Say("这周有一封银行来的。"))
+	connectors := &fakeConnectors{owner: "主人"}
+	session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Tools: &fakeToolbox{},
+		Connectors: connectors, Thread: "t1", TextOnly: true}, brain.Options{MaxHistoryTurn: 6, ToolTimeout: 5 * time.Second}, quiet)
+	t.Cleanup(func() { _ = session.Close() })
+	textInput(t, session, brain.TextInput{Text: "这周有没有银行来的邮件", Person: "主人", Language: "zh"})
+	first := model.Requests()[0]
+	if !slices.Contains(first.ToolNames(), "gmail_search_threads") || !strings.Contains(first.System(), "gmail_search_threads") {
+		t.Errorf("给模型的工具：%v", first.ToolNames())
+	}
+	connectors.mu.Lock()
+	defer connectors.mu.Unlock()
+	if connectors.person != "主人" || !connectors.verified || connectors.deadline <= 5*time.Second {
+		t.Errorf("执行：%q %v %v", connectors.person, connectors.verified, connectors.deadline)
+	}
+}

@@ -113,7 +113,7 @@ func (r confirmationResult) text() string {
 	return string(data)
 }
 
-// specOf 是名为 name 的工具的定义：会话自己的（这一轮不提供时也给出它的定义）、工具箱里的；不认识时 ok 为 false。
+// specOf 是名为 name 的工具的定义：会话自己的（这一轮不提供时也给出它的定义）、自带的、这一轮的人的连接器的；不认识时 ok 为 false。
 func (s *Session) specOf(name string) (ToolSpec, bool) {
 	for _, tool := range sessionTools {
 		if tool.name == name {
@@ -121,11 +121,9 @@ func (s *Session) specOf(name string) (ToolSpec, bool) {
 			return spec, true
 		}
 	}
-	if s.parts.Tools != nil {
-		for _, spec := range s.parts.Tools.Specs() {
-			if spec.Name == name {
-				return spec, true
-			}
+	for _, spec := range s.toolboxSpecs() {
+		if spec.Name == name {
+			return spec, true
 		}
 	}
 	return ToolSpec{}, false

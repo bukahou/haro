@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.20.0
+ * OpenAPI spec version: 0.21.0
  */
 
 export * from './acceptLanguageParameter';
@@ -37,10 +37,26 @@ export * from './chatEvent';
 export * from './chatEventStatus';
 export * from './chatEventType';
 export * from './clientConfig';
+export * from './clientMetadataDocument';
 export * from './confirmationCard';
 export * from './confirmationDecision';
 export * from './confirmationDecisionDecision';
 export * from './conflictResponse';
+export * from './connector';
+export * from './connectorAuthorization';
+export * from './connectorAuthorizeInput';
+export * from './connectorCallbackResult';
+export * from './connectorClient';
+export * from './connectorInput';
+export * from './connectorList';
+export * from './connectorPreset';
+export * from './connectorStart';
+export * from './connectorStatus';
+export * from './connectorTool';
+export * from './connectorToolChange';
+export * from './connectorToolChanges';
+export * from './connectorUnreachableResponse';
+export * from './connectorUnsupportedResponse';
 export * from './conversation';
 export * from './conversationCreate';
 export * from './conversationKind';
@@ -59,6 +75,8 @@ export * from './expenseInput';
 export * from './expenseItem';
 export * from './expenseItemInput';
 export * from './expenseSummary';
+export * from './features';
+export * from './finishConnectorAuthorizationParams';
 export * from './finishLoginParams';
 export * from './forbiddenResponse';
 export * from './foundTurn';

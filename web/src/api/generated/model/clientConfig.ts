@@ -16,8 +16,9 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.20.0
+ * OpenAPI spec version: 0.21.0
  */
+import type { Features } from './features';
 import type { Limits } from './limits';
 import type { Money } from './money';
 
@@ -28,6 +29,7 @@ export interface ClientConfig {
   /** 支持的最低 App 版本；更旧时提示更新 */
   min_app_version: string;
   limits: Limits;
+  features: Features;
   /** 管理员给账号 / 终端定月上限时的可选档位（默认货币） */
   monthly_cap_options?: Money[];
   /**

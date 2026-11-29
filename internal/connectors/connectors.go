@@ -1,0 +1,96 @@
+// Package connectors 是每个账号自己接的外部服务（连接器）：在 App、网页上点「接入」，去对方那里登录、同意
+// （OAuth 2.1，照 MCP 的授权规范：受保护资源的元数据 RFC 9728、授权服务器的元数据 RFC 8414、PKCE、resource 参数 RFC 8707），
+// 授权按人加密存下；之后这个人打字、或者声纹认出是本人说话时，haro 用他的授权调这个服务开着的工具（实现 brain.ConnectorTools）。
+// 别的账号看不到、用不到。
+//
+// 客户端怎么来（照 MCP 规范推荐的顺序）：服务支持 Client ID Metadata Document 时用 haro 自己公开的身份（不用登记）；
+// 支持动态登记（RFC 7591）时自动登记一次、大家共用；只认事先登记的客户端的（谷歌）只能是常用服务，编号和密钥来自配置。
+package connectors
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Status 是一个连接器现在的状态（和契约的 ConnectorStatus 一致）。
+type Status string
+
+const (
+	StatusConnected   Status = "connected"
+	StatusPending     Status = "authorization_pending" // 还没在对方那里同意完（刚加、或中途关掉了）
+	StatusDenied      Status = "authorization_denied"  // 在对方那里点了不同意
+	StatusExpired     Status = "authorization_expired" // 授权过期或被撤销了
+	StatusUnreachable Status = "unreachable"           // 连不上这个服务、或读不出它的工具
+)
+
+// Connector 是一个人接的一个外部服务。
+type Connector struct {
+	ID          string
+	Person      string
+	Preset      string // 常用服务的键；填地址加的为空
+	Name        string // 服务自己报的名字（没连上过时是主机名）
+	URL         string
+	Status      Status
+	Tools       []Tool // 上次连上时读的（按服务给的顺序）
+	ConnectedAt time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+
+	prefix string
+	auth   authorization
+}
+
+// Title 是交给模型、写日志用的名字：常用服务用 haro 起的，别的用服务自己报的。
+func (c Connector) Title() string {
+	if preset, ok := PresetOf(c.Preset); ok {
+		return preset.Title
+	}
+	return c.Name
+}
+
+// Tool 是服务的一个工具。
+type Tool struct {
+	Name                 string
+	Title                string
+	Description          string
+	ReadOnly             bool // 服务标了只读
+	RequiresConfirmation bool // 用之前要主人确认（MCP 的标注：不是只读、又没标「不会破坏」）
+	Enabled              bool
+	Parameters           json.RawMessage
+}
+
+// Client 是谁发起的授权（决定授权完跳回哪里；和契约的 ConnectorClient 一致）。
+type Client string
+
+const (
+	ClientApp Client = "app"
+	ClientWeb Client = "web"
+)
+
+// Result 是授权完跳回时告诉发起方的结果（和契约的 ConnectorCallbackResult 一致）。
+type Result string
+
+const (
+	ResultConnected   Result = "connected"
+	ResultDenied      Result = "denied"
+	ResultUnreachable Result = "unreachable"
+	ResultFailed      Result = "failed"
+	ResultExpired     Result = "flow_expired"
+)
+
+// Outcome 是一次授权回调的结果：跳回哪一方、哪个连接器（state 过期时不知道，为空）。
+type Outcome struct {
+	Client    Client
+	Connector string
+	Result    Result
+}
+
+// 出错的种类（errors.Is 判断；接口按它给稳定的错误码）。
+var (
+	ErrNotFound    = errors.New("没有这个连接器")
+	ErrExists      = errors.New("这个服务已经加过了")
+	ErrInvalid     = errors.New("请求不对")
+	ErrUnsupported = errors.New("这个服务接不了")             // 只认事先登记的客户端（haro 没登记），或者授权方式 haro 不支持
+	ErrUnreachable = errors.New("连不上这个服务，或者读不出它的授权信息") // 网络、对方的元数据有问题
+)

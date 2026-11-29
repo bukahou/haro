@@ -126,7 +126,7 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 			ReceiptKeepDays:     int(expenses.ReceiptRetention / (24 * time.Hour)),
 			ReceiptMaxImages:    expenses.MaxImages,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
-		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices))}
+		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{Connectors: s.opts.Connectors != nil}}
 	for _, lead := range calendar.AlertChoices {
 		config.CalendarAlertOptions = append(config.CalendarAlertOptions, int(lead/time.Second))
 	}

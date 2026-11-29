@@ -44,28 +44,43 @@ func TestResidentsOwnerVoice(t *testing.T) {
 	}
 }
 
-// adminToolbox 有一个普通工具、一个只给管理员的工具。
-type adminToolbox struct{}
+// personalTools 是一个人接了一个连接器、有一个工具。
+type personalTools struct{ owner string }
 
-func (adminToolbox) Specs() []ToolSpec {
-	return []ToolSpec{{Name: "get_weather"}, {Name: "get_cluster_overview", AdminOnly: true}}
+func (p personalTools) SpecsFor(person string) []ToolSpec {
+	if person != p.owner {
+		return nil
+	}
+	return []ToolSpec{{Name: "gmail_search_threads"}}
 }
-func (adminToolbox) Call(context.Context, ToolCall) (string, error) { return "", nil }
+func (personalTools) CallFor(context.Context, string, ToolCall) (string, error) { return "", nil }
 
-// 别的账号的会话（终端、App）拿不到只给管理员的工具；管理员的会话照常。
-func TestAdminOnlyToolsHiddenFromOtherAccounts(t *testing.T) {
-	names := func(r Residents) []string {
-		s := &Session{parts: Components{Tools: adminToolbox{}, Residents: r}}
+type builtinTools struct{}
+
+func (builtinTools) Specs() []ToolSpec                              { return []ToolSpec{{Name: "get_weather"}} }
+func (builtinTools) Call(context.Context, ToolCall) (string, error) { return "", nil }
+
+// 连接器的工具只给声纹认出的本人：访客、全家共用、没认准的都不给；自带的工具照常。
+func TestConnectorToolsOnlyForVerifiedOwner(t *testing.T) {
+	residents := Residents{Owner: "account:a1", Guest: "account:a1:guest"}
+	names := func(person string, verified bool) []string {
+		s := &Session{parts: Components{Tools: builtinTools{}, Connectors: personalTools{owner: person}, Residents: residents}}
+		s.useConnectorsOf(person, verified)
 		var got []string
 		for _, spec := range s.toolboxSpecs() {
 			got = append(got, spec.Name)
 		}
 		return got
 	}
-	if got := names(Residents{}); len(got) != 2 {
-		t.Errorf("管理员：%v", got)
+	if got := names("account:a1", true); len(got) != 2 || got[1] != "gmail_search_threads" {
+		t.Errorf("本人：%v", got)
 	}
-	if got := names(Residents{Owner: "account:a1", Guest: "account:a1:guest"}); len(got) != 1 || got[0] != "get_weather" {
-		t.Errorf("别的账号：%v", got)
+	for _, check := range []struct {
+		person   string
+		verified bool
+	}{{"account:a1", false}, {"account:a1:guest", true}, {SharedPerson, true}} {
+		if got := names(check.person, check.verified); len(got) != 1 || got[0] != "get_weather" {
+			t.Errorf("%+v：%v", check, got)
+		}
 	}
 }

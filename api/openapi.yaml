@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.20.0
+  version: 0.21.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -40,6 +40,8 @@ tags:
     description: 日历：haro 自己的日程和系统日历同步进来的
   - name: expenses
     description: 记账：主人自己的账目（和 haro 自己的花费账本分开）
+  - name: connectors
+    description: 连接器：每个账号自己接的外部服务（MCP），在 App 里点接入、去对方那里同意
 paths:
   /api/v1/auth/oidc/start:
     get:
@@ -1633,6 +1635,187 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/connectors:
+    get:
+      tags: [connectors]
+      operationId: listConnectors
+      summary: 我的连接器 + 可以添加的常用服务
+      description: |
+        连接器是这个账号自己接的外部服务（按 MCP 标准授权）：别的账号看不到、用不到。接好、开着的工具，打字时和声纹认出是本人的语音里，
+        haro 都能用来回答。服务端没开连接器（client-config 的 `features.connectors` 是 false）时回 501。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 我的连接器（先加的在前）和常用服务
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectorList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [connectors]
+      operationId: addConnector
+      summary: 添加一个连接器（常用服务或填地址），返回去对方那里同意的地址
+      description: |
+        `preset`、`url` 正好给一个。要授权的服务：返回 `authorize_url`，App 用系统的网页登录框（回调 scheme `haro`）、网页版在当前页打开它，
+        主人在对方那里登录、同意后跳回 `finishConnectorAuthorization`，再跳回发起的一方（见那里）。不要授权的服务直接接好，不返回 `authorize_url`。
+        填地址的服务要支持自动登记客户端（Client ID Metadata Document 或动态登记）；只认事先登记的客户端的回 422 `connector_unsupported`。
+        同一个常用服务、同一个地址，一个账号只能加一次（409）。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectorInput'
+      responses:
+        '201':
+          description: 加上了（还要授权时状态是 authorization_pending）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectorStart'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ConnectorUnsupported'
+        '502':
+          $ref: '#/components/responses/ConnectorUnreachable'
+  /api/v1/connectors/{connectorId}:
+    parameters:
+      - $ref: '#/components/parameters/ConnectorId'
+    delete:
+      tags: [connectors]
+      operationId: removeConnector
+      summary: 断开并删掉一个连接器（haro 存的授权一起删；对方支持撤销时一并撤销）
+      responses:
+        '204':
+          description: 已删掉
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/connectors/{connectorId}/authorize:
+    parameters:
+      - $ref: '#/components/parameters/ConnectorId'
+    post:
+      tags: [connectors]
+      operationId: authorizeConnector
+      summary: 重新接入（授权过期、没同意完、连不上时），返回去对方那里同意的地址
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectorAuthorizeInput'
+      responses:
+        '200':
+          description: 去对方那里同意的地址（打开方式同 addConnector）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectorAuthorization'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ConnectorUnsupported'
+        '502':
+          $ref: '#/components/responses/ConnectorUnreachable'
+  /api/v1/connectors/{connectorId}/tools:
+    parameters:
+      - $ref: '#/components/parameters/ConnectorId'
+    patch:
+      tags: [connectors]
+      operationId: setConnectorTools
+      summary: 开关连接器的工具
+      description: |
+        只改列出来的几个。不是只读的工具开了以后，每次用之前都要主人确认（App 里出确认卡片，语音里要本人的声音和口头确认）。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectorToolChanges'
+      responses:
+        '200':
+          description: 改后的连接器
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Connector'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/connectors/oauth/callback:
+    get:
+      tags: [connectors]
+      operationId: finishConnectorAuthorization
+      summary: 对方授权完回来的地址（浏览器跳转，App 不直接调）
+      description: |
+        只认 haro 发出去的 `state`（10 分钟内、只能用一次）。换好授权、连上服务、读出工具后跳回发起的一方（只有这两个固定地址）：
+        - App：`haro://connectors/callback?result=<ConnectorCallbackResult>&connector=<编号>`
+        - 网页版：同样的参数，地址换成网页版的 `/me/connectors`
+        `state` 过期或不认识时 `result=flow_expired`、没有 `connector`。这不是 JSON 接口。
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          description: 对方说没授权（例如主人点了不同意：access_denied）
+          schema:
+            type: string
+        - name: iss
+          in: query
+          required: false
+          description: 授权服务器的标识（RFC 9207）：对方声明会带时必须对得上
+          schema:
+            type: string
+      responses:
+        '302':
+          description: 跳回发起的一方
+  /api/v1/connectors/oauth/client-metadata:
+    get:
+      tags: [connectors]
+      operationId: getConnectorClientMetadata
+      summary: haro 作为 OAuth 客户端的公开身份（Client ID Metadata Document）
+      description: |
+        给授权服务器读的（App 不用）：支持这种方式的服务直接认这份文件，不用事先登记。客户端编号就是这个地址本身。
+      security: []
+      responses:
+        '200':
+          description: 客户端的元数据
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientMetadataDocument'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/spending:
     get:
       tags: [spending]
@@ -2064,6 +2247,13 @@ components:
       schema:
         type: string
         maxLength: 64
+    ConnectorId:
+      name: connectorId
+      in: path
+      required: true
+      schema:
+        type: string
+        maxLength: 64
     ImageId:
       name: imageId
       in: path
@@ -2110,6 +2300,18 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    ConnectorUnsupported:
+      description: 这个服务接不了（例如只认事先登记的客户端，haro 没登记；`code` 是 connector_unsupported）
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ConnectorUnreachable:
+      description: 连不上这个服务、或读不出它的授权信息（`code` 是 connector_unreachable）
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     RateLimited:
       description: 太频繁，稍后再试
       headers:
@@ -2143,6 +2345,8 @@ components:
         - upgrade_required
         - not_implemented
         - generation_failed
+        - connector_unsupported
+        - connector_unreachable
         - internal
     OidcError:
       type: string
@@ -2606,7 +2810,7 @@ components:
           description: 发给对方的登录地址（浏览器打开就用这个码登录、登录完到网页版）；没有网页版时为 null
     ClientConfig:
       type: object
-      required: [server_version, api_version, min_app_version, limits, calendar_alert_options]
+      required: [server_version, api_version, min_app_version, limits, calendar_alert_options, features]
       properties:
         server_version:
           type: string
@@ -2618,6 +2822,8 @@ components:
           description: 支持的最低 App 版本；更旧时提示更新
         limits:
           $ref: '#/components/schemas/Limits'
+        features:
+          $ref: '#/components/schemas/Features'
         monthly_cap_options:
           type: array
           description: 管理员给账号 / 终端定月上限时的可选档位（默认货币）
@@ -2660,6 +2866,188 @@ components:
           type: integer
         page_size:
           type: integer
+    ConnectorStatus:
+      type: string
+      description: |
+        connected = 接好了；authorization_pending = 还没在对方那里同意完（刚加、或中途关掉了）；authorization_denied = 在对方那里点了不同意；
+        authorization_expired = 授权过期或被撤销了；unreachable = 连不上这个服务、或读不出它的工具。除了 connected 都可以重新接入（authorizeConnector）
+      enum: [connected, authorization_pending, authorization_denied, authorization_expired, unreachable]
+    ConnectorCallbackResult:
+      type: string
+      description: 授权完跳回时的结果（详细的状态以 listConnectors 为准）。flow_expired = 授权的流程过期了（超过 10 分钟）或不认识
+      enum: [connected, denied, unreachable, failed, flow_expired]
+    ConnectorClient:
+      type: string
+      description: 谁发起的授权（决定授权完跳回哪里）
+      enum: [app, web]
+    ConnectorTool:
+      type: object
+      required: [name, description, read_only, requires_confirmation, enabled]
+      properties:
+        name:
+          type: string
+          description: 服务那边的工具名
+        title:
+          type: string
+          description: 给人看的名字（服务声明了才有）
+        description:
+          type: string
+          description: 服务给的说明（服务自己的语言）
+        read_only:
+          type: boolean
+          description: 服务标了只读
+        requires_confirmation:
+          type: boolean
+          description: 用之前要主人确认（不是只读的、服务没标「不会破坏」的都算）
+        enabled:
+          type: boolean
+          description: 开着才交给 haro 用。默认开着的：常用服务列好的那几个，填地址的是标了只读的
+    Connector:
+      type: object
+      required: [id, name, url, status, tools, created_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          description: 显示的名字（常用服务是 haro 起的名字，按 Accept-Language；填地址的是服务自己报的名字，没报时是主机名）
+        preset:
+          type: string
+          description: 是哪个常用服务（ConnectorPreset.key）；填地址加的没有
+        url:
+          type: string
+          description: 服务的地址
+        status:
+          $ref: '#/components/schemas/ConnectorStatus'
+        tools:
+          type: array
+          description: 服务的工具（上次连上时读的，按服务给的顺序；还没连上过时是空的）
+          items:
+            $ref: '#/components/schemas/ConnectorTool'
+        connected_at:
+          type: string
+          format: date-time
+          description: 最近一次接好（授权完）的时间
+        created_at:
+          type: string
+          format: date-time
+    ConnectorPreset:
+      type: object
+      required: [key, name, description, available, added]
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+          description: 按 Accept-Language
+        description:
+          type: string
+          description: 能做什么、只开了哪些权限（按 Accept-Language）
+        available:
+          type: boolean
+          description: 服务端登记好了这个服务的客户端（没登记时不能添加：要管理员先在对方那里登记，写进服务端的配置）
+        added:
+          type: boolean
+          description: 这个账号已经加了
+    ConnectorList:
+      type: object
+      required: [connectors, presets]
+      properties:
+        connectors:
+          type: array
+          items:
+            $ref: '#/components/schemas/Connector'
+        presets:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConnectorPreset'
+    ConnectorInput:
+      type: object
+      required: [client]
+      description: '`preset`、`url` 正好给一个'
+      properties:
+        preset:
+          type: string
+          maxLength: 64
+        url:
+          type: string
+          maxLength: 2048
+          description: 服务的地址（https；要能从公网连到）
+        client:
+          $ref: '#/components/schemas/ConnectorClient'
+    ConnectorStart:
+      type: object
+      required: [connector]
+      properties:
+        connector:
+          $ref: '#/components/schemas/Connector'
+        authorize_url:
+          type: string
+          description: 去对方那里同意的地址；不要授权的服务没有
+    ConnectorAuthorizeInput:
+      type: object
+      required: [client]
+      properties:
+        client:
+          $ref: '#/components/schemas/ConnectorClient'
+    ConnectorAuthorization:
+      type: object
+      required: [authorize_url]
+      properties:
+        authorize_url:
+          type: string
+    ConnectorToolChange:
+      type: object
+      required: [name, enabled]
+      properties:
+        name:
+          type: string
+          maxLength: 128
+        enabled:
+          type: boolean
+    ConnectorToolChanges:
+      type: object
+      required: [tools]
+      properties:
+        tools:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/ConnectorToolChange'
+    ClientMetadataDocument:
+      type: object
+      description: OAuth 客户端的元数据（RFC 7591 的字段；client_id 是这份文件自己的地址）
+      required: [client_id, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method]
+      properties:
+        client_id:
+          type: string
+        client_name:
+          type: string
+        client_uri:
+          type: string
+        redirect_uris:
+          type: array
+          items:
+            type: string
+        grant_types:
+          type: array
+          items:
+            type: string
+        response_types:
+          type: array
+          items:
+            type: string
+        token_endpoint_auth_method:
+          type: string
+    Features:
+      type: object
+      description: 服务端开了哪些可选的功能（没开的功能，App 不显示入口）
+      required: [connectors]
+      properties:
+        connectors:
+          type: boolean
+          description: 连接器（服务端设了加密授权用的密钥才开）
     Role:
       type: string
       enum: [admin, member]

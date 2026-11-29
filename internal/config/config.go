@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/url"
@@ -204,10 +205,17 @@ type ServerSettings struct {
 	// 语音识别：haro-asr 单独运行（模型等配置见 ASRSettings），服务端只认它的地址
 	ASRURL string `env:"HARO_ASR_URL"` // 流式转写服务的根地址（协议照 OpenAI Realtime 的转写会话），例如 http://127.0.0.1:59126
 
-	// 工具（见 docs/architecture.md）：内置的按组开关（逗号分隔，组名见 ToolGroups；不设 = 全开，none = 一个都不要）；
-	// 外部的 MCP 服务列在 HARO_MCP_SERVERS_FILE 里（格式照 Claude Code 的 .mcp.json，见 internal/tools/remote_servers.go）
-	ToolGroups     []string `env:"HARO_TOOLS" envSeparator:","`
-	MCPServersFile string   `env:"HARO_MCP_SERVERS_FILE"`
+	// 工具（见 docs/architecture.md）：内置的按组开关（逗号分隔，组名见 ToolGroups；不设 = 全开，none = 一个都不要）。
+	// 外部的 MCP 服务由每个人在 App 里自己接（连接器，见下面），不在配置里列
+	ToolGroups []string `env:"HARO_TOOLS" envSeparator:","`
+
+	// 连接器（internal/connectors）：每个账号在 App、网页上自己接的外部服务（MCP），授权按人加密存。
+	// 设了 HARO_CONNECTOR_KEY 才开，要开着 App 的接口（对方授权完回到它的公网地址）。凭证都没有默认值，只来自环境变量（K8s Secret）
+	ConnectorKey string `env:"HARO_CONNECTOR_KEY"` // 加密授权的密钥：32 字节随机数的 base64（例如 openssl rand -base64 32）
+	ConnectorsDB string `env:"HARO_CONNECTORS_DB"` // 连接器的库（SQLite 文件；镜像里定好了）；开了连接器就必须设
+	// 常用服务「谷歌邮箱」要事先在谷歌登记的 OAuth 客户端（两个都设才能添加；不设 = 列表里显示还没登记）
+	ConnectorGmailClientID     string `env:"HARO_CONNECTOR_GMAIL_CLIENT_ID"`
+	ConnectorGmailClientSecret string `env:"HARO_CONNECTOR_GMAIL_CLIENT_SECRET"`
 
 	// App 的接口（/api/v1/...，契约 api/openapi.yaml）：设了 HARO_APP_PUBLIC_URL 才开。登录经 haro 后端代理 akasha（OIDC，机密客户端），
 	// App 不直接调 akasha。下面的地址、凭证都跟部署有关，没有默认值；凭证只来自环境变量（K8s Secret）
@@ -440,7 +448,7 @@ func (settings TerminalSettings) validateTerminal() error {
 func (settings ServerSettings) validateBrain() error {
 	for _, validate := range []func() error{settings.validateCommon, settings.validateSpeech, settings.validateModels,
 		settings.validateSpending, settings.validateWeather, settings.validateStorage, settings.validateConversation,
-		settings.validateResearch, settings.validateListen, settings.validateToolGroups, settings.validateAppAPI} {
+		settings.validateResearch, settings.validateListen, settings.validateToolGroups, settings.validateAppAPI, settings.validateConnectors} {
 		if err := validate(); err != nil {
 			return err
 		}
@@ -798,6 +806,41 @@ func (s ServerSettings) validateAppAPI() error {
 		if value, err := strconv.ParseFloat(strings.TrimSpace(part), 64); err != nil || value <= 0 {
 			return fmt.Errorf("HARO_APP_MONTHLY_CAP_OPTIONS 要是大于 0 的数（逗号分隔），现在有 %q", part)
 		}
+	}
+	return nil
+}
+
+// ConnectorsEnabled 判断开不开连接器。
+func (s ServerSettings) ConnectorsEnabled() bool { return s.ConnectorKey != "" }
+
+// ConnectorKeyBytes 是加密授权的密钥（加载时已校验：base64、正好 ConnectorKeySize 字节）。
+func (s ServerSettings) ConnectorKeyBytes() []byte {
+	key, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(s.ConnectorKey))
+	return key
+}
+
+// ConnectorKeySize 是加密授权的密钥长度（AES-256；和 connectors.KeySize 一致，cmd/haro-server 的测试守着）。
+const ConnectorKeySize = 32
+
+// validateConnectors 检查连接器的配置：开了就要有 App 的接口、库文件、够长的密钥；客户端的编号和密钥要成对。
+func (s ServerSettings) validateConnectors() error {
+	gmail := s.ConnectorGmailClientID != "" || s.ConnectorGmailClientSecret != ""
+	if !s.ConnectorsEnabled() { // 库的路径是镜像里定的，没开连接器时用不着；登记了客户端却没开，多半是漏了密钥
+		if gmail {
+			return fmt.Errorf("设了 HARO_CONNECTOR_GMAIL_* 就要设 HARO_CONNECTOR_KEY（加密授权的密钥）：不然连接器没开")
+		}
+		return nil
+	}
+	if key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(s.ConnectorKey)); err != nil || len(key) != ConnectorKeySize {
+		return fmt.Errorf("HARO_CONNECTOR_KEY 要是 %d 字节随机数的 base64（例如 openssl rand -base64 %d 的输出）", ConnectorKeySize, ConnectorKeySize)
+	}
+	switch {
+	case !s.AppAPIEnabled():
+		return fmt.Errorf("开连接器（HARO_CONNECTOR_KEY）要开着 App 的接口（HARO_APP_PUBLIC_URL）：对方授权完回到它的公网地址")
+	case s.ConnectorsDB == "":
+		return fmt.Errorf("开了连接器（HARO_CONNECTOR_KEY）就必须设 HARO_CONNECTORS_DB（连接器的库）")
+	case gmail && (s.ConnectorGmailClientID == "" || s.ConnectorGmailClientSecret == ""):
+		return fmt.Errorf("HARO_CONNECTOR_GMAIL_CLIENT_ID、HARO_CONNECTOR_GMAIL_CLIENT_SECRET 要一起设（在谷歌登记的 OAuth 客户端）")
 	}
 	return nil
 }

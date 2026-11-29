@@ -28,3 +28,5 @@ output-options:
     - getReceiptImageById
     - addExpenseImage
     - getExpenseImageById
+    # 连接器授权完回来的地址：浏览器跳转（不是 JSON），手写挂载
+    - finishConnectorAuthorization

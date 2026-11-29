@@ -24,6 +24,7 @@ const (
 	dataConversations = "conversations" // 对话、背景记录池、图片（internal/conversationstore + 图片文件）
 	dataExpenses      = "expenses"      // 账目、小票（internal/expenses + 原图）
 	dataVoiceprints   = "voiceprints"   // 别的账号本人的声纹（haro-asr 的声纹目录）
+	dataConnectors    = "connectors"    // 连接器和授权（internal/connectors）
 )
 
 // conversationEraser 删一个人的对话：先让对话簿忘掉（内存里的不再写盘），再删对话库里的（各条线程、完整记录、背景记录池），

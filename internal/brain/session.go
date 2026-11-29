@@ -21,7 +21,8 @@ type Components struct {
 	// Handoff 是接手（可选）：哪些情况把这一轮剩下的部分交给更强的代理回答
 	Handoff     Handoff
 	Synthesizer SpeechSynthesizer
-	Tools       Toolbox        // 可选：工具（内置 + MCP）
+	Tools       Toolbox        // 可选：自带的工具
+	Connectors  ConnectorTools // 可选：每个人自己接的外部服务（连接器）
 	FrameExpert FrameExpert    // 可选：看画面的幕后专家；nil = 画面直接交给前台模型
 	Camera      TerminalCamera // 可选：终端经 MCP 提供的摄像头；nil 或拍不了时不给模型看画面的工具
 	Residents   Residents      // 这台终端所属账号的两个人；零值 = 不分账号（声纹名照用）
@@ -113,7 +114,9 @@ type Session struct {
 	// speech 是识别流报了「开始说话」、还没报「说完」的那句；识别流在这时断开，这句就丢了（不会再有「说完」）
 	speech *realtimeproto.InputAudioBufferSpeechStarted
 
-	conversation       *Conversation   // 这一轮说话的人的对话（跟人走，不跟连接走）
+	conversation *Conversation // 这一轮说话的人的对话（跟人走，不跟连接走）
+	// connectorPerson 是这一轮给谁的连接器工具：声纹认出是本人（或 App 里登录的本人）时是他，别的时候为空（不给）
+	connectorPerson    string
 	spoken             []spokenSegment // 最近一次回答已经发给终端的句子（打断时按「听到多少」截断历史）
 	answerRound        int             // 记进历史的最终回答是这次回答的第几段（之后才收到的截断只改这一段）
 	truncateAtMs       int64           // 终端说用户只听到了前这么多毫秒；-1 = 没有截断

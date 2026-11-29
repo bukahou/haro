@@ -7,17 +7,19 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
+	"strings"
 	"time"
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/agents"
+	"github.com/bukahou/haro/internal/appserver"
 	"github.com/bukahou/haro/internal/backstory"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brainserver"
 	"github.com/bukahou/haro/internal/buildinfo"
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/config"
+	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/graceful"
@@ -161,6 +163,7 @@ type tooling struct {
 	household    *household.Service       // 每个账号的主人资料、家的位置、节假日（大脑、天气、App 都从这里取）
 	places       *weather.OpenMeteoClient // 搜地名（App 设家的位置用）；天气那组工具关着时为 nil
 	calendar     *calendar.Service        // 日历；提醒那组工具关着时为 nil
+	connectors   *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
 	// personData 是按人存数据的地方（彻底删账号时逐个删）：每建好一处就登记在这里（App 的接口那边再加对话、账目）
 	personData []accounts.NamedData
 }
@@ -251,29 +254,58 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			})
 		}
 	}
-	if len(builtins) == 0 && settings.MCPServersFile == "" {
-		logger.Info("工具：内置的一组都没开，也没有外部的 MCP 服务")
-		return kit, nil
-	}
-	box, err := tools.NewToolbox(ctx, logger, builtins...)
-	if err != nil {
-		return kit, err
-	}
-	shutdown.add("工具箱", func() error { box.Close(); return nil })
-	kit.toolbox = box
-	if deps.accounts.store != nil { // 分账号：只给管理员的工具（外部服务配了 admin_only），这一轮算的人不是管理员就不执行
-		box.RestrictAdminOnly(func(person string) bool { return accounts.BillingAccountOf(person) == "" })
-	}
-	if settings.MCPServersFile != "" { // 外部的 MCP 服务：允许名单里的工具连上后加进清单（连不上的在后台接着连）
-		servers, err := tools.LoadRemoteServers(settings.MCPServersFile, os.LookupEnv)
+	if len(builtins) == 0 {
+		logger.Info("工具：内置的一组都没开")
+	} else {
+		box, err := tools.NewToolbox(ctx, logger, builtins...)
 		if err != nil {
-			return kit, fmt.Errorf("HARO_MCP_SERVERS_FILE：%w", err)
-		}
-		if err := box.AttachRemoteServers(ctx, servers, deps.httpClient); err != nil {
 			return kit, err
 		}
+		shutdown.add("工具箱", func() error { box.Close(); return nil })
+		kit.toolbox = box
+	}
+	if err := openConnectors(ctx, settings, deps, &kit, logger, shutdown); err != nil {
+		return kit, err
 	}
 	return kit, nil
+}
+
+// openConnectors 打开连接器（设了 HARO_CONNECTOR_KEY 才开）：每个人在 App、网页上自己接的外部服务。
+// 工具名不能和自带的、会话自己的撞（连接器的工具名带前缀，撞了的不提供）。
+func openConnectors(ctx context.Context, settings config.ServerSettings, deps services, kit *tooling, logger *slog.Logger,
+	shutdown *shutdownSteps) error {
+	if !settings.ConnectorsEnabled() {
+		logger.Info("连接器：没设 HARO_CONNECTOR_KEY，不开")
+		return nil
+	}
+	reserved := brain.SessionToolNames()
+	if kit.toolbox != nil {
+		for _, spec := range kit.toolbox.Specs() {
+			reserved = append(reserved, spec.Name)
+		}
+	}
+	public := strings.TrimRight(settings.AppPublicURL, "/")
+	credentials := map[string]connectors.Credentials{}
+	if settings.ConnectorGmailClientID != "" {
+		credentials["gmail"] = connectors.Credentials{ClientID: settings.ConnectorGmailClientID, ClientSecret: settings.ConnectorGmailClientSecret}
+	}
+	service, err := connectors.Open(ctx, connectors.Options{DB: settings.ConnectorsDB, Key: settings.ConnectorKeyBytes(),
+		CallbackURL: public + appserver.ConnectorCallbackPath, ClientMetadataURL: public + appserver.ConnectorMetadataPath,
+		ClientURI: settings.AppWebURL, Credentials: credentials, Client: deps.httpClient, Reserved: reserved,
+		Logger: logger.With("component", "connectors")})
+	if err != nil {
+		return err
+	}
+	shutdown.add("连接器", service.Close)
+	kit.connectors = service
+	kit.personData = append(kit.personData, accounts.NamedData{Name: dataConnectors, Data: service})
+	presets := make([]string, 0, len(credentials))
+	for key := range credentials {
+		presets = append(presets, key)
+	}
+	logger.Info("连接器：每个人在 App 里自己接外部服务", "db", settings.ConnectorsDB, "callback", public+appserver.ConnectorCallbackPath,
+		"registered_presets", presets)
+	return nil
 }
 
 // assembleBrain 装配大脑：代理（模型）、对话簿、主人资料、多终端仲裁、月度上限的口头提高。
@@ -293,7 +325,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	}
 	components := brain.Components{
 		Streaming: deps.streaming, Front: built.front, TextFront: built.frontText, Handoff: built.handoff, FrameExpert: built.expert,
-		Synthesizer: deps.synthesis, Tools: kit.toolbox, Notices: kit.notices,
+		Synthesizer: deps.synthesis, Tools: kit.toolbox, Notices: kit.notices, Connectors: connectorTools(kit.connectors),
 		Briefers: append(kit.briefers, built.breaker), // 连不上之后刚恢复时，告诉模型断过多久
 		NewSegmenter: func() brain.TextSegmenter {
 			return speech.NewSentenceSegmenter(settings.FirstSegmentMinRunes, settings.MaxSegmentRunes)
@@ -416,4 +448,12 @@ func householdStore(opened appAccounts) household.Store {
 		return nil
 	}
 	return opened.store
+}
+
+// connectorTools 是交给大脑的连接器（没开时是 nil 接口，不是装着 nil 的接口）。
+func connectorTools(service *connectors.Service) brain.ConnectorTools {
+	if service == nil {
+		return nil
+	}
+	return service
 }

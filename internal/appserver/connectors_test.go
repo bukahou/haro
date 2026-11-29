@@ -1,0 +1,157 @@
+package appserver
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/connectors"
+	"github.com/bukahou/haro/internal/fieldissue"
+)
+
+// fakeConnectors 记下收到的请求，回固定的结果。
+type fakeConnectors struct {
+	person  string
+	input   connectors.AddInput
+	changes map[string]bool
+	outcome connectors.Outcome
+	addErr  error
+}
+
+func (f *fakeConnectors) List(_ context.Context, person string) ([]connectors.Connector, error) {
+	f.person = person
+	return []connectors.Connector{{ID: "c1", Preset: "gmail", Name: "谷歌邮箱", URL: "https://mail.example/mcp", Status: connectors.StatusConnected,
+		CreatedAt: time.Unix(1, 0).UTC(), Tools: []connectors.Tool{{Name: "search_threads", Description: "Search", ReadOnly: true, Enabled: true}}}}, nil
+}
+
+func (f *fakeConnectors) Presets(context.Context, string) ([]connectors.PresetState, error) {
+	return []connectors.PresetState{{Preset: connectors.Preset{Key: "gmail"}, Available: true, Added: true}}, nil
+}
+
+func (f *fakeConnectors) Add(_ context.Context, person string, input connectors.AddInput) (connectors.Connector, string, error) {
+	f.person, f.input = person, input
+	if f.addErr != nil {
+		return connectors.Connector{}, "", f.addErr
+	}
+	return connectors.Connector{ID: "c2", Name: "a.example", URL: input.URL, Status: connectors.StatusPending, CreatedAt: time.Unix(1, 0).UTC()},
+		"https://auth.example/authorize?state=x", nil
+}
+
+func (f *fakeConnectors) Authorize(context.Context, string, string, connectors.Client) (string, error) {
+	return "https://auth.example/authorize?state=y", nil
+}
+
+func (f *fakeConnectors) SetTools(_ context.Context, _, _ string, changes map[string]bool) (connectors.Connector, error) {
+	f.changes = changes
+	return connectors.Connector{ID: "c1", Status: connectors.StatusConnected, CreatedAt: time.Unix(1, 0).UTC()}, nil
+}
+
+func (f *fakeConnectors) Remove(context.Context, string, string) error { return connectors.ErrNotFound }
+
+func (f *fakeConnectors) FinishAuthorization(context.Context, url.Values) connectors.Outcome {
+	return f.outcome
+}
+
+func (f *fakeConnectors) ClientMetadata() (connectors.ClientMetadata, bool) {
+	return connectors.ClientMetadata{ClientID: "https://haro.example/api/v1/connectors/oauth/client-metadata", ClientName: "haro",
+		RedirectURIs: []string{"https://haro.example/api/v1/connectors/oauth/callback"}}, true
+}
+
+func connectorFixture(t *testing.T, fake *fakeConnectors) (fixture, *accounts.Account) {
+	t.Helper()
+	f := newFixture(t)
+	handler, err := NewHandler(t.Context(), Options{Accounts: f.store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
+		Connectors: fake, WebURL: "https://web.example", Logger: quietLogger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	f.server = server
+	return f, &f.admin
+}
+
+// 连接器的接口：按账号本人；常用服务的名字按语言；添加回授权地址；没有的回 404；没开时 501、client-config 说没开。
+func TestConnectorEndpoints(t *testing.T) {
+	plain := newFixture(t)
+	if status, body := plain.call(t, "GET", "/api/v1/connectors", plain.adminKey.AccessToken, ""); status != http.StatusNotImplemented {
+		t.Errorf("没开连接器：%d %v", status, body)
+	}
+	if _, config := plain.call(t, "GET", "/api/v1/client-config", "", ""); config["features"].(map[string]any)["connectors"] != false {
+		t.Errorf("client-config：%v", config["features"])
+	}
+	fake := &fakeConnectors{}
+	f, admin := connectorFixture(t, fake)
+	if _, config := f.call(t, "GET", "/api/v1/client-config", "", ""); config["features"].(map[string]any)["connectors"] != true {
+		t.Errorf("client-config：%v", config["features"])
+	}
+	status, body := f.call(t, "GET", "/api/v1/connectors", f.adminKey.AccessToken, "", "Accept-Language", "ja")
+	presets, _ := body["presets"].([]any)
+	list, _ := body["connectors"].([]any)
+	if status != 200 || fake.person != admin.OwnerPerson || len(presets) != 1 || len(list) != 1 ||
+		presets[0].(map[string]any)["name"] != "Gmail" || list[0].(map[string]any)["name"] != "Gmail" {
+		t.Fatalf("列表：%d %v", status, body)
+	}
+	status, body = f.call(t, "POST", "/api/v1/connectors", f.adminKey.AccessToken, `{"url":"https://a.example/mcp","client":"web"}`)
+	if status != 201 || body["authorize_url"] != "https://auth.example/authorize?state=x" || fake.input.Client != connectors.ClientWeb {
+		t.Errorf("添加：%d %v %+v", status, body, fake.input)
+	}
+	fake.addErr = connectors.ErrUnsupported
+	if status, body := f.call(t, "POST", "/api/v1/connectors", f.adminKey.AccessToken, `{"url":"https://a.example/mcp","client":"app"}`); status != 422 ||
+		body["code"] != "connector_unsupported" {
+		t.Errorf("接不了：%d %v", status, body)
+	}
+	fake.addErr = fieldissue.InBody(connectors.ErrInvalid, "https_url", nil, "要是 https 的地址", "url")
+	if status, body := f.call(t, "POST", "/api/v1/connectors", f.adminKey.AccessToken, `{"url":"http://a.example","client":"app"}`); status != 400 ||
+		body["errors"] == nil {
+		t.Errorf("地址不对：%d %v", status, body)
+	}
+	if status, body := f.call(t, "POST", "/api/v1/connectors", f.adminKey.AccessToken, `{"url":"https://a.example/mcp","client":"tv"}`); status != 400 {
+		t.Errorf("client 只能是 app、web：%d %v", status, body)
+	}
+	status, _ = f.call(t, "PATCH", "/api/v1/connectors/c1/tools", f.adminKey.AccessToken, `{"tools":[{"name":"delete","enabled":true}]}`)
+	if status != 200 || !fake.changes["delete"] {
+		t.Errorf("开关工具：%d %v", status, fake.changes)
+	}
+	if status, body := f.call(t, "DELETE", "/api/v1/connectors/c9", f.adminKey.AccessToken, ""); status != 404 {
+		t.Errorf("删没有的：%d %v", status, body)
+	}
+	if status, body := f.call(t, "GET", "/api/v1/connectors/oauth/client-metadata", "", ""); status != 200 || body["client_name"] != "haro" ||
+		body["token_endpoint_auth_method"] != "none" {
+		t.Errorf("公开的客户端身份：%d %v", status, body)
+	}
+	if status, _ := f.call(t, "GET", "/api/v1/connectors", "", ""); status != 401 {
+		t.Errorf("没登录：%d", status)
+	}
+}
+
+// 授权完跳回发起的一方：只有 App 的固定地址和网页版的连接器页，带上结果和哪个连接器。
+func TestConnectorCallbackRedirect(t *testing.T) {
+	fake := &fakeConnectors{}
+	f, _ := connectorFixture(t, fake)
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, check := range []struct {
+		outcome connectors.Outcome
+		want    string
+	}{
+		{connectors.Outcome{Client: connectors.ClientWeb, Connector: "c1", Result: connectors.ResultConnected},
+			"https://web.example/me/connectors?connector=c1&result=connected"},
+		{connectors.Outcome{Client: connectors.ClientApp, Connector: "c1", Result: connectors.ResultDenied},
+			"haro://connectors/callback?connector=c1&result=denied"},
+		{connectors.Outcome{Client: connectors.ClientApp, Result: connectors.ResultExpired}, "haro://connectors/callback?result=flow_expired"},
+	} {
+		fake.outcome = check.outcome
+		response, err := noFollow.Get(f.server.URL + "/api/v1/connectors/oauth/callback?code=x&state=y&redirect_uri=https://evil.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusFound || response.Header.Get("Location") != check.want {
+			t.Errorf("%+v：%d %s", check.outcome, response.StatusCode, response.Header.Get("Location"))
+		}
+	}
+}
