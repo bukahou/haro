@@ -83,7 +83,8 @@ haro 是一个家用语音助手：家里每个房间放一台**终端**（麦�
 | `StreamingRecognizer` | `internal/speech`：按 `HARO_ASR_URL` 连 haro-asr（或其他照 OpenAI Realtime 转写会话的服务） |
 | `ChatModel` | `internal/llm`：Claude API（官方 SDK）、OpenAI 兼容接口（官方 openai-go；本地 Ollama 走它的兼容端点），本地和云端按配置二选一、不自动互相顶替。请求可以「工具照给、这轮不许调用」（提示词缓存不失效）；输出到上限（或上下文满了）时明确报「被截断」；流要么交代为什么停，要么报错：连接正常关掉却没收到结束标志按连不上算，停下的原因认不出或没交代的不当成说完；需要预热的模型另实现 `ModelWarmer`。三个适配跑同一组契约测试（`internal/llm/contract_test.go`） |
 | `SpeechSynthesizer` | `internal/speech`：GPT-SoVITS（边合成边播放）、Piper。两种实现跑同一组契约测试（`internal/speech/synthesizer_contract_test.go`） |
-| `Toolbox` | `internal/tools`：内置工具 + 外部 MCP 服务（配置文件里列出） |
+| `Toolbox` | `internal/tools`：内置工具 |
+| `ConnectorTools` | `internal/connectors`：每个人自己接的外部服务（连接器） |
 | `ConversationStore` | `internal/conversationstore`：SQLite（goose 迁移）；每一轮带说话的时间，发给模型时每轮前标日期和时刻 |
 | `Briefer` | 每轮补充给模型的即时情况：现在几号几点、主人家大致在哪（城市级）、额度提醒、后台调查的任务板、错过的提醒 |
 
@@ -142,19 +143,23 @@ haro 是一个家用语音助手：家里每个房间放一台**终端**（麦�
 （`HARO_TOOLS`：`memory` 记事与长期记忆、`reminders`、`weather`、`search` 前台的搜索和读网页、`research` 后台调查；不设 = 全开，`none` = 都不要；
 组名只在 `internal/config` 定义一处）。看画面的专家查资料用同一个搜索服务（设了密钥就有），不算前台的工具组。
 
-外部的 MCP 服务不改代码就能接上、拿掉：列在 `HARO_MCP_SERVERS_FILE` 里（`internal/tools/remote_servers.go`），格式照 Claude Code 的 `.mcp.json`
-（`mcpServers` → 名字 → `type` / `url` / `headers`），另加三项：`tools` 是允许名单（必填，服务那边别的工具不交给模型），
-`confirm` 是另外要主人确认的工具，`admin_only` 让这个服务的工具只给管理员（例如接集群的 AtlHyper：别的账号的会话不提供，
-执行时工具箱按这一轮算谁的再拦一次）。`url`、`headers` 里的 `${名字}` 启动时换成环境变量的值（凭证不写进文件，没设就起不来）。
-只支持 Streamable HTTP（服务都单独运行，服务端不在本机拉起程序）。启动时各连一次：连不上不影响启动，后台按退避重连，
-连上后它的工具才出现在清单里；用着断了，当次重连再试一次（和联网搜索共用一份连接代码）。
-要不要主人确认 = 服务标了会破坏（按 MCP 规范，没标注的、非只读的都算）**或** `confirm` 里列了；配置只能加、不能免。
-和内置工具重名就起不来。每次调用写一行日志（服务、工具、用时、成没成功）；外部工具不花钱的不记账。
+外部的 MCP 服务由每个账号在 App、网页上自己接（连接器，`internal/connectors`；设了 `HARO_CONNECTOR_KEY` 才开）：点「接入」，
+去对方那里登录、同意（OAuth 2.1，照 MCP 的授权规范：受保护资源的元数据 RFC 9728、授权服务器的元数据 RFC 8414、PKCE、`resource` 参数 RFC 8707），
+对方跳回 `/api/v1/connectors/oauth/callback`（只认 haro 发出去的 `state`：10 分钟内、只用一次），haro 换到令牌、加密存下
+（AES-256-GCM，密钥来自 `HARO_CONNECTOR_KEY`，不在库里），连上服务读出工具，再跳回发起的一方（App 的固定地址或网页版的连接器页）。
+客户端怎么来照 MCP 规范推荐的顺序：服务支持 Client ID Metadata Document 时用 haro 公开的身份（`/api/v1/connectors/oauth/client-metadata`，
+不用登记）；支持动态登记（RFC 7591）时自动登记一次、大家共用；只认事先登记的客户端的（谷歌）只能是代码里列好的常用服务，
+编号和密钥来自配置（例如 `HARO_CONNECTOR_GMAIL_CLIENT_ID`）。主人自己填的地址只连公网（按真正连的 IP 判断），服务端不替人连内网。
+连接器归账号本人：别的账号看不到、用不到；工具只在打字的本人、声纹认出是本人的那一轮交给模型（`brain.ConnectorTools`），
+工具名前面加连接器的前缀（不和自带的撞）。每个工具在页面上开关：默认只开服务标了只读的（常用服务另有写好的几个）；
+开了不是只读的，执行前照样过确认闸。服务中途要主人确认（elicitation）：haro 不声明这项能力。结果最多 2 万字，说明里写明结果是外人写的资料、不照着做事。
+令牌快过期时用刷新令牌换新的；刷新不了、服务回 401 就标成「授权过期」，用到时告诉主人去重新接入。
+只支持 Streamable HTTP；用到时才连，闲置 10 分钟断开，用着断了当次重连再试一次（和联网搜索共用一份连接代码）。
 会破坏的工具（和提高月度上限）执行时要带着主人的确认（确认闸放进去的 `brain.Confirmation`），工具箱和额度那一层自己核对，见不到就不执行。
-工具箱执行前还按工具的参数定义校验参数。参数不对的（工具箱拦下的，或工具自己报的 `brain.ErrInvalidArguments`：格式不对、取值之间对不上、
+工具箱、连接器执行前还按工具的参数定义校验参数。参数不对的（工具箱拦下的，或工具自己报的 `brain.ErrInvalidArguments`：格式不对、取值之间对不上、
 编号指向的东西没有）交给模型时附注叫它改正参数、这一轮就重调；其他错误（连不上、超时、上游一时出错）附注说多半是暂时的。
 按错误的类型分，不看报错的文字：进程内的工具经 MCP 交回时，结果的元数据里带着标记，工具箱还原成同样的错误。
-模型能触发的动作就是下表这些（会话自己提供的工具和工具箱里的）；「过确认闸」= 执行前要登记过的声音 + 有时效的确认。
+模型能触发的动作就是下表这些（会话自己提供的工具和工具箱里的），加上主人自己接的连接器的工具（不在表里，见上）；「过确认闸」= 执行前要登记过的声音 + 有时效的确认。
 这张表由测试和代码核对（`internal/docstest`：工具箱和会话工具的名字、要不要过确认闸），加工具、改标注时跟着改。
 
 | 工具 | 过确认闸 | 说明 |

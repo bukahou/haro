@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,7 +16,7 @@ import (
 )
 
 // ServerSpec 描述一个远程的第三方 MCP 工具服务（Streamable HTTP）。
-// 工具只有三种来源：进程内的（内置工具，见 builtinServer）、远程的（这里）、终端的（会话里的看画面）。
+// 工具只有三种来源：进程内的（内置工具，见 builtinServer）、远程的（联网搜索、每个人的连接器）、终端的（会话里的看画面）。
 type ServerSpec struct {
 	Name    string            // 用于日志
 	URL     string            //
@@ -61,6 +62,21 @@ func connectMCP(ctx context.Context, name string, transport mcp.Transport, logge
 	}
 	logger.Info("工具服务已连接", "server", name, "tools", len(listed.Tools))
 	return &MCPServer{name: name, session: session, tools: listed.Tools}, nil
+}
+
+// Tools 是服务的工具清单（连上时读的，按服务给的顺序）。
+func (s *MCPServer) Tools() []*mcp.Tool { return slices.Clone(s.tools) }
+
+// Title 是服务自己报的、给人看的名字（握手时的 serverInfo：title，没有时用 name）；都没有时为空。
+func (s *MCPServer) Title() string {
+	result := s.session.InitializeResult()
+	if result == nil || result.ServerInfo == nil {
+		return ""
+	}
+	if result.ServerInfo.Title != "" {
+		return result.ServerInfo.Title
+	}
+	return result.ServerInfo.Name
 }
 
 // Tool 返回名为 name 的工具；没有时返回 nil。

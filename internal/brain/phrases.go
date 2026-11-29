@@ -31,11 +31,13 @@ const (
 	// PhraseCardConfirm、PhraseCardCancel：主人在确认卡片上点的（记成主人这一轮说的话）
 	PhraseCardConfirm = "card_confirm"
 	PhraseCardCancel  = "card_cancel"
+	// {name}：这个人的连接器授权过期了、被撤销了（要在 App 或网页的连接器里重新接入）
+	PhraseConnectorReauthorize = "connector_reauthorize"
 )
 
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseModelUnavailable, PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
-	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, toolLabelFallback}
+	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback}
 
 // Phrases 是每种语言的固定的话：语种（识别给的，例如 zh、ja、en）→ 键 → 话。Default 是没有这种语言时用的。
 type Phrases struct {

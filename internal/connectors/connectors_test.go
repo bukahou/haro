@@ -1,0 +1,401 @@
+package connectors
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
+
+	"github.com/bukahou/haro/internal/brain"
+)
+
+const testCallback = "https://haro.example/api/v1/connectors/oauth/callback"
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// fakeService 是一个要授权的 MCP 服务和它的授权服务器（同一个 https 测试服务器上）：动态登记、授权码 + PKCE、刷新、撤销。
+type fakeService struct {
+	server *httptest.Server
+
+	mu            sync.Mutex
+	challenge     string // 授权地址里的 code_challenge（浏览器那一步由测试代替）
+	access        string // 现在认的访问令牌
+	issued        int    // 发过几个访问令牌
+	firstExpires  int    // 第一次换到的访问令牌几秒过期
+	refuseRefresh bool
+	revoked       []string
+	resources     []string // 换令牌时带的 resource
+	clientSecret  string   // 动态登记发出去的密钥
+	secretsSeen   []string // 换令牌时带的客户端密钥
+}
+
+func newFakeService(t *testing.T) *fakeService {
+	f := &fakeService{firstExpires: 3600}
+	server := mcp.NewServer(&mcp.Implementation{Name: "mail", Title: "Test Mail", Version: "1.0.0"}, nil)
+	reply := func(text string) mcp.ToolHandler {
+		return func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+		}
+	}
+	schema := map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}}
+	server.AddTool(&mcp.Tool{Name: "search", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, reply("找到 2 封"))
+	server.AddTool(&mcp.Tool{Name: "delete_mail", InputSchema: map[string]any{"type": "object"}}, reply("删了"))
+	protocol := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
+	mux := http.NewServeMux()
+	f.server = httptest.NewTLSServer(mux)
+	t.Cleanup(f.server.Close)
+	base := f.server.URL
+	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		ok := f.access != "" && r.Header.Get("Authorization") == "Bearer "+f.access
+		f.mu.Unlock()
+		if !ok {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp", scope="mail.read"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		protocol.ServeHTTP(w, r)
+	}))
+	mux.Handle("/.well-known/oauth-protected-resource/mcp", auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
+		Resource: base + "/mcp", AuthorizationServers: []string{base}}))
+	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": base, "authorization_endpoint": base + "/authorize",
+			"token_endpoint": base + "/token", "registration_endpoint": base + "/register", "revocation_endpoint": base + "/revoke",
+			"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
+			"token_endpoint_auth_methods_supported": []string{"client_secret_post"}})
+	})
+	mux.HandleFunc("/register", func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		f.clientSecret = "secret-" + rand.Text()
+		secret := f.clientSecret
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"client_id": "client-1", "client_secret": secret,
+			"token_endpoint_auth_method": "client_secret_post", "redirect_uris": []string{testCallback}})
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.resources = append(f.resources, r.Form.Get("resource"))
+		f.secretsSeen = append(f.secretsSeen, r.Form.Get("client_secret"))
+		fail := func(code string) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
+		}
+		expires := 3600
+		switch r.Form.Get("grant_type") {
+		case "authorization_code":
+			sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+			if r.Form.Get("code") != "code-1" || base64.RawURLEncoding.EncodeToString(sum[:]) != f.challenge {
+				fail("invalid_grant")
+				return
+			}
+			expires = f.firstExpires
+		case "refresh_token":
+			if f.refuseRefresh || r.Form.Get("refresh_token") != "refresh-1" {
+				fail("invalid_grant")
+				return
+			}
+		default:
+			fail("unsupported_grant_type")
+			return
+		}
+		f.issued++
+		f.access = "access-" + string(rune('0'+f.issued))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": f.access, "token_type": "Bearer", "expires_in": expires,
+			"refresh_token": "refresh-1"})
+	})
+	mux.HandleFunc("/revoke", func(_ http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		f.mu.Lock()
+		f.revoked = append(f.revoked, r.Form.Get("token"))
+		f.mu.Unlock()
+	})
+	return f
+}
+
+// browse 代替浏览器：从授权地址里取出 code_challenge 交给假的授权服务器，返回 state。
+func (f *fakeService) browse(t *testing.T, authorizeURL string) string {
+	t.Helper()
+	parsed, err := url.Parse(authorizeURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := parsed.Query()
+	if query.Get("code_challenge_method") != "S256" || query.Get("resource") != f.server.URL+"/mcp" || query.Get("client_id") != "client-1" ||
+		query.Get("redirect_uri") != testCallback || query.Get("scope") != "mail.read" {
+		t.Fatalf("授权地址：%s", authorizeURL)
+	}
+	f.mu.Lock()
+	f.challenge = query.Get("code_challenge")
+	f.mu.Unlock()
+	return query.Get("state")
+}
+
+func openTestService(t *testing.T, fake *fakeService, credentials map[string]Credentials) *Service {
+	t.Helper()
+	key := make([]byte, KeySize)
+	_, _ = rand.Read(key)
+	service, err := Open(t.Context(), Options{Key: key, CallbackURL: testCallback, Credentials: credentials, Client: fake.server.Client(),
+		Reserved: []string{"get_weather"}, Logger: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.publicClient = fake.server.Client() // 测试服务器在本机：替换掉只连公网的客户端
+	t.Cleanup(func() { _ = service.Close() })
+	return service
+}
+
+func verified(ctx context.Context) context.Context { return brain.WithVoiceVerified(ctx, true) }
+
+// 填地址加：自动登记客户端、授权码 + PKCE（带 resource）、刷新令牌存下来；工具默认只开只读的；只有本人用得到；
+// 会破坏的要确认；授权被撤销后告诉主人重新接入；不同意、state 重放、删掉时请对方作废。
+func TestConnectorLifecycle(t *testing.T) {
+	fake := newFakeService(t)
+	fake.firstExpires = 1 // 第一次换到的马上过期：连服务时就要刷新
+	service := openTestService(t, fake, nil)
+	ctx := t.Context()
+	const person = "account:a1"
+	connector, authorizeURL, err := service.Add(ctx, person, AddInput{URL: fake.server.URL + "/mcp", Client: ClientWeb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connector.Status != StatusPending || authorizeURL == "" {
+		t.Fatalf("加上后等同意：%+v %q", connector, authorizeURL)
+	}
+	state := fake.browse(t, authorizeURL)
+	if !strings.HasPrefix(state, "web.") {
+		t.Errorf("state 开头记着发起方：%q", state)
+	}
+	outcome := service.FinishAuthorization(ctx, url.Values{"code": {"code-1"}, "state": {state}})
+	if outcome != (Outcome{Client: ClientWeb, Connector: connector.ID, Result: ResultConnected}) {
+		t.Fatalf("授权完：%+v", outcome)
+	}
+	if again := service.FinishAuthorization(ctx, url.Values{"code": {"code-1"}, "state": {state}}); again.Result != ResultExpired || again.Client != ClientWeb {
+		t.Errorf("state 只能用一次：%+v", again)
+	}
+	got, err := service.store.connector(ctx, person, connector.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]Tool{}
+	for _, tool := range got.Tools {
+		tools[tool.Name] = tool
+	}
+	if got.Status != StatusConnected || got.Name != "Test Mail" || len(tools) != 2 || !tools["search"].Enabled || tools["delete_mail"].Enabled ||
+		!tools["delete_mail"].RequiresConfirmation || tools["search"].RequiresConfirmation {
+		t.Fatalf("接好的连接器：%+v", got)
+	}
+	if token, _ := service.token(ctx, connector.ID); token == nil || token.AccessToken != "access-2" {
+		t.Errorf("刷新到的令牌要存下：%+v", token)
+	}
+	fake.mu.Lock()
+	if len(fake.resources) != 2 || fake.resources[0] != fake.server.URL+"/mcp" || fake.secretsSeen[0] != fake.clientSecret {
+		t.Errorf("换令牌带 resource、动态登记的密钥：%v %v", fake.resources, fake.secretsSeen)
+	}
+	fake.mu.Unlock()
+
+	specs := service.SpecsFor(person)
+	if len(specs) != 1 || specs[0].Name != "mcp_search" || specs[0].Timeout != callTimeout || !strings.Contains(specs[0].Description, "Test Mail") {
+		t.Fatalf("交给模型的：%+v", specs)
+	}
+	if other := service.SpecsFor("account:b2"); len(other) != 0 {
+		t.Errorf("别人看不到：%+v", other)
+	}
+	call := brain.ToolCall{Name: "mcp_search", Arguments: map[string]any{"query": "银行"}}
+	if _, err := service.CallFor(ctx, person, call); err == nil {
+		t.Error("没认出是本人时不该执行")
+	}
+	if text, err := service.CallFor(verified(ctx), person, call); err != nil || text != "找到 2 封" {
+		t.Errorf("调用：%q %v", text, err)
+	}
+	if _, err := service.CallFor(verified(ctx), "account:b2", call); err == nil {
+		t.Error("别人调不了")
+	}
+	if _, err := service.CallFor(verified(ctx), person, brain.ToolCall{Name: "mcp_search", Arguments: map[string]any{"query": 3}}); !errors.Is(err, brain.ErrInvalidArguments) {
+		t.Errorf("参数不对：%v", err)
+	}
+
+	if _, err := service.SetTools(ctx, person, connector.ID, map[string]bool{"nope": true}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("没有的工具：%v", err)
+	}
+	if _, err := service.SetTools(ctx, person, connector.ID, map[string]bool{"delete_mail": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CallFor(verified(ctx), person, brain.ToolCall{Name: "mcp_delete_mail"}); !errors.Is(err, brain.ErrNotConfirmed) {
+		t.Errorf("会破坏的要主人确认：%v", err)
+	}
+
+	fake.mu.Lock() // 对方撤销了授权：访问令牌不认、刷新也不行
+	fake.access, fake.refuseRefresh = "revoked", true
+	fake.mu.Unlock()
+	_, err = service.CallFor(verified(ctx), person, call)
+	var reauthorize *ReauthorizeError
+	if !errors.As(err, &reauthorize) || reauthorize.Service != "Test Mail" {
+		t.Fatalf("授权被撤销：%v", err)
+	}
+	if got, _ := service.store.connector(ctx, person, connector.ID); got.Status != StatusExpired {
+		t.Errorf("标成授权过期：%s", got.Status)
+	}
+	if specs := service.SpecsFor(person); len(specs) != 2 {
+		t.Errorf("授权过期了照样给（调用时告诉主人重新接入）：%+v", specs)
+	}
+
+	authorizeURL, err = service.Authorize(ctx, person, connector.ID, ClientApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state = fake.browse(t, authorizeURL)
+	if outcome := service.FinishAuthorization(ctx, url.Values{"error": {"access_denied"}, "state": {state}}); outcome.Result != ResultDenied ||
+		outcome.Client != ClientApp {
+		t.Errorf("没同意：%+v", outcome)
+	}
+	if got, _ := service.store.connector(ctx, person, connector.ID); got.Status != StatusDenied {
+		t.Errorf("标成没同意：%s", got.Status)
+	}
+
+	if err := service.Remove(ctx, "account:b2", connector.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("别人删不了：%v", err)
+	}
+	if err := service.Remove(ctx, person, connector.ID); err != nil {
+		t.Fatal(err)
+	}
+	fake.mu.Lock()
+	if len(fake.revoked) != 1 || fake.revoked[0] != "refresh-1" {
+		t.Errorf("删掉时请对方作废刷新令牌：%v", fake.revoked)
+	}
+	fake.mu.Unlock()
+	if list, _ := service.List(ctx, person); len(list) != 0 || len(service.SpecsFor(person)) != 0 {
+		t.Errorf("删掉了：%+v", list)
+	}
+}
+
+// 常用服务：授权服务器写在代码里、客户端来自配置（没配不能加）；授权地址带上厂商另要的参数，换令牌带配置的密钥。
+func TestPresetConnector(t *testing.T) {
+	fake := newFakeService(t)
+	saved := Presets
+	t.Cleanup(func() { Presets = saved })
+	Presets = []Preset{{Key: "mail", Title: "测试邮箱", URL: fake.server.URL + "/mcp", Issuer: fake.server.URL, Scopes: []string{"mail.read"},
+		AuthParams: map[string]string{"access_type": "offline"}, DefaultTools: []string{"search"}, ToolPrefix: "mail"}}
+	ctx := t.Context()
+	bare := openTestService(t, fake, nil)
+	if _, _, err := bare.Add(ctx, "p", AddInput{Preset: "mail", Client: ClientApp}); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("没配客户端：%v", err)
+	}
+	if states, _ := bare.Presets(ctx, "p"); len(states) != 1 || states[0].Available {
+		t.Errorf("没配客户端时不能加：%+v", states)
+	}
+	service := openTestService(t, fake, map[string]Credentials{"mail": {ClientID: "client-1", ClientSecret: "configured"}})
+	connector, authorizeURL, err := service.Add(ctx, "p", AddInput{Preset: "mail", Client: ClientApp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed, _ := url.Parse(authorizeURL); parsed.Query().Get("access_type") != "offline" {
+		t.Errorf("厂商另要的参数：%s", authorizeURL)
+	}
+	state := fake.browse(t, authorizeURL)
+	if outcome := service.FinishAuthorization(ctx, url.Values{"code": {"code-1"}, "state": {state}}); outcome.Result != ResultConnected {
+		t.Fatalf("授权完：%+v", outcome)
+	}
+	fake.mu.Lock()
+	if fake.secretsSeen[0] != "configured" {
+		t.Errorf("换令牌用配置的密钥：%v", fake.secretsSeen)
+	}
+	fake.mu.Unlock()
+	if specs := service.SpecsFor("p"); len(specs) != 1 || specs[0].Name != "mail_search" {
+		t.Errorf("默认开写好的那几个：%+v", specs)
+	}
+	if _, _, err := service.Add(ctx, "p", AddInput{Preset: "mail", Client: ClientApp}); !errors.Is(err, ErrExists) {
+		t.Errorf("同一个服务加两次：%v", err)
+	}
+	if states, _ := service.Presets(ctx, "p"); !states[0].Available || !states[0].Added {
+		t.Errorf("常用服务的情况：%+v", states)
+	}
+	if err := service.ErasePerson(ctx, "p"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.store.connector(ctx, "p", connector.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("删账号时一起删：%v", err)
+	}
+}
+
+// 添加时的检查：preset、url 正好一个；地址要是 https；state 不认识时跳回 App、说流程过期了。
+func TestAddValidation(t *testing.T) {
+	service := openTestService(t, newFakeService(t), nil)
+	ctx := t.Context()
+	for _, input := range []AddInput{{}, {Preset: "gmail", URL: "https://a.example/mcp"}, {URL: "http://a.example/mcp"},
+		{URL: "https://user:pw@a.example/mcp"}, {Preset: "nope"}} {
+		if _, _, err := service.Add(ctx, "p", input); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%+v：%v", input, err)
+		}
+	}
+	if outcome := service.FinishAuthorization(ctx, url.Values{"state": {"unknown"}}); outcome != (Outcome{Client: ClientApp, Result: ResultExpired}) {
+		t.Errorf("不认识的 state：%+v", outcome)
+	}
+}
+
+// 只连公网：局域网、本机、运营商 NAT、文档段都不连。
+func TestPublicAddress(t *testing.T) {
+	for address, want := range map[string]bool{"8.8.8.8": true, "2606:4700::1111": true, "192.168.0.10": false, "10.244.1.2": false,
+		"127.0.0.1": false, "::1": false, "169.254.169.254": false, "100.64.0.1": false, "203.0.113.5": false, "::ffff:192.168.0.1": false} {
+		if got := publicAddress(netip.MustParseAddr(address)); got != want {
+			t.Errorf("%s：%v", address, got)
+		}
+	}
+}
+
+// 加密的东西绑在用途上：换了用途、换了密钥都解不开。
+func TestSealer(t *testing.T) {
+	key := make([]byte, KeySize)
+	_, _ = rand.Read(key)
+	sealer, err := newSealer(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := sealer.seal([]byte("refresh-1"), "token:a")
+	if plain, err := sealer.open(sealed, "token:a"); err != nil || string(plain) != "refresh-1" {
+		t.Errorf("解开：%q %v", plain, err)
+	}
+	if _, err := sealer.open(sealed, "token:b"); err == nil {
+		t.Error("换了用途不该解得开")
+	}
+	other, _ := newSealer(make([]byte, KeySize))
+	if _, err := other.open(sealed, "token:a"); err == nil {
+		t.Error("换了密钥不该解得开")
+	}
+	if _, err := newSealer([]byte("short")); err == nil {
+		t.Error("密钥太短")
+	}
+}
+
+func TestPrefixOf(t *testing.T) {
+	for raw, want := range map[string]string{"https://mcp.notion.com/mcp": "notion", "https://127.0.0.1:8443/mcp": "mcp",
+		"https://localhost/mcp": "localhost", "https://a-b.example.co/x": "example"} {
+		if got := prefixOf(Preset{}, raw); got != want {
+			t.Errorf("%s：%s", raw, got)
+		}
+	}
+	if got := freePrefix("mail", map[string]bool{"mail": true, "mail2": true}); got != "mail3" {
+		t.Errorf("撞了加数字：%s", got)
+	}
+}

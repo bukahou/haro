@@ -113,3 +113,13 @@ func (p problemReply) VisitListInvitesResponse(w http.ResponseWriter) error    {
 func (p problemReply) VisitCreateInviteResponse(w http.ResponseWriter) error   { return p.write(w) }
 func (p problemReply) VisitRevokeInviteResponse(w http.ResponseWriter) error   { return p.write(w) }
 func (p problemReply) VisitUpdateAccountResponse(w http.ResponseWriter) error  { return p.write(w) }
+
+// 连接器
+func (p problemReply) VisitListConnectorsResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitAddConnectorResponse(w http.ResponseWriter) error       { return p.write(w) }
+func (p problemReply) VisitRemoveConnectorResponse(w http.ResponseWriter) error    { return p.write(w) }
+func (p problemReply) VisitAuthorizeConnectorResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitSetConnectorToolsResponse(w http.ResponseWriter) error  { return p.write(w) }
+func (p problemReply) VisitGetConnectorClientMetadataResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}

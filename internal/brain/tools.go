@@ -69,22 +69,46 @@ var directViewNote = CameraFrameCaption + "看清形状、颜色和上面的字�
 	"外观细节主人问到才说；画面里没有的东西不要编。看不清就说看不清，请主人拿近一点或换个角度。" +
 	"画面里直接看到的比搜到的资料可靠，两者对不上时以画面为准，并说不确定。认东西要联网查时，搜索词用外观特征加上画面里读到的字。"
 
-// toolSpecs 返回会话这一轮提供的工具：会话自己的（看画面、换性格、交给强模型、提高上限）+ 工具箱（内置 + MCP）
+// toolSpecs 返回会话这一轮提供的工具：会话自己的（看画面、换性格、交给强模型、提高上限）+ 自带的工具 + 这一轮的人的连接器
 // + 有会破坏的工具时的确认、取消（一直带着，见 sessionTool.gate）。交给哪个代理时再按它的允许名单筛（Agent.offer）。
 func (s *Session) toolSpecs() []ToolSpec {
 	return append(append(s.sessionToolSpecs(false), s.toolboxSpecs()...), s.sessionToolSpecs(true)...)
 }
 
-// toolboxSpecs 是工具箱里这个会话能用的：别的账号的会话（终端、App）不提供只给管理员的工具。
+// toolboxSpecs 是这一轮自带的工具，加上这一轮的人的连接器工具（只给声纹认出的本人，见 useConnectorsOf）。
 func (s *Session) toolboxSpecs() []ToolSpec {
-	if s.parts.Tools == nil {
-		return nil
+	var specs []ToolSpec
+	if s.parts.Tools != nil {
+		specs = s.parts.Tools.Specs()
 	}
-	specs := s.parts.Tools.Specs()
-	if s.parts.Residents.separate() {
-		specs = slices.DeleteFunc(specs, func(spec ToolSpec) bool { return spec.AdminOnly })
+	if person := s.connectorsFor(); person != "" {
+		specs = append(specs, s.parts.Connectors.SpecsFor(person)...)
 	}
 	return specs
+}
+
+// useConnectorsOf 定这一轮给不给连接器的工具：verified（声纹认出是登记的人、或 App 里登录的本人）且不是访客、全家共用时
+// 给这个人的；否则不给。每一轮开始时调用（系统提示词里的工具介绍按这一轮的清单生成）。
+func (s *Session) useConnectorsOf(person string, verified bool) {
+	if s.parts.Connectors == nil || !verified || person == SharedPerson || person == s.parts.Residents.Guest {
+		person = ""
+	}
+	s.mu.Lock()
+	s.connectorPerson = person
+	s.mu.Unlock()
+}
+
+// connectorsFor 是这一轮给谁的连接器工具；空 = 不给。
+func (s *Session) connectorsFor() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.connectorPerson
+}
+
+// isConnectorTool 判断这个工具是不是这一轮的人的连接器工具（执行时交给连接器）。
+func (s *Session) isConnectorTool(name string) bool {
+	person := s.connectorsFor()
+	return person != "" && slices.ContainsFunc(s.parts.Connectors.SpecsFor(person), func(spec ToolSpec) bool { return spec.Name == name })
 }
 
 // offeredTools 是系统提示词里介绍的工具：这一轮交给前台的（按前台的允许名单筛过），不含确认、取消
@@ -239,11 +263,24 @@ func (look cameraLook) historyResult(spokenDirectly bool) string {
 func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall) (string, error) {
 	ctx, span := tracer.Start(ctx, "brain.tool")
 	defer span.End()
-	ctx, cancel := context.WithTimeout(WithDeliveries(WithVoiceVerified(WithSpeaker(ctx, s.currentConversation().Person()),
-		record.voiceVerified), record), s.toolTimeout())
+	timeout := s.toolTimeout()
+	if spec, ok := s.specOf(call.Name); ok && spec.Timeout > 0 {
+		timeout = spec.Timeout
+	}
+	person := s.currentConversation().Person()
+	ctx, cancel := context.WithTimeout(WithDeliveries(WithVoiceVerified(WithSpeaker(ctx, person), record.voiceVerified), record), timeout)
 	defer cancel()
 	started := time.Now()
-	result, err := s.parts.Tools.Call(ctx, call)
+	var result string
+	var err error
+	switch {
+	case s.isConnectorTool(call.Name):
+		result, err = s.parts.Connectors.CallFor(ctx, person, call)
+	case s.parts.Tools != nil:
+		result, err = s.parts.Tools.Call(ctx, call)
+	default:
+		err = fmt.Errorf("没有叫 %s 的工具", call.Name)
+	}
 	span.SetAttributes(semconv.GenAIOperationNameExecuteTool, semconv.GenAIToolName(call.Name), semconv.GenAIToolCallID(call.ID))
 	recordSpanError(span, err)
 	arguments, _ := json.Marshal(call.Arguments)

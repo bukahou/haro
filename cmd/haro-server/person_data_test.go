@@ -19,7 +19,7 @@ import (
 func TestPersonDataCoverage(t *testing.T) {
 	registered := map[string]string{ // 包 → 登记用的常量
 		"notes": "dataMemory", "reminders": "dataReminders", "calendar": "dataCalendar", "research": "dataResearch",
-		"conversationstore": "dataConversations", "expenses": "dataExpenses",
+		"conversationstore": "dataConversations", "expenses": "dataExpenses", "connectors": "dataConnectors",
 	}
 	kept := map[string]string{
 		"accounts": "账号库自己：资料、家、终端、令牌随账号删（外键）",

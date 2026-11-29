@@ -67,7 +67,7 @@ const TavilyName = "tavily"
 // 只用 tavily_search / tavily_extract 两个工具；crawl / map / research 不用（贵、慢，调查流程由服务端自己控制）。
 // 第一次用到时才连；会话断了（Tavily 重启、网络断过）丢掉旧的，当次重连再试一次，之后用到时照样重连。
 type TavilySearcher struct {
-	connection *remoteConnection
+	connection *RemoteConnection
 	options    TavilyOptions
 	logger     *slog.Logger
 }
@@ -97,7 +97,7 @@ func NewTavilySearcher(endpoint, apiKey string, client *http.Client, logger *slo
 // NewTavilySearcherWith 同 NewTavilySearcher，按 options 的档位搜（比较不同档位时用）。
 func NewTavilySearcherWith(endpoint, apiKey string, options TavilyOptions, client *http.Client, logger *slog.Logger) *TavilySearcher {
 	spec := ServerSpec{Name: TavilyName, URL: endpoint, Client: client, Headers: map[string]string{"Authorization": "Bearer " + apiKey}}
-	return &TavilySearcher{logger: logger, options: options, connection: newRemoteConnection(spec, checkTavilyTools, logger)}
+	return &TavilySearcher{logger: logger, options: options, connection: NewRemoteConnection(spec, checkTavilyTools, logger)}
 }
 
 // Name 是联网搜索服务商的名字（记账时这笔花费的名目）。
@@ -129,10 +129,10 @@ func checkTavilyTools(server *MCPServer) error {
 	return nil
 }
 
-// call 调用一个 Tavily 工具（连接出问题时重连再试一次，见 remoteConnection）。
+// call 调用一个 Tavily 工具（连接出问题时重连再试一次，见 RemoteConnection）。
 // 每发出一次请求用 record 记一笔 credits 积分（没拿到结果的标不完整）；连都没连上时请求没发出去，不记。
 func (t *TavilySearcher) call(ctx context.Context, name string, arguments map[string]any, credits int, record SearchRecorder) (string, error) {
-	return t.connection.call(ctx, name, arguments, func(err error) {
+	return t.connection.Call(ctx, name, arguments, func(err error) {
 		// 写不进时由计量那边留着补写，补写成功之前不放行有上限的搜索（spending.WithBookkeeping）
 		if recordErr := record.RecordSearch(ctx, credits, err != nil); recordErr != nil {
 			t.logger.Warn("搜索用量没写进账本", "err", recordErr, "credits", credits, "incomplete", err != nil)

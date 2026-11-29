@@ -48,7 +48,7 @@ func (s *Session) sessionToolSpecs(gate bool) []ToolSpec {
 	return specs
 }
 
-// hasDestructiveTools 判断这一轮提供的工具里有没有会破坏的（要过确认闸的：会话自己的、工具箱里的）。
+// hasDestructiveTools 判断这一轮提供的工具里有没有会破坏的（要过确认闸的：会话自己的、自带的、连接器的）。
 func (s *Session) hasDestructiveTools() bool {
 	for _, tool := range sessionTools {
 		if tool.gate {
@@ -58,13 +58,16 @@ func (s *Session) hasDestructiveTools() bool {
 			return true
 		}
 	}
-	return s.parts.Tools != nil && slices.ContainsFunc(s.parts.Tools.Specs(), func(spec ToolSpec) bool { return spec.RequiresConfirmation })
+	return slices.ContainsFunc(s.toolboxSpecs(), func(spec ToolSpec) bool { return spec.RequiresConfirmation })
 }
 
 // isGateTool 判断是不是确认 / 取消这类闸门工具。
 func isGateTool(name string) bool {
 	return slices.ContainsFunc(sessionTools, func(tool sessionTool) bool { return tool.gate && tool.name == name })
 }
+
+// SessionToolNames 是会话自己提供的工具的名字（连接器的工具名不能和它们撞）。
+func SessionToolNames() []string { return sessionToolNames() }
 
 // sessionToolNames 是全部会话工具的名字（定义里的工具名要认识）。
 func sessionToolNames() []string {

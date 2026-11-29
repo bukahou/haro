@@ -57,6 +57,7 @@ func (s *Session) speakRestricted(ctx context.Context, job *transcriptionJob) re
 	s.rememberLanguage(job.language)
 	record := newTurnRecord(job.text)
 	record.restricted = true
+	s.useConnectorsOf("", false)
 	notes := append([]string{restrictedNote}, s.wakeNotes(job)...)
 	history := []ChatMessage{{Role: RoleSystem, Text: composeSystemPrompt(s.parts.Front.Instructions, "", "", s.currentPersona())},
 		{Role: RoleUser, Text: situationHeading + joinLines(notes), Synthetic: true}}

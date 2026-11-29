@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"iter"
+	"time"
 
 	"github.com/bukahou/haro/internal/realtimeproto"
 )
@@ -260,8 +261,8 @@ type ToolSpec struct {
 	Description          string
 	Parameters           json.RawMessage // 参数的 JSON Schema
 	RequiresConfirmation bool            // 会删除或修改数据（MCP destructiveHint）：执行前要用户口头确认
-	// AdminOnly：只给管理员（外部 MCP 服务配了 admin_only，例如接集群的 AtlHyper）：别的账号的会话不提供，执行方也拦
-	AdminOnly bool
+	// Timeout 是这个工具单次执行最多多久（例如连接器连的外部服务比自带的工具慢）；0 = 会话的 ToolTimeout
+	Timeout time.Duration
 }
 
 // ToolCall 是模型发起的一次工具调用。ID 在一次会话内唯一（模型没给时由服务端补上），
@@ -272,11 +273,20 @@ type ToolCall struct {
 	Arguments map[string]any `json:"arguments,omitempty"`
 }
 
-// Toolbox 是服务端能用的全部工具（内置 + 各 MCP 服务）。
+// Toolbox 是服务端自带的工具（大家共用）。
 type Toolbox interface {
 	Specs() []ToolSpec
 	// Call 执行一次调用，返回给模型看的结果（一般是 JSON 文本）。
 	Call(ctx context.Context, call ToolCall) (string, error)
+}
+
+// ConnectorTools 是每个人自己接的外部服务（连接器）的工具：只给接它的那个人，只在声纹认出是本人
+// （或者 App 里登录的本人）的那一轮提供。工具名不和自带的撞（实现方保证）。
+type ConnectorTools interface {
+	// SpecsFor 是这个人现在能用的连接器工具（接好了、开着的）；没有时为空。
+	SpecsFor(person string) []ToolSpec
+	// CallFor 以这个人的授权执行一次调用。执行方自己再核对：是本人（WithVoiceVerified）、工具开着、会破坏的带着主人的确认。
+	CallFor(ctx context.Context, person string, call ToolCall) (string, error)
 }
 
 // ReplyUsage 是一次回答的用量与诊断信息。
