@@ -370,7 +370,8 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		var calls []ToolCall
 		var roundText strings.Builder
 		var roundUsage *ReplyUsage
-		stop := StopUnknown // 这次请求为什么停：最后一段说了算
+		var roundReplay *ProviderReplay // 开着思考时这次回答的思考块：调完工具的下一次请求原样带回（见 ProviderReplay）
+		stop := StopUnknown             // 这次请求为什么停：最后一段说了算
 		for delta, err := range agent.Model.StreamReply(ctx, request) {
 			if err != nil {
 				recordSpanError(span, err)
@@ -391,6 +392,9 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 			calls = append(calls, delta.ToolCalls...)
 			if delta.Usage != nil {
 				roundUsage = delta.Usage
+			}
+			if delta.Replay != nil {
+				roundReplay = delta.Replay
 			}
 			stop = delta.Stop
 		}
@@ -425,7 +429,8 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 			return usage, err
 		}
 		toolRoundIndex := record.beginRound(roundText.String(), calls)
-		exchange := []ChatMessage{{Role: RoleAssistant, Text: roundText.String(), ToolCalls: calls}}
+		// 思考块只跟着这一轮里接下来的请求（不进对话历史：历史记的是 record 那份）
+		exchange := []ChatMessage{{Role: RoleAssistant, Text: roundText.String(), ToolCalls: calls, Replay: roundReplay}}
 		var frameMessages []ChatMessage // 看画面：图片只能放在用户消息里，排在所有工具结果之后
 		var directAnswer string         // 专家那句直接当这一轮的回答（不再请求前台模型）
 		switched, handOff := false, false
@@ -503,10 +508,11 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 			return usage, ctx.Err()
 		}
 		exchange = append(exchange, frameMessages...)
+		messages = append(messages, exchange...)
 		if switched && len(messages) > 0 && messages[0].Role == RoleSystem { // 换了性格：这次回答剩下的部分就按新性格说
 			messages[0].Text = s.systemPrompt()
+			messages = WithoutReplay(messages) // 系统提示词改了：之前的思考块带回去会被拒
 		}
-		messages = append(messages, exchange...)
 		if directAnswer != "" {
 			// 前台模型转述时会扩写、重复调用前说过的话，字数由专家那边保证：这一轮直接念专家那句（算作最后一段）
 			s.logger.Info("看画面：直接念专家那句", "chars", utf8.RuneCountInString(directAnswer))
@@ -528,6 +534,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 			ctx, agent, handedOver, firstRound = delegated, next, true, round+1
 			span.AddEvent("handoff", trace.WithAttributes(semconv.GenAIAgentName(agent.Name)))
 			offered, steps, forceFinal = agent.offer(specs), newToolSteps(agent), false
+			messages = WithoutReplay(messages) // 换了模型和工具清单：前台的思考块不带给接手的代理
 		}
 	}
 	if err := flushText(); err != nil {

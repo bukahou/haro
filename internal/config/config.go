@@ -142,11 +142,13 @@ type ServerSettings struct {
 	// （HARO_RESEARCH_EFFORT 管后台调查的两个代理：查资料的和审查结论的；在后台、主人不用等，开着思考用 xhigh）
 	CloudLLMEffort  string        `env:"HARO_CLOUD_LLM_EFFORT" envDefault:"low"`
 	ResearchEffort  string        `env:"HARO_RESEARCH_EFFORT" envDefault:"xhigh"`
-	CloudLLMTimeout time.Duration `env:"HARO_CLOUD_LLM_TIMEOUT" envDefault:"4s"`     // 等云端开始响应的上限（要大于 0），超过就当连不上（正常 2 s 内开始响应）
-	CloudMaxTokens  int           `env:"HARO_CLOUD_LLM_MAX_TOKENS" envDefault:"800"` // 每次最多输出多少 token（要大于 0）：要能装下约 300 字的详细回答
+	CloudLLMTimeout time.Duration `env:"HARO_CLOUD_LLM_TIMEOUT" envDefault:"4s"` // 等云端开始响应的上限（要大于 0），超过就当连不上（正常 2 s 内开始响应）
+	// 每次最多输出多少 token（要大于 0）：开着思考时思考也算在里面；要能装下思考加上约 300 字的详细回答（上限只是封顶，按实际输出计费）
+	CloudMaxTokens int `env:"HARO_CLOUD_LLM_MAX_TOKENS" envDefault:"4000"`
 	// anthropic 的思考：disabled（关掉）/ between_tools（Sonnet 5.5 关掉思考的写法，它不接受 disabled）/ adaptive（开着，想多少由模型按力度定；
-	// 关不掉思考的模型也用它）。对话的思考关掉：要在 4 秒内开始回答
-	CloudLLMThinking string `env:"HARO_CLOUD_LLM_THINKING" envDefault:"disabled"`
+	// 关不掉思考的模型也用它）。对话默认开着（力度 low）：关着时 Haiku 调工具前会念英文自言自语；开着第一句约晚 1 秒（前台评测）。
+	// 调完工具的下一次请求带回刚才的思考（同一轮之内，见 brain.ProviderReplay）
+	CloudLLMThinking string `env:"HARO_CLOUD_LLM_THINKING" envDefault:"adaptive"`
 	// anthropic 的提示词缓存留多久（5m / 1h），只管云端模型的对话（后台调查一步接一步，用 5 分钟）：对话不按轮数截，
 	// 隔了 5 分钟再开口就要按全价重新处理整段历史；1 小时的写缓存贵一些（输入价的 2 倍，5 分钟是 1.25 倍），一小时内回来都读得到
 	CloudLLMCacheTTL string `env:"HARO_CLOUD_LLM_CACHE_TTL" envDefault:"1h"`
