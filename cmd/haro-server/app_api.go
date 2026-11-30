@@ -121,7 +121,8 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	go pruneTokens(ctx, store, logger)
 	options := appserver.Options{Accounts: store, Admin: store, Spending: deps.guard, Terminals: online, Registry: store, DefaultCurrency: settings.Currency(),
 		MinAppVersion: settings.AppMinVersion, CapOptions: settings.MonthlyCapOptions(), ProfileMaxChars: profile.MaxRunes,
-		Household: kit.household, WebURL: settings.AppWebURL, Phrases: assembled.options.Phrases, Logger: logger.With("component", "app-api"),
+		Household: kit.household, WebURL: settings.AppWebURL, Phrases: assembled.options.Phrases, Privacy: privacyFacts(settings),
+		Logger: logger.With("component", "app-api"),
 		Login: &appserver.LoginOptions{Issuer: settings.OIDCIssuer, ClientID: settings.OIDCClientID,
 			ClientSecret: settings.OIDCClientSecret, CookieSecret: settings.OIDCCookieSecret, PublicURL: settings.AppPublicURL}}
 	if kit.places != nil {

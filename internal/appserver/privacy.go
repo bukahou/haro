@@ -1,0 +1,203 @@
+package appserver
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
+
+	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/connectors"
+	"github.com/bukahou/haro/internal/expenses"
+)
+
+// 隐私政策（GET /api/v1/privacy）：正文在 privacy.json，每种语言一份，节的顺序和标识相同。天数、收到数据的外部服务、
+// 常用服务申请的权限、联系邮箱按实际的设置和代码里的值填进去，⛔ 不写死在文字里。
+//
+//go:embed privacy.json
+var builtinPrivacy []byte
+
+// 这几节在固定的段落后面按实际设置补上段落（privacy.json 每种语言都要有）。
+const (
+	privacyConnectors   = "connectors"    // 每个常用服务一段：申请哪些权限
+	privacyThirdParties = "third_parties" // 每个收到数据的外部服务一段
+	privacyContact      = "contact"       // 联系方式
+)
+
+// 收到数据的外部服务的用途（PrivacyRecipient.Kind）：privacy.json 的 recipients 里每种一段说明。
+const (
+	RecipientLogin      = "login"       // 登录服务
+	RecipientModel      = "model"       // 云端模型
+	RecipientWebSearch  = "web_search"  // 联网搜索、读网页
+	RecipientWeather    = "weather"     // 天气、定位
+	RecipientPublicData = "public_data" // 只下载公开数据（汇率、模型价格表）
+)
+
+var recipientKinds = []string{RecipientLogin, RecipientModel, RecipientWebSearch, RecipientWeather, RecipientPublicData}
+
+// PrivacyFacts 是隐私政策里照实际设置写的事（由组装服务端的地方按设置给出）。
+type PrivacyFacts struct {
+	Contact    string             // 联系邮箱；空 = 没设（正文写请联系管理员）
+	Recipients []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
+}
+
+// PrivacyRecipient 是一个收到数据的外部服务。
+type PrivacyRecipient struct {
+	Kind  string   // Recipient*
+	Hosts []string // 收到数据的主机名
+}
+
+type privacySection struct {
+	Key        string   `json:"key"`
+	Heading    string   `json:"heading"`
+	Paragraphs []string `json:"paragraphs"`
+}
+
+type privacyText struct {
+	Title           string            `json:"title"`
+	UpdatedLabel    string            `json:"updated_label"`
+	Intro           string            `json:"intro"`
+	Sections        []privacySection  `json:"sections"`
+	ConnectorPreset string            `json:"connector_preset"` // {name}、{scopes}
+	Recipients      map[string]string `json:"recipients"`       // 用途 → 一段说明（{hosts}）
+	RecipientsNone  string            `json:"recipients_none"`
+	Contact         string            `json:"contact"` // {email}
+	ContactMissing  string            `json:"contact_missing"`
+}
+
+type privacyPolicy struct {
+	UpdatedOn string                 `json:"updated_on"`
+	Languages map[string]privacyText `json:"languages"`
+	updated   time.Time
+	languages []string // 默认语言在前，其余按代码排
+}
+
+// loadPrivacy 读程序里带的隐私政策，查它和 App 的文字是同一组语言、各语言的节一样、该有的都有。
+func loadPrivacy(appTexts *texts) (*privacyPolicy, error) {
+	var policy privacyPolicy
+	if err := json.Unmarshal(builtinPrivacy, &policy); err != nil {
+		return nil, fmt.Errorf("隐私政策: %w", err)
+	}
+	updated, err := time.Parse(time.DateOnly, policy.UpdatedOn)
+	if err != nil {
+		return nil, fmt.Errorf("隐私政策的更新日期: %w", err)
+	}
+	policy.updated = updated
+	for code := range policy.Languages {
+		if _, ok := appTexts.Languages[code]; !ok {
+			return nil, fmt.Errorf("隐私政策：%s 不在 App 的文字里", code)
+		}
+	}
+	reference, ok := policy.Languages[appTexts.Default]
+	if !ok {
+		return nil, fmt.Errorf("隐私政策：缺默认语言 %s", appTexts.Default)
+	}
+	keys := sectionKeys(reference.Sections)
+	for _, required := range []string{privacyConnectors, privacyThirdParties, privacyContact} {
+		if !slices.Contains(keys, required) {
+			return nil, fmt.Errorf("隐私政策：缺 %s 这一节", required)
+		}
+	}
+	for code := range appTexts.Languages {
+		text, ok := policy.Languages[code]
+		if !ok {
+			return nil, fmt.Errorf("隐私政策：缺 %s", code)
+		}
+		if !slices.Equal(sectionKeys(text.Sections), keys) {
+			return nil, fmt.Errorf("隐私政策：%s 的节和 %s 不一样", code, appTexts.Default)
+		}
+		for name, value := range map[string]string{"title": text.Title, "updated_label": text.UpdatedLabel, "intro": text.Intro, "connector_preset": text.ConnectorPreset,
+			"recipients_none": text.RecipientsNone, "contact": text.Contact, "contact_missing": text.ContactMissing} {
+			if strings.TrimSpace(value) == "" {
+				return nil, fmt.Errorf("隐私政策：%s 缺 %s", code, name)
+			}
+		}
+		for _, kind := range recipientKinds {
+			if strings.TrimSpace(text.Recipients[kind]) == "" {
+				return nil, fmt.Errorf("隐私政策：%s 缺 recipients.%s", code, kind)
+			}
+		}
+		if code != appTexts.Default {
+			policy.languages = append(policy.languages, code)
+		}
+	}
+	slices.Sort(policy.languages)
+	policy.languages = append([]string{appTexts.Default}, policy.languages...)
+	return &policy, nil
+}
+
+func sectionKeys(sections []privacySection) []string {
+	keys := make([]string, 0, len(sections))
+	for _, section := range sections {
+		keys = append(keys, section.Key)
+	}
+	return keys
+}
+
+// render 是 language 那一份，填好天数、各常用服务的权限、收到数据的外部服务和联系方式。
+func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *texts) appapi.PrivacyPolicy {
+	text := p.Languages[language]
+	values := map[string]string{
+		"receipt_keep_days":   strconv.Itoa(int(expenses.ReceiptRetention / (24 * time.Hour))),
+		"deletion_grace_days": strconv.Itoa(int(accounts.DeletionGrace / (24 * time.Hour))),
+	}
+	out := appapi.PrivacyPolicy{Language: language, AvailableLanguages: p.languages, UpdatedOn: openapi_types.Date{Time: p.updated},
+		UpdatedLabel: text.UpdatedLabel, Title: text.Title, Intro: text.Intro, Sections: make([]appapi.PrivacySection, 0, len(text.Sections))}
+	for _, section := range text.Sections {
+		paragraphs := make([]string, 0, len(section.Paragraphs)+len(facts.Recipients)+len(connectors.Presets))
+		for _, paragraph := range section.Paragraphs {
+			paragraphs = append(paragraphs, fill(paragraph, values))
+		}
+		switch section.Key {
+		case privacyConnectors:
+			for _, preset := range connectors.Presets {
+				paragraphs = append(paragraphs, fill(text.ConnectorPreset, map[string]string{
+					"name":   appTexts.say(language, "connector."+preset.Key+".name", nil),
+					"scopes": strings.Join(preset.Scopes, ", "),
+				}))
+			}
+		case privacyThirdParties:
+			for _, recipient := range facts.Recipients {
+				paragraphs = append(paragraphs, fill(text.Recipients[recipient.Kind], map[string]string{"hosts": strings.Join(recipient.Hosts, ", ")}))
+			}
+			if len(facts.Recipients) == 0 {
+				paragraphs = append(paragraphs, text.RecipientsNone)
+			}
+		case privacyContact:
+			if facts.Contact != "" {
+				paragraphs = append(paragraphs, fill(text.Contact, map[string]string{"email": facts.Contact}))
+			} else {
+				paragraphs = append(paragraphs, text.ContactMissing)
+			}
+		}
+		out.Sections = append(out.Sections, appapi.PrivacySection{Key: section.Key, Heading: section.Heading, Paragraphs: paragraphs})
+	}
+	if facts.Contact != "" {
+		out.ContactEmail = &facts.Contact
+	}
+	return out
+}
+
+// fill 把 {名字} 换成值。
+func fill(text string, values map[string]string) string {
+	for name, value := range values {
+		text = strings.ReplaceAll(text, "{"+name+"}", value)
+	}
+	return text
+}
+
+// GetPrivacyPolicy 实现 appapi.StrictServerInterface：lang 优先，没带时按 Accept-Language。
+func (s *Server) GetPrivacyPolicy(ctx context.Context, request appapi.GetPrivacyPolicyRequestObject) (appapi.GetPrivacyPolicyResponseObject, error) {
+	language := s.languageOf(ctx)
+	if request.Params.Lang != nil {
+		language = s.texts.pick(*request.Params.Lang)
+	}
+	return appapi.GetPrivacyPolicy200JSONResponse(s.privacy.render(language, s.opts.Privacy, s.texts)), nil
+}

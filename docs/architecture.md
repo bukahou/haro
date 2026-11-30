@@ -353,6 +353,10 @@ Next.js（standalone）+ React + next-intl（先只有中文，文字在 `web/me
   App 是固定的 `haro://auth/callback`，网页版是 `HARO_APP_WEB_URL` 的 `/auth/callback`（令牌在 fragment 里；失败时 `?oidc_error=`）。
   回跳只认这两个固定地址，回哪一方、邀请码编进 oidcrp 带过登录流程的 next，只放行自己编出来的写法。haro 的令牌是随机串、库里只存 SHA-256：访问令牌 1 小时，刷新令牌 90 天、用一次换新，
   用过的再来用时整串作废。
+- **隐私政策**：`GET /api/v1/privacy`（不用登录；网页版的 `/privacy` 只负责显示，登录页有入口）。正文在 `internal/appserver/privacy.json`
+  （每种语言一份、节相同，启动时检查），按 `lang` 或 `Accept-Language` 给；天数取自代码（小票保留、删账号后多久彻底删），
+  常用服务申请的权限取自 `connectors.Presets`，收到数据的外部服务在组装时按设置列出（`cmd/haro-server/privacy.go`，开不开和组装那一处同一个判断，
+  主机名取自实际连的地址），联系邮箱是 `HARO_PRIVACY_CONTACT`（没设时正文写请联系管理员）。功能改了「存什么、交给谁」时同时改正文和更新日期。
 - **主人资料和家**（`internal/household`）：每个账号一份 —— 资料两段（全家的、本人的）、家的位置、节假日的国家，存在账号库里；
   大脑（资料）、天气（家在哪、每轮的「家大约在哪」）、节假日的提醒都按这一轮说话的人找到账号再取，App 的接口（`/me/profile`、`/me/home`、
   `/places`、`/countries`）在这里改，改了下一轮就生效。管理员账号在 App 里没设过的项用服务端的配置（`HARO_PROFILE_DIR`、`HARO_WEATHER_HOME`、

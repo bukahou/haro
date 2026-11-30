@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -232,6 +233,7 @@ type ServerSettings struct {
 	AdminPerson       string `env:"HARO_ADMIN_PERSON"`                       // 管理员原来的声纹名（现有的对话、记忆按它存）；设了 HARO_ADMIN_SUBJECT 就必须设
 	AdminName         string `env:"HARO_ADMIN_NAME"`                         // 管理员的显示名；空 = 用声纹名
 	AppMinVersion     string `env:"HARO_APP_MIN_VERSION" envDefault:"0.0.0"` // 支持的最低 App 版本（更旧时 App 提示更新）
+	PrivacyContact    string `env:"HARO_PRIVACY_CONTACT"`                    // 隐私政策里写的联系邮箱（公开，不是凭证）；空 = 正文写请联系管理员
 	AppMonthlyCapList string `env:"HARO_APP_MONTHLY_CAP_OPTIONS"`            // 管理员给账号 / 终端定月上限时的可选档位（默认货币，逗号分隔）；空 = 没有档位
 	NotesDB           string `env:"HARO_NOTES_DB"`                           // 记事与记忆（v10：记事已并进记忆）、提醒的存储：SQLite 文件路径（服务端直接连）
 	// 列出记忆、没法按意思找时交给模型挑的最多条数（新的在前）；超过时结果里写明一共几条、只给了几条
@@ -778,6 +780,9 @@ func (s ServerSettings) validateAppAPI() error {
 		if s.AppWebURL != "" {
 			return fmt.Errorf("设了 HARO_APP_WEB_URL 就要开 App 的接口（HARO_APP_PUBLIC_URL）：网页版调的是它")
 		}
+		if s.PrivacyContact != "" {
+			return fmt.Errorf("设了 HARO_PRIVACY_CONTACT 就要开 App 的接口（HARO_APP_PUBLIC_URL）：隐私政策由它给")
+		}
 		return nil
 	}
 	if err := requireWebOrigin(s.AppWebURL); err != nil {
@@ -799,6 +804,9 @@ func (s ServerSettings) validateAppAPI() error {
 	case s.AdminSubject != "" && s.AdminPerson == "":
 		return fmt.Errorf("设了 HARO_ADMIN_SUBJECT 就必须设 HARO_ADMIN_PERSON（管理员原来的声纹名，现有数据按它存）")
 	}
+	if err := requireEmail("HARO_PRIVACY_CONTACT", s.PrivacyContact); err != nil {
+		return err
+	}
 	for _, part := range strings.Split(s.AppMonthlyCapList, ",") {
 		if strings.TrimSpace(part) == "" {
 			continue
@@ -806,6 +814,18 @@ func (s ServerSettings) validateAppAPI() error {
 		if value, err := strconv.ParseFloat(strings.TrimSpace(part), 64); err != nil || value <= 0 {
 			return fmt.Errorf("HARO_APP_MONTHLY_CAP_OPTIONS 要是大于 0 的数（逗号分隔），现在有 %q", part)
 		}
+	}
+	return nil
+}
+
+// requireEmail 检查 name 是一个邮箱地址（只写地址，不带名字和尖括号）；空 = 没设，不查。
+func requireEmail(name, value string) error {
+	if value == "" {
+		return nil
+	}
+	address, err := mail.ParseAddress(value)
+	if err != nil || address.Name != "" || address.Address != value {
+		return fmt.Errorf("%s 要是一个邮箱地址（例如 someone@example.com），现在是 %q", name, value)
 	}
 	return nil
 }
