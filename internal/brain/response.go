@@ -29,7 +29,6 @@ type transcriptionJob struct {
 	// 声纹：speakerChecked 为 true 时比对过，speaker 为空表示不是登记的人
 	speaker        string
 	speakerChecked bool
-	tentative      string        // 叫醒这句的声纹只过了唤醒的门槛、没确认时，像是谁
 	language       string        // 识别出的语种（固定的话用哪种语言念）
 	wake, bargeIn  bool          // 叫醒后的第一句；在 haro 说话时打断说的
 	audio          time.Duration // 这句话多长
@@ -127,10 +126,7 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	// 分账号时别人的声纹名不发给这台终端（只说是访客）
 	s.emit(realtimeproto.InputAudioTranscriptionCompleted{Transcript: job.text, Speaker: s.parts.Residents.reported(job.speaker),
 		SpeakerChecked: job.speakerChecked})
-	if job.speakerChecked && job.speaker == "" { // 不是登记的人说的
-		if job.tentative != "" && job.wake && job.audio <= unverifiedShortUtterance { // 叫醒的短句：受限回答
-			return s.speakRestricted(ctx, job)
-		}
+	if job.speakerChecked && job.speaker == "" { // 不是登记的人说的（这次醒着认出了谁时，haro-asr 已经按他报）
 		s.logger.Info("不是登记的人说的，不回答", "text", job.text)
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonUnknownSpeaker}
 	}
@@ -354,9 +350,6 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		baseRound = len(record.rounds)
 	}
 	specs := s.toolSpecs()
-	if record.restricted { // 声纹没确认的叫醒短句：不给工具
-		specs = nil
-	}
 	// 这一轮先由前台回答；交给接手的代理后，剩下的请求都由它回答（带着同样的历史和系统提示词），步数从交接时重新算
 	agent, handedOver, firstRound := s.parts.Front, false, 0
 	ctx = startAgent(ctx, agent.Name)
@@ -448,7 +441,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 			if ctx.Err() != nil { // 被打断：后面的调用不再执行（收尾时记成「没有执行」）
 				break
 			}
-			if !executable(agent, offered, record.restricted, call.Name) { // 这一步没给它的工具（照着历史里见过的名字调用）：不执行
+			if !executable(agent, offered, call.Name) { // 这一步没给它的工具（照着历史里见过的名字调用）：不执行
 				s.logger.Warn("模型调用了这一步没提供的工具：不执行", "tool", call.Name, "agent", agent.Name)
 				result := notOfferedResult(call.Name)
 				record.recordResult(toolRoundIndex, call, result)

@@ -35,12 +35,13 @@ type ASRSettings struct {
 	KWSScore       float64 `env:"HARO_KWS_SCORE" envDefault:"1.0"`        // 默认加分（关键词文件里写了 :加分 的以文件为准）
 
 	// 声纹：只有登记过的人能唤醒、才会被回答。不设模型 = 关闭；设了但还没人登记 = 不过滤
-	SpeakerModel     string  `env:"HARO_SPEAKER_MODEL"`                      // sherpa-onnx 说话人识别模型（CAM++）
-	SpeakerThreads   int     `env:"HARO_SPEAKER_THREADS" envDefault:"2"`     // 说话人识别的推理线程数（定值，没有单独实测）
-	VoiceprintsDir   string  `env:"HARO_VOICEPRINTS_DIR"`                    // 登记的声纹（终端 haro -enroll 经服务端登记生成；生物特征，只在本地）
-	SpeakerThreshold float64 `env:"HARO_SPEAKER_THRESHOLD" envDefault:"0.5"` // 相似度达到这个值才算认出来
+	SpeakerModel   string `env:"HARO_SPEAKER_MODEL"`                  // sherpa-onnx 说话人识别模型（CAM++）
+	SpeakerThreads int    `env:"HARO_SPEAKER_THREADS" envDefault:"2"` // 说话人识别的推理线程数（定值，没有单独实测）
+	VoiceprintsDir string `env:"HARO_VOICEPRINTS_DIR"`                // 登记的声纹（终端 haro -enroll 经服务端登记生成；生物特征，只在本地）
+	// 一句话的相似度达到这个值才算认出来：只用在这次醒着还没认出是谁时（手动唤醒、唤醒词的声纹算不出来、没开唤醒词）
+	SpeakerThreshold float64 `env:"HARO_SPEAKER_THRESHOLD" envDefault:"0.5"`
 	// 唤醒词只有 1 秒多，声纹算不稳（真机：同一人同一位置，整句 0.73、唤醒词 0.25–0.38）：唤醒用低一些的门槛。
-	// 只过了这个门槛的唤醒，接着说的话仍要达到 HARO_SPEAKER_THRESHOLD 才回答
+	// 过了就算认出是谁：这次醒着的话（追问、打断、确认）都算他，不再每句比对（短句、打断句的分数天生偏低）
 	WakeSpeakerThreshold float64 `env:"HARO_WAKE_SPEAKER_THRESHOLD" envDefault:"0.2"`
 }
 
