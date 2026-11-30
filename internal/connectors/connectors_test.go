@@ -296,7 +296,7 @@ func TestPresetConnector(t *testing.T) {
 	saved := Presets
 	t.Cleanup(func() { Presets = saved })
 	Presets = []Preset{{Key: "mail", Title: "测试邮箱", URL: fake.server.URL + "/mcp", Issuer: fake.server.URL, Scopes: []string{"mail.read"},
-		AuthParams: map[string]string{"access_type": "offline"}, DefaultTools: []string{"search"}, ToolPrefix: "mail"}}
+		ReadOnly: true, AuthParams: map[string]string{"access_type": "offline"}, DefaultTools: []string{"search"}, ToolPrefix: "mail"}}
 	ctx := t.Context()
 	bare := openTestService(t, fake, nil)
 	if _, _, err := bare.Add(ctx, "p", AddInput{Preset: "mail", Client: ClientApp}); !errors.Is(err, ErrUnsupported) {
@@ -324,6 +324,13 @@ func TestPresetConnector(t *testing.T) {
 	fake.mu.Unlock()
 	if specs := service.SpecsFor("p"); len(specs) != 1 || specs[0].Name != "mail_search" {
 		t.Errorf("默认开写好的那几个：%+v", specs)
+	}
+	// 只申请了读的权限：写的工具（delete_mail）不列、不能开（自己填地址接的照样列，见 TestConnectorLifecycle）
+	if listed, _ := service.List(ctx, "p"); len(listed) != 1 || len(listed[0].Tools) != 1 || listed[0].Tools[0].Name != "search" {
+		t.Errorf("只读的常用服务只列只读的工具：%+v", listed)
+	}
+	if _, err := service.SetTools(ctx, "p", connector.ID, map[string]bool{"delete_mail": true}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("没提供的工具不能开：%v", err)
 	}
 	if _, _, err := service.Add(ctx, "p", AddInput{Preset: "mail", Client: ClientApp}); !errors.Is(err, ErrExists) {
 		t.Errorf("同一个服务加两次：%v", err)

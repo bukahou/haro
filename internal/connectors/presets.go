@@ -11,6 +11,9 @@ type Preset struct {
 	URL    string // MCP 服务的地址
 	Issuer string // 授权服务器
 	Scopes []string
+	// ReadOnly：申请的权限只够读（Scopes 里没有写的权限）。这时只提供服务标了只读的工具：写的工具对方反正会拒绝，
+	// 列出来只是开了也用不了的开关
+	ReadOnly bool
 	// AuthParams 是这个授权服务器另要的授权参数（厂商特有的写法只在这里）
 	AuthParams map[string]string
 	// DefaultTools 是接好后默认开着的工具（其余的主人自己开）；空 = 服务标了只读的
@@ -36,6 +39,7 @@ var gmailPreset = Preset{
 	URL:        "https://gmailmcp.googleapis.com/mcp/v1self",
 	Issuer:     "https://accounts.google.com",
 	Scopes:     []string{"https://www.googleapis.com/auth/gmail.readonly"},
+	ReadOnly:   true,
 	AuthParams: map[string]string{"access_type": "offline", "prompt": "consent"},
 	// 只读的 7 个：搜会话、读会话和邮件、读草稿、读标签、读过滤规则
 	DefaultTools: []string{"search_threads", "get_thread", "get_message", "list_drafts", "get_draft", "list_labels", "list_filters"},
@@ -57,4 +61,14 @@ func (p Preset) defaultEnabled(tool string, readOnly bool) bool {
 		return readOnly
 	}
 	return slices.Contains(p.DefaultTools, tool)
+}
+
+// offeredTools 是这个连接器提供的工具：常用服务只申请了读的权限时只留服务标了只读的；自己填地址接的服务全都提供。
+// 存的是服务报的全部工具，读出来时在这里筛（网页、App、模型、开关的检查都经这里）。
+func offeredTools(presetKey string, all []Tool) []Tool {
+	preset, ok := PresetOf(presetKey)
+	if !ok || !preset.ReadOnly {
+		return all
+	}
+	return slices.DeleteFunc(all, func(tool Tool) bool { return !tool.ReadOnly })
 }

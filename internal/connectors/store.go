@@ -106,7 +106,7 @@ func (s *store) connector(ctx context.Context, person, id string) (Connector, er
 		return Connector{}, err
 	}
 	tools, err := s.tools(ctx, connector.ID)
-	connector.Tools = tools
+	connector.Tools = offeredTools(connector.Preset, tools)
 	return connector, err
 }
 
@@ -129,9 +129,11 @@ func (s *store) list(ctx context.Context, person string) ([]Connector, error) {
 		return nil, err
 	}
 	for i := range connectors {
-		if connectors[i].Tools, err = s.tools(ctx, connectors[i].ID); err != nil {
+		tools, err := s.tools(ctx, connectors[i].ID)
+		if err != nil {
 			return nil, err
 		}
+		connectors[i].Tools = offeredTools(connectors[i].Preset, tools)
 	}
 	return connectors, nil
 }
