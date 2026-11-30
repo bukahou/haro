@@ -17,7 +17,8 @@
     "hint": "用 akasha 账号登录。第一次登录的账号要等管理员同意（带邀请码的除外）。",
     "withInvite": "带着邀请码",
     "invite": "{code} · 登录后直接就能用",
-    "via": "登录由 haro 的服务端代办，网页不直接碰 akasha"
+    "via": "登录由 haro 的服务端代办，网页不直接碰 akasha",
+    "privacy": "隐私政策"
   },
   "callback": {
     "working": "正在登录……",

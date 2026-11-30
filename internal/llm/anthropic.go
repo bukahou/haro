@@ -46,8 +46,19 @@ func (a *ClaudeAPI) CheckCredentials(ctx context.Context, model string) error {
 	return err
 }
 
+// claudeProductionURL 是 Claude API 的正式地址（和 SDK 的 option.WithEnvironmentProduction 一样）。
+const claudeProductionURL = "https://api.anthropic.com/"
+
+// ClaudeAPIURL 是客户端实际连的地址：baseURL 为空时是正式地址（隐私政策列收到数据的服务时也用它）。
+func ClaudeAPIURL(baseURL string) string {
+	if baseURL != "" {
+		return baseURL
+	}
+	return claudeProductionURL
+}
+
 // NewClaudeAPI 创建客户端（不发请求）。apiKey 为空 = 用环境里配的 Workload Identity Federation，没配齐时报错；
-// baseURL 为空 = https://api.anthropic.com；httpClient 全进程只用这一个（见类型说明），各用途的超时用请求自己的 context 控制。
+// baseURL 为空 = 正式地址（ClaudeAPIURL）；httpClient 全进程只用这一个（见类型说明），各用途的超时用请求自己的 context 控制。
 func NewClaudeAPI(apiKey, baseURL string, httpClient *http.Client) (*ClaudeAPI, error) {
 	credential, err := claudeCredential(apiKey, os.Getenv)
 	if err != nil {
@@ -57,9 +68,7 @@ func NewClaudeAPI(apiKey, baseURL string, httpClient *http.Client) (*ClaudeAPI, 
 	if httpClient != nil {
 		options = append(options, option.WithHTTPClient(httpClient))
 	}
-	if baseURL != "" {
-		options = append(options, option.WithBaseURL(baseURL))
-	}
+	options = append(options, option.WithBaseURL(ClaudeAPIURL(baseURL)))
 	return &ClaudeAPI{client: anthropic.NewClient(options...)}, nil
 }
 

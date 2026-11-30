@@ -4,6 +4,7 @@
 // 登录没成时（回调页带着 ?error=<错误码> 回来）按码说明（错误码是契约里的 OidcError，按码显示、不看文字）。
 import { AlertTriangle, KeyRound, Sparkles } from "lucide-react";
 import { useTranslations } from "next-intl";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 
@@ -57,6 +58,9 @@ function LoginPanel() {
           {leaving ? t("login.leaving") : t("login.button")}
         </button>
         <p className="cap text-center">{t("login.via")}</p>
+        <Link href="/privacy" className="cap text-center">
+          {t("login.privacy")}
+        </Link>
       </div>
     </main>
   );

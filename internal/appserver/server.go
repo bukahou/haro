@@ -124,6 +124,7 @@ type Options struct {
 	Household       Household        // 每个账号的主人资料和家；nil = 没有（那几个接口回 501）
 	Places          PlaceFinder      // 搜地名；nil = 没有（天气的工具组关着）
 	WebURL          string           // 网页版的公开根地址：放行它跨域调接口、登录完回它的回调页；空 = 没有网页版
+	Privacy         PrivacyFacts     // 隐私政策里照实际设置写的事（联系邮箱、收到数据的外部服务）
 	// Phrases：每种语言的固定的话（工具给人看的说明在这里，和大脑同一份）；零值 = 程序里带的那份
 	Phrases brain.Phrases
 	Logger  *slog.Logger
@@ -134,6 +135,7 @@ type Server struct {
 	opts     Options
 	accounts Accounts
 	texts    *texts
+	privacy  *privacyPolicy
 	spec     *openapi3.T
 	logger   *slog.Logger
 	pairing  pairFailures
@@ -154,12 +156,16 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	privacy, err := loadPrivacy(loadedTexts)
+	if err != nil {
+		return nil, err
+	}
 	spec, err := appapi.GetSwagger()
 	if err != nil {
 		return nil, fmt.Errorf("读契约: %w", err)
 	}
 	spec.Servers = nil // 按路径匹配，不按契约里占位的地址
-	server := &Server{opts: opts, accounts: opts.Accounts, texts: loadedTexts, spec: spec, logger: opts.Logger,
+	server := &Server{opts: opts, accounts: opts.Accounts, texts: loadedTexts, privacy: privacy, spec: spec, logger: opts.Logger,
 		pairing: pairFailures{failures: map[string][]time.Time{}}}
 
 	mux := http.NewServeMux()

@@ -1,0 +1,148 @@
+package appserver
+
+import (
+	"maps"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bukahou/haro/internal/connectors"
+	"github.com/bukahou/haro/internal/expenses"
+)
+
+// privacyFixture 是带着隐私政策设置的接口。
+func privacyFixture(t *testing.T, facts PrivacyFacts) fixture {
+	t.Helper()
+	f := newFixture(t)
+	handler, err := NewHandler(t.Context(), Options{Accounts: f.store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
+		Privacy: facts, Logger: quietLogger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	f.server = server
+	return f
+}
+
+// paragraphsOf 是回答里 key 那一节的段落。
+func paragraphsOf(t *testing.T, body map[string]any, key string) []string {
+	t.Helper()
+	sections, _ := body["sections"].([]any)
+	for _, raw := range sections {
+		section := raw.(map[string]any)
+		if section["key"] != key {
+			continue
+		}
+		var out []string
+		for _, paragraph := range section["paragraphs"].([]any) {
+			out = append(out, paragraph.(string))
+		}
+		return out
+	}
+	t.Fatalf("没有 %s 这一节：%v", key, body)
+	return nil
+}
+
+// 不用登录；没设联系邮箱、没有外部服务时说请联系管理员、不交给外部服务；可选的语言默认语言在前。
+func TestPrivacyPolicyDefaults(t *testing.T) {
+	f := newFixture(t)
+	status, body := f.call(t, "GET", "/api/v1/privacy", "", "")
+	if status != 200 || body["language"] != "zh" || body["contact_email"] != nil || body["updated_on"] == "" {
+		t.Fatalf("隐私政策：%d %v", status, body)
+	}
+	languages, _ := body["available_languages"].([]any)
+	if !slices.Equal(languages, []any{"zh", "en", "ja"}) {
+		t.Errorf("可选的语言：%v", languages)
+	}
+	policy := privacyOf(t)
+	zh := policy.Languages["zh"]
+	if contact := paragraphsOf(t, body, privacyContact); !slices.Equal(contact, []string{zh.ContactMissing}) {
+		t.Errorf("联系方式：%v", contact)
+	}
+	if parties := paragraphsOf(t, body, privacyThirdParties); parties[len(parties)-1] != zh.RecipientsNone {
+		t.Errorf("外部服务：%v", parties)
+	}
+	days := strconv.Itoa(int(expenses.ReceiptRetention / (24 * time.Hour)))
+	if !strings.Contains(strings.Join(paragraphsOf(t, body, "calendar_expenses"), ""), days+" 天") {
+		t.Errorf("小票保留的天数没填上：%v", paragraphsOf(t, body, "calendar_expenses"))
+	}
+}
+
+// lang 优先于 Accept-Language；不支持的语言用默认语言；联系邮箱、外部服务、常用服务的权限照设置和代码填进去。
+func TestPrivacyPolicyFacts(t *testing.T) {
+	f := privacyFixture(t, PrivacyFacts{Contact: "owner@example.com", Recipients: []PrivacyRecipient{
+		{Kind: RecipientModel, Hosts: []string{"model.example"}},
+		{Kind: RecipientWeather, Hosts: []string{"a.example", "b.example"}},
+	}})
+	for _, tc := range []struct{ query, header, want string }{
+		{"", "en-US,en;q=0.9", "en"}, {"?lang=ja", "en", "ja"}, {"?lang=fr", "", "zh"},
+	} {
+		status, body := f.call(t, "GET", "/api/v1/privacy"+tc.query, "", "", "Accept-Language", tc.header)
+		if status != 200 || body["language"] != tc.want || body["contact_email"] != "owner@example.com" {
+			t.Fatalf("%q %q：%d %v", tc.query, tc.header, status, body)
+		}
+	}
+	_, body := f.call(t, "GET", "/api/v1/privacy?lang=en", "", "")
+	parties := strings.Join(paragraphsOf(t, body, privacyThirdParties), "\n")
+	if !strings.Contains(parties, "model.example") || !strings.Contains(parties, "a.example, b.example") ||
+		strings.Contains(parties, "Web search") {
+		t.Errorf("外部服务按设置列：%s", parties)
+	}
+	if contact := paragraphsOf(t, body, privacyContact); len(contact) != 1 || !strings.Contains(contact[0], "owner@example.com") {
+		t.Errorf("联系方式：%v", contact)
+	}
+	presets := strings.Join(paragraphsOf(t, body, privacyConnectors), "\n")
+	for _, preset := range connectors.Presets {
+		for _, scope := range preset.Scopes {
+			if !strings.Contains(presets, scope) {
+				t.Errorf("常用服务 %s 的权限 %s 没写上：%s", preset.Key, scope, presets)
+			}
+		}
+	}
+}
+
+// 每种语言填完以后都不剩 {…}；recipients 正好是那几种用途。
+func TestPrivacyTextsComplete(t *testing.T) {
+	policy := privacyOf(t)
+	appTexts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := PrivacyFacts{Contact: "owner@example.com"}
+	for _, kind := range recipientKinds {
+		facts.Recipients = append(facts.Recipients, PrivacyRecipient{Kind: kind, Hosts: []string{kind + ".example"}})
+	}
+	for _, language := range policy.languages {
+		if got := slices.Sorted(maps.Keys(policy.Languages[language].Recipients)); !slices.Equal(got, slices.Sorted(slices.Values(recipientKinds))) {
+			t.Errorf("%s 的 recipients：%v", language, got)
+		}
+		rendered := policy.render(language, facts, appTexts)
+		texts := []string{rendered.Title, rendered.Intro}
+		for _, section := range rendered.Sections {
+			texts = append(texts, section.Heading)
+			texts = append(texts, section.Paragraphs...)
+		}
+		for _, text := range texts {
+			if strings.ContainsAny(text, "{}") {
+				t.Errorf("%s 有没填的占位：%s", language, text)
+			}
+		}
+	}
+}
+
+func privacyOf(t *testing.T) *privacyPolicy {
+	t.Helper()
+	appTexts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := loadPrivacy(appTexts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return policy
+}

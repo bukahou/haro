@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.21.0
+  version: 0.22.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -42,6 +42,8 @@ tags:
     description: 记账：主人自己的账目（和 haro 自己的花费账本分开）
   - name: connectors
     description: 连接器：每个账号自己接的外部服务（MCP），在 App 里点接入、去对方那里同意
+  - name: about
+    description: 关于 haro：隐私政策这类公开的说明（不用登录）
 paths:
   /api/v1/auth/oidc/start:
     get:
@@ -149,6 +151,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ClientConfig'
+  /api/v1/privacy:
+    get:
+      tags: [about]
+      operationId: getPrivacyPolicy
+      summary: 隐私政策（不用登录；网页版的隐私政策页和 App 显示的都是这一份）
+      description: |
+        正文按语言给（`lang` 优先，没带时按 `Accept-Language`，都不支持时用中文）。
+        里面的天数、第三方服务、各常用服务申请的权限、联系邮箱由服务端按实际的设置填好，App 照着显示，不另写。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+        - name: lang
+          in: query
+          required: false
+          description: 要哪种语言（BCP 47，例如 ja）；可选的见回答里的 available_languages
+          schema:
+            type: string
+            maxLength: 35
+      responses:
+        '200':
+          description: 隐私政策
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrivacyPolicy'
   /api/v1/me:
     get:
       tags: [me]
@@ -3040,6 +3067,51 @@ components:
             type: string
         token_endpoint_auth_method:
           type: string
+    PrivacyPolicy:
+      type: object
+      required: [language, available_languages, updated_on, updated_label, title, intro, sections, contact_email]
+      properties:
+        language:
+          type: string
+          description: 这一份的语言（BCP 47）
+        available_languages:
+          type: array
+          description: 有哪几种语言（切换语言时按它列）
+          items:
+            type: string
+        updated_on:
+          type: string
+          format: date
+          description: 最后更新的日期
+        updated_label:
+          type: string
+          description: 日期前面的说明（这种语言的「最后更新」），日期由 App 按这种语言显示
+        title:
+          type: string
+        intro:
+          type: string
+        sections:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrivacySection'
+        contact_email:
+          type: string
+          nullable: true
+          description: 联系邮箱（正文的联系那一节里也写着）；服务端没设时为 null，正文改成请联系管理员
+    PrivacySection:
+      type: object
+      required: [key, heading, paragraphs]
+      properties:
+        key:
+          type: string
+          description: 这一节的标识（各语言相同、不变），例如 voice、third_parties
+        heading:
+          type: string
+        paragraphs:
+          type: array
+          description: 一段一段的纯文本
+          items:
+            type: string
     Features:
       type: object
       description: 服务端开了哪些可选的功能（没开的功能，App 不显示入口）

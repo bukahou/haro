@@ -588,6 +588,23 @@ func TestValidateAppWebURL(t *testing.T) {
 	}
 }
 
+// 隐私政策的联系邮箱：只写地址（不带名字、尖括号）；要开着 App 的接口。
+func TestValidatePrivacyContact(t *testing.T) {
+	app := ServerSettings{AppPublicURL: "https://api.example.com", OIDCIssuer: "https://id.example.com", AccountsDB: "/data/a.db",
+		OIDCClientID: "haro", OIDCClientSecret: "secret", OIDCCookieSecret: strings.Repeat("x", 32)}
+	for contact, wantErr := range map[string]bool{"": false, "someone@example.com": false, "someone": true,
+		"Someone <someone@example.com>": true, "<someone@example.com>": true, " someone@example.com": true} {
+		settings := app
+		settings.PrivacyContact = contact
+		if err := settings.validateAppAPI(); (err != nil) != wantErr {
+			t.Errorf("%q: %v", contact, err)
+		}
+	}
+	if err := (ServerSettings{PrivacyContact: "someone@example.com"}).validateAppAPI(); err == nil {
+		t.Error("没开 App 的接口却设了联系邮箱应报错")
+	}
+}
+
 // 连接器：开了要有 App 的接口、库文件、32 字节的密钥；谷歌的编号和密钥成对；没开时不能只设别的几项。
 func TestValidateConnectors(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", ConnectorKeySize)))

@@ -53,7 +53,10 @@ func (t *texts) pick(acceptLanguage string) string {
 	if err != nil || len(wanted) == 0 {
 		return t.Default
 	}
-	_, index, _ := t.matcher.Match(wanted...)
+	_, index, confidence := t.matcher.Match(wanted...)
+	if confidence == language.No { // 匹配器这时会挑一种「最接近」的（常是英语），而不是默认语言
+		return t.Default
+	}
 	return t.tags[index]
 }
 
@@ -63,8 +66,5 @@ func (t *texts) say(lang, key string, values map[string]string) string {
 	if text == "" {
 		text = t.Languages[t.Default][key]
 	}
-	for name, value := range values {
-		text = strings.ReplaceAll(text, "{"+name+"}", value)
-	}
-	return text
+	return fill(text, values)
 }

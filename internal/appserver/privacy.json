@@ -1,0 +1,332 @@
+{
+  "updated_on": "2026-11-30",
+  "languages": {
+    "zh": {
+      "title": "haro 隐私政策",
+      "updated_label": "最后更新",
+      "intro": "haro 是一个家用语音助手，有音箱终端、手机 App 和网页版。每一套 haro 由运营者部署在自己的服务器上，只有运营者的管理员批准的账号才能使用。本页说明 haro 处理哪些信息、怎么处理、交给谁。",
+      "sections": [
+        {
+          "key": "account",
+          "heading": "账号",
+          "paragraphs": [
+            "你经运营者的登录服务登录 haro（见下面的「第三方服务」）。haro 从登录服务拿到账号的标识、邮箱地址和显示名称，用来认出你、在界面上显示你的名字。",
+            "haro 记下每个账号调用模型和联网搜索花了多少钱（只记金额和用量，不记内容），用来显示花费、按月设上限。",
+            "配对过的终端（音箱）记在你的账号下，你可以在 App 和网页里查看、移除。"
+          ]
+        },
+        {
+          "key": "voice",
+          "heading": "声音与声纹",
+          "paragraphs": [
+            "终端的麦克风开着时，声音会传到运营者的服务器，由服务器上的语音识别判断有没有人喊唤醒词。被叫醒以后说的话才转成文字、交给 haro 回答；声音本身不保存。",
+            "语音识别和语音合成都在运营者自己的机器上运行，声音不交给外部服务。",
+            "登记声纹时，你按提示读几句话；haro 只保存从录音算出的声纹特征（一组数字），录音本身不保存。登记过声纹以后，haro 用它认出是谁在说话，只回答认得出的人。"
+          ]
+        },
+        {
+          "key": "camera",
+          "heading": "画面",
+          "paragraphs": [
+            "终端的摄像头平时不开，只在回答需要看一眼时才打开，把当时的画面交给云端模型看（见「第三方服务」）。画面不存盘，也不记进对话记录。"
+          ]
+        },
+        {
+          "key": "conversations",
+          "heading": "对话与记忆",
+          "paragraphs": [
+            "你和 haro 的对话——说的话、打的字、上传的图片和 haro 的回答——保存在运营者的服务器上，你可以在 App 和网页里查看、删除。",
+            "haro 会在空闲时把对话里值得记住的事整理进「背景记录」；你让它记住的事记进「记忆」；你让它做的「后台调查」也会保存结果。这些用来让以后的回答更贴近你。背景记录可以在 App 和网页里删除，记忆可以让 haro 忘掉。",
+            "为了按意思找到以前的对话和记忆，haro 会把它们换算成向量；这一步也在运营者自己的机器上进行。"
+          ]
+        },
+        {
+          "key": "calendar_expenses",
+          "heading": "日历、提醒与记账",
+          "paragraphs": [
+            "你让 haro 记的日程、提醒，以及记账的账目保存在运营者的服务器上，你可以查看、修改、删除。",
+            "手机 App 可以把手机系统日历里的日程同步给 haro，让它回答时知道你的安排。同步是单向的：haro 不往手机的日历里写。",
+            "记账时拍的小票交给云端模型读出金额和明细。交上来 {receipt_keep_days} 天还没确认的小票连同图片删除；确认记成账目的，图片跟着那笔账目保存，删掉账目时一起删除。"
+          ]
+        },
+        {
+          "key": "connectors",
+          "heading": "外部服务（连接器）",
+          "paragraphs": [
+            "你可以在 App 或网页的「连接器」里，用你自己在外部服务上的账号授权 haro 使用那个服务。授权只对你自己的 haro 账号有效，别的账号用不了。",
+            "haro 只在你提出要求时才使用这些服务。用到的内容（例如邮件）交给云端模型生成回答；回答和对话一起保存，也可能被整理进背景记录。",
+            "用声音使用这些服务时，只有 haro 凭声纹认出是你本人才行。",
+            "授权凭证加密后保存在运营者的服务器上。你随时可以在「连接器」里断开：haro 删除凭证，那个服务支持的话也请它作废凭证。你也可以到那个服务自己的账号设置里撤销授权。",
+            "你也可以自己填外部服务的地址接入。那时，模型为完成你的请求写的内容会发给那个服务，怎么处理由那个服务自己的政策决定。"
+          ]
+        },
+        {
+          "key": "third_parties",
+          "heading": "第三方服务",
+          "paragraphs": [
+            "下面这些外部服务会收到 haro 发出的数据（按运营者现在的设置列出）："
+          ]
+        },
+        {
+          "key": "commitments",
+          "heading": "haro 不做的事",
+          "paragraphs": [
+            "haro 不出售、不出租你的信息，不用于广告，也不用来训练通用的 AI 模型。",
+            "haro 使用和向其他应用转交从 Google API 获得的信息，遵守 Google API 服务用户数据政策（Google API Services User Data Policy），包括其中的「有限使用」（Limited Use）要求：https://developers.google.com/terms/api-services-user-data-policy",
+            "从 Google Workspace API 获得的数据不用于开发、改进或训练通用的 AI 或机器学习模型。"
+          ]
+        },
+        {
+          "key": "retention",
+          "heading": "保存与删除",
+          "paragraphs": [
+            "这些数据保存在运营者的服务器上，保存到你删除为止（小票按上面说的天数）。",
+            "你可以自己删除的有：对话、背景记录、haro 里的日程、账目和图片、连接器的授权；提醒可以取消，记忆可以让 haro 忘掉。",
+            "要删除整个账号，请联系管理员。账号先停用，{deletion_grace_days} 天后连同这个账号的全部数据（对话、记忆、日程、账目、声纹、连接器的授权等）彻底删除；在这之前可以撤销。"
+          ]
+        },
+        {
+          "key": "contact",
+          "heading": "联系方式",
+          "paragraphs": []
+        },
+        {
+          "key": "changes",
+          "heading": "政策变更",
+          "paragraphs": [
+            "本政策如有变更，会更新本页并修改最后更新日期。"
+          ]
+        }
+      ],
+      "connector_preset": "{name}：haro 只申请这些权限：{scopes}",
+      "recipients": {
+        "login": "登录服务（{hosts}）：运营者统一的登录服务。你用 Google 等账号登录时，它从那里取得你的账号标识、邮箱和名称，再交给 haro。",
+        "model": "云端模型（{hosts}）：用来理解你的话、生成回答、看画面和图片、读小票。发过去的有你说的话、打的字、相关的对话记录和记忆、要看的图片和画面，以及工具查到的内容（包括你授权的外部服务里的内容，例如邮件）。",
+        "web_search": "联网搜索（{hosts}）：查资料、读网页时，把模型写的搜索词和要读的网址发给它。搜索词可能带上你说过的内容。",
+        "weather": "天气（{hosts}）：查天气时发出地名或大致的坐标（城市级）。设成按网络地址定位家的位置时，定位服务会看到服务器的公网地址。",
+        "public_data": "公开数据（{hosts}）：只下载汇率、模型价格表这类公开数据，不发送任何个人信息。"
+      },
+      "recipients_none": "按运营者现在的设置，haro 不把数据交给外部服务。",
+      "contact": "如需查询、更正或删除你的数据，或对本政策有疑问，请发邮件至 {email}。",
+      "contact_missing": "如需查询、更正或删除你的数据，或对本政策有疑问，请联系邀请你使用 haro 的管理员。"
+    },
+    "ja": {
+      "title": "haro プライバシーポリシー",
+      "updated_label": "最終更新日",
+      "intro": "haro は家庭用の音声アシスタントで、スピーカー端末、スマートフォンアプリ、ウェブ版があります。haro は運営者が自分のサーバーに設置するもので、運営者の管理者が承認したアカウントだけが使えます。このページでは、haro がどの情報をどう扱い、誰に渡すかを説明します。",
+      "sections": [
+        {
+          "key": "account",
+          "heading": "アカウント",
+          "paragraphs": [
+            "haro には運営者のログインサービスを通じてログインします（下の「外部サービス」を参照）。haro はログインサービスからアカウントの識別子、メールアドレス、表示名を受け取り、あなたを識別し、画面に名前を表示するために使います。",
+            "haro はアカウントごとに、モデルとウェブ検索にかかった費用を記録します（金額と使用量だけで、内容は記録しません）。費用の表示と月ごとの上限に使います。",
+            "ペアリングした端末（スピーカー）はあなたのアカウントに記録され、アプリやウェブ版で確認・削除できます。"
+          ]
+        },
+        {
+          "key": "voice",
+          "heading": "音声と声紋",
+          "paragraphs": [
+            "端末のマイクがオンのとき、音声は運営者のサーバーに送られ、サーバー上の音声認識がウェイクワードで呼ばれたかどうかを判定します。呼ばれた後の発話だけが文字に変換され、haro が応答します。音声そのものは保存しません。",
+            "音声認識と音声合成は運営者自身のマシンで動いており、音声を外部サービスに渡すことはありません。",
+            "声紋を登録するときは、案内に従っていくつかの文を読み上げます。haro が保存するのは録音から計算した声紋の特徴（数値の並び）だけで、録音そのものは保存しません。声紋を登録すると、haro は話している人を識別し、識別できた人にだけ応答します。"
+          ]
+        },
+        {
+          "key": "camera",
+          "heading": "映像",
+          "paragraphs": [
+            "端末のカメラは普段はオフで、応答のために見る必要があるときだけオンになり、その時の映像をクラウドのモデルに渡します（「外部サービス」を参照）。映像は保存せず、会話の記録にも残しません。"
+          ]
+        },
+        {
+          "key": "conversations",
+          "heading": "会話と記憶",
+          "paragraphs": [
+            "あなたと haro の会話（話した内容、入力した文字、アップロードした画像、haro の応答）は運営者のサーバーに保存され、アプリやウェブ版で確認・削除できます。",
+            "haro は空いている時間に、会話の中で覚えておく価値のあることを「背景の記録」にまとめます。覚えるよう頼んだことは「記憶」に、頼んだ「バックグラウンド調査」の結果も保存します。これらは今後の応答をあなたに合ったものにするために使います。背景の記録はアプリやウェブ版で削除でき、記憶は haro に忘れるよう頼めます。",
+            "以前の会話や記憶を意味で探せるよう、haro はそれらをベクトルに変換します。この処理も運営者自身のマシンで行います。"
+          ]
+        },
+        {
+          "key": "calendar_expenses",
+          "heading": "予定・リマインダー・家計簿",
+          "paragraphs": [
+            "haro に頼んだ予定やリマインダー、家計簿の記録は運営者のサーバーに保存され、確認・変更・削除できます。",
+            "スマートフォンのアプリは、端末のカレンダーの予定を haro に同期できます。応答の際にあなたの予定を把握するためのものです。同期は一方向で、haro がスマートフォンのカレンダーに書き込むことはありません。",
+            "家計簿で撮影したレシートは、金額や明細を読み取るためにクラウドのモデルに渡します。提出から {receipt_keep_days} 日たっても確認されていないレシートは画像ごと削除します。確認して記録になったものは、画像もその記録と一緒に保存され、記録を削除すると一緒に削除されます。"
+          ]
+        },
+        {
+          "key": "connectors",
+          "heading": "外部サービスの接続（コネクタ）",
+          "paragraphs": [
+            "アプリやウェブ版の「コネクタ」で、外部サービスのあなた自身のアカウントを使い、haro にそのサービスの利用を許可できます。許可はあなたの haro アカウントだけで有効で、ほかのアカウントからは使えません。",
+            "haro がこれらのサービスを使うのは、あなたが求めたときだけです。取得した内容（メールなど）はクラウドのモデルに渡して応答を作ります。応答は会話と一緒に保存され、背景の記録にまとめられることもあります。",
+            "音声で使う場合は、haro が声紋であなた本人と確認できたときに限ります。",
+            "許可の資格情報は暗号化して運営者のサーバーに保存します。「コネクタ」でいつでも切断でき、haro は資格情報を削除し、そのサービスが対応していれば無効化も依頼します。そのサービスのアカウント設定から許可を取り消すこともできます。",
+            "外部サービスのアドレスを自分で入力して接続することもできます。その場合、あなたの依頼を処理するためにモデルが書いた内容がそのサービスに送られ、その扱いはそのサービス自身のポリシーによります。"
+          ]
+        },
+        {
+          "key": "third_parties",
+          "heading": "外部サービス",
+          "paragraphs": [
+            "haro が送るデータを受け取る外部サービスは次のとおりです（運営者の現在の設定に基づきます）。"
+          ]
+        },
+        {
+          "key": "commitments",
+          "heading": "haro が行わないこと",
+          "paragraphs": [
+            "haro はあなたの情報を販売・貸与せず、広告にも、汎用的な AI モデルの学習にも使いません。",
+            "Google API から受け取った情報の haro による利用および他のアプリへの転送は、限定使用（Limited Use）の要件を含む Google API サービスのユーザーデータに関するポリシー（Google API Services User Data Policy）に従います：https://developers.google.com/terms/api-services-user-data-policy",
+            "Google Workspace API から取得したデータを、汎用的な AI や機械学習モデルの開発・改善・学習に使うことはありません。"
+          ]
+        },
+        {
+          "key": "retention",
+          "heading": "保存と削除",
+          "paragraphs": [
+            "これらのデータは運営者のサーバーに、あなたが削除するまで保存します（レシートは上記の日数）。",
+            "自分で削除できるもの：会話、背景の記録、haro の予定、家計簿の記録と画像、コネクタの許可。リマインダーは取り消せ、記憶は haro に忘れるよう頼めます。",
+            "アカウントごと削除したいときは管理者に連絡してください。アカウントはまず停止され、{deletion_grace_days} 日後にそのアカウントのすべてのデータ（会話、記憶、予定、家計簿、声紋、コネクタの許可など）を完全に削除します。それまでは取り消せます。"
+          ]
+        },
+        {
+          "key": "contact",
+          "heading": "お問い合わせ",
+          "paragraphs": []
+        },
+        {
+          "key": "changes",
+          "heading": "ポリシーの変更",
+          "paragraphs": [
+            "このポリシーを変更する場合は、このページを更新し、最終更新日を変更します。"
+          ]
+        }
+      ],
+      "connector_preset": "{name}：haro が求める権限はこれだけです：{scopes}",
+      "recipients": {
+        "login": "ログインサービス（{hosts}）：運営者の共通ログインサービスです。Google などのアカウントでログインすると、そこからアカウントの識別子、メールアドレス、名前を受け取り、haro に渡します。",
+        "model": "クラウドのモデル（{hosts}）：あなたの言葉の理解、応答の作成、映像や画像の確認、レシートの読み取りに使います。送るのは、話した内容や入力した文字、関連する会話の記録と記憶、確認する画像や映像、ツールで得た内容（許可した外部サービスの内容、例えばメールを含む）です。",
+        "web_search": "ウェブ検索（{hosts}）：調べものやウェブページの読み取りの際に、モデルが書いた検索語と読むページのアドレスを送ります。検索語にはあなたが話した内容が含まれることがあります。",
+        "weather": "天気（{hosts}）：天気を調べるときに地名またはおおよその座標（市区町村レベル）を送ります。ネットワークのアドレスから家の位置を推定する設定では、位置情報サービスにサーバーのグローバル IP アドレスが伝わります。",
+        "public_data": "公開データ（{hosts}）：為替レートやモデルの価格表などの公開データをダウンロードするだけで、個人情報は送りません。"
+      },
+      "recipients_none": "運営者の現在の設定では、haro はデータを外部サービスに渡しません。",
+      "contact": "データの確認・訂正・削除のご依頼や、このポリシーについてのご質問は {email} までメールでご連絡ください。",
+      "contact_missing": "データの確認・訂正・削除のご依頼や、このポリシーについてのご質問は、haro に招待した管理者にご連絡ください。"
+    },
+    "en": {
+      "title": "haro Privacy Policy",
+      "updated_label": "Last updated",
+      "intro": "haro is a home voice assistant with speaker terminals, a mobile app and a web app. Each haro installation is run by an operator on their own server, and only accounts approved by the operator's administrator can use it. This page explains what information haro handles, how it handles it, and who it shares it with.",
+      "sections": [
+        {
+          "key": "account",
+          "heading": "Account",
+          "paragraphs": [
+            "You sign in to haro through the operator's sign-in service (see “Third-party services” below). haro receives your account identifier, email address and display name from it, and uses them to recognize you and show your name.",
+            "haro records how much each account spends on models and web search (amounts and usage only, never content) to show spending and enforce monthly limits.",
+            "Terminals (speakers) you pair are recorded under your account; you can view and remove them in the app and on the web."
+          ]
+        },
+        {
+          "key": "voice",
+          "heading": "Voice and voiceprints",
+          "paragraphs": [
+            "While a terminal's microphone is on, audio is sent to the operator's server, where speech recognition listens for the wake word. Only what you say after waking haro is transcribed and answered. Audio itself is never stored.",
+            "Speech recognition and speech synthesis run on the operator's own machines; audio is never sent to outside services.",
+            "To enroll a voiceprint you read a few sentences aloud. haro keeps only the voiceprint features computed from the recording (a list of numbers), not the recording itself. Once enrolled, haro uses it to recognize who is speaking and answers only people it recognizes."
+          ]
+        },
+        {
+          "key": "camera",
+          "heading": "Camera",
+          "paragraphs": [
+            "A terminal's camera stays off and is switched on only when haro needs to look at something to answer; the image is then sent to the cloud model (see “Third-party services”). Images are not saved to disk or kept in the conversation history."
+          ]
+        },
+        {
+          "key": "conversations",
+          "heading": "Conversations and memory",
+          "paragraphs": [
+            "Your conversations with haro—what you say or type, images you upload, and haro's answers—are stored on the operator's server. You can view and delete them in the app and on the web.",
+            "When idle, haro summarizes things worth remembering from your conversations into your “background notes”; things you ask it to remember go into “memories”; results of “background research” you request are kept too. These help haro answer in a way that fits you. You can delete background notes in the app and on the web, and ask haro to forget memories.",
+            "To find past conversations and memories by meaning, haro converts them into vectors; this also happens on the operator's own machines."
+          ]
+        },
+        {
+          "key": "calendar_expenses",
+          "heading": "Calendar, reminders and expenses",
+          "paragraphs": [
+            "Events, reminders and expense records you ask haro to keep are stored on the operator's server; you can view, change and delete them.",
+            "The mobile app can sync events from your phone's calendar to haro so it knows your schedule when answering. Sync is one-way: haro never writes to your phone's calendar.",
+            "Receipt photos are sent to the cloud model to read the amounts and items. Receipts not confirmed within {receipt_keep_days} days are deleted along with their images; for confirmed receipts, the images stay with the resulting expense and are deleted with it."
+          ]
+        },
+        {
+          "key": "connectors",
+          "heading": "Connected services (connectors)",
+          "paragraphs": [
+            "Under “Connectors” in the app or on the web, you can authorize haro to use an outside service with your own account on that service. An authorization works only for your own haro account.",
+            "haro uses these services only when you ask. What it retrieves (for example, emails) is sent to the cloud model to produce an answer; the answer is kept with the conversation and may be summarized into your background notes.",
+            "By voice, these services can be used only when haro recognizes you by your voiceprint.",
+            "Authorization credentials are encrypted and stored on the operator's server. You can disconnect at any time under “Connectors”: haro deletes the credentials and, where the service supports it, asks the service to revoke them. You can also revoke access in that service's own account settings.",
+            "You can also connect a service by entering its address yourself. In that case, what the model writes to carry out your request is sent to that service, which handles it under its own policies."
+          ]
+        },
+        {
+          "key": "third_parties",
+          "heading": "Third-party services",
+          "paragraphs": [
+            "The following outside services receive data from haro (based on the operator's current settings):"
+          ]
+        },
+        {
+          "key": "commitments",
+          "heading": "What haro doesn't do",
+          "paragraphs": [
+            "haro does not sell or rent your information, use it for advertising, or use it to train general-purpose AI models.",
+            "haro's use and transfer to any other app of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements: https://developers.google.com/terms/api-services-user-data-policy",
+            "Data obtained through Google Workspace APIs is not used to develop, improve or train generalized AI or machine-learning models."
+          ]
+        },
+        {
+          "key": "retention",
+          "heading": "Storage and deletion",
+          "paragraphs": [
+            "This data is stored on the operator's server until you delete it (receipts as described above).",
+            "You can delete these yourself: conversations, background notes, haro's calendar events, expense records and images, and connector authorizations. Reminders can be cancelled, and you can ask haro to forget memories.",
+            "To delete your whole account, contact the administrator. The account is disabled first, and after {deletion_grace_days} days all of its data (conversations, memories, calendar, expenses, voiceprint, connector authorizations and so on) is permanently deleted. Until then, the deletion can be undone."
+          ]
+        },
+        {
+          "key": "contact",
+          "heading": "Contact",
+          "paragraphs": []
+        },
+        {
+          "key": "changes",
+          "heading": "Changes",
+          "paragraphs": [
+            "If this policy changes, this page and its last-updated date will be updated."
+          ]
+        }
+      ],
+      "connector_preset": "{name}: haro requests only these permissions: {scopes}",
+      "recipients": {
+        "login": "Sign-in service ({hosts}): the operator's shared sign-in service. When you sign in with an account such as Google, it receives your account identifier, email address and name from that provider and passes them to haro.",
+        "model": "Cloud model ({hosts}): used to understand you, write answers, look at camera images and photos, and read receipts. haro sends what you say or type, relevant conversation history and memories, the images to look at, and what tools retrieved (including content from services you connected, such as emails).",
+        "web_search": "Web search ({hosts}): when looking things up or reading web pages, haro sends the search terms the model writes and the addresses of the pages to read. Search terms may include things you said.",
+        "weather": "Weather ({hosts}): haro sends a place name or approximate (city-level) coordinates when checking the weather. If the home location is set to be found from the network address, the location service sees the server's public IP address.",
+        "public_data": "Public data ({hosts}): haro only downloads public data such as exchange rates and model price lists; no personal information is sent."
+      },
+      "recipients_none": "With the operator's current settings, haro does not send data to outside services.",
+      "contact": "To access, correct or delete your data, or with any questions about this policy, email {email}.",
+      "contact_missing": "To access, correct or delete your data, or with any questions about this policy, contact the administrator who invited you to haro."
+    }
+  }
+}
