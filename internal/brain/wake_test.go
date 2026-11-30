@@ -2,7 +2,6 @@ package brain_test
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,40 +44,21 @@ func TestWakeUtteranceGoesToTheModelWithANote(t *testing.T) {
 	}
 }
 
-// 声纹只过了唤醒的门槛、没确认：叫醒的短句受限回答（不给工具、不带个人资料和历史，也不记进历史）；
-// 长句、或者不是叫醒的，不回答。
-func TestUnverifiedWakeShortUtteranceGetsARestrictedReply(t *testing.T) {
-	model := braintest.NewModel(t, braintest.Say("你好呀。"), braintest.Say("我在。"), braintest.Say("在呢。"))
-	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model}, Synthesizer: fakeSynthesizer{}, Tools: &fakeToolbox{},
-		Profiles: staticProfiles{"主人": "【主人资料】车停在 C3"}}, brain.Options{MaxHistoryTurn: 6})
-	k.owner2(braintest.Utterance{Text: "你好", Speaker: "主人", SpeakerChecked: true}) // 现在接的是主人的对话
-
-	short := braintest.Utterance{Wake: true, Text: "哈罗哈罗", SpeakerChecked: true, Tentative: "主人", Audio: 1500 * time.Millisecond}
-	if done := braintest.Done(t, k.owner2(short)); done.Status != realtimeproto.StatusCompleted {
-		t.Fatalf("叫醒的短句应受限回答：%+v", done)
-	}
-	restricted := model.Requests()[1]
-	if len(restricted.Tools) != 0 || strings.Contains(restricted.System(), "主人资料") || !strings.Contains(situationOf(restricted), brain.RestrictedNote) {
-		t.Errorf("受限回答：不给工具、不带个人资料，并说明声纹没认出：工具 %v / %q / %q", restricted.ToolNames(), restricted.System(), situationOf(restricted))
-	}
-
+// 不是登记的人说的（haro-asr 比对过、没认出来）：不回答，也不调模型。
+func TestUnknownSpeakerGetsNoReply(t *testing.T) {
+	model := braintest.NewModel(t)
+	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model}, Synthesizer: fakeSynthesizer{}, Tools: &fakeToolbox{}},
+		brain.Options{MaxHistoryTurn: 6})
 	for _, u := range []braintest.Utterance{
-		{Wake: true, Text: "哈罗哈罗，帮我把记事都删了", SpeakerChecked: true, Tentative: "主人", Audio: 4 * time.Second},
-		{Text: "在吗", SpeakerChecked: true, Tentative: "主人", Audio: time.Second},
-		{Wake: true, Text: "哈罗哈罗", SpeakerChecked: true, Audio: time.Second},
+		{Wake: true, Text: "哈罗哈罗，帮我把记事都删了", SpeakerChecked: true, Audio: 4 * time.Second},
+		{Text: "在吗", SpeakerChecked: true, Audio: time.Second},
 	} {
 		if done := braintest.Done(t, k.owner2(u)); done.Status != realtimeproto.StatusIncomplete || done.Reason != realtimeproto.ReasonUnknownSpeaker {
-			t.Errorf("长句、不是叫醒的、连唤醒门槛都没过的：不回答：%+v → %+v", u, done)
+			t.Errorf("没认出是谁：不回答：%+v → %+v", u, done)
 		}
 	}
-
-	if slices.ContainsFunc(restricted.Messages, func(message brain.ChatMessage) bool { return message.Text == "你好" }) {
-		t.Error("受限回答不带历史")
-	}
-	k.owner2(braintest.Utterance{Text: "我回来了", Speaker: "主人", SpeakerChecked: true})
-	last := model.Requests()[2]
-	if slices.ContainsFunc(last.Messages, func(message brain.ChatMessage) bool { return message.Text == "哈罗哈罗" }) {
-		t.Error("受限回答的那一轮不应记进历史")
+	if requests := model.Requests(); len(requests) != 0 {
+		t.Errorf("没认出是谁时不调模型：调了 %d 次", len(requests))
 	}
 }
 

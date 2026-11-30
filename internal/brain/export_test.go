@@ -16,7 +16,6 @@ var (
 	EscalatedRecord           = escalatedRecord
 	CaptureFailedNote         = captureFailedNote
 	WakeNote                  = wakeNote
-	RestrictedNote            = restrictedNote
 	ToolFailedPrefix          = toolFailedPrefix
 	InvalidArgumentsHint      = invalidArgumentsHint
 	TransientFailureHint      = transientFailureHint

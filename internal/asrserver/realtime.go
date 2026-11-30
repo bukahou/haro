@@ -109,14 +109,10 @@ type utterance struct {
 	itemID         string
 	startSample    int
 	endSample      int
-	waiting        bool   // 模型判定没说完（或刚被唤醒还没开口），正在等用户接着说
-	wake           bool   // 这句话里有唤醒词：整句原样交出、标上 Wake（唤醒词由服务端的模型自己分）
-	awaitingSpeech bool   // 唤醒词说完就停了，还没开口：最多等 Timing.WakeOnlyWait，等不到就把这一句（只有唤醒词）交出去
-	bargeIn        bool   // 终端播放回答时用唤醒词打断的：前面可能混着 haro 自己的回声，整句原样交出、标上 BargeIn
-	wakeSpeaker    string // 唤醒时声纹认得很准的人（达到 Threshold）：这一句沿用它，不再用这句（多半很短）重新比对
-	// wakeGuess：唤醒时只过了唤醒门槛的人。这一句照常比对，没认出来时报成 SpeakerTentative（像是谁），
-	// 由服务端按这句话的长短决定怎么回
-	wakeGuess string
+	waiting        bool // 模型判定没说完（或刚被唤醒还没开口），正在等用户接着说
+	wake           bool // 这句话里有唤醒词：整句原样交出、标上 Wake（唤醒词由服务端的模型自己分）
+	awaitingSpeech bool // 唤醒词说完就停了，还没开口：最多等 Timing.WakeOnlyWait，等不到就把这一句（只有唤醒词）交出去
+	bargeIn        bool // 终端播放回答时用唤醒词打断的：前面可能混着 haro 自己的回声，整句原样交出、标上 BargeIn
 }
 
 // transcriptionSession 是一个转写会话：把收到的音频按句切开、识别、报给服务端。由各管一件事的部件组成：
@@ -136,6 +132,11 @@ type transcriptionSession struct {
 
 	current   *utterance
 	itemCount int
+	// awakeSpeaker 是这次醒着认出的人：叫醒时唤醒词的声纹过了唤醒门槛（WakeThreshold），或醒着时第一次有一句过了 Threshold
+	// （手动唤醒、唤醒词的声纹算不出来时）。之后这次醒着的每句话（追问、打断、确认）都算他，不再每句比对——
+	// 短句和打断句（混着 haro 自己的回声）的声纹分数天生偏低，每句都比就常被当成陌生人。休眠时清掉。
+	// 没开唤醒门时没有「这次醒着」，每句照常比对。
+	awakeSpeaker string
 
 	releaseSlot func() // 交还同时进行的会话的名额（close 时调用）
 }
@@ -325,29 +326,24 @@ func (s *transcriptionSession) acceptAudio(ctx context.Context, pcm []byte) erro
 
 // wakeUp 听到唤醒词：进入唤醒状态，并把唤醒词所在的这句话标记为「唤醒句」（一口气说完时接得住）。
 func (s *transcriptionSession) wakeUp(ctx context.Context, keyword string, speaking bool) error {
-	// 声纹：唤醒词要是登记过的人说的才醒——旁人叫不醒，播放时 haro 自己的声音也打断不了
-	// 唤醒词只有 1 秒多，声纹算不稳：门槛比说话时低；没到说话门槛的，唤醒句照常比对
-	wakeSpeaker, wakeGuess := "", ""
+	// 声纹：唤醒词要是登记过的人说的才醒——旁人、外放的声音叫不醒，播放时 haro 自己的声音也打断不了。
+	// 唤醒词只有 1 秒多，声纹算不稳：门槛比说话时低（WakeThreshold）。过了就认出是谁，这次醒着的话都算他（awakeSpeaker）
 	now := s.timeline.now()
 	window := pcm16ToFloat(s.timeline.slice(s.echo.wakeWindowStart(now), now))
 	quality := wakeQuality{level: rootMeanSquare(window)} // 几台终端同时听到时，服务端据此选一台回答
 	if s.deps.Speakers.enabled() {
-		name, score, sure, err := s.deps.Speakers.identifyWake(window)
+		name, score, err := s.deps.Speakers.identifyWake(window)
 		quality.score = score
 		switch {
 		case err != nil:
-			s.deps.Logger.Warn("唤醒词的声纹算不出来，照常唤醒", "err", err)
+			s.deps.Logger.Warn("唤醒词的声纹算不出来，照常唤醒（这次醒着第一句认出的人算数）", "err", err)
 		case name == "":
 			s.deps.Logger.Info("唤醒词不是登记的人说的，不唤醒", "score", fmt.Sprintf("%.2f", score),
 				"playback", s.echo.playing)
 			return nil
-		case sure:
-			wakeSpeaker = name
-			s.deps.Logger.Info("唤醒词声纹", "speaker", name, "score", fmt.Sprintf("%.2f", score))
 		default:
-			wakeGuess = name
-			s.deps.Logger.Info("唤醒词声纹（只过了唤醒门槛：这句话还要再比对）", "speaker", name,
-				"score", fmt.Sprintf("%.2f", score))
+			s.awakeSpeaker = name
+			s.deps.Logger.Info("唤醒词声纹：这次醒着的话都算他", "speaker", name, "score", fmt.Sprintf("%.2f", score))
 		}
 	}
 	bargeIn := s.echo.playing
@@ -364,7 +360,6 @@ func (s *transcriptionSession) wakeUp(ctx context.Context, keyword string, speak
 	}
 	if s.current != nil { // 醒着时这句话已经开始了：只需标上唤醒（整句原样交出）
 		s.current.wake = true
-		s.current.wakeSpeaker, s.current.wakeGuess = wakeSpeaker, wakeGuess
 		return nil
 	}
 	if err := s.beginUtterance(ctx, now); err != nil {
@@ -382,7 +377,6 @@ func (s *transcriptionSession) wakeUp(ctx context.Context, keyword string, speak
 		s.deps.Logger.Info("打断：播放回答时听到唤醒词", "item", s.current.itemID)
 	}
 	s.current.wake = true
-	s.current.wakeSpeaker, s.current.wakeGuess = wakeSpeaker, wakeGuess
 	s.current.waiting = !speaking // 唤醒词说完就停了：等用户开口，等不到就把只有唤醒词的这一句交出去
 	s.current.awaitingSpeech = !speaking
 	s.vad.settle(speaking)
@@ -431,6 +425,7 @@ func (s *transcriptionSession) stopPlayback() {
 func (s *transcriptionSession) sleep() {
 	s.wake.sleep()
 	s.current = nil
+	s.awakeSpeaker = ""
 	s.deps.Logger.Info("进入休眠")
 }
 
@@ -521,19 +516,25 @@ func (s *transcriptionSession) finishUtterance(ctx context.Context) error {
 	s.deps.Logger.Info("识别完成", "item", current.itemID, "audio", audio.Duration().Round(time.Millisecond),
 		"elapsed", time.Since(started).Round(time.Millisecond), "text", transcript.Text, "language", transcript.Language,
 		"wake", current.wake, "barge_in", current.bargeIn)
-	// 唤醒时已经认出来了：这句沿用，不再对整句另算一次声纹（也不让很短的唤醒句重新比对推翻它）
-	speaker, checked, failed, tentative := current.wakeSpeaker, true, false, ""
-	if current.wakeSpeaker == "" {
-		speaker, checked, failed = s.identifySpeaker(current.itemID, audio.Data)
-		if current.wakeGuess != "" && speaker == "" {
-			// 唤醒时只过了唤醒门槛：不算认出来，告诉服务端像是谁，由它按这句话的长短决定怎么回（短句受限回答）
-			tentative = current.wakeGuess
-		}
-	}
+	speaker, checked, failed := s.speakerOf(current.itemID, audio.Data)
 	return writeEvent(ctx, s.conn, realtimeproto.InputAudioTranscriptionCompleted{ItemID: current.itemID,
 		Transcript: transcript.Text, Speaker: speaker, SpeakerChecked: checked, SpeakerCheckFailed: failed,
-		SpeakerTentative: tentative, Language: transcript.Language, Wake: current.wake, BargeIn: current.bargeIn,
+		Language: transcript.Language, Wake: current.wake, BargeIn: current.bargeIn,
 		AudioMs: audio.Duration().Milliseconds()})
+}
+
+// speakerOf 是这句话是谁说的：这次醒着已经认出了谁就算他（不再比对）；还没认出时比对这句，
+// 醒着时认出来了就记成这次醒着的人。
+func (s *transcriptionSession) speakerOf(itemID string, pcm []byte) (name string, checked, failed bool) {
+	if s.awakeSpeaker != "" {
+		s.deps.Logger.Info("声纹：沿用这次醒着认出的人", "item", itemID, "speaker", s.awakeSpeaker)
+		return s.awakeSpeaker, true, false
+	}
+	name, checked, failed = s.identifySpeaker(itemID, pcm)
+	if name != "" && s.wake.enabled && s.wake.awake {
+		s.awakeSpeaker = name
+	}
+	return name, checked, failed
 }
 
 // identifySpeaker 比对这句话的声纹。没登记声纹时不比对（checked、failed 都是 false）；

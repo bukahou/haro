@@ -340,7 +340,9 @@ type TerminalSettings struct {
 	EchoGuard    time.Duration `env:"HARO_ECHO_GUARD" envDefault:"300ms"` // 播完后再静音这么久才恢复收音（实测音箱的余音会被当成一句话；300 ms 是定值）；0 = 不等
 
 	// 唤醒词（唯一的对话方式）。唤醒词本身只在 haro-asr 的关键词文件里写一处：终端从服务端拿（session.updated）
-	WakeIdle time.Duration `env:"HARO_WAKE_IDLE" envDefault:"40s"` // 对话窗口：回答播完后安静这么久就休眠（20 秒太快，接着问时已经睡了），休眠时说一声
+	// 对话窗口：回答播完后安静这么久就休眠，休眠时说一声。醒着时的话都算叫醒的人（不再每句比对声纹），
+	// 窗口越长、外放的声音越容易被当成主人说的；20 秒又太快（接着问时已经睡了），取 25 秒
+	WakeIdle time.Duration `env:"HARO_WAKE_IDLE" envDefault:"25s"`
 	BargeIn  string        `env:"HARO_BARGE_IN" envDefault:"wake"` // 回答时怎么打断：voice / wake / off（见 BargeInVoice 等）
 
 	// 硬件

@@ -40,8 +40,6 @@ type turnRecord struct {
 	final strings.Builder
 	// askedConfirmation：这一轮存下了待确认的操作、要问主人（问话没说完就被打断时撤掉）
 	askedConfirmation bool
-	// restricted：声纹没确认的叫醒短句，受限回答：不给工具，这一轮不记进历史
-	restricted bool
 	// truncated：最后一段到了模型的输出上限，没说完
 	truncated bool
 	// capRaisedTo：这一轮主人确认后把月度上限提高到了多少（默认货币）；零值 = 没提高
@@ -163,9 +161,6 @@ func (r *turnRecord) messages(ending turnEnding, answer string) []ChatMessage {
 // closeTurn 收尾：按这一轮怎么结束整理出最后的回答，连同工具往来一起写进历史。
 // 什么都没发生（没做任何工具、终端没报播到哪、也没说出一句）的被打断 / 出错的一轮不记。返回记没记。
 func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
-	if record.restricted { // 声纹没确认：不记进任何人的历史
-		return false
-	}
 	s.mu.Lock()
 	var answer string
 	switch ending {

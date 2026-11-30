@@ -639,7 +639,7 @@ func (e *switchableEmbedder) Embed([]float32) ([]float32, error) {
 	return e.current.Load().([]float32), nil
 }
 
-// 声纹：陌生人喊唤醒词叫不醒；登记过的人叫得醒，每句话标上是谁说的；醒着时陌生人的话标为没认出来。
+// 声纹：陌生人喊唤醒词叫不醒；登记过的人叫得醒，识别结果标上是谁；这次醒着的话都算叫醒的人（不再每句比对）。
 func TestVoiceprintGatesWakeAndLabelsSpeaker(t *testing.T) {
 	owner, stranger := []float32{1, 0, 0}, []float32{0, 1, 0}
 	embedder := &switchableEmbedder{}
@@ -665,13 +665,13 @@ func TestVoiceprintGatesWakeAndLabelsSpeaker(t *testing.T) {
 		t.Errorf("应标上主人：%+v", completed)
 	}
 
-	embedder.current.Store(stranger) // 醒着时陌生人说话：照常识别，但标为没认出来（由服务端决定不理）
+	embedder.current.Store(stranger) // 主人叫醒之后：别的声音（外放、旁人）说的也算主人，靠缩短对话窗口兜底
 	transcriber.text = "你好啊"
 	sendPattern(t, ctx, conn, [2]int{500, 1}, [2]int{400, 0})
 	events = readEvents(t, ctx, conn, 3)
 	completed = events[2].(realtimeproto.InputAudioTranscriptionCompleted)
-	if completed.Speaker != "" || !completed.SpeakerChecked {
-		t.Errorf("陌生人应标为没认出来：%+v", completed)
+	if completed.Speaker != "主人" || !completed.SpeakerChecked {
+		t.Errorf("这次醒着的话算叫醒的人：%+v", completed)
 	}
 }
 
@@ -790,38 +790,65 @@ func TestWakeUtteranceKeepsWakeSpeaker(t *testing.T) {
 	}
 }
 
-// 唤醒词很短、声纹算不稳，唤醒用低一些的门槛；只过了唤醒门槛的，接着说的话还要再比对。
-func TestWeakWakeRechecksTheSentence(t *testing.T) {
-	owner, weak := []float32{1, 0, 0}, []float32{0.35, 0.94, 0} // weak 和主人的相似度约 0.35：过唤醒门槛 0.2、不到 0.5
+// 唤醒词很短、声纹算不稳，唤醒用低一些的门槛；过了就认出是谁：这次醒着的话（不管多短、是不是打断）都算他，不再每句比对。
+// 休眠后清掉；手动唤醒时第一句认出的人同样算到休眠。
+func TestAwakeSpeakerCoversTheAwakePeriod(t *testing.T) {
+	owner, weak, stranger := []float32{1, 0, 0}, []float32{0.35, 0.94, 0}, []float32{0, 1, 0} // weak 和主人约 0.35：过唤醒门槛 0.2、不到 0.5
 	embedder := &switchableEmbedder{}
-	embedder.current.Store(weak)
 	speakers := &SpeakerCheck{Embedder: embedder, Threshold: 0.5, WakeThreshold: 0.2,
 		Voiceprints: []voiceprint.Voiceprint{{Name: "主人", Embeddings: [][]float32{owner}}}}
-
-	cases := []struct {
-		name, text string
-	}{
-		{"一口气说完：整句再比对，不到 0.5 不认", "哈罗哈罗，帮我删掉所有记事"},
-		{"只叫了唤醒词：同样不算认出来", "哈罗哈罗"},
+	conn, ctx := dialWakeSessionWith(t, &fixedTranscriber{text: "好的"}, &fakeSpotter{}, speakers)
+	completedOf := func(events []realtimeproto.ServerEvent) realtimeproto.InputAudioTranscriptionCompleted {
+		t.Helper()
+		completed, ok := events[len(events)-1].(realtimeproto.InputAudioTranscriptionCompleted)
+		if !ok {
+			t.Fatalf("应以识别结果结束：%v", events)
+		}
+		return completed
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			conn, ctx := dialWakeSessionWith(t, &fixedTranscriber{text: c.text}, &fakeSpotter{}, speakers)
-			sendKeyword(t, ctx, conn)
-			sendPattern(t, ctx, conn, [2]int{500, 1}, [2]int{400, 0})
-			events := readEvents(t, ctx, conn, 4)
-			wake, ok := events[0].(realtimeproto.HaroWakeWordDetected)
-			if !ok {
-				t.Fatalf("过了唤醒门槛应能唤醒：%v", events)
-			}
-			if wake.Score < 0.3 || wake.Score > 0.4 || wake.Level <= 0 { // 唤醒质量带给服务端做仲裁
-				t.Errorf("唤醒事件应带上声纹分数和音量：%+v", wake)
-			}
-			completed, ok := events[3].(realtimeproto.InputAudioTranscriptionCompleted)
-			if !ok || completed.Speaker != "" || !completed.SpeakerChecked || completed.SpeakerTentative != "主人" {
-				t.Errorf("只过了唤醒门槛：不算认出来，告诉服务端像是谁（由它按长短决定怎么回）：%+v", completed)
-			}
-		})
+
+	embedder.current.Store(weak)
+	sendKeyword(t, ctx, conn)
+	sendPattern(t, ctx, conn, [2]int{500, 1}, [2]int{400, 0})
+	events := readEvents(t, ctx, conn, 4)
+	wake, ok := events[0].(realtimeproto.HaroWakeWordDetected)
+	if !ok || wake.Score < 0.3 || wake.Score > 0.4 || wake.Level <= 0 { // 唤醒质量带给服务端做仲裁
+		t.Fatalf("过了唤醒门槛应能唤醒，并带上声纹分数和音量：%v", events)
+	}
+	if completed := completedOf(events); completed.Speaker != "主人" || !completed.SpeakerChecked {
+		t.Errorf("过了唤醒门槛就算认出：唤醒句算主人：%+v", completed)
+	}
+	embedder.current.Store(stranger) // 之后的话再比对会是「不认识」（短句、打断句的分数偏低）
+	sendPattern(t, ctx, conn, [2]int{500, 1}, [2]int{400, 0})
+	if completed := completedOf(readEvents(t, ctx, conn, 3)); completed.Speaker != "主人" || !completed.SpeakerChecked {
+		t.Errorf("这次醒着的话都算叫醒的人：%+v", completed)
+	}
+	if calls := embedder.calls.Load(); calls != 1 {
+		t.Errorf("只在叫醒时算一次声纹：算了 %d 次", calls)
+	}
+
+	for _, control := range []string{"haro.wake_word.sleep", "haro.wake_word.wake"} { // 休眠，再手动唤醒（没有唤醒词的声纹）
+		if err := wsjson.Write(ctx, conn, map[string]string{"type": control}); err != nil {
+			t.Fatal(err)
+		}
+		readEvents(t, ctx, conn, 1)
+	}
+	sendPattern(t, ctx, conn, [2]int{500, 1}, [2]int{400, 0})
+	if completed := completedOf(readEvents(t, ctx, conn, 3)); completed.Speaker != "" || !completed.SpeakerChecked {
+		t.Errorf("休眠后清掉：手动唤醒后的这句照常比对（不认识）：%+v", completed)
+	}
+	embedder.current.Store(owner)
+	sendPattern(t, ctx, conn, [2]int{500, 1}, [2]int{400, 0})
+	if completed := completedOf(readEvents(t, ctx, conn, 3)); completed.Speaker != "主人" {
+		t.Errorf("醒着时第一次认出主人：%+v", completed)
+	}
+	embedder.current.Store(stranger)
+	sendPattern(t, ctx, conn, [2]int{500, 1}, [2]int{400, 0})
+	if completed := completedOf(readEvents(t, ctx, conn, 3)); completed.Speaker != "主人" {
+		t.Errorf("认出之后这次醒着都算他：%+v", completed)
+	}
+	if calls := embedder.calls.Load(); calls != 3 {
+		t.Errorf("手动唤醒后比对到认出为止（两次），之后不再比对：一共算了 %d 次，应为 3", calls)
 	}
 }
 

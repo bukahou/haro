@@ -347,7 +347,7 @@ func (e InputAudioTranscriptionCompleted) toWire() (any, error) {
 	}
 	wire := wireTranscriptionCompleted{Type: typeTranscriptionCompleted, ItemID: e.ItemID, Transcript: e.Transcript}
 	extra := wireTranscriptExtra{Speaker: e.Speaker, Checked: e.SpeakerChecked, CheckFailed: e.SpeakerCheckFailed,
-		Tentative: e.SpeakerTentative, Language: e.Language, Wake: e.Wake, BargeIn: e.BargeIn, AudioMs: e.AudioMs}
+		Language: e.Language, Wake: e.Wake, BargeIn: e.BargeIn, AudioMs: e.AudioMs}
 	if extra != (wireTranscriptExtra{}) {
 		wire.Haro = &extra
 	}
@@ -364,7 +364,7 @@ func decodeTranscriptionCompleted(data []byte) (ServerEvent, error) {
 		if err := checkSpeakerResult(extra.CheckFailed, extra.Checked, extra.Speaker); err != nil {
 			return nil, err
 		}
-		completed.Speaker, completed.SpeakerChecked, completed.SpeakerTentative = extra.Speaker, extra.Checked, extra.Tentative
+		completed.Speaker, completed.SpeakerChecked = extra.Speaker, extra.Checked
 		completed.SpeakerCheckFailed = extra.CheckFailed
 		completed.Language, completed.Wake, completed.BargeIn, completed.AudioMs = extra.Language, extra.Wake, extra.BargeIn, extra.AudioMs
 	}

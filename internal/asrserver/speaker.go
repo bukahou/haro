@@ -12,14 +12,14 @@ type SpeakerEmbedder interface {
 	Embed(samples []float32) ([]float32, error)
 }
 
-// SpeakerCheck 是声纹比对：唤醒词要是登记过的人说的才醒；每句话标上是谁说的。
+// SpeakerCheck 是声纹比对：唤醒词要是登记过的人说的才醒；每句话标上是谁说的（这次醒着认出了谁就算他，见 awakeSpeaker）。
 // 没有登记任何声纹时不比对（否则谁都用不了）。
 type SpeakerCheck struct {
 	Embedder    SpeakerEmbedder
 	Voiceprints []voiceprint.Voiceprint // 登记了新声纹后整体替换（mu 保护）
 	Threshold   float64                 // 相似度达到这个值才算认出来
-	// WakeThreshold：唤醒词（只有 1 秒多，声纹算不稳）达到这个值就能唤醒。
-	// 0 或高于 Threshold 时按 Threshold。唤醒分数没到 Threshold 时，唤醒句不沿用唤醒时的声纹，照常比对。
+	// WakeThreshold：唤醒词（只有 1 秒多，声纹算不稳）达到这个值就能唤醒，并算认出是谁（这次醒着的话都算他）。
+	// 0 或高于 Threshold 时按 Threshold。
 	WakeThreshold float64
 	// 远程登记：存到哪、用哪个模型算的；Dir 为空时不接受登记
 	Dir   string
@@ -57,14 +57,14 @@ func (c *SpeakerCheck) wakeThreshold() float64 {
 	return c.WakeThreshold
 }
 
-// identifyWake 比对唤醒词的声纹：达到唤醒门槛就返回名字；sure 表示还达到了 Threshold（认得很准）。
-func (c *SpeakerCheck) identifyWake(samples []float32) (name string, score float64, sure bool, err error) {
+// identifyWake 比对唤醒词的声纹：达到唤醒门槛就返回名字（没认出来为空）和最高相似度。
+func (c *SpeakerCheck) identifyWake(samples []float32) (name string, score float64, err error) {
 	embedding, err := c.Embedder.Embed(samples)
 	if err != nil {
-		return "", 0, false, err
+		return "", 0, err
 	}
 	name, score = voiceprint.Match(c.voiceprints(), embedding, c.wakeThreshold())
-	return name, score, name != "" && score >= c.Threshold, nil
+	return name, score, nil
 }
 
 // wakeQuality 是一次唤醒的质量：声纹分数 + 音量（多台终端同时听到时，服务端据此选一台回答）。
