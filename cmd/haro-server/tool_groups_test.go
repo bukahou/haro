@@ -32,8 +32,14 @@ func TestToolGroupsSelectBuiltins(t *testing.T) {
 			t.Errorf("只开天气时多出了 %s", name)
 		}
 	}
-	if slices.Contains(weatherOnly, "web_search") || slices.Contains(weatherOnly, "remember") {
-		t.Errorf("只开天气时不该有搜索、记事：%v", weatherOnly)
+	if slices.Contains(weatherOnly, "web_search") || slices.Contains(weatherOnly, "remember") || slices.Contains(weatherOnly, "add_expense") {
+		t.Errorf("只开天气时不该有搜索、记事、记账：%v", weatherOnly)
+	}
+	if !slices.Contains(all, "add_expense") {
+		t.Errorf("全开、设了记账的库时要有语音记账：%v", all)
+	}
+	if noBooks := offeredToolNames(toolingWith(t, func(s *config.ServerSettings) { s.ExpensesDB = "" })); slices.Contains(noBooks, "add_expense") {
+		t.Errorf("没设记账的库时不该有语音记账：%v", noBooks)
 	}
 	if kit := toolingWith(t, func(s *config.ServerSettings) { s.ToolGroups = []string{config.ToolGroupsNone} }); kit.toolbox != nil {
 		t.Errorf("none = 一个工具都没有：%v", offeredToolNames(kit))

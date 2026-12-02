@@ -58,3 +58,32 @@ func TestConnectorToolsInTextSession(t *testing.T) {
 		t.Errorf("执行：%q %v %v", connectors.person, connectors.verified, connectors.deadline)
 	}
 }
+
+// personalToolbox 的工具说明按人补一段（PersonalTools）。
+type personalToolbox struct{ fakeToolbox }
+
+func (p *personalToolbox) SpecsFor(person string) []brain.ToolSpec {
+	specs := p.Specs()
+	for i := range specs {
+		specs[i].Description += "（" + person + " 的分类）"
+	}
+	return specs
+}
+
+// 按人补的工具说明只给认出的本人（打字的本人）；全家共用（没认出是谁）时给大家共用的说明。没接连接器也照样补。
+func TestPersonalToolDescriptions(t *testing.T) {
+	for _, c := range []struct {
+		person string
+		want   string
+	}{{"主人", "（主人 的分类）"}, {brain.SharedPerson, ""}} {
+		model := braintest.NewModel(t, braintest.Say("好的。"))
+		session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Tools: &personalToolbox{},
+			Thread: "t1", TextOnly: true}, brain.Options{MaxHistoryTurn: 6, ToolTimeout: 5 * time.Second}, quiet)
+		textInput(t, session, brain.TextInput{Text: "记一下午饭 1200", Person: c.person, Language: "zh"})
+		_ = session.Close()
+		tools := model.Requests()[0].Tools
+		if len(tools) == 0 || tools[0].Description != c.want {
+			t.Errorf("%s 看到的说明：%+v", c.person, tools)
+		}
+	}
+}

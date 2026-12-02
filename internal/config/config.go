@@ -746,12 +746,13 @@ const (
 	ToolGroupWeather   = "weather"   // 天气
 	ToolGroupSearch    = "search"    // 前台的联网搜索、读网页（要搜索的密钥）
 	ToolGroupResearch  = "research"  // 后台调查（要搜索的密钥）
+	ToolGroupExpenses  = "expenses"  // 语音记账、查账（要 HARO_EXPENSES_DB；没设时这组没有工具，不报错）
 	// ToolGroupsNone 是「一个都不要」（不设 HARO_TOOLS 是全开）
 	ToolGroupsNone = "none"
 )
 
 // ToolGroups 是全部的组：不设 HARO_TOOLS 时全开。
-var ToolGroups = []string{ToolGroupMemory, ToolGroupReminders, ToolGroupWeather, ToolGroupSearch, ToolGroupResearch}
+var ToolGroups = []string{ToolGroupMemory, ToolGroupReminders, ToolGroupWeather, ToolGroupSearch, ToolGroupResearch, ToolGroupExpenses}
 
 // ToolGroupOn 判断开没开这组内置工具：不设 HARO_TOOLS 时全开。
 func (s ServerSettings) ToolGroupOn(group string) bool {

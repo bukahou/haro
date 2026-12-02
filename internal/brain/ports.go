@@ -280,6 +280,12 @@ type Toolbox interface {
 	Call(ctx context.Context, call ToolCall) (string, error)
 }
 
+// PersonalTools 是工具箱可以另外实现的：工具的说明按人补上他自己的信息（例如记账工具里他自己加的分类）。
+// 名字、参数、要不要确认和 Specs 一样，只是说明多一段；会话只对认出的本人用它（同连接器，见 useConnectorsOf）。
+type PersonalTools interface {
+	SpecsFor(person string) []ToolSpec
+}
+
 // ConnectorTools 是每个人自己接的外部服务（连接器）的工具：只给接它的那个人，只在声纹认出是本人
 // （或者 App 里登录的本人）的那一轮提供。工具名不和自带的撞（实现方保证）。
 type ConnectorTools interface {

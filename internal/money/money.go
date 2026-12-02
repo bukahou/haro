@@ -47,6 +47,12 @@ func (a Amount) Rounded() string {
 	return strconv.FormatFloat(a.Value(), 'f', scale, 64)
 }
 
+// Decimal 是精确的十进制写法（不经过浮点、不按币种四舍五入，去掉末尾多余的 0），和 ParseAmount 互逆：要原样写回去的地方用。
+func (a Amount) Decimal() string {
+	text := strings.TrimRight(new(big.Rat).SetFrac64(a.Micros, MicrosPerUnit).FloatString(6), "0")
+	return strings.TrimSuffix(text, ".")
+}
+
 // String 是「数值 币种」（日志、交给模型的说明里用），例如「120 JPY」。
 func (a Amount) String() string { return a.Rounded() + " " + a.Currency }
 

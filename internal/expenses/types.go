@@ -163,3 +163,26 @@ type Category struct {
 // BuiltinCategories 是固定的几类（键只在这里定义一处；名字在 App 的文字里，每种语言一份）。
 var BuiltinCategories = []string{"groceries", "dining", "daily", "transport", "housing", "utilities", "medical", "education",
 	"entertainment", "shopping", "travel", "other"}
+
+// DraftOf 把一笔账写回草稿的样子（十进制写法），改其中几项后交给 Update（例如语音改账只改金额或分类）。
+func DraftOf(expense Expense) Draft {
+	spent := expense.SpentAt
+	draft := Draft{Merchant: expense.Merchant, SpentAt: &spent, Currency: expense.Total.Currency, Total: expense.Total.Decimal(),
+		ItemsIncludeTax: expense.ItemsIncludeTax, PaymentMethod: expense.PaymentMethod, Category: expense.Category, Note: expense.Note,
+		Items: []DraftItem{}}
+	if expense.Subtotal != nil {
+		draft.Subtotal = expense.Subtotal.Decimal()
+	}
+	if expense.Tax != nil {
+		draft.Tax = expense.Tax.Decimal()
+	}
+	for _, item := range expense.Items {
+		row := DraftItem{Name: item.Name, PlainName: item.PlainName, Quantity: item.Quantity, Amount: item.Amount.Decimal(), TaxRate: item.TaxRate,
+			DiscountOf: item.DiscountOf}
+		if item.UnitPrice.Currency != "" {
+			row.UnitPrice = item.UnitPrice.Decimal()
+		}
+		draft.Items = append(draft.Items, row)
+	}
+	return draft
+}

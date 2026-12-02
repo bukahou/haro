@@ -76,21 +76,26 @@ func (s *Session) toolSpecs() []ToolSpec {
 }
 
 // toolboxSpecs 是这一轮自带的工具，加上这一轮的人的连接器工具（只给声纹认出的本人，见 useConnectorsOf）。
+// 自带的工具说明能按人补的（PersonalTools），也只对认出的本人补上他的那一段。
 func (s *Session) toolboxSpecs() []ToolSpec {
 	var specs []ToolSpec
+	person := s.connectorsFor()
 	if s.parts.Tools != nil {
 		specs = s.parts.Tools.Specs()
+		if personal, ok := s.parts.Tools.(PersonalTools); ok && person != "" {
+			specs = personal.SpecsFor(person)
+		}
 	}
-	if person := s.connectorsFor(); person != "" {
+	if person != "" && s.parts.Connectors != nil {
 		specs = append(specs, s.parts.Connectors.SpecsFor(person)...)
 	}
 	return specs
 }
 
-// useConnectorsOf 定这一轮给不给连接器的工具：verified（声纹认出是登记的人、或 App 里登录的本人）且不是访客、全家共用时
-// 给这个人的；否则不给。每一轮开始时调用（系统提示词里的工具介绍按这一轮的清单生成）。
+// useConnectorsOf 定这一轮给不给按人的工具（连接器的工具、按人补的工具说明）：verified（声纹认出是登记的人、或 App 里登录的本人）
+// 且不是访客、全家共用时给这个人的；否则不给。每一轮开始时调用（系统提示词里的工具介绍按这一轮的清单生成）。
 func (s *Session) useConnectorsOf(person string, verified bool) {
-	if s.parts.Connectors == nil || !verified || person == SharedPerson || person == s.parts.Residents.Guest {
+	if !verified || person == SharedPerson || person == s.parts.Residents.Guest {
 		person = ""
 	}
 	s.mu.Lock()
@@ -108,7 +113,8 @@ func (s *Session) connectorsFor() string {
 // isConnectorTool 判断这个工具是不是这一轮的人的连接器工具（执行时交给连接器）。
 func (s *Session) isConnectorTool(name string) bool {
 	person := s.connectorsFor()
-	return person != "" && slices.ContainsFunc(s.parts.Connectors.SpecsFor(person), func(spec ToolSpec) bool { return spec.Name == name })
+	return person != "" && s.parts.Connectors != nil &&
+		slices.ContainsFunc(s.parts.Connectors.SpecsFor(person), func(spec ToolSpec) bool { return spec.Name == name })
 }
 
 // offeredTools 是系统提示词里介绍的工具：这一轮交给前台的（按前台的允许名单筛过），不含确认、取消

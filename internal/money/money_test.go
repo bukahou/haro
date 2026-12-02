@@ -170,3 +170,16 @@ func TestConvertWhatCan(t *testing.T) {
 		t.Errorf("都能换：%+v %v", total, err)
 	}
 }
+
+// Decimal 和 ParseAmount 互逆：不按币种四舍五入、去掉末尾的 0。
+func TestDecimal(t *testing.T) {
+	for _, text := range []string{"0", "7134", "-48", "12.5", "1.234", "0.000001", "-0.5"} {
+		amount, err := ParseAmount(text, "USD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := amount.Decimal(); got != text {
+			t.Errorf("%s 写回来是 %s", text, got)
+		}
+	}
+}

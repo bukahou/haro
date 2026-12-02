@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,8 +33,16 @@ type Toolbox struct {
 	// schemas：每个工具的参数定义（解析好的）。执行前按它校验，不对就交回 brain.ErrInvalidArguments（叫模型改参数重调），
 	// 不交给工具服务：服务那边的校验只给一段文字，分不出是参数不对还是服务出了问题
 	schemas map[string]*jsonschema.Resolved
-	closers []func() error // 关停时要断开的
+	// personal：说明要按人补一段的工具（例如记账工具里这个人自己加的分类），见 Personalize、SpecsFor
+	personal map[string]Personalizer
+	closers  []func() error // 关停时要断开的
 }
+
+// Personalizer 给一个自带工具的说明按人补一段（接在大家共用的说明后面）；返回空串 = 不补。
+type Personalizer func(ctx context.Context, person string) (string, error)
+
+// personalWait 是补一段说明最多等多久：等不到就不补（照常提供工具，只是少了这个人的信息）。
+const personalWait = 2 * time.Second
 
 // toolCaller 执行一个工具调用（进程内的服务要额外经元数据带上说话人等）。
 type toolCaller interface {
@@ -42,7 +52,7 @@ type toolCaller interface {
 // NewToolbox 建进程内的工具服务（内置工具），汇总工具清单。起不来、或者工具重名，就失败。ctx 是服务端的运行期。
 func NewToolbox(ctx context.Context, logger *slog.Logger, builtins ...Builtin) (*Toolbox, error) {
 	box := &Toolbox{logger: logger, callers: map[string]toolCaller{}, confirmed: map[string]bool{},
-		schemas: map[string]*jsonschema.Resolved{}}
+		schemas: map[string]*jsonschema.Resolved{}, personal: map[string]Personalizer{}}
 	builtin, err := startBuiltinServer(ctx, builtins, logger)
 	if err != nil {
 		return nil, err
@@ -134,11 +144,48 @@ func RequiresConfirmation(annotations *mcp.ToolAnnotations) bool {
 	return annotations.DestructiveHint == nil || *annotations.DestructiveHint
 }
 
-// Specs 返回全部工具。
+// Specs 返回全部工具（大家共用的说明）。
 func (b *Toolbox) Specs() []brain.ToolSpec {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return slices.Clone(b.specs)
+}
+
+// Personalize 让 tool 的说明按人补一段（describe）。没有这个工具时报错。
+func (b *Toolbox) Personalize(tool string, describe Personalizer) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.callers[tool]; !ok {
+		return fmt.Errorf("没有叫 %s 的工具，补不了说明", tool)
+	}
+	b.personal[tool] = describe
+	return nil
+}
+
+// SpecsFor 实现 brain.PersonalTools：这个人看到的工具，要按人补的说明接上他的那一段（名字、参数、要不要确认都不变）。
+// 补不出来（出错、超时）的照共用的说明给，记日志。
+func (b *Toolbox) SpecsFor(person string) []brain.ToolSpec {
+	specs := b.Specs()
+	b.mu.RLock()
+	personal := maps.Clone(b.personal)
+	b.mu.RUnlock()
+	for i, spec := range specs {
+		describe := personal[spec.Name]
+		if describe == nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), personalWait)
+		extra, err := describe(ctx, person)
+		cancel()
+		if err != nil {
+			b.logger.Warn("按人补工具说明出错：照共用的说明给", "tool", spec.Name, "err", err)
+			continue
+		}
+		if extra != "" {
+			specs[i].Description += extra
+		}
+	}
+	return specs
 }
 
 // Call 执行一次调用。参数先按工具的定义校验，不对就交回 brain.ErrInvalidArguments、不执行。

@@ -60,13 +60,13 @@ func reconcile(draft Draft) Draft {
 			}
 		}
 		if check != "" {
-			draft = flag(draft, Mismatch{Check: check, Got: sum.Rounded(), Want: want.Rounded()}, "items")
+			draft = flag(draft, Mismatch{Check: check, Got: sum.Decimal(), Want: want.Decimal()}, "items")
 		}
 	}
 	if hasSubtotal && hasTax && !included {
 		withTax := money.Amount{Micros: subtotal.Micros + tax.Micros, Currency: code}
 		if withTax.Micros != total.Micros && (excluded || subtotal.Micros != total.Micros) {
-			draft = flag(draft, Mismatch{Check: MismatchSubtotalTax, Got: withTax.Rounded(), Want: total.Rounded()}, "total")
+			draft = flag(draft, Mismatch{Check: MismatchSubtotalTax, Got: withTax.Decimal(), Want: total.Decimal()}, "total")
 		}
 	}
 	return draft
