@@ -2,6 +2,7 @@
 
 // 一笔账：合计、时间、分类、付款、说明、明细、原图（几张，能加、去掉、调顺序：入账了的不重新读，金额照旧手改）；
 // 能改、能删（原图一起删）。
+import clsx from "clsx";
 import { Pencil, Trash2 } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useParams, useRouter } from "next/navigation";
@@ -19,7 +20,16 @@ import type { Expense } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
 import { ImageStrip, moved } from "@/components/expenses/ImageStrip";
 import { confirmDialog, showToast } from "@/components/overlay";
-import { Button, Card, Empty, Failure, KV, KVRow, Loading, Page } from "@/components/ui";
+import {
+  Button,
+  Card,
+  Empty,
+  Failure,
+  KV,
+  KVRow,
+  Loading,
+  Page,
+} from "@/components/ui";
 import { timeOf } from "@/lib/calendarDays";
 import { useMoneyFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
@@ -31,7 +41,10 @@ function ExpenseView({ initial }: { initial: Expense }) {
   const router = useRouter();
   const [expense, setExpense] = useState(initial);
   const [busy, setBusy] = useState(false);
-  const loadImage = useCallback((imageId: string) => getExpenseImageById(initial.expense_id, imageId), [initial.expense_id]);
+  const loadImage = useCallback(
+    (imageId: string) => getExpenseImageById(initial.expense_id, imageId),
+    [initial.expense_id],
+  );
   const changeImages = async (change: () => Promise<Expense>) => {
     setBusy(true);
     try {
@@ -47,23 +60,43 @@ function ExpenseView({ initial }: { initial: Expense }) {
       title={expense.merchant}
       back="/expenses"
       actions={
-        <Button small icon={Pencil} href={`/expenses/${expense.expense_id}/edit`}>
+        <Button
+          small
+          icon={Pencil}
+          href={`/expenses/${expense.expense_id}/edit`}
+        >
           {t("common.edit")}
         </Button>
       }
     >
       <div className="draft-layout">
         <div>
-          {expense.images.length === 0 && <Empty>{t("expenses.noImage")}</Empty>}
+          {expense.images.length === 0 && (
+            <Empty>{t("expenses.noImage")}</Empty>
+          )}
           <ImageStrip
             ids={expense.images}
             load={loadImage}
             busy={busy}
-            onMove={(from, to) => void changeImages(() => reorderExpenseImages(expense.expense_id, { image_ids: moved(expense.images, from, to) }))}
-            onRemove={(imageId) => void changeImages(() => removeExpenseImage(expense.expense_id, imageId))}
-            onAdd={(file) => void changeImages(() => addExpenseImage(expense.expense_id, file))}
+            onMove={(from, to) =>
+              void changeImages(() =>
+                reorderExpenseImages(expense.expense_id, {
+                  image_ids: moved(expense.images, from, to),
+                }),
+              )
+            }
+            onRemove={(imageId) =>
+              void changeImages(() =>
+                removeExpenseImage(expense.expense_id, imageId),
+              )
+            }
+            onAdd={(file) =>
+              void changeImages(() => addExpenseImage(expense.expense_id, file))
+            }
           />
-          {expense.images.length > 0 && <p className="cap mt-1.5">{t("expenses.imageNote")}</p>}
+          {expense.images.length > 0 && (
+            <p className="cap mt-1.5">{t("expenses.imageNote")}</p>
+          )}
         </div>
         <div className="stack">
           <div className="card m-0">
@@ -72,12 +105,27 @@ function ExpenseView({ initial }: { initial: Expense }) {
               <KV>
                 <KVRow label={t("expenses.form.time")}>
                   <span className="num">
-                    {format.dateTime(new Date(expense.spent_at), { month: "long", day: "numeric", weekday: "short" })} {timeOf(expense.spent_at)}
+                    {format.dateTime(new Date(expense.spent_at), {
+                      month: "long",
+                      day: "numeric",
+                      weekday: "short",
+                    })}{" "}
+                    {timeOf(expense.spent_at)}
                   </span>
                 </KVRow>
-                <KVRow label={t("expenses.form.category")}>{expense.category?.name ?? t("expenses.uncategorized")}</KVRow>
-                {expense.payment_method && <KVRow label={t("expenses.form.payment")}>{expense.payment_method}</KVRow>}
-                {expense.note && <KVRow label={t("expenses.form.note")}>{expense.note}</KVRow>}
+                <KVRow label={t("expenses.form.category")}>
+                  {expense.category?.name ?? t("expenses.uncategorized")}
+                </KVRow>
+                {expense.payment_method && (
+                  <KVRow label={t("expenses.form.payment")}>
+                    {expense.payment_method}
+                  </KVRow>
+                )}
+                {expense.note && (
+                  <KVRow label={t("expenses.form.note")}>
+                    <span className="whitespace-pre-line">{expense.note}</span>
+                  </KVRow>
+                )}
               </KV>
             </div>
           </div>
@@ -85,18 +133,45 @@ function ExpenseView({ initial }: { initial: Expense }) {
             <Card title={t("expenses.form.items")} className="m-0">
               <table className="items-table">
                 <tbody>
-                  {expense.items.map((item, index) => (
-                    <tr key={index}>
-                      <td>
-                        {item.name}
-                        {item.quantity && item.quantity !== "1" && <span className="cap"> × {item.quantity}</span>}
-                        {item.tax_rate && <span className="cap"> {t("expenses.taxRateShort", { rate: item.tax_rate })}</span>}
-                      </td>
-                      <td className="num text-right">{money(item.amount)}</td>
-                    </tr>
-                  ))}
+                  {expense.items.map((item, index) => {
+                    const target =
+                      item.discount_of == null
+                        ? undefined
+                        : expense.items[item.discount_of];
+                    return (
+                      <tr key={index}>
+                        <td className={clsx(target && "pl-6")}>
+                          {target
+                            ? t("expenses.discountShort", {
+                                name: target.plain_name ?? target.name,
+                              })
+                            : (item.plain_name ?? item.name)}
+                          {item.quantity && item.quantity !== "1" && (
+                            <span className="cap"> × {item.quantity}</span>
+                          )}
+                          {item.tax_rate && (
+                            <span className="cap">
+                              {" "}
+                              {t("expenses.taxRateShort", {
+                                rate: item.tax_rate,
+                              })}
+                            </span>
+                          )}
+                          {(item.plain_name || target) && (
+                            <span className="cap block">{item.name}</span>
+                          )}
+                        </td>
+                        <td className="num text-right">{money(item.amount)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
+              {expense.items_include_tax === false && (
+                <p className="cap mt-2 px-1.5">
+                  {t("expenses.itemsExcludeTax")}
+                </p>
+              )}
               {expense.subtotal && (
                 <div className="between mt-2 px-1.5">
                   <span className="sub">{t("expenses.form.subtotal")}</span>
@@ -118,7 +193,9 @@ function ExpenseView({ initial }: { initial: Expense }) {
               onClick={() =>
                 confirmDialog({
                   title: t("expenses.deleteTitle"),
-                  body: expense.has_image ? t("expenses.deleteBodyImage") : t("expenses.deleteBody"),
+                  body: expense.has_image
+                    ? t("expenses.deleteBodyImage")
+                    : t("expenses.deleteBody"),
                   confirm: t("common.delete"),
                   cancel: t("common.cancel"),
                   run: async () => {
@@ -141,7 +218,9 @@ function ExpenseView({ initial }: { initial: Expense }) {
 export default function ExpensePage() {
   const t = useTranslations("expenses");
   const { expenseId } = useParams<{ expenseId: string }>();
-  const { data, error, loading } = useApi(useCallback(() => getExpense(expenseId), [expenseId]));
+  const { data, error, loading } = useApi(
+    useCallback(() => getExpense(expenseId), [expenseId]),
+  );
   if (data) return <ExpenseView initial={data} />;
   return (
     <Page title={t("expense")} back="/expenses">

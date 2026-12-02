@@ -115,7 +115,7 @@ type Session struct {
 	speech *realtimeproto.InputAudioBufferSpeechStarted
 
 	conversation *Conversation // 这一轮说话的人的对话（跟人走，不跟连接走）
-	// connectorPerson 是这一轮给谁的连接器工具：声纹认出是本人（或 App 里登录的本人）时是他，别的时候为空（不给）
+	// connectorPerson 是这一轮给谁按人的工具（连接器的工具、按人补的说明）：声纹认出是本人（或 App 里登录的本人）时是他，别的时候为空（不给）
 	connectorPerson    string
 	spoken             []spokenSegment // 最近一次回答已经发给终端的句子（打断时按「听到多少」截断历史）
 	answerRound        int             // 记进历史的最终回答是这次回答的第几段（之后才收到的截断只改这一段）

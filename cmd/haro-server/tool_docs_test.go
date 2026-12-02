@@ -19,7 +19,7 @@ import (
 	"github.com/bukahou/haro/internal/spending"
 )
 
-// fullTooling 按服务端的装配（buildTooling）把工具都打开：记事本、天气、联网搜索、后台调查。不连网（搜索用到时才连）。
+// fullTooling 按服务端的装配（buildTooling）把工具都打开：记事本、天气、联网搜索、后台调查、记账。不连网（搜索用到时才连）。
 func fullTooling(t *testing.T) tooling {
 	t.Helper()
 	return toolingWith(t, nil)
@@ -29,7 +29,9 @@ func fullTooling(t *testing.T) tooling {
 func toolingWith(t *testing.T, adjust func(*config.ServerSettings)) tooling {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	settings := config.ServerSettings{NotesDB: filepath.Join(t.TempDir(), "notes.db"), NotesListLimit: 200, // 不设 HARO_TOOLS = 全开
+	dir := t.TempDir()
+	settings := config.ServerSettings{NotesDB: filepath.Join(dir, "notes.db"), NotesListLimit: 200, // 不设 HARO_TOOLS = 全开
+		ExpensesDB: filepath.Join(dir, "expenses.db"), AttachmentsDir: filepath.Join(dir, "attachments"),
 		WeatherBackup: config.WeatherBackupJMA, WeatherGeocodingLanguage: "ja",
 		WeatherForecastURL: "http://127.0.0.1:9/v1/forecast", WeatherGeocodingURL: "http://127.0.0.1:9/v1/search",
 		WeatherJMAURL: "http://127.0.0.1:9/bosai", WeatherReverseGeocoderURL: "http://127.0.0.1:9/reverse",
@@ -42,7 +44,7 @@ func toolingWith(t *testing.T, adjust func(*config.ServerSettings)) tooling {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps := services{httpClient: &http.Client{}, modelHTTP: &http.Client{}, ledger: ledger,
+	deps := services{httpClient: &http.Client{}, modelHTTP: &http.Client{}, ledger: ledger, rates: money.SameCurrencyOnly{},
 		guard:   spending.NewGuard(ledger, spending.Limits{}, money.SameCurrencyOnly{}, logger),
 		pricing: spending.Pricing{Models: map[string]spending.TokenPrice{"base-model": {Free: true}}}}
 	ctx, cancel := context.WithCancel(context.Background())

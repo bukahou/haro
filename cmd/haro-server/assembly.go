@@ -22,6 +22,7 @@ import (
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/embedding"
+	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/graceful"
 	"github.com/bukahou/haro/internal/household"
 	"github.com/bukahou/haro/internal/llm"
@@ -164,7 +165,8 @@ type tooling struct {
 	places       *weather.OpenMeteoClient // 搜地名（App 设家的位置用）；天气那组工具关着时为 nil
 	calendar     *calendar.Service        // 日历；提醒那组工具关着时为 nil
 	connectors   *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
-	// personData 是按人存数据的地方（彻底删账号时逐个删）：每建好一处就登记在这里（App 的接口那边再加对话、账目）
+	expenses     *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
+	// personData 是按人存数据的地方（彻底删账号时逐个删）：每建好一处就登记在这里（App 的接口那边再加对话）
 	personData []accounts.NamedData
 }
 
@@ -254,6 +256,22 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			})
 		}
 	}
+	var personal map[string]tools.Personalizer // 说明要按人补一段的工具
+	// 记账：App 交小票、语音记账共用（配置校验保证了有存原图的目录）
+	if settings.ExpensesDB != "" {
+		service, err := openExpenses(ctx, settings, catalog, deps, logger, shutdown)
+		if err != nil {
+			return kit, err
+		}
+		kit.expenses = service
+		kit.personData = append(kit.personData, accounts.NamedData{Name: dataExpenses, Data: service})
+		if settings.ToolGroupOn(config.ToolGroupExpenses) {
+			cash := tools.ExpenseMoney{CurrencyOf: personCurrency{accounts: deps.accounts.store, fallback: settings.Currency()}.of, Rates: deps.rates}
+			builtins = append(builtins, tools.ExpenseTools(service, cash, time.Local, logger))
+			note := tools.ExpenseCategoryNote(service) // 这个人自己加的分类
+			personal = map[string]tools.Personalizer{tools.AddExpenseTool: note, tools.FindExpensesTool: note, tools.UpdateExpenseTool: note}
+		}
+	}
 	if len(builtins) == 0 {
 		logger.Info("工具：内置的一组都没开")
 	} else {
@@ -262,6 +280,11 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			return kit, err
 		}
 		shutdown.add("工具箱", func() error { box.Close(); return nil })
+		for tool, describe := range personal {
+			if err := box.Personalize(tool, describe); err != nil {
+				return kit, err
+			}
+		}
 		kit.toolbox = box
 	}
 	if err := openConnectors(ctx, settings, deps, &kit, logger, shutdown); err != nil {
@@ -367,14 +390,13 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	if settings.WakeArbitration > 0 { // 多台终端同时听到唤醒词：只让最合适的那台回答
 		components.WakeArbiter = brain.NewWakeArbiter(settings.WakeArbitration)
 	}
-	extras.title, extras.receipt = built.title, built.receipt
+	extras.title = built.title
 	return components, options, extras, nil
 }
 
-// brainExtras 是组装大脑时一起建好、App 的接口要用的：起标题、读小票的代理、背景记录池（没有时为 nil）。
+// brainExtras 是组装大脑时一起建好、App 的接口要用的：起标题的代理、背景记录池（没有时为 nil）。
 type brainExtras struct {
 	title     *brain.Agent
-	receipt   *brain.Agent
 	backstory *backstory.Service
 }
 

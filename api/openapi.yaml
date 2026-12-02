@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.22.0
+  version: 0.23.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -2487,8 +2487,14 @@ components:
       enum: [unreadable, unavailable]
     ReceiptField:
       type: string
-      description: 草稿里的一个字段（看不清、拿不准的标出来）
+      description: |
+        草稿里的一个字段（看不清、拿不准的标出来）。items 是明细整体有问题（对账对不上、可能漏了或重复了行），
+        不是每一行都要看：某一行拿不准的在那一行的 uncertain（ReceiptItemField）。
       enum: [merchant, spent_at, currency, items, subtotal, tax, total, payment_method]
+    ReceiptItemField:
+      type: string
+      description: 草稿里明细一行的一项（这一行看不清、拿不准的标出来）
+      enum: [name, quantity, unit_price, amount, tax_rate]
     ImageOrder:
       type: object
       required: [image_ids]
@@ -2571,6 +2577,13 @@ components:
         note:
           type: string
           nullable: true
+          description: |
+            说明：主人上传时写的那句，后面接着请主人核对时留意的几条（每条一行，按请求的语言）：对账对不上差多少、
+            读的时候拿不准的情况、现有分类都不合适时建议加的分类、第一次用到的分类。确认时随草稿交回（主人可以改、删）
+        items_include_tax:
+          type: boolean
+          nullable: true
+          description: 明细的金额含不含税（外税的小票每行是税前价，加起来是小计不是合计）；看不出时为 null
         uncertain:
           type: array
           description: 看不清、拿不准的字段（App 标出来请主人核对）
@@ -2598,6 +2611,19 @@ components:
           type: string
           maxLength: 16
           description: 税率的百分比（例如 8、10）
+        plain_name:
+          type: string
+          maxLength: 200
+          description: 通俗名：照小票本来的语言写成的平常写法（缩写、半角片假名展开）；和 name 一样时不带。显示时用它，name（小票上的原文）放在旁边
+        discount_of:
+          type: integer
+          minimum: 0
+          description: 这一行是折扣、优惠券、积分抵扣（金额是负数）时，折的是 items 里的哪一行（下标，从 0 数）；不是给某一行的折扣时不带。删行、调顺序时要跟着改
+        uncertain:
+          type: array
+          description: 只在草稿里有：这一行看不清、拿不准的项（App 把这几项标出来请主人核对）。交回时不用带，带了也不存
+          items:
+            $ref: '#/components/schemas/ReceiptItemField'
     ExpenseInput:
       type: object
       description: 一笔账（手记、确认小票、改账目都用它）：金额是十进制写法，币种 ISO 4217，明细的金额和合计同一种币种
@@ -2629,6 +2655,10 @@ components:
           type: string
           minLength: 1
           maxLength: 32
+        items_include_tax:
+          type: boolean
+          nullable: true
+          description: 明细的金额含不含税；不知道时不带
         payment_method:
           type: string
           maxLength: 200
@@ -2645,6 +2675,15 @@ components:
       properties:
         name:
           type: string
+          description: 小票上的原文
+        plain_name:
+          type: string
+          nullable: true
+          description: 通俗名（照小票本来的语言写成的平常写法）；和 name 一样时为 null
+        discount_of:
+          type: integer
+          nullable: true
+          description: 折扣行折的是 items 里的哪一行（下标，从 0 数）；不是给某一行的折扣时为 null
         quantity:
           type: string
           nullable: true
@@ -2678,6 +2717,10 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/Money'
+        items_include_tax:
+          type: boolean
+          nullable: true
+          description: 明细的金额含不含税；不知道时为 null
         payment_method:
           type: string
           nullable: true

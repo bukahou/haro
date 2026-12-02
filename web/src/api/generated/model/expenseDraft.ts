@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.22.0
+ * OpenAPI spec version: 0.23.0
  */
 import type { ExpenseItemInput } from './expenseItemInput';
 import type { ReceiptField } from './receiptField';
@@ -46,8 +46,17 @@ export interface ExpenseDraft {
      * @nullable
      */
   category?: string | null;
-  /** @nullable */
+  /**
+     * 说明：主人上传时写的那句，后面接着请主人核对时留意的几条（每条一行，按请求的语言）：对账对不上差多少、
+     * 读的时候拿不准的情况、现有分类都不合适时建议加的分类、第一次用到的分类。确认时随草稿交回（主人可以改、删）
+     * @nullable
+     */
   note?: string | null;
+  /**
+     * 明细的金额含不含税（外税的小票每行是税前价，加起来是小计不是合计）；看不出时为 null
+     * @nullable
+     */
+  items_include_tax?: boolean | null;
   /** 看不清、拿不准的字段（App 标出来请主人核对） */
   uncertain: ReceiptField[];
 }

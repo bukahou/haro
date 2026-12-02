@@ -16,11 +16,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.22.0
+ * OpenAPI spec version: 0.23.0
  */
 
 /**
- * 草稿里的一个字段（看不清、拿不准的标出来）
+ * 草稿里的一个字段（看不清、拿不准的标出来）。items 是明细整体有问题（对账对不上、可能漏了或重复了行），
+ * 不是每一行都要看：某一行拿不准的在那一行的 uncertain（ReceiptItemField）。
  */
 export type ReceiptField = typeof ReceiptField[keyof typeof ReceiptField];
 

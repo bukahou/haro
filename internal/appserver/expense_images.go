@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/expenses"
@@ -39,6 +40,7 @@ func (s *Server) readImages(w http.ResponseWriter, r *http.Request) ([][]byte, b
 		}
 		return [][]byte{data}, true
 	}
+	body, started := meterBody(r), time.Now()
 	parts, err := r.MultipartReader()
 	if err != nil {
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "multipart"})
@@ -51,7 +53,7 @@ func (s *Server) readImages(w http.ResponseWriter, r *http.Request) ([][]byte, b
 			break
 		}
 		if err != nil {
-			s.badImages(w, r, err)
+			s.badImages(w, r, body, started, err)
 			return nil, false
 		}
 		if part.FormName() != receiptImagesPart {
@@ -64,7 +66,7 @@ func (s *Server) readImages(w http.ResponseWriter, r *http.Request) ([][]byte, b
 		}
 		data, err := io.ReadAll(io.LimitReader(part, attachmentMaxBytes+1))
 		if err != nil {
-			s.badImages(w, r, err)
+			s.badImages(w, r, body, started, err)
 			return nil, false
 		}
 		if len(data) > attachmentMaxBytes {
@@ -80,12 +82,14 @@ func (s *Server) readImages(w http.ResponseWriter, r *http.Request) ([][]byte, b
 	return images, true
 }
 
-// badImages 是读 multipart 出错：整个请求体太大时说 size，别的说 multipart。
-func (s *Server) badImages(w http.ResponseWriter, r *http.Request, err error) {
+// badImages 是读 multipart 出错：整个请求体太大时说 size，别的说 multipart（格式不对、或者读到一半断了，后者记日志）。
+func (s *Server) badImages(w http.ResponseWriter, r *http.Request, body *meteredBody, started time.Time, err error) {
 	var tooLarge *http.MaxBytesError
 	detail := "multipart"
 	if errors.As(err, &tooLarge) {
 		detail = "size"
+	} else {
+		s.logBrokenBody(r, body, started, err)
 	}
 	s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": detail})
 }

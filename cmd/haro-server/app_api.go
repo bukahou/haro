@@ -14,7 +14,6 @@ import (
 	"github.com/bukahou/haro/internal/brainserver"
 	"github.com/bukahou/haro/internal/chat"
 	"github.com/bukahou/haro/internal/config"
-	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/household"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/profile"
@@ -93,7 +92,6 @@ type appBrain struct {
 	components brain.Components
 	options    brain.Options
 	title      *brain.Agent       // 起标题；nil = 不起
-	receipt    *brain.Agent       // 记账时读小票；nil = 没有记账
 	backstory  *backstory.Service // 背景记录池；nil = 没有
 }
 
@@ -173,23 +171,8 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	if kit.connectors != nil {
 		options.Connectors = kit.connectors
 	}
-	if settings.ExpensesDB != "" && assembled.receipt != nil { // 记账（配置校验保证了有存原图的目录）
-		books, err := expenses.OpenStore(ctx, settings.ExpensesDB)
-		if err != nil {
-			return nil, err
-		}
-		shutdown.add("账目的库", books.Close)
-		// 按月汇总的「月」按服务端的时区（和提醒、日历一样：time.Local，即 TZ）
-		var embedder expenses.Embedder // 没配嵌入服务时是 nil 接口：搜账目只按文字找
-		if deps.embedder != nil {
-			embedder = deps.embedder
-		}
-		service := expenses.NewService(ctx, expenses.Options{Store: books, Images: images,
-			Parser: expenses.AgentParser{Agent: *assembled.receipt}, Logger: logger, Embedder: embedder})
-		go service.Run(ctx)
-		options.Expenses, options.Rates = service, deps.rates
-		personData = append(personData, accounts.NamedData{Name: dataExpenses, Data: service})
-		logger.Info("记账：交小票由代理读成草稿，主人确认才入账", "db", settings.ExpensesDB, "search_by_meaning", service.SearchesByMeaning())
+	if kit.expenses != nil { // 记账（在准备工具时就建好了：语音记账也用它）
+		options.Expenses, options.Rates = kit.expenses, deps.rates
 	}
 	personData = append(personData, accounts.NamedData{Name: dataVoiceprints,
 		Data: voiceprintEraser{asrURL: settings.ASRURL, client: deps.httpClient}})

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -206,6 +207,48 @@ func TestAgentParser(t *testing.T) {
 	draft, err := parser.Parse(context.Background(), [][]byte{[]byte("jpeg")}, categories, Hint{})
 	if err != nil || draft.Category != "" || draft.Currency != "JPY" || draft.SpentAt != nil || len(draft.Uncertain) != 1 || len(draft.Items) != 1 {
 		t.Errorf("草稿：%+v %v", draft, err)
+	}
+}
+
+// recordingModel 交回 arguments，并记下收到的请求。
+type recordingModel struct {
+	arguments map[string]any
+	requests  *[]brain.ChatRequest
+}
+
+func (m recordingModel) StreamReply(ctx context.Context, request brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
+	*m.requests = append(*m.requests, request)
+	return scriptedModel{arguments: m.arguments}.StreamReply(ctx, request)
+}
+
+// 草稿里给主人核对的：折扣的行号（从 1 数）换成下标，指着自己、超出范围的不要；和原文一样的通俗名不要；每一行拿不准的项只留认得的、不重复；
+// 含不含税照交回的；空的说明不要；建议的分类去掉空白。主人的语言写进给模型的请求。
+func TestAgentParserReviewFields(t *testing.T) {
+	var requests []brain.ChatRequest
+	parser := AgentParser{Agent: brain.Agent{Model: recordingModel{requests: &requests, arguments: map[string]any{"readable": true,
+		"merchant": "店", "currency": "JPY", "total": "111", "items_tax": "excluded", "remarks": []any{"  ", "有几行被挡住了"},
+		"suggested_category": " 宠物 ",
+		"items": []any{
+			map[string]any{"name": "ﾊｸｻｲ", "plain_name": "ハクサイ", "amount": "159", "uncertain": []any{"name", "bogus", "name"}},
+			map[string]any{"name": "割引", "amount": "-48", "discount_of": 1},
+			map[string]any{"name": "割引", "amount": "-1", "discount_of": 3},
+			map[string]any{"name": "トマト", "plain_name": "トマト", "amount": "1", "discount_of": 9},
+		}}}}}
+	draft, err := parser.Parse(context.Background(), [][]byte{[]byte("jpeg")}, nil, Hint{Language: "ja"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := draft.Items
+	if items[0].PlainName != "ハクサイ" || !slices.Equal(items[0].Uncertain, []string{"name"}) || items[1].DiscountOf == nil ||
+		*items[1].DiscountOf != 0 || items[2].DiscountOf != nil || items[3].DiscountOf != nil || items[3].PlainName != "" {
+		t.Errorf("明细：%+v", items)
+	}
+	if draft.ItemsIncludeTax == nil || *draft.ItemsIncludeTax || !slices.Equal(draft.Remarks, []string{"有几行被挡住了"}) ||
+		draft.SuggestedCategory != "宠物" {
+		t.Errorf("草稿：%+v", draft)
+	}
+	if len(requests) != 1 || !strings.Contains(requests[0].Messages[1].Text, "主人的语言：ja") {
+		t.Errorf("请求里没有主人的语言：%+v", requests)
 	}
 }
 

@@ -60,6 +60,16 @@ func newAgentAssembly(settings config.ServerSettings, catalog agents.Catalog, de
 		ledger: deps.ledger, guard: deps.guard, logger: logger}
 }
 
+// receiptAgent 是记账时看小票读成草稿的代理（不用工具箱：只交回一份草稿）。
+func (a agentAssembly) receiptAgent() (brain.Agent, error) {
+	definition := a.catalog[agents.Receipt]
+	model, _, err := a.metered(definition)
+	if err != nil {
+		return brain.Agent{}, err
+	}
+	return a.agent(definition, spending.NewBudgetedChatModel(model, a.guard, a.logger), expenses.PromptValues(), nil)
+}
+
 // conversationAgents 是对话用的代理。
 type conversationAgents struct {
 	front brain.Agent
@@ -70,7 +80,6 @@ type conversationAgents struct {
 	summary   *brain.Agent      // 写滚动摘要；没开时为 nil
 	title     *brain.Agent      // App 里的对话起标题
 	backstory *brain.Agent      // 背景记录池
-	receipt   *brain.Agent      // 记账：看小票读成草稿
 	// overBudget：月度上限到了以后判断主人要不要临时提高（不受额度管、按天限次数）；不能口头提高时为 nil
 	overBudget *brain.Agent
 	// breaker：前台和接手的模型共用的「连不上」熔断；刚恢复时由它告诉模型断过多久（每轮的情况说明）
@@ -158,18 +167,6 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 		return built, err
 	}
 	built.backstory = &pool
-	if s.ExpensesDB != "" {
-		receiptDefinition := a.catalog[agents.Receipt]
-		receiptModel, _, err := a.metered(receiptDefinition)
-		if err != nil {
-			return built, err
-		}
-		receipt, err := a.agent(receiptDefinition, spending.NewBudgetedChatModel(receiptModel, a.guard, a.logger), expenses.PromptValues(), nil)
-		if err != nil {
-			return built, err
-		}
-		built.receipt = &receipt
-	}
 
 	if s.ConversationSummary {
 		definition := a.catalog[agents.Summary]

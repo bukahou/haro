@@ -542,14 +542,21 @@
       "time": "时间",
       "items": "明细",
       "itemName": "名称",
+      "plainName": "平常的写法（可以不填）",
       "quantity": "数量",
       "unitPrice": "单价",
       "amount": "金额",
       "taxRate": "税率 %",
+      "discountColumn": "折扣对哪一行",
+      "discountOf": "折扣：第 {row} 行 {name}",
       "removeItem": "删掉这一行",
       "addItem": "加一行",
       "subtotal": "小计",
       "tax": "税",
+      "itemsTax": "明细的金额",
+      "itemsTaxUnknown": "不知道含不含税",
+      "itemsTaxExcluded": "税前价（另加税）",
+      "itemsTaxIncluded": "含税价",
       "total": "合计",
       "currency": "币种",
       "payment": "付款方式",
@@ -580,7 +587,9 @@
       "rereadBody": "按新的几张图重新读一份草稿；你在草稿里改过、还没入账的会被盖掉。",
       "reread": "改，并重新读",
       "failedHint": "可以补一张看得清的、去掉不对的那张，改了会马上重新读。"
-    }
+    },
+    "itemsExcludeTax": "明细是税前价，加起来是小计",
+    "discountShort": "折扣 · {name}"
   },
   "connectors": {
     "title": "连接器",

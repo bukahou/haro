@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,15 +25,23 @@ import (
 	"github.com/bukahou/haro/internal/expenses"
 )
 
-// scriptedParser 交回测试指定的结果（unreadable 为 true 时报看不清）。
-type scriptedParser struct{ unreadable atomic.Bool }
+// scriptedParser 交回测试指定的结果（unreadable 为 true 时报看不清；next 不为空时交回它）。
+type scriptedParser struct {
+	unreadable atomic.Bool
+	next       atomic.Pointer[expenses.Draft]
+	language   atomic.Value // 最后一次收到的主人的语言
+}
 
 func (p *scriptedParser) Parse(_ context.Context, _ [][]byte, _ []expenses.Category, hint expenses.Hint) (expenses.Draft, error) {
+	p.language.Store(hint.Language)
 	if p.unreadable.Load() {
 		return expenses.Draft{}, expenses.ErrUnreadable
 	}
+	if next := p.next.Load(); next != nil {
+		return *next, nil
+	}
 	spent := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
-	return expenses.Draft{Merchant: "ロピア", SpentAt: &spent, Currency: "JPY", Total: "2300", Category: hint.Category,
+	return expenses.Draft{Merchant: "ロピア", SpentAt: &spent, Currency: "JPY", Total: "198", Category: hint.Category,
 		Items: []expenses.DraftItem{{Name: "白菜", Amount: "198"}}, Uncertain: []string{"payment_method", "不是字段名"}}, nil
 }
 
@@ -386,4 +395,104 @@ func TestBuiltinCategoryNames(t *testing.T) {
 			t.Errorf("没有 %s 的文字", key)
 		}
 	}
+}
+
+// 草稿给主人核对的：每一行的通俗名、折扣对哪一行、这一行哪项拿不准、明细含不含税；说明里按请求的语言接着留意的几条
+// （模型说的情况、建议的分类、第一次用的分类、对账对不上差多少）；主人的语言交给了模型。确认时折扣指着自己的 400，
+// 对的入账（通俗名、折扣、含不含税、说明都存下）；用过的分类不再提「第一次」；按通俗名搜得到。
+func TestReceiptDraftForReview(t *testing.T) {
+	f, parser := newExpensesFixture(t)
+	key := f.adminKey.AccessToken
+	spent := time.Date(2026, 11, 27, 10, 2, 0, 0, time.UTC)
+	no, zero := false, 0
+	draft := expenses.Draft{Merchant: "ロピア 横浜店", SpentAt: &spent, Currency: "JPY", Subtotal: "561", Tax: "44", Total: "605",
+		ItemsIncludeTax: &no, Category: "groceries", Note: "买菜", Remarks: []string{"第二张图下面被手指挡住了"}, SuggestedCategory: "宠物",
+		Items: []expenses.DraftItem{{Name: "ﾊｸｻｲ", PlainName: "ハクサイ", Amount: "159", TaxRate: "8", Uncertain: []string{"name"}},
+			{Name: "割引 30%", Amount: "-48", DiscountOf: &zero}, {Name: "トマト", Amount: "450"}}}
+	parser.next.Store(&draft)
+	image := pngImage(t)
+
+	upload := func(language string) map[string]any {
+		t.Helper()
+		request, _ := http.NewRequest("POST", f.server.URL+"/api/v1/receipts", bytes.NewReader(image))
+		request.Header.Set("Content-Type", "image/png")
+		request.Header.Set("Authorization", "Bearer "+key)
+		request.Header.Set("Accept-Language", language)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var uploaded map[string]any
+		_ = json.NewDecoder(response.Body).Decode(&uploaded)
+		return f.waitReceipt(t, uploaded["receipt_id"].(string))
+	}
+	receipt := upload("zh")
+	if language, _ := parser.language.Load().(string); language != "zh" {
+		t.Errorf("主人的语言没交给模型：%q", language)
+	}
+	got := receipt["draft"].(map[string]any)
+	items := got["items"].([]any)
+	first, discount := items[0].(map[string]any), items[1].(map[string]any)
+	if first["plain_name"] != "ハクサイ" || fmt.Sprint(first["uncertain"]) != "[name]" || discount["discount_of"] != float64(0) ||
+		items[2].(map[string]any)["uncertain"] != nil || got["items_include_tax"] != false || len(got["uncertain"].([]any)) != 0 {
+		t.Fatalf("草稿：%v", got)
+	}
+	wantNote := "买菜\n※ 第二张图下面被手指挡住了\n※ 现有的分类都不太合适，可以加一个「宠物」\n※ 第一次用「食品杂货」这个分类，请看一下对不对"
+	if got["note"] != wantNote {
+		t.Fatalf("说明：%q", got["note"])
+	}
+	receiptID := receipt["receipt_id"].(string)
+	if _, again := f.call(t, "GET", "/api/v1/receipts/"+receiptID, key, "", "Accept-Language", "ja"); !strings.Contains(
+		again["draft"].(map[string]any)["note"].(string), "「食料品」の分類を使うのは初めて") {
+		t.Errorf("说明按请求的语言写：%v", again["draft"])
+	}
+
+	confirm := `{"merchant":"ロピア 横浜店","spent_at":"2026-11-27T10:02:00Z","currency":"JPY","subtotal":"561","tax":"44","total":"605",
+		"items_include_tax":false,"category":"groceries","note":"买菜",
+		"items":[{"name":"ﾊｸｻｲ","plain_name":"ハクサイ","amount":"159"},{"name":"割引 30%","amount":"-48","discount_of":DISCOUNT},
+		{"name":"トマト","plain_name":"トマト","amount":"450"}]}`
+	status, body := f.call(t, "POST", "/api/v1/receipts/"+receiptID+"/confirm", key, strings.Replace(confirm, "DISCOUNT", "1", 1))
+	if status != 400 || problemErrors(body)["#/items/1/discount_of"] == "" {
+		t.Fatalf("折扣指着自己：%d %v", status, body)
+	}
+	status, expense := f.call(t, "POST", "/api/v1/receipts/"+receiptID+"/confirm", key, strings.Replace(confirm, "DISCOUNT", "0", 1))
+	if status != 201 {
+		t.Fatalf("入账：%d %v", status, expense)
+	}
+	rows := expense["items"].([]any)
+	if rows[0].(map[string]any)["plain_name"] != "ハクサイ" || rows[1].(map[string]any)["discount_of"] != float64(0) ||
+		rows[2].(map[string]any)["plain_name"] != nil || expense["items_include_tax"] != false || expense["note"] != "买菜" {
+		t.Fatalf("入账的（和原文一样的通俗名不存）：%v", expense)
+	}
+	if _, again := f.call(t, "GET", "/api/v1/expenses/"+expense["expense_id"].(string), key, ""); again["items_include_tax"] != false ||
+		again["items"].([]any)[1].(map[string]any)["discount_of"] != float64(0) {
+		t.Errorf("存下的：%v", again)
+	}
+	if found := f.list(t, "/api/v1/expenses/search?q=%E3%83%8F%E3%82%AF%E3%82%B5%E3%82%A4", "zh"); len(found) != 1 {
+		t.Errorf("按通俗名搜：%v", found)
+	}
+
+	draft.Items = append(draft.Items, draft.Items[2]) // 几段拍重叠的一行算了两次
+	draft.Remarks, draft.SuggestedCategory, draft.Note = nil, "", ""
+	parser.next.Store(&draft)
+	got = upload("ja")["draft"].(map[string]any)
+	if language, _ := parser.language.Load().(string); language != "ja" {
+		t.Errorf("主人的语言（上传时的）：%q", language)
+	}
+	note, _ := got["note"].(string)
+	if fmt.Sprint(got["uncertain"]) != "[items]" || !strings.HasPrefix(note, "※ 对账：明细加起来是") || strings.Contains(note, "第一次") ||
+		strings.Count(note, "\n") != 0 {
+		t.Errorf("对不上的：%v", got)
+	}
+}
+
+// pngImage 是一张小的 PNG（交小票用）。
+func pngImage(t *testing.T) []byte {
+	t.Helper()
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 30, 60))); err != nil {
+		t.Fatal(err)
+	}
+	return encoded.Bytes()
 }

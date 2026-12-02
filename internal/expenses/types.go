@@ -55,41 +55,75 @@ var (
 // Item 是一行明细。金额是原始币种；数量、税率可以没有（零值）。
 type Item struct {
 	Name      string
+	PlainName string // 通俗名：照小票本来的语言写成的正常写法（缩写展开）；空 = 和 Name 一样
 	Quantity  string // 十进制写法；空 = 没写
 	UnitPrice money.Amount
 	Amount    money.Amount
 	TaxRate   string // 百分比的十进制写法（例如 "8"、"10"）；空 = 没写
+	// DiscountOf：这一行是折扣（优惠券、积分抵扣……，金额是负数）时，折的是第几行（Items 的下标，从 0 数）；nil = 不是给某一行的折扣
+	DiscountOf *int
 }
 
-// Draft 是解析出的（或者主人改过的）草稿：金额都是十进制写法，入账时再校验。Uncertain 是看不清、拿不准的字段名。
+// Draft 是解析出的（或者主人改过的）草稿：金额都是十进制写法，入账时再校验。Uncertain 是看不清、拿不准的字段名
+// （items 是明细整体对不上：可能漏了、重复了行；某一行拿不准的在那一行的 Uncertain）。
+// Remarks、SuggestedCategory、Mismatches 只在解析出的草稿里有：给主人核对时看（接口按语言写进说明），入账时不存。
 type Draft struct {
-	Merchant      string      `json:"merchant"`
-	SpentAt       *time.Time  `json:"spent_at,omitempty"`
-	Currency      string      `json:"currency"`
-	Items         []DraftItem `json:"items"`
-	Subtotal      string      `json:"subtotal,omitempty"`
-	Tax           string      `json:"tax,omitempty"`
-	Total         string      `json:"total"`
-	PaymentMethod string      `json:"payment_method,omitempty"`
-	Category      string      `json:"category,omitempty"`
-	Note          string      `json:"note,omitempty"`
-	Uncertain     []string    `json:"uncertain,omitempty"`
+	Merchant string      `json:"merchant"`
+	SpentAt  *time.Time  `json:"spent_at,omitempty"`
+	Currency string      `json:"currency"`
+	Items    []DraftItem `json:"items"`
+	Subtotal string      `json:"subtotal,omitempty"`
+	Tax      string      `json:"tax,omitempty"`
+	Total    string      `json:"total"`
+	// ItemsIncludeTax：明细的金额含不含税（外税的小票每行是税前价）；nil = 不知道
+	ItemsIncludeTax *bool    `json:"items_include_tax,omitempty"`
+	PaymentMethod   string   `json:"payment_method,omitempty"`
+	Category        string   `json:"category,omitempty"`
+	Note            string   `json:"note,omitempty"`
+	Uncertain       []string `json:"uncertain,omitempty"`
+	// Remarks：模型写的、主人核对时要留意的情况（按主人的语言，一条一句）
+	Remarks []string `json:"remarks,omitempty"`
+	// SuggestedCategory：分类清单里都不合适时模型建议的新分类名（不自动建）
+	SuggestedCategory string `json:"suggested_category,omitempty"`
+	// Mismatches：服务端对账对不上的地方（reconcile）
+	Mismatches []Mismatch `json:"mismatches,omitempty"`
 }
 
-// DraftItem 是草稿里的一行明细（十进制写法）。
+// DraftItem 是草稿里的一行明细（十进制写法）。Uncertain 是这一行看不清、拿不准的项（ItemFields 里的名字）。
 type DraftItem struct {
-	Name      string `json:"name"`
-	Quantity  string `json:"quantity,omitempty"`
-	UnitPrice string `json:"unit_price,omitempty"`
-	Amount    string `json:"amount"`
-	TaxRate   string `json:"tax_rate,omitempty"`
+	Name       string   `json:"name"`
+	PlainName  string   `json:"plain_name,omitempty"`
+	Quantity   string   `json:"quantity,omitempty"`
+	UnitPrice  string   `json:"unit_price,omitempty"`
+	Amount     string   `json:"amount"`
+	TaxRate    string   `json:"tax_rate,omitempty"`
+	DiscountOf *int     `json:"discount_of,omitempty"`
+	Uncertain  []string `json:"uncertain,omitempty"`
 }
+
+// ItemFields 是明细一行里能标「拿不准」的项（名字只在这里定义一处；契约 ReceiptItemField 同名）。
+var ItemFields = []string{"name", "quantity", "unit_price", "amount", "tax_rate"}
+
+// Mismatch 是对账对不上的一处：算出来的 Got 和小票上写着的 Want（十进制写法，草稿的币种）。
+type Mismatch struct {
+	Check string `json:"check"` // MismatchItemsSubtotal / MismatchItemsTotal / MismatchSubtotalTax
+	Got   string `json:"got"`
+	Want  string `json:"want"`
+}
+
+// 对账的几种核对（键只在这里定义一处；接口按它们找说明的文字）。
+const (
+	MismatchItemsSubtotal = "items_subtotal" // 明细加起来 ≠ 小计
+	MismatchItemsTotal    = "items_total"    // 明细加起来 ≠ 合计
+	MismatchSubtotalTax   = "subtotal_tax"   // 小计 + 税 ≠ 合计（明细不含税的票）
+)
 
 // Receipt 是交上来的一笔：一张或几张图（按顺序）读成一份草稿。入账后图跟着账目走（Images 变空）。
 type Receipt struct {
 	ID, Person             string
 	Images                 []string // 原图的编号（按顺序）
 	CategoryHint, NoteHint string
+	Language               string // 交的时候主人用的语言（模型写说明、建议的分类名用）；空 = 不知道
 	Status                 string
 	Draft                  *Draft
 	Failure                string
@@ -111,6 +145,7 @@ type Expense struct {
 	SpentAt              time.Time
 	Total                money.Amount
 	Subtotal, Tax        *money.Amount
+	ItemsIncludeTax      *bool // 明细的金额含不含税；nil = 不知道
 	PaymentMethod        string
 	Category, Note       string
 	Items                []Item
@@ -128,3 +163,26 @@ type Category struct {
 // BuiltinCategories 是固定的几类（键只在这里定义一处；名字在 App 的文字里，每种语言一份）。
 var BuiltinCategories = []string{"groceries", "dining", "daily", "transport", "housing", "utilities", "medical", "education",
 	"entertainment", "shopping", "travel", "other"}
+
+// DraftOf 把一笔账写回草稿的样子（十进制写法），改其中几项后交给 Update（例如语音改账只改金额或分类）。
+func DraftOf(expense Expense) Draft {
+	spent := expense.SpentAt
+	draft := Draft{Merchant: expense.Merchant, SpentAt: &spent, Currency: expense.Total.Currency, Total: expense.Total.Decimal(),
+		ItemsIncludeTax: expense.ItemsIncludeTax, PaymentMethod: expense.PaymentMethod, Category: expense.Category, Note: expense.Note,
+		Items: []DraftItem{}}
+	if expense.Subtotal != nil {
+		draft.Subtotal = expense.Subtotal.Decimal()
+	}
+	if expense.Tax != nil {
+		draft.Tax = expense.Tax.Decimal()
+	}
+	for _, item := range expense.Items {
+		row := DraftItem{Name: item.Name, PlainName: item.PlainName, Quantity: item.Quantity, Amount: item.Amount.Decimal(), TaxRate: item.TaxRate,
+			DiscountOf: item.DiscountOf}
+		if item.UnitPrice.Currency != "" {
+			row.UnitPrice = item.UnitPrice.Decimal()
+		}
+		draft.Items = append(draft.Items, row)
+	}
+	return draft
+}

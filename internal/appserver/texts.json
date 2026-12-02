@@ -109,7 +109,14 @@
       "holiday.jp.labor_thanksgiving": "勤劳感谢日",
       "holiday.jp.national_holiday": "国民休息日",
       "holiday.jp.enthronement_day": "天皇即位日",
-      "holiday.jp.enthronement_ceremony": "即位礼正殿之仪"
+      "holiday.jp.enthronement_ceremony": "即位礼正殿之仪",
+      "field.discount_of": "要是别的一行明细（下标从 0 数）",
+      "receipt_remark.line": "※ {text}",
+      "receipt_remark.items_subtotal": "对账：明细加起来是 {got}，和小计 {want} 对不上（差 {diff}），可能漏了或重复了行",
+      "receipt_remark.items_total": "对账：明细加起来是 {got}，和合计 {want} 对不上（差 {diff}），可能漏了或重复了行",
+      "receipt_remark.subtotal_tax": "对账：小计加税是 {got}，和合计 {want} 对不上（差 {diff}）",
+      "receipt_remark.suggested_category": "现有的分类都不太合适，可以加一个「{name}」",
+      "receipt_remark.first_category": "第一次用「{category}」这个分类，请看一下对不对"
     },
     "ja": {
       "purpose.chat": "会話",
@@ -219,7 +226,14 @@
       "holiday.jp.labor_thanksgiving": "勤労感謝の日",
       "holiday.jp.national_holiday": "国民の休日",
       "holiday.jp.enthronement_day": "即位の日",
-      "holiday.jp.enthronement_ceremony": "即位礼正殿の儀"
+      "holiday.jp.enthronement_ceremony": "即位礼正殿の儀",
+      "field.discount_of": "ほかの明細行を指定してください（0 から数える番号）",
+      "receipt_remark.line": "※ {text}",
+      "receipt_remark.items_subtotal": "照合：明細の合計 {got} が小計 {want} と合いません（差 {diff}）。行の抜けや重複があるかもしれません",
+      "receipt_remark.items_total": "照合：明細の合計 {got} が合計 {want} と合いません（差 {diff}）。行の抜けや重複があるかもしれません",
+      "receipt_remark.subtotal_tax": "照合：小計と税の和 {got} が合計 {want} と合いません（差 {diff}）",
+      "receipt_remark.suggested_category": "いまの分類にはぴったりのものがありません。「{name}」を追加してもよさそうです",
+      "receipt_remark.first_category": "「{category}」の分類を使うのは初めてです。合っているか確認してください"
     },
     "en": {
       "purpose.chat": "Chat",
@@ -329,7 +343,14 @@
       "holiday.jp.labor_thanksgiving": "Labor Thanksgiving Day",
       "holiday.jp.national_holiday": "National Holiday",
       "holiday.jp.enthronement_day": "Enthronement Day",
-      "holiday.jp.enthronement_ceremony": "Enthronement Ceremony"
+      "holiday.jp.enthronement_ceremony": "Enthronement Ceremony",
+      "field.discount_of": "must point to another item (index starting at 0)",
+      "receipt_remark.line": "※ {text}",
+      "receipt_remark.items_subtotal": "Check: the items add up to {got}, which does not match the subtotal {want} (off by {diff}); a line may be missing or counted twice",
+      "receipt_remark.items_total": "Check: the items add up to {got}, which does not match the total {want} (off by {diff}); a line may be missing or counted twice",
+      "receipt_remark.subtotal_tax": "Check: subtotal plus tax is {got}, which does not match the total {want} (off by {diff})",
+      "receipt_remark.suggested_category": "None of your categories fits well; you could add \"{name}\"",
+      "receipt_remark.first_category": "This is the first time the category \"{category}\" is used; please check it"
     }
   }
 }
