@@ -154,7 +154,7 @@ func (s *Service) Upload(ctx context.Context, person string, images [][]byte, hi
 	}
 	now := s.now().UTC().Truncate(time.Second)
 	receipt := Receipt{ID: id, Person: person, Images: stored, CategoryHint: hint.Category, NoteHint: strings.TrimSpace(hint.Note),
-		Status: StatusParsing, CreatedAt: now, UpdatedAt: now}
+		Language: hint.Language, Status: StatusParsing, CreatedAt: now, UpdatedAt: now}
 	if err := s.store.insertReceipt(ctx, receipt); err != nil {
 		s.removeImages(stored, "没存成的小票", id)
 		return Receipt{}, err
@@ -192,7 +192,8 @@ func (s *Service) parse(receipt Receipt) {
 		s.finishParse(receipt, nil, FailureUnavailable, err)
 		return
 	}
-	draft, err := s.parser.Parse(brain.WithBillingPerson(ctx, receipt.Person), images, categories, Hint{Category: receipt.CategoryHint, Note: receipt.NoteHint})
+	hint := Hint{Category: receipt.CategoryHint, Note: receipt.NoteHint, Language: receipt.Language}
+	draft, err := s.parser.Parse(brain.WithBillingPerson(ctx, receipt.Person), images, categories, hint)
 	switch {
 	case s.lifetime.Err() != nil: // 服务端在停：留着 parsing，重启后接着解析
 		return
@@ -203,6 +204,7 @@ func (s *Service) parse(receipt Receipt) {
 	case err != nil:
 		s.finishParse(receipt, nil, FailureUnavailable, err)
 	default:
+		draft = reconcile(draft)
 		s.finishParse(receipt, &draft, "", nil)
 	}
 }
@@ -213,7 +215,8 @@ func (s *Service) finishParse(receipt Receipt, draft *Draft, failure string, err
 		receipt.Status = StatusFailed
 		s.logger.Warn("小票没解析成", "receipt", receipt.ID, "failure", failure, "err", err)
 	} else {
-		s.logger.Info("小票解析好了", "receipt", receipt.ID, "items", len(draft.Items), "uncertain", draft.Uncertain)
+		s.logger.Info("小票解析好了", "receipt", receipt.ID, "items", len(draft.Items), "uncertain", draft.Uncertain,
+			"mismatches", len(draft.Mismatches), "remarks", len(draft.Remarks))
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.lifetime), 10*time.Second)
 	defer cancel()
@@ -334,7 +337,8 @@ func (s *Service) expenseOf(ctx context.Context, person string, draft Draft) (Ex
 		return Expense{}, err
 	}
 	expense := Expense{ID: id, Person: person, Merchant: merchant, SpentAt: draft.SpentAt.UTC().Truncate(time.Second), Total: total,
-		PaymentMethod: strings.TrimSpace(draft.PaymentMethod), Category: draft.Category, Note: strings.TrimSpace(draft.Note), CreatedAt: now, UpdatedAt: now}
+		ItemsIncludeTax: draft.ItemsIncludeTax, PaymentMethod: strings.TrimSpace(draft.PaymentMethod), Category: draft.Category,
+		Note: strings.TrimSpace(draft.Note), CreatedAt: now, UpdatedAt: now}
 	for field, text := range map[string]string{"subtotal": draft.Subtotal, "tax": draft.Tax} {
 		if strings.TrimSpace(text) == "" {
 			continue
@@ -357,11 +361,23 @@ func (s *Service) expenseOf(ctx context.Context, person string, draft Draft) (Ex
 		case utf8.RuneCountInString(name) > MaxTextRunes:
 			return Expense{}, invalid("maxLength", textLimit, fmt.Sprintf("第 %d 行明细的名称最多 %d 字", i+1, MaxTextRunes), "items", at, "name")
 		}
+		plain := strings.TrimSpace(row.PlainName)
+		if utf8.RuneCountInString(plain) > MaxTextRunes {
+			return Expense{}, invalid("maxLength", textLimit, fmt.Sprintf("第 %d 行明细的通俗名最多 %d 字", i+1, MaxTextRunes), "items", at, "plain_name")
+		}
+		if target := row.DiscountOf; target != nil && (*target < 0 || *target >= len(draft.Items) || *target == i) {
+			return Expense{}, invalid("discount_of", nil, fmt.Sprintf("第 %d 行明细折的那一行不存在（要是别的一行的下标，从 0 数）", i+1),
+				"items", at, "discount_of")
+		}
 		amount, err := money.ParseAmount(row.Amount, total.Currency)
 		if err != nil {
 			return Expense{}, invalid("amount", nil, fmt.Sprintf("第 %d 行明细的金额：%v", i+1, err), "items", at, "amount")
 		}
-		item := Item{Name: name, Amount: amount, Quantity: strings.TrimSpace(row.Quantity), TaxRate: strings.TrimSpace(row.TaxRate)}
+		item := Item{Name: name, PlainName: plain, Amount: amount, Quantity: strings.TrimSpace(row.Quantity), TaxRate: strings.TrimSpace(row.TaxRate),
+			DiscountOf: row.DiscountOf}
+		if item.PlainName == name {
+			item.PlainName = ""
+		}
 		if strings.TrimSpace(row.UnitPrice) != "" {
 			if item.UnitPrice, err = money.ParseAmount(row.UnitPrice, total.Currency); err != nil {
 				return Expense{}, invalid("amount", nil, fmt.Sprintf("第 %d 行明细的单价：%v", i+1, err), "items", at, "unit_price")
@@ -482,6 +498,16 @@ func (s *Service) knownCategory(ctx context.Context, person, key string) (bool, 
 		return false, err
 	}
 	return slices.ContainsFunc(categories, func(category Category) bool { return category.Key == key }), nil
+}
+
+// CategoryUsed 判断这个人有没有记在这个分类里的账（第一次用到某个分类时提醒主人看一眼）。
+func (s *Service) CategoryUsed(ctx context.Context, person, key string) (bool, error) {
+	return s.store.categoryUsed(ctx, person, key)
+}
+
+// CategoryOfMerchant 是这个人在这家店最近一笔账的分类（店名整个对上）；没记过、或者都没分类时为空。
+func (s *Service) CategoryOfMerchant(ctx context.Context, person, merchant string) (string, error) {
+	return s.store.categoryOfMerchant(ctx, person, merchant)
 }
 
 // AddCategory 加一个主人自己的分类（键随机，名字照原样）。

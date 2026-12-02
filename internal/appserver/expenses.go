@@ -6,8 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/text/currency"
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
 
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/attachments"
@@ -37,6 +42,7 @@ type Expenses interface {
 	Update(ctx context.Context, person, id string, draft expenses.Draft) (expenses.Expense, error)
 	Delete(ctx context.Context, person, id string) error
 	Categories(ctx context.Context, person string) ([]expenses.Category, error)
+	CategoryUsed(ctx context.Context, person, key string) (bool, error)
 	AddCategory(ctx context.Context, person, name string) (expenses.Category, error)
 	DeleteCategory(ctx context.Context, person, key string) error
 	ParseMonth(text string) (time.Time, error)
@@ -76,27 +82,39 @@ func (s *Server) expensesProblem(ctx context.Context, what string, err error) pr
 
 // --- 转换
 
+// draftOf 是 App 交来的一笔（每一行的 uncertain 只在草稿里有意义，交回来的不存）。
 func draftOf(input appapi.ExpenseInput) expenses.Draft {
 	spent := input.SpentAt
 	draft := expenses.Draft{Merchant: input.Merchant, SpentAt: &spent, Currency: input.Currency, Total: input.Total,
-		Subtotal: deref(input.Subtotal), Tax: deref(input.Tax), PaymentMethod: deref(input.PaymentMethod), Category: deref(input.Category),
-		Note: deref(input.Note)}
+		Subtotal: deref(input.Subtotal), Tax: deref(input.Tax), ItemsIncludeTax: input.ItemsIncludeTax, PaymentMethod: deref(input.PaymentMethod),
+		Category: deref(input.Category), Note: deref(input.Note)}
 	if input.Items != nil {
 		for _, item := range *input.Items {
-			draft.Items = append(draft.Items, expenses.DraftItem{Name: item.Name, Quantity: deref(item.Quantity), UnitPrice: deref(item.UnitPrice),
-				Amount: item.Amount, TaxRate: deref(item.TaxRate)})
+			draft.Items = append(draft.Items, expenses.DraftItem{Name: item.Name, PlainName: deref(item.PlainName), Quantity: deref(item.Quantity),
+				UnitPrice: deref(item.UnitPrice), Amount: item.Amount, TaxRate: deref(item.TaxRate), DiscountOf: item.DiscountOf})
 		}
 	}
 	return draft
 }
 
-func draftReply(draft expenses.Draft) appapi.ExpenseDraft {
+// draftReply 是给 App 的草稿；note 是写好的说明（draftNote）。
+func draftReply(draft expenses.Draft, note string) appapi.ExpenseDraft {
 	reply := appapi.ExpenseDraft{Merchant: draft.Merchant, SpentAt: draft.SpentAt, Currency: draft.Currency, Total: draft.Total,
-		Subtotal: optional(draft.Subtotal), Tax: optional(draft.Tax), PaymentMethod: optional(draft.PaymentMethod), Category: optional(draft.Category),
-		Note: optional(draft.Note), Items: []appapi.ExpenseItemInput{}, Uncertain: []appapi.ReceiptField{}}
+		Subtotal: optional(draft.Subtotal), Tax: optional(draft.Tax), ItemsIncludeTax: draft.ItemsIncludeTax, PaymentMethod: optional(draft.PaymentMethod),
+		Category: optional(draft.Category), Note: optional(note), Items: []appapi.ExpenseItemInput{}, Uncertain: []appapi.ReceiptField{}}
 	for _, item := range draft.Items {
-		reply.Items = append(reply.Items, appapi.ExpenseItemInput{Name: item.Name, Quantity: optional(item.Quantity),
-			UnitPrice: optional(item.UnitPrice), Amount: item.Amount, TaxRate: optional(item.TaxRate)})
+		row := appapi.ExpenseItemInput{Name: item.Name, PlainName: optional(item.PlainName), Quantity: optional(item.Quantity),
+			UnitPrice: optional(item.UnitPrice), Amount: item.Amount, TaxRate: optional(item.TaxRate), DiscountOf: item.DiscountOf}
+		var unsure []appapi.ReceiptItemField
+		for _, field := range item.Uncertain {
+			if known := appapi.ReceiptItemField(field); known.Valid() {
+				unsure = append(unsure, known)
+			}
+		}
+		if len(unsure) > 0 {
+			row.Uncertain = &unsure
+		}
+		reply.Items = append(reply.Items, row)
 	}
 	for _, field := range draft.Uncertain {
 		if known := appapi.ReceiptField(field); known.Valid() { // 只给契约里有的字段名（模型写错的不往外给）
@@ -106,11 +124,85 @@ func draftReply(draft expenses.Draft) appapi.ExpenseDraft {
 	return reply
 }
 
+// draftNote 是草稿给主人看的说明：主人上传时写的那句，后面每条一行接着请主人核对时留意的（按请求的语言）——
+// 对账对不上的、模型说的拿不准的情况、建议加的分类、第一次用到的分类（现查：确认前主人可能已经在别的账里用过了）。
+// 存的是结构化的（expenses.Draft 的 Mismatches 等），这里才写成句子；确认时 App 把它随草稿交回，主人可以改、删。
+// 总长不超过说明的上限（MaxNoteRunes），放不下的几条不加。查不了「用过没有」时少那一条（记日志）。
+func (s *Server) draftNote(ctx context.Context, person string, draft expenses.Draft) string {
+	lang := languageFrom(ctx)
+	var remarks []string
+	for _, mismatch := range draft.Mismatches {
+		if text, ok := s.mismatchText(lang, draft.Currency, mismatch); ok {
+			remarks = append(remarks, text)
+		}
+	}
+	remarks = append(remarks, draft.Remarks...)
+	if draft.SuggestedCategory != "" {
+		remarks = append(remarks, s.texts.say(lang, "receipt_remark.suggested_category", map[string]string{"name": draft.SuggestedCategory}))
+	}
+	if draft.Category != "" {
+		if name, first, err := s.firstUse(ctx, person, draft.Category); err != nil {
+			s.logger.Warn("查分类用过没有出错：草稿的说明里少一条", "err", err)
+		} else if first {
+			remarks = append(remarks, s.texts.say(lang, "receipt_remark.first_category", map[string]string{"category": name}))
+		}
+	}
+	note := strings.TrimSpace(draft.Note)
+	for _, remark := range remarks {
+		line := s.texts.say(lang, "receipt_remark.line", map[string]string{"text": remark})
+		if note != "" {
+			line = "\n" + line
+		}
+		if utf8.RuneCountInString(note)+utf8.RuneCountInString(line) > expenses.MaxNoteRunes {
+			break
+		}
+		note += line
+	}
+	return note
+}
+
+// firstUse 查这个人是不是第一次用这个分类；是的话一并给出分类给人看的名字。
+func (s *Server) firstUse(ctx context.Context, person, category string) (string, bool, error) {
+	used, err := s.opts.Expenses.CategoryUsed(ctx, person, category)
+	if err != nil || used {
+		return "", false, err
+	}
+	namer, err := s.categoryNamer(ctx, person)
+	if err != nil {
+		return "", false, err
+	}
+	return namer.category(category).Name, true, nil
+}
+
+// mismatchText 是对账对不上的那一条（金额按语言写）；读不了的（不该有）不写。
+func (s *Server) mismatchText(lang, code string, mismatch expenses.Mismatch) (string, bool) {
+	got, errGot := money.ParseAmount(mismatch.Got, code)
+	want, errWant := money.ParseAmount(mismatch.Want, code)
+	if errGot != nil || errWant != nil {
+		return "", false
+	}
+	diff := money.Amount{Micros: got.Micros - want.Micros, Currency: got.Currency}
+	if diff.Micros < 0 {
+		diff.Micros = -diff.Micros
+	}
+	return s.texts.say(lang, "receipt_remark."+mismatch.Check, map[string]string{"got": moneyText(lang, got), "want": moneyText(lang, want),
+		"diff": moneyText(lang, diff)}), true
+}
+
+// moneyText 是给人看的金额：按语言的货币符号和千位分隔（例如 ¥7,382）。
+func moneyText(lang string, amount money.Amount) string {
+	unit, err := currency.ParseISO(amount.Currency)
+	if err != nil {
+		return amount.String()
+	}
+	return message.NewPrinter(language.Make(lang)).Sprint(currency.Symbol(unit.Amount(amount.Value())))
+}
+
 func (s *Server) receiptReply(ctx context.Context, receipt expenses.Receipt) appapi.Receipt {
 	reply := appapi.Receipt{ReceiptId: receipt.ID, Status: appapi.ReceiptStatus(receipt.Status), Images: nonNil(receipt.Images),
 		CreatedAt: receipt.CreatedAt, ExpenseId: optional(receipt.ExpenseID)}
 	if receipt.Draft != nil {
-		draft := draftReply(*receipt.Draft)
+		draft := draftReply(*receipt.Draft, s.draftNote(ctx, receipt.Person, *receipt.Draft))
 		reply.Draft = &draft
 	}
 	if receipt.Failure != "" {
@@ -163,7 +255,7 @@ func isBuiltinCategory(key string) bool {
 
 func (n categoryNamer) expense(expense expenses.Expense) appapi.Expense {
 	reply := appapi.Expense{ExpenseId: expense.ID, Merchant: expense.Merchant, SpentAt: expense.SpentAt, Total: moneyOf(expense.Total),
-		PaymentMethod: optional(expense.PaymentMethod), Note: optional(expense.Note), Items: []appapi.ExpenseItem{},
+		ItemsIncludeTax: expense.ItemsIncludeTax, PaymentMethod: optional(expense.PaymentMethod), Note: optional(expense.Note), Items: []appapi.ExpenseItem{},
 		HasImage: len(expense.Images) > 0, Images: nonNil(expense.Images), CreatedAt: expense.CreatedAt, UpdatedAt: expense.UpdatedAt}
 	if expense.Subtotal != nil {
 		subtotal := moneyOf(*expense.Subtotal)
@@ -178,7 +270,8 @@ func (n categoryNamer) expense(expense expenses.Expense) appapi.Expense {
 		reply.Category = &category
 	}
 	for _, item := range expense.Items {
-		row := appapi.ExpenseItem{Name: item.Name, Amount: moneyOf(item.Amount), Quantity: optional(item.Quantity), TaxRate: optional(item.TaxRate)}
+		row := appapi.ExpenseItem{Name: item.Name, PlainName: optional(item.PlainName), Amount: moneyOf(item.Amount), Quantity: optional(item.Quantity),
+			TaxRate: optional(item.TaxRate), DiscountOf: item.DiscountOf}
 		if item.UnitPrice.Currency != "" {
 			unit := moneyOf(item.UnitPrice)
 			row.UnitPrice = &unit
@@ -213,7 +306,7 @@ func (s *Server) uploadReceipt(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusNotImplemented, appapi.ErrorCodeNotImplemented, nil)
 		return
 	}
-	hint := expenses.Hint{Category: r.URL.Query().Get("category"), Note: r.URL.Query().Get("note")}
+	hint := expenses.Hint{Category: r.URL.Query().Get("category"), Note: r.URL.Query().Get("note"), Language: languageFrom(r.Context())}
 	if len(hint.Category) > 64 || utf8.RuneCountInString(hint.Note) > expenses.MaxNoteRunes { // 和契约 uploadReceipt 的参数一致
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "query"})
 		return

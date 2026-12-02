@@ -39,11 +39,11 @@ func newVectorIndex() *vectorindex.Index[vectorKey] {
 	return vectorindex.New(func(a, b vectorKey) int { return cmp.Compare(a.id, b.id) })
 }
 
-// meaningText 是一笔账拿去算向量的文字：店名、明细的名称、说明，一行一项（不加任何语言的标签）。
+// meaningText 是一笔账拿去算向量的文字：店名、明细的名称（有通俗名时也带上）、说明，一行一项（不加任何语言的标签）。
 func meaningText(expense Expense) string {
 	lines := []string{expense.Merchant}
 	for _, item := range expense.Items {
-		lines = append(lines, item.Name)
+		lines = append(lines, strings.TrimSpace(item.Name+" "+item.PlainName))
 	}
 	lines = append(lines, expense.Note)
 	return strings.TrimSpace(strings.Join(lines, "\n"))

@@ -36,7 +36,7 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // receiptColumns 是读小票的列：图片编号按顺序合成一个 JSON 数组。
 const receiptColumns = `id, person, (SELECT json_group_array(attachment_id ORDER BY position) FROM receipt_images WHERE receipt_id = receipts.id),
-	category_hint, note_hint, status, draft, failure, expense_id, revision, created_at, updated_at`
+	category_hint, note_hint, language, status, draft, failure, expense_id, revision, created_at, updated_at`
 
 // imageTable 是一种按顺序存图的表（小票的、账目的）：清掉一笔的图、按顺序放一张。
 type imageTable struct{ clear, insert string }
@@ -67,9 +67,9 @@ func (s *Store) insertReceipt(ctx context.Context, receipt Receipt) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO receipts (id, person, category_hint, note_hint, status, draft, failure, expense_id, revision,
-		created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, '', NULL, 0, ?, ?)`, receipt.ID, receipt.Person, receipt.CategoryHint,
-		receipt.NoteHint, receipt.Status, receipt.CreatedAt.Unix(), receipt.UpdatedAt.Unix()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO receipts (id, person, category_hint, note_hint, language, status, draft, failure, expense_id,
+		revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, '', NULL, 0, ?, ?)`, receipt.ID, receipt.Person, receipt.CategoryHint,
+		receipt.NoteHint, receipt.Language, receipt.Status, receipt.CreatedAt.Unix(), receipt.UpdatedAt.Unix()); err != nil {
 		return fmt.Errorf("存小票: %w", err)
 	}
 	if err := receiptImages.replace(ctx, tx, receipt.ID, receipt.Images); err != nil {
@@ -243,7 +243,7 @@ func (s *Store) receipts(ctx context.Context, query string, args ...any) ([]Rece
 		var images string
 		var draft, expense sql.NullString
 		var created, updated int64
-		if err := rows.Scan(&receipt.ID, &receipt.Person, &images, &receipt.CategoryHint, &receipt.NoteHint, &receipt.Status,
+		if err := rows.Scan(&receipt.ID, &receipt.Person, &images, &receipt.CategoryHint, &receipt.NoteHint, &receipt.Language, &receipt.Status,
 			&draft, &receipt.Failure, &expense, &receipt.Revision, &created, &updated); err != nil {
 			return nil, fmt.Errorf("读小票: %w", err)
 		}
@@ -266,19 +266,21 @@ func (s *Store) receipts(ctx context.Context, query string, args ...any) ([]Rece
 // --- 账目
 
 // expenseColumns 是存账目的列；读的时候另加图片编号（按顺序合成一个 JSON 数组，见 expenseSelect）。
-const expenseColumns = `id, person, merchant, spent_at, currency, total_micros, subtotal_micros, tax_micros, payment_method, category, note,
-	items, created_at, updated_at`
+const expenseColumns = `id, person, merchant, spent_at, currency, total_micros, subtotal_micros, tax_micros, items_include_tax, payment_method,
+	category, note, items, created_at, updated_at`
 
 const expenseSelect = `SELECT ` + expenseColumns + `,
 	(SELECT json_group_array(attachment_id ORDER BY position) FROM expense_images WHERE expense_id = expenses.id) FROM expenses`
 
 // storedItem 是存进库的一行明细。
 type storedItem struct {
-	Name      string `json:"name"`
-	Quantity  string `json:"quantity,omitempty"`
-	UnitPrice *int64 `json:"unit_price_micros,omitempty"`
-	Amount    int64  `json:"amount_micros"`
-	TaxRate   string `json:"tax_rate,omitempty"`
+	Name       string `json:"name"`
+	PlainName  string `json:"plain_name,omitempty"`
+	Quantity   string `json:"quantity,omitempty"`
+	UnitPrice  *int64 `json:"unit_price_micros,omitempty"`
+	Amount     int64  `json:"amount_micros"`
+	TaxRate    string `json:"tax_rate,omitempty"`
+	DiscountOf *int   `json:"discount_of,omitempty"`
 }
 
 // execer 是 *sql.DB 和 *sql.Tx 共有的：存账目在事务里、外都用同一个写法。
@@ -302,7 +304,8 @@ func (s *Store) putExpense(ctx context.Context, expense Expense) error {
 func putExpense(ctx context.Context, db execer, expense Expense) error {
 	items := make([]storedItem, 0, len(expense.Items))
 	for _, item := range expense.Items {
-		stored := storedItem{Name: item.Name, Quantity: item.Quantity, Amount: item.Amount.Micros, TaxRate: item.TaxRate}
+		stored := storedItem{Name: item.Name, PlainName: item.PlainName, Quantity: item.Quantity, Amount: item.Amount.Micros, TaxRate: item.TaxRate,
+			DiscountOf: item.DiscountOf}
 		if item.UnitPrice.Currency != "" {
 			unit := item.UnitPrice.Micros
 			stored.UnitPrice = &unit
@@ -313,7 +316,10 @@ func putExpense(ctx context.Context, db execer, expense Expense) error {
 	if err != nil {
 		return err
 	}
-	var subtotal, tax any
+	var subtotal, tax, includeTax any
+	if expense.ItemsIncludeTax != nil {
+		includeTax = *expense.ItemsIncludeTax
+	}
 	if expense.Subtotal != nil {
 		subtotal = expense.Subtotal.Micros
 	}
@@ -324,13 +330,13 @@ func putExpense(ctx context.Context, db execer, expense Expense) error {
 	if _, err := db.ExecContext(ctx, `DELETE FROM expense_vectors WHERE expense_id = ?`, expense.ID); err != nil {
 		return fmt.Errorf("删账目的向量: %w", err)
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO expenses (`+expenseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = db.ExecContext(ctx, `INSERT INTO expenses (`+expenseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET merchant = excluded.merchant, spent_at = excluded.spent_at, currency = excluded.currency,
 			total_micros = excluded.total_micros, subtotal_micros = excluded.subtotal_micros, tax_micros = excluded.tax_micros,
-			payment_method = excluded.payment_method, category = excluded.category, note = excluded.note, items = excluded.items,
-			updated_at = excluded.updated_at`,
+			items_include_tax = excluded.items_include_tax, payment_method = excluded.payment_method, category = excluded.category,
+			note = excluded.note, items = excluded.items, updated_at = excluded.updated_at`,
 		expense.ID, expense.Person, expense.Merchant, expense.SpentAt.Unix(), expense.Total.Currency, expense.Total.Micros, subtotal, tax,
-		expense.PaymentMethod, expense.Category, expense.Note, string(data), expense.CreatedAt.Unix(), expense.UpdatedAt.Unix())
+		includeTax, expense.PaymentMethod, expense.Category, expense.Note, string(data), expense.CreatedAt.Unix(), expense.UpdatedAt.Unix())
 	if err != nil {
 		return fmt.Errorf("存账目: %w", err)
 	}
@@ -369,12 +375,13 @@ func (s *Store) list(ctx context.Context, person string, filter Filter) ([]Expen
 	return s.expenses(ctx, query+` ORDER BY spent_at DESC, created_at DESC`, args...)
 }
 
-// search 是这个人店名、明细的名称或说明里含有 text 的账目（不限月份，新的在前），最多 limit 笔。
+// search 是这个人店名、明细的名称（原文或通俗名）或说明里含有 text 的账目（不限月份，新的在前），最多 limit 笔。
 func (s *Store) search(ctx context.Context, person, text string, limit int) ([]Expense, error) {
 	pattern := sqliteschema.ContainsPattern(text)
 	return s.expenses(ctx, expenseSelect+` WHERE person = ? AND (merchant LIKE ? ESCAPE '\'
-		OR note LIKE ? ESCAPE '\' OR EXISTS (SELECT 1 FROM json_each(items) WHERE json_extract(value, '$.name') LIKE ? ESCAPE '\'))
-		ORDER BY spent_at DESC, created_at DESC LIMIT ?`, person, pattern, pattern, pattern, limit)
+		OR note LIKE ? ESCAPE '\' OR EXISTS (SELECT 1 FROM json_each(items) WHERE json_extract(value, '$.name') LIKE ? ESCAPE '\'
+			OR json_extract(value, '$.plain_name') LIKE ? ESCAPE '\'))
+		ORDER BY spent_at DESC, created_at DESC LIMIT ?`, person, pattern, pattern, pattern, pattern, limit)
 }
 
 // deleteExpense 删一笔账和它来自的那张小票的记录（同一个事务）。
@@ -411,9 +418,10 @@ func (s *Store) expenses(ctx context.Context, query string, args ...any) ([]Expe
 		var spent, total, created, updated int64
 		var currency, items string
 		var subtotal, tax sql.NullInt64
+		var includeTax sql.NullBool
 		var images string
-		if err := rows.Scan(&expense.ID, &expense.Person, &expense.Merchant, &spent, &currency, &total, &subtotal, &tax, &expense.PaymentMethod,
-			&expense.Category, &expense.Note, &items, &created, &updated, &images); err != nil {
+		if err := rows.Scan(&expense.ID, &expense.Person, &expense.Merchant, &spent, &currency, &total, &subtotal, &tax, &includeTax,
+			&expense.PaymentMethod, &expense.Category, &expense.Note, &items, &created, &updated, &images); err != nil {
 			return nil, fmt.Errorf("读账目: %w", err)
 		}
 		expense.SpentAt, expense.CreatedAt, expense.UpdatedAt = time.Unix(spent, 0).UTC(), time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
@@ -427,12 +435,16 @@ func (s *Store) expenses(ctx context.Context, query string, args ...any) ([]Expe
 		if tax.Valid {
 			expense.Tax = &money.Amount{Micros: tax.Int64, Currency: currency}
 		}
+		if includeTax.Valid {
+			expense.ItemsIncludeTax = &includeTax.Bool
+		}
 		var stored []storedItem
 		if err := json.Unmarshal([]byte(items), &stored); err != nil {
 			return nil, fmt.Errorf("账目 %s 的明细解不开: %w", expense.ID, err)
 		}
 		for _, item := range stored {
-			row := Item{Name: item.Name, Quantity: item.Quantity, Amount: money.Amount{Micros: item.Amount, Currency: currency}, TaxRate: item.TaxRate}
+			row := Item{Name: item.Name, PlainName: item.PlainName, Quantity: item.Quantity, Amount: money.Amount{Micros: item.Amount, Currency: currency},
+				TaxRate: item.TaxRate, DiscountOf: item.DiscountOf}
 			if item.UnitPrice != nil {
 				row.UnitPrice = money.Amount{Micros: *item.UnitPrice, Currency: currency}
 			}
@@ -531,6 +543,28 @@ func (s *Store) customCategories(ctx context.Context, person string) ([]Category
 		categories = append(categories, category)
 	}
 	return categories, rows.Err()
+}
+
+func (s *Store) categoryUsed(ctx context.Context, person, key string) (bool, error) {
+	var used bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM expenses WHERE person = ? AND category = ?)`, person, key).Scan(&used)
+	if err != nil {
+		return false, fmt.Errorf("查分类用过没有: %w", err)
+	}
+	return used, nil
+}
+
+func (s *Store) categoryOfMerchant(ctx context.Context, person, merchant string) (string, error) {
+	var category string
+	err := s.db.QueryRowContext(ctx, `SELECT category FROM expenses WHERE person = ? AND merchant = ? AND category != ''
+		ORDER BY spent_at DESC, created_at DESC LIMIT 1`, person, merchant).Scan(&category)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("查这家店记在哪个分类: %w", err)
+	}
+	return category, nil
 }
 
 func (s *Store) addCategory(ctx context.Context, person, key, name string, at time.Time) error {
