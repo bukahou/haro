@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
@@ -481,6 +482,7 @@ func (s *Server) readImage(w http.ResponseWriter, r *http.Request) ([]byte, bool
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "Content-Type"})
 		return nil, false
 	}
+	body, started := meterBody(r), time.Now()
 	data, err := io.ReadAll(r.Body)
 	var tooLarge *http.MaxBytesError
 	switch {
@@ -488,9 +490,35 @@ func (s *Server) readImage(w http.ResponseWriter, r *http.Request) ([]byte, bool
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "size"})
 		return nil, false
 	case err != nil:
+		s.logBrokenBody(r, body, started, err)
 		return nil, false
 	}
 	return data, true
+}
+
+// meteredBody 数请求体读进来多少字节：上传读到一半断了（手机网络断开、卡住）时，日志里要看得出读了多少、用了多久（G5 失败留痕）。
+type meteredBody struct {
+	io.ReadCloser
+	read int64
+}
+
+func (b *meteredBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.read += int64(n)
+	return n, err
+}
+
+// meterBody 把请求体换成数字节的。
+func meterBody(r *http.Request) *meteredBody {
+	body := &meteredBody{ReadCloser: r.Body}
+	r.Body = body
+	return body
+}
+
+// logBrokenBody 记一次读请求体中途出错（超过大小上限的不算：那是回 400 的正常情况）。
+func (s *Server) logBrokenBody(r *http.Request, body *meteredBody, started time.Time, err error) {
+	s.logger.Warn("读请求体中途出错", "path", r.URL.Path, "read_bytes", body.read, "content_length", r.ContentLength,
+		"elapsed", time.Since(started).Round(time.Millisecond), "err", err)
 }
 
 // writeImage 回一张存好的图片（都是 JPEG；只有本人取得到，浏览器可以缓存一天）。
