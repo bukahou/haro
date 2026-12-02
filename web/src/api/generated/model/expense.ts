@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.22.0
+ * OpenAPI spec version: 0.23.0
  */
 import type { ExpenseCategory } from './expenseCategory';
 import type { ExpenseItem } from './expenseItem';
@@ -29,6 +29,11 @@ export interface Expense {
   total: Money;
   subtotal?: Money | null;
   tax?: Money | null;
+  /**
+     * 明细的金额含不含税；不知道时为 null
+     * @nullable
+     */
+  items_include_tax?: boolean | null;
   /** @nullable */
   payment_method?: string | null;
   /** 没分类时为 null；自己加的分类删了以后 name 是「已删的分类」 */

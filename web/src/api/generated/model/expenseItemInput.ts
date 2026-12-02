@@ -16,8 +16,9 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.22.0
+ * OpenAPI spec version: 0.23.0
  */
+import type { ReceiptItemField } from './receiptItemField';
 
 export interface ExpenseItemInput {
   /**
@@ -39,4 +40,16 @@ export interface ExpenseItemInput {
      * @maxLength 16
      */
   tax_rate?: string;
+  /**
+     * 通俗名：照小票本来的语言写成的平常写法（缩写、半角片假名展开）；和 name 一样时不带。显示时用它，name（小票上的原文）放在旁边
+     * @maxLength 200
+     */
+  plain_name?: string;
+  /**
+     * 这一行是折扣、优惠券、积分抵扣（金额是负数）时，折的是 items 里的哪一行（下标，从 0 数）；不是给某一行的折扣时不带。删行、调顺序时要跟着改
+     * @minimum 0
+     */
+  discount_of?: number;
+  /** 只在草稿里有：这一行看不清、拿不准的项（App 把这几项标出来请主人核对）。交回时不用带，带了也不存 */
+  uncertain?: ReceiptItemField[];
 }

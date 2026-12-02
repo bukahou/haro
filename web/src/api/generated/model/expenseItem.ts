@@ -16,12 +16,23 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.22.0
+ * OpenAPI spec version: 0.23.0
  */
 import type { Money } from './money';
 
 export interface ExpenseItem {
+  /** 小票上的原文 */
   name: string;
+  /**
+     * 通俗名（照小票本来的语言写成的平常写法）；和 name 一样时为 null
+     * @nullable
+     */
+  plain_name?: string | null;
+  /**
+     * 折扣行折的是 items 里的哪一行（下标，从 0 数）；不是给某一行的折扣时为 null
+     * @nullable
+     */
+  discount_of?: number | null;
   /** @nullable */
   quantity?: string | null;
   unit_price?: Money | null;
