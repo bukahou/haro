@@ -72,19 +72,25 @@ func (s *Server) captureFrame(ctx context.Context, _ *mcp.CallToolRequest, input
 	if err != nil {
 		code := captureErrorCode(err)
 		s.logger.Warn("📷 拍照失败", "code", code, "err", err)
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}},
-			CaptureFrameOutput{Error: code}, nil
+		return captureFailed(err, code)
 	}
 	data, width, height, err := fitFrame(frame.JPEG, frame.Width, frame.Height, MaxFrameBytes)
 	if err != nil {
 		s.logger.Warn("📷 画面缩不到上限以内", "err", err)
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}},
-			CaptureFrameOutput{Error: ErrorCaptureFailed}, nil
+		return captureFailed(err, ErrorCaptureFailed)
 	}
 	s.logger.Info("📷 拍了一帧", "device", frame.Device, "size", fmt.Sprintf("%dx%d", width, height), "bytes", len(data),
 		"elapsed", time.Since(started).Round(time.Millisecond))
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: data, MIMEType: "image/jpeg"}}},
 		CaptureFrameOutput{TakenAt: frame.TakenAt.Format(time.RFC3339Nano), Width: width, Height: height, Device: frame.Device}, nil
+}
+
+// captureFailed 是拍失败的结果：说明放在文字里，错误码放在结构化结果里（服务端按码判断）。
+// 错误码要自己放进 StructuredContent：SDK 对出错的结果不再拿返回的 Out 填结构化结果（go-sdk v1.9 起）。
+func captureFailed(err error, code CaptureError) (*mcp.CallToolResult, CaptureFrameOutput, error) {
+	output := CaptureFrameOutput{Error: code}
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}}, StructuredContent: output},
+		output, nil
 }
 
 // captureErrorCode 把拍照的错误换成错误码。
