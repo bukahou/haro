@@ -2,7 +2,7 @@
 # haro 的网页版（Next.js standalone，SSR）。构建阶段只在原生架构跑一次（产物是纯 JS，和 CPU 架构无关），
 # 运行阶段按目标架构各出一份。基础镜像钉 digest，两处写一样的（Dependabot 一起改；它认不出 ARG 里的镜像）。
 
-FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS build
 WORKDIR /app
 # 按锁文件装，不运行依赖的安装脚本（.npmrc 的 ignore-scripts=true；npm ci 也认它）
 COPY package.json package-lock.json .npmrc ./
@@ -15,7 +15,7 @@ ARG NEXT_PUBLIC_BUILD_SHA=dev
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} NEXT_PUBLIC_BUILD_SHA=${NEXT_PUBLIC_BUILD_SHA} NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+FROM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
 WORKDIR /app
 # 用镜像自带的 node 用户运行（不用 root）；运行时不往 .next 里写东西
 COPY --from=build --chown=node:node /app/.next/standalone ./
