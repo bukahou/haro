@@ -17,7 +17,7 @@
 # （.github/dependabot.yml）。系统包的安全补丁在构建时打（apt-get upgrade）：补丁那一层按构建当时的 Debian 安全源，
 # CI 有缓存时沿用上一次的，基础镜像 digest 一变就重新打。
 
-FROM golang:1.27-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee AS build
+FROM golang:1.27-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
