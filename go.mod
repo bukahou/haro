@@ -15,7 +15,7 @@ require (
 	github.com/go-audio/audio v1.0.0
 	github.com/go-audio/wav v1.1.0
 	github.com/google/jsonschema-go v0.4.3
-	github.com/k2-fsa/sherpa-onnx-go/v2 v2.0.3
+	github.com/k2-fsa/sherpa-onnx-go/v2 v2.0.4
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/oapi-codegen/nethttp-middleware v1.3.1
 	github.com/oapi-codegen/runtime v1.9.1
@@ -66,9 +66,9 @@ require (
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/hhrutter/tiff v1.0.7 // indirect
 	github.com/invopop/jsonschema v0.14.0 // indirect
-	github.com/k2-fsa/sherpa-onnx-go-linux/v2 v2.0.3 // indirect
-	github.com/k2-fsa/sherpa-onnx-go-macos/v2 v2.0.3 // indirect
-	github.com/k2-fsa/sherpa-onnx-go-windows/v2 v2.0.3 // indirect
+	github.com/k2-fsa/sherpa-onnx-go-linux/v2 v2.0.4 // indirect
+	github.com/k2-fsa/sherpa-onnx-go-macos/v2 v2.0.4 // indirect
+	github.com/k2-fsa/sherpa-onnx-go-windows/v2 v2.0.4 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
 	github.com/mfridman/interpolate v0.2.0 // indirect
