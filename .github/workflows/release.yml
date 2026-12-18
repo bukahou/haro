@@ -14,7 +14,8 @@
 ##
 ## 版本号 = Release 标签 = 镜像标签 = 程序里的 buildinfo.Version，例如 v0.5.0-1a2b3c4。
 ## ⛔ 部署清单不依赖 latest：部署仓库里写的不可变标签才是「线上跑的是哪个提交」的唯一答案。
-## ⛔ 需要的 secret（3 个）：DOCKERHUB_USERNAME · DOCKERHUB_TOKEN · CONFIG_REPO_TOKEN；仓库变量（1 个）：HARO_WEB_API_URL
+## ⛔ 需要的 secret（3 个）：DOCKERHUB_USERNAME · DOCKERHUB_TOKEN · CONFIG_APP_PRIVATE_KEY；仓库变量（2 个）：HARO_WEB_API_URL · CONFIG_APP_CLIENT_ID
+##   （后两个 CONFIG_APP_* 是只装在部署仓库的 GitHub App：每次发版现换一个只能写部署仓库、1 小时内有效的令牌）
 ## ============================================================
 name: release
 
@@ -277,9 +278,18 @@ jobs:
         with:
           persist-credentials: false
           path: haro
+      - name: 换取部署仓库的临时令牌（GitHub App）
+        id: config-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CONFIG_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CONFIG_APP_PRIVATE_KEY }}
+          owner: bukahou
+          repositories: config
+          permission-contents: write
       - name: 改部署仓库里的镜像标签
         env:
-          GH_TOKEN: ${{ secrets.CONFIG_REPO_TOKEN }}
+          GH_TOKEN: ${{ steps.config-token.outputs.token }}
           # 部署仓库里本应用清单的目录（与 melete / atlhyper 的发布流程同样写死；路径里的名字经判定可以公开）
           APP_PATH: clusters/requiem/apps/haro
           KUSTOMIZE_IMAGE: bukahou/haro-server # kustomization.yaml 的 images 里这个镜像的 name
@@ -302,8 +312,8 @@ jobs:
           jq -nc --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" --arg tag "$TAG" \
             '{repo: $repo, sha: $sha, branch: $branch, tag: $tag}' > "config/${APP_PATH}/source.json"
           cd config
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "bukahou-gitops-config[bot]"
+          git config user.email "370581412+bukahou-gitops-config[bot]@users.noreply.github.com"
           git add -- "${APP_PATH}/kustomization.yaml" "${APP_PATH}/source.json"
           git diff --cached --stat
           git diff --cached --quiet && { echo "（没有改动）"; exit 0; }
