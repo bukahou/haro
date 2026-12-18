@@ -6,15 +6,15 @@
 ##               来源证明（attestation）；先不设为 latest；v* 的 Release 只留最近 20 个
 ##   ③ server    模型（本仓库 Release models-v1，按 models.lock 校验）→ 构建服务端镜像（和 ci 的 image 是同一个
 ##               action：.github/actions/server-image）→ Trivy 扫描（有可修的 CRITICAL 就不推）
-##               → 推 Docker Hub（版本号 + latest）→ 来源证明
-##   ③′ web      网页版镜像（web/Dockerfile；接口地址来自仓库变量 HARO_WEB_API_URL）→ Trivy 扫描 → 推（x86 + arm）→ 来源证明
+##               → 推 Docker Hub 和 GHCR（版本号 + latest，两处同一份：推完核对 digest）→ 来源证明
+##   ③′ web      网页版镜像（web/Dockerfile；接口地址来自仓库变量 HARO_WEB_API_URL）→ Trivy 扫描 → 推 Docker Hub 和 GHCR（x86 + arm）→ 来源证明
 ##   ④ deploy    ②③③′ 都成功后，改部署仓库里的镜像标签（bot 提交；网页的在部署仓库有它的部署时才改），再把这次的终端 Release 设为 latest
 ##               （安装脚本默认装 latest：服务端镜像没出来时不让新终端先装上——协议不兼容的版本会连不上旧服务端）。
 ##               部署仓库开着 Argo CD 自动同步：标签一改，几分钟内线上就换成新版本
 ##
 ## 版本号 = Release 标签 = 镜像标签 = 程序里的 buildinfo.Version，例如 v0.5.0-1a2b3c4。
 ## ⛔ 部署清单不依赖 latest：部署仓库里写的不可变标签才是「线上跑的是哪个提交」的唯一答案。
-## ⛔ 需要的 secret（3 个）：DOCKERHUB_USERNAME · DOCKERHUB_TOKEN · CONFIG_APP_PRIVATE_KEY；仓库变量（2 个）：HARO_WEB_API_URL · CONFIG_APP_CLIENT_ID
+## ⛔ 需要的 secret（3 个；推 GHCR 用工作流自带的 GITHUB_TOKEN，不另设）：DOCKERHUB_USERNAME · DOCKERHUB_TOKEN · CONFIG_APP_PRIVATE_KEY；仓库变量（2 个）：HARO_WEB_API_URL · CONFIG_APP_CLIENT_ID
 ##   （后两个 CONFIG_APP_* 是只装在部署仓库的 GitHub App：每次发版现换一个只能写部署仓库、1 小时内有效的令牌）
 ## ============================================================
 name: release
@@ -40,6 +40,9 @@ permissions:
 env:
   IMAGE: docker.io/bukahou/haro-server
   WEB_IMAGE: docker.io/bukahou/haro-web
+  # 同时推到 GHCR（名字相同、内容同一份）。部署从哪边拉由部署仓库的 kustomization 决定（newName），这里只管两边都有
+  GHCR_IMAGE: ghcr.io/bukahou/haro-server
+  GHCR_WEB_IMAGE: ghcr.io/bukahou/haro-web
 
 jobs:
   ci:
@@ -116,6 +119,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      packages: write # 推 GHCR
       id-token: write
       attestations: write
     env:
@@ -129,6 +133,11 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       # 模型 → 构建并载入本机 docker（先不推）→ 检查镜像里的程序版本。和 ci 的 image 是同一个 action
       - name: 构建（先不推）
         uses: ./.github/actions/server-image
@@ -170,8 +179,18 @@ jobs:
         uses: ./.github/actions/server-image
         with:
           image: ${{ env.IMAGE }}
+          mirror-image: ${{ env.GHCR_IMAGE }}
           version: ${{ env.TAG }}
           push: "true"
+      - name: 核对两处是同一份（服务端）
+        env:
+          PUSHED: ${{ steps.push.outputs.digest }}
+        run: |
+          for ref in "${IMAGE}:${TAG}" "${IMAGE}:latest" "${GHCR_IMAGE}:${TAG}" "${GHCR_IMAGE}:latest"; do
+            got=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
+            echo "${ref}  ${got}"
+            [ "$got" = "$PUSHED" ] || { echo "::error::${ref} 的 digest 是 ${got}，应为刚推的 ${PUSHED}"; exit 1; }
+          done
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
@@ -183,6 +202,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      packages: write # 推 GHCR
       id-token: write
       attestations: write
     env:
@@ -204,6 +224,11 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: 构建（x86，先不推：给扫描用）
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -216,6 +241,7 @@ jobs:
           platforms: linux/amd64
           provenance: false
           load: true
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           tags: ${{ env.WEB_IMAGE }}:${{ env.TAG }}
           cache-from: type=gha,scope=haro-web
           cache-to: type=gha,scope=haro-web,mode=max
@@ -258,8 +284,24 @@ jobs:
           platforms: linux/amd64,linux/arm64
           provenance: false
           push: true
-          tags: ${{ env.WEB_IMAGE }}:${{ env.TAG }},${{ env.WEB_IMAGE }}:latest
+          # 多架构：GHCR 认总清单（index）上的注解来关联源码仓库，镜像配置里也留同样的 label
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          annotations: index:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: ${{ env.WEB_IMAGE }}:${{ env.TAG }},${{ env.WEB_IMAGE }}:latest,${{ env.GHCR_WEB_IMAGE }}:${{ env.TAG }},${{ env.GHCR_WEB_IMAGE }}:latest
           cache-from: type=gha,scope=haro-web
+      - name: 核对两处是同一份（网页）
+        env:
+          PUSHED: ${{ steps.push.outputs.digest }}
+        run: |
+          for ref in "${WEB_IMAGE}:${TAG}" "${WEB_IMAGE}:latest" "${GHCR_WEB_IMAGE}:${TAG}" "${GHCR_WEB_IMAGE}:latest"; do
+            got=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
+            echo "${ref}  ${got}"
+            [ "$got" = "$PUSHED" ] || { echo "::error::${ref} 的 digest 是 ${got}，应为刚推的 ${PUSHED}"; exit 1; }
+          done
+          # 两种架构都在（digest 相同 ⇒ 两处一样，查一处即可）
+          docker buildx imagetools inspect "${GHCR_WEB_IMAGE}:${TAG}" --format '{{json .Manifest}}' |
+            jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] | index("linux/amd64") != null and index("linux/arm64") != null' >/dev/null ||
+            { echo "::error::${GHCR_WEB_IMAGE}:${TAG} 缺 linux/amd64 或 linux/arm64"; exit 1; }
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.WEB_IMAGE }}
