@@ -187,14 +187,17 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 			server.writeProblem(w, r, http.StatusInternalServerError, appapi.ErrorCodeInternal, nil)
 		},
 	})
-	validator := middleware.OapiRequestValidatorWithOptions(spec, &middleware.Options{
-		// MultiError：一次查完所有参数和请求体，出错时把不对的几项都列出来（Problem 的 errors）
-		Options: openapi3filter.Options{AuthenticationFunc: server.authenticate, MultiError: true},
-		ErrorHandlerWithOpts: func(ctx context.Context, err error, w http.ResponseWriter, r *http.Request,
-			opts middleware.ErrorHandlerOpts) {
-			server.rejectRequest(w, r, opts.StatusCode, err)
-		},
-	})
+	// everyIssue：一次查完所有参数和请求体，出错时把不对的几项都列出来（Problem 的 errors）
+	validator := func(everyIssue bool) func(http.Handler) http.Handler {
+		return middleware.OapiRequestValidatorWithOptions(spec, &middleware.Options{
+			Options: openapi3filter.Options{AuthenticationFunc: server.authenticate, MultiError: everyIssue},
+			ErrorHandlerWithOpts: func(ctx context.Context, err error, w http.ResponseWriter, r *http.Request,
+				opts middleware.ErrorHandlerOpts) {
+				server.rejectRequest(w, r, opts.StatusCode, err)
+			},
+		})
+	}
+	gate := newLoginGate(spec, server)
 	generated := appapi.HandlerWithOptions(strict, appapi.StdHTTPServerOptions{BaseRouter: http.NewServeMux()})
 	mux.Handle(sendMessagePattern, limiter.wrap(http.HandlerFunc(server.sendMessage), server)) // 回答是流：不经生成的代码
 	mux.Handle(decidePattern, limiter.wrap(http.HandlerFunc(server.decideConfirmation), server))
@@ -208,7 +211,9 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 	mux.Handle(expenseAddImagePattern, limiter.wrap(http.HandlerFunc(server.addExpenseImage), server))
 	mux.Handle(expenseImageByIDPattern, limiter.wrap(http.HandlerFunc(server.getExpenseImageByID), server))
 	mux.Handle("GET "+ConnectorCallbackPath, limiter.wrap(http.HandlerFunc(server.finishConnectorAuthorization), server)) // 浏览器跳转
-	mux.Handle(PathPrefix, limiter.wrap(validator(generated), server))
+	// 同步日历的请求体大、条数多：遇到第一处不对就停（每一处都攒着的话，几十万条能吃掉上 GB 内存）
+	mux.Handle(syncPattern, limiter.wrap(gate.wrap(validator(false)(generated)), server))
+	mux.Handle(PathPrefix, limiter.wrap(gate.wrap(validator(true)(generated)), server))
 	// 跨域套在限流外面：被限流、出错的回答也带上跨域的头，网页版才读得到 429 / problem（预检由 cors 直接回）
 	withCrossOrigin, err := crossOrigin(spec, opts.WebURL, mux)
 	if err != nil {

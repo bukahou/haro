@@ -196,7 +196,8 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 	kit.briefers = append(kit.briefers, brain.BriefLines(kit.household.HolidayNote)) // 不是工具：关掉工具时照样有
 	var builtins []tools.Builtin                                                     // 内置工具按组开（HARO_TOOLS，不设 = 全开）
 	if settings.ToolGroupOn(config.ToolGroupMemory) {
-		store, err := notes.Open(ctx, settings.NotesDB)
+		household := func(person string) bool { return accounts.BillingAccountOf(person) == "" } // 管理员家的人（别的账号的人带着账号编号）
+		store, err := notes.Open(ctx, settings.NotesDB, notes.WithHousehold(household))
 		if err != nil {
 			return kit, err
 		}

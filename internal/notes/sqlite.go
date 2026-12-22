@@ -18,7 +18,17 @@ import (
 // SQLiteStore 是 Repository 的 SQLite 实现。时间按 UTC 的 Unix 秒存（迁移 2），给人看时才换成本地时间；
 // 记给谁、来源、常驻和向量表是迁移 3（记事并进记忆）。
 type SQLiteStore struct {
-	db *sql.DB
+	db        *sql.DB
+	household func(person string) bool // 是不是管理员家的人（看得到全家共用的）；nil = 不分账号，都是
+}
+
+// Option 是打开记事库时的设置。
+type Option func(*SQLiteStore)
+
+// WithHousehold 告诉记事库哪些人是管理员家的：全家共用的（person 为空，分账号之前记的）只给他们看、只让他们改。
+// 不设 = 不分账号，每个人都是。
+func WithHousehold(household func(person string) bool) Option {
+	return func(s *SQLiteStore) { s.household = household }
 }
 
 var _ Repository = (*SQLiteStore)(nil)
@@ -29,13 +39,31 @@ var _ Repository = (*SQLiteStore)(nil)
 var migrationFiles embed.FS
 
 // OpenSQLite 打开（必要时创建目录和文件）SQLite 数据库，并把表结构升到最新。
-func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
+func OpenSQLite(ctx context.Context, path string, options ...Option) (*SQLiteStore, error) {
 	db, err := sqliteschema.Open(ctx, path, migrationFiles,
 		sqliteschema.Options{Migrate: []goose.ProviderOption{goose.WithGoMigrations(unixTimeMigration)}})
 	if err != nil {
 		return nil, fmt.Errorf("打开记事本数据库 %s: %w", path, err)
 	}
-	return &SQLiteStore{db: db}, nil
+	store := &SQLiteStore{db: db}
+	for _, option := range options {
+		option(store)
+	}
+	return store, nil
+}
+
+// Owners 实现 Repository。
+func (s *SQLiteStore) Owners(person string) []string {
+	if s.household != nil && !s.household(person) {
+		return []string{person}
+	}
+	return []string{person, ""}
+}
+
+// owners 是 visible 的两个参数：看不到全家共用的人，两个都是他自己。
+func (s *SQLiteStore) owners(person string) (own, shared string) {
+	owners := s.Owners(person)
+	return owners[0], owners[len(owners)-1]
 }
 
 // Close 关闭数据库。
@@ -64,19 +92,20 @@ func (s *SQLiteStore) Save(ctx context.Context, note NewNote) (Note, error) {
 // noteColumns 是读一条记事的列（query 按这个顺序读）。
 const noteColumns = `id, content, created_at, deleted_at, person, source, resident`
 
-// visible 是「这个人能看到的」条件：自己的和全家共用的（参数：person）。
-const visible = `person IN (?, '')`
+// visible 是「这个人能看到的」条件（两个参数：owners(person)）。
+const visible = `person IN (?, ?)`
 
 // List 返回这个人能看到的最近 limit 条（没删掉的，新的在前）和一共有几条；before 不为 0 时从编号为 before 的那条之后接着
 // 往前（按同一个顺序：建的时间、编号）。
 func (s *SQLiteStore) List(ctx context.Context, person string, before int64, limit int) ([]Note, int, error) {
+	own, shared := s.owners(person)
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND `+visible, person).
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM notes WHERE deleted_at IS NULL AND `+visible, own, shared).
 		Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	query := `SELECT ` + noteColumns + ` FROM notes WHERE deleted_at IS NULL AND ` + visible
-	args := []any{person}
+	args := []any{own, shared}
 	if before > 0 {
 		query += ` AND (created_at, id) < (SELECT created_at, id FROM notes WHERE id = ?)`
 		args = append(args, before)
@@ -87,27 +116,31 @@ func (s *SQLiteStore) List(ctx context.Context, person string, before int64, lim
 
 // Search 返回这个人能看到的、内容里含有 text 的 limit 条（没删掉的，新的在前）。
 func (s *SQLiteStore) Search(ctx context.Context, person, text string, limit int) ([]Note, error) {
+	own, shared := s.owners(person)
 	return s.query(ctx, `SELECT `+noteColumns+` FROM notes WHERE deleted_at IS NULL AND `+visible+`
-		AND content LIKE ? ESCAPE '\' ORDER BY created_at DESC, id DESC LIMIT ?`, person, sqliteschema.ContainsPattern(text), limit)
+		AND content LIKE ? ESCAPE '\' ORDER BY created_at DESC, id DESC LIMIT ?`, own, shared, sqliteschema.ContainsPattern(text), limit)
 }
 
 // Deleted 返回这个人能看到的、最近删掉的 limit 条。
 func (s *SQLiteStore) Deleted(ctx context.Context, person string, limit int) ([]Note, error) {
+	own, shared := s.owners(person)
 	return s.query(ctx, `SELECT `+noteColumns+` FROM notes WHERE deleted_at IS NOT NULL AND `+visible+`
-		ORDER BY deleted_at DESC, id DESC LIMIT ?`, person, limit)
+		ORDER BY deleted_at DESC, id DESC LIMIT ?`, own, shared, limit)
 }
 
 // Resident 返回这个人能看到的常驻记事（没删掉的，新的在前），最多 limit 条。
 func (s *SQLiteStore) Resident(ctx context.Context, person string, limit int) ([]Note, error) {
+	own, shared := s.owners(person)
 	return s.query(ctx, `SELECT `+noteColumns+` FROM notes WHERE deleted_at IS NULL AND resident = 1 AND `+visible+`
-		ORDER BY created_at DESC, id DESC LIMIT ?`, person, limit)
+		ORDER BY created_at DESC, id DESC LIMIT ?`, own, shared, limit)
 }
 
 // Get 按编号取这个人能看到的几条（删掉的也给），按 ids 的顺序；没有的编号不出现。
 func (s *SQLiteStore) Get(ctx context.Context, person string, ids []int64) ([]Note, error) {
+	own, shared := s.owners(person)
 	byID := map[int64]Note{}
 	for _, id := range ids {
-		found, err := s.query(ctx, `SELECT `+noteColumns+` FROM notes WHERE id = ? AND `+visible, id, person)
+		found, err := s.query(ctx, `SELECT `+noteColumns+` FROM notes WHERE id = ? AND `+visible, id, own, shared)
 		if err != nil {
 			return nil, err
 		}
@@ -138,8 +171,9 @@ func (s *SQLiteStore) Restore(ctx context.Context, person string, id int64) (Not
 // mark 把这个人能看到的、满足 state 的那一条的 deleted_at 改成 deletedAt，交回改完的那一条；没有这样的一条时返回 ErrNotFound。
 // 改和读回是同一条语句（RETURNING）：出错就是出错（交回原来的错误），不会把「已经改了、读回时出错」说成「没有这一条」。
 func (s *SQLiteStore) mark(ctx context.Context, person string, id int64, state string, deletedAt sql.NullInt64) (Note, error) {
+	own, shared := s.owners(person)
 	notes, err := s.query(ctx, `UPDATE notes SET deleted_at = ? WHERE id = ? AND `+visible+` AND `+state+
-		` RETURNING `+noteColumns, deletedAt, id, person)
+		` RETURNING `+noteColumns, deletedAt, id, own, shared)
 	switch {
 	case err != nil:
 		return Note{}, err

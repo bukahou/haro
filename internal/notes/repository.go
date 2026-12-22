@@ -1,6 +1,6 @@
 // Package notes 是记事与记忆的存储（v10 D2 c，2026-11-22 裁定：记事并进记忆，一张表）。每一条标明记给谁（person：
 // 声纹认出的名字，空 = 全家共用，v10 之前记的都算）、来源（主人让记的 / 模型觉得该记的）、要不要每轮记着（常驻）。
-// 一个人只看得到、只改得了自己的和全家共用的。
+// 一个人只看得到、只改得了自己的；全家共用的只给管理员家的人（别的账号看不到，见 WithHousehold）。
 //
 // 对外：Open（按连接地址选实现，形同 database/sql.Open）+ Repository（接口）。现在只有 SQLite 实现。
 // 按意思检索不在这里：向量另存一张表，检索在 internal/memory。
@@ -79,6 +79,8 @@ type Repository interface {
 	Vector(ctx context.Context, id int64, model string) ([]float32, error)
 	// ErasePerson 删掉这个人记的全部（含删掉的、向量），彻底删账号时用。
 	ErasePerson(ctx context.Context, person string) error
+	// Owners 是这个人看得到谁名下的：自己的；管理员家的人再加上全家共用的（空，见 WithHousehold）。
+	Owners(person string) []string
 	Close() error
 }
 
@@ -86,9 +88,9 @@ type Repository interface {
 var ErrNotFound = errors.New("没有这条记录")
 
 // Open 按连接地址打开记事本存储：文件路径（或 sqlite:路径）→ SQLite。
-func Open(ctx context.Context, location string) (Repository, error) {
+func Open(ctx context.Context, location string, options ...Option) (Repository, error) {
 	if location == "" {
 		return nil, errors.New("没有指定记事本存储位置")
 	}
-	return OpenSQLite(ctx, strings.TrimPrefix(location, "sqlite:"))
+	return OpenSQLite(ctx, strings.TrimPrefix(location, "sqlite:"), options...)
 }

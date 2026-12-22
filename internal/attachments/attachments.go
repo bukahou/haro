@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"image/jpeg"
 	_ "image/png" // 注册 PNG 解码
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // 注册 WebP 解码
@@ -25,20 +27,34 @@ const (
 	jpegQuality = 85
 	// maxPixels 是解码前允许的最大像素数（宽 × 高）：挡住宽高写得极大、解码时吃光内存的图。
 	maxPixels = 50_000_000
+	// maxDecodedBytes 是解码时最多占多少内存：同样的像素数，每个像素占的字节能差十几倍（16 位的 PNG 是 8 字节，
+	// 渐进式的 JPEG 还要存下全部系数）。服务端的容器只有 512 MiB。
+	maxDecodedBytes = 240 << 20
 )
+
+// decoding 让图片一张一张解码：几张大图同时解会叠加。
+var decoding sync.Mutex
 
 // ErrUnsupported 是图片解不开或格式不认识（App 的接口回 400）。
 var ErrUnsupported = errors.New("图片格式不认识或解不开（只收 JPEG、PNG、WebP）")
 
+// errTooCostly 是解码要占的内存超过 maxDecodedBytes（同时也是 ErrUnsupported）。
+var errTooCostly = errors.New("解码要占的内存太多")
+
 // Normalize 把上传的图片解码、缩到长边不超过 MaxSide、存成 JPEG，返回 JPEG 和宽高。
 func Normalize(data []byte) (encoded []byte, width, height int, err error) {
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if config.Width <= 0 || config.Height <= 0 || config.Width*config.Height > maxPixels {
 		return nil, 0, 0, fmt.Errorf("%w: 尺寸 %dx%d 不行", ErrUnsupported, config.Width, config.Height)
 	}
+	if size := config.Width * config.Height * bytesPerPixel(data, format, config.ColorModel); size > maxDecodedBytes {
+		return nil, 0, 0, fmt.Errorf("%w: %w（要 %d MiB）", ErrUnsupported, errTooCostly, size>>20)
+	}
+	decoding.Lock()
+	defer decoding.Unlock()
 	decoded, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("%w: %v", ErrUnsupported, err)
@@ -122,4 +138,50 @@ func (f *Files) Remove(id string) error {
 		return err
 	}
 	return nil
+}
+
+// bytesPerPixel 是解码时每个像素最多占几个字节（往多里算）。
+func bytesPerPixel(data []byte, format string, model color.Model) int {
+	const progressiveJPEG = 15 // 三个分量各一份 32 位的系数，加上解出来的像素
+	if format == "jpeg" && isProgressiveJPEG(data) {
+		return progressiveJPEG
+	}
+	switch model {
+	case color.RGBA64Model, color.NRGBA64Model:
+		return 8
+	case color.Gray16Model:
+		return 2
+	case color.GrayModel:
+		return 1
+	case color.YCbCrModel:
+		return 3
+	}
+	if _, paletted := model.(color.Palette); paletted {
+		return 1
+	}
+	return 4
+}
+
+// isProgressiveJPEG 看 JPEG 的帧头是不是渐进式（SOF2）：帧头在图像数据之前，逐段跳过去找。
+func isProgressiveJPEG(data []byte) bool {
+	const (
+		marker, startOfScan = 0xFF, 0xDA
+		progressiveFrame    = 0xC2
+	)
+	for at := 2; at+4 <= len(data); {
+		if data[at] != marker {
+			return false
+		}
+		switch kind := data[at+1]; kind {
+		case progressiveFrame:
+			return true
+		case startOfScan:
+			return false
+		case marker: // 段之间的填充
+			at++
+			continue
+		}
+		at += 2 + int(data[at+2])<<8 + int(data[at+3])
+	}
+	return false
 }
