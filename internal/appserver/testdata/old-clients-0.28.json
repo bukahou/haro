@@ -1,0 +1,320 @@
+{
+ "conversations": [
+  {
+   "conversation_id": "\u003c编号\u003e",
+   "incognito": false,
+   "kind": "voice",
+   "last_text": null,
+   "title": null,
+   "updated_at": null
+  },
+  {
+   "conversation_id": "\u003c编号\u003e",
+   "incognito": false,
+   "kind": "chat",
+   "last_text": "新的回答。",
+   "title": "记事情的对话标题写得太长了要截掉一部分才",
+   "updated_at": "\u003c时刻\u003e"
+  }
+ ],
+ "search": [
+  {
+   "conversation_id": "\u003c编号\u003e",
+   "kind": "chat",
+   "title": "记事情的对话标题写得太长了要截掉一部分才",
+   "turn": {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "新的回答。",
+      "type": "text"
+     }
+    ],
+    "said": "最后一句",
+    "seq": 5,
+    "terminal": null,
+    "via": "app"
+   }
+  },
+  {
+   "conversation_id": "\u003c编号\u003e",
+   "kind": "chat",
+   "title": "记事情的对话标题写得太长了要截掉一部分才",
+   "turn": {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "incomplete",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "没写完（回答到了输出上限，后面的没有说出来）",
+      "type": "text"
+     }
+    ],
+    "said": "再写长一点",
+    "seq": 3,
+    "terminal": null,
+    "via": "app"
+   }
+  }
+ ],
+ "stream": [
+  {
+   "turn_id": "\u003c编号\u003e",
+   "type": "started"
+  },
+  {
+   "text": "一。",
+   "type": "text"
+  },
+  {
+   "status": "completed",
+   "type": "done"
+  }
+ ],
+ "stream_cut": [
+  {
+   "turn_id": "\u003c编号\u003e",
+   "type": "started"
+  },
+  {
+   "text": "没写完",
+   "type": "text"
+  },
+  {
+   "status": "incomplete",
+   "type": "done"
+  }
+ ],
+ "stream_failed": [
+  {
+   "turn_id": "\u003c编号\u003e",
+   "type": "started"
+  },
+  {
+   "text": "说了一半",
+   "type": "text"
+  },
+  {
+   "code": "generation_failed",
+   "message": "回答出错了，请再说一次。",
+   "type": "failed"
+  }
+ ],
+ "turns": {
+  "answering": false,
+  "next_after": null,
+  "next_before": null,
+  "turns": [
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "一。",
+      "type": "text"
+     }
+    ],
+    "said": "第一句",
+    "seq": 1,
+    "terminal": null,
+    "via": "app"
+   },
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "第一段第二段。",
+      "type": "text"
+     }
+    ],
+    "said": "写长一点",
+    "seq": 2,
+    "terminal": null,
+    "via": "app"
+   },
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "incomplete",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "没写完（回答到了输出上限，后面的没有说出来）",
+      "type": "text"
+     }
+    ],
+    "said": "再写长一点",
+    "seq": 3,
+    "terminal": null,
+    "via": "app"
+   },
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "failed",
+    "ending_note": "出错了，没有答完",
+    "reply": [
+     {
+      "text": "说了一半",
+      "type": "text"
+     }
+    ],
+    "said": "会出错的",
+    "seq": 4,
+    "terminal": null,
+    "via": "app"
+   },
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "新的回答。",
+      "type": "text"
+     }
+    ],
+    "said": "最后一句",
+    "seq": 5,
+    "terminal": null,
+    "via": "app"
+   }
+  ]
+ },
+ "turns_after": {
+  "answering": false,
+  "next_after": null,
+  "next_before": null,
+  "turns": [
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "failed",
+    "ending_note": "出错了，没有答完",
+    "reply": [
+     {
+      "text": "说了一半",
+      "type": "text"
+     }
+    ],
+    "said": "会出错的",
+    "seq": 4,
+    "terminal": null,
+    "via": "app"
+   },
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "新的回答。",
+      "type": "text"
+     }
+    ],
+    "said": "最后一句",
+    "seq": 5,
+    "terminal": null,
+    "via": "app"
+   }
+  ]
+ },
+ "turns_change": {
+  "answering": false,
+  "next_after": null,
+  "next_before": null,
+  "turns": [
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "一。",
+      "type": "text"
+     }
+    ],
+    "said": "第一句",
+    "seq": 1,
+    "terminal": null,
+    "via": "app"
+   },
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "第一段第二段。",
+      "type": "text"
+     }
+    ],
+    "said": "写长一点",
+    "seq": 2,
+    "terminal": null,
+    "via": "app"
+   },
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "incomplete",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "没写完（回答到了输出上限，后面的没有说出来）",
+      "type": "text"
+     }
+    ],
+    "said": "再写长一点",
+    "seq": 3,
+    "terminal": null,
+    "via": "app"
+   },
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "failed",
+    "ending_note": "出错了，没有答完",
+    "reply": [
+     {
+      "text": "说了一半",
+      "type": "text"
+     }
+    ],
+    "said": "会出错的",
+    "seq": 4,
+    "terminal": null,
+    "via": "app"
+   },
+   {
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "text": "新的回答。",
+      "type": "text"
+     }
+    ],
+    "said": "最后一句",
+    "seq": 5,
+    "terminal": null,
+    "via": "app"
+   }
+  ]
+ }
+}

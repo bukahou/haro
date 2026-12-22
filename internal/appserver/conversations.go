@@ -8,8 +8,10 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
@@ -36,6 +38,10 @@ type Chat interface {
 	Decide(ctx context.Context, speaker chat.Speaker, thread, actionID string, confirm bool, language string) (*chat.Turn, error)
 	Confirmation(person, thread, actionID string) (brain.ConfirmationRecord, bool)
 	Retry(ctx context.Context, speaker chat.Speaker, thread, actionID, language string) (brain.ConfirmationRecord, error)
+	// Revise 换掉最后一轮的回答（重新回答、接着写）；RevisionBlocks 是那一轮现在为什么不能（空 = 能）；Versions 是换掉了的回答
+	Revise(ctx context.Context, speaker chat.Speaker, thread string, request brain.RevisionRequest, language string) (*chat.Turn, error)
+	RevisionBlocks(person, thread string, turn conversationstore.RecordedTurn) (regenerate, continueAnswer brain.RevisionBlock)
+	Versions(ctx context.Context, person, thread string, seq int64) ([]conversationstore.TurnVersion, error)
 	AwaitingConfirmations(person string) ([]brain.ConfirmationRecord, error)
 	Answering(person, thread string) bool
 	Upload(ctx context.Context, person, thread string, data []byte) (conversationstore.Attachment, error)
@@ -185,6 +191,9 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 	for _, turn := range recorded {
 		page.Turns = append(page.Turns, writer.turn(ctx, thread, turn))
 	}
+	if last := len(recorded) - 1; last >= 0 && request.Params.Before == nil && (request.Params.After == nil || len(recorded) < pageSize) {
+		s.offerRevisions(ctx, account.OwnerPerson, thread, recorded[last], &page.Turns[last]) // 这条对话的最后一轮
+	}
 	switch {
 	case len(recorded) < pageSize:
 	case request.Params.After != nil: // 新的可能还没给完：接着从这一页最后一轮往后取
@@ -214,8 +223,7 @@ func (s *Server) turnWriter(ctx context.Context, account accounts.Account, block
 
 // turn 是给 App 看的一轮：主人说的（系统附注不算）、haro 的回答（文字、调用了的工具和给人看的说明、卡片，按顺序）、怎么结束的。
 func (w *turnWriter) turn(ctx context.Context, thread string, turn conversationstore.RecordedTurn) appapi.Turn {
-	s, language := w.server, w.changes.language
-	reply := appapi.Turn{Seq: turn.Seq, Reply: []appapi.ReplyBlock{}}
+	reply := appapi.Turn{Seq: turn.Seq}
 	if turn.Via != "" {
 		via := appapi.TurnVia(turn.Via)
 		reply.Via = &via
@@ -227,36 +235,19 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 		at := turn.At
 		reply.At = &at
 	}
+	if !turn.AnsweredAt.IsZero() {
+		answered := turn.AnsweredAt
+		reply.AnsweredAt = &answered
+	}
+	versions := turn.Versions
+	reply.Versions = &versions
 	var said []string
 	for _, message := range turn.Messages {
-		switch {
-		case message.Role == brain.RoleUser && !message.Synthetic && message.Text != "":
+		if message.Role == brain.RoleUser && !message.Synthetic && message.Text != "" {
 			said = append(said, message.Text)
-		case message.Role == brain.RoleAssistant:
-			for _, call := range message.ToolCalls {
-				name, label := call.Name, s.opts.Phrases.ToolLabel(language, call, "")
-				reply.Reply = append(reply.Reply, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeTool, Tool: &name, Label: &label})
-			}
-			if text := brain.WithoutEmotionTags(message.Text); text != "" { // 历史里存的是模型的原话（含情绪标记）
-				block := appapi.ReplyBlock{Type: appapi.ReplyBlockTypeText, Text: &text}
-				if message.StandIn {
-					block.Placeholder = &message.StandIn
-				}
-				reply.Reply = append(reply.Reply, block)
-			}
-		case message.Role == brain.RoleTool:
-			if message.Card != nil && (w.blocks.has(blockChange) || turn.Via != brain.ViaTerminal) {
-				reply.Reply = append(reply.Reply, s.cardBlock(ctx, w.person, thread, *message.Card))
-			}
-			for _, ref := range message.Changes {
-				if !w.blocks.shows(ref) {
-					continue
-				}
-				change := w.changes.card(ctx, ref)
-				reply.Reply = append(reply.Reply, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeChange, Change: &change})
-			}
 		}
 	}
+	reply.Reply = w.replyBlocks(ctx, thread, turn.Via, turn.Messages)
 	if len(said) > 0 {
 		text := strings.Join(said, "\n")
 		reply.Said = &text
@@ -267,11 +258,50 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 			reply.Attachment = &attachment
 		}
 	}
-	reply.Ending = optional(string(turn.Ending))
-	if turn.Ending == brain.EndingStopped || turn.Ending == brain.EndingFailed { // 到了输出上限的，回答的最后已经写明
-		reply.EndingNote = optional(s.texts.say(language, "turn.ending."+string(turn.Ending), nil))
-	}
+	reply.Ending, reply.EndingNote = w.ending(turn.Ending)
 	return reply
+}
+
+// ending 是怎么结束的、没说完时给人看的一句（到了输出上限的，回答的最后已经写明）。
+func (w *turnWriter) ending(ending brain.TurnEnding) (value, note *string) {
+	if ending == brain.EndingStopped || ending == brain.EndingFailed {
+		note = optional(w.server.texts.say(w.changes.language, "turn.ending."+string(ending), nil))
+	}
+	return optional(string(ending)), note
+}
+
+// replyBlocks 是一份回答里的文字、调用了的工具、卡片，按顺序；via 是这一轮从哪来。
+func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messages []brain.ChatMessage) []appapi.ReplyBlock {
+	s, language, blocks := w.server, w.changes.language, []appapi.ReplyBlock{}
+	for _, message := range messages {
+		switch {
+		case message.Role == brain.RoleAssistant:
+			for _, call := range message.ToolCalls {
+				name, label := call.Name, s.opts.Phrases.ToolLabel(language, call, "")
+				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeTool, Tool: &name, Label: &label})
+			}
+			if text := brain.WithoutEmotionTags(message.Text); text != "" { // 历史里存的是模型的原话（含情绪标记）
+				block := appapi.ReplyBlock{Type: appapi.ReplyBlockTypeText, Text: &text}
+				if message.StandIn {
+					block.Placeholder = &message.StandIn
+				}
+				block.TailNote = optional(message.Text[len(message.Text)-message.SystemTail:])
+				blocks = append(blocks, block)
+			}
+		case message.Role == brain.RoleTool:
+			if message.Card != nil && (w.blocks.has(blockChange) || via != brain.ViaTerminal) {
+				blocks = append(blocks, s.cardBlock(ctx, w.person, thread, *message.Card))
+			}
+			for _, ref := range message.Changes {
+				if !w.blocks.shows(ref) {
+					continue
+				}
+				change := w.changes.card(ctx, ref)
+				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeChange, Change: &change})
+			}
+		}
+	}
+	return blocks
 }
 
 // terminalNames 是这个账号现在的终端的名字（编号 → 名字）。读不出来只记日志、不给名字：对话照样看得了。
@@ -369,8 +399,14 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var message appapi.MessageSend
-	if err := json.NewDecoder(r.Body).Decode(&message); err != nil || strings.TrimSpace(message.Text) == "" ||
-		len([]rune(message.Text)) > maxMessageRunes {
+	err := json.NewDecoder(r.Body).Decode(&message)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) || err == nil && utf8.RuneCountInString(message.Text) > maxMessageRunes {
+		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{{pointer: []string{"text"}, rule: "maxLength",
+			values: map[string]string{"limit": strconv.Itoa(maxMessageRunes)}}}))
+		return
+	}
+	if err != nil || strings.TrimSpace(message.Text) == "" {
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "text"})
 		return
 	}
@@ -471,7 +507,10 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.T
 }
 
 // maxMessageRunes 是一句最多几个字（和契约 MessageSend.text 的 maxLength 一致，测试守着）。
-const maxMessageRunes = 4000
+const maxMessageRunes = 30_000
+
+// messageMaxBytes 是说一句的请求体的上限：一个字最多 12 字节（写成两个 \\uXXXX 的那种），加上别的几项。
+const messageMaxBytes = maxMessageRunes*12 + 4<<10
 
 // eventWriter 把 person 在 thread 这条对话里的一轮写成给 App 的事件。
 type eventWriter struct {
@@ -525,7 +564,13 @@ func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEve
 			text = "problem.model_refused"
 		}
 		message := s.texts.say(languageFrom(ctx), text, nil)
+		if event.Revision != nil && event.Reason != realtimeproto.ReasonModelRefused {
+			message = s.revisionFailure(languageFrom(ctx), *event.Revision)
+		}
 		out.Code, out.Message = optional(string(code)), &message
+	}
+	if event.Revision != nil {
+		out.TurnChanged = &event.Revision.Changed
 	}
 	return out
 }

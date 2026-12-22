@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
 import type { Change } from './change';
 import type { ChatEventStatus } from './chatEventStatus';
@@ -47,4 +47,6 @@ export interface ChatEvent {
   code?: string;
   /** failed：给人看的说明（按 Accept-Language）；code 是 generation_failed（模型出错）或 internal */
   message?: string;
+  /** done、failed：重新回答、接着写的流里才有：存着的这一轮变了没有。false = 原来的回答还在 */
+  turn_changed?: boolean;
 }

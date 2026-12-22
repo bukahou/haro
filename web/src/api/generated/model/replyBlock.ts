@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
 import type { Change } from './change';
 import type { ConfirmationCard } from './confirmationCard';
@@ -40,4 +40,10 @@ export interface ReplyBlock {
   change?: Change;
   /** type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它 */
   placeholder?: boolean;
+  /**
+     * type = text：`text` 的末尾由系统补的那句说明的原文（到了输出上限，没说完）；没有是 null。`text` 里照样带着它：
+     * 认得这一项的客户端把它从 `text` 末尾去掉，另外显示，接着写的文字接在去掉以后的后面
+     * @nullable
+     */
+  tail_note?: string | null;
 }

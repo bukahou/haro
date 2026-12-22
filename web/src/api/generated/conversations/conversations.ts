@@ -20,22 +20,26 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
 import type {
   AttachmentInfo,
   ChatEvent,
   ConfirmationCard,
   ConfirmationDecision,
+  ContinueTurnParams,
   Conversation,
   ConversationCreate,
   DecideConfirmationParams,
   FoundTurn,
   ListTurnsParams,
   MessageSend,
+  RegenerateTurn,
+  RegenerateTurnParams,
   SearchTurnsParams,
   SendMessageParams,
-  TurnPage
+  TurnPage,
+  TurnVersions
 } from '../model';
 
 import { apiRequest } from '../../request';
@@ -161,6 +165,58 @@ export const retryConfirmation = (
       );
     }
   /**
+ * 用当时那句话从头再答一次，换掉这一轮的回答（`seq`、`at` 不变），不加新的一轮；换掉的那份用 listTurnVersions 取。
+ * 能不能点看 `Turn.regenerate`；真的点了以后服务端再核对一遍，不能时回 409，`detail` 写明原因，什么都没动。
+ * 流和 sendMessage 的一样（`started` 里的 turn_id 照样用来停止）。最后的 `done` / `failed` 带 `turn_changed`：
+ * true = 换成新的了；false = 停下了、没答成，原来的回答还在（`failed` 的 `message` 写明原因）。不管哪种，结束以后重新取这一轮
+ * （`listTurns` 带 `after` = seq - 1）；断线的也这样取。
+ * @summary 重新回答最后一轮；新的回答以 Server-Sent Events 流回来
+ */
+export const regenerateTurn = (
+    conversationId: string,
+    seq: number,
+    regenerateTurnBody?: RegenerateTurn,
+    params?: RegenerateTurnParams,
+ ) => {
+      return apiRequest<ChatEvent>(
+      {url: `/api/v1/conversations/${conversationId}/turns/${seq}/regenerate`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: regenerateTurnBody,
+        params
+    },
+      );
+    }
+  /**
+ * 接在同一轮的回答后面，不加新的一轮、不留旧版本。能不能点看 `Turn.continue_writing`；不能时回 409，`detail` 写明原因。
+ * 流里的 `text` 接在这一轮最后一段文字后面（先从末尾去掉 `ReplyBlock.tail_note`），从断开的地方直接往下写，要换行的自己带着换行。
+ * `done` 的 `status`：completed = 写完了；incomplete = 又到了上限，还能再接（次数有上限）；cancelled = 停下了。停下、`failed` 时已经写出来的留着，
+ * 还能再接；`turn_changed` 是 false = 一个字都没写出来，和原来一样。结束以后重新取这一轮。
+ * @summary 接着写到输出上限停下的最后一轮；写出来的以 Server-Sent Events 流回来
+ */
+export const continueTurn = (
+    conversationId: string,
+    seq: number,
+    params?: ContinueTurnParams,
+ ) => {
+      return apiRequest<ChatEvent>(
+      {url: `/api/v1/conversations/${conversationId}/turns/${seq}/continue`, method: 'POST',
+        params
+    },
+      );
+    }
+  /**
+ * @summary 这一轮换掉了的回答（重新回答以前的），旧的在前；现在的那份在 listTurns 里
+ */
+export const listTurnVersions = (
+    conversationId: string,
+    seq: number,
+ ) => {
+      return apiRequest<TurnVersions>(
+      {url: `/api/v1/conversations/${conversationId}/turns/${seq}/versions`, method: 'GET'
+    },
+      );
+    }
+  /**
  * @summary 停止正在答的这一轮（已经说出来的留着）
  */
 export const stopTurn = (
@@ -218,6 +274,9 @@ export type ListTurnsResult = NonNullable<Awaited<ReturnType<typeof listTurns>>>
 export type SendMessageResult = NonNullable<Awaited<ReturnType<typeof sendMessage>>>
 export type DecideConfirmationResult = NonNullable<Awaited<ReturnType<typeof decideConfirmation>>>
 export type RetryConfirmationResult = NonNullable<Awaited<ReturnType<typeof retryConfirmation>>>
+export type RegenerateTurnResult = NonNullable<Awaited<ReturnType<typeof regenerateTurn>>>
+export type ContinueTurnResult = NonNullable<Awaited<ReturnType<typeof continueTurn>>>
+export type ListTurnVersionsResult = NonNullable<Awaited<ReturnType<typeof listTurnVersions>>>
 export type StopTurnResult = NonNullable<Awaited<ReturnType<typeof stopTurn>>>
 export type UploadAttachmentResult = NonNullable<Awaited<ReturnType<typeof uploadAttachment>>>
 export type GetAttachmentResult = NonNullable<Awaited<ReturnType<typeof getAttachment>>>

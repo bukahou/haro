@@ -2,6 +2,7 @@ package brain_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"iter"
@@ -181,6 +182,7 @@ func TestRegenerateReplacesTheLastAnswer(t *testing.T) {
 	if err := c.store.ReplaceGenerated(t.Context(), "主人", nil, 2, time.Now(), nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	started := time.Now()
 	text, done, outcome := c.revise(brain.Regenerate, 2)
 	if text != "新的回答：橘子。" || done.Status != realtimeproto.StatusCompleted || outcome != (brain.RevisionOutcome{Changed: true}) {
 		t.Fatalf("%q %+v %+v", text, done, outcome)
@@ -217,6 +219,12 @@ func TestRegenerateReplacesTheLastAnswer(t *testing.T) {
 	}
 	if pool, _ := c.store.BackstoryOf(t.Context(), "主人"); pool.MergedSeq != 1 {
 		t.Errorf("已经并进背景记录的，下次照新的再并：%d", pool.MergedSeq)
+	}
+	if err := c.store.ReplaceGenerated(t.Context(), "主人", nil, 2, started, nil, time.Now()); err != nil { // 换之前读的那几轮，这时才写回
+		t.Fatal(err)
+	}
+	if pool, _ := c.store.BackstoryOf(t.Context(), "主人"); pool.MergedSeq != 1 {
+		t.Errorf("并进去的是换掉的那份，不算并过：%d", pool.MergedSeq)
 	}
 	c.say("第三句")
 	if texts := userTexts(c.model.LastRequest()); !slices.Equal(texts, []string{"第一句", "第二句", "第三句"}) {
@@ -462,6 +470,26 @@ func TestVersionsAreCapped(t *testing.T) {
 	}
 	if left := c.versions(1); len(left) != 0 {
 		t.Errorf("彻底删账号时一起删：%v", left)
+	}
+}
+
+// 退回旧版以后彻底删账号：旧版不认识旧版本这张表，删完整记录的行时跟着删掉。
+func TestVersionsGoWithTheTranscript(t *testing.T) {
+	c := newTypedChat(t, brain.Options{}, braintest.Say("旧的"), braintest.Say("新的"))
+	c.say("第一句")
+	c.revise(brain.Regenerate, 1)
+	if len(c.versions(1)) != 1 {
+		t.Fatal("对照：换过一次")
+	}
+	execOn(t, c.path, `DELETE FROM transcript WHERE person = '主人'`)
+	db, err := sql.Open("sqlite", "file:"+c.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var left int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM turn_versions`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("还剩 %d 份 %v", left, err)
 	}
 }
 

@@ -20,8 +20,9 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
+import type { AnswerAction } from './answerAction';
 import type { ReplyBlock } from './replyBlock';
 import type { TurnEnding } from './turnEnding';
 import type { TurnTerminal } from './turnTerminal';
@@ -59,4 +60,16 @@ export interface Turn {
      * @nullable
      */
   ending_note?: string | null;
+  /**
+     * 回答换过（重新回答、接着写）时，现在这份是什么时候定下的；没换过、0.29.0 之前的服务端是 null。
+     * 别的设备换了回答，手上这一轮的 seq 不变，看它变没变就知道要不要重画
+     * @nullable
+     */
+  answered_at?: string | null;
+  /** 留着几份换掉的回答（用 listTurnVersions 取）；没有是 0 */
+  versions?: number;
+  /** 「重新回答」这个按钮；null = 不显示（不是这条对话的最后一轮，或者家里说的）。搜索的结果里总是 null */
+  regenerate?: AnswerAction | null;
+  /** 「接着写」这个按钮；null = 不显示（不是最后一轮，或者不是到输出上限停下的）。搜索的结果里总是 null */
+  continue_writing?: AnswerAction | null;
 }

@@ -158,7 +158,7 @@ type RecordedTurn struct {
 	// AnsweredAt：回答换过（重新回答、接着写）时，现在这份是什么时候定下的；零值 = 没换过
 	AnsweredAt time.Time
 	Continued  int // 接着写过几次
-	Versions   int // 留着几份换掉的回答（只有翻对话时有）
+	Versions   int // 留着几份换掉的回答
 }
 
 // ThreadTurns 往前翻一条对话的完整记录：编号小于 before 的最近 limit 轮（before 为 0 = 从最新的开始），旧的在前。

@@ -217,6 +217,8 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 	generated := appapi.HandlerWithOptions(strict, appapi.StdHTTPServerOptions{BaseRouter: http.NewServeMux()})
 	mux.Handle(sendMessagePattern, limiter.wrap(http.HandlerFunc(server.sendMessage), server)) // 回答是流：不经生成的代码
 	mux.Handle(decidePattern, limiter.wrap(http.HandlerFunc(server.decideConfirmation), server))
+	mux.Handle(regeneratePattern, limiter.wrap(server.reviseTurn(brain.Regenerate), server))
+	mux.Handle(continuePattern, limiter.wrap(server.reviseTurn(brain.ContinueAnswer), server))
 	mux.Handle(uploadPattern, limiter.wrap(http.HandlerFunc(server.uploadAttachment), server)) // 请求体是图片：不经生成的代码
 	mux.Handle(attachmentPattern, limiter.wrap(http.HandlerFunc(server.getAttachment), server))
 	mux.Handle(receiptUploadPattern, limiter.wrap(http.HandlerFunc(server.uploadReceipt), server))
@@ -246,11 +248,12 @@ var largeBodies = func() *http.ServeMux {
 	routes.Handle(receiptAddImagePattern, http.NotFoundHandler())
 	routes.Handle(expenseAddImagePattern, http.NotFoundHandler())
 	routes.Handle(syncPattern, http.NotFoundHandler())
+	routes.Handle(sendMessagePattern, http.NotFoundHandler())
 	return routes
 }()
 
 // bodyLimit 是这个请求的请求体上限：传一张图片的 attachmentMaxBytes，交一笔（最多几张图，multipart）的乘上张数再留点余量，
-// 同步系统日历的 syncMaxBytes，其余 maxBodyBytes。
+// 同步系统日历的 syncMaxBytes，说一句的 messageMaxBytes，其余 maxBodyBytes。
 func bodyLimit(r *http.Request) int64 {
 	switch _, pattern := largeBodies.Handler(r); pattern {
 	case uploadPattern, receiptAddImagePattern, expenseAddImagePattern:
@@ -259,6 +262,8 @@ func bodyLimit(r *http.Request) int64 {
 		return attachmentMaxBytes*expenses.MaxImages + maxBodyBytes // multipart 的分隔、各部分的头
 	case syncPattern:
 		return syncMaxBytes
+	case sendMessagePattern:
+		return messageMaxBytes
 	}
 	return maxBodyBytes
 }

@@ -20,13 +20,14 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
 
 export * from './acceptLanguageParameter';
 export * from './accountStatus';
 export * from './accountSummary';
 export * from './accountUpdate';
+export * from './answerAction';
 export * from './attachmentInfo';
 export * from './backstory';
 export * from './backstoryItem';
@@ -75,6 +76,7 @@ export * from './connectorToolChange';
 export * from './connectorToolChanges';
 export * from './connectorUnreachableResponse';
 export * from './connectorUnsupportedResponse';
+export * from './continueTurnParams';
 export * from './conversation';
 export * from './conversationCreate';
 export * from './conversationKind';
@@ -174,6 +176,8 @@ export * from './receiptField';
 export * from './receiptItemField';
 export * from './receiptStatus';
 export * from './refreshRequest';
+export * from './regenerateTurn';
+export * from './regenerateTurnParams';
 export * from './replyBlock';
 export * from './replyBlockType';
 export * from './researchCard';
@@ -214,6 +218,8 @@ export * from './turnEnding';
 export * from './turnPage';
 export * from './turnRef';
 export * from './turnTerminal';
+export * from './turnVersion';
+export * from './turnVersions';
 export * from './turnVia';
 export * from './unauthorizedResponse';
 export * from './unavailableFeature';

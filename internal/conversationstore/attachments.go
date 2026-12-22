@@ -91,7 +91,8 @@ func (s *SQLiteStore) TurnsBySeq(ctx context.Context, person string, seqs []int6
 }
 
 // foundTurnsQuery 是 foundTurns 要的那几列。
-const foundTurnsQuery = `SELECT t.thread, t.seq, t.at, t.messages, t.via, t.terminal_id, t.ending FROM transcript t`
+const foundTurnsQuery = `SELECT t.thread, t.seq, t.at, t.messages, t.via, t.terminal_id, t.ending, t.answered_at, t.continued,
+	(SELECT COUNT(*) FROM turn_versions v WHERE v.person = t.person AND v.seq = t.seq) FROM transcript t`
 
 // foundTurns 读几轮，query 用 foundTurnsQuery 开头。
 func (s *SQLiteStore) foundTurns(ctx context.Context, query string, args ...any) ([]FoundTurn, error) {
@@ -105,9 +106,11 @@ func (s *SQLiteStore) foundTurns(ctx context.Context, query string, args ...any)
 		var turn FoundTurn
 		var at sql.NullInt64
 		var data string
-		if err := rows.Scan(&turn.Thread, &turn.Seq, &at, &data, &turn.Via, &turn.TerminalID, &turn.Ending); err != nil {
+		var answer answerColumns
+		if err := rows.Scan(&turn.Thread, &turn.Seq, &at, &data, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Versions); err != nil {
 			return nil, fmt.Errorf("找对话: %w", err)
 		}
+		turn.AnsweredAt, _ = answer.values()
 		if at.Valid {
 			turn.At = time.Unix(at.Int64, 0).UTC()
 		}

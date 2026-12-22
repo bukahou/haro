@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.28.0
+  version: 0.29.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -630,6 +630,112 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/conversations/{conversationId}/turns/{seq}/regenerate:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - $ref: '#/components/parameters/TurnSeq'
+    post:
+      tags: [conversations]
+      operationId: regenerateTurn
+      summary: 重新回答最后一轮；新的回答以 Server-Sent Events 流回来
+      description: |
+        用当时那句话从头再答一次，换掉这一轮的回答（`seq`、`at` 不变），不加新的一轮；换掉的那份用 listTurnVersions 取。
+        能不能点看 `Turn.regenerate`；真的点了以后服务端再核对一遍，不能时回 409，`detail` 写明原因，什么都没动。
+        流和 sendMessage 的一样（`started` 里的 turn_id 照样用来停止）。最后的 `done` / `failed` 带 `turn_changed`：
+        true = 换成新的了；false = 停下了、没答成，原来的回答还在（`failed` 的 `message` 写明原因）。不管哪种，结束以后重新取这一轮
+        （`listTurns` 带 `after` = seq - 1）；断线的也这样取。
+      parameters:
+        - name: blocks
+          in: query
+          required: false
+          description: 同 sendMessage 的 blocks
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegenerateTurn'
+      responses:
+        '200':
+          description: 事件流
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/ChatEvent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/conversations/{conversationId}/turns/{seq}/continue:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - $ref: '#/components/parameters/TurnSeq'
+    post:
+      tags: [conversations]
+      operationId: continueTurn
+      summary: 接着写到输出上限停下的最后一轮；写出来的以 Server-Sent Events 流回来
+      description: |
+        接在同一轮的回答后面，不加新的一轮、不留旧版本。能不能点看 `Turn.continue_writing`；不能时回 409，`detail` 写明原因。
+        流里的 `text` 接在这一轮最后一段文字后面（先从末尾去掉 `ReplyBlock.tail_note`），从断开的地方直接往下写，要换行的自己带着换行。
+        `done` 的 `status`：completed = 写完了；incomplete = 又到了上限，还能再接（次数有上限）；cancelled = 停下了。停下、`failed` 时已经写出来的留着，
+        还能再接；`turn_changed` 是 false = 一个字都没写出来，和原来一样。结束以后重新取这一轮。
+      parameters:
+        - name: blocks
+          in: query
+          required: false
+          description: 同 sendMessage 的 blocks
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 事件流
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/ChatEvent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/conversations/{conversationId}/turns/{seq}/versions:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - $ref: '#/components/parameters/TurnSeq'
+    get:
+      tags: [conversations]
+      operationId: listTurnVersions
+      summary: 这一轮换掉了的回答（重新回答以前的），旧的在前；现在的那份在 listTurns 里
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 换掉了的回答；没换过是空的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TurnVersions'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/conversations/{conversationId}/turns/{turnId}/stop:
     parameters:
       - $ref: '#/components/parameters/ConversationId'
@@ -2732,6 +2838,15 @@ components:
       schema:
         type: integer
         format: int64
+    TurnSeq:
+      name: seq
+      in: path
+      required: true
+      description: 哪一轮（Turn.seq）
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
     ConversationId:
       name: conversationId
       in: path
@@ -4281,6 +4396,84 @@ components:
           type: string
           nullable: true
           description: 没说完时给人看的一句（例如「停下了，没有说完」），放在这一轮的最后；说完的、不知道的、incomplete（回答的最后已经写明）是 null
+        answered_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            回答换过（重新回答、接着写）时，现在这份是什么时候定下的；没换过、0.29.0 之前的服务端是 null。
+            别的设备换了回答，手上这一轮的 seq 不变，看它变没变就知道要不要重画
+        versions:
+          type: integer
+          description: 留着几份换掉的回答（用 listTurnVersions 取）；没有是 0
+        regenerate:
+          nullable: true
+          description: 「重新回答」这个按钮；null = 不显示（不是这条对话的最后一轮，或者家里说的）。搜索的结果里总是 null
+          allOf:
+            - $ref: '#/components/schemas/AnswerAction'
+        continue_writing:
+          nullable: true
+          description: 「接着写」这个按钮；null = 不显示（不是最后一轮，或者不是到输出上限停下的）。搜索的结果里总是 null
+          allOf:
+            - $ref: '#/components/schemas/AnswerAction'
+    AnswerAction:
+      type: object
+      description: 对这一轮的回答能做的一件事
+      required: [available, reason]
+      properties:
+        available:
+          type: boolean
+          description: 现在能不能点
+        reason:
+          type: string
+          nullable: true
+          description: 不能点的原因，写好的一句；能点是 null
+    RegenerateTurn:
+      type: object
+      description: 重新回答的选项。现在没有可选的，可以不带；以后加（例如换一档更强的模型来答），不认识的字段忽略
+    TurnVersions:
+      type: object
+      required: [versions, kept_max]
+      properties:
+        versions:
+          type: array
+          description: 旧的在前
+          items:
+            $ref: '#/components/schemas/TurnVersion'
+        kept_max:
+          type: integer
+          description: 一轮最多留几份，多了去掉最旧的
+    TurnVersion:
+      type: object
+      description: 换掉了的一份回答
+      required: [version, at, reply, ending, ending_note, cost_label]
+      properties:
+        version:
+          type: integer
+          description: 这一轮的第几份（1 起；去掉最旧的以后不重新编号）
+        at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 什么时候答的
+        reply:
+          type: array
+          description: 和 Turn.reply 同样的写法；里面的卡片显示的是现在的样子
+          items:
+            $ref: '#/components/schemas/ReplyBlock'
+        ending:
+          nullable: true
+          description: 怎么结束的（同 Turn.ending）
+          allOf:
+            - $ref: '#/components/schemas/TurnEnding'
+        ending_note:
+          type: string
+          nullable: true
+          description: 同 Turn.ending_note
+        cost_label:
+          type: string
+          nullable: true
+          description: 花了多少，写好的（例如「约 0.05 JPY」）；不知道的是 null
     TurnEnding:
       type: string
       description: completed = 说完了；stopped = 被打断、主人停下的；failed = 出错了；incomplete = 到了输出上限，没说完。以后可能加新的值
@@ -4325,6 +4518,12 @@ components:
         placeholder:
           type: boolean
           description: type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它
+        tail_note:
+          type: string
+          nullable: true
+          description: |
+            type = text：`text` 的末尾由系统补的那句说明的原文（到了输出上限，没说完）；没有是 null。`text` 里照样带着它：
+            认得这一项的客户端把它从 `text` 末尾去掉，另外显示，接着写的文字接在去掉以后的后面
     ResearchCard:
       type: object
       description: 派出去的后台调查（进度和结论用 getResearchTask 取）
@@ -4598,7 +4797,7 @@ components:
         text:
           type: string
           minLength: 1
-          maxLength: 4000
+          maxLength: 30000
         attachment:
           type: string
           nullable: true
@@ -4650,6 +4849,10 @@ components:
         message:
           type: string
           description: failed：给人看的说明（按 Accept-Language）；code 是 generation_failed（模型出错）或 internal
+        turn_changed:
+          type: boolean
+          description: |
+            done、failed：重新回答、接着写的流里才有：存着的这一轮变了没有。false = 原来的回答还在
     AttachmentInfo:
       type: object
       required: [attachment_id, width, height]

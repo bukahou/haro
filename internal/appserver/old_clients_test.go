@@ -26,6 +26,8 @@ func TestOldClientsNeverSeeTodos(t *testing.T) {
 	if err := json.Unmarshal(data, &golden); err != nil {
 		t.Fatal(err)
 	}
+	limits := golden.(map[string]any)["/api/v1/client-config"].(map[string]any)["limits"].(map[string]any)
+	limits["message_max_chars"] = float64(maxMessageRunes) // 上限由服务端下发，会变：客户端照着用
 	var got any
 	answers, _ := json.Marshal(oldClientAnswers(t))
 	_ = json.Unmarshal(answers, &got)

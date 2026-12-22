@@ -88,6 +88,27 @@ func TestTypedChatsAlwaysKeepTheLastTurn(t *testing.T) {
 	}
 }
 
+// 正在后台压缩时照样能重新回答最后一轮，两边互不影响。
+func TestRegenerateWhileSummarizing(t *testing.T) {
+	c := newTypedChat(t, brain.Options{CompactContextTokens: threshold}, sayWithContext("一。", 9000), sayWithContext("旧的。", threshold), sayWithContext("新的。", 9000))
+	summarizer := braintest.NewModel(t, braintest.Reply{Chunks: []string{"摘要。"}, Delay: 300 * time.Millisecond})
+	c.book.SummarizeWith(brain.Agent{Name: "摘要", Model: summarizer})
+	long := strings.Repeat("字", 21_000)
+	c.say("第一句" + long)
+	c.say("第二句")
+	if _, _, outcome := c.revise(brain.Regenerate, 2); !outcome.Changed {
+		t.Fatalf("%+v", outcome)
+	}
+	if record, _, _ := c.store.LoadConversation("主人", "t1"); record.Summary != "" || len(record.Unsummarized) != 1 {
+		t.Errorf("对照：重新回答完了，压缩还没完：%d 轮等着", len(record.Unsummarized))
+	}
+	c.book.WaitSummariesForTest()
+	record, _, _ := c.store.LoadConversation("主人", "t1")
+	if record.Summary != "摘要。" || len(record.Unsummarized) != 0 || len(record.History) != 1 || lastText(record.History[0].Messages) != "新的。" || len(c.versions(2)) != 1 {
+		t.Errorf("%+v", record)
+	}
+}
+
 // 以前压过的话题（短摘要、只剩两轮）照旧能接着聊，再压时旧摘要并进去。
 func TestChatsCompactedBeforeStillWork(t *testing.T) {
 	c := newTypedChat(t, brain.Options{CompactContextTokens: threshold}, sayWithContext("好。", threshold), sayWithContext("好。", 9000))
