@@ -51,6 +51,8 @@ type turnRecord struct {
 	// transcript：这一步请求模型时带的对话（工具核对用，见 WithTranscript）；resultRunes：这一轮的工具结果一共多少字
 	transcript  []ChatMessage
 	resultRunes int
+	// summary：这一轮系统提示词里带的滚动摘要
+	summary string
 	// extraNotes：这一轮情况说明里额外的附注（例如叫醒后的第一句）
 	extraNotes []string
 	// delivered：要「主人听完这一轮才算告诉了」的事——附上的情况的确认（任务板、额度提醒）和工具登记的（OnDelivered）；

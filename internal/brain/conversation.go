@@ -259,16 +259,21 @@ func cloneTurns(turns []ConversationTurn) []ConversationTurn {
 // messages 返回历史消息的副本（不含系统提示词）。每一轮前面加一条时间标记（系统合成）：
 // 模型分得清哪句是什么时候说的（隔天的「明天」、几十分钟前说的「现在几点」）；标记由存下的时间算出，每次都一样，不影响提示词缓存。
 func (c *Conversation) messages() []ChatMessage {
+	_, messages := c.snapshot()
+	return messages
+}
+
+// snapshot 一次取出滚动摘要和窗口里的历史：分两次取的话，后台的摘要恰好在中间写完，那几轮两边都没有。
+func (c *Conversation) snapshot() (summary string, messages []ChatMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var messages []ChatMessage
 	for _, turns := range [][]ConversationTurn{c.unsummarized, c.history} { // 还没压进摘要的，先照常带着
 		for _, turn := range turns {
 			messages = append(messages, ChatMessage{Role: RoleUser, Text: turnTimeLabel(turn.At), Synthetic: true})
 			messages = append(messages, turn.Messages...)
 		}
 	}
-	return messages
+	return c.summary, messages
 }
 
 // turnTimeLabel 是一轮前面的时间标记（本地时间，和每轮告诉模型的「现在是……」同一种写法、同一个时区：年份和星期都带上，

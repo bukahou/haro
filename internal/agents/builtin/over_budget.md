@@ -7,6 +7,7 @@ model: base
 purpose: chat
 tools: [raise_monthly_cap, confirm_action, cancel_action]
 max_steps: 1
+no_thinking: true        # 思考也算在下面的输出上限里，会把正文挤掉
 max_output_tokens: 200   # 只交工具调用，不说话
 ---
 这个月的费用到了上限，现在不回答任何问题，也不要输出文字。只判断主人这句话：

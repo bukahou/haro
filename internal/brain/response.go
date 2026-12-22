@@ -158,7 +158,9 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 			}
 		}
 	}()
-	history := append(s.historyWithInstructions(), situation...)
+	history, summary := s.historyWithInstructions()
+	record.summary = summary
+	history = append(history, situation...)
 	if s.parts.TextOnly { // 主人打的话先存下：答到一半服务端重启也不丢
 		s.keepOpenTurn(record)
 	}
@@ -538,7 +540,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		exchange = append(exchange, frameMessages...)
 		messages = append(messages, exchange...)
 		if switched && len(messages) > 0 && messages[0].Role == RoleSystem { // 换了性格：这次回答剩下的部分就按新性格说
-			messages[0].Text = s.systemPrompt()
+			messages[0].Text = s.systemPrompt(record.summary)
 			messages = WithoutReplay(messages) // 系统提示词改了：之前的思考块带回去会被拒
 		}
 		if directAnswer != "" {

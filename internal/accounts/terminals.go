@@ -93,7 +93,7 @@ func (s *Store) StartRegistration(ctx context.Context, name, version, remote, in
 	now := s.now()
 	expires := now.Add(RegistrationTTL)
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO terminal_registrations (id, code_hash, poll_hash, name, version, remote, created_at,
-		expires_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, hashToken(code), hashToken(poll), name, version, remote,
+		expires_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, hashToken(code), hashToken(poll), name, clipLabel(version), remote,
 		now.Unix(), expires.Unix(), RegistrationPending); err != nil {
 		return Registration{}, fmt.Errorf("登记终端: %w", err)
 	}
@@ -424,4 +424,15 @@ func scanTerminal(row rowScanner) (Terminal, error) {
 		terminal.LastSeenAt = &at
 	}
 	return terminal, nil
+}
+
+// maxLabelRunes 是对方报来、原样存下的短说明（版本号之类）最多多少个字。
+const maxLabelRunes = 64
+
+// clipLabel 截短对方报来的说明：请求头可以很长，不登录就能写的入口不能让它把库撑大。
+func clipLabel(label string) string {
+	if runes := []rune(label); len(runes) > maxLabelRunes {
+		return string(runes[:maxLabelRunes])
+	}
+	return label
 }

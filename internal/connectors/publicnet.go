@@ -15,7 +15,8 @@ import (
 // （服务端能连到家里的局域网和集群）。按连接时真正连的 IP 判断（每次拨号都查，跳转、DNS 换了也拦得住）；不走代理。
 // 常用服务的地址是写在代码里的，用服务端平常的客户端。
 
-// nonPublic 是不算公网的地址段（netip 的 IsPrivate 等没覆盖的）：运营商级 NAT、基准测试段、文档段。
+// nonPublic 是不算公网的地址段（netip 的 IsPrivate 等没覆盖的）：运营商级 NAT、基准测试段、文档段，
+// 以及把 IPv4 包在里面的 IPv6 段（NAT64、Teredo、6to4：里面可能是内网的地址）。
 var nonPublic = []netip.Prefix{
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("198.18.0.0/15"),
@@ -24,6 +25,10 @@ var nonPublic = []netip.Prefix{
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2002::/16"),
 }
 
 // publicAddress 判断 address 是不是公网上的单播地址。

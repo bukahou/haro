@@ -192,21 +192,21 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	return handler, nil
 }
 
-// pruneTokens 每天清一次早就过期的登录令牌、终端不再来问的登记，随 ctx 结束。
+// pruneTokens 启动时、之后每天清一次早就过期的登录令牌、终端不再来问的登记，随 ctx 结束。
 func pruneTokens(ctx context.Context, store *accounts.Store, logger *slog.Logger) {
 	ticker := time.NewTicker(tokenPruneEvery)
 	defer ticker.Stop()
 	for {
+		if err := store.PruneTokens(ctx); err != nil && ctx.Err() == nil {
+			logger.Warn("清过期的登录令牌失败", "err", err)
+		}
+		if err := store.PruneRegistrations(ctx); err != nil && ctx.Err() == nil {
+			logger.Warn("清过期的终端登记失败", "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := store.PruneTokens(ctx); err != nil {
-				logger.Warn("清过期的登录令牌失败", "err", err)
-			}
-			if err := store.PruneRegistrations(ctx); err != nil {
-				logger.Warn("清过期的终端登记失败", "err", err)
-			}
 		}
 	}
 }
