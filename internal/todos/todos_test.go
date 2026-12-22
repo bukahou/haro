@@ -332,6 +332,27 @@ func TestTickingRepeatedTodoIsOneChange(t *testing.T) {
 	}
 }
 
+// 同时打两次勾（家里、手机各一次）只成一次，下一次只出一条。
+func TestTickingTwiceAtTheSameTime(t *testing.T) {
+	s, _ := openTodos(t, filepath.Join(t.TempDir(), "notes.db"), time.Date(2026, 12, 7, 10, 0, 0, 0, tokyo))
+	todo := add(t, s, "倒垃圾", OnDate(day(2026, 12, 7)), "FREQ=WEEKLY")
+	results := make(chan error, 8)
+	for range cap(results) {
+		go func() { _, err := s.Complete(context.Background(), owner, todo.ID); results <- err }()
+	}
+	succeeded := 0
+	for range cap(results) {
+		if err := <-results; err == nil {
+			succeeded++
+		} else if !errors.Is(err, ErrDone) {
+			t.Error(err)
+		}
+	}
+	if open := titles(t, s, owner); succeeded != 1 || len(open) != 1 {
+		t.Errorf("成了 %d 次，没办的 %v", succeeded, open)
+	}
+}
+
 // 下一次已经改过、办完、删了：打勾撤不了，也取消不了（删了的没有可丢的，取消得了），什么都不动。
 func TestTouchedNextOccurrenceIsNotLost(t *testing.T) {
 	notes := "带上袋子"

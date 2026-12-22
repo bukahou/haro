@@ -58,9 +58,9 @@ func (s *Service) NextNag(after time.Time) (time.Time, bool) {
 // DueNags 实现 reminders.Nags：今天到了点的几次里只看最近的那次（前面没说成的，并进这一次）。
 func (s *Service) DueNags(ctx context.Context, now time.Time) ([]reminders.Nag, error) {
 	var at time.Time
-	for _, time := range s.nagTimesOn(s.today(now)) {
-		if !time.After(now) {
-			at = time
+	for _, slot := range s.nagTimesOn(s.today(now)) {
+		if !slot.After(now) {
+			at = slot
 		}
 	}
 	if at.IsZero() || now.Sub(at) > reminders.CatchUpWindow {

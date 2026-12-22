@@ -171,7 +171,7 @@ type ServerSettings struct {
 	// 一份对话闲了这么久（最后一轮之后没人说话），就在后台同样提前压缩（0 = 不按闲置压缩）：和对话的提示词缓存
 	// （HARO_CLOUD_LLM_CACHE_TTL）一样长——缓存过期后再开口，第一次请求不必带着整段旧对话按全价重新处理
 	IdleCompactAfter time.Duration `env:"HARO_CONTEXT_IDLE_COMPACT" envDefault:"1h"`
-	// 安静时段（按服务端的时区）：调查查完的提示音不响，等主人下次说话时告诉他；提醒、日程照响。off = 没有
+	// 安静时段（按服务端的时区）：调查查完的提示音不响，等主人下次说话时告诉他；要办的到期那天的催推到它结束；提醒、日程照响。off = 没有
 	QuietHours ClockRange `env:"HARO_QUIET_HOURS" envDefault:"23:00-07:00"`
 	// 要主人确认的操作（提高上限、连接器里会改东西的……）问了主人之后，多久没确认就作废；不设（0）= 程序里的默认值 brain.DefaultConfirmationTimeout
 	ConfirmationTimeout time.Duration `env:"HARO_CONFIRMATION_TIMEOUT"`
