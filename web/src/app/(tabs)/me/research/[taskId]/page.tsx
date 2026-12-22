@@ -4,7 +4,7 @@
 import { ExternalLink } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useParams } from "next/navigation";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 
 import { getResearchTask } from "@/api/generated/memory/memory";
 import { Markdown } from "@/components/chat/Markdown";
@@ -13,11 +13,19 @@ import { Banner, Card, Failure, Loading, Page, Spinner, Tag } from "@/components
 import { useTimeFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
 
+const researchPollMillis = 15_000;
+
 export default function ResearchTaskPage() {
   const t = useTranslations("research");
   const time = useTimeFormat();
   const { taskId } = useParams<{ taskId: string }>();
-  const { data, error, loading } = useApi(useCallback(() => getResearchTask(Number(taskId)), [taskId]));
+  const { data, error, loading, reload } = useApi(useCallback(() => getResearchTask(Number(taskId)), [taskId]));
+  const running = data?.status === "queued" || data?.status === "running";
+  useEffect(() => { // 还在查：隔一会儿看一次，查完自己换成结论
+    if (!running) return;
+    const timer = setInterval(() => void reload(), researchPollMillis);
+    return () => clearInterval(timer);
+  }, [running, reload]);
   return (
     <Page title={t("detailTitle")} back="/me/research">
       {loading && <Loading />}
@@ -34,7 +42,7 @@ export default function ResearchTaskPage() {
               <div className="ai-msg">
                 <Markdown text={data.conclusion} />
               </div>
-            ) : (data.status === "queued" || data.status === "running") && (
+            ) : running && (
               <p className="hstack sub">
                 <Spinner />
                 {t("running")}

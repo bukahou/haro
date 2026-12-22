@@ -1,7 +1,7 @@
 "use client";
 
 // 读一个接口：加载中 / 出错（服务端写好的说明）/ 数据，reload 重新读。load 要是稳定的函数（模块里的函数或 useCallback）。
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { problemMessage } from "@/api/problem";
 
@@ -9,23 +9,34 @@ export interface Loaded<T> {
   data: T | null;
   error: string | null;
   loading: boolean;
-  reload: () => void;
+  reload: () => Promise<boolean>; // 读到了没有
 }
 
 export function useApi<T>(load: () => Promise<T>): Loaded<T> {
-  const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean }>({
+  const [state, setState] = useState<{ load: () => Promise<T>; data: T | null; error: string | null; loading: boolean }>({
+    load,
     data: null,
     error: null,
     loading: true,
   });
-  const reload = useCallback(() => {
-    load().then(
-      (data) => setState({ data, error: null, loading: false }),
-      (error: unknown) => setState((previous) => ({ ...previous, error: problemMessage(error), loading: false })),
-    );
+  const latest = useRef(0); // 第几次读：先发的后到时不能盖掉后发的
+  const reload = useCallback(async () => {
+    const turn = ++latest.current;
+    try {
+      const data = await load();
+      if (turn === latest.current) setState({ load, data, error: null, loading: false });
+      return true;
+    } catch (error) {
+      if (turn === latest.current) {
+        setState((previous) => ({ load, data: previous.load === load ? previous.data : null, error: problemMessage(error), loading: false }));
+      }
+      return false;
+    }
   }, [load]);
-  useEffect(reload, [reload]);
-  return { ...state, reload };
+  useEffect(() => void reload(), [reload]);
+  // 换了要读的东西（翻月、换搜索词）：旧的不再给，不然新的标题下面是旧的数据
+  const { data, error, loading } = state.load === load ? state : { data: null, error: null, loading: true };
+  return { data, error, loading, reload };
 }
 
 // useAction 包一个会改东西的请求：进行中不能再点；出错时给服务端写好的说明，成功后调 done（例如重新读列表）。

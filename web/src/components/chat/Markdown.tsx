@@ -2,15 +2,39 @@
 
 // haro 的回答是 Markdown（契约 ReplyBlock.text）。不渲染里面的 HTML（react-markdown 默认不渲染）；链接在新标签页打开。
 // 表格：宽屏是普通的表格；手机上每一行拆成一张卡片（各项目同一个规矩），每个格子前面写上它那一列的标题（labelTableCells 记在 data-th 上）。
+import { Children, Component, isValidElement } from "react";
+import { useTranslations } from "next-intl";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-const components: Components = {
-  a: ({ href, children }) => (
+// 链接写着的字可以是任何东西（包括另一个网址），内容又可能来自外面的网页：字里看不出去哪个网站时，在后面写明
+function siteOf(href: string | undefined): string | null {
+  try {
+    const url = new URL(href ?? "");
+    return url.protocol === "http:" || url.protocol === "https:" ? url.host : null;
+  } catch {
+    return null;
+  }
+}
+
+const wordsOf = (children: React.ReactNode): string =>
+  Children.toArray(children)
+    .map((child) => (typeof child === "string" || typeof child === "number" ? String(child) : isValidElement<{ children?: React.ReactNode }>(child) ? wordsOf(child.props.children) : ""))
+    .join("");
+
+function OutsideLink({ href, children }: { href?: string; children?: React.ReactNode }) {
+  const site = siteOf(href);
+  const shown = siteOf(wordsOf(children).trim()) === site; // 写着的就是这个网站的网址
+  return (
     <a href={href} target="_blank" rel="noopener noreferrer">
       {children}
+      {site && !shown && <span className="cap"> ({site})</span>}
     </a>
-  ),
+  );
+}
+
+const components: Components = {
+  a: ({ href, children }) => <OutsideLink href={href}>{children}</OutsideLink>,
   // 图片不自动加载：回答里的内容可能来自外面的网页，一加载就等于去访问那个地址。只给一个链接
   img: ({ src, alt }) =>
     typeof src === "string" && src ? (
@@ -57,10 +81,24 @@ function labelTableCells() {
   return (tree: HastNode) => visit(tree);
 }
 
+// 一条回答画不出来（嵌套得太深之类）时只坏这一条，不连累整页
+class ReplyBoundary extends Component<{ fallback: React.ReactNode; children: React.ReactNode }, { broken: boolean }> {
+  state = { broken: false };
+  static getDerivedStateFromError() {
+    return { broken: true };
+  }
+  render() {
+    return this.state.broken ? this.props.fallback : this.props.children;
+  }
+}
+
 export function Markdown({ text }: { text: string }) {
+  const t = useTranslations("crash");
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[labelTableCells]} components={components}>
-      {text}
-    </ReactMarkdown>
+    <ReplyBoundary fallback={<span className="cap">{t("reply")}</span>}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[labelTableCells]} components={components}>
+        {text}
+      </ReactMarkdown>
+    </ReplyBoundary>
   );
 }

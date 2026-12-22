@@ -5,6 +5,7 @@ import { Pencil, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
 
+import { problemMessage } from "@/api/problem";
 import { deleteBackstoryItem, editBackstoryItem, getBackstory, updateBackstory } from "@/api/generated/memory/memory";
 import type { BackstoryItem } from "@/api/generated/model";
 import { confirmDialog, showToast } from "@/components/overlay";
@@ -33,7 +34,9 @@ function ItemRow({ item, reload }: { item: BackstoryItem; reload: () => void }) 
                   await editBackstoryItem(item.item_id, { text: draft.trim() });
                   setDraft(null);
                   showToast(t("common.saved"));
-                  reload();
+                  void reload();
+                } catch (failure) {
+                  showToast(problemMessage(failure));
                 } finally {
                   setBusy(false);
                 }
@@ -92,7 +95,9 @@ export default function BackstoryPage() {
       try {
         await updateBackstory({ enabled });
         showToast(enabled ? t("turnedOn") : t("turnedOff"));
-        reload();
+        void reload();
+      } catch (failure) {
+        showToast(problemMessage(failure));
       } finally {
         setToggling(false);
       }

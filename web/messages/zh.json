@@ -317,7 +317,7 @@
     },
     "notSent": "这一句没发出去",
     "failed": "这一轮出错了",
-    "cut": "连接断了。haro 照样会答完，过一会儿刷新这条对话就能看到。",
+    "cut": "连接断了。haro 照样会答完，答完会自己出现在这里。",
     "resend": "重发",
     "reload": "刷新",
     "dismiss": "知道了",
@@ -471,7 +471,9 @@
       "none": "还没有同步过系统日历"
     },
     "alertsLabel": "提醒",
-    "substituteHoliday": "{name}（补休）"
+    "substituteHoliday": "{name}（补休）",
+    "readFailed": "没读到最新的，稍后再改",
+    "timeMissing": "填上开始和结束的时刻"
   },
   "expenses": {
     "title": "记账",
@@ -591,7 +593,8 @@
       "failedHint": "可以补一张看得清的、去掉不对的那张，改了会马上重新读。"
     },
     "itemsExcludeTax": "明细是税前价，加起来是小计",
-    "discountShort": "折扣 · {name}"
+    "discountShort": "折扣 · {name}",
+    "unknownStatus": "这张小票现在的状态这个版本还认不出，刷新页面试试。"
   },
   "connectors": {
     "title": "连接器",
@@ -633,5 +636,12 @@
       "failed": "没接上，请再试一次",
       "flow_expired": "授权超时了，请重新接入"
     }
+  },
+  "crash": {
+    "title": "这一页出错了",
+    "body": "画面没能显示出来。可以再试一次，或者回到聊天。",
+    "retry": "再试一次",
+    "home": "回到聊天",
+    "reply": "这条回答显示不出来。"
   }
 }

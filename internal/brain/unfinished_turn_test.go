@@ -188,3 +188,19 @@ func TestSilentAnswerIsExplained(t *testing.T) {
 		}
 	}
 }
+
+// 打字只发标点、表情：照样回答、存下（听到的只有标点才当没听清）。
+func TestTypedPunctuationIsAnswered(t *testing.T) {
+	store := openTestConversations(t)
+	book := brain.NewConversationBook(store, brain.Options{}, quiet)
+	for i, text := range []string{"？", "👍", "……"} {
+		thread := string(rune('a' + i))
+		app := newTextSession(t, book, braintest.NewModel(t, braintest.Say("在。")), thread, nil, nil)
+		if done := braintest.Done(t, textTurn(t, app, text, "主人")); done.Status != realtimeproto.StatusCompleted {
+			t.Errorf("%q：%+v", text, done)
+		}
+		if turns, _ := store.ThreadTurns(t.Context(), "主人", thread, 0, 10); len(turns) != 1 || turns[0].Messages[0].Text != text {
+			t.Errorf("%q 存下的：%+v", text, turns)
+		}
+	}
+}

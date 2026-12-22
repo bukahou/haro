@@ -138,7 +138,7 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	s.useConversationOf(speaker)
 	ctx = WithBillingPerson(ctx, speaker) // 这一轮的花费算说话的人所在的账号
 	s.rememberLanguage(job.language)
-	if !hasSpokenText(job.text) {
+	if !hasSpokenText(job.text) && !s.parts.TextOnly { // 听到的只有标点 = 没听清；打字时「？」「👍」是主人真的发的
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonEmptyTranscript}
 	}
 	// 画面不直接附在这句话上：模型需要看时调用 look_at_camera，闲聊时手里就没有画面

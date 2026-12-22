@@ -25,6 +25,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { isPlainEnter } from "@/lib/enterKey";
 import { signOut } from "@/auth/logout";
 import { ConversationList } from "@/components/chat/ConversationList";
 import { OverlayHost, confirmDialog } from "@/components/overlay";
@@ -225,7 +226,7 @@ function Sidebar() {
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing && filter.trim()) {
+            if (isPlainEnter(event) && filter.trim()) {
               router.push(`/chat/search?${new URLSearchParams({ q: filter.trim() }).toString()}`);
             }
           }}

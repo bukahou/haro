@@ -10,6 +10,7 @@ import type { ConfirmationCard as Confirmation, ResearchCard as Research, Resear
 import { Markdown } from "@/components/chat/Markdown";
 import { researchTone } from "@/components/me/researchTone";
 import { Button, Spinner, Tag } from "@/components/ui";
+import { useChat } from "@/stores/chat";
 
 // 调查还在查时，多久再读一次进度
 const researchPollMillis = 15_000;
@@ -27,7 +28,9 @@ export function ResearchCardView({ research }: { research: Research }) {
           setTask(latest);
           if (latest.status === "queued" || latest.status === "running") timer = setTimeout(read, researchPollMillis);
         },
-        () => undefined, // 读不到时卡片只显示问题
+        () => {
+          if (alive) timer = setTimeout(read, researchPollMillis); // 一次没读到：卡片先显示问题，过一会儿再读
+        },
       );
     void read();
     return () => {
@@ -74,7 +77,8 @@ export function ConfirmationCardView({ confirmation, busy, onDecide }: { confirm
   const expiresAt = Date.parse(confirmation.expires_at);
   const [now, setNow] = useState(() => Date.now());
   const expired = now >= expiresAt;
-  const open = confirmation.open && !expired;
+  const decided = useChat((state) => state.decided[confirmation.action_id] ?? false); // 刚在这里点过、服务端收下了
+  const open = confirmation.open && !expired && !decided;
   useEffect(() => {
     if (!confirmation.open || Date.now() >= expiresAt) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -87,7 +91,7 @@ export function ConfirmationCardView({ confirmation, busy, onDecide }: { confirm
         <span className={open ? "ico d" : "ico n"}>{open ? <AlertTriangle size={18} aria-hidden /> : <Check size={18} aria-hidden />}</span>
         <div className="grow">
           <div className="b">{confirmation.label}</div>
-          <div className="sub">{open ? t("needed") : expired && confirmation.open ? t("expired") : t("closed")}</div>
+          <div className="sub">{open ? t("needed") : expired && confirmation.open && !decided ? t("expired") : t("closed")}</div>
         </div>
       </div>
       {open && (

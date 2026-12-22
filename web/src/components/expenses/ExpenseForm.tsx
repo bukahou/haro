@@ -135,11 +135,15 @@ export function stateOfExpense(expense: Expense): ExpenseFormState {
 
 const optional = (value: string) => (value.trim() ? value.trim() : undefined);
 
-// keptItems 是交出去的明细：空行不交；折扣指着的行号按去掉空行后的位置重排（指着的那行是空行时不再算折扣）。
-function keptItems(items: ItemRow[]): ExpenseInput["items"] {
-  const kept = items
+// filledRows 是填了东西的几行（空行不交）和它们在表格里的行号。
+const filledRows = (items: ItemRow[]) =>
+  items
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => item.name.trim() || item.amount.trim());
+
+// keptItems 是交出去的明细：空行不交；折扣指着的行号按去掉空行后的位置重排（指着的那行是空行时不再算折扣）。
+function keptItems(items: ItemRow[]): ExpenseInput["items"] {
+  const kept = filledRows(items);
   const position = new Map(kept.map(({ index }, at) => [index, at]));
   return kept.map(({ item }) => ({
     name: item.name.trim(),
@@ -172,12 +176,30 @@ export function inputOf(state: ExpenseFormState): ExpenseInput {
   };
 }
 
+// problemsInTable 把服务端说的「第几行」（空行没交，按交过去的数）换回表格里的行号。
+function problemsInTable(
+  reported: FieldProblems,
+  items: ItemRow[],
+): FieldProblems {
+  const rows = filledRows(items);
+  return Object.fromEntries(
+    Object.entries(reported).map(([where, detail]) => [
+      where.replace(
+        /^\/items\/(\d+)\//,
+        (_, sent: string) =>
+          `/items/${rows[Number(sent)]?.index ?? Number(sent)}/`,
+      ),
+      detail,
+    ]),
+  );
+}
+
 export function ExpenseForm({
   initial,
   uncertain = [],
   categories,
   busy,
-  problems = {},
+  problems: reported = {},
   submitLabel,
   onSubmit,
   secondary,
@@ -193,6 +215,7 @@ export function ExpenseForm({
 }) {
   const t = useTranslations("expenses.form");
   const [state, setState] = useState(initial);
+  const problems = problemsInTable(reported, state.items);
   const set = (change: Partial<ExpenseFormState>) =>
     setState((current) => ({ ...current, ...change }));
   const setItem = (index: number, change: Partial<ItemRow>) =>

@@ -73,7 +73,7 @@ jobs:
       - run: go test ./...
       - run: make check-darwin check-windows
 
-  # 网页版（web/）：按锁文件装（不运行依赖的安装脚本，.npmrc）→ 接口代码是不是照契约最新生成的 → 类型、代码检查 → 能构建
+  # 网页版（web/）：按锁文件装（不运行依赖的安装脚本，.npmrc）→ 接口代码是不是照契约最新生成的 → 类型、代码检查、测试 → 能构建
   web:
     runs-on: ubuntu-24.04
     defaults:
@@ -95,6 +95,7 @@ jobs:
           git diff --exit-code -- src/api/generated || { echo "::error::web/src/api/generated 不是照现在的契约生成的：在 web/ 里跑 npm run gen:api"; exit 1; }
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm test
       - name: 构建（接口地址用占位：真的地址在发版时传）
         run: npm run build
         env:

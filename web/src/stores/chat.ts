@@ -35,6 +35,8 @@ export interface LiveTurn {
   failure: LiveFailure | null;
   notSent: boolean; // 服务端没收下（上传失败、额度用完、上一句还在答……）：可以重发
   settled: boolean; // 已经读回服务端存的记录：只剩出错 / 没说完的说明
+  sinceSeq: number; // 说这句之前手上最后一轮的编号：读回来的记录里比它新的才可能是这一轮
+  stopping: boolean; // 按了停止：还在上传、还没拿到编号的，等能停时马上停
 }
 
 export interface ThreadState {
@@ -48,6 +50,10 @@ export interface ThreadState {
 }
 
 const emptyThread: ThreadState = { turns: [], nextBefore: null, loaded: false, missing: false, error: null, loadingOlder: false, live: null };
+
+// 连接断了以后，隔多久看一次这一轮存好了没有、最多看多久（服务端照样会答完）
+const recoverEveryMillis = 5000;
+const recoverForMillis = 10 * 60_000;
 
 // 起标题是后台做的，第一轮答完后过一会儿才有：答完时读一次列表，过一会儿再读一次
 const titleRecheckMillis = 8000;
@@ -73,8 +79,15 @@ function applyEvent(blocks: LiveBlock[], event: ChatEvent): LiveBlock[] {
   }
 }
 
+// 读回来的记录里有没有这一轮：说了话的按原话认，点卡片的按新的一轮认（同一条对话里别处也可能在说）
+function storedTurn(turns: Turn[], live: LiveTurn): Turn | undefined {
+  const { request } = live;
+  return turns.find((turn) => turn.seq > live.sinceSeq && (request.kind === "decision" || turn.said === request.text));
+}
+
 interface ChatState {
   threads: Record<string, ThreadState>;
+  decided: Record<string, true>; // 点过确认 / 取消、服务端收下了的操作：卡片不再能点
   load: (conversationId: string) => Promise<void>;
   loadOlder: (conversationId: string) => Promise<void>;
   catchUp: (conversationId: string) => Promise<void>;
@@ -95,6 +108,30 @@ export const useChat = create<ChatState>((set, get) => {
     if (live) patch(conversationId, { live: { ...live, ...(typeof change === "function" ? change(live) : change) } });
   };
 
+  // settle 读新的几轮；这一轮已经存好了就用记录换掉画面上的，返回换没换。没存好（还在答、没读到）就留着画面上的
+  const settle = async (conversationId: string, request: LiveRequest) => {
+    await get().catchUp(conversationId);
+    const live = thread(conversationId).live;
+    if (!live || live.request !== request || !storedTurn(thread(conversationId).turns, live)) return false;
+    if (live.failure?.kind === "problem" || live.ending) {
+      patch(conversationId, { live: { ...live, settled: true } }); // 话和回答已经在记录里了，只留说明
+    } else {
+      if (live.imageURL) URL.revokeObjectURL(live.imageURL);
+      patch(conversationId, { live: null });
+    }
+    return true;
+  };
+
+  // recover 在连接断了以后隔一会儿看一次，直到这一轮存好
+  const recover = async (conversationId: string, request: LiveRequest) => {
+    for (let waited = 0; waited < recoverForMillis; waited += recoverEveryMillis) {
+      await new Promise((resolve) => setTimeout(resolve, recoverEveryMillis));
+      const live = thread(conversationId).live;
+      if (!live || live.request !== request || live.answering) return; // 收起来了、重发了、又说了别的
+      if (await settle(conversationId, request)) return;
+    }
+  };
+
   // run 开一轮（说一句或点卡片），收事件流，答完以服务端存的记录为准
   const run = async (conversationId: string, request: LiveRequest) => {
     const previous = thread(conversationId).live;
@@ -103,14 +140,17 @@ export const useChat = create<ChatState>((set, get) => {
     if (previous?.imageURL && !reuse) URL.revokeObjectURL(previous.imageURL);
     const imageURL = image ? (reuse ? previous.imageURL : URL.createObjectURL(image)) : null;
     patch(conversationId, {
-      live: { request, imageURL, blocks: [], turnId: null, answering: true, ending: null, failure: null, notSent: false, settled: false },
+      live: { request, imageURL, blocks: [], turnId: null, answering: true, ending: null, failure: null, notSent: false, settled: false,
+        sinceSeq: thread(conversationId).turns.at(-1)?.seq ?? 0, stopping: false },
     });
     let accepted = false;
     const onEvent = (event: ChatEvent) => {
       switch (event.type) {
         case "started":
           accepted = true;
+          if (request.kind === "decision") set((state) => ({ decided: { ...state.decided, [request.actionId]: true } }));
           patchLive(conversationId, { turnId: event.turn_id ?? null });
+          if (thread(conversationId).live?.stopping) void get().stop(conversationId); // 还没拿到编号时就按了停止
           return;
         case "done":
           patchLive(conversationId, { ending: event.status === "completed" || !event.status ? null : event.status });
@@ -125,6 +165,10 @@ export const useChat = create<ChatState>((set, get) => {
     try {
       if (request.kind === "message") {
         const attachment = request.image ? (await uploadAttachment(conversationId, request.image)).attachment_id : null;
+        if (thread(conversationId).live?.stopping) { // 图还没传完就按了停止：话不发了
+          patchLive(conversationId, { answering: false, ending: "cancelled" });
+          return;
+        }
         await sendMessageStream(conversationId, { text: request.text, attachment }, onEvent);
       } else {
         await decideStream(conversationId, request.actionId, { decision: request.confirm ? "confirm" : "cancel" }, onEvent);
@@ -138,14 +182,7 @@ export const useChat = create<ChatState>((set, get) => {
     patchLive(conversationId, { answering: false });
     // 收下了的这一轮以服务端存的为准（含工具和卡片）：接着读新的几轮；没收下的那句留着，可以重发
     if (accepted || !thread(conversationId).live?.notSent) {
-      await get().catchUp(conversationId);
-      const settled = thread(conversationId).live;
-      if (settled && !settled.failure && !settled.ending) {
-        if (settled.imageURL) URL.revokeObjectURL(settled.imageURL);
-        patch(conversationId, { live: null });
-      } else if (settled) {
-        patch(conversationId, { live: { ...settled, settled: true } }); // 话和回答已经在读回来的记录里了，只留说明
-      }
+      if (!(await settle(conversationId, request)) && thread(conversationId).live?.failure?.kind === "cut") void recover(conversationId, request);
     }
     void useConversations.getState().load();
     setTimeout(() => void useConversations.getState().load(), titleRecheckMillis);
@@ -153,6 +190,7 @@ export const useChat = create<ChatState>((set, get) => {
 
   return {
     threads: {},
+    decided: {},
 
     load: async (conversationId) => {
       try {
@@ -193,8 +231,10 @@ export const useChat = create<ChatState>((set, get) => {
           fresh.push(...page.turns);
           after = page.next_after ?? null;
         }
-        const kept = thread(conversationId).turns.filter((turn) => turn.seq < last.seq);
-        patch(conversationId, { turns: [...kept, ...fresh], error: null });
+        const now = thread(conversationId);
+        const kept = now.turns.filter((turn) => turn.seq < last.seq);
+        const same = !now.error && fresh.length === now.turns.length - kept.length && JSON.stringify(fresh) === JSON.stringify(now.turns.slice(kept.length));
+        if (!same) patch(conversationId, { turns: [...kept, ...fresh], error: null }); // 没有新的就不动：不重画、不滚动
       } catch (failure) {
         patch(conversationId, { error: problemMessage(failure) });
       }
@@ -218,6 +258,7 @@ export const useChat = create<ChatState>((set, get) => {
 
     stop: async (conversationId) => {
       const live = thread(conversationId).live;
+      if (live?.answering && !live.turnId) patchLive(conversationId, { stopping: true });
       if (live?.turnId) {
         await stopTurn(conversationId, live.turnId).catch(() => undefined); // 已经答完了也算停了
       }

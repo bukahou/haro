@@ -24,7 +24,7 @@ function seriesInput(event: CalendarEvent, input: EventInput, start: string, end
   return { ...input, start: shift(event.start, Date.parse(input.start) - Date.parse(start)), end: shift(event.end, Date.parse(input.end) - Date.parse(end)) };
 }
 
-function EventView({ event, start, end, reload }: { event: CalendarEvent; start: string; end: string; reload: () => void }) {
+function EventView({ event, start, end, reload }: { event: CalendarEvent; start: string; end: string; reload: () => Promise<boolean> }) {
   const t = useTranslations();
   const format = useFormatter();
   const router = useRouter();
@@ -42,9 +42,10 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
       const updated = await updateEvent(event.event_id, body, scope === "all" ? undefined : { scope, occurrence: start });
       showToast(t(`calendar.savedScope.${recurring ? scope : "all"}`));
       setEditing(false);
-      const next = occurrenceHref({ event: updated, start: scope === "all" ? input.start : updated.start, end: updated.end, recurring: updated.rrule !== null });
-      router.replace(next);
-      reload();
+      // 规则没变时，整个系列跟着这一次挪了同样多：还停在这一次；规则变了，这一次不一定还在，看后端存的
+      const same = scope === "all" && updated.rrule !== null && updated.rrule === event.rrule;
+      router.replace(occurrenceHref({ event: updated, start: same ? input.start : updated.start, end: updated.end, recurring: updated.rrule !== null }));
+      void reload();
     } catch (failure) {
       setProblems(fieldProblemsOf(failure));
       showToast(problemMessage(failure));
@@ -57,7 +58,14 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
     showToast(t(`calendar.deletedScope.${recurring ? scope : "all"}`));
     router.replace("/calendar");
   };
-  const askScope = (title: string, danger: boolean, run: (scope: EditScopeParameter) => Promise<void>) =>
+  // 点「改」时重新读一次：这一页可能开着放了很久，之间在终端、手机上改过的不能盖回去
+  const startEditing = async () => {
+    setBusy(true);
+    if (await reload()) setEditing(true);
+    else showToast(t("calendar.readFailed"));
+    setBusy(false);
+  };
+  const askScope = (title: string, danger: boolean, run: (scope: EditScopeParameter) => Promise<void>, offerAll = true) =>
     openDialog({
       title,
       stacked: true,
@@ -65,7 +73,7 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
       buttons: [
         { label: t("calendar.scope.this"), kind: danger ? "danger" : "outline", run: () => run("this") },
         { label: t("calendar.scope.future"), kind: danger ? "danger" : "outline", run: () => run("future") },
-        { label: t("calendar.scope.all"), kind: danger ? "danger" : "outline", run: () => run("all") },
+        ...(offerAll ? [{ label: t("calendar.scope.all"), kind: danger ? ("danger" as const) : ("outline" as const), run: () => run("all") }] : []),
         { label: t("common.cancel"), kind: "plain" },
       ],
     });
@@ -79,8 +87,13 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
           problems={problems}
           onCancel={() => setEditing(false)}
           onSave={(draft) => {
+            if (!draft.allDay && (!draft.startTime || !draft.endTime)) {
+              showToast(t("calendar.timeMissing"));
+              return;
+            }
             const input = inputOf(draft);
-            if (recurring) askScope(t("calendar.editScopeTitle"), false, (scope) => save(input, scope));
+            // 改成「不重复」时不给「全部」：那样整个系列会变成第一次那天的一条，眼前这次和以后的都没了
+            if (recurring) askScope(t("calendar.editScopeTitle"), false, (scope) => save(input, scope), input.rrule !== null);
             else void save(input, "all");
           }}
         />
@@ -103,7 +116,7 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
       back="/calendar"
       actions={
         event.editable && (
-          <Button small icon={Pencil} onClick={() => setEditing(true)}>
+          <Button small icon={Pencil} disabled={busy} onClick={() => void startEditing()}>
             {t("common.edit")}
           </Button>
         )
@@ -180,10 +193,12 @@ function EventDetail() {
       </Page>
     );
   }
-  // 这一次的开始和结束（重复的：点进来的那一次；时长和系列一样）
-  const start = occurrence ?? data.start;
-  const end = occurrence ? shift(occurrence, Date.parse(data.end) - Date.parse(data.start)) : data.end;
-  return <EventView key={`${data.event_id}:${start}`} event={data} start={start} end={end} reload={reload} />;
+  // 这一次的开始和结束（重复的：点进来的那一次，时长和系列一样）。不重复的以读到的为准：地址里的可能是在别处改之前的；
+  // 地址里写坏了的不认
+  const picked = data.rrule !== null && occurrence && !Number.isNaN(Date.parse(occurrence)) ? occurrence : null;
+  const start = picked ?? data.start;
+  const end = picked ? shift(picked, Date.parse(data.end) - Date.parse(data.start)) : data.end;
+  return <EventView key={`${data.event_id}:${picked ?? ""}`} event={data} start={start} end={end} reload={reload} />;
 }
 
 export default function EventPage() {

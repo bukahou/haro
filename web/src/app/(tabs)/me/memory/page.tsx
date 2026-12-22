@@ -30,6 +30,8 @@ function NoteRow({ note, reload }: { note: Note; reload: () => void }) {
         showToast(t("forgotten"));
       }
       reload();
+    } catch (failure) {
+      showToast(problemMessage(failure));
     } finally {
       setBusy(false);
     }
