@@ -44,10 +44,10 @@ func TestBatchesEmbed(t *testing.T) {
 	}
 }
 
-// fragileEmbedder 像内存不够的服务：一批的总长太长整批拒收；算到 killer 那一段就断掉（之后都连不上），revive 之后又通了。
+// fragileEmbedder 像内存不够的服务：一批的总长太长整批拒收；算到 killers 里的一段就断掉（之后都连不上），revive 之后又通了。
 type fragileEmbedder struct {
-	killer    string
-	killBatch bool // 整批里有 killer 时也断掉（不设 = 整批只是拒收）
+	killers   []string
+	killBatch bool // 整批里有 killers 时也断掉（不设 = 整批只是拒收）
 	down      bool
 	kills     int
 }
@@ -56,7 +56,7 @@ func (f *fragileEmbedder) EmbedDocuments(_ context.Context, texts []string) ([][
 	if f.down {
 		return nil, syscall.ECONNREFUSED
 	}
-	if slices.Contains(texts, f.killer) && (len(texts) == 1 || f.killBatch) {
+	if slices.ContainsFunc(texts, func(text string) bool { return slices.Contains(f.killers, text) }) && (len(texts) == 1 || f.killBatch) {
 		f.down = true
 		f.kills++
 		return nil, errors.New("EOF")
@@ -75,38 +75,44 @@ func (f *fragileEmbedder) revive() { f.down = false }
 
 // 逐段算到一半服务断了：整批下次再试，不把后面几段当成「算不了」（那样就再也按意思找不到了）。
 func TestServiceDyingMidwayRetriesTheBatch(t *testing.T) {
-	embedder := &fragileEmbedder{killer: "二"}
+	embedder := &fragileEmbedder{killers: []string{"二"}}
 	var batches Batches
 	if vectors, failed, err := batches.Embed(t.Context(), embedder, []string{"一", "二", "三", "四", "五"}); err == nil || vectors != nil || failed != nil {
 		t.Errorf("应整批返回错误：%v %v %v", vectors, failed, err)
 	}
 	embedder.revive()
-	embedder.killer = "" // 只是碰巧那时断的：再试就都算得了
+	embedder.killers = nil // 只是碰巧那时断的：再试就都算得了
 	vectors, failed, err := batches.Embed(t.Context(), embedder, []string{"一", "二", "三", "四", "五"})
 	if err != nil || len(failed) != 0 || slices.ContainsFunc(vectors, func(vector []float32) bool { return vector == nil }) {
 		t.Errorf("恢复以后应都算得了：%v %v %v", vectors, failed, err)
 	}
 }
 
-// 每次算到同一段服务都断：断了两次就当它算不了，别的照算，不会一直卡在它这里。整批一起送时断的也一样。
-func TestPoisonousTextIsGivenUp(t *testing.T) {
-	for name, killBatch := range map[string]bool{"逐段算时断": false, "整批送时断": true} {
+// 算到某一段服务都断：断了两次就当它算不了，别的照算，不会一直卡着。整批一起送时断的、有好几段都会弄断的也一样。
+func TestPoisonousTextsAreGivenUp(t *testing.T) {
+	texts := []string{"一", "二", "三", "四", "五"}
+	for name, c := range map[string]struct {
+		killers   []string
+		killBatch bool
+	}{"逐段算时断": {[]string{"二"}, false}, "整批送时断": {[]string{"二"}, true}, "两段都会弄断": {[]string{"二", "三"}, true}, "三段": {[]string{"一", "三", "五"}, false}} {
 		t.Run(name, func(t *testing.T) {
-			embedder := &fragileEmbedder{killer: "二", killBatch: killBatch}
+			embedder := &fragileEmbedder{killers: c.killers, killBatch: c.killBatch}
 			var batches Batches
-			for round := 1; ; round++ {
-				vectors, failed, err := batches.Embed(t.Context(), embedder, []string{"一", "二", "三", "四", "五"})
-				if err != nil {
-					if round > 5 {
-						t.Fatalf("第 %d 次还卡着（断了 %d 次）：%v", round, embedder.kills, err)
-					}
-					embedder.revive()
-					continue
+			vectors, failed, err := batches.Embed(t.Context(), embedder, texts)
+			for err != nil {
+				if embedder.kills > crashLimit*len(c.killers)+1 { // 整批送时断的那次不知道是哪段
+					t.Fatalf("断了 %d 次还卡着：%v", embedder.kills, err)
 				}
-				if len(failed) != 1 || failed[1] == nil || vectors[0] == nil || vectors[2] == nil || vectors[4] == nil {
-					t.Errorf("只有它算不了：%v %v", vectors, failed)
+				embedder.revive()
+				vectors, failed, err = batches.Embed(t.Context(), embedder, texts)
+			}
+			for i, text := range texts {
+				if bad := slices.Contains(c.killers, text); (failed[i] != nil) != bad || (vectors[i] == nil) != bad {
+					t.Errorf("「%s」：向量 %v、原因 %v", text, vectors[i], failed[i])
 				}
-				break
+			}
+			if len(batches.suspects) != 0 {
+				t.Errorf("都有结果了，不用再记着：%v", batches.suspects)
 			}
 		})
 	}
