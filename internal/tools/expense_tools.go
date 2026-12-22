@@ -36,7 +36,7 @@ type ExpenseBook interface {
 	Expense(ctx context.Context, person, id string) (expenses.Expense, error)
 	Expenses(ctx context.Context, person string, filter expenses.Filter) ([]expenses.Expense, error)
 	Find(ctx context.Context, person, text string, filter expenses.Filter) (matched, related []expenses.Expense, err error)
-	Update(ctx context.Context, person, id string, draft expenses.Draft) (expenses.Expense, error)
+	Amend(ctx context.Context, person, id string, change func(current *expenses.Draft)) (expenses.Expense, error)
 	Delete(ctx context.Context, person, id string) error
 	Categories(ctx context.Context, person string) ([]expenses.Category, error)
 	CategoryUsed(ctx context.Context, person, key string) (bool, error)
@@ -327,22 +327,8 @@ func (d expenseDesk) update(ctx context.Context, in updateExpenseInput) (expense
 	if !brain.VoiceVerifiedFrom(ctx) {
 		return expenseOutput{}, errExpenseNotVerified
 	}
-	person := brain.SpeakerFrom(ctx)
-	expense, err := d.book.Expense(ctx, person, in.ID)
-	if errors.Is(err, expenses.ErrNotFound) {
-		return expenseOutput{}, brain.InvalidArguments(errors.New("没有这个编号的账：先用 " + FindExpensesTool + " 找到 id"))
-	}
-	if err != nil {
-		return expenseOutput{}, err
-	}
-	draft := expenses.DraftOf(expense)
-	if amount := strings.TrimSpace(in.Amount); amount != "" {
-		if len(draft.Items) == 1 && draft.Items[0].Amount == draft.Total {
-			draft.Items[0].Amount = amount
-		}
-		draft.Total = amount
-	}
-	if category := strings.TrimSpace(in.Category); category != "" {
+	person, category := brain.SpeakerFrom(ctx), strings.TrimSpace(in.Category)
+	if category != "" {
 		known, _, err := d.category(ctx, person, category, "")
 		if err != nil {
 			return expenseOutput{}, err
@@ -350,25 +336,36 @@ func (d expenseDesk) update(ctx context.Context, in updateExpenseInput) (expense
 		if known != category {
 			return expenseOutput{}, brain.InvalidArguments(errors.New("没有这个分类：用说明里列的键"))
 		}
-		draft.Category = category
 	}
+	var spent *time.Time
 	if in.SpentAt != "" {
-		spent, err := d.spentAt(in.SpentAt)
+		at, err := d.spentAt(in.SpentAt)
 		if err != nil {
 			return expenseOutput{}, brain.InvalidArguments(err)
 		}
-		draft.SpentAt = &spent
+		spent = &at
 	}
-	draft.Currency = cmp.Or(strings.TrimSpace(in.Currency), draft.Currency)
-	draft.Merchant = cmp.Or(strings.TrimSpace(in.Merchant), draft.Merchant)
-	draft.PaymentMethod = cmp.Or(strings.TrimSpace(in.PaymentMethod), draft.PaymentMethod)
-	draft.Note = cmp.Or(strings.TrimSpace(in.Note), draft.Note)
-	updated, err := d.book.Update(ctx, person, in.ID, draft)
+	updated, err := d.book.Amend(ctx, person, in.ID, func(current *expenses.Draft) {
+		if amount := strings.TrimSpace(in.Amount); amount != "" {
+			if len(current.Items) == 1 && current.Items[0].Amount == current.Total {
+				current.Items[0].Amount = amount
+			}
+			current.Total = amount
+		}
+		current.SpentAt = cmp.Or(spent, current.SpentAt)
+		current.Category = cmp.Or(category, current.Category)
+		current.Currency = cmp.Or(strings.TrimSpace(in.Currency), current.Currency)
+		current.Merchant = cmp.Or(strings.TrimSpace(in.Merchant), current.Merchant)
+		current.PaymentMethod = cmp.Or(strings.TrimSpace(in.PaymentMethod), current.PaymentMethod)
+		current.Note = cmp.Or(strings.TrimSpace(in.Note), current.Note)
+	})
 	d.logger.Info("语音改账", "id", in.ID, "err", err)
-	if errors.Is(err, expenses.ErrInvalid) {
+	switch {
+	case errors.Is(err, expenses.ErrNotFound):
+		return expenseOutput{}, brain.InvalidArguments(errors.New("没有这个编号的账：先用 " + FindExpensesTool + " 找到 id"))
+	case errors.Is(err, expenses.ErrInvalid):
 		return expenseOutput{}, brain.InvalidArguments(err)
-	}
-	if err != nil {
+	case err != nil:
 		return expenseOutput{}, err
 	}
 	view, err := d.view(ctx, person, updated)

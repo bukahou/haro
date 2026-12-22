@@ -144,7 +144,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 		AddTool(server, &mcp.Tool{Name: UpdateCalendarEventTool, Annotations: Changes,
 			Description: "改 haro 记的一个安排：id 用 " + ListCalendarTool + "、记日程结果里的，只填要改的几项（改开始、没填结束的，时长不变）。" +
 				"手机日历同步进来的没有 id，改不了：请主人在手机日历里改。重复的安排必须填 scope 和 at；主人没说清是只改这一次还是以后都改，先问他，不要自己定。" +
-				"挪到别的星期几、以后都改的，rrule 也一起给。" + calendarResultNote + "只改了几次的会另建一条，之后用结果里的新 id。"},
+				"挪到别的星期几、以后都改的，rrule 也一起给。结果和记日程的一样说；只改了几次的会另建一条，之后用结果里的新 id。"},
 			func(ctx context.Context, in updateCalendarEventInput) (calendarEventOutput, error) {
 				patch, scope, err := in.patch()
 				if err != nil {

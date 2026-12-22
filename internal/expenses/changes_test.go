@@ -641,3 +641,30 @@ func TestUpgradeToSoftDelete(t *testing.T) {
 		t.Errorf("旧程序删掉的那笔，内容还留在改动记录里：%v", left)
 	}
 }
+
+// 两边同时改同一笔账的不同几项：都留下，不会拿旧的内容盖掉对方。
+func TestAmendsAtTheSameTimeBothStay(t *testing.T) {
+	service, _ := newService(t, nil)
+	now := time.Now()
+	expense, err := service.Create(t.Context(), "主人", Draft{Merchant: "全家", SpentAt: &now, Currency: "JPY", Total: "300"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		var both sync.WaitGroup
+		for _, change := range []func(*Draft){func(d *Draft) { d.Note = "和同事" }, func(d *Draft) { d.PaymentMethod = "现金" }} {
+			both.Go(func() {
+				if _, err := service.Amend(t.Context(), "主人", expense.ID, change); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		both.Wait()
+		if got, err := service.Expense(t.Context(), "主人", expense.ID); err != nil || got.Note != "和同事" || got.PaymentMethod != "现金" {
+			t.Fatalf("丢了一项：%+v %v", got, err)
+		}
+		if _, err := service.Amend(t.Context(), "主人", expense.ID, func(d *Draft) { d.Note, d.PaymentMethod = "", "" }); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

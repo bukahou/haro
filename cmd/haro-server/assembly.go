@@ -21,6 +21,7 @@ import (
 	"github.com/bukahou/haro/internal/brainserver"
 	"github.com/bukahou/haro/internal/buildinfo"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/conversationstore"
@@ -334,6 +335,9 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			personal = map[string]tools.Personalizer{tools.AddExpenseTool: note, tools.FindExpensesTool: note, tools.UpdateExpenseTool: note}
 		}
 	}
+	if sources := kit.changeSources(settings); len(sources) > 0 {
+		builtins = append(builtins, tools.ChangeTools(changes.NewBook(sources...), time.Local, logger))
+	}
 	if len(builtins) == 0 {
 		logger.Info("工具：内置的一组都没开")
 	} else {
@@ -353,6 +357,21 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		return kit, err
 	}
 	return kit, nil
+}
+
+// changeSources 是对话里动得了的、有改动记录的几块（那组工具没开、库打不开单独关掉的不在里面）。
+func (kit tooling) changeSources(settings config.ServerSettings) []changes.Source {
+	var sources []changes.Source
+	if kit.calendar != nil {
+		sources = append(sources, kit.calendar)
+	}
+	if kit.memory != nil {
+		sources = append(sources, kit.memory)
+	}
+	if kit.expenses != nil && settings.ToolGroupOn(config.ToolGroupExpenses) { // 记账给 App 用时，这组工具可以关着
+		sources = append(sources, kit.expenses)
+	}
+	return sources
 }
 
 // openConnectors 打开连接器（设了 HARO_CONNECTOR_KEY 才开）：每个人在 App、网页上自己接的外部服务。

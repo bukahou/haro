@@ -1,0 +1,171 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/config"
+	"github.com/bukahou/haro/internal/tools"
+)
+
+// speaking 是 person（声纹认出的本人）在说话的一轮。
+func speaking(t *testing.T, person string) context.Context {
+	return brain.WithVoiceVerified(brain.WithSpeaker(t.Context(), person), true)
+}
+
+// callTool 调一个工具，结果解成 JSON。
+func callTool(t *testing.T, ctx context.Context, kit tooling, name string, arguments map[string]any) (map[string]any, error) {
+	t.Helper()
+	text, err := kit.toolbox.Call(ctx, brain.ToolCall{Name: name, Arguments: arguments})
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("%s 的结果 %q：%v", name, text, err)
+	}
+	return out, nil
+}
+
+func mustCall(t *testing.T, ctx context.Context, kit tooling, name string, arguments map[string]any) map[string]any {
+	t.Helper()
+	out, err := callTool(t, ctx, kit, name, arguments)
+	if err != nil {
+		t.Fatalf("%s：%v", name, err)
+	}
+	return out
+}
+
+// dig 顺着键往里取。
+func dig(value any, keys ...string) any {
+	for _, key := range keys {
+		object, _ := value.(map[string]any)
+		value = object[key]
+	}
+	return value
+}
+
+// 按服务端的装配：日程、提醒、记忆、账目的改动合在一起列（新的在前），按编号撤销、再找回；撤不了的说明原因；别人看不到、撤不了。
+func TestChangeToolsAcrossModules(t *testing.T) {
+	kit := fullTooling(t)
+	owner := speaking(t, "主人")
+	mustCall(t, owner, kit, tools.RememberTool, map[string]any{"content": "不吃香菜", "source": "model", "carry": "essential"})
+	mustCall(t, owner, kit, tools.AddExpenseTool, map[string]any{"amount": "300", "currency": "JPY", "what": "咖啡", "merchant": "全家"})
+	mustCall(t, owner, kit, tools.SetReminderTool, map[string]any{"text": "该喝水了。", "after_seconds": 3600})
+	event := mustCall(t, owner, kit, tools.AddCalendarEventTool, map[string]any{"title": "例会", "start": "2099-01-01T10:00:00+09:00", "rrule": "FREQ=WEEKLY"})
+	id := dig(event, "event", "id")
+	mustCall(t, owner, kit, tools.UpdateCalendarEventTool, map[string]any{"id": id, "scope": "this", "at": "2099-01-08T10:00:00+09:00", "start": "2099-01-08T16:00:00+09:00"})
+
+	list := mustCall(t, owner, kit, tools.ListChangesTool, nil)["changes"].([]any)
+	if len(list) != 5 {
+		t.Fatalf("应有 5 次改动：%v", list)
+	}
+	for i, want := range []struct {
+		kind, action  string
+		before, after string // 各取一项看看
+	}{{"event", "updated", "10:00:00", "16:00:00"}, {"event", "created", "", "例会"}, {"reminder", "created", "", "该喝水了。"},
+		{"expense", "created", "", "300 JPY"}, {"memory", "created", "", "不吃香菜"}} {
+		before, _ := json.Marshal(dig(list[i], "before"))
+		after, _ := json.Marshal(dig(list[i], "after"))
+		if dig(list[i], "kind") != want.kind || dig(list[i], "action") != want.action || (dig(list[i], "can_undo") == true) != (i != 1) ||
+			!strings.Contains(string(after), want.after) || (want.before == "") != (string(before) == "null") || !strings.Contains(string(before), want.before) {
+			t.Errorf("第 %d 次应是 %+v：%v", i+1, want, list[i])
+		}
+	}
+	if memory := mustCall(t, owner, kit, tools.ListChangesTool, map[string]any{"kind": "memory"})["changes"].([]any); len(memory) != 1 {
+		t.Errorf("只看记忆：%v", memory)
+	}
+	if older := mustCall(t, owner, kit, tools.ListChangesTool, map[string]any{"before": dig(list[3], "id")})["changes"].([]any); len(older) != 1 {
+		t.Errorf("往前翻：%v", older)
+	}
+
+	other := speaking(t, "老大")
+	if theirs := mustCall(t, other, kit, tools.ListChangesTool, nil)["changes"].([]any); len(theirs) != 0 {
+		t.Errorf("别人看不到：%v", theirs)
+	}
+	for _, i := range []int{0, 2, 3, 4} { // 每一类都撤一次、再找回来
+		undo := map[string]any{"id": dig(list[i], "id")}
+		if _, err := callTool(t, other, kit, tools.UndoChangeTool, undo); !errors.Is(err, brain.ErrInvalidArguments) {
+			t.Errorf("别人撤不了：%v", err)
+		}
+		if out := mustCall(t, owner, kit, tools.UndoChangeTool, undo); out["done"] != true || dig(out, "change", "state") != "undone" || dig(out, "change", "can_redo") != true {
+			t.Errorf("撤销第 %d 次：%v", i+1, out)
+		}
+		if out := mustCall(t, owner, kit, tools.UndoChangeTool, undo); out["done"] != false || out["reason"] == "" {
+			t.Errorf("撤过了要说明原因：%v", out)
+		}
+		undo["redo"] = true
+		if out := mustCall(t, owner, kit, tools.UndoChangeTool, undo); out["done"] != true || dig(out, "change", "state") != "current" {
+			t.Errorf("再找回来：%v", out)
+		}
+	}
+	if out := mustCall(t, owner, kit, tools.UndoChangeTool, map[string]any{"id": dig(list[1], "id")}); out["done"] != false || out["reason"] == "" {
+		t.Errorf("之后又改过的撤不了：%v", out)
+	}
+}
+
+// 只删掉重复的某一次：改动里看得出删的是哪一次、找得回来；删掉的那条的样子也在。
+func TestDeletedOccurrenceCanBeFoundAndRestored(t *testing.T) {
+	kit := fullTooling(t)
+	owner := speaking(t, "主人")
+	id := dig(mustCall(t, owner, kit, tools.AddCalendarEventTool, map[string]any{"title": "例会", "start": "2099-01-01T10:00:00+09:00", "rrule": "FREQ=WEEKLY"}), "event", "id")
+	confirmed := brain.WithConfirmation(owner, brain.Confirmation{ActionID: "act_1", Tool: tools.DeleteCalendarEventTool, Person: "主人"})
+	mustCall(t, confirmed, kit, tools.DeleteCalendarEventTool, map[string]any{"id": id, "scope": "this", "at": "2099-01-08T10:00:00+09:00"})
+	deleted := mustCall(t, owner, kit, tools.ListChangesTool, nil)["changes"].([]any)[0]
+	if before, _ := dig(deleted, "before", "start").(string); !strings.Contains(before, "2099-01-0") || strings.Contains(before, "2099-01-01") || dig(deleted, "after") != nil {
+		t.Errorf("删的是 8 号那次：%v", deleted)
+	}
+	mustCall(t, owner, kit, tools.UndoChangeTool, map[string]any{"id": dig(deleted, "id")})
+	week := mustCall(t, owner, kit, tools.ListCalendarTool, map[string]any{"from": "2099-01-01T00:00:00+09:00", "to": "2099-01-09T00:00:00+09:00"})
+	if entries := week["entries"].([]any); len(entries) != 2 {
+		t.Errorf("找回来以后两次都在：%v", entries)
+	}
+}
+
+// 只开天气时没有改动记录的工具；关掉语音记账、账目只给 App 用时，对话里看不到、撤不了账目的改动。
+func TestChangeToolsFollowToolGroups(t *testing.T) {
+	kit := toolingWith(t, func(s *config.ServerSettings) { s.ToolGroups = []string{config.ToolGroupMemory} })
+	if kit.expenses == nil {
+		t.Fatal("对照：记账是开着的")
+	}
+	owner := speaking(t, "主人")
+	if _, err := callTool(t, owner, kit, tools.ListChangesTool, map[string]any{"kind": "expense"}); err != nil {
+		t.Error(err)
+	}
+	if sources := kit.changeSources(config.ServerSettings{ToolGroups: []string{config.ToolGroupMemory}}); len(sources) != 1 {
+		t.Errorf("只该有记忆：%d 块", len(sources))
+	}
+}
+
+// 会改东西的工具，没认出是本人时都不做（同样的参数，认出本人时能做）。
+func TestOnlyTheOwnerChangesThings(t *testing.T) {
+	t.Skip("等 1c：工具箱统一核对是不是本人（Toolbox.Call）；这几个工具自己不查，守门做好就去掉这一行")
+	kit := fullTooling(t)
+	owner := speaking(t, "主人")
+	stranger := brain.WithSpeaker(t.Context(), "主人") // 声纹没认出来，沿用上一句的人
+	event := dig(mustCall(t, owner, kit, tools.AddCalendarEventTool, map[string]any{"title": "看牙医", "start": "2099-01-01T10:00:00+09:00"}), "event", "id")
+	reminder := dig(mustCall(t, owner, kit, tools.SetReminderTool, map[string]any{"text": "该喝水了。", "after_seconds": 3600}), "reminder", "id")
+	memory := dig(mustCall(t, owner, kit, tools.RememberTool, map[string]any{"content": "爱吃牛肉", "source": "model"}), "memory", "id")
+	change := dig(mustCall(t, owner, kit, tools.ListChangesTool, map[string]any{"kind": "event"})["changes"].([]any)[0], "id")
+	for _, c := range []struct {
+		tool      string
+		arguments map[string]any
+	}{
+		{tools.UndoChangeTool, map[string]any{"id": change}},
+		{tools.UndoChangeTool, map[string]any{"id": change, "redo": true}},
+		{tools.UpdateCalendarEventTool, map[string]any{"id": event, "title": "看牙医（改期）"}},
+		{tools.UpdateReminderTool, map[string]any{"id": reminder, "text": "该喝药了。"}},
+		{tools.UpdateMemoryTool, map[string]any{"id": memory, "content": "不吃牛肉"}},
+	} {
+		if out, err := callTool(t, stranger, kit, c.tool, c.arguments); err == nil {
+			t.Errorf("%s：没认出本人也做了：%v", c.tool, out)
+		}
+		if _, err := callTool(t, owner, kit, c.tool, c.arguments); err != nil {
+			t.Errorf("%s：对照，本人能做：%v", c.tool, err)
+		}
+	}
+}

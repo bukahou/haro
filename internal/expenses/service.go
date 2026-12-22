@@ -536,12 +536,19 @@ func (s *Service) Search(ctx context.Context, person, text string) ([]Expense, e
 
 // Update 整笔替换内容（图、建的时间不变；图另有接口改）。
 func (s *Service) Update(ctx context.Context, person, id string, draft Draft) (Expense, error) {
+	return s.Amend(ctx, person, id, func(current *Draft) { *current = draft })
+}
+
+// Amend 改一笔账的其中几项：change 在现在的内容上改。读、改、核对、写在同一把锁里：别处同时改了别的几项，不会拿旧的内容盖掉。
+func (s *Service) Amend(ctx context.Context, person, id string, change func(current *Draft)) (Expense, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	original, err := s.Expense(ctx, person, id)
 	if err != nil {
 		return Expense{}, err
 	}
+	draft := DraftOf(original)
+	change(&draft)
 	updated, err := s.expenseWith(ctx, person, draft, original.Category)
 	if err != nil {
 		return Expense{}, err
