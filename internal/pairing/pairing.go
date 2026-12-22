@@ -59,6 +59,8 @@ func Run(ctx context.Context, opts Options) error {
 			started.ShortID)
 	}
 	interval := time.Duration(max(started.Interval, 1)) * time.Second
+	deadline := time.Now().Add(time.Duration(started.ExpiresIn) * time.Second)
+	unreachable := false // 连不上时只说一次
 	for {
 		select {
 		case <-ctx.Done():
@@ -70,11 +72,19 @@ func Run(ctx context.Context, opts Options) error {
 		var failure *httpFailure
 		switch {
 		case errors.As(err, &failure) && failure.code == realtimeproto.CodeRateLimited:
-			interval *= 2 // 问得太勤：拉长间隔（RFC 8628 的 slow_down）
+			interval = slower(interval) // 问得太勤：拉长间隔（RFC 8628 的 slow_down）
+			continue
+		case err != nil && ctx.Err() == nil && temporary(err) && time.Now().Before(deadline):
+			// 网络断一下、服务端正在重启：登记还在，接着问（RFC 8628 3.5），直到配对码过期
+			if !unreachable {
+				fmt.Fprintf(opts.Out, "暂时连不上服务端（%v），接着等……\n", err)
+			}
+			unreachable, interval = true, slower(interval)
 			continue
 		case err != nil:
 			return fmt.Errorf("问登记结果: %w", err)
 		}
+		unreachable = false
 		switch outcome.Status {
 		case realtimeproto.RegistrationPending:
 			continue
@@ -92,6 +102,21 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		return fmt.Errorf("服务端回了不认识的结果 %q", outcome.Status)
 	}
+}
+
+// maxPollInterval 是问结果最慢多久一次：拉得太长，批准了也要等很久才知道，甚至等过了配对码的有效期。定值
+const maxPollInterval = 30 * time.Second
+
+// slower 把问结果的间隔拉长一倍，最长 maxPollInterval。
+func slower(interval time.Duration) time.Duration {
+	return min(interval*2, max(interval, maxPollInterval))
+}
+
+// temporary 判断问结果没成是不是过一会儿再问就可能好：没连上、连接断了、服务端（或前面的网关）5xx；
+// 服务端明确说不行的（4xx）不是。
+func temporary(err error) bool {
+	var failure *httpFailure
+	return !errors.As(err, &failure) || failure.status >= http.StatusInternalServerError
 }
 
 // httpFailure 是服务端回的出错（按错误码判断，不看文字）。

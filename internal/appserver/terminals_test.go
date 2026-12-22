@@ -117,6 +117,14 @@ func TestPendingTerminalsForAdmin(t *testing.T) {
 	if len(pending) != 2 || networks["书房"] != "internet" || networks["门口"] != "lan" || pending[0]["short_id"] == "" {
 		t.Fatalf("新终端：%v", pending)
 	}
+	waiting := func() any { // 概览里的个数（侧栏、「我的」的红点）
+		_, overview := f.call(t, "GET", "/api/v1/me/overview", key, "")
+		admin, _ := overview["admin"].(map[string]any)
+		return admin["pending_terminals"]
+	}
+	if got := waiting(); got != float64(2) {
+		t.Errorf("概览里等着批准的终端：%v，应为 2", got)
+	}
 	if status, _ := f.call(t, "POST", "/api/v1/admin/terminals/pending/"+approved.ID+"/approve", key, ""); status != 204 {
 		t.Errorf("批准：%d", status)
 	}
@@ -128,6 +136,9 @@ func TestPendingTerminalsForAdmin(t *testing.T) {
 	}
 	if status, _ := f.call(t, "POST", "/api/v1/admin/terminals/pending/"+rejected.ID+"/approve", key, ""); status != 404 {
 		t.Errorf("拒绝过的不能再批准：%d", status)
+	}
+	if got := waiting(); got != float64(0) {
+		t.Errorf("都处理完了，概览里还有 %v 台", got)
 	}
 	// 匿名账号（批准出来的）是普通账号：看不到新终端
 	_, anonymous, err := f.store.AuthenticateTerminal(ctx, mustCredential(t, f, "阳台"))

@@ -260,10 +260,18 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 		if err != nil {
 			return s.internalError(ctx, "数账号", err), nil
 		}
+		terminals := 0
+		if s.opts.Registry != nil {
+			waiting, err := s.opts.Registry.PendingRegistrations(ctx)
+			if err != nil {
+				return s.internalError(ctx, "数等着批准的终端", err), nil
+			}
+			terminals = len(waiting)
+		}
 		overview.Admin = &struct {
 			PendingAccounts  int `json:"pending_accounts"`
 			PendingTerminals int `json:"pending_terminals"`
-		}{PendingAccounts: pending}
+		}{PendingAccounts: pending, PendingTerminals: terminals}
 	}
 	return appapi.GetOverview200JSONResponse(overview), nil
 }
