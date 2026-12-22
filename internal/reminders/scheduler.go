@@ -602,6 +602,7 @@ func (s *Scheduler) nextAfter(ctx context.Context, reminder Reminder, occurrence
 
 // Brief 实现 brain.Briefer：这个人错过了的提醒，附在这一轮的情况说明里；他听完这一轮才标成已告诉。
 // 附上的那一轮被打断，最多再附上一次（brain.BriefingCuts），之后当告诉过了。
+// 话是看得到别人写的内容时写下的（问不到是谁写的也算）只写编号和时间：情况说明不算看过别人写的内容，不能带着那些字。
 func (s *Scheduler) Brief(person string) brain.Briefing {
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
@@ -617,8 +618,12 @@ func (s *Scheduler) Brief(person string) brain.Briefing {
 			givenUp = append(givenUp, reminder.ID)
 			continue
 		}
-		line := fmt.Sprintf("提醒 #%d「%s」本该在 %s 说，那时没有在线的终端，没能说出来。先回答主人这次说的话，再顺便告诉他一声。",
-			reminder.ID, reminder.Text, reminder.MissedAt.In(s.location).Format("1月2日 15:04"))
+		words := "「" + reminder.Text + "」"
+		if s.textNow(ctx, reminder, reminder.MissedAt).FromOutside {
+			words = "（照网页、邮件之类定的，要说是什么先查那时候的日程）"
+		}
+		line := fmt.Sprintf("提醒 #%d%s本该在 %s 说，那时没有在线的终端，没能说出来。先回答主人这次说的话，再顺便告诉他一声。",
+			reminder.ID, words, reminder.MissedAt.In(s.location).Format("1月2日 15:04"))
 		if s.cuts.Count(reminder.ID) > 0 {
 			line += brain.CutNote
 		}

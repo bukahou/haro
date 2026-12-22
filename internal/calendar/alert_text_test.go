@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,6 +63,21 @@ func TestAlertTextTellsWhoWroteIt(t *testing.T) {
 		line, ok, err := f.calendar.AlertText(t.Context(), set.EventID, set.Lead, set.NextAt)
 		if line.Text != "取快递" || line.FromOutside != outside || !ok || err != nil {
 			t.Errorf("别人写的 %v：%+v %v %v", outside, line, ok, err)
+		}
+	}
+}
+
+// 看得到别人写的内容时定的提醒错过了：告诉主人的情况说明里只有编号，没有那句话；主人自己定的照写。
+func TestMissedBriefingKeepsOutsideWordsOut(t *testing.T) {
+	for _, outside := range []bool{true, false} {
+		f := newFixture(t)
+		set := must[reminders.Reminder](t)(f.desk.Set(t.Context(), "主人", reminders.Request{Text: "取快递", After: time.Hour, FromOutside: outside}))
+		if err := f.reminders.Missed(t.Context(), set.ID, set.NextAt, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		lines := f.scheduler.Brief("主人").Lines
+		if len(lines) != 1 || strings.Contains(lines[0], "取快递") == outside || !strings.Contains(lines[0], "本该在 12月1日 10:00 说") {
+			t.Errorf("别人写的 %v：%q", outside, lines)
 		}
 	}
 }

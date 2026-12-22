@@ -216,6 +216,33 @@ func TestUndeliveredReminderCatchesUpOrIsMissed(t *testing.T) {
 	}
 }
 
+// 错过的提醒，字是看得到别人写的内容时写下的（或者问不到是谁写的）：情况说明里只写编号和时间，不写那句话；主人自己定的照写。
+func TestMissedBriefingLeavesOutWordsFromOutside(t *testing.T) {
+	for name, c := range map[string]struct {
+		events flakyEvents
+		words  bool
+	}{
+		"主人自己定的":  {flakyEvents{text: "取快递"}, true},
+		"字是别人写的":  {flakyEvents{text: "取快递", outside: true}, false},
+		"问不到是谁写的": {flakyEvents{fail: true}, false},
+		"日程不在了":   {flakyEvents{}, false},
+	} {
+		s, announcer, now := newScheduler(t)
+		s.UseEvents(&c.events)
+		announcer.online = false
+		if err := s.ArmEvent(t.Context(), "主人", "e1", []EventAlert{{Next: now.Now().Add(time.Minute), Text: "取快递"}}); err != nil {
+			t.Fatal(err)
+		}
+		now.advance(CatchUpWindow + 2*time.Minute)
+		s.handleDue(t.Context())
+		briefing := s.Brief("主人")
+		if len(briefing.Lines) != 1 || !strings.Contains(briefing.Lines[0], "提醒 #1") || !strings.Contains(briefing.Lines[0], "11月27日 07:01") ||
+			strings.Contains(briefing.Lines[0], "取快递") != c.words {
+			t.Errorf("%s：%q", name, briefing.Lines)
+		}
+	}
+}
+
 // 附上「错过了」的那一轮一直被打断：再附上一次以后就当告诉过了。
 func TestMissedBriefingGivesUpAfterRepeatedCuts(t *testing.T) {
 	s, announcer, now := newScheduler(t)
