@@ -1,0 +1,80 @@
+package sqliteschema
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Missing 表示这个库文件不在，或者是空文件：打开它就会新建一个空的库。
+func Missing(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.Size() == 0, nil
+}
+
+// HasData 表示库里有内容：除了记表结构版本的表，有一张表里有行。只读地看，不改文件。
+func HasData(ctx context.Context, path string) (bool, error) {
+	db, err := openReadOnly(path, "")
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table'`)
+	if err != nil {
+		return false, err
+	}
+	var tables []string
+	for rows.Next() {
+		var table string
+		if err := rows.Scan(&table); err != nil {
+			return false, errors.Join(err, rows.Close())
+		}
+		if !strings.HasPrefix(table, "sqlite_") && !strings.HasPrefix(table, defaultVersionTable) {
+			tables = append(tables, table)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, err
+	}
+	for _, table := range tables {
+		var filled bool
+		quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"` // 表名不能用参数，按 SQL 标识符的写法加引号
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+quoted+`)`).Scan(&filled); err != nil {
+			return false, fmt.Errorf("读 %s 的表 %s: %w", path, table, err)
+		}
+		if filled {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// openReadOnly 只读地打开库文件；extra 是附加的 URI 参数（例如 immutable=1：旁边不留附属文件）。
+func openReadOnly(path, extra string) (*sql.DB, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	query := "mode=ro"
+	if extra != "" {
+		query += "&" + extra
+	}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: absolute, RawQuery: query}).String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}

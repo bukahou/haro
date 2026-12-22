@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,7 +41,7 @@ func (o Options) gooseOptions() []goose.ProviderOption {
 
 // label 是备份文件名里写的「谁的迁移」：各用各的版本表时取表名里自己的那段。
 func (o Options) label() string {
-	return cmp.Or(strings.TrimPrefix(o.VersionTable, "goose_db_version_"), "schema")
+	return cmp.Or(strings.TrimPrefix(o.VersionTable, defaultVersionTable+"_"), "schema")
 }
 
 func backupPath(path, label string, version int64) string {
@@ -171,12 +170,7 @@ func checkIntact(backup string) error {
 	if _, err := os.Stat(backup); err != nil {
 		return err
 	}
-	absolute, err := filepath.Abs(backup)
-	if err != nil {
-		return err
-	}
-	location := url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=ro&immutable=1"} // 只读：备份旁边不留附属文件
-	db, err := sql.Open("sqlite", location.String())
+	db, err := openReadOnly(backup, "immutable=1") // 备份旁边不留附属文件
 	if err != nil {
 		return err
 	}

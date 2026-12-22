@@ -183,6 +183,9 @@ type ServerSettings struct {
 	// 云端模型的单价来自公共的模型价格目录（启动时拉取，见 pricecatalog）。
 	// 用量账本（SQLite 文件）：上限按账本合计，空 = 只在内存里、重启清零 ⇒ 设了月度上限（用到云端模型时必须设）就必须设它
 	UsageDB string `env:"HARO_USAGE_DB"`
+	// 花费、账号的库文件不见了（或是空的）、别的库里却有数据时不启动（多半是换错了卷、没拷全、还原到一半）；
+	// 确实要从空的开始（例如第一次开 App 的接口）就设成 true 启动一次，之后去掉
+	CreateMissingDatabases bool `env:"HARO_CREATE_MISSING_DATABASES"`
 	// 默认货币（ISO 4217，例如 JPY）：费用上限、念给主人的金额都用它。跟用的人有关，没有默认值；用到云端模型时必须设
 	DefaultCurrency string `env:"HARO_DEFAULT_CURRENCY"`
 	// 参考汇率（欧洲央行每天公布的那份，公开、不用密钥）：地址、拉到的那份存在哪（下次拉不到时用；空 = 不存，拉不到就起不来）。

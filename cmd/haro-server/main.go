@@ -107,6 +107,9 @@ func run(logger *slog.Logger) error {
 	if err := startTelemetry(ctx, settings, &shutdown); err != nil {
 		return err
 	}
+	if err := checkMissingDatabases(ctx, settings, logger); err != nil {
+		return err
+	}
 	deps, err := connectServices(ctx, settings, logger, &shutdown)
 	if err != nil {
 		return err
