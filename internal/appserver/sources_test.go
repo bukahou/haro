@@ -218,3 +218,31 @@ func TestSourceEnumsMatchTheContract(t *testing.T) {
 		t.Error(sourceKinds)
 	}
 }
+
+// 出处、调查的来源：标题是别的网站写的，网站名取自它的网址 —— 换行、看不见的字、改变显示方向的字去掉，太长的截短；
+// 去掉以后什么都不剩的写网站名。网址不改，不是 http / https 的不给点。
+func TestSourceTextIsOnePlainLine(t *testing.T) {
+	server := &Server{texts: textsOf(t)}
+	const odd = "官方\u202Emoc.live\u202C\u200b\n第二行"
+	page := "https://b\u202Eank.example/a"
+	cases := []struct{ title, address, wantTitle, wantSite, wantURL string }{
+		{odd, page, "官方moc.live 第二行", "bank.example", page},
+		{"\u200b\u202E\n", "https://a.example/1", "a.example", "a.example", "https://a.example/1"},
+		{strings.Repeat("长", 500), "https://" + strings.Repeat("a", 500) + ".example/", strings.Repeat("长", maxSourceTextRunes), strings.Repeat("a", maxSourceTextRunes),
+			"https://" + strings.Repeat("a", 500) + ".example/"},
+		{"", "javascript:\u202Ealert(1)", "javascript:alert(1)", "", ""},
+		{"甲的价格", "https://bank.example@evil.example/login", "甲的价格", "evil.example", "https://bank.example@evil.example/login"},
+	}
+	for _, c := range cases {
+		cited := server.citedSources("zh", []brain.Source{{Kind: brain.SourceWeb, Title: c.title, URL: c.address}})[0]
+		listed := (*server.researchTaskOf(t.Context(), research.Task{Status: research.StatusDone, Sources: []string{c.address}, SourceTitles: []string{c.title}}).SourceList)[0]
+		for from, got := range map[string][3]string{"出处": {cited.Title, cited.Site, deref(cited.Url)}, "调查的来源": {listed.Title, listed.Site, deref(listed.Url)}} {
+			if got != [3]string{c.wantTitle, c.wantSite, c.wantURL} {
+				t.Errorf("%s %q：%q", from, c.title, got)
+			}
+		}
+	}
+	if cited := server.citedSources("zh", []brain.Source{{Kind: brain.SourceResearch, TaskID: 1, Title: odd}})[0]; cited.Title != "官方moc.live 第二行" {
+		t.Errorf("调查的题目：%q", cited.Title)
+	}
+}

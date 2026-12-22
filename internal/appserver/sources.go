@@ -17,11 +17,20 @@ const blockSources = "sources"
 // sourceKinds 是出处的种类（契约 CitedSource.kind 列的，测试守着）。
 var sourceKinds = []brain.SourceKind{brain.SourceWeb, brain.SourceResearch}
 
+// maxSourceTextRunes 是出处的标题、网站名最多给人看多少字。定值
+const maxSourceTextRunes = 200
+
+// sourceText 是给人看的出处文字：标题是别的网站写的，网站名取自它的网址 —— 只占一行、去掉看不见和改变显示方向的字
+// （和确认卡片同一个办法），太长的截短。
+func sourceText(text string) string {
+	return brain.HeadRunes(brain.VisibleLine(text), maxSourceTextRunes)
+}
+
 // citedSources 是给 App 的出处，编号从 1 起。
 func (s *Server) citedSources(language string, sources []brain.Source) []appapi.CitedSource {
 	list := make([]appapi.CitedSource, 0, len(sources))
 	for index, source := range sources {
-		item := appapi.CitedSource{Number: index + 1, Kind: string(source.Kind), Title: source.Title}
+		item := appapi.CitedSource{Number: index + 1, Kind: string(source.Kind), Title: sourceText(source.Title)}
 		switch source.Kind {
 		case brain.SourceResearch:
 			item.Site, item.ResearchTaskId = s.texts.say(language, "source.research", nil), &source.TaskID
@@ -34,10 +43,10 @@ func (s *Server) citedSources(language string, sources []brain.Source) []appapi.
 	return list
 }
 
-// webSource 是一个网页：没有标题的写网站名；不是 http / https 的网址不给点（照原样写成标题）。
+// webSource 是一个网页（回答的出处、调查的来源都用它）：没有标题的写网站名；不是 http / https 的网址不给点（写成标题）。
 func webSource(title, address string) appapi.WebSource {
-	site := webaddress.Site(address)
-	source := appapi.WebSource{Title: cmp.Or(title, site, address), Site: site}
+	site := sourceText(webaddress.Site(address))
+	source := appapi.WebSource{Title: cmp.Or(sourceText(title), site, sourceText(address)), Site: site}
 	if site != "" {
 		source.Url = &address
 	}
