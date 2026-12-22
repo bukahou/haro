@@ -47,8 +47,8 @@ import (
 
 	"github.com/bukahou/haro/internal/agents"
 	"github.com/bukahou/haro/internal/brain"
-	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/brain/braintest"
+	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/memory"
@@ -314,7 +314,7 @@ func newFrontCaseKit(t *testing.T, ctx context.Context, shared frontShared, desk
 		scheduler.Run(runCtx)
 	}()
 	meter := &frontSearchMeter{}
-	builtins := []tools.Builtin{tools.MemoryTools(keeper, time.Local, shared.logger), 
+	builtins := []tools.Builtin{tools.MemoryTools(keeper, time.Local, shared.logger),
 		tools.ReminderTools(calendar.ReminderDesk{Calendar: calendarService, Scheduler: scheduler}, shared.logger),
 		tools.CalendarTools(calendarService, scheduler.Location(), shared.logger),
 		tools.WeatherTools(shared.openMeteo, shared.forecaster, shared.home, shared.settings.WeatherGeocodingLanguage, shared.logger),

@@ -31,12 +31,16 @@ func (k *Keeper) Change(ctx context.Context, person, id string) (changes.Change,
 
 // UndoChange 实现 changes.Source。
 func (k *Keeper) UndoChange(ctx context.Context, person, id string) (changes.Change, error) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
 	change, err := k.notes.ChangeLog().Undo(ctx, k.viewer(person), id)
 	return change, k.followUp(ctx, person, change, err)
 }
 
 // RedoChange 实现 changes.Source。
 func (k *Keeper) RedoChange(ctx context.Context, person, id string) (changes.Change, error) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
 	change, err := k.notes.ChangeLog().Redo(ctx, k.viewer(person), id)
 	return change, k.followUp(ctx, person, change, err)
 }

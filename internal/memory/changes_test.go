@@ -12,7 +12,7 @@ func TestUndoKeepsTheIndexInStep(t *testing.T) {
 	store := openNotes(t)
 	embedder := &scriptedEmbedder{vectors: embeddings}
 	keeper := NewKeeper(store, embedder, nil, 20, quiet)
-	car, err := keeper.Remember(t.Context(), "主人", "车停在 C3 的 7 号位", notes.SourceOwner, false)
+	car, err := keeper.Remember(t.Context(), "主人", "车停在 C3 的 7 号位", notes.SourceOwner, CarryNone)
 	if err != nil {
 		t.Fatal(err)
 	}

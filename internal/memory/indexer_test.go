@@ -14,8 +14,8 @@ import (
 // fullNotes 是存不进向量的记事库（盘满）。
 type fullNotes struct{ notes.Repository }
 
-func (fullNotes) SaveVector(context.Context, int64, string, []float32) error {
-	return errors.New("database or disk is full (13)")
+func (fullNotes) SaveVector(context.Context, notes.Note, string, []float32) (bool, error) {
+	return false, errors.New("database or disk is full (13)")
 }
 
 // 向量没补成时，日志把两种原因分开写：存不进库、嵌入服务连不上，查起来方向不同。

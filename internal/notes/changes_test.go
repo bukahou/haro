@@ -66,7 +66,7 @@ func TestUndoNoteChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("记住", changes.ActionCreated, []string{"不吃牛肉"}, nil)
-	if err := store.SaveVector(t.Context(), note.ID, "m", []float32{1}); err != nil {
+	if _, err := store.SaveVector(t.Context(), note, "m", []float32{1}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Delete(t.Context(), "主人", note.ID); err != nil {
@@ -74,7 +74,7 @@ func TestUndoNoteChanges(t *testing.T) {
 	}
 	change := latest()
 	if forgotten, err := NoteInChange(change, change.Items[0], change.Items[0].Before); err != nil || forgotten != (Note{ID: note.ID, Person: "主人",
-		Content: "不吃牛肉", Source: SourceModel, Resident: true, CreatedAt: note.CreatedAt}) {
+		Content: "不吃牛肉", Source: SourceModel, Resident: true, Judged: true, CreatedAt: note.CreatedAt}) {
 		t.Errorf("忘掉的那条：%+v %v", forgotten, err)
 	}
 	if _, err := NoteInChange(change, change.Items[0], change.Items[0].After); !errors.Is(err, ErrNotFound) {
@@ -173,6 +173,40 @@ func TestUpgradeAddsChangeLog(t *testing.T) {
 	}
 	if _, err := store.ChangeLog().Undo(t.Context(), viewerOf(store, "主人"), list[0].ID); err != nil {
 		t.Error(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO notes (content, created_at, person, source, resident) VALUES ('旧版里记的', 1795000002, '主人', 'model', 1)`); err != nil {
+		t.Errorf("旧程序写不进新的库：%v", err)
+	}
+}
+
+// 上一版的库（没有 essential、updated_at 两列）打开以后：原来记的都在、算没标过的，那时候的改动照样能撤；旧程序照样写得进去（退回旧版用）。
+func TestUpgradeAddsEssential(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.db")
+	store, err := OpenSQLite(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := store.Save(t.Context(), NewNote{Person: "主人", Content: "对花生过敏", Source: SourceOwner, Resident: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`ALTER TABLE notes DROP COLUMN essential; ALTER TABLE notes DROP COLUMN updated_at;
+		DELETE FROM goose_db_version WHERE version_id = 4;
+		UPDATE change_items SET after_state = json_remove(after_state, '$.judged');`); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	if store, err = OpenSQLite(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	kept, err := store.Resident(t.Context(), "主人", 10)
+	if err != nil || len(kept) != 1 || kept[0].Content != note.Content || kept[0].Judged || kept[0].Essential || !kept[0].UpdatedAt.IsZero() {
+		t.Fatalf("%+v %v", kept, err)
+	}
+	list, err := store.ChangeLog().List(t.Context(), viewerOf(store, "主人"), changes.Query{Limit: 10})
+	if err != nil || len(list) != 1 || !list[0].Status.CanUndo {
+		t.Errorf("上一版里记的改动应照样能撤：%+v %v", list, err)
 	}
 	if _, err := store.db.Exec(`INSERT INTO notes (content, created_at, person, source, resident) VALUES ('旧版里记的', 1795000002, '主人', 'model', 1)`); err != nil {
 		t.Errorf("旧程序写不进新的库：%v", err)

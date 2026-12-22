@@ -15,13 +15,13 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"go.opentelemetry.io/otel"
 
-	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/notes"
@@ -45,10 +45,6 @@ type Transcripts interface {
 
 // 上限与时长（有名字的常量，写明来历；都不开放成配置）。
 const (
-	// residentMaxItems、residentMaxRunes：常驻记忆每轮最多附几条、一共多少字（每轮都发给模型，多了每轮都多花钱）。
-	// 来历：用户 2026-11-26「都按照推荐」（15 条、400 字）
-	residentMaxItems = 15
-	residentMaxRunes = 400
 	// recallNotes、recallTurns：一次查给模型几条记住的事、几轮以前的对话（模型自己判断哪些相关）。定值
 	recallNotes = 5
 	recallTurns = 3
@@ -82,6 +78,9 @@ type Keeper struct {
 	wake        chan struct{}
 	failing     atomic.Bool // 嵌入服务正连不上（开始失败、恢复时各记一条日志）
 	batches     embedding.Batches
+
+	// changing：记、改都是先看还放不放得下再写，存向量要核对内容没变，一个接一个来
+	changing sync.Mutex
 }
 
 // NewKeeper 创建长期记忆。embedder、transcripts 可以为 nil（见 Keeper 的字段）；listLimit 是列出时最多给几条。
@@ -107,26 +106,102 @@ func (k *Keeper) Poke() {
 // ErrTooLong：要记的内容太长。
 var ErrTooLong = errors.New("要记的内容太长")
 
-// Remember 给 person 记住一件事。配了嵌入服务时当场算向量（等不到就交给后台补）。
-func (k *Keeper) Remember(ctx context.Context, person, content string, source notes.Source, resident bool) (notes.Note, error) {
-	content = strings.TrimSpace(content)
-	if runes := utf8.RuneCountInString(content); runes > maxContentRunes {
-		return notes.Note{}, fmt.Errorf("%w（%d 字）：记一两句要点，最多 %d 字", ErrTooLong, runes, maxContentRunes)
+// Remember 给 person 记住一件事，carry 是要不要每轮带着（放不下时见 Outcome、ErrEssentialFull）。配了嵌入服务时当场算向量
+// （等不到就交给后台补）。
+func (k *Keeper) Remember(ctx context.Context, person, content string, source notes.Source, carry Carry) (Outcome, error) {
+	if err := checkLength(content); err != nil {
+		return Outcome{}, err
 	}
-	note, err := k.notes.Save(ctx, notes.NewNote{Person: person, Content: content, Source: source, Resident: resident})
+	outcome, err := k.save(ctx, person, notes.Note{Person: person, Content: content, Source: source}, carry)
 	if err != nil {
-		return notes.Note{}, err
+		return Outcome{}, err
 	}
-	k.logger.Info("记住了", "id", note.ID, "person", person, "source", source, "resident", resident)
-	if k.embedder != nil {
-		embedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), syncEmbedTimeout)
-		defer cancel()
-		if err := k.indexNotes(embedCtx, []notes.Note{note}); err != nil {
-			k.logger.Warn("当场没算出向量：交给后台补", "id", note.ID, "err", err)
-			k.Poke()
+	k.logger.Info("记住了", "id", outcome.ID, "person", person, "source", source, "carry", CarryOf(outcome.Note), "demoted", len(outcome.Demoted))
+	k.embedNow(ctx, outcome.Note)
+	return outcome, nil
+}
+
+func (k *Keeper) save(ctx context.Context, person string, note notes.Note, carry Carry) (Outcome, error) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
+	carry.mark(&note)
+	demoted, notCarried, err := k.place(ctx, person, &note)
+	if err != nil {
+		return Outcome{}, err
+	}
+	saved, err := k.notes.Save(ctx, notes.NewNote{Person: note.Person, Content: note.Content, Source: note.Source, Resident: note.Resident,
+		Essential: note.Essential}, idsOf(demoted)...)
+	return Outcome{Note: saved, NotCarried: notCarried, Demoted: demoted}, err
+}
+
+// Update 改 person 看得到的一条：content、carry 为 nil = 不动。看不到、已经忘了返回 notes.ErrNotFound；放不下时同 Remember。
+// 内容变了，按意思找马上按新的来（旧的向量不再拿来比）。
+func (k *Keeper) Update(ctx context.Context, person string, id int64, content *string, carry *Carry) (Outcome, error) {
+	if content != nil {
+		if err := checkLength(*content); err != nil {
+			return Outcome{}, err
 		}
 	}
-	return note, nil
+	outcome, err := k.update(ctx, person, id, content, carry)
+	if err != nil {
+		return Outcome{}, err
+	}
+	k.logger.Info("改了记住的一条", "id", id, "person", person, "content", content != nil, "carry", CarryOf(outcome.Note), "demoted", len(outcome.Demoted))
+	if content != nil {
+		k.embedNow(ctx, outcome.Note)
+	}
+	return outcome, nil
+}
+
+func (k *Keeper) update(ctx context.Context, person string, id int64, content *string, carry *Carry) (Outcome, error) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
+	found, err := k.notes.Get(ctx, person, []int64{id})
+	if err != nil {
+		return Outcome{}, err
+	}
+	if len(found) == 0 || !found[0].DeletedAt.IsZero() {
+		return Outcome{}, notes.ErrNotFound
+	}
+	note := found[0]
+	if content != nil {
+		note.Content = *content
+	}
+	if carry != nil {
+		carry.mark(&note)
+	}
+	demoted, notCarried, err := k.place(ctx, person, &note)
+	if err != nil {
+		return Outcome{}, err
+	}
+	updated, err := k.notes.Update(ctx, person, note, idsOf(demoted)...)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if content != nil {
+		k.index.Remove(KindNote, updated.Person, updated.ID)
+	}
+	return Outcome{Note: updated, NotCarried: notCarried, Demoted: demoted}, nil
+}
+
+func checkLength(content string) error {
+	if runes := utf8.RuneCountInString(strings.TrimSpace(content)); runes > maxContentRunes {
+		return fmt.Errorf("%w（%d 字）：记一两句要点，最多 %d 字", ErrTooLong, runes, maxContentRunes)
+	}
+	return nil
+}
+
+// embedNow 当场算这一条的向量（配了嵌入服务时）；等不到就交给后台补。
+func (k *Keeper) embedNow(ctx context.Context, note notes.Note) {
+	if k.embedder == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), syncEmbedTimeout)
+	defer cancel()
+	if err := k.indexNotes(ctx, []notes.Note{note}); err != nil {
+		k.logger.Warn("当场没算出向量：交给后台补", "id", note.ID, "err", err)
+		k.Poke()
+	}
 }
 
 // Listing 是一个人记住的事：一页（最多 listLimit 条）和一共几条，要的时候再加上最近忘掉的。
@@ -161,6 +236,8 @@ func (k *Keeper) List(ctx context.Context, person string, before int64, withForg
 
 // Forget 忘掉一条（软删除，可以恢复）；看不到或已经忘了返回 notes.ErrNotFound。
 func (k *Keeper) Forget(ctx context.Context, person string, id int64) (notes.Note, error) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
 	note, err := k.notes.Delete(ctx, person, id)
 	if err != nil {
 		return notes.Note{}, err
@@ -172,6 +249,8 @@ func (k *Keeper) Forget(ctx context.Context, person string, id int64) (notes.Not
 
 // Restore 恢复忘掉的一条；看不到或没忘返回 notes.ErrNotFound。它的向量还在库里：放回索引（没有就交给后台算）。
 func (k *Keeper) Restore(ctx context.Context, person string, id int64) (notes.Note, error) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
 	note, err := k.notes.Restore(ctx, person, id)
 	if err != nil {
 		return notes.Note{}, err
@@ -288,38 +367,6 @@ func (k *Keeper) Search(ctx context.Context, person, query string) ([]notes.Note
 	return merged[:min(len(merged), searchLimit)], nil
 }
 
-// Brief 实现 brain.Briefer：这个人的（和全家共用的）常驻记忆，每轮附在情况说明里。新的在前，最多 residentMaxItems 条、
-// 一共 residentMaxRunes 字（超出的这一轮不附）。读不出来时记警告，这一轮不附（模型照样能用工具查）。
-func (k *Keeper) Brief(person string) brain.Briefing {
-	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
-	defer cancel()
-	resident, err := k.notes.Resident(ctx, person, residentMaxItems)
-	if err != nil {
-		k.logger.Warn("读常驻记忆失败：这一轮不附", "person", person, "err", err)
-		return brain.Briefing{}
-	}
-	var items []string
-	runes, left := 0, 0
-	for _, note := range resident {
-		item := fmt.Sprintf("%s（#%d）", note.Content, note.ID)
-		length := utf8.RuneCountInString(item)
-		if runes+length > residentMaxRunes { // 放不下的跳过，后面短的照样放：一条长的不能把别的都挤掉
-			left++
-			continue
-		}
-		runes += length
-		items = append(items, item)
-	}
-	if left > 0 {
-		k.logger.Warn("常驻记忆太长：有几条这一轮没带上", "person", person, "left_out", left, "max_runes", residentMaxRunes)
-	}
-	if len(items) == 0 {
-		return brain.Briefing{}
-	}
-	return brain.Briefing{Lines: []string{"一直记着的事（常驻记忆，括号里是编号；用得上时自然地用，不用特意提起）：" +
-		strings.Join(items, "；")}}
-}
-
 // storeTimeout：情况说明里读库最多等这么久（库在本机，正常几毫秒）；定值
 const storeTimeout = 2 * time.Second
 
@@ -339,16 +386,13 @@ var (
 	indexEntries   = telemetry.MustGauge(meter, "haro.memory.index.entries", "内存里的向量索引有几条（记住的事 + 以前的对话轮次）", "{entry}")
 )
 
-// countResidentLimit 是数常驻记忆时最多取多少条（每轮只附 residentMaxItems 条，存的可以更多）。
-const countResidentLimit = 10_000
-
 // Counts 是 person 记着的事有几条：常驻的、一般的（App 的概览用；忘掉的不算）。
 func (k *Keeper) Counts(ctx context.Context, person string) (resident, others int, err error) {
 	_, total, err := k.notes.List(ctx, person, 0, 1)
 	if err != nil {
 		return 0, 0, err
 	}
-	residentNotes, err := k.notes.Resident(ctx, person, countResidentLimit)
+	residentNotes, err := k.notes.Resident(ctx, person, maxResidentNotes)
 	if err != nil {
 		return 0, 0, err
 	}

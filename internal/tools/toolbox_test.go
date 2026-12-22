@@ -242,7 +242,7 @@ func TestDestructiveToolNeedsConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer box.Close()
-	saved, err := callJSONWith[memoryOutput](t, owner(ctx), box, RememberTool, map[string]any{"content": "车停在C3的7号位。", "source": "owner"})
+	saved, err := callJSONWith[savedMemoryOutput](t, owner(ctx), box, RememberTool, map[string]any{"content": "车停在C3的7号位。", "source": "owner"})
 	if err != nil {
 		t.Fatalf("不会破坏的工具不用确认：%v", err)
 	}
@@ -265,7 +265,7 @@ func TestDestructiveToolNeedsConfirmation(t *testing.T) {
 	}
 }
 
-// 长期记忆的五个工具：记住（只认声纹认出的这句，来源必须是认得的）、按意思找（没配嵌入服务时给最近的并写明）、
+// 长期记忆的工具：记住（只认声纹认出的这句，来源必须是认得的）、按意思找（没配嵌入服务时给最近的并写明）、
 // 列出（超过上限时写明一共几条）、按编号忘掉（只有它要确认；没有的写进 not_found）、恢复（只认声纹认出的这句）；只看得到自己的。
 func TestMemoryTools(t *testing.T) {
 	ctx := context.Background()
@@ -275,7 +275,7 @@ func TestMemoryTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer box.Close()
-	want := map[string]bool{RememberTool: false, RecallTool: false, ListMemoriesTool: false, ForgetTool: true, RestoreMemoryTool: false}
+	want := map[string]bool{RememberTool: false, RecallTool: false, ListMemoriesTool: false, UpdateMemoryTool: false, ForgetTool: true, RestoreMemoryTool: false}
 	if got := confirmations(box); len(got) != len(want) {
 		t.Fatalf("工具清单：%v", got)
 	} else {
@@ -285,18 +285,18 @@ func TestMemoryTools(t *testing.T) {
 			}
 		}
 	}
-	remember := map[string]any{"content": "不吃香菜", "source": "model", "resident": true}
-	if _, err := callJSONWith[memoryOutput](t, brain.WithSpeaker(ctx, "主人"), box, RememberTool, remember); err == nil ||
+	remember := map[string]any{"content": "不吃香菜", "source": "model", "carry": "usual"}
+	if _, err := callJSONWith[savedMemoryOutput](t, brain.WithSpeaker(ctx, "主人"), box, RememberTool, remember); err == nil ||
 		!strings.Contains(err.Error(), "没认出") {
 		t.Fatalf("声纹没认出时不能记：%v", err)
 	}
-	if _, err := callJSONWith[memoryOutput](t, owner(ctx), box, RememberTool, map[string]any{"content": "随便", "source": "guess"}); err == nil {
+	if _, err := callJSONWith[savedMemoryOutput](t, owner(ctx), box, RememberTool, map[string]any{"content": "随便", "source": "guess"}); err == nil {
 		t.Error("不认得的来源应报错")
 	}
 	var ids []int64
 	for _, args := range []map[string]any{remember, {"content": "车停在C3的7号位。", "source": "owner"}, {"content": "第三条", "source": "owner"}} {
-		saved, err := callJSONWith[memoryOutput](t, owner(ctx), box, RememberTool, args)
-		if err != nil || saved.Memory.ID == 0 {
+		saved, err := callJSONWith[savedMemoryOutput](t, owner(ctx), box, RememberTool, args)
+		if err != nil || !saved.Saved || saved.Memory.ID == 0 {
 			t.Fatalf("remember：%+v %v", saved, err)
 		}
 		ids = append(ids, saved.Memory.ID)
@@ -323,14 +323,61 @@ func TestMemoryTools(t *testing.T) {
 		t.Errorf("列出最近忘掉的：%+v %v", gone, err)
 	}
 	restore := map[string]any{"id": ids[1]}
-	if _, err := callJSONWith[memoryOutput](t, brain.WithSpeaker(ctx, "主人"), box, RestoreMemoryTool, restore); err == nil {
+	if _, err := callJSONWith[savedMemoryOutput](t, brain.WithSpeaker(ctx, "主人"), box, RestoreMemoryTool, restore); err == nil {
 		t.Error("声纹没认出时不能恢复")
 	}
-	if restored, err := callJSONWith[memoryOutput](t, owner(ctx), box, RestoreMemoryTool, restore); err != nil || restored.Memory.ID != ids[1] {
+	if restored, err := callJSONWith[savedMemoryOutput](t, owner(ctx), box, RestoreMemoryTool, restore); err != nil || restored.Memory.ID != ids[1] {
 		t.Errorf("恢复：%+v %v", restored, err)
 	}
 	if _, err := box.Call(owner(ctx), brain.ToolCall{Name: RestoreMemoryTool, Arguments: restore}); err == nil {
 		t.Error("没忘掉的恢复不了")
+	}
+}
+
+// 改记住的一条、一直带着的满了：放不下的照实写在结果里（不是参数不对，不会叫模型换个写法硬记）；编号、写法不对的叫模型改。
+func TestUpdateMemoryTool(t *testing.T) {
+	keeper, _ := openMemory(t)
+	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, time.UTC, quietLogger))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer box.Close()
+	save := func(tool string, arguments map[string]any) (savedMemoryOutput, error) {
+		return callJSONWith[savedMemoryOutput](t, owner(t.Context()), box, tool, arguments)
+	}
+	beef, err := save(RememberTool, map[string]any{"content": "爱吃牛肉", "source": "model"})
+	if err != nil || beef.Memory.Carry != "" {
+		t.Fatalf("%+v %v", beef, err)
+	}
+	changed, err := save(UpdateMemoryTool, map[string]any{"id": beef.Memory.ID, "content": "不吃牛肉", "carry": "essential"})
+	if err != nil || !changed.Saved || changed.Memory.ID != beef.Memory.ID || changed.Memory.Content != "不吃牛肉" || changed.Memory.Carry != "essential" || changed.Note != "" {
+		t.Errorf("%+v %v", changed, err)
+	}
+	long := func(n int) string { return strings.Repeat("长", n) }
+	for _, runes := range []int{400, 400} {
+		if out, err := save(RememberTool, map[string]any{"content": long(runes), "source": "owner", "carry": "essential"}); err != nil || !out.Saved {
+			t.Fatalf("%+v %v", out, err)
+		}
+	}
+	full, err := save(RememberTool, map[string]any{"content": long(300), "source": "owner", "carry": "essential"})
+	if err != nil || full.Saved || full.Memory != nil || !strings.Contains(full.Note, "没存下") {
+		t.Errorf("永远带着的满了：%+v %v", full, err)
+	}
+	if fits, err := save(RememberTool, map[string]any{"content": long(500), "source": "owner", "carry": "usual"}); err != nil || fits.Memory.Carry != "usual" || fits.Note != "" {
+		t.Errorf("放得下的：%+v %v", fits, err)
+	}
+	usual, err := save(RememberTool, map[string]any{"content": long(200), "source": "owner", "carry": "usual"})
+	if err != nil || !usual.Saved || usual.Memory.Carry != "" || !strings.Contains(usual.Note, "不会一直带着") {
+		t.Errorf("一般的放不下：%+v %v", usual, err)
+	}
+	for name, arguments := range map[string]map[string]any{
+		"没有的编号":    {"id": 99, "content": "x"},
+		"没说改什么":    {"id": beef.Memory.ID},
+		"carry 写错": {"id": beef.Memory.ID, "carry": "always"},
+	} {
+		if _, err := save(UpdateMemoryTool, arguments); !errors.Is(err, brain.ErrInvalidArguments) {
+			t.Errorf("%s：%v", name, err)
+		}
 	}
 }
 

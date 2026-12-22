@@ -32,17 +32,22 @@ type Note struct {
 	Person    string // 记给谁；空 = 全家共用
 	Content   string
 	Source    Source
-	Resident  bool // 常驻：每轮附上
+	Resident  bool // 常驻：每轮附上（放得下的话）
+	Essential bool // 永远带着的（忌口、过敏、称呼）：常驻里排最前
+	// Judged：记（改）的时候标过是不是永远带着；以前记的没有标过，说不定就是忌口
+	Judged    bool
 	CreatedAt time.Time
+	UpdatedAt time.Time // 最近一次改；没改过的是零值
 	DeletedAt time.Time // 没删掉的是零值
 }
 
 // NewNote 是要记的一条。
 type NewNote struct {
-	Person   string // 空 = 全家共用
-	Content  string
-	Source   Source
-	Resident bool
+	Person  string // 空 = 全家共用
+	Content string
+	Source  Source
+	// Resident、Essential 见 Note
+	Resident, Essential bool
 }
 
 // NoteVector 是一条记事的向量（按意思检索用）。
@@ -54,8 +59,11 @@ type NoteVector struct {
 
 // Repository 是记事与记忆存储的接口：每种数据库一个实现。按人的读写都只碰这个人的和全家共用的。
 type Repository interface {
-	// Save 记一条（内容为空、来源不认得时报错）；记给谁就算谁做的。
-	Save(ctx context.Context, note NewNote) (Note, error)
+	// Save 记一条（内容为空、来源不认得时报错）；记给谁就算谁做的。demoted 是给它腾地方、改成不常驻的几条，和它算同一次改动。
+	Save(ctx context.Context, note NewNote, demoted ...int64) (Note, error)
+	// Update 把 person 看得到的一条改成 note 的内容和标记（编号、记给谁、来源、记的时间不变）；不存在、看不到或已删除时返回
+	// ErrNotFound。内容变了，按旧内容算的向量在同一个事务里删掉。demoted 同 Save。
+	Update(ctx context.Context, person string, note Note, demoted ...int64) (Note, error)
 	// List 返回这个人能看到的最近 limit 条（新的在前）和一共有几条（没删掉的）。before 不为 0 时只要排在编号为 before 的
 	// 那条之后的（往前翻：上一页最后一条的编号）。
 	List(ctx context.Context, person string, before int64, limit int) (notes []Note, total int, err error)
@@ -73,8 +81,9 @@ type Repository interface {
 	Restore(ctx context.Context, person string, id int64) (Note, error)
 	// Unindexed 返回还没有这个模型的向量的记事（没删掉的，旧的在前），最多 limit 条。
 	Unindexed(ctx context.Context, model string, limit int) ([]Note, error)
-	// SaveVector 存一条记事的向量（同一条再存就替换：换了模型时）。
-	SaveVector(ctx context.Context, id int64, model string, vector []float32) error
+	// SaveVector 存一条记事的向量（同一条再存就替换：换了模型时），交回存了没有：indexed 是算的时候的那一条，现在内容已经不一样了
+	// （算的时候主人改了）、或者忘掉了的，不存。
+	SaveVector(ctx context.Context, indexed Note, model string, vector []float32) (bool, error)
 	// Vectors 返回没删掉的记事里这个模型的全部向量。
 	Vectors(ctx context.Context, model string) ([]NoteVector, error)
 	// Vector 返回一条记事这个模型的向量（删掉的也给：恢复时放回索引）；没有时为 nil。

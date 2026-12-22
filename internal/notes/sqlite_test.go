@@ -164,7 +164,7 @@ func TestNoteVectors(t *testing.T) {
 	if err != nil || len(pending) != 2 {
 		t.Fatalf("都还没有向量：%+v %v", pending, err)
 	}
-	if err := store.SaveVector(ctx, first.ID, "e5", []float32{1, 0}); err != nil {
+	if _, err := store.SaveVector(ctx, first, "e5", []float32{1, 0}); err != nil {
 		t.Fatal(err)
 	}
 	if pending, _ := store.Unindexed(ctx, "e5", 10); len(pending) != 1 || pending[0].ID != second.ID {
@@ -173,7 +173,7 @@ func TestNoteVectors(t *testing.T) {
 	if pending, _ := store.Unindexed(ctx, "bge", 10); len(pending) != 2 {
 		t.Errorf("换了模型都要重算：%+v", pending)
 	}
-	_ = store.SaveVector(ctx, second.ID, "e5", []float32{0, 1})
+	_, _ = store.SaveVector(ctx, second, "e5", []float32{0, 1})
 	if _, err := store.Delete(ctx, "", second.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestErasePerson(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.SaveVector(ctx, note.ID, "m", []float32{1, 0}); err != nil {
+		if _, err := store.SaveVector(ctx, note, "m", []float32{1, 0}); err != nil {
 			t.Fatal(err)
 		}
 	}

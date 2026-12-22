@@ -72,7 +72,7 @@ func (s *SQLiteStore) owners(person string) (own, shared string) {
 func (s *SQLiteStore) Close() error { return s.db.Close() }
 
 // Save 记一条。
-func (s *SQLiteStore) Save(ctx context.Context, note NewNote) (Note, error) {
+func (s *SQLiteStore) Save(ctx context.Context, note NewNote, demoted ...int64) (Note, error) {
 	content := strings.TrimSpace(note.Content)
 	switch {
 	case content == "":
@@ -80,11 +80,12 @@ func (s *SQLiteStore) Save(ctx context.Context, note NewNote) (Note, error) {
 	case !note.Source.Valid():
 		return Note{}, fmt.Errorf("不认得的来源 %q", note.Source)
 	}
-	saved := Note{Person: note.Person, Content: content, Source: note.Source, Resident: note.Resident, CreatedAt: time.Now().UTC().Truncate(time.Second)}
+	saved := Note{Person: note.Person, Content: content, Source: note.Source, Resident: note.Resident, Essential: note.Essential, Judged: true,
+		CreatedAt: time.Now().UTC().Truncate(time.Second)}
 	_, err := s.log.Do(ctx, func(tx *sql.Tx, recorder *changes.Recorder) (changes.About, error) {
 		about := aboutNote(note.Person, note.Person, changes.ActionCreated)
-		result, err := tx.ExecContext(ctx, `INSERT INTO notes (content, created_at, person, source, resident) VALUES (?, ?, ?, ?, ?)`,
-			content, saved.CreatedAt.Unix(), note.Person, string(note.Source), note.Resident)
+		result, err := tx.ExecContext(ctx, `INSERT INTO notes (content, created_at, person, source, resident, essential) VALUES (?, ?, ?, ?, ?, ?)`,
+			content, saved.CreatedAt.Unix(), note.Person, string(note.Source), note.Resident, note.Essential)
 		if err != nil {
 			return about, err
 		}
@@ -92,7 +93,7 @@ func (s *SQLiteStore) Save(ctx context.Context, note NewNote) (Note, error) {
 			return about, err
 		}
 		recorder.WatchNew(noteItem, itemID(saved.ID))
-		return about, nil
+		return about, s.demote(ctx, tx, recorder, note.Person, demoted)
 	})
 	if err != nil {
 		return Note{}, err
@@ -100,8 +101,65 @@ func (s *SQLiteStore) Save(ctx context.Context, note NewNote) (Note, error) {
 	return saved, nil
 }
 
+// demote 把 person 看得到的几条改成不常驻，记进同一次改动。
+func (s *SQLiteStore) demote(ctx context.Context, tx *sql.Tx, recorder *changes.Recorder, person string, ids []int64) error {
+	own, shared := s.owners(person)
+	for _, id := range ids {
+		if err := recorder.Watch(ctx, noteItem, itemID(id)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE notes SET resident = 0, updated_at = ? WHERE id = ? AND `+visible, time.Now().Unix(), id, own, shared); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Update 实现 Repository。
+func (s *SQLiteStore) Update(ctx context.Context, person string, note Note, demoted ...int64) (Note, error) {
+	content := strings.TrimSpace(note.Content)
+	if content == "" {
+		return Note{}, errors.New("内容为空")
+	}
+	own, shared := s.owners(person)
+	var updated Note
+	_, err := s.log.Do(ctx, func(tx *sql.Tx, recorder *changes.Recorder) (changes.About, error) {
+		if err := recorder.Watch(ctx, noteItem, itemID(note.ID)); err != nil {
+			return changes.About{}, err
+		}
+		if err := dropStaleVector(ctx, tx, note.ID, content); err != nil {
+			return changes.About{}, err
+		}
+		notes, err := queryNotes(ctx, tx, `UPDATE notes SET content = ?, resident = ?, essential = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL AND `+visible+
+			` RETURNING `+noteColumns, content, note.Resident, essentialColumn(note.Essential, note.Judged), time.Now().Unix(), note.ID, own, shared)
+		switch {
+		case err != nil:
+			return changes.About{}, err
+		case len(notes) == 0:
+			return changes.About{}, ErrNotFound
+		}
+		updated = notes[0]
+		return aboutNote(updated.Person, person, changes.ActionUpdated), s.demote(ctx, tx, recorder, person, demoted)
+	})
+	if err != nil {
+		return Note{}, err
+	}
+	return updated, nil
+}
+
+// dropStaleVector 在要把这一条改成 content 的事务里，去掉按旧内容算的向量（内容没变的留着）。
+func dropStaleVector(ctx context.Context, tx *sql.Tx, id any, content string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM note_vectors WHERE note_id IN (SELECT id FROM notes WHERE id = ? AND content != ?)`, id, content)
+	return err
+}
+
+// essentialColumn 是 essential 那一列的值：没标过的是 NULL。
+func essentialColumn(essential, judged bool) sql.NullBool {
+	return sql.NullBool{Bool: essential, Valid: judged}
+}
+
 // noteColumns 是读一条记事的列（query 按这个顺序读）。
-const noteColumns = `id, content, created_at, deleted_at, person, source, resident`
+const noteColumns = `id, content, created_at, updated_at, deleted_at, person, source, resident, essential`
 
 // visible 是「这个人能看到的」条件（两个参数：owners(person)）。
 const visible = `person IN (?, ?)`
@@ -212,11 +270,16 @@ func (s *SQLiteStore) Unindexed(ctx context.Context, model string, limit int) ([
 		ORDER BY id LIMIT ?`, model, limit)
 }
 
-// SaveVector 存一条记事的向量（同一条再存就替换）。
-func (s *SQLiteStore) SaveVector(ctx context.Context, id int64, model string, vector []float32) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO note_vectors (note_id, model, vector) VALUES (?, ?, ?)
-		ON CONFLICT (note_id) DO UPDATE SET model = excluded.model, vector = excluded.vector`, id, model, embedding.EncodeVector(vector))
-	return err
+// SaveVector 实现 Repository。
+func (s *SQLiteStore) SaveVector(ctx context.Context, indexed Note, model string, vector []float32) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO note_vectors (note_id, model, vector)
+		SELECT id, ?, ? FROM notes WHERE id = ? AND content = ? AND deleted_at IS NULL
+		ON CONFLICT (note_id) DO UPDATE SET model = excluded.model, vector = excluded.vector`, model, embedding.EncodeVector(vector), indexed.ID, indexed.Content)
+	if err != nil {
+		return false, err
+	}
+	saved, err := result.RowsAffected()
+	return saved > 0, err
 }
 
 // Vectors 返回没删掉的记事里这个模型的全部向量。
@@ -269,10 +332,15 @@ func queryNotes(ctx context.Context, db sqliteschema.Querier, sqlText string, ar
 	for rows.Next() {
 		var note Note
 		var created int64
-		var deleted sql.NullInt64
+		var updated, deleted sql.NullInt64
+		var essential sql.NullBool
 		var source string
-		if err := rows.Scan(&note.ID, &note.Content, &created, &deleted, &note.Person, &source, &note.Resident); err != nil {
+		if err := rows.Scan(&note.ID, &note.Content, &created, &updated, &deleted, &note.Person, &source, &note.Resident, &essential); err != nil {
 			return nil, err
+		}
+		note.Essential, note.Judged = essential.Bool, essential.Valid
+		if updated.Valid {
+			note.UpdatedAt = time.Unix(updated.Int64, 0).UTC()
 		}
 		note.Source = Source(source)
 		note.CreatedAt = time.Unix(created, 0).UTC()
