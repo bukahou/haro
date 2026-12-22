@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +132,38 @@ func TestReconcileDropsStaleDueReminder(t *testing.T) {
 	f.reconcile(t)
 	if hung := f.hung(t, event.ID); len(hung) != 1 || !hung[0].NextAt.Equal(start.Add(2*time.Hour)) {
 		t.Errorf("应按新的时间响：%+v", hung)
+	}
+}
+
+// 错过了、还没告诉主人的那一次：启动核对时重新挂（改了时间、标题、不在终端响了、删了）以后照样告诉他，只告诉一次。
+func TestReconcileKeepsMissedOnes(t *testing.T) {
+	for name, change := range map[string]func(*Event){
+		"改了标题":   func(e *Event) { e.Title = "吃药（饭后）" },
+		"改了时间":   func(e *Event) { e.Start, e.End = e.Start.Add(time.Hour), e.End.Add(time.Hour) },
+		"不在终端响了": func(e *Event) { e.AlertTerminal = false },
+		"删了":     func(e *Event) { e.DeletedAt = &e.Start },
+		"没变":     func(*Event) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			start := f.now.Add(time.Hour)
+			event := f.create(t, Input{Title: "吃药", Start: start, End: start, Rule: "FREQ=DAILY", Alerts: []time.Duration{0}})
+			if err := f.reminders.Missed(t.Context(), f.hung(t, event.ID)[0].ID, start, start.AddDate(0, 0, 1)); err != nil {
+				t.Fatal(err)
+			}
+			f.now = start.Add(2 * time.Hour)
+			f.cutAfterSaving(t, event, change)
+			f.reconcile(t)
+			f.reconcile(t)
+			briefing := f.scheduler.Brief("主人")
+			if len(briefing.Lines) != 1 || !strings.Contains(briefing.Lines[0], "「吃药」本该在 12月1日 10:00") {
+				t.Errorf("错过的那次应照样告诉主人：%q", briefing.Lines)
+			}
+			briefing.Delivered()
+			if again := f.scheduler.Brief("主人"); len(again.Lines) != 0 {
+				t.Errorf("告诉过了：%q", again.Lines)
+			}
+		})
 	}
 }
 

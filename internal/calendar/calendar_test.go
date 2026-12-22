@@ -21,6 +21,7 @@ func (silentAnnouncer) Announce(brain.Announcement) bool { return false }
 
 type fixture struct {
 	calendar  *Service
+	reminders *reminders.SQLiteStore
 	scheduler *reminders.Scheduler
 	desk      ReminderDesk
 	now       time.Time
@@ -41,7 +42,7 @@ func newFixtureIn(t *testing.T, location *time.Location) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	f := &fixture{now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
+	f := &fixture{now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), reminders: reminderStore}
 	clock := func() time.Time { return f.now }
 	f.scheduler = reminders.NewScheduler(reminderStore, silentAnnouncer{}, reminders.SchedulerOptions{Location: location, Now: clock}, quiet)
 	f.calendar = NewService(store, Options{Scheduler: f.scheduler, Location: location, Now: clock, Logger: quiet, AlertKey: "ahead",
