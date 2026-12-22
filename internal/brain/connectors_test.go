@@ -14,7 +14,8 @@ import (
 
 // fakeConnectors 是一个人接了谷歌邮箱：记下执行时拿到的人、期限、是不是本人。
 type fakeConnectors struct {
-	owner string
+	owner   string
+	refused string // NotAccepted 报的是谁
 
 	mu       sync.Mutex
 	person   string
@@ -30,6 +31,8 @@ func (f *fakeConnectors) SpecsFor(person string) []brain.ToolSpec {
 	return []brain.ToolSpec{{Name: "gmail_search_threads", Description: "搜邮件", Parameters: []byte(`{"type":"object"}`),
 		Timeout: 30 * time.Second}}
 }
+
+func (f *fakeConnectors) NotAccepted(person string) { f.refused = person }
 
 func (f *fakeConnectors) CallFor(ctx context.Context, person string, _ brain.ToolCall) (string, error) {
 	f.mu.Lock()

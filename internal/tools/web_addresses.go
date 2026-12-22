@@ -25,26 +25,39 @@ type seenAddresses struct {
 	owner     map[string]bool
 	// written 是模型写进工具参数里的话（小写；那时就能打开的网址去掉了）：外部服务会把参数原样写回结果里（见 wroteAddressOf）
 	written []string
+	// names 是外部服务的结果里写着的、只有主机名（或者文件名）的一段：a.b.example、my.notes.md
+	names map[string]bool
 }
 
-// seenIn 收集这条对话里给过的网址。sameService 不为 nil 时，它认可的工具（同一个外部服务的）的结果里写的也算 ——
-// 除非那个网站是模型先写给工具的。
-func seenIn(ctx context.Context, sameService func(tool string) bool) *seenAddresses {
-	seen := &seenAddresses{addresses: map[string]bool{}, owner: map[string]bool{}}
+// ServiceAnswers 说明哪些话是一个外部服务自己给的：From 判断一个工具是不是这个服务的；WroteBefore 判断这个网站是不是模型以前（别的
+// 对话里、已经不在历史里的）写给过它（服务自己记着的「最近搜过」会再把它们交出来，不算服务给的）。
+type ServiceAnswers struct {
+	From        func(tool string) bool
+	WroteBefore func(host string) bool
+}
+
+// seenIn 收集这条对话里给过的网址。service 不为 nil 时，这个外部服务的结果里写的也算 —— 除非那个网站是模型先写给工具的。
+func seenIn(ctx context.Context, service *ServiceAnswers) *seenAddresses {
+	seen := &seenAddresses{addresses: map[string]bool{}, owner: map[string]bool{}, names: map[string]bool{}}
 	for _, message := range brain.TranscriptFrom(ctx) {
 		switch {
 		case message.Role == brain.RoleUser && !message.Synthetic:
 			seen.add(addressesIn(message.Text)...)
 			seen.addOwnerWords(message.Text)
-		case message.Role == brain.RoleAssistant && sameService != nil:
+		case message.Role == brain.RoleAssistant && service != nil:
 			for _, call := range message.ToolCalls {
 				seen.noteWritten(call.Arguments)
 			}
-		case message.Role == brain.RoleTool && sameService != nil && sameService(message.ToolName):
+		case message.Role == brain.RoleTool && service != nil && service.From(message.ToolName):
 			for _, text := range textsIn(message.Text) {
 				for _, address := range addressesIn(text) {
-					if !seen.wroteAddressOf(address) {
+					if _, host, ok := addressKey(address); ok && !seen.wroteAddressOf(address) && !service.WroteBefore(host) {
 						seen.add(address)
+					}
+				}
+				for _, name := range hostToken.FindAllString(strings.ToLower(text), -1) {
+					if !slices.ContainsFunc(seen.written, func(text string) bool { return strings.Contains(text, name) }) {
+						seen.names[name] = true
 					}
 				}
 			}
@@ -111,6 +124,26 @@ func (s *seenAddresses) addOwnerWords(text string) {
 			s.owner[strings.TrimPrefix(key, "https://")] = true
 		}
 	}
+}
+
+// allowsHost 判断一段只有主机名的话能不能交给外部服务：主人写过，给过的网址就在这个网站（或者它下面的网站）上。
+func (s *seenAddresses) allowsHost(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	under := func(address string) bool {
+		_, known, ok := addressKey(address)
+		return ok && (known == host || strings.HasSuffix(known, "."+host))
+	}
+	for address := range s.addresses {
+		if under(address) {
+			return true
+		}
+	}
+	for address := range s.owner {
+		if under("https://" + address) {
+			return true
+		}
+	}
+	return false
 }
 
 // openable 是这个网址能打开时真正去打开的写法：给过的照原样；只是多了 # 后面一截的，去掉那一截（页面里的脚本读得到它）。

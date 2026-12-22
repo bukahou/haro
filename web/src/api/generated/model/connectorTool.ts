@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.29.0
+ * OpenAPI spec version: 0.30.0
  */
 
 export interface ConnectorTool {
@@ -34,6 +34,13 @@ export interface ConnectorTool {
   read_only: boolean;
   /** 用之前要主人确认（不是只读的、服务没标「不会破坏」的都算） */
   requires_confirmation: boolean;
-  /** 开着才交给 haro 用。默认开着的：常用服务列好的那几个，填地址的是标了只读的 */
+  /**
+     * 开着才交给 haro 用。默认开着的：常用服务列好的那几个，填地址的是标了只读的里面排在前面的一部分。
+     * 开着但有 `unavailable_note` 的，haro 现在用不了
+     */
   enabled: boolean;
+  /** haro 为什么用不了这个工具（参数的写法不认、开着的太多……，按 Accept-Language，直接显示）；用得了的没有这一项。关着的工具也可能有 */
+  unavailable_note?: string;
+  /** 交给 haro 之前改了什么（说明太长只给了开头、参数换了写法，按 Accept-Language，直接显示）；照原样给的没有这一项 */
+  adjusted_note?: string;
 }

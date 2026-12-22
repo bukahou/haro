@@ -59,6 +59,8 @@ func TestOtherAccountsAreVisitors(t *testing.T) {
 // personalTools 是一个人接了一个连接器、有一个工具。
 type personalTools struct{ owner string }
 
+func (personalTools) NotAccepted(string) {}
+
 func (p personalTools) SpecsFor(person string) []ToolSpec {
 	if person != p.owner {
 		return nil

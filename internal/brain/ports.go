@@ -336,6 +336,8 @@ type ConnectorTools interface {
 	SpecsFor(person string) []ToolSpec
 	// CallFor 以这个人的授权执行一次调用。执行方自己再核对：是本人（WithVoiceVerified）、工具开着、会破坏的带着主人的确认。
 	CallFor(ctx context.Context, person string, call ToolCall) (string, error)
+	// NotAccepted：带着这个人自己填地址接的服务的工具（OutsideDescription），模型服务不收请求；不带就收了。先不再提供，直到他改了连接器
+	NotAccepted(person string)
 }
 
 // ReplyUsage 是一次回答的用量与诊断信息。

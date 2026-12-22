@@ -33,6 +33,7 @@ type Connector struct {
 	URL         string
 	Status      Status
 	Tools       []Tool // 上次连上时读的（按服务给的顺序）
+	Unlisted    int    // 工具太多、没列出来的有几个
 	ConnectedAt time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
@@ -57,7 +58,11 @@ type Tool struct {
 	ReadOnly             bool // 服务标了只读
 	RequiresConfirmation bool // 用之前要主人确认（MCP 的标注：不是只读、又没标「不会破坏」）
 	Enabled              bool
-	Parameters           json.RawMessage
+	Parameters           json.RawMessage // 服务报的原样；空 = 太大，没有存
+	// Issue 是为什么没给 haro 用（空 = 没问题；关着的也算）；Changes 是给模型之前改了什么。都是读出来时按 shape.go 的规则算的
+	Issue   ToolIssue
+	Changes []ToolChange
+	model   modelTool
 }
 
 // NeedsConfirmation 判断用这个工具之前要不要主人确认：只有服务标了只读的不用。「不会破坏」的也要 —— 发信、发帖、建日程

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -22,6 +23,8 @@ type ServerSpec struct {
 	URL     string            //
 	Headers map[string]string // 每个请求都带上（例如 Authorization: Bearer <密钥>；密钥放请求头而不是网址里，免得进日志）
 	Client  *http.Client      // 可选；默认 http.DefaultClient
+	// Authorization 给每个请求带上授权，服务不收时（401）由它换一个、SDK 重发一次（可选）
+	Authorization auth.OAuthHandler
 }
 
 // MCPServer 是连上的一个 MCP 服务。
@@ -45,8 +48,11 @@ func ConnectMCPServer(ctx context.Context, spec ServerSpec, logger *slog.Logger)
 	}
 	// 不开常驻的 SSE 推送流：只用请求-响应，省一条长连接
 	return connectMCP(ctx, spec.Name, &mcp.StreamableClientTransport{Endpoint: spec.URL, HTTPClient: httpClient,
-		DisableStandaloneSSE: true}, logger)
+		DisableStandaloneSSE: true, OAuthHandler: spec.Authorization}, logger)
 }
+
+// maxToolsRead 是一个服务的工具清单最多读多少个（分页没完没了的服务不能一直读下去）。
+const maxToolsRead = 1000
 
 // connectMCP 经 transport 连上一个 MCP 服务并读出它的工具清单。握手时报的客户端版本是程序的版本号。
 func connectMCP(ctx context.Context, name string, transport mcp.Transport, logger *slog.Logger) (*MCPServer, error) {
@@ -55,13 +61,19 @@ func connectMCP(ctx context.Context, name string, transport mcp.Transport, logge
 	if err != nil {
 		return nil, fmt.Errorf("连接工具服务 %s: %w", name, err)
 	}
-	listed, err := session.ListTools(ctx, nil)
-	if err != nil {
-		session.Close()
-		return nil, fmt.Errorf("读取 %s 的工具清单: %w", name, err)
+	var listed []*mcp.Tool
+	for tool, err := range session.Tools(ctx, nil) { // 一页一页读完
+		if err != nil {
+			session.Close()
+			return nil, fmt.Errorf("读取 %s 的工具清单: %w", name, err)
+		}
+		if listed = append(listed, tool); len(listed) == maxToolsRead {
+			logger.Warn("工具服务的工具太多，后面的没有读", "server", name, "read", len(listed))
+			break
+		}
 	}
-	logger.Info("工具服务已连接", "server", name, "tools", len(listed.Tools))
-	return &MCPServer{name: name, session: session, tools: listed.Tools}, nil
+	logger.Info("工具服务已连接", "server", name, "tools", len(listed))
+	return &MCPServer{name: name, session: session, tools: listed}, nil
 }
 
 // Tools 是服务的工具清单（连上时读的，按服务给的顺序）。
@@ -158,16 +170,22 @@ func (s *MCPServer) CallKnown(ctx context.Context, name string, arguments map[st
 	return s.Call(ctx, name, arguments)
 }
 
-// declaredProperties 读出参数 schema 里的属性名；读不出时返回 nil（不过滤）。
+// declaredProperties 读出参数 schema 里的属性名；读不出、参数还可以写在别处（anyOf、$ref……）时返回 nil（不过滤）。
 func declaredProperties(schema any) map[string]bool {
 	raw, err := json.Marshal(schema)
 	if err != nil {
 		return nil
 	}
 	var parsed struct {
-		Properties map[string]json.RawMessage `json:"properties"`
+		Properties        map[string]json.RawMessage `json:"properties"`
+		AnyOf             json.RawMessage            `json:"anyOf"`
+		OneOf             json.RawMessage            `json:"oneOf"`
+		AllOf             json.RawMessage            `json:"allOf"`
+		Ref               json.RawMessage            `json:"$ref"`
+		PatternProperties json.RawMessage            `json:"patternProperties"`
 	}
-	if json.Unmarshal(raw, &parsed) != nil || parsed.Properties == nil {
+	if json.Unmarshal(raw, &parsed) != nil || parsed.Properties == nil ||
+		len(parsed.AnyOf)+len(parsed.OneOf)+len(parsed.AllOf)+len(parsed.Ref)+len(parsed.PatternProperties) > 0 {
 		return nil
 	}
 	known := map[string]bool{}

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.29.0
+  version: 0.30.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -3749,7 +3749,15 @@ components:
           description: 用之前要主人确认（不是只读的、服务没标「不会破坏」的都算）
         enabled:
           type: boolean
-          description: 开着才交给 haro 用。默认开着的：常用服务列好的那几个，填地址的是标了只读的
+          description: |
+            开着才交给 haro 用。默认开着的：常用服务列好的那几个，填地址的是标了只读的里面排在前面的一部分。
+            开着但有 `unavailable_note` 的，haro 现在用不了
+        unavailable_note:
+          type: string
+          description: haro 为什么用不了这个工具（参数的写法不认、开着的太多……，按 Accept-Language，直接显示）；用得了的没有这一项。关着的工具也可能有
+        adjusted_note:
+          type: string
+          description: 交给 haro 之前改了什么（说明太长只给了开头、参数换了写法，按 Accept-Language，直接显示）；照原样给的没有这一项
     Connector:
       type: object
       required: [id, name, url, status, tools, created_at]
@@ -3769,9 +3777,15 @@ components:
           $ref: '#/components/schemas/ConnectorStatus'
         tools:
           type: array
-          description: 服务的工具（上次连上时读的，按服务给的顺序；还没连上过时是空的）
+          description: 服务的工具（上次连上时读的，按服务给的顺序；还没连上过时是空的）。填地址接的最多列 200 个，没列全时有 `tools_note`
           items:
             $ref: '#/components/schemas/ConnectorTool'
+        status_note:
+          type: string
+          description: 现在用不了是怎么回事、该怎么办（按 Accept-Language，直接显示）；`connected` 时没有这一项
+        tools_note:
+          type: string
+          description: 工具没有列全的说明（按 Accept-Language，直接显示）；全列出来了的没有这一项
         connected_at:
           type: string
           format: date-time

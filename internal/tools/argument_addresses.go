@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,17 +27,49 @@ var (
 	writtenAddress = regexp.MustCompile("(?i)(?:https?:[/\\\\]*|[/\\\\]{2,})[^\\s\"<>`、，。；：！？）】」』]+")
 )
 
-// UnseenAddress 找参数里没给过的网址（搜索结果没给过、主人没写过、同一个服务也没给过），返回找到的第一个（照模型写的原样）。
-// schema 是这个工具的参数定义：标了 format: uri 的字段整个当网址看；别的字段，整段就是一个网址的、话里夹着网址的都看。
-// sameService 判断一个工具是不是这个服务的（它自己搜出来的网址，接着拿去读是平常的用法）。
-func UnseenAddress(ctx context.Context, arguments map[string]any, schema *jsonschema.Resolved, sameService func(tool string) bool) (address string, found bool) {
-	var seen *seenAddresses
-	allowed := func(candidates []string) bool {
-		if seen == nil { // 参数里没有网址的（大多数）不用翻一遍对话
-			seen = seenIn(ctx, sameService)
-		}
-		return slices.ContainsFunc(candidates, seen.allows)
+// 只有主机名的一段（a.b.example、a.example:8080）也可能被拿去打开，主人的信息能写在子域名里：至少三段、或者带端口的才看 ——
+// 两段的（notes.md、report.txt、example.com）写不进别的东西，多半是文件名、网站的名字。带 @ 的是邮箱，不看。
+var (
+	hostToken = regexp.MustCompile(`(?i)(?:[\p{L}\p{N}_-]+\.)+(?:\p{L}[\p{L}\p{N}-]*[\p{L}\p{N}])(?::\d+)?`)
+	bareHost  = regexp.MustCompile(`(?i)^(?:(?:[\p{L}\p{N}_-]+\.){2,}(?:\p{L}{2,}|xn--[a-z0-9-]+)\.?(?::\d*)?|(?:[\p{L}\p{N}_-]+\.)+(?:\p{L}{2,}|xn--[a-z0-9-]+)\.?:\d+)$`)
+)
+
+// GivenAddresses 核对交给一个外部服务的参数里的网址：搜索结果给过的、主人写过的、这个服务自己给过的才算给过。
+type GivenAddresses struct {
+	ctx     context.Context
+	service ServiceAnswers
+	seen    *seenAddresses // nil = 还没翻过对话
+}
+
+// AddressesFrom 按 ctx 里的这条对话核对；service 说明哪些是这个服务自己给的（它搜出来的网址，接着拿去读是平常的用法）。
+func AddressesFrom(ctx context.Context, service ServiceAnswers) *GivenAddresses {
+	return &GivenAddresses{ctx: ctx, service: service}
+}
+
+// known 是这条对话里给过的（参数里没有网址的不用翻一遍对话，大多数都没有）。
+func (g *GivenAddresses) known() *seenAddresses {
+	if g.seen == nil {
+		g.seen = seenIn(g.ctx, &g.service)
 	}
+	return g.seen
+}
+
+// allowsBareHost 判断只有主机名的一段能不能交出去：网站给过的、这个服务的结果里原样写着的（文件名、编号常常长这样）。
+func (g *GivenAddresses) allowsBareHost(text string) bool {
+	host, _, withPort := strings.Cut(text, ":")
+	if g.known().names[strings.TrimSuffix(strings.ToLower(text), ".")] && !g.service.WroteBefore(strings.ToLower(host)) {
+		return true
+	}
+	if withPort {
+		return slices.ContainsFunc(withScheme(text), g.known().allows)
+	}
+	return g.known().allowsHost(text)
+}
+
+// Unseen 找参数里没给过的网址，返回找到的第一个（照模型写的原样）。schema 是这个工具的参数定义：标了 format: uri 的字段整个当网址看；
+// 别的字段，整段就是一个网址的、整段只有主机名的、话里夹着网址的都看。
+func (g *GivenAddresses) Unseen(arguments map[string]any, schema *jsonschema.Resolved) (address string, found bool) {
+	allowed := func(candidates []string) bool { return slices.ContainsFunc(candidates, g.known().allows) }
 	definition := argumentSchema{}
 	if schema != nil {
 		definition = argumentSchema{root: schema.Schema(), schemas: []*jsonschema.Schema{schema.Schema()}}
@@ -48,6 +81,10 @@ func UnseenAddress(ctx context.Context, arguments map[string]any, schema *jsonsc
 			}
 			return !found
 		}
+		if text := strings.TrimSpace(value); bareHost.MatchString(text) && !g.allowsBareHost(text) {
+			address, found = value, true
+			return false
+		}
 		for _, written := range writtenAddress.FindAllString(value, -1) {
 			if candidates, ok := addressOf(written); ok && !allowed(withTrimmed(candidates)) {
 				address, found = written, true
@@ -57,6 +94,27 @@ func UnseenAddress(ctx context.Context, arguments map[string]any, schema *jsonsc
 		return true
 	})
 	return address, found
+}
+
+// Written 是参数里模型自己写的网站（没给过的；只在话里提到名字的不算，例如搜 site:docs.example.org）：发给服务以前记下来，
+// 服务以后再写回来时不当成它给的（ServiceAnswers.WroteBefore）。
+func (g *GivenAddresses) Written(arguments map[string]any) []string {
+	if !slices.ContainsFunc(stringsIn(arguments), hostToken.MatchString) {
+		return nil
+	}
+	wrote := &seenAddresses{addresses: g.known().addresses, owner: g.known().owner}
+	wrote.noteWritten(arguments)
+	hosts := map[string]bool{}
+	for _, text := range wrote.written {
+		for _, at := range hostToken.FindAllStringIndex(text, -1) {
+			host, _, _ := strings.Cut(text[at[0]:at[1]], ":")
+			whole := strings.TrimSpace(text) == text[at[0]:at[1]] && bareHost.MatchString(strings.TrimSpace(text)) && !g.allowsBareHost(strings.TrimSpace(text))
+			if whole || !mentionsOnly(text[:at[0]], text[at[1]:]) {
+				hosts[host] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(hosts))
 }
 
 // wholeAddress 判断一个参数的值整个就是一个网址，返回打开它的程序会去打开的写法（没写协议的，http、https 各一种）。

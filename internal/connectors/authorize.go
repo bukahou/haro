@@ -40,13 +40,13 @@ func (s *Service) oauthConfig(ctx context.Context, connector Connector) (*oauth2
 		switch {
 		case err != nil:
 			return nil, err
-		case !ok || stored.ClientID != auth.ClientID:
-			return nil, fmt.Errorf("%w: 动态登记的客户端没了（要重新接入）", ErrUnsupported)
+		case !ok || stored.ClientID != auth.ClientID || stored.expired(s.now()):
+			return nil, errClientGone
 		}
 		if stored.Secret != nil {
 			secret, err := s.sealer.open(stored.Secret, clientSecretPurpose(auth.Issuer))
 			if err != nil {
-				return nil, err
+				return nil, errClientGone
 			}
 			config.ClientSecret = string(secret)
 		}
@@ -63,7 +63,7 @@ func (s *Service) beginFlow(ctx context.Context, connector Connector, client Cli
 	state := string(client) + stateClientSeparator + rand.Text()
 	verifier := oauth2.GenerateVerifier()
 	if err := s.store.insertFlow(ctx, state, flow{connectorID: connector.ID, verifier: s.sealer.seal([]byte(verifier), verifierPurpose(state)),
-		client: client}, s.now().Add(flowLifetime)); err != nil {
+		client: client, auth: connector.auth}, s.now().Add(flowLifetime)); err != nil {
 		return "", err
 	}
 	options := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("resource", connector.auth.Resource)}
@@ -110,6 +110,9 @@ func (s *Service) FinishAuthorization(ctx context.Context, query url.Values) Out
 		outcome.Result = ResultFailed
 		return outcome
 	}
+	if taken.auth.required() {
+		connector.auth = taken.auth
+	}
 	outcome.Result = s.finish(ctx, connector, state, taken, query)
 	s.changed(connector.Person, connector.ID)
 	return outcome
@@ -146,7 +149,12 @@ func (s *Service) finish(ctx context.Context, connector Connector, state string,
 	token, err := config.Exchange(exchangeCtx, query.Get("code"), oauth2.VerifierOption(string(verifier)),
 		oauth2.SetAuthURLParam("resource", connector.auth.Resource))
 	if err != nil {
-		log.Warn("用授权码换令牌没成", "err", err)
+		log.Warn("用授权码换令牌没成", "err", tokenError(err))
+		if connector.auth.Registration == registrationDynamic && clientRejected(err) { // 下次点接入时重新登记
+			if err := s.store.forgetOAuthClient(ctx, connector.auth.Issuer, s.callbackURL, connector.auth.ClientID); err != nil {
+				log.Error("删掉对方不认的客户端出错", "err", err)
+			}
+		}
 		return ResultFailed
 	}
 	if token.RefreshToken == "" {
@@ -157,11 +165,11 @@ func (s *Service) finish(ctx context.Context, connector Connector, state string,
 		log.Error("存令牌出错", "err", err)
 		return ResultFailed
 	}
-	s.live.drop(connector.ID) // 之前的连接带的是旧令牌
-	if err := s.store.authorized(ctx, connector.ID, sealed, StatusUnreachable, s.now()); err != nil {
+	if err := s.store.authorized(ctx, connector.ID, connector.auth, sealed, StatusUnreachable, s.now()); err != nil {
 		log.Error("存令牌出错", "err", err)
 		return ResultFailed
 	}
+	s.live.forget(connector.ID) // 存好以后再丢掉手上旧的：这之后都用新的
 	if err := s.refreshTools(ctx, connector); err != nil {
 		log.Warn("授权好了，但连不上服务、读不出工具", "err", err)
 		return ResultUnreachable
@@ -186,6 +194,7 @@ func (s *Service) revoke(ctx context.Context, connector Connector) {
 	if connector.auth.RevocationURL == "" {
 		return
 	}
+	s.live.flush(ctx, connector.ID) // 刚换来、还没存下的也要作废
 	token, err := s.token(ctx, connector.ID)
 	if err != nil || token == nil {
 		return
