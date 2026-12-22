@@ -13,6 +13,7 @@ import (
 	"github.com/teambition/rrule-go"
 
 	"github.com/bukahou/haro/internal/fieldissue"
+	"github.com/bukahou/haro/internal/reminders"
 )
 
 // 来源。
@@ -28,8 +29,16 @@ const (
 	MaxAlerts     = 5
 	MaxAlertLead  = 7 * 24 * time.Hour
 	// maxListed 是查一段时间一共大约给几次：放不下时只截次数多的那几条（见 shareOut）。一条日程一次最多也展开这么多次
-	maxListed        = 1000
-	minRecurrenceGap = 5 * time.Minute
+	maxListed = 1000
+	// maxPastOccurrences：重复的日程从开始到现在最多已经有过几次。每次读日历都要从头数过来：每 5 分钟一次的从五年前开始也就这么多，
+	// 从公元 1000 年开始的话读一次要好几秒
+	maxPastOccurrences = 500_000
+)
+
+// 日程的开始要在这两个日期之间（开始含、结束不含）：写错年份的挡在外面。
+var (
+	earliestStart = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+	latestStart   = time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
 // AlertChoices 是 App 新建 / 改日程时给主人选的提醒档位（少的在前）；语音定的提醒不限于这几个。
@@ -103,7 +112,7 @@ func newExpander(event Event, location *time.Location) (expander, error) {
 	return ex, nil
 }
 
-// parseRule 解析一行 RRULE（不许带 DTSTART：起点是日程的开始），起点本身要是一次，两次之间不能太近。
+// parseRule 解析一行 RRULE（不许带 DTSTART：起点是日程的开始）。
 func parseRule(text string, start time.Time, location *time.Location) (*rrule.RRule, error) {
 	text = strings.TrimSpace(text)
 	if strings.Contains(text, "\n") || strings.Contains(strings.ToUpper(text), "DTSTART") {
@@ -118,14 +127,36 @@ func parseRule(text string, start time.Time, location *time.Location) (*rrule.RR
 	if err != nil {
 		return nil, fieldissue.InBody(ErrInvalid, "rrule", nil, fmt.Sprintf("rrule 不是合法的 RFC 5545 重复规则：%v", err), "rrule")
 	}
-	if !rule.After(start, true).Equal(start.Truncate(time.Second)) {
-		return nil, fieldissue.InBody(ErrInvalid, "rrule_start", nil, "开始时间不符合重复规则（例如规则是每周一，开始却是周二）", "start")
-	}
-	if next := rule.After(start, false); !next.IsZero() && next.Sub(start) < minRecurrenceGap {
-		return nil, fieldissue.InBody(ErrInvalid, "rrule_gap", map[string]string{"minutes": strconv.Itoa(int(minRecurrenceGap.Minutes()))},
-			fmt.Sprintf("重复得太密（两次之间至少 %v）", minRecurrenceGap), "rrule")
-	}
 	return rule, nil
+}
+
+// errStartOffRule：开始时间不是重复规则里的一次（例如规则是每周一，开始却是周二）。
+var errStartOffRule = fieldissue.InBody(ErrInvalid, "rrule_start", nil, "开始时间不符合重复规则（例如规则是每周一，开始却是周二）", "start")
+
+// checkRule 核对要存的重复规则（读的时候不再核对：以前存下的照样看得到）：开始本身要是一次，两次之间不能太近，
+// 从开始到 now 不能已经有过太多次。
+func checkRule(text string, start time.Time, location *time.Location, now time.Time) error {
+	rule, err := parseRule(text, start, location)
+	if err != nil {
+		return err
+	}
+	if !rule.After(start, true).Equal(start.Truncate(time.Second)) {
+		return errStartOffRule
+	}
+	if _, ok := reminders.TooClose(rule, start); ok {
+		return fieldissue.InBody(ErrInvalid, "rrule_gap", map[string]string{"minutes": strconv.Itoa(int(reminders.MinRecurrenceGap.Minutes()))},
+			fmt.Sprintf("重复得太密（两次之间至少 %v）", reminders.MinRecurrenceGap), "rrule")
+	}
+	next := rule.Iterator()
+	for count := 0; ; count++ {
+		at, ok := next()
+		if !ok || !at.Before(now) {
+			return nil
+		}
+		if count >= maxPastOccurrences {
+			return fieldissue.InBody(ErrInvalid, "rrule_past", nil, "开始得太早、重复得又密，到现在已经有过太多次：从最近的一次开始", "start")
+		}
+	}
 }
 
 // between 是和 [from, to) 有交集的每一次（开始的先后）；最多展开 maxListed 次，展开不完的标在最后一次上。

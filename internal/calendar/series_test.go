@@ -265,3 +265,29 @@ func TestReconcileRestoresLostReminders(t *testing.T) {
 		t.Errorf("丢了的应重新挂上：%+v", after)
 	}
 }
+
+// 间隔看多几次：头两次离得远、后面挨着的也不收；开始得太早（每次读日历都要从头数）的不收，生日这种一年一次的照收。
+func TestRuleLimits(t *testing.T) {
+	f := newFixture(t)
+	at := func(year, hour, minute int) time.Time { return time.Date(year, 12, 1, hour, minute, 0, 0, time.UTC) }
+	for name, c := range map[string]struct {
+		start time.Time
+		rule  string
+		ok    bool
+	}{
+		"10:01、11:00、11:01": {at(2026, 10, 1), "FREQ=DAILY;BYHOUR=10,11;BYMINUTE=0,1", false},
+		"每半小时":              {at(2026, 10, 0), "FREQ=MINUTELY;INTERVAL=30", true},
+		"公元 1000 年起每 5 分钟":  {at(1000, 10, 0), "FREQ=MINUTELY;INTERVAL=5", false},
+		"2000 年起每 5 分钟":     {at(2000, 10, 0), "FREQ=MINUTELY;INTERVAL=5", false},
+		"去年起每 5 分钟":         {at(2025, 10, 0), "FREQ=MINUTELY;INTERVAL=5", true},
+		"1950 年的生日，每年":      {at(1950, 0, 0), "FREQ=YEARLY", true},
+		"9999 年，写错了":        {at(9999, 10, 0), "", false},
+		"1000 年的一次":         {at(1000, 10, 0), "", false},
+		"2000 年起每天，照样能改能看":  {at(2000, 10, 0), "FREQ=DAILY", true},
+	} {
+		_, err := f.calendar.Create(t.Context(), "主人", Input{Title: "x", Start: c.start, End: c.start, Rule: c.rule})
+		if c.ok != (err == nil) || (err != nil && !errors.Is(err, ErrInvalid)) {
+			t.Errorf("%s：%v", name, err)
+		}
+	}
+}

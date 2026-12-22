@@ -120,12 +120,16 @@ func (s *Service) validate(input *Input) error {
 			return fieldissue.InBody(ErrInvalid, "not_before", map[string]string{"other": "start"}, "结束不能早于开始", "end")
 		}
 	}
+	switch {
+	case input.Start.Before(earliestStart):
+		return fieldissue.InBody(ErrInvalid, "minimum", map[string]string{"limit": earliestStart.Format(time.DateOnly)}, "开始得太早了：看看年份", "start")
+	case !input.Start.Before(latestStart):
+		return fieldissue.InBody(ErrInvalid, "maximum", map[string]string{"limit": latestStart.Format(time.DateOnly)}, "开始得太晚了：看看年份", "start")
+	}
 	slices.Sort(input.Alerts)
 	input.Alerts = slices.Compact(input.Alerts)
 	if input.Rule != "" {
-		if _, err := newExpander(Event{Start: input.Start, End: input.End, AllDay: input.AllDay, Rule: input.Rule}, s.location); err != nil {
-			return err
-		}
+		return checkRule(input.Rule, input.Start, s.ruleLocation(Event{AllDay: input.AllDay}), s.now())
 	}
 	return nil
 }
