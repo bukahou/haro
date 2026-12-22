@@ -242,7 +242,6 @@ function Sidebar() {
           <span className="b block">{name}</span>
           <span className="cap">{overview ? t(`me.roles.${overview.account.role}`) : ""}</span>
         </span>
-        <Badge count={overdueErasures(overview)} />
         <MoreHorizontal size={18} aria-hidden />
       </button>
       {menuOpen && <MeMenu collapsed={false} onClose={() => setMenuOpen(false)} />}

@@ -82,7 +82,7 @@
     },
     "overview": {
       "online": "/ {total} 台在线",
-      "pending": "{count, plural, =0 {现在没有} other {有 # 件在等你}}",
+      "pending": "{count, plural, =0 {现在没有} other {要你点头、核对的事}}",
       "pendingPartial": "有一类现在看不了，没算进去",
       "pendingAccounts": "{count} 个等你同意",
       "pendingTerminals": "{count} 台等你批准",

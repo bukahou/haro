@@ -32,7 +32,7 @@ export const useAccount = create<AccountState>((set) => ({
 
 // 红点上的数，同一件事只在一处数：
 //   - 要确认的操作、小票、新终端、新账号都在「等你处理」的总数里（后端算好的），「记账」「我的」上不再各标各的；
-//   - 到期了没彻底删成的账号不在那份清单里，标在「账号」上，和要点开才看得到它的「我的」、左下角的菜单上。
+//   - 到期了没彻底删成的账号不在那份清单里，标在「账号」上，和要点开才看得到它的「我的」上。
 export const waitingCount = (overview: Overview | null): number => overview?.pending?.total ?? 0; // 服务端还没升级时没有这一项
 
 export const overdueErasures = (overview: Overview | null): number => overview?.admin?.overdue_erasures ?? 0;
