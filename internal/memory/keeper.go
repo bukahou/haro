@@ -177,16 +177,22 @@ func (k *Keeper) Restore(ctx context.Context, person string, id int64) (notes.No
 		return notes.Note{}, err
 	}
 	k.logger.Info("恢复了记忆", "id", id, "person", person)
-	if k.embedder != nil {
-		vector, err := k.notes.Vector(ctx, note.ID, k.embedder.Model())
-		switch {
-		case err == nil && vector != nil:
-			k.index.Put(KindNote, note.Person, note.ID, vector)
-		default:
-			k.Poke()
-		}
-	}
+	k.reindex(ctx, note)
 	return note, nil
+}
+
+// reindex 让索引里的这一条和库里一样：忘掉了的去掉；库里有它的向量就放回去，没有的交给后台算。
+func (k *Keeper) reindex(ctx context.Context, note notes.Note) {
+	k.index.Remove(KindNote, note.Person, note.ID)
+	if k.embedder == nil || !note.DeletedAt.IsZero() {
+		return
+	}
+	vector, err := k.notes.Vector(ctx, note.ID, k.embedder.Model())
+	if err != nil || vector == nil {
+		k.Poke()
+		return
+	}
+	k.index.Put(KindNote, note.Person, note.ID, vector)
 }
 
 // Recollection 是一次「查」的结果：记住的事、以前的对话（最像的在前）。ByMeaning 为 false 时是没能按意思找，

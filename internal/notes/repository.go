@@ -11,6 +11,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/bukahou/haro/internal/changes"
 )
 
 // Source 是这一条是怎么来的。
@@ -52,7 +54,7 @@ type NoteVector struct {
 
 // Repository 是记事与记忆存储的接口：每种数据库一个实现。按人的读写都只碰这个人的和全家共用的。
 type Repository interface {
-	// Save 记一条（内容为空、来源不认得时报错）。
+	// Save 记一条（内容为空、来源不认得时报错）；记给谁就算谁做的。
 	Save(ctx context.Context, note NewNote) (Note, error)
 	// List 返回这个人能看到的最近 limit 条（新的在前）和一共有几条（没删掉的）。before 不为 0 时只要排在编号为 before 的
 	// 那条之后的（往前翻：上一页最后一条的编号）。
@@ -77,8 +79,10 @@ type Repository interface {
 	Vectors(ctx context.Context, model string) ([]NoteVector, error)
 	// Vector 返回一条记事这个模型的向量（删掉的也给：恢复时放回索引）；没有时为 nil。
 	Vector(ctx context.Context, id int64, model string) ([]float32, error)
-	// ErasePerson 删掉这个人记的全部（含删掉的、向量），彻底删账号时用。
+	// ErasePerson 删掉这个人记的全部（含删掉的、向量、改动记录），彻底删账号时用。
 	ErasePerson(ctx context.Context, person string) error
+	// ChangeLog 是记事的改动记录：Save、Delete、Restore 都记，撤销、找回也从它进（见 internal/changes）。
+	ChangeLog() *changes.Log
 	// Owners 是这个人看得到谁名下的：自己的；管理员家的人再加上全家共用的（空，见 WithHousehold）。
 	Owners(person string) []string
 	Close() error
