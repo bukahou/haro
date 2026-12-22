@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +18,8 @@ import (
 	"time"
 
 	"github.com/pressly/goose/v3"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // 升级表结构之前的备份和还原。备份放在库文件旁边，文件名写明是谁的迁移、从第几版开始
@@ -24,6 +28,8 @@ import (
 
 const (
 	backupInfix = ".before-"
+	// retiredInfix：还原时把这个库现有的备份改名成 <原名>.kept-<时间>：之后再升级是新的一次，不能当成上次升级在重试而不备份
+	retiredInfix = ".kept-"
 	// keptBackups 是每个模块最多留最近几次升级之前的备份；maxBackupAge 是最多留多久：备份里有主人的内容，
 	// 彻底删掉的东西不能一直留在里面
 	keptBackups  = 3
@@ -77,6 +83,7 @@ func backupBeforeMigrate(ctx context.Context, db *sql.DB, files fs.FS, path stri
 func saveBackup(ctx context.Context, db *sql.DB, backup string) error {
 	switch info, err := os.Stat(backup); {
 	case err == nil && time.Since(info.ModTime()) < retryWindow:
+		slog.Default().Warn("升级表结构之前没有再备份：这一版不久前存过，当成同一次升级在重试", "backup", backup, "saved_at", info.ModTime())
 		return nil
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return err
@@ -143,16 +150,27 @@ func Backups(path string) ([]Backup, error) {
 	return backups, nil
 }
 
+// replacedInfix：还原时换下来的原来那份叫 <库>.replaced-<时间>。
+const replacedInfix = ".replaced-"
+
 // sidecars 是 SQLite 放在库文件旁边的附属文件。还没合并进库的改动在 -wal 里：只换库文件、不管它的话，SQLite 会把旧的改动
 // 重新套到还原好的库上，看着没有报错，其实没还原。
 var sidecars = []string{"-wal", "-shm"}
 
-// Restore 把 path 这个库还原成 backup 的内容；原来的（连同附属文件）改名留着，返回它的新名字。库要先没有人在用。
+// ErrInUse：有程序开着这个库。
+var ErrInUse = errors.New("有程序开着这个库")
+
+// Restore 把 path 这个库还原成 backup 的内容；原来的（连同附属文件）改名留着，返回它的新名字。有程序开着这个库时
+// 返回 ErrInUse、什么都不动：它之后写的会进换下来的那份。这个库现有的备份也改名（见 retiredInfix），内容不动。
 func Restore(path, backup string) (replaced string, err error) {
 	if err := checkIntact(backup); err != nil {
 		return "", err
 	}
-	replaced = path + ".replaced-" + time.Now().Format("20060102-150405")
+	if err := checkNotInUse(path); err != nil {
+		return "", err
+	}
+	now := time.Now().Format("20060102-150405")
+	replaced = path + replacedInfix + now
 	restoring := path + ".restoring" // 先整份写好再换
 	if err := copyFile(backup, restoring); err != nil {
 		return "", errors.Join(err, removeIfPresent(restoring))
@@ -162,7 +180,51 @@ func Restore(path, backup string) (replaced string, err error) {
 			return "", err
 		}
 	}
-	return replaced, os.Rename(restoring, path)
+	if err := os.Rename(restoring, path); err != nil {
+		return replaced, err
+	}
+	return replaced, retireBackups(path, now)
+}
+
+// retireBackups 把这个库现有的备份改名（还原时）。
+func retireBackups(path, now string) error {
+	backups, err := Backups(path)
+	if err != nil {
+		return err
+	}
+	for _, backup := range backups {
+		if strings.Contains(backup.Path[len(path):], retiredInfix) { // 以前还原时改过名的
+			continue
+		}
+		if err := os.Rename(backup.Path, backup.Path+retiredInfix+now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkNotInUse 试着独占地打开这个库：SQLite 说忙，就是有程序开着它。别的错（库坏了、文件不见了）不拦：正是要还原的时候。
+func checkNotInUse(path string) error {
+	if missing, err := Missing(path); err != nil || missing {
+		return err
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	location := url.URL{Scheme: "file", Path: absolute, RawQuery: url.Values{"_pragma": {"locking_mode(EXCLUSIVE)"}}.Encode()}
+	db, err := sql.Open("sqlite", location.String())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`BEGIN EXCLUSIVE; ROLLBACK`)
+	var failure *sqlite.Error
+	if errors.As(err, &failure) && slices.Contains([]int{sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}, failure.Code()&0xff) { // 低 8 位是主错误码
+		return fmt.Errorf("%w：%s", ErrInUse, path)
+	}
+	return nil
 }
 
 // checkIntact 确认这份备份打得开、没有坏。

@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -125,6 +127,59 @@ func TestRestore(t *testing.T) {
 	}
 	if name := nameIn(t, replaced); name != "改坏了又改" {
 		t.Errorf("原来的应留着：%q", name)
+	}
+}
+
+// 升级 → 发现不对、还原退回 → 用了一阵 → 当天再升级：再升级之前又存一份（这一阵新写的也有得还原），第一次那份也留着。
+func TestUpgradeAfterRestoreIsBackedUpAgain(t *testing.T) {
+	path := filled(t)
+	breaking := withStep("00002_break.sql", "UPDATE items SET name = '改坏了';")
+	openAt(t, path, breaking, Options{}).Close()
+	if _, err := Restore(path, backupPath(path, "schema", 1)); err != nil {
+		t.Fatal(err)
+	}
+	db := openAt(t, path, testMigrations, Options{}) // 退回旧版，接着用
+	if _, err := db.Exec(`UPDATE items SET name = '还原之后记的'`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	openAt(t, path, breaking, Options{}).Close()
+	backups, err := Backups(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, backup := range backups {
+		names = append(names, nameIn(t, backup.Path))
+	}
+	if !slices.Contains(names, "还原之后记的") || !slices.Contains(names, "原来的") {
+		t.Errorf("备份里有：%v", names)
+	}
+}
+
+// 有别的程序开着这个库时不还原：它之后写的都进了换下来的那份，看着还原好了，其实丢了。关了就能还原；库本来就是坏的也能还原。
+func TestRestoreRefusesDatabaseInUse(t *testing.T) {
+	path := filled(t)
+	db := openAt(t, path, withStep("00002_break.sql", "UPDATE items SET name = '改坏了';"), Options{})
+	backup := backupPath(path, "schema", 1)
+	if _, err := Restore(path, backup); !errors.Is(err, ErrInUse) {
+		t.Fatalf("开着的库应拒绝还原：%v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO items (name) VALUES ('接着写')`); err != nil {
+		t.Errorf("拒绝之后原来的照样能用：%v", err)
+	}
+	if backups, err := Backups(path); err != nil || len(backups) != 1 || backups[0].Path != backup {
+		t.Errorf("拒绝之后备份不动：%v %v", backups, err)
+	}
+	db.Close()
+	if err := os.WriteFile(path, []byte(strings.Repeat("坏", 4096)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Restore(path, backup); err != nil {
+		t.Fatalf("库坏了正是要还原的时候：%v", err)
+	}
+	if name := nameIn(t, path); name != "原来的" {
+		t.Errorf("还原之后：%q", name)
 	}
 }
 
