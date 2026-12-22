@@ -200,6 +200,11 @@ func (s *Service) Update(ctx context.Context, person, id string, input Input, sc
 		original.UpdatedAt = now
 		input.Rule = ""
 	case ScopeFuture: // 原来的截到这一次之前，从这一次起另建一条
+		if input.Rule == original.Rule { // 「共 10 次」的规则：从这里起的那条只剩没过去的几次
+			if input.Rule, err = remainingFrom(original, scope.At, s.ruleLocation(original)); err != nil {
+				return Event{}, err
+			}
+		}
 		if original.Rule, err = untilBefore(original.Rule, scope.At, s.ruleLocation(original)); err != nil {
 			return Event{}, err
 		}
@@ -209,7 +214,9 @@ func (s *Service) Update(ctx context.Context, person, id string, input Input, sc
 		updated.Title, updated.Location, updated.Notes = input.Title, input.Location, input.Notes
 		updated.Start, updated.End, updated.AllDay, updated.Rule = input.Start, input.End, input.AllDay, input.Rule
 		updated.Alerts, updated.AlertTerminal, updated.AlertPhone, updated.UpdatedAt = input.Alerts, input.AlertTerminal, input.AlertPhone, now
-		updated.Exdates = nil
+		if updated.Exdates, err = s.carryExdates(original, updated); err != nil {
+			return Event{}, err
+		}
 		if err := s.store.put(ctx, updated); err != nil {
 			return Event{}, err
 		}
@@ -229,6 +236,35 @@ func (s *Service) Update(ctx context.Context, person, id string, input Input, sc
 	}
 	s.arm(ctx, split)
 	return split, nil
+}
+
+// carryExdates 是改了整个系列以后还要排除的那几次（以前单独改过、删过的）：钟点、日期整体挪了就跟着挪同样多（按当地的
+// 日历算，跨夏令时也对），新的规则里没有那一次的去掉。改成一次的日程没有排除。
+func (s *Service) carryExdates(original, updated Event) ([]time.Time, error) {
+	if updated.Rule == "" || len(original.Exdates) == 0 {
+		return nil, nil
+	}
+	ex, err := newExpander(Event{Start: updated.Start, End: updated.End, AllDay: updated.AllDay, Rule: updated.Rule}, s.location)
+	if err != nil {
+		return nil, err
+	}
+	from, to := original.Start.In(s.ruleLocation(original)), updated.Start.In(s.ruleLocation(updated))
+	days := int(dateOnly(to).Sub(dateOnly(from)).Hours() / 24)
+	var kept []time.Time
+	for _, at := range original.Exdates {
+		local := at.In(s.ruleLocation(original))
+		moved := time.Date(local.Year(), local.Month(), local.Day()+days, to.Hour(), to.Minute(), to.Second(), 0, to.Location()).UTC()
+		if next, ok := ex.after(moved.Add(-time.Second)); ok && next.Equal(moved) {
+			kept = append(kept, moved)
+		}
+	}
+	return kept, nil
+}
+
+// dateOnly 是 t 在它自己时区里的那一天（只用来数差几天）。
+func dateOnly(t time.Time) time.Time {
+	year, month, day := t.Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
 
 // Delete 删一条 haro 自己的日程（整个系列 / 这一次 / 这一次和以后）。

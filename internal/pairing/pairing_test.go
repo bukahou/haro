@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -110,5 +111,51 @@ func TestPairWithInvite(t *testing.T) {
 		Client: server.Client()})
 	if !errors.Is(err, ErrInviteInvalid) {
 		t.Errorf("码不对：%v", err)
+	}
+}
+
+// 问结果时服务端一时出错（网关 502）、连接断掉：接着问，最后照样拿到凭证；服务端明确说不行的马上停。
+func TestPairSurvivesHiccups(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hiccup func(w http.ResponseWriter)
+		fails  bool
+	}{
+		"网关 502": {hiccup: func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }},
+		"连接断了": {hiccup: func(w http.ResponseWriter) {
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+		}},
+		"登记不认得": {fails: true, hiccup: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(realtimeproto.NewHTTPError(http.StatusNotFound, realtimeproto.CodeRegistrationNotFound, "没有这个登记"))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			polls := 0
+			mux := http.NewServeMux()
+			mux.HandleFunc(realtimeproto.RegistrationRoute, func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(realtimeproto.RegistrationStarted{PollToken: "p", ExpiresIn: 600, Interval: 1})
+			})
+			mux.HandleFunc(realtimeproto.RegistrationPollRoute, func(w http.ResponseWriter, _ *http.Request) {
+				if polls++; polls == 1 {
+					tc.hiccup(w)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(realtimeproto.RegistrationOutcome{Status: realtimeproto.RegistrationApproved, Credential: "secret"})
+			})
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+			path := filepath.Join(t.TempDir(), "device-credential")
+			err := Run(t.Context(), Options{ServerURL: server.URL, Name: "客厅", Invite: "x", CredentialFile: path, Out: io.Discard, Client: server.Client()})
+			credential, _ := LoadCredential(path)
+			if tc.fails && (err == nil || polls != 1) {
+				t.Errorf("应马上停：问了 %d 次，%v", polls, err)
+			}
+			if !tc.fails && (err != nil || credential != "secret") {
+				t.Errorf("应接着问到结果：问了 %d 次，凭证 %q，%v", polls, credential, err)
+			}
+		})
 	}
 }

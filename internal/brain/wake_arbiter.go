@@ -14,8 +14,11 @@ type WakeArbiter struct {
 
 	mu      sync.Mutex
 	members map[*Session]struct{} // 在线、开了唤醒词的终端连接
-	round   *wakeRound            // 正在收集的一轮（nil = 没有）
+	rounds  map[string]*wakeRound // 正在收集的（按账号：不同人家同时叫各算各的）
 }
+
+// wakeAccount 是这台终端按哪个账号仲裁（管理员家的为空）。
+func wakeAccount(s *Session) string { return s.parts.Residents.Owner }
 
 // scoreTie：声纹分数差不到这么多就算一样，改比音量（短的唤醒词声纹本来就抖，见 v3 BV）。
 const scoreTie = 0.05
@@ -36,7 +39,7 @@ type wakeRound struct {
 
 // NewWakeArbiter 创建仲裁；window 是等其他终端的时间（v4 C-2：0.3 秒）。
 func NewWakeArbiter(window time.Duration) *WakeArbiter {
-	return &WakeArbiter{window: window, members: map[*Session]struct{}{}}
+	return &WakeArbiter{window: window, members: map[*Session]struct{}{}, rounds: map[string]*wakeRound{}}
 }
 
 func (a *WakeArbiter) join(session *Session) {
@@ -54,15 +57,16 @@ func (a *WakeArbiter) leave(session *Session) {
 // claim 报一次唤醒，等这一轮结束，返回这台是不是被选中的那台。
 func (a *WakeArbiter) claim(claim WakeClaim) bool {
 	a.mu.Lock()
-	if len(a.members) <= 1 && a.round == nil { // 只有一台在线：不用等
+	account := wakeAccount(claim.terminal)
+	round := a.rounds[account]
+	if round == nil && a.onlineLocked(account) <= 1 { // 这个账号只有一台在线：不用等
 		a.mu.Unlock()
 		return true
 	}
-	round := a.round
 	if round == nil {
 		round = &wakeRound{done: make(chan struct{})}
-		a.round = round
-		time.AfterFunc(a.window, func() { a.finish(round) })
+		a.rounds[account] = round
+		time.AfterFunc(a.window, func() { a.finish(account, round) })
 	}
 	round.claims = append(round.claims, claim)
 	a.mu.Unlock()
@@ -70,8 +74,19 @@ func (a *WakeArbiter) claim(claim WakeClaim) bool {
 	return round.winner == claim.terminal
 }
 
+// onlineLocked 是这个账号有几台终端在线。调用方持有 a.mu。
+func (a *WakeArbiter) onlineLocked(account string) int {
+	online := 0
+	for session := range a.members {
+		if wakeAccount(session) == account {
+			online++
+		}
+	}
+	return online
+}
+
 // finish 结束一轮：选出质量最高的那台。
-func (a *WakeArbiter) finish(round *wakeRound) {
+func (a *WakeArbiter) finish(account string, round *wakeRound) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	best := round.claims[0]
@@ -81,7 +96,7 @@ func (a *WakeArbiter) finish(round *wakeRound) {
 		}
 	}
 	round.winner = best.terminal
-	a.round = nil
+	delete(a.rounds, account)
 	close(round.done)
 }
 

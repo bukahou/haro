@@ -16,9 +16,11 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.23.0
+ * OpenAPI spec version: 0.24.0
  */
 import type { ReplyBlock } from './replyBlock';
+import type { TurnTerminal } from './turnTerminal';
+import type { TurnVia } from './turnVia';
 
 /**
  * 一轮：主人说的一句 + haro 的回答（工具往来只给名字）
@@ -37,5 +39,12 @@ export interface Turn {
      * @nullable
      */
   attachment?: string | null;
+  /**
+     * 这一轮从哪来：terminal = 家里的终端上说的，app = App、网页里打的；null = 开始记之前的
+     * @nullable
+     */
+  via?: TurnVia;
+  /** 是哪台终端；没配对的终端、App 里打的、开始记之前的是 null */
+  terminal?: TurnTerminal | null;
   reply: ReplyBlock[];
 }

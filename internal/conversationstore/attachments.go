@@ -62,7 +62,7 @@ const notDeletedThread = `NOT EXISTS (SELECT 1 FROM threads h WHERE h.person = t
 // 新的在前，最多 limit 轮；删了的对话里的不算。系统附注、工具的结果不算。
 func (s *SQLiteStore) SearchTurns(ctx context.Context, person, query string, limit int) ([]FoundTurn, error) {
 	pattern := sqliteschema.ContainsPattern(query)
-	return s.foundTurns(ctx, `SELECT t.thread, t.seq, t.at, t.messages FROM transcript t
+	return s.foundTurns(ctx, `SELECT t.thread, t.seq, t.at, t.messages, t.via, t.terminal_id FROM transcript t
 		WHERE t.person = ? AND `+notDeletedThread+` AND EXISTS (SELECT 1 FROM json_each(t.messages) m
 			WHERE json_extract(m.value, '$.role') IN ('user', 'assistant') AND COALESCE(json_extract(m.value, '$.synthetic'), 0) = 0
 			AND json_extract(m.value, '$.text') LIKE ? ESCAPE '\')
@@ -79,7 +79,7 @@ func (s *SQLiteStore) TurnsBySeq(ctx context.Context, person string, seqs []int6
 		args = append(args, seq)
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(seqs)), ", ")
-	return s.foundTurns(ctx, `SELECT t.thread, t.seq, t.at, t.messages FROM transcript t
+	return s.foundTurns(ctx, `SELECT t.thread, t.seq, t.at, t.messages, t.via, t.terminal_id FROM transcript t
 		WHERE t.person = ? AND `+notDeletedThread+` AND t.seq IN (`+placeholders+`) ORDER BY t.seq DESC`, args...)
 }
 
@@ -94,7 +94,7 @@ func (s *SQLiteStore) foundTurns(ctx context.Context, query string, args ...any)
 		var turn FoundTurn
 		var at sql.NullInt64
 		var data string
-		if err := rows.Scan(&turn.Thread, &turn.Seq, &at, &data); err != nil {
+		if err := rows.Scan(&turn.Thread, &turn.Seq, &at, &data, &turn.Via, &turn.TerminalID); err != nil {
 			return nil, fmt.Errorf("找对话: %w", err)
 		}
 		if at.Valid {

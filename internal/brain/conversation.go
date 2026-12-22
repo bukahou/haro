@@ -33,10 +33,11 @@ type ConversationRecord struct {
 	Summary       string             // 滚动摘要：掉出窗口的对话压成的一段话
 	Unsummarized  []ConversationTurn // 已经掉出窗口、还没压进摘要的几轮
 	ToolCallCount int
+	ActionCount   int // 待确认操作的编号编到第几了（见 nextActionID）
 	TurnCount     int // 轮次编到第几了（每一轮按它编号，完整的对话记录按编号存）
-	// OpenTurn 是还没收尾的一轮（做完了工具、还没说完）：已经整理成「服务端重启、没说完」的样子。
-	// 正常收尾时清掉；读到它说明上次服务端在这一轮中途重启，照实接进历史
-	OpenTurn  *ConversationTurn
+	// OpenTurns 是还没收尾的几轮（做完了工具、还没说完；按说话的先后）：已经整理成「服务端重启、没说完」的样子。
+	// 正常收尾时清掉自己那轮；读到它说明上次服务端在这一轮中途重启，照实接进历史
+	OpenTurns []ConversationTurn
 	UpdatedAt time.Time
 }
 
@@ -45,7 +46,16 @@ type ConversationTurn struct {
 	At       time.Time     `json:"at,omitzero"` // 零值 = 不知道（开始记时间之前的旧记录）
 	Messages []ChatMessage `json:"messages"`
 	Seq      int           `json:"seq,omitempty"` // 这个人的第几轮（从 1 起；0 = 还没编号）
+	// Via 是从哪来的（ViaTerminal、ViaApp；空 = 不知道，开始记之前的旧记录）；TerminalID 是哪台终端（没配对的没有编号）
+	Via        string `json:"via,omitempty"`
+	TerminalID string `json:"terminal_id,omitempty"`
 }
+
+// 一轮从哪来（ConversationTurn.Via）。
+const (
+	ViaTerminal = "terminal" // 家里的终端上说的
+	ViaApp      = "app"      // App、网页里打的
+)
 
 // ConversationStore 存取对话（Go interface，实现在 internal/conversationstore）。
 type ConversationStore interface {
@@ -87,8 +97,9 @@ func (b *ConversationBook) nextSeq(person string, known int) int {
 	last, loaded := b.seqs[person]
 	if !loaded && b.store != nil {
 		stored, err := b.store.LastSeq(person)
-		if err != nil {
-			b.logger.Warn("读这个人用过的轮次编号出错：按内存里知道的接着编", "person", person, "err", err)
+		if err != nil { // 不记住：下一轮重读，不然会从头编、和存着的撞号
+			b.logger.Warn("读这个人用过的轮次编号出错：这一轮按内存里知道的接着编", "person", person, "err", err)
+			return known + 1
 		}
 		last = stored
 	}
@@ -129,13 +140,13 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 		case ok:
 			conversation.history = record.History
 			conversation.summary, conversation.unsummarized = record.Summary, record.Unsummarized
-			conversation.toolCallCount, conversation.turnCount = record.ToolCallCount, record.TurnCount
+			conversation.toolCallCount, conversation.turnCount, conversation.actionCount = record.ToolCallCount, record.TurnCount, record.ActionCount
 			conversation.persona = findPersona(b.opts.Personas, record.PersonaID)
 			b.logger.Info("接上之前的对话", "person", person, "turns", len(record.History),
 				"since", record.UpdatedAt.Format(time.DateTime))
-			if record.OpenTurn != nil { // 上次在这一轮中途重启：做过的工具照实接进历史（模型才知道自己做过）
-				b.logger.Warn("上次服务端在一轮中途重启：这一轮照实接进历史", "person", person, "at", record.OpenTurn.At)
-				conversation.history = append(conversation.history, *record.OpenTurn)
+			for _, open := range record.OpenTurns { // 上次在这一轮中途重启：做过的工具照实接进历史（模型才知道自己做过）
+				b.logger.Warn("上次服务端在一轮中途重启：这一轮照实接进历史", "person", person, "at", open.At)
+				conversation.history = append(conversation.history, open)
 				recovered = true
 			}
 			// 还没编号的（旧的记录）补上，写盘后进完整的对话记录。窗口和攒着等压缩的轮数等记下一轮时再按上限截
@@ -195,17 +206,18 @@ type Conversation struct {
 	saveMu sync.Mutex // 同一个人的保存一个接一个（见 ConversationBook.save）
 
 	mu             sync.Mutex
-	history        []ConversationTurn // 每一轮：说话的时间 + 用户的话、工具往来、最终回答（不含图片）
-	persona        *Persona           // 当前性格（没有性格档案时为 nil）
-	pendingActions []pendingAction    // 等主人确认的操作（确认闸，见 confirmation.go）
-	actionCount    int                // 待确认操作编到第几个了
-	toolCallCount  int                // 用来生成对话内唯一的工具调用 ID
-	turnCount      int                // 这条对话最近一轮的编号（编号是这个人所有线程共用的一套，见 ConversationBook.nextSeq）
-	summary        string             // 滚动摘要（v5 R4）
-	unsummarized   []ConversationTurn // 掉出窗口、还没压进摘要的几轮（照常带给模型，压完再去掉）
-	summarizing    bool               // 后台正在压缩
-	compacted      bool               // 上下文太长、提前移出了窗口：不等攒够一批就压缩
-	openTurn       *ConversationTurn  // 还没收尾的一轮（见 ConversationRecord.OpenTurn）
+	history        []ConversationTurn         // 每一轮：说话的时间 + 用户的话、工具往来、最终回答（不含图片）
+	persona        *Persona                   // 当前性格（没有性格档案时为 nil）
+	pendingActions []pendingAction            // 等主人确认的操作（确认闸，见 confirmation.go）
+	actionCount    int                        // 待确认操作编到第几个了
+	toolCallCount  int                        // 用来生成对话内唯一的工具调用 ID
+	turnCount      int                        // 这条对话最近一轮的编号（编号是这个人所有线程共用的一套，见 ConversationBook.nextSeq）
+	summary        string                     // 滚动摘要（v5 R4）
+	unsummarized   []ConversationTurn         // 掉出窗口、还没压进摘要的几轮（照常带给模型，压完再去掉）
+	summarizing    bool                       // 后台正在压缩
+	compacted      bool                       // 上下文太长、提前移出了窗口：不等攒够一批就压缩
+	summaryFailed  int                        // 摘要连着几次没写成（写成一次就清零）
+	openTurns      map[int64]ConversationTurn // 还没收尾的几轮（几个会话可以同时在答同一条对话，按 turnRecord 的编号各记各的）
 }
 
 // Person 是这份对话属于谁。
@@ -219,12 +231,12 @@ func (c *Conversation) Thread() string { return c.thread }
 func (c *Conversation) record() ConversationRecord {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	record := ConversationRecord{Person: c.person, Thread: c.thread, History: cloneTurns(c.history), ToolCallCount: c.toolCallCount,
+	record := ConversationRecord{Person: c.person, Thread: c.thread, History: cloneTurns(c.history), ToolCallCount: c.toolCallCount, ActionCount: c.actionCount,
 		TurnCount: c.turnCount, Summary: c.summary, Unsummarized: cloneTurns(c.unsummarized), UpdatedAt: time.Now()}
-	if c.openTurn != nil {
-		open := cloneTurns([]ConversationTurn{*c.openTurn})[0]
-		record.OpenTurn = &open
+	for _, turn := range c.openTurns {
+		record.OpenTurns = append(record.OpenTurns, cloneTurns([]ConversationTurn{turn})...)
 	}
+	slices.SortFunc(record.OpenTurns, func(a, b ConversationTurn) int { return a.At.Compare(b.At) })
 	if c.persona != nil {
 		record.PersonaID = c.persona.ID
 	}
@@ -287,13 +299,14 @@ const unknownUsageTurns = 6
 // contextTokens 是这一轮请求模型时带的上下文（最大的那次请求的输入 token，模型报的）：到了 Options.CompactContextTokens，
 // 最近 compactKeepTurns 轮之前的提前移出窗口、马上压缩（完整的对话记录里都还在）。contextUnknown：这一轮的用量没报，
 // 不按轮数截时改按 unknownUsageTurns 截。
-func (c *Conversation) appendTurn(turn ConversationTurn, contextTokens int, contextUnknown bool) {
+// open 是这一轮的编号（keepOpenTurn 用的那个）；返回它在这个人的对话里的编号（replaceAnswer 按它找）。
+func (c *Conversation) appendTurn(open int64, turn ConversationTurn, contextTokens int, contextUnknown bool) int {
 	summarizing := c.book.summarizer() != nil // 先取：不在持有 Conversation.mu 时去锁对话簿
 	c.mu.Lock()
 	c.turnCount = c.nextSeqLocked()
 	turn.Seq = c.turnCount
 	c.history = append(c.history, turn)
-	c.openTurn = nil
+	delete(c.openTurns, open)
 	c.trimLocked(c.book.opts.MaxHistoryTurn, summarizing) // 窗口轮数只由对话簿持有（和重启时接上用的是同一个数）
 	if c.book.opts.MaxHistoryTurn == 0 && contextUnknown && len(c.history) > unknownUsageTurns {
 		c.book.logger.Info("模型服务没报用量：按 token 压缩不起作用，这一轮改按轮数截", "person", c.person, "keep_turns", unknownUsageTurns)
@@ -308,6 +321,7 @@ func (c *Conversation) appendTurn(turn ConversationTurn, contextTokens int, cont
 	c.mu.Unlock()
 	c.book.save(c)
 	c.book.maybeSummarize(c)
+	return turn.Seq
 }
 
 // idleCheckEvery 是多久看一次有没有闲着的对话（RunIdleCompaction）：比闲置的门槛短得多就行，看一遍只是遍历内存里的几份对话。
@@ -354,7 +368,7 @@ func (b *ConversationBook) compactIdle(now time.Time) {
 func (c *Conversation) compactIfIdle(now time.Time, idle time.Duration, summarizing bool) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.detached || c.openTurn != nil || len(c.history) <= compactKeepTurns {
+	if c.detached || len(c.openTurns) > 0 || len(c.history) <= compactKeepTurns {
 		return false
 	}
 	last := c.history[len(c.history)-1].At
@@ -403,12 +417,16 @@ func (c *Conversation) numberTurnsLocked() bool {
 	return numbered
 }
 
-// maxUnsummarizedTurns 是掉出窗口、还没压进摘要的轮次最多攒几轮（它们照常带给模型）。正常时压一次只要几秒，
-// 攒着的不会超过一批多一点；攒到四批说明摘要连着几次没写成（拒答、写得太长、出错），再攒下去每轮带给模型的历史只会越来越长
-// （费用和开口前的等待跟着涨，最后超出模型的上下文）。超出的丢掉最早的几轮：完整的对话记录里都还在。
-const maxUnsummarizedTurns = 4 * summaryBatch
+// 摘要连着 summaryFailuresTolerated 次没写成（拒答、写得太长、出错）以后，掉出窗口、还没压进摘要的最多攒
+// maxUnsummarizedTurns 轮：它们照常带给模型，再攒下去每轮带的历史只会越来越长（费用和开口前的等待跟着涨，最后超出模型的
+// 上下文）。超出的丢掉最早的几轮：完整的对话记录里都还在。摘要写得成的时候不丢：一次移出几十轮（闲置、上下文太长时）
+// 也都交给它。
+const (
+	maxUnsummarizedTurns     = 4 * summaryBatch
+	summaryFailuresTolerated = 3
+)
 
-// trimLocked 只留最近 maxTurns 轮；掉出窗口的在写摘要时攒着等压缩（最多 maxUnsummarizedTurns 轮），否则丢掉。
+// trimLocked 只留最近 maxTurns 轮；掉出窗口的在写摘要时攒着等压缩（摘要一直写不成时最多 maxUnsummarizedTurns 轮），否则丢掉。
 // 调用方持有 c.mu。
 func (c *Conversation) trimLocked(maxTurns int, summarizing bool) {
 	if maxTurns > 0 && len(c.history) > maxTurns {
@@ -422,7 +440,7 @@ func (c *Conversation) trimLocked(maxTurns int, summarizing bool) {
 		c.unsummarized = nil // 关掉摘要后，以前攒下的不再带
 		return
 	}
-	if excess := len(c.unsummarized) - maxUnsummarizedTurns; excess > 0 {
+	if excess := len(c.unsummarized) - maxUnsummarizedTurns; excess > 0 && c.summaryFailed >= summaryFailuresTolerated {
 		c.book.logger.Warn("摘要一直没写成：攒着的最早几轮不再带给模型（完整的对话记录里都有）", "person", c.person,
 			"dropped_turns", excess, "kept_turns", maxUnsummarizedTurns)
 		c.unsummarized = slices.Clone(c.unsummarized[excess:])
@@ -430,24 +448,34 @@ func (c *Conversation) trimLocked(maxTurns int, summarizing bool) {
 }
 
 // keepOpenTurn 记下还没收尾的这一轮（已经整理成「服务端重启、没说完」的样子）并写盘：做完了工具时调用，
-// 这一轮中途服务端重启的话，下次读到它照实接进历史。
-func (c *Conversation) keepOpenTurn(turn ConversationTurn) {
+// 这一轮中途服务端重启的话，下次读到它照实接进历史。open 是这一轮的编号：同一条对话里别的会话正在答的那轮不受影响。
+func (c *Conversation) keepOpenTurn(open int64, turn ConversationTurn) {
 	c.mu.Lock()
-	c.openTurn = &turn
+	if c.openTurns == nil {
+		c.openTurns = map[int64]ConversationTurn{}
+	}
+	c.openTurns[open] = turn
 	c.mu.Unlock()
 	c.book.save(c)
 }
 
-// replaceLastAnswer 把内存里最近一轮的回答改成 text（被打断时只记听到的部分），返回改没改（本来就是 text 时不改）。
+// replaceAnswer 把编号为 seq 的那一轮的回答改成 text（被打断时只记听到的部分），返回改没改（本来就是 text 时不改；
+// 已经压进摘要的找不到，也不改）。按编号找：说完到被打断之间，别的会话可能又往这条对话里加了一轮。
 // 不写盘：调用方常持有 Session.mu，写盘要等别的保存、可能慢，改完后由调用方放开锁再调 persist。
-func (c *Conversation) replaceLastAnswer(text string) bool {
+func (c *Conversation) replaceAnswer(seq int, text string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if n := len(c.history); n > 0 {
-		turn := c.history[n-1].Messages
-		if last := len(turn) - 1; last >= 0 && turn[last].Role == RoleAssistant && turn[last].Text != text {
-			turn[last].Text = text
-			return true
+	for _, turns := range [][]ConversationTurn{c.history, c.unsummarized} {
+		for i := range turns {
+			if turns[i].Seq != seq {
+				continue
+			}
+			messages := turns[i].Messages
+			if last := len(messages) - 1; last >= 0 && messages[last].Role == RoleAssistant && messages[last].Text != text {
+				messages[last].Text = text
+				return true
+			}
+			return false
 		}
 	}
 	return false
@@ -478,7 +506,7 @@ func (c *Conversation) nextToolCallID() string {
 	return fmt.Sprintf("call_%d", c.toolCallCount)
 }
 
-// nextActionID 给待确认的操作编号（这个人的对话里从 act_1 数起）。
+// nextActionID 给待确认的操作编号（这条对话里从 act_1 数起，存盘后重启也不重复：历史里旧的确认卡片不会对上新的操作）。
 func (c *Conversation) nextActionID() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -505,20 +533,22 @@ func (c *Conversation) pendingAction(id string) (pendingAction, bool) {
 	return pendingAction{}, false
 }
 
-// takePendingAction 按编号取走一条待确认的操作。
-func (c *Conversation) takePendingAction(id string) {
+// takePendingAction 按编号取走一条待确认的操作，返回还在不在：两处同时确认时只有一处取得到，只执行一次。
+func (c *Conversation) takePendingAction(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	before := len(c.pendingActions)
 	c.pendingActions = slices.DeleteFunc(c.pendingActions, func(action pendingAction) bool { return action.ID == id })
+	return len(c.pendingActions) < before
 }
 
-// dropPendingActions 作废所有待确认的操作，返回作废了几条。
-func (c *Conversation) dropPendingActions() int {
+// dropPendingActions 作废所有 match 的待确认操作，返回作废了几条。
+func (c *Conversation) dropPendingActions(match func(pendingAction) bool) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	dropped := len(c.pendingActions)
-	c.pendingActions = nil
-	return dropped
+	before := len(c.pendingActions)
+	c.pendingActions = slices.DeleteFunc(c.pendingActions, match)
+	return before - len(c.pendingActions)
 }
 
 // dropPendingActionsFrom 作废在第 turn 轮存下的待确认操作，返回作废了几条。

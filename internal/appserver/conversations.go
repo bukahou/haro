@@ -177,9 +177,10 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 	case err != nil:
 		return s.internalError(ctx, "读对话记录", err), nil
 	}
+	names := s.terminalNames(ctx, account)
 	page := appapi.TurnPage{Turns: []appapi.Turn{}}
 	for _, turn := range recorded {
-		page.Turns = append(page.Turns, s.turnOf(ctx, account.OwnerPerson, thread, turn))
+		page.Turns = append(page.Turns, s.turnOf(ctx, account.OwnerPerson, thread, turn, names))
 	}
 	switch {
 	case len(recorded) < pageSize:
@@ -194,9 +195,17 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 }
 
 // turnOf 是给 App 看的一轮：主人说的（系统附注不算）、haro 的回答（文字、调用了的工具和给人看的说明、卡片，按顺序）。
-func (s *Server) turnOf(ctx context.Context, person, thread string, turn conversationstore.RecordedTurn) appapi.Turn {
+// names 是这个账号现在的终端的名字（terminalNames）。
+func (s *Server) turnOf(ctx context.Context, person, thread string, turn conversationstore.RecordedTurn, names map[string]string) appapi.Turn {
 	language := languageFrom(ctx)
 	reply := appapi.Turn{Seq: turn.Seq, Reply: []appapi.ReplyBlock{}}
+	if turn.Via != "" {
+		via := appapi.TurnVia(turn.Via)
+		reply.Via = &via
+	}
+	if turn.TerminalID != "" {
+		reply.Terminal = &appapi.TurnTerminal{TerminalId: turn.TerminalID, Name: optional(names[turn.TerminalID])}
+	}
 	if !turn.At.IsZero() {
 		at := turn.At
 		reply.At = &at
@@ -229,6 +238,23 @@ func (s *Server) turnOf(ctx context.Context, person, thread string, turn convers
 		}
 	}
 	return reply
+}
+
+// terminalNames 是这个账号现在的终端的名字（编号 → 名字）。读不出来只记日志、不给名字：对话照样看得了。
+func (s *Server) terminalNames(ctx context.Context, account accounts.Account) map[string]string {
+	if s.opts.Registry == nil {
+		return nil
+	}
+	terminals, err := s.opts.Registry.TerminalsOf(ctx, account.ID)
+	if err != nil {
+		s.logger.Warn("读终端的名字出错：这一页不给", "err", err)
+		return nil
+	}
+	names := make(map[string]string, len(terminals))
+	for _, terminal := range terminals {
+		names[terminal.ID] = terminal.Name
+	}
+	return names
 }
 
 // lastReply 是一轮里 haro 最后的回答（去掉情绪标记）。
@@ -572,10 +598,11 @@ func (s *Server) SearchTurns(ctx context.Context, request appapi.SearchTurnsRequ
 	for _, thread := range threads {
 		titles[thread.ID] = thread.Title
 	}
+	names := s.terminalNames(ctx, account)
 	reply := appapi.SearchTurns200JSONResponse{}
 	for _, turn := range found {
 		found := appapi.FoundTurn{ConversationId: turn.Thread, Kind: appapi.Chat, Title: optional(titles[turn.Thread]),
-			Turn: s.turnOf(ctx, account.OwnerPerson, turn.Thread, turn.RecordedTurn)}
+			Turn: s.turnOf(ctx, account.OwnerPerson, turn.Thread, turn.RecordedTurn, names)}
 		if turn.Thread == brain.VoiceThread {
 			found.ConversationId, found.Kind = voiceConversationID, appapi.Voice
 		}

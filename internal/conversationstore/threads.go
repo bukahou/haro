@@ -136,11 +136,13 @@ type RecordedTurn struct {
 	Seq      int64
 	At       time.Time // 零值 = 不知道
 	Messages []brain.ChatMessage
+	// Via、TerminalID：从哪来、哪台终端（见 brain.ConversationTurn）
+	Via, TerminalID string
 }
 
 // ThreadTurns 往前翻一条对话的完整记录：编号小于 before 的最近 limit 轮（before 为 0 = 从最新的开始），旧的在前。
 func (s *SQLiteStore) ThreadTurns(ctx context.Context, person, thread string, before int64, limit int) ([]RecordedTurn, error) {
-	query := `SELECT seq, at, messages FROM transcript WHERE person = ? AND thread = ?`
+	query := `SELECT seq, at, messages, via, terminal_id FROM transcript WHERE person = ? AND thread = ?`
 	args := []any{person, thread}
 	if before > 0 {
 		query += ` AND seq < ?`
@@ -153,11 +155,11 @@ func (s *SQLiteStore) ThreadTurns(ctx context.Context, person, thread string, be
 
 // ThreadTurnsAfter 是一条对话里编号大于 after 的最早 limit 轮（旧的在前）：看有没有新的一轮。
 func (s *SQLiteStore) ThreadTurnsAfter(ctx context.Context, person, thread string, after int64, limit int) ([]RecordedTurn, error) {
-	return s.recordedTurns(ctx, person, `SELECT seq, at, messages FROM transcript WHERE person = ? AND thread = ? AND seq > ?
+	return s.recordedTurns(ctx, person, `SELECT seq, at, messages, via, terminal_id FROM transcript WHERE person = ? AND thread = ? AND seq > ?
 		ORDER BY seq LIMIT ?`, person, thread, after, limit)
 }
 
-// recordedTurns 读 query 查出的几轮（列：seq, at, messages），照查出的顺序。
+// recordedTurns 读 query 查出的几轮（列：seq, at, messages, via, terminal_id），照查出的顺序。
 func (s *SQLiteStore) recordedTurns(ctx context.Context, person, query string, args ...any) ([]RecordedTurn, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -169,7 +171,7 @@ func (s *SQLiteStore) recordedTurns(ctx context.Context, person, query string, a
 		var turn RecordedTurn
 		var at sql.NullInt64
 		var data string
-		if err := rows.Scan(&turn.Seq, &at, &data); err != nil {
+		if err := rows.Scan(&turn.Seq, &at, &data, &turn.Via, &turn.TerminalID); err != nil {
 			return nil, fmt.Errorf("读对话记录: %w", err)
 		}
 		if at.Valid {

@@ -55,12 +55,12 @@ func TestConversationBookSeparatesPeopleAndPersists(t *testing.T) {
 	book := NewConversationBook(store, opts, logger)
 
 	owner := book.Conversation("主人")
-	owner.appendTurn(ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "你好"}, {Role: RoleAssistant, Text: "你好呀。"}}}, 0, false)
+	owner.appendTurn(noOpenTurn, ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "你好"}, {Role: RoleAssistant, Text: "你好呀。"}}}, 0, false)
 	owner.setPersona(&bookPersonas[1])
 	if id := owner.nextToolCallID(); id != "call_1" {
 		t.Errorf("工具调用 ID：%s", id)
 	}
-	owner.appendTurn(ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "再见"}, {Role: RoleAssistant, Text: "拜拜。"}}}, 0, false)
+	owner.appendTurn(noOpenTurn, ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "再见"}, {Role: RoleAssistant, Text: "拜拜。"}}}, 0, false)
 	if book.Conversation("主人") != owner {
 		t.Error("同一个人应拿到同一份对话")
 	}
@@ -81,17 +81,17 @@ func TestConversationBookSeparatesPeopleAndPersists(t *testing.T) {
 	}
 }
 
-func TestConversationKeepsRecentTurnsAndReplacesLastAnswer(t *testing.T) {
+func TestConversationKeepsRecentTurnsAndReplacesAnswer(t *testing.T) {
 	book := NewConversationBook(nil, Options{MaxHistoryTurn: 2}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	conversation := book.Conversation("")
 	if conversation.Person() != SharedPerson {
 		t.Errorf("没有名字时用全家的：%q", conversation.Person())
 	}
 	for _, text := range []string{"一", "二", "三"} {
-		conversation.appendTurn(ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: text}, {Role: RoleAssistant, Text: text + "。"}}}, 0, false)
+		conversation.appendTurn(noOpenTurn, ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: text}, {Role: RoleAssistant, Text: text + "。"}}}, 0, false)
 	}
-	if !conversation.replaceLastAnswer("听到一半") {
-		t.Fatal("应能改最近一轮的回答")
+	if !conversation.replaceAnswer(3, "听到一半") || conversation.replaceAnswer(1, "已经不在窗口里") {
+		t.Fatal("应按编号改那一轮的回答；掉出去了的不改")
 	}
 	got := conversation.messages()
 	if len(got) != 6 || got[1].Text != "二" || got[5].Text != "听到一半" { // 每轮：时间标记 + 两条
@@ -104,8 +104,8 @@ func TestHistoryTurnsCarryTheirTime(t *testing.T) {
 	book := NewConversationBook(nil, Options{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	conversation := book.Conversation("主人")
 	at := time.Date(2026, 11, 18, 20, 59, 0, 0, time.Local)
-	conversation.appendTurn(ConversationTurn{At: at, Messages: []ChatMessage{{Role: RoleUser, Text: "明天天气怎么样"}, {Role: RoleAssistant, Text: "19 号晴。"}}}, 0, false)
-	conversation.appendTurn(ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "旧的一轮"}, {Role: RoleAssistant, Text: "好。"}}}, 0, false)
+	conversation.appendTurn(noOpenTurn, ConversationTurn{At: at, Messages: []ChatMessage{{Role: RoleUser, Text: "明天天气怎么样"}, {Role: RoleAssistant, Text: "19 号晴。"}}}, 0, false)
+	conversation.appendTurn(noOpenTurn, ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "旧的一轮"}, {Role: RoleAssistant, Text: "好。"}}}, 0, false)
 
 	got := conversation.messages()
 	if len(got) != 6 || !got[0].Synthetic || got[0].Role != RoleUser || got[0].Text != turnTimeLabel(at) || got[1].Text != "明天天气怎么样" {
@@ -127,26 +127,26 @@ func TestOpenTurnIsRecoveredAfterRestart(t *testing.T) {
 	store := &memoryStore{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	conversation := NewConversationBook(store, Options{}, logger).Conversation("主人")
-	conversation.appendTurn(ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "你好"}, {Role: RoleAssistant, Text: "你好呀。"}}}, 0, false)
+	conversation.appendTurn(noOpenTurn, ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "你好"}, {Role: RoleAssistant, Text: "你好呀。"}}}, 0, false)
 	open := ConversationTurn{At: time.Now(), Messages: []ChatMessage{{Role: RoleUser, Text: "记一下车位"},
 		{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "call_1", Name: "save_note"}}},
 		{Role: RoleTool, ToolName: "save_note", ToolCallID: "call_1", Text: "记好了"},
 		{Role: RoleAssistant, Text: restartedUnfinished}}}
-	conversation.keepOpenTurn(open) // 做完了工具，还没说完……服务端重启
+	conversation.keepOpenTurn(1, open) // 做完了工具，还没说完……服务端重启
 
 	restarted := NewConversationBook(store, Options{}, logger).Conversation("主人")
 	got := restarted.messages()
 	if len(got) != (1+2)+(1+len(open.Messages)) || got[len(got)-2].Text != "记好了" || got[len(got)-1].Text != restartedUnfinished {
 		t.Fatalf("中途重启的那一轮应照实接进历史：%+v", got)
 	}
-	if record, _, _ := store.LoadConversation("主人", ""); record.OpenTurn != nil || len(record.History) != 2 {
+	if record, _, _ := store.LoadConversation("主人", ""); len(record.OpenTurns) > 0 || len(record.History) != 2 {
 		t.Errorf("接上之后应写盘、清掉没收尾的记录：%+v", record)
 	}
 	// 正常收尾的一轮会替掉没收尾的记录
-	restarted.keepOpenTurn(open)
-	restarted.appendTurn(ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "再见"}, {Role: RoleAssistant, Text: "拜拜。"}}}, 0, false)
-	if record, _, _ := store.LoadConversation("主人", ""); record.OpenTurn != nil {
-		t.Errorf("正常收尾后不应留着没收尾的记录：%+v", record.OpenTurn)
+	restarted.keepOpenTurn(2, open)
+	restarted.appendTurn(2, ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "再见"}, {Role: RoleAssistant, Text: "拜拜。"}}}, 0, false)
+	if record, _, _ := store.LoadConversation("主人", ""); len(record.OpenTurns) > 0 {
+		t.Errorf("正常收尾后不应留着没收尾的记录：%+v", record.OpenTurns)
 	}
 }
 
@@ -161,7 +161,7 @@ func TestTurnsAreNumbered(t *testing.T) {
 	if saved.TurnCount != 2 || saved.Unsummarized[0].Seq != 1 || saved.History[0].Seq != 2 {
 		t.Fatalf("没编号的按先后补上并写盘：%+v", saved)
 	}
-	conversation.appendTurn(ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "新的"}}}, 0, false)
+	conversation.appendTurn(noOpenTurn, ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "新的"}}}, 0, false)
 	saved = store.records["主人\x00"]
 	if saved.TurnCount != 3 || saved.History[len(saved.History)-1].Seq != 3 {
 		t.Errorf("新的一轮接着编号：%+v", saved)
@@ -172,9 +172,9 @@ func TestTurnsAreNumbered(t *testing.T) {
 func TestRecordIsIsolatedFromLaterChanges(t *testing.T) {
 	book := NewConversationBook(nil, Options{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	conversation := book.Conversation("主人")
-	conversation.appendTurn(ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "讲个故事"}, {Role: RoleAssistant, Text: "从前有座山。"}}}, 0, false)
+	conversation.appendTurn(noOpenTurn, ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "讲个故事"}, {Role: RoleAssistant, Text: "从前有座山。"}}}, 0, false)
 	snapshot := conversation.record()
-	if !conversation.replaceLastAnswer("从前") {
+	if !conversation.replaceAnswer(1, "从前") {
 		t.Fatal("应能改最近一轮的回答")
 	}
 	turn := snapshot.History[len(snapshot.History)-1].Messages
@@ -204,10 +204,10 @@ func TestPlaybackCutSavesWithoutHoldingSessionLock(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	store := &blockingStore{saving: make(chan struct{}, 1), release: make(chan struct{})}
 	conversation := NewConversationBook(store, Options{}, logger).Conversation("主人")
-	conversation.appendTurn(ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "讲个故事"}, {Role: RoleAssistant, Text: "第一句。第二句。"}}}, 0, false)
+	conversation.appendTurn(noOpenTurn, ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "讲个故事"}, {Role: RoleAssistant, Text: "第一句。第二句。"}}}, 0, false)
 	store.block.Store(true)
 
-	s := &Session{logger: logger, conversation: conversation, truncateAtMs: -1, answeredInResponse: true,
+	s := &Session{logger: logger, conversation: conversation, truncateAtMs: -1, answeredSeq: 1,
 		spoken: []spokenSegment{{text: "第一句。", startMs: 0, endMs: 1000}, {text: "第二句。", startMs: 1000, endMs: 2000}}}
 	done := make(chan struct{})
 	go func() { s.truncate(500); close(done) }()
@@ -239,17 +239,17 @@ func TestUnlimitedHistoryFallsBackWhenUsageUnknown(t *testing.T) {
 		return ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: text}, {Role: RoleAssistant, Text: "好。"}}}
 	}
 	for i := range 30 {
-		conversation.appendTurn(turn(fmt.Sprintf("第 %d 句", i+1)), 5000, false)
+		conversation.appendTurn(noOpenTurn, turn(fmt.Sprintf("第 %d 句", i+1)), 5000, false)
 	}
 	if got := len(conversation.messages()) / 3; got != 30 {
 		t.Fatalf("不按轮数截、上下文没到门槛：30 轮都该留着，留了 %d 轮", got)
 	}
-	conversation.appendTurn(turn("第 31 句"), 0, true)
+	conversation.appendTurn(noOpenTurn, turn("第 31 句"), 0, true)
 	got := conversation.messages()
 	if len(got)/3 != unknownUsageTurns || got[len(got)-2].Text != "第 31 句" {
 		t.Errorf("用量没报的一轮：改按 %d 轮截，留最近的：%d 轮，最后一轮 %q", unknownUsageTurns, len(got)/3, got[len(got)-2].Text)
 	}
-	conversation.appendTurn(turn("第 32 句"), 90000, false)
+	conversation.appendTurn(noOpenTurn, turn("第 32 句"), 90000, false)
 	if got := len(conversation.messages()) / 3; got != compactKeepTurns {
 		t.Errorf("上下文到了门槛：只留最近 %d 轮，留了 %d 轮", compactKeepTurns, got)
 	}
@@ -263,7 +263,7 @@ func TestIdleConversationsAreCompacted(t *testing.T) {
 	fill := func(person string, last time.Time) *Conversation {
 		conversation := book.Conversation(person)
 		for i := range 5 {
-			conversation.appendTurn(ConversationTurn{At: last.Add(time.Duration(i-4) * time.Minute),
+			conversation.appendTurn(noOpenTurn, ConversationTurn{At: last.Add(time.Duration(i-4) * time.Minute),
 				Messages: []ChatMessage{{Role: RoleUser, Text: fmt.Sprintf("第 %d 句", i+1)}, {Role: RoleAssistant, Text: "好。"}}}, 1000, false)
 		}
 		return conversation
@@ -271,10 +271,10 @@ func TestIdleConversationsAreCompacted(t *testing.T) {
 	idle := fill("主人", now.Add(-2*time.Hour))
 	recent := fill("老大", now.Add(-10*time.Minute))
 	busy := fill("老二", now.Add(-3*time.Hour))
-	busy.keepOpenTurn(ConversationTurn{At: now.Add(-3 * time.Hour), Messages: []ChatMessage{{Role: RoleUser, Text: "还在查"}}})
+	busy.keepOpenTurn(1, ConversationTurn{At: now.Add(-3 * time.Hour), Messages: []ChatMessage{{Role: RoleUser, Text: "还在查"}}})
 	unknown := book.Conversation("老三")
 	for range 5 {
-		unknown.appendTurn(ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "旧记录"}}}, 1000, false)
+		unknown.appendTurn(noOpenTurn, ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "旧记录"}}}, 1000, false)
 	}
 
 	book.compactIdle(now)
@@ -319,13 +319,13 @@ func TestConversationBookForget(t *testing.T) {
 	book := NewConversationBook(store, Options{Personas: bookPersonas, DefaultPersona: "buddy"}, logger)
 	leaving, staying := book.Conversation("走的人"), book.Conversation("别人")
 	turn := ConversationTurn{Messages: []ChatMessage{{Role: RoleUser, Text: "你好"}, {Role: RoleAssistant, Text: "你好呀。"}}}
-	leaving.appendTurn(turn, 0, false)
-	staying.appendTurn(turn, 0, false)
+	leaving.appendTurn(noOpenTurn, turn, 0, false)
+	staying.appendTurn(noOpenTurn, turn, 0, false)
 	book.Forget("走的人")
 	store.mu.Lock()
 	delete(store.records, "走的人\x00") // 存储那边删掉（彻底删账号时，忘掉之后删）
 	store.mu.Unlock()
-	leaving.appendTurn(turn, 0, false) // 手里还拿着的：照样能用，但不写盘
+	leaving.appendTurn(noOpenTurn, turn, 0, false) // 手里还拿着的：照样能用，但不写盘
 	if _, ok, _ := store.LoadConversation("走的人", VoiceThread); ok {
 		t.Error("忘掉以后不该再写盘")
 	}

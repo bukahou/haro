@@ -163,6 +163,7 @@ function TurnView({ turn, conversationId, busy }: { turn: Turn; conversationId: 
     <>
       {turn.attachment && <AttachmentImage attachmentId={turn.attachment} alt={t("sentImage")} />}
       {turn.said && <div className="me-msg">{turn.said}</div>}
+      {turn.said && turn.terminal?.name && <p className="cap text-right">{t("saidOn", { name: turn.terminal.name })}</p>}
       <ShownBlocks shown={shownOfReply(turn.reply)} conversationId={conversationId} busy={busy} />
       {replyText && <CopyReply text={replyText} />}
     </>

@@ -71,12 +71,43 @@ type Service struct {
 
 	mu     sync.RWMutex
 	blocks map[string]string // 人 → 放进提示词的那一段（开着、有条目时）
+
+	failures map[string]failure // 人 → 连着没成几次、什么时候再试（只在 Tick 里用）
+}
+
+// failure 是后台给一个人并入、整理没成的记录。
+type failure struct {
+	count int
+	retry time.Time // 到这时再试
+}
+
+// maxRetryAfter 是没成以后最久隔多久再试。间隔从 checkEvery 起每次翻倍：每试一次都要花钱，同样的原因（例如清单长到
+// 写不下）多半下次还是不成。
+const maxRetryAfter = 24 * time.Hour
+
+// waiting 判断这个人是不是没成过、还没到再试的时候。
+func (s *Service) waiting(person string) bool {
+	failed, ok := s.failures[person]
+	return ok && s.now().Before(failed.retry)
+}
+
+// note 记下这个人这一次成没成：成了清零，没成就把下次推后。
+func (s *Service) note(person, what string, err error) {
+	if err == nil {
+		delete(s.failures, person)
+		return
+	}
+	failed := s.failures[person]
+	failed.count++
+	failed.retry = s.now().Add(min(checkEvery<<min(failed.count, 16), maxRetryAfter))
+	s.failures[person] = failed
+	s.logger.Warn(what, "person", person, "failures", failed.count, "retry_at", failed.retry.Format(time.DateTime), "err", err)
 }
 
 // Open 读出所有人的背景记录池（提示词用的那一段留在内存里）。idleAfter 是一条对话闲多久算闲下来。
 func Open(ctx context.Context, store Store, merger Merger, idleAfter time.Duration, logger *slog.Logger) (*Service, error) {
 	service := &Service{store: store, merger: merger, idleAfter: idleAfter, logger: logger.With("component", "backstory"),
-		now: time.Now, blocks: map[string]string{}}
+		now: time.Now, blocks: map[string]string{}, failures: map[string]failure{}}
 	people, err := store.BackstoryPeople(ctx)
 	if err != nil {
 		return nil, err
@@ -156,15 +187,13 @@ func (s *Service) Tick(ctx context.Context) {
 		s.logger.Warn("找要并的人出错（下一轮再试）", "err", err)
 		return
 	}
-	merged := map[string]bool{}
 	for _, pending := range people {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := s.mergeNew(ctx, pending.Person, pending.LastSeq); err != nil {
-			s.logger.Warn("并入背景记录池没成（下一轮再试）", "person", pending.Person, "err", err)
+		if !s.waiting(pending.Person) {
+			s.note(pending.Person, "并入背景记录池没成", s.mergeNew(ctx, pending.Person, pending.LastSeq))
 		}
-		merged[pending.Person] = true
 	}
 	known, err := s.store.BackstoryPeople(ctx)
 	if err != nil {
@@ -175,8 +204,11 @@ func (s *Service) Tick(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if s.waiting(person) { // 刚才并入没成的也不接着整理：多半是同样的原因
+			continue
+		}
 		if err := s.consolidateIfDue(ctx, person); err != nil {
-			s.logger.Warn("整理背景记录池没成（下一轮再试）", "person", person, "err", err)
+			s.note(person, "整理背景记录池没成", err)
 		}
 	}
 }

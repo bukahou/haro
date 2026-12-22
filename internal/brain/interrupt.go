@@ -33,6 +33,7 @@ func (s *Session) markSpoken(text string, round int) {
 func (s *Session) extendSpoken(durationMs int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.audioUnplayed = true
 	if n := len(s.spoken); n > 0 {
 		s.spoken[n-1].endMs += durationMs
 	}
@@ -73,14 +74,14 @@ func (s *Session) playbackCutLocked() bool {
 // truncateLastAnswerLocked 把这次回答记进历史的最后一条（回答文字）改成用户听到的部分；已经是这样就不动。
 // 调用方持有 s.mu；返回改没改（改了要在放开锁后写盘）。
 func (s *Session) truncateLastAnswerLocked() bool {
-	if !s.answeredInResponse || s.truncateAtMs < 0 {
+	if s.answeredSeq == 0 || s.truncateAtMs < 0 {
 		return false
 	}
 	heard := heardText(s.spoken, s.truncateAtMs, s.answerRound)
 	if heard == "" {
 		heard = interruptedBeforeSpeaking
 	}
-	if !s.conversation.replaceLastAnswer(heard) {
+	if !s.conversation.replaceAnswer(s.answeredSeq, heard) {
 		return false
 	}
 	s.logger.Info("被打断：历史改为只记听到的部分", "item", s.responseItem, "played_ms", s.truncateAtMs, "heard", heard)

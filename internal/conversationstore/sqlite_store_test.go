@@ -35,7 +35,7 @@ func sampleRecord(person string) brain.ConversationRecord {
 			{Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "旧的一轮"}, {Role: brain.RoleAssistant, Text: "好。"}}},
 		},
 		Unsummarized: []brain.ConversationTurn{{At: at.Add(-time.Hour), Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "更早"}}}},
-		OpenTurn:     &brain.ConversationTurn{At: at.Add(time.Minute), Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "没说完的"}}},
+		OpenTurns:    []brain.ConversationTurn{{At: at.Add(time.Minute), Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "没说完的"}}}},
 		UpdatedAt:    at.Add(2 * time.Minute)}
 }
 
@@ -55,13 +55,10 @@ func TestSQLiteStoreRoundTrip(t *testing.T) {
 	}
 	normalize := func(r *brain.ConversationRecord) {
 		r.UpdatedAt = r.UpdatedAt.UTC()
-		for _, turns := range [][]brain.ConversationTurn{r.History, r.Unsummarized} {
+		for _, turns := range [][]brain.ConversationTurn{r.History, r.Unsummarized, r.OpenTurns} {
 			for i := range turns {
 				turns[i].At = turns[i].At.UTC()
 			}
-		}
-		if r.OpenTurn != nil {
-			r.OpenTurn.At = r.OpenTurn.At.UTC()
 		}
 	}
 	normalize(&got)
@@ -70,11 +67,11 @@ func TestSQLiteStoreRoundTrip(t *testing.T) {
 	}
 
 	shorter := want
-	shorter.History, shorter.Unsummarized, shorter.OpenTurn = shorter.History[:1], nil, nil
+	shorter.History, shorter.Unsummarized, shorter.OpenTurns = shorter.History[:1], nil, nil
 	if err := store.SaveConversation(shorter); err != nil {
 		t.Fatal(err)
 	}
-	if got, _, _ := store.LoadConversation("主人", ""); len(got.History) != 1 || got.Unsummarized != nil || got.OpenTurn != nil {
+	if got, _, _ := store.LoadConversation("主人", ""); len(got.History) != 1 || got.Unsummarized != nil || got.OpenTurns != nil {
 		t.Errorf("再存时应整份替换：%+v", got)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {

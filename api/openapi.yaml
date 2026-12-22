@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.23.0
+  version: 0.24.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -3255,11 +3255,14 @@ components:
           type: object
           nullable: true
           description: 首页「日历」那一块；服务端没开日历时没有
-          required: [today_occurrences]
+          required: [today_occurrences, today_reminders]
           properties:
             today_occurrences:
               type: integer
-              description: 今天有几次日程（和 listOccurrences 同一个口径：自己的和系统日历同步进来的，重复的按展开后的每一次算）；「今天」按 time_zone
+              description: 今天有几次日程（和 listOccurrences 同一个口径：自己的和系统日历同步进来的，重复的按展开后的每一次算），不算提醒（origin = reminder）；「今天」按 time_zone
+            today_reminders:
+              type: integer
+              description: 今天有几次提醒（origin = reminder 的，同样按每一次算）
         expenses:
           type: object
           nullable: true
@@ -3533,10 +3536,30 @@ components:
           type: string
           nullable: true
           description: 主人这句带的图片（attachment_id，用 /attachments/{attachmentId} 取）
+        via:
+          type: string
+          nullable: true
+          enum: [terminal, app]
+          description: 这一轮从哪来：terminal = 家里的终端上说的，app = App、网页里打的；null = 开始记之前的
+        terminal:
+          nullable: true
+          description: 是哪台终端；没配对的终端、App 里打的、开始记之前的是 null
+          allOf:
+            - $ref: '#/components/schemas/TurnTerminal'
         reply:
           type: array
           items:
             $ref: '#/components/schemas/ReplyBlock'
+    TurnTerminal:
+      type: object
+      required: [terminal_id]
+      properties:
+        terminal_id:
+          type: string
+        name:
+          type: string
+          nullable: true
+          description: 现在的名字；已经移除的终端是 null
     ReplyBlockType:
       type: string
       description: text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）
@@ -3842,9 +3865,13 @@ components:
       type: string
       description: haro = haro 自己的（能改）；system = 从系统日历同步进来的（只读）
       enum: [haro, system]
+    EventOrigin:
+      type: string
+      description: owner = 一条日程；reminder = 主人让 haro 到点提醒时建的（标题是到点说的话）
+      enum: [owner, reminder]
     CalendarEvent:
       type: object
-      required: [event_id, title, location, notes, start, end, all_day, rrule, alerts, alert_terminal, alert_phone, source, calendar_name, editable]
+      required: [event_id, title, location, notes, start, end, all_day, rrule, alerts, alert_terminal, alert_phone, source, origin, calendar_name, editable]
       properties:
         event_id:
           type: string
@@ -3875,6 +3902,8 @@ components:
           type: boolean
         source:
           $ref: '#/components/schemas/CalendarSource'
+        origin:
+          $ref: '#/components/schemas/EventOrigin'
         calendar_name:
           type: string
           nullable: true

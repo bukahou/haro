@@ -281,9 +281,13 @@ func (s *Session) speechStopped(e realtimeproto.InputAudioBufferSpeechStopped) {
 
 // startPendingResponseLocked 开始回答判定说完、还没回答的那句（s.transcription）。服务端正在自己开口、或终端还在播的时候
 // 先不开始，留着这句：开口结束、终端报播完时再来（回答事件里没有回答编号，新的回答不能混进还在播的那一段）。
-// 平时说完的时候终端早就播完了；只有主人刚好在服务端开口的那一刻说完时才会等。调用方持有 s.mu。
+// 上一句还在答的时候也留着：那次回答结束时接着答（answerLeftoverLocked）。调用方持有 s.mu。
 func (s *Session) startPendingResponseLocked() error {
 	if s.transcription == nil {
+		return nil
+	}
+	if s.cancelResponse != nil && !s.announcing {
+		s.logger.Info("上一句还在答：这句等它结束再回答", "item", s.transcription.item)
 		return nil
 	}
 	if s.announcing || s.playing {
@@ -292,6 +296,18 @@ func (s *Session) startPendingResponseLocked() error {
 		return nil
 	}
 	return s.startResponseLocked()
+}
+
+// answerLeftoverLocked 在一次回答结束时接着答留着的那句（没有时什么也不做）。这次的声音终端还没播完时先不答：
+// 终端报播完时再来；这次没有声音（出错、没认出是谁）就不会有那个通知，要在这里接上，不然这句没人答，排着的提醒也说不出来。
+// 不报播放情况的客户端（普通 Realtime 客户端）直接答。调用方持有 s.mu。
+func (s *Session) answerLeftoverLocked() {
+	if !s.autoRespond || s.playing || (s.audioUnplayed && s.reportsPlayback) {
+		return
+	}
+	if err := s.startPendingResponseLocked(); err != nil {
+		s.logger.Warn("接着答留着的那句没能开始", "err", err)
+	}
 }
 
 // ReopenTiming 是打开识别流、意外断开后重开的节奏（Options.StreamReopen；零值 = DefaultReopenTiming）。

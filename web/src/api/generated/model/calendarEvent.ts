@@ -16,9 +16,10 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.23.0
+ * OpenAPI spec version: 0.24.0
  */
 import type { CalendarSource } from './calendarSource';
+import type { EventOrigin } from './eventOrigin';
 
 export interface CalendarEvent {
   event_id: string;
@@ -34,6 +35,7 @@ export interface CalendarEvent {
   alert_terminal: boolean;
   alert_phone: boolean;
   source: CalendarSource;
+  origin: EventOrigin;
   /**
      * 从哪个系统日历同步进来的
      * @nullable

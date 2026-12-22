@@ -49,8 +49,16 @@ func eventOf(event calendar.Event) appapi.CalendarEvent {
 	}
 	return appapi.CalendarEvent{EventId: event.ID, Title: event.Title, Location: event.Location, Notes: event.Notes, Start: event.Start,
 		End: event.End, AllDay: event.AllDay, Rrule: optional(event.Rule), Alerts: alerts, AlertTerminal: event.AlertTerminal,
-		AlertPhone: event.AlertPhone, Source: appapi.CalendarSource(event.Source), CalendarName: optional(event.CalendarName),
+		AlertPhone: event.AlertPhone, Source: appapi.CalendarSource(event.Source), Origin: originOf(event), CalendarName: optional(event.CalendarName),
 		Editable: event.Editable()}
+}
+
+// originOf 是这条日程怎么来的：主人让 haro 到点提醒时建的，或者就是一条日程。
+func originOf(event calendar.Event) appapi.EventOrigin {
+	if event.Origin == calendar.OriginReminder {
+		return appapi.Reminder
+	}
+	return appapi.Owner
 }
 
 func inputOf(ctx context.Context, body appapi.EventInput) calendar.Input {
