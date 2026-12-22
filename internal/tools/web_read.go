@@ -32,7 +32,7 @@ func webReadTool(server *mcp.Server, searcher WebSearcher, meter SearchMeter, pa
 		func(ctx context.Context, in readWebPagesInput) (readWebPagesOutput, error) {
 			out := readWebPagesOutput{Pages: []PageContent{}, NotRead: []notReadPage{}}
 			var urls []string
-			seen := seenIn(ctx)
+			seen := seenIn(ctx, nil)
 			for _, raw := range in.URLs {
 				switch {
 				case !isWebAddress(raw):
@@ -56,7 +56,7 @@ func webReadTool(server *mcp.Server, searcher WebSearcher, meter SearchMeter, pa
 			}
 			pages, err := searcher.ReadPages(ctx, urls, pageRunes, strings.TrimSpace(in.Focus), meter)
 			if err != nil {
-				logger.Info("读网页", "urls", brain.LogText(ctx, strings.Join(urls, " ")), "err", err)
+				logger.Info("读网页", "urls", brain.LogText(ctx, strings.Join(urls, " ")), "err", brain.LogError(ctx, err))
 				return out, err
 			}
 			missing := slices.Clone(urls) // 要读的里，搜索服务一个字没提的

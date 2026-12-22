@@ -8,10 +8,10 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 
-import { loginURL } from "@/api/config";
+import { loginURL, markLoginStarted } from "@/api/config";
 import { Banner, Spinner } from "@/components/ui";
 
-const knownErrors: readonly string[] = ["pending_approval", "account_disabled", "invite_invalid", "login_cancelled", "login_failed", "missing"];
+const knownErrors: readonly string[] = ["pending_approval", "account_disabled", "invite_invalid", "login_cancelled", "login_failed", "missing", "not_started_here"];
 
 function LoginPanel() {
   const t = useTranslations();
@@ -51,6 +51,7 @@ function LoginPanel() {
           disabled={leaving}
           onClick={() => {
             setLeaving(true);
+            markLoginStarted();
             window.location.assign(loginURL(invite));
           }}
         >

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -31,8 +32,9 @@ type Options struct {
 // 调用方等一次写库的期限照它定：再等下去就是库出了问题。
 const BusyTimeout = 5 * time.Second
 
-// 文件库统一的设置：等写锁最多 BusyTimeout；日志用 WAL（读写互不阻塞）。内存库用不着这两项。
-var filePragmas = []string{fmt.Sprintf("busy_timeout(%d)", BusyTimeout.Milliseconds()), "journal_mode(WAL)"}
+// 文件库统一的设置：等写锁最多 BusyTimeout；日志用 WAL（读写互不阻塞）；删掉的内容用 0 盖掉（不设的话只是把那一块标成空闲，
+// 拿到库文件照样搜得到原文）。内存库用不着这几项。
+var filePragmas = []string{fmt.Sprintf("busy_timeout(%d)", BusyTimeout.Milliseconds()), "journal_mode(WAL)", "secure_delete(1)"}
 
 // Open 打开（没有就建）path 上的 SQLite 库，并把表结构升到最新（migrations 是这个库的迁移文件，见 Migrate）。
 // 目录没有就建；只开一个连接：SQLite 同时只有一个写者，内存库每个连接各是一份库。path 为空 = 只在内存里（进程退出就没了）。
@@ -56,7 +58,29 @@ func Open(ctx context.Context, path string, migrations fs.FS, options Options) (
 		db.Close()
 		return nil, fmt.Errorf("升级表结构: %w", err)
 	}
+	if path != "" {
+		if err := scrubOnce(ctx, db); err != nil { // 盘满之类：不耽误启动，下次启动再试
+			slog.Default().Warn("整理库文件没成（以前删掉的内容还留在空闲的地方），下次启动再试", "db", path, "err", err)
+		}
+	}
 	return db, nil
+}
+
+// scrubbed 记在库头的 user_version 里：整理过了。
+const scrubbed = 1
+
+// scrubOnce 把库文件整个重写一遍，只做一次：开着 secure_delete 之前删掉的内容还留在空闲的地方，重写才去得掉。
+func scrubOnce(ctx context.Context, db *sql.DB) error {
+	var version int
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version >= scrubbed {
+		return err
+	}
+	for _, statement := range []string{`VACUUM`, fmt.Sprintf(`PRAGMA user_version = %d`, scrubbed), `PRAGMA wal_checkpoint(TRUNCATE)`} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("%s: %w", statement, err)
+		}
+	}
+	return nil
 }
 
 // prepareLocation 建好目录（和要求只有自己能读的库文件），返回给驱动的 SQLite URI：

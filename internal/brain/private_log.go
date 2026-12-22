@@ -34,8 +34,8 @@ func logText(private bool, text string) string {
 	return fmt.Sprintf("（%d 字，不写内容）", utf8.RuneCountInString(text))
 }
 
-// logError 是 err 写进日志、追踪的样子：标了 WithPrivateLog 时只写是哪种错误，不写文字。errors.Is 照样认得出。
-func logError(ctx context.Context, err error) error {
+// LogError 是 err 写进日志、追踪的样子：标了 WithPrivateLog 时只写是哪种错误，不写文字。errors.Is 照样认得出。
+func LogError(ctx context.Context, err error) error {
 	if err == nil || !PrivateLogFrom(ctx) {
 		return err
 	}

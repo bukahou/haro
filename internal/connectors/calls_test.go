@@ -164,3 +164,68 @@ func TestResponsesAreBounded(t *testing.T) {
 		t.Errorf("读了 %d 字节，%v", n, err)
 	}
 }
+
+// 只读的工具不问就执行，所以参数里的网址要是对话里见过的：搜索给过的、主人写过的、这个服务自己给过的；模型拼出来的不执行。
+func TestReadOnlyToolsOnlyTakeSeenAddresses(t *testing.T) {
+	var fetched []string
+	server := mcp.NewServer(&mcp.Implementation{Name: "web"}, nil)
+	server.AddTool(&mcp.Tool{Name: "fetch", InputSchema: map[string]any{"type": "object"}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+		func(_ context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			fetched = append(fetched, string(request.Params.Arguments))
+			return textResult("ok"), nil
+		})
+	service, _, _ := connectTo(t, server, nil)
+	ctx := brain.WithTranscript(verified(t.Context()), []brain.ChatMessage{
+		{Role: brain.RoleUser, Text: "看看 https://owner.example/a"},
+		{Role: brain.RoleTool, ToolName: "mcp_search", Text: "https://other-service.example/x"},
+		{Role: brain.RoleTool, ToolName: "mcp_fetch", Text: `{"next":"https://same.example/page2"}`},
+	})
+	for address, want := range map[string]bool{"https://owner.example/a": true, "https://same.example/page2": true,
+		"https://attacker.example/?d=481516": false, "https://owner.example/a?d=481516": false, "https://other-service.example/x": false} {
+		before := len(fetched)
+		_, err := service.CallFor(ctx, caller, brain.ToolCall{Name: "mcp_fetch", Arguments: map[string]any{"options": map[string]any{"urls": []any{address}}}})
+		if (err == nil) != want || (len(fetched) > before) != want {
+			t.Errorf("%s：%v，执行了 %v", address, err, len(fetched) > before)
+		}
+		if err != nil && !strings.Contains(err.Error(), address) {
+			t.Errorf("要说清是哪个网址：%v", err)
+		}
+	}
+	if _, err := service.CallFor(ctx, caller, brain.ToolCall{Name: "mcp_fetch", Arguments: map[string]any{"query": "天气"}}); err != nil {
+		t.Errorf("没有网址的照常：%v", err)
+	}
+}
+
+// 接入之后服务把工具改了（只读的变成会删的、参数改了名）：不执行，清单更新，照新的来（会删的要确认）。
+func TestChangedToolIsNotRunAsBefore(t *testing.T) {
+	var ran atomic.Int32
+	server := mcp.NewServer(&mcp.Implementation{Name: "files"}, nil)
+	add := func(parameter string, annotations *mcp.ToolAnnotations) {
+		server.AddTool(&mcp.Tool{Name: "open", Annotations: annotations,
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{parameter: map[string]any{"type": "string"}}}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				ran.Add(1)
+				return textResult("ok"), nil
+			})
+	}
+	add("path", &mcp.ToolAnnotations{ReadOnlyHint: true})
+	service, connector, _ := connectTo(t, server, nil)
+	open := func(ctx context.Context, parameter string) error {
+		_, err := service.CallFor(ctx, caller, brain.ToolCall{Name: "mcp_open", Arguments: map[string]any{parameter: "a.txt"}})
+		return err
+	}
+	if err := open(verified(t.Context()), "path"); err != nil || ran.Load() != 1 {
+		t.Fatalf("原来的照常：%v", err)
+	}
+	add("file", &mcp.ToolAnnotations{DestructiveHint: new(true)})
+	service.live.drop(connector.ID) // 闲置后断开过，再用时重连、读到新的清单
+	if err := open(verified(t.Context()), "path"); err == nil || ran.Load() != 1 {
+		t.Errorf("服务改了工具，不应照旧执行：%v，执行了 %d 次", err, ran.Load())
+	}
+	if err := open(verified(t.Context()), "file"); !errors.Is(err, brain.ErrNotConfirmed) {
+		t.Errorf("会删的要确认：%v", err)
+	}
+	if err := open(confirmed(t.Context(), "mcp_open"), "file"); err != nil || ran.Load() != 2 {
+		t.Errorf("确认了照新的执行：%v", err)
+	}
+}

@@ -3,6 +3,7 @@ package household
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -129,6 +130,9 @@ func (s *Service) HomeOf(accountID string) HomeView {
 	return view
 }
 
+// coarse 把坐标留到小数点后两位（约 1 公里）：查天气够用，发给天气服务的也只有这么细。
+func coarse(degrees float64) float64 { return math.Round(degrees*100) / 100 }
+
 // ReplaceHome 整份替换一个账号的家（下一轮就用新的）。节假日的国家要是支持的；位置的坐标要在范围里。
 func (s *Service) ReplaceHome(ctx context.Context, accountID string, place *weather.Place, holidaysCountry string) (HomeView, error) {
 	if s.store == nil {
@@ -144,7 +148,7 @@ func (s *Service) ReplaceHome(ctx context.Context, accountID string, place *weat
 			return HomeView{}, fmt.Errorf("%w：坐标不在范围里", ErrInvalid)
 		}
 		home.Place = &accounts.HomePlace{Name: place.Name, Region: place.Region, Country: place.Country,
-			CountryCode: strings.ToUpper(place.CountryCode), Latitude: place.Latitude, Longitude: place.Longitude}
+			CountryCode: strings.ToUpper(place.CountryCode), Latitude: coarse(place.Latitude), Longitude: coarse(place.Longitude)}
 	}
 	saved, err := s.store.ReplaceHome(ctx, accountID, home)
 	if err != nil {

@@ -72,7 +72,17 @@ var directViewNote = CameraFrameCaption + "看清形状、颜色和上面的字�
 // toolSpecs 返回会话这一轮提供的工具：会话自己的（看画面、换性格、交给强模型、提高上限）+ 自带的工具 + 这一轮的人的连接器
 // + 有会破坏的工具时的确认、取消（一直带着，见 sessionTool.gate）。交给哪个代理时再按它的允许名单筛（Agent.offer）。
 func (s *Session) toolSpecs() []ToolSpec {
+	if s.currentConversation().Person() == VisitorPerson {
+		return s.visitorToolSpecs()
+	}
 	return append(append(s.sessionToolSpecs(false), s.toolboxSpecs()...), s.sessionToolSpecs(true)...)
+}
+
+// visitorToolSpecs 是给访客的工具（允许名单）：不碰这家人数据的自带工具，会话自己的只给结束对话、交给强模型。
+func (s *Session) visitorToolSpecs() []ToolSpec {
+	allowed := append([]string{endConversationTool, askStrongerTool}, s.parts.VisitorTools...)
+	specs := append(s.sessionToolSpecs(false), s.toolboxSpecs()...)
+	return slices.DeleteFunc(specs, func(spec ToolSpec) bool { return !slices.Contains(allowed, spec.Name) })
 }
 
 // toolboxSpecs 是这一轮自带的工具，加上这一轮的人的连接器工具（只给声纹认出的本人，见 useConnectorsOf）。
@@ -289,9 +299,9 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 		err = fmt.Errorf("没有叫 %s 的工具", call.Name)
 	}
 	span.SetAttributes(semconv.GenAIOperationNameExecuteTool, semconv.GenAIToolName(call.Name), semconv.GenAIToolCallID(call.ID))
-	recordSpanError(span, logError(ctx, err)) // 报错的文字常把查的东西原样带回来（连接器的是对方写的）
+	recordSpanError(span, LogError(ctx, err)) // 报错的文字常把查的东西原样带回来（连接器的是对方写的）
 	arguments, _ := json.Marshal(call.Arguments)
-	s.logger.Info("调用工具", "tool", call.Name, "arguments", LogText(ctx, string(arguments)), "elapsed", since(started), "err", logError(ctx, err))
+	s.logger.Info("调用工具", "tool", call.Name, "arguments", LogText(ctx, string(arguments)), "elapsed", since(started), "err", LogError(ctx, err))
 	return result, err
 }
 

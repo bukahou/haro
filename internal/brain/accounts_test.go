@@ -1,6 +1,7 @@
 package brain_test
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -136,7 +137,7 @@ type householdProfile struct{}
 func (householdProfile) Profile(string) string { return "家里的门牌：3-1-1" }
 
 // 别的账号的本人（登记过声纹）到管理员家说话：算访客 —— 能聊天，不能确认危险的操作、提高上限，看不到这家人的资料；
-// 对话不记成家里人的，也不记进他自己的账号。
+// 说的话哪里都不存。
 func TestOtherAccountIsAVisitorAtHome(t *testing.T) {
 	voice := accounts.VoiceprintNameOf("account:b")
 	limit := &fakeCap{}
@@ -155,12 +156,63 @@ func TestOtherAccountIsAVisitorAtHome(t *testing.T) {
 	if prompt := model.Requests()[0].Messages[0].Text; strings.Contains(prompt, "3-1-1") {
 		t.Error("提示词里带着这家人的资料")
 	}
-	for person, want := range map[string]bool{brain.VisitorPerson: true, voice: false, "account:b": false, brain.SharedPerson: false} {
-		if _, found, err := store.LoadConversation(person, ""); err != nil || found != want {
-			t.Errorf("%q 名下有没有对话：%v（%v），应为 %v", person, found, err, want)
+	for _, person := range []string{brain.VisitorPerson, voice, "account:b", brain.SharedPerson} {
+		if _, found, err := store.LoadConversation(person, ""); err != nil || found {
+			t.Errorf("%q 名下存下了访客的话（%v）", person, err)
 		}
 	}
 }
+
+// 访客说的话只留到这次醒着说完：同一位接着说时记得；换了一位、睡过一次之后就不知道了。只给不碰这家人数据的工具。
+func TestVisitorsDoNotHearEachOther(t *testing.T) {
+	const secret = "我下周要去做手术，先别告诉别人"
+	model := braintest.NewModel(t, braintest.Say("好。"), braintest.Say("你刚说过。"), braintest.Say("不知道。"), braintest.Say("好。"), braintest.Say("不知道。"))
+	tools := &namedTools{names: []string{"get_weather", "search_notes", "delete_note"}}
+	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model}, Synthesizer: fakeSynthesizer{}, Tools: tools, VisitorTools: []string{"get_weather"},
+		Residents: brain.Residents{OtherAccount: accounts.IsAccountVoiceprint}, Conversations: brain.NewConversationBook(nil, brain.Options{}, quiet)},
+		brain.Options{})
+	ask := func(text, account string) string { // 返回交给模型的全部内容
+		t.Helper()
+		braintest.Ask(t, k.session, k.stream, braintest.Utterance{Text: text, Speaker: accounts.VoiceprintNameOf(account), SpeakerChecked: true})
+		requests := model.Requests()
+		last := requests[len(requests)-1]
+		for _, spec := range last.Tools {
+			if spec.Name != "get_weather" {
+				t.Errorf("给访客的工具里有 %s", spec.Name)
+			}
+		}
+		var all strings.Builder
+		for _, message := range last.Messages {
+			all.WriteString(message.Text)
+		}
+		return all.String()
+	}
+	ask(secret, "account:b")
+	if !strings.Contains(ask("我刚才说什么来着", "account:b"), secret) {
+		t.Error("同一位接着说，应记得")
+	}
+	if strings.Contains(ask("刚才那个人说了什么", "account:c"), secret) {
+		t.Error("换了一位访客，却带着前一位说的")
+	}
+	ask(secret, "account:b")
+	k.stream.Emit(realtimeproto.HaroWakeWordState{Awake: false})
+	braintest.Expect[realtimeproto.HaroWakeWordState](t, k.session)
+	if strings.Contains(ask("我刚才说什么来着", "account:b"), secret) {
+		t.Error("睡过一次之后还记得")
+	}
+}
+
+// namedTools 是只有名字的工具箱。
+type namedTools struct{ names []string }
+
+func (n *namedTools) Specs() []brain.ToolSpec {
+	var specs []brain.ToolSpec
+	for _, name := range n.names {
+		specs = append(specs, brain.ToolSpec{Name: name, Parameters: []byte(`{}`)})
+	}
+	return specs
+}
+func (*namedTools) Call(context.Context, brain.ToolCall) (string, error) { return "", nil }
 
 // hasSpeaker 是终端报了设备、有音箱：主动开口只交给放得出声的终端。
 func (k *talker) hasSpeaker() {

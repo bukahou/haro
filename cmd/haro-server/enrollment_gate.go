@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,7 +37,7 @@ func (g enrollmentGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.refuse(w, r, "这个入口登记声纹要设备凭证：先配对这台终端（haro -pair）")
 		return
 	case !hasCredential:
-		g.asr.ServeHTTP(w, r)
+		g.forwardAtHome(w, r)
 		return
 	case credential == "" || g.terminals == nil:
 		g.refuse(w, r, "设备凭证不对：重新配对这台终端")
@@ -54,20 +55,35 @@ func (g enrollmentGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Header.Del("Authorization") // haro-asr 不看凭证
 	if identity.Admin || r.Method != http.MethodPost {
-		g.asr.ServeHTTP(w, r)
+		g.forwardAtHome(w, r)
 		return
 	}
 	own := accounts.VoiceprintNameOf(identity.Owner)
 	forced := r.Clone(r.Context())
 	forced.URL.Path, forced.URL.RawPath = realtimeproto.VoiceprintPath+own, ""
 	g.logger.Info("别的账号的终端登记声纹：登记成这个账号的本人", "terminal", identity.TerminalID, "account", identity.AccountID)
+	g.forwardShowing(w, forced, func(name string) bool { return name == own })
+}
+
+// forwardAtHome 转交管理员家的（局域网没带凭证的、管理员的终端）：不能登记成别的账号的人（会盖掉他的声纹），名单里也不给看。
+func (g enrollmentGate) forwardAtHome(w http.ResponseWriter, r *http.Request) {
+	if name, ok := strings.CutPrefix(r.URL.Path, realtimeproto.VoiceprintPath); ok && accounts.IsAccountVoiceprint(name) {
+		g.logger.Warn("拒绝登记声纹：这个名字是别的账号的本人", "remote", r.RemoteAddr)
+		writeEnrollmentError(w, http.StatusForbidden, realtimeproto.CodeInvalidCredential, "这个名字是别的账号的本人：只能在他自己的终端上登记")
+		return
+	}
+	g.forwardShowing(w, r, func(name string) bool { return !accounts.IsAccountVoiceprint(name) })
+}
+
+// forwardShowing 转给 haro-asr，回的「认得哪些人」只留 show 认可的。
+func (g enrollmentGate) forwardShowing(w http.ResponseWriter, r *http.Request, show func(name string) bool) {
 	recorder := &capturedResponse{header: http.Header{}, status: http.StatusOK}
-	g.asr.ServeHTTP(recorder, forced)
+	g.asr.ServeHTTP(recorder, r)
 	body := recorder.body.Bytes()
 	if recorder.status == http.StatusOK {
 		var result realtimeproto.VoiceprintEnrollmentResult
-		if err := json.Unmarshal(body, &result); err == nil {
-			result.Speakers = []string{own}
+		if err := json.Unmarshal(body, &result); err == nil && result.Speakers != nil {
+			result.Speakers = slices.DeleteFunc(result.Speakers, func(name string) bool { return !show(name) })
 			if filtered, err := json.Marshal(result); err == nil {
 				body = filtered
 			}

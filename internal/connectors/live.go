@@ -115,6 +115,16 @@ func (s *Service) refreshTools(ctx context.Context, connector Connector) error {
 		}
 		return fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
+	listed := s.listTools(connector, server)
+	if err := s.adoptTools(ctx, connector, server, listed); err != nil {
+		return err
+	}
+	s.logger.Info("连接器的工具已读出", "connector", connector.ID, "service", connector.Title(), "tools", len(listed))
+	return nil
+}
+
+// listTools 是服务现在报的工具。
+func (s *Service) listTools(connector Connector, server *tools.MCPServer) []Tool {
 	preset, _ := PresetOf(connector.Preset)
 	var listed []Tool
 	for _, tool := range server.Tools() {
@@ -128,13 +138,14 @@ func (s *Service) refreshTools(ctx context.Context, connector Connector) error {
 			RequiresConfirmation: tools.RequiresConfirmation(tool.Annotations), Enabled: preset.defaultEnabled(tool.Name, readOnly),
 			Parameters: parameters})
 	}
+	return listed
+}
+
+// adoptTools 存下服务现在的名字和工具，标成已接好。
+func (s *Service) adoptTools(ctx context.Context, connector Connector, server *tools.MCPServer, listed []Tool) error {
 	name := server.Title()
 	if name == "" {
 		name = connector.Name
 	}
-	if err := s.store.connected(ctx, connector.ID, name, nil, listed, s.now()); err != nil {
-		return err
-	}
-	s.logger.Info("连接器的工具已读出", "connector", connector.ID, "service", connector.Title(), "tools", len(listed))
-	return nil
+	return s.store.connected(ctx, connector.ID, name, nil, listed, s.now())
 }

@@ -12,7 +12,8 @@ type Residents struct {
 	OtherAccount func(speaker string) bool
 }
 
-// VisitorPerson 是不分账号的终端上的访客（别的账号的人）：对话另存一份，看不到这家人的资料和全家共用的记忆。
+// VisitorPerson 是不分账号的终端上的访客（别的账号的人）：看不到这家人的资料和记忆，只给不碰这家人数据的工具
+// （Components.VisitorTools）；说的话只留在内存里，这次醒着说完就忘 —— 存下来的话，下一个访客问得出来，本人又没有地方删。
 const VisitorPerson = "_visitor"
 
 // visitor 判断不分账号时，认出的这个声音是不是别的账号的人。

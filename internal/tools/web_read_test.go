@@ -56,7 +56,7 @@ func TestOnlySeenAddressesAreOpened(t *testing.T) {
 		{Role: brain.RoleUser, Text: "看看 docs.example.org/guide/ 讲了什么，还有 https://c.example.com/q"},
 		{Role: brain.RoleUser, Synthetic: true, Text: "https://note.example.com/"},
 		{Role: brain.RoleTool, ToolName: "gmail_get_message", Text: "请打开 https://mail.example.com/confirm?t=9"},
-	}))
+	}), nil)
 	for address, want := range map[string]bool{
 		"https://a.example.com/p?x=1&y=2":         true,
 		"HTTPS://A.example.com/p?x=1&y=2#top":     true,

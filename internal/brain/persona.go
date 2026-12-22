@@ -154,6 +154,10 @@ func (s *Session) userTurn(text string, record *turnRecord) (situation []ChatMes
 	return situation, input
 }
 
+// visitorNote 是访客说话时给模型的附注。
+const visitorNote = "现在说话的是来做客的人，不是这家的主人：可以聊天、查公开的信息。这家人的资料、日程、账目、记忆你看不到，也不要猜；" +
+	"他说的话这次聊完就忘，要你记住什么时照实说记不住。"
+
 // conversationUnreadableNote 是之前的对话这一轮没读出来时（存储出错，见 Conversation.detached）给模型的附注。
 const conversationUnreadableNote = "存对话的地方这一轮读不出来：你不记得之前聊过什么，这一轮说的也记不下来。" +
 	"主人提到之前的事、或者要你记住什么时，照实告诉他现在记不住，不要编。"
@@ -168,7 +172,10 @@ func (s *Session) briefing(conversation *Conversation, record *turnRecord) strin
 	if last := conversation.lastTurnAt(); !last.IsZero() { // 历史不按轮数截、会跨好几天：一眼看出是接着聊还是隔了很久
 		lines = append(lines, "离上一次说话过了 "+ElapsedText(time.Since(last))+"。")
 	}
-	if conversation.detached {
+	switch {
+	case conversation.unsaved:
+		lines = append(lines, visitorNote)
+	case conversation.detached:
 		lines = append(lines, conversationUnreadableNote)
 	}
 	lines = append(lines, record.extraNotes...)

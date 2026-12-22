@@ -1,6 +1,7 @@
 package sqliteschema
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"os"
@@ -108,5 +109,52 @@ func TestOpenFailsWhenMigrationFails(t *testing.T) {
 	if db, err := Open(context.Background(), filepath.Join(t.TempDir(), "x.db"), broken, Options{}); err == nil {
 		db.Close()
 		t.Error("迁移写错了应打开失败")
+	}
+}
+
+// 删掉的内容不留在库文件里：以前（没开 secure_delete 时）删的，第一次打开时整理掉；之后删的当场盖掉。关掉以后直接搜文件。
+func TestDeletedContentIsGoneFromTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.db")
+	old, err := sql.Open("sqlite", path) // 以前的做法：没有 secure_delete
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(t.Context(), old, testMigrations); err != nil {
+		t.Fatal(err)
+	}
+	fill := func(db *sql.DB, name string) {
+		t.Helper()
+		for range 200 {
+			if _, err := db.Exec(`INSERT INTO items (name) VALUES (?)`, name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.Exec(`DELETE FROM items WHERE name = ?`, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fill(old, "以前删掉的白鹭")
+	old.Close()
+	contains := func(name string) bool {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Contains(data, []byte(name))
+	}
+	if !contains("以前删掉的白鹭") {
+		t.Fatal("这个测试要能在文件里搜到以前删掉的（对照）")
+	}
+	db, err := Open(t.Context(), path, testMigrations, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fill(db, "刚刚删掉的白鹭")
+	db.Close()
+	for _, name := range []string{"以前删掉的白鹭", "刚刚删掉的白鹭"} {
+		if contains(name) {
+			t.Errorf("文件里还搜得到「%s」", name)
+		}
 	}
 }

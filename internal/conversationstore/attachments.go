@@ -38,7 +38,9 @@ func (s *SQLiteStore) AddAttachment(ctx context.Context, attachment Attachment) 
 func (s *SQLiteStore) AttachmentOf(ctx context.Context, person, id string) (Attachment, error) {
 	attachment := Attachment{ID: id, Person: person}
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT thread, width, height, bytes, created_at FROM attachments WHERE id = ? AND person = ?`, id, person).
+	err := s.db.QueryRowContext(ctx, `SELECT thread, width, height, bytes, created_at FROM attachments t WHERE id = ? AND person = ? AND `+
+		notDeletedThread, id, person). // 对话删了，里面的图片也不给
+
 		Scan(&attachment.Thread, &attachment.Width, &attachment.Height, &attachment.Bytes, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Attachment{}, ErrAttachmentNotFound
