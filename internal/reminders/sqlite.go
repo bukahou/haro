@@ -158,9 +158,9 @@ func (s *SQLiteStore) NextDue(ctx context.Context, after time.Time) (time.Time, 
 	return time.Unix(next.Int64, 0).UTC(), true, nil
 }
 
-func (s *SQLiteStore) Spoken(ctx context.Context, id int64, at, next time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE reminders SET spoken_at = ?, next_at = ? WHERE id = ? AND cancelled_at IS NULL`,
-		at.Unix(), nullTime(next), id)
+func (s *SQLiteStore) Spoken(ctx context.Context, id int64, occurrence, at, next time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE reminders SET spoken_at = ?, next_at = ? WHERE id = ? AND cancelled_at IS NULL AND next_at = ?`,
+		at.Unix(), nullTime(next), id, occurrence.Unix())
 	return err
 }
 

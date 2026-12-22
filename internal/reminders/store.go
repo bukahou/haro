@@ -25,8 +25,8 @@ type Store interface {
 	Due(ctx context.Context, at time.Time) ([]Reminder, error)
 	// NextDue 是所有在用的提醒里、after 之后（不含）最早的下一次到点；没有返回 false。
 	NextDue(ctx context.Context, after time.Time) (time.Time, bool, error)
-	// Spoken 记下这次到点说出来了：说的时间，下一次到点（零值 = 不会再到点）。已取消的不改。
-	Spoken(ctx context.Context, id int64, at, next time.Time) error
+	// Spoken 记下 occurrence 那一次到点说出来了：说的时间，下一次到点（零值 = 不会再到点）。已取消的、已经改排到别的时间的不改。
+	Spoken(ctx context.Context, id int64, occurrence, at, next time.Time) error
 	// Missed 记下这次到点错过了（missedAt 是那一次到点），下一次到点改成 next（零值 = 不会再到点）。已取消的不改。
 	Missed(ctx context.Context, id int64, missedAt, next time.Time) error
 	// Unannounced 是这个人错过了、还没告诉他的提醒（没取消的）。
