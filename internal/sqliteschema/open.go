@@ -57,6 +57,7 @@ func Open(ctx context.Context, path string, migrations fs.FS, options Options) (
 }
 
 func open(ctx context.Context, path string, migrations fs.FS, options Options) (*sql.DB, error) {
+	lastWritten := LastWritten(path)
 	location, err := prepareLocation(path, options)
 	if err != nil {
 		return nil, err
@@ -67,7 +68,7 @@ func open(ctx context.Context, path string, migrations fs.FS, options Options) (
 	}
 	db.SetMaxOpenConns(1)
 	if path != "" {
-		if err := backupBeforeMigrate(ctx, db, migrations, path, options); err != nil {
+		if err := backupBeforeMigrate(ctx, db, migrations, path, options, lastWritten); err != nil {
 			db.Close()
 			return nil, err
 		}

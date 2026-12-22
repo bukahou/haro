@@ -42,8 +42,10 @@ type Service struct {
 	parser   Parser
 	location *time.Location // 按月汇总的「月」按哪个时区
 	now      func() time.Time
-	logger   *slog.Logger
-	slots    chan struct{} // 同时解析几张
+	// pruneAfter 见 Options.PruneAfter
+	pruneAfter time.Duration
+	logger     *slog.Logger
+	slots      chan struct{} // 同时解析几张
 	// 在后台解析的小票：编号 → 那一次的 revision 和取消。改了图要重新读时先取消上一次（只按最后一次的图读）
 	parseMu sync.Mutex
 	parses  map[string]parseRun
@@ -64,6 +66,8 @@ type Options struct {
 	Now      func() time.Time
 	Logger   *slog.Logger
 	Embedder Embedder // nil = 没配嵌入服务：搜账目只按文字找
+	// PruneAfter：Run 之后隔多久才第一次清过期的小票（系统时间看着不对时先等一等）；零值 = 马上
+	PruneAfter time.Duration
 }
 
 // NewService 建记账；后台解析随 lifetime 停。
@@ -73,7 +77,7 @@ func NewService(lifetime context.Context, opts Options) *Service {
 		now = time.Now
 	}
 	return &Service{lifetime: lifetime, store: opts.Store, images: opts.Images, parser: opts.Parser, location: cmp.Or(opts.Location, time.Local),
-		now: now, logger: opts.Logger.With("component", "expenses"), slots: make(chan struct{}, parseConcurrency),
+		now: now, pruneAfter: opts.PruneAfter, logger: opts.Logger.With("component", "expenses"), slots: make(chan struct{}, parseConcurrency),
 		embedder: opts.Embedder, index: newVectorIndex(), wake: make(chan struct{}, 1), parses: map[string]parseRun{}}
 }
 
@@ -97,6 +101,13 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	if len(pending) > 0 {
 		s.logger.Info("接着解析服务端重启前没解析完的小票", "receipts", len(pending))
+	}
+	hold := time.NewTimer(s.pruneAfter)
+	defer hold.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-hold.C:
 	}
 	ticker := time.NewTicker(pruneEvery)
 	defer ticker.Stop()

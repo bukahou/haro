@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Missing 表示这个库文件不在，或者是空文件：打开它就会新建一个空的库。
@@ -22,6 +23,20 @@ func Missing(path string) (bool, error) {
 		return false, err
 	}
 	return info.Size() == 0, nil
+}
+
+// LongIdle：库这么久没写过，就当系统时间可能不对（跳到了以后），先不按时间删东西。定值：服务端平常天天写库
+const LongIdle = 7 * 24 * time.Hour
+
+// LastWritten 是这个库上次写的时间（库文件和 -wal 里晚的那个）；没有这个文件时为零值。
+func LastWritten(path string) time.Time {
+	var latest time.Time
+	for _, file := range []string{path, path + "-wal"} {
+		if info, err := os.Stat(file); err == nil && info.Size() > 0 && info.ModTime().After(latest) {
+			latest = info.ModTime()
+		}
+	}
+	return latest
 }
 
 // HasData 表示库里有内容：除了记表结构版本的表，有一张表里有行。只读地看，不改文件。

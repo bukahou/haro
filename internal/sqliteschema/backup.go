@@ -56,8 +56,8 @@ func backupPath(path, label string, version int64) string {
 
 // backupBeforeMigrate 在有待跑的迁移时，先把库原样存一份（SQLite 的 VACUUM INTO：一致的快照，库开着也能做）。
 // 迁移出了错（哪怕事务回滚了）、或迁移后发现数据不对，都能拿它还原（见 Restore）。库还是空的（第一次建）时不备份。
-// 不管要不要迁移，都清掉过期的、太多的备份。
-func backupBeforeMigrate(ctx context.Context, db *sql.DB, files fs.FS, path string, options Options) error {
+// 不管要不要迁移，都清掉过期的、太多的备份；库很多天没写过（lastWritten）时先不清：系统时间可能不对。
+func backupBeforeMigrate(ctx context.Context, db *sql.DB, files fs.FS, path string, options Options, lastWritten time.Time) error {
 	provider, err := newProvider(db, files, options.gooseOptions()...)
 	if err != nil {
 		return err
@@ -77,7 +77,12 @@ func backupBeforeMigrate(ctx context.Context, db *sql.DB, files fs.FS, path stri
 			}
 		}
 	}
-	return pruneBackups(path, options.label(), time.Now())
+	now := time.Now()
+	if !lastWritten.IsZero() && now.Sub(lastWritten) > LongIdle {
+		slog.Default().Warn("库很多天没写过，系统时间可能不对：这次不清旧的备份", "db", path, "last_written", lastWritten)
+		return nil
+	}
+	return pruneBackups(path, options.label(), now)
 }
 
 func saveBackup(ctx context.Context, db *sql.DB, backup string) error {

@@ -110,10 +110,12 @@ func run(logger *slog.Logger) error {
 	if err := checkMissingDatabases(ctx, settings, logger); err != nil {
 		return err
 	}
+	hold := cleanupHold(settings, time.Now(), logger)
 	deps, err := connectServices(ctx, settings, logger, &shutdown)
 	if err != nil {
 		return err
 	}
+	deps.cleanupHold = hold
 	if deps.accounts, err = openAccounts(ctx, settings, logger, &shutdown); err != nil {
 		return err
 	}

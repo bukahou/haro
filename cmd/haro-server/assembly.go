@@ -131,6 +131,7 @@ type services struct {
 	conversations *conversationstore.SQLiteStore
 	embedder      *embedding.Client // 嵌入服务（没设 HARO_EMBEDDING_URL 时为 nil：长期记忆不按意思找）
 	accounts      appAccounts       // App 接口的账号库和管理员（没开时为空）
+	cleanupHold   time.Duration     // 启动后多久才开始按时间清理（系统时间看着不对时不为 0）
 }
 
 // connectServices 准备外部服务（语音合成、识别、模型的客户端）和费用的刹车：先有刹车，再接搜索、后台调查。

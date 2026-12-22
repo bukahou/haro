@@ -245,3 +245,29 @@ func TestOldBackupsArePruned(t *testing.T) {
 		}
 	}
 }
+
+// 系统时间比上次写库晚很多天（多半是时间不对）：打开时不清备份；时间正常时照清。
+func TestBackupsAreKeptWhenClockLooksWrong(t *testing.T) {
+	old := time.Now().Add(-maxBackupAge - 24*time.Hour)
+	for name, c := range map[string]struct {
+		lastWrite time.Time
+		kept      bool
+	}{"刚写过": {time.Now(), false}, "很多天没写过": {old, true}} {
+		t.Run(name, func(t *testing.T) {
+			path := filled(t)
+			backup := backupPath(path, "schema", 1)
+			if err := os.WriteFile(backup, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for file, at := range map[string]time.Time{backup: old, path: c.lastWrite} {
+				if err := os.Chtimes(file, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			openAt(t, path, testMigrations, Options{}).Close()
+			if _, err := os.Stat(backup); (err == nil) != c.kept {
+				t.Errorf("该不该留着：%v，得到 %v", c.kept, err)
+			}
+		})
+	}
+}

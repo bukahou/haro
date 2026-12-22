@@ -675,3 +675,34 @@ func TestConcurrentImagesAreAllKept(t *testing.T) {
 		t.Errorf("加了 3 张，存着 %d 张（%v）", len(saved.Images), err)
 	}
 }
+
+// 系统时间看着不对（PruneAfter 不为 0）：启动后先不清过期的小票；平常一启动就清。
+func TestPruneWaitsWhenToldTo(t *testing.T) {
+	for name, after := range map[string]time.Duration{"平常": 0, "时间看着不对": time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			store, err := OpenStore(t.Context(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			files, err := attachments.OpenFiles(filepath.Join(t.TempDir(), "images"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			jumped := func() time.Time { return time.Now().Add(ReceiptRetention + time.Hour) }
+			service := NewService(t.Context(), Options{Store: store, Images: files, Parser: fakeParser{}, Location: time.UTC, Logger: quiet,
+				Now: jumped, PruneAfter: after})
+			receipt := Receipt{ID: strings.Repeat("a", 32), Person: "主人", Status: StatusFailed, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+			if err := store.insertReceipt(t.Context(), receipt); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			service.Run(ctx)
+			_, err = service.Receipt(t.Context(), "主人", receipt.ID)
+			if pruned := errors.Is(err, ErrNotFound); pruned != (after == 0) {
+				t.Errorf("清掉了没有：%v（%v）", pruned, err)
+			}
+		})
+	}
+}
