@@ -56,6 +56,7 @@ import (
 	"github.com/bukahou/haro/internal/persona"
 	"github.com/bukahou/haro/internal/pricecatalog"
 	"github.com/bukahou/haro/internal/profile"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/research"
@@ -318,7 +319,7 @@ func newFrontCaseKit(t *testing.T, ctx context.Context, shared frontShared, desk
 		tools.ReminderTools(calendar.ReminderDesk{Calendar: calendarService, Scheduler: scheduler}, shared.logger),
 		tools.CalendarTools(calendarService, scheduler.Location(), shared.logger),
 		tools.WeatherTools(shared.openMeteo, shared.forecaster, shared.home, shared.settings.WeatherGeocodingLanguage, shared.logger),
-		tools.WebSearchTools(shared.searcher, meter, shared.logger), tools.ResearchTools(desk)}
+		tools.WebSearchTools(shared.searcher, meter, shared.logger), tools.ResearchTools(desk, quiethours.Hours{})}
 	toolbox, err := tools.NewToolbox(ctx, shared.logger, builtins...)
 	if err != nil {
 		t.Fatal(err)

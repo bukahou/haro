@@ -659,6 +659,28 @@ func TestKeepDeleted(t *testing.T) {
 	}
 }
 
+// 安静时段写成「时:分-时:分」，默认 23:00–7:00，off = 没有；写错、开始和结束一样的启动失败。
+func TestQuietHoursSetting(t *testing.T) {
+	hours := func(start, end time.Duration) ClockRange {
+		return ClockRange{Start: ClockTime(start), End: ClockTime(end)}
+	}
+	if got := serverSettingsFrom(t, nil).QuietHours; got != hours(23*time.Hour, 7*time.Hour) {
+		t.Errorf("默认 %+v", got)
+	}
+	for text, want := range map[string]ClockRange{"off": {}, "00:30-06:15": hours(30*time.Minute, 6*time.Hour+15*time.Minute)} {
+		var got ClockRange
+		if err := got.UnmarshalText([]byte(text)); err != nil || got != want {
+			t.Errorf("%q：%+v %v", text, got, err)
+		}
+	}
+	for _, text := range []string{"", "23:00", "23:00-23:00", "23-7", "23:00-25:00", "OFF"} {
+		var got ClockRange
+		if err := got.UnmarshalText([]byte(text)); err == nil {
+			t.Errorf("%q 应报错：%+v", text, got)
+		}
+	}
+}
+
 // 默认提醒的几点按「时:分」写；写错了启动失败。
 func TestClockTime(t *testing.T) {
 	if got := serverSettingsFrom(t, nil).DefaultAllDayAlertTime; time.Duration(got) != 20*time.Hour {

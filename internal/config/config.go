@@ -86,6 +86,24 @@ func (c *ClockTime) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// ClockRange 是「时:分-时:分」写法的一段钟点（可以跨过半夜，例如 23:00-07:00）；写 off = 没有（零值）。
+type ClockRange struct{ Start, End ClockTime }
+
+// UnmarshalText 解析一段钟点；写错、开始和结束一样时报错（启动失败）。
+func (r *ClockRange) UnmarshalText(text []byte) error {
+	if string(text) == "off" {
+		*r = ClockRange{}
+		return nil
+	}
+	start, end, found := strings.Cut(string(text), "-")
+	var parsed ClockRange
+	if !found || parsed.Start.UnmarshalText([]byte(start)) != nil || parsed.End.UnmarshalText([]byte(end)) != nil || parsed.Start == parsed.End {
+		return fmt.Errorf("一段钟点要写成「时:分-时:分」（例如 23:00-07:00），不要的话写 off，现在是 %q", text)
+	}
+	*r = parsed
+	return nil
+}
+
 // Common 是终端和服务端都用的配置。
 type Common struct {
 	// RemovedSettingNotes 是环境里还写着、但已经删掉的配置项的提醒（不从环境变量读；启动时写进日志）
@@ -132,6 +150,8 @@ type ServerSettings struct {
 	// 一份对话闲了这么久（最后一轮之后没人说话），就在后台同样提前压缩（0 = 不按闲置压缩）：和对话的提示词缓存
 	// （HARO_CLOUD_LLM_CACHE_TTL）一样长——缓存过期后再开口，第一次请求不必带着整段旧对话按全价重新处理
 	IdleCompactAfter time.Duration `env:"HARO_CONTEXT_IDLE_COMPACT" envDefault:"1h"`
+	// 安静时段（按服务端的时区）：调查查完的提示音不响，等主人下次说话时告诉他；提醒、日程照响。off = 没有
+	QuietHours ClockRange `env:"HARO_QUIET_HOURS" envDefault:"23:00-07:00"`
 	// 要主人确认的操作（提高上限、连接器里会改东西的……）问了主人之后，多久没确认就作废；不设（0）= 程序里的默认值 brain.DefaultConfirmationTimeout
 	ConfirmationTimeout time.Duration `env:"HARO_CONFIRMATION_TIMEOUT"`
 	// 单次工具执行最多多久（所有工具共用，包括远程 MCP）；天气这类工具在这个期限里自己分配主力和备用的时间。

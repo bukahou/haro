@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/research"
 )
 
@@ -85,7 +86,7 @@ func TestAddressesTheModelWroteAreNotOpened(t *testing.T) {
 	}
 	keeper, _ := openMemory(t)
 	expenseBox, _ := newExpenseBox(t)
-	boxes := []*Toolbox{boxOf(WebSearchTools(reader, &countingMeter{}, quietLogger)), boxOf(ResearchTools(&echoingDesk{})),
+	boxes := []*Toolbox{boxOf(WebSearchTools(reader, &countingMeter{}, quietLogger)), boxOf(ResearchTools(&echoingDesk{}, quiethours.Hours{})),
 		boxOf(MemoryTools(keeper, time.UTC, quietLogger)), newCalendarBox(t), newReminderBox(t), expenseBox}
 	for _, route := range []struct {
 		name     string

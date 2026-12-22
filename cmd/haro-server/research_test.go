@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +18,8 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/llm"
+	"github.com/bukahou/haro/internal/quiethours"
+	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/tools"
@@ -303,5 +307,23 @@ func TestCacheTTLOnlyForConversation(t *testing.T) {
 	}
 	if len(bodies) != 2 || ttlOf(bodies[0]) != "1h" || ttlOf(bodies[1]) != nil {
 		t.Errorf("前台的断点应带 ttl 1h、调查的不带：%v / %v", ttlOf(bodies[0]), ttlOf(bodies[1]))
+	}
+}
+
+// ringRecorder 记下让终端响了几次。
+type ringRecorder struct{ rung int }
+
+func (r *ringRecorder) Notify(string, realtimeproto.HaroNotice) int { r.rung++; return 1 }
+
+// 安静时段里查完的，终端不响；出了安静时段照响。
+func TestResearchDoneIsSilentAtNight(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	quiet := quiethours.Hours{Start: 23 * time.Hour, End: 7 * time.Hour, Location: time.UTC}
+	for hour, want := range map[int]int{22: 1, 23: 0, 3: 0, 7: 1} {
+		terminals := &ringRecorder{}
+		ringResearchDone(terminals, quiet, research.Task{ID: 1, Person: "主人"}, time.Date(2026, 12, 23, hour, 0, 0, 0, time.UTC), logger)
+		if terminals.rung != want {
+			t.Errorf("%d 点查完：响了 %d 次", hour, terminals.rung)
+		}
 	}
 }

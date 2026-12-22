@@ -34,6 +34,7 @@ import (
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/profile"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/readiness"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/research"
@@ -306,11 +307,11 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 				kit.research = runner
 				kit.personData = append(kit.personData, accounts.NamedData{Name: dataResearch, Data: runner})
 				shutdown.add("后台调查", closeRunner)
-				builtins = append(builtins, tools.ResearchTools(runner))
+				quiet := quietHours(settings)
+				builtins = append(builtins, tools.ResearchTools(runner, quiet))
 				kit.briefers = append(kit.briefers, runner)
 				runner.OnFinished(func(task research.Task) { // 查完了：让他最近说话的那台终端响一声，叫醒后任务板会先说结论
-					delivered := kit.notices.Notify(task.Person, realtimeproto.HaroNotice{Kind: realtimeproto.NoticeResearchDone})
-					logger.Info("调查结束：通知终端", "id", task.ID, "status", task.Status, "terminals", delivered)
+					ringResearchDone(kit.notices, quiet, task, time.Now(), logger)
 				})
 			}
 		}
@@ -357,6 +358,26 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		return kit, err
 	}
 	return kit, nil
+}
+
+// quietHours 是安静时段，按服务端的时区（和日程、提醒同一个）。
+func quietHours(settings config.ServerSettings) quiethours.Hours {
+	return quiethours.Hours{Start: time.Duration(settings.QuietHours.Start), End: time.Duration(settings.QuietHours.End), Location: time.Local}
+}
+
+// ringResearchDone 在调查查完时让主人最近说话的那台终端响一声；安静时段里不响，他下次说话时任务板照样先告诉他。
+func ringResearchDone(notices researchNotifier, quiet quiethours.Hours, task research.Task, now time.Time, logger *slog.Logger) {
+	if silent, ends := quiet.At(now); silent {
+		logger.Info("调查结束：安静时段，终端不响，等主人下次说话时告诉他", "id", task.ID, "status", task.Status, "quiet_until", ends)
+		return
+	}
+	delivered := notices.Notify(task.Person, realtimeproto.HaroNotice{Kind: realtimeproto.NoticeResearchDone})
+	logger.Info("调查结束：通知终端", "id", task.ID, "status", task.Status, "terminals", delivered)
+}
+
+// researchNotifier 让终端响一声（brain.NoticeHub 实现）。
+type researchNotifier interface {
+	Notify(person string, notice realtimeproto.HaroNotice) int
 }
 
 // changeSources 是对话里动得了的、有改动记录的几块（那组工具没开、库打不开单独关掉的不在里面）。
