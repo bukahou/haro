@@ -219,7 +219,7 @@ func TestAnthropicMarksPreviousTurnForCache(t *testing.T) {
 			{Role: brain.RoleUser, Text: "现在 10 点。还有呢"}}, []string{"记下了"}},
 	}
 	for _, c := range cases {
-		params, err := model.request(brain.ChatRequest{Messages: c.messages})
+		params, _, err := model.request(brain.ChatRequest{Messages: c.messages})
 		if err != nil {
 			t.Fatal(err)
 		}

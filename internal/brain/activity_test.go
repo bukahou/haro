@@ -24,6 +24,7 @@ type activityRecorder struct {
 	events    []string
 	cards     []brain.Card
 	revisions []brain.RevisionOutcome
+	sources   [][]brain.Source
 }
 
 func (a *activityRecorder) ToolStarted(callID, label string) {
@@ -36,6 +37,10 @@ func (a *activityRecorder) ToolFinished(callID string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.events = append(a.events, "finish "+callID)
+}
+
+func (a *activityRecorder) SourcesCited(sources []brain.Source) {
+	a.sources = append(a.sources, sources)
 }
 
 func (a *activityRecorder) RevisionSettled(outcome brain.RevisionOutcome) {

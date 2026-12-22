@@ -125,6 +125,16 @@ func (t ConversationTurn) question() (text, attachment string) {
 	return "", ""
 }
 
+// lookup 是主人那一句接着什么问的（TextInput.Lookup）；平常的一句是 nil。
+func (t ConversationTurn) lookup() *ToolCall {
+	for _, message := range t.Messages {
+		if message.Role == RoleUser && !message.Synthetic {
+			return message.Lookup
+		}
+	}
+	return nil
+}
+
 // Turn 是对话里编号为 seq 的那一轮；没有时为 nil。
 func (r ConversationRecord) Turn(seq int) *ConversationTurn {
 	for _, turns := range [][]ConversationTurn{r.History, r.Unsummarized} {
@@ -352,7 +362,8 @@ func (s *Session) settleRevision(record *turnRecord, ending turnEnding) (changed
 		if strings.TrimSpace(said) == "" {
 			return false, nil
 		}
-		next = next.extended(strings.TrimRightFunc(said, unicode.IsSpace), ending == turnCompleted)
+		more := strings.TrimRightFunc(said, unicode.IsSpace)
+		next = next.extended(more, record.citedIn(more), ending == turnCompleted)
 		next.Cost = addCost(record.revision.previous.Cost, record.cost.total())
 	} else {
 		if answered {
@@ -369,6 +380,7 @@ func (s *Session) settleRevision(record *turnRecord, ending turnEnding) (changed
 	if err := conversation.replaceTurn(record.turn, record.revision.previous, next, archive); err != nil {
 		return false, err
 	}
+	s.showSources(next.Messages)
 	if ending == turnCompleted {
 		for _, delivered := range record.delivered {
 			delivered()
@@ -378,11 +390,12 @@ func (s *Session) settleRevision(record *turnRecord, ending turnEnding) (changed
 	return true, nil
 }
 
-// extended 是接上 more 以后的这一轮；finished = 写完了，否则最后照样补上「没写完」那句（还能再接）。
-func (t ConversationTurn) extended(more string, finished bool) ConversationTurn {
+// extended 是接上 more（cited 是它里面的引用）以后的这一轮；finished = 写完了，否则最后照样补上「没写完」那句（还能再接）。
+func (t ConversationTurn) extended(more string, cited *Citations, finished bool) ConversationTurn {
 	t.Messages = slices.Clone(t.Messages)
 	last := &t.Messages[len(t.Messages)-1]
-	last.Text, last.SystemTail = last.Text[:len(last.Text)-last.SystemTail]+more, 0
+	written := last.Text[:len(last.Text)-last.SystemTail]
+	last.Text, last.SystemTail, last.Citations = written+more, 0, last.Citations.joined(cited, len(written))
 	t.Ending = EndingCompleted
 	if !finished {
 		last.Text, last.SystemTail, t.Ending = last.Text+answerTruncated, len(answerTruncated), EndingIncomplete

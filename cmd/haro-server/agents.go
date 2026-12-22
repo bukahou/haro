@@ -19,6 +19,7 @@ import (
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
+	"github.com/bukahou/haro/internal/tools"
 	"github.com/bukahou/haro/internal/vision"
 )
 
@@ -114,6 +115,9 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 		frontText.Instructions += "\n\n" + s.ExtraSystemPrompt
 	}
 	built.front, built.frontText = front, frontText
+	if s.Citations {
+		a.logger.Info("回答的出处：开着", "supported", s.UsesCloudLLM() && s.CloudLLMAPI == config.CloudAPIAnthropic)
+	}
 
 	if correction, frames := s.StrongLLMFor(config.StrongForCorrection), s.VisionTakeover(); correction || frames {
 		definition := a.catalog[agents.Strong]
@@ -335,6 +339,9 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 		if definition.Name == agents.Front {
 			spec.firstOutputTimeout = s.CloudLLMOutputTimeout
 		}
+	}
+	if s.Citations && (definition.Name == agents.Front || definition.Name == agents.Strong) { // 回答主人的两个
+		spec.citable = tools.CitableResults
 	}
 	if definition.NoThinking && spec.thinking == llm.ThinkingAdaptive {
 		spec.thinking = llm.ThinkingDisabled

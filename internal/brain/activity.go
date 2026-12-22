@@ -20,6 +20,8 @@ type ActivityObserver interface {
 	ToolStarted(callID, label string) // 开始执行一个工具；label 是给人看的说明（按这一轮的语言）
 	ToolFinished(callID string)       // 那个工具做完了（成没成由模型在回答里说）
 	CardShown(card Card)              // 聊天里要出一张卡片
+	// SourcesCited 在这一轮的回答引用了资料时调用，在这一轮结束之前：整份回答的出处（接着写的，连原来的一起）
+	SourcesCited(sources []Source)
 	// RevisionSettled 在换一轮的回答（重新回答、接着写）有结果时调用，在这一轮结束之前
 	RevisionSettled(outcome RevisionOutcome)
 }
@@ -176,6 +178,16 @@ func (s *Session) withCards(ctx context.Context, record *turnRecord, round int, 
 			s.parts.Activity.CardShown(card)
 		}
 	}})
+}
+
+// showSources 告诉 App 这份回答引用了哪些资料（打字会话）。
+func (s *Session) showSources(messages []ChatMessage) {
+	if s.parts.Activity == nil {
+		return
+	}
+	if sources := CitedSources(messages); len(sources) > 0 {
+		s.parts.Activity.SourcesCited(sources)
+	}
 }
 
 // currentLanguage 是主人最近一句话的语种（固定的话、给人看的说明按它选语言）。

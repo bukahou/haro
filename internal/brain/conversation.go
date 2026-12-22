@@ -641,6 +641,7 @@ func (c *Conversation) replaceAnswer(seq int, text string) bool {
 			}
 			messages := turns[i].Messages
 			if last := len(messages) - 1; last >= 0 && messages[last].Role == RoleAssistant && messages[last].Text != text {
+				messages[last].Citations = messages[last].Citations.movedTo(messages[last].Text, text)
 				messages[last].Text, messages[last].StandIn, messages[last].SystemTail = text, unheard, 0
 				turns[i].Ending = EndingStopped
 				return true

@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"context"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -20,6 +21,9 @@ type TextInput struct {
 	Language   string // App 的语言（固定的话按它选）
 	Image      []byte // 这句带的图片（JPEG）；nil = 没有。只交给这一轮的模型
 	Attachment string // 图片的附件编号（历史里记它）
+	// Lookup：这一句是接着某样东西问的（例如一个查完的调查）：先替模型调用一次这个只读的工具，结果和模型自己调用的一样记、一样用；
+	// 重新回答时照样先查。nil = 平常的一句
+	Lookup *ToolCall
 	// Decision：这一句是主人在确认卡片上点的（Text 留空：记成按语言的「确认」「取消」）。这一轮先确认或作废，再请模型说结果
 	Decision *Decision
 	// Revision：主人点了「重新回答」「接着写」（Text 留空）：换那一轮的回答，不加新的一轮。带的图片是当时那句的
@@ -49,10 +53,11 @@ func (s *Session) SubmitText(input TextInput) error {
 			return err
 		}
 		text, input.Attachment = revising.previous.question()
+		input.Lookup = revising.previous.lookup()
 	}
 	job := &transcriptionJob{item: fmt.Sprintf("text-%d", textItems.Add(1)), done: done, text: text, started: time.Now(),
 		speaker: input.Person, speakerChecked: true, language: input.Language, image: input.Image, attachment: input.Attachment,
-		decision: input.Decision, revision: revising}
+		lookup: input.Lookup, decision: input.Decision, revision: revising}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cancelResponse != nil {
@@ -63,6 +68,26 @@ func (s *Session) SubmitText(input TextInput) error {
 	}
 	s.transcription = job
 	return s.startResponseLocked()
+}
+
+// lookUp 先替模型查好主人接着问的那样东西（TextInput.Lookup），记成这一轮的一次工具往来。这时没有这个工具、它不是只读的，就不查：
+// 模型照样看得到主人的话。
+func (s *Session) lookUp(ctx context.Context, record *turnRecord) []ChatMessage {
+	calls := []ToolCall{{Name: record.lookup.Name, Arguments: record.lookup.Arguments}}
+	if spec, ok := s.specOf(record.lookup.Name); !ok || !spec.ReadOnly {
+		s.logger.Warn("主人接着问的东西现在查不了：不带", "tool", record.lookup.Name)
+		return nil
+	}
+	s.assignToolCallIDs(calls)
+	call := calls[0]
+	round := record.beginRound("", calls)
+	result := record.limitResult(s.callOrAsk(s.toolStarted(ctx, record, round, call), record, call))
+	record.recordResult(round, call, result)
+	if s.parts.Activity != nil {
+		s.parts.Activity.ToolFinished(call.ID)
+	}
+	s.keepOpenTurn(record)
+	return []ChatMessage{{Role: RoleAssistant, ToolCalls: calls}, {Role: RoleTool, ToolName: call.Name, ToolCallID: call.ID, Text: result}}
 }
 
 // wholeText 是打字会话的「切句器」：模型写一段就原样交出一段（写给人看，不用按句子合成语音，也不去掉 Markdown）。

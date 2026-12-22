@@ -38,6 +38,7 @@ type transcriptionJob struct {
 
 	image      []byte    // 打字会话：这句带的图片（JPEG）；只交给这一轮的模型
 	attachment string    // 打字会话：图片的附件编号（记进历史）
+	lookup     *ToolCall // 打字会话：这句是接着什么问的
 	decision   *Decision // 打字会话：主人在确认卡片上点的
 	revision   *revision // 打字会话：主人要换哪一轮的回答
 }
@@ -161,7 +162,7 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	record := newTurnRecord(job.text)
 	record.voiceVerified = job.speakerChecked && s.parts.Residents.verified(job.speaker)
 	s.useConnectorsOf(speaker, record.voiceVerified) // 连接器的工具只给声纹认出的本人（系统提示词里的工具介绍跟着这一轮的清单）
-	record.decision, record.revision = job.decision, job.revision
+	record.lookup, record.decision, record.revision = job.lookup, job.decision, job.revision
 	record.extraNotes = s.wakeNotes(job)
 	ctx = WithTurnSpending(ctx, record.cost)
 	situation, input := s.turnInput(job.text, record)
@@ -251,6 +252,7 @@ func (s *Session) answerFixed(ctx context.Context, record *turnRecord, text stri
 		ending = turnFailed
 	default:
 		record.final.Reset()
+		record.finalCited, record.draft = Citations{}, nil
 		record.final.WriteString(stripEmotionTags(text))
 	}
 	s.closeTurn(record, ending)
@@ -406,6 +408,10 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		messages = append(messages, s.applyDecision(ctx, record)...)
 		baseRound = len(record.rounds)
 	}
+	if record.lookup != nil && !record.noTools { // 接着一个调查问的：先把它的结论和来源取出来
+		messages = append(messages, s.lookUp(ctx, record)...)
+		baseRound = len(record.rounds)
+	}
 	specs := s.toolSpecs()
 	// 这一轮先由前台回答；交给接手的代理后，剩下的请求都由它回答（带着同样的历史和系统提示词），步数从交接时重新算
 	agent, handedOver, firstRound := s.parts.Front, false, 0
@@ -421,7 +427,8 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		record.transcript = messages
 		request := ChatRequest{Messages: messages, Tools: offered, ForbidToolCalls: round-firstRound >= agent.maxSteps()-1 || forceFinal}
 		var calls []ToolCall
-		var roundText strings.Builder
+		draft := &roundDraft{} // 这一段的文字和里面的引用
+		record.draft = draft
 		var roundUsage *ReplyUsage
 		var roundReplay *ProviderReplay // 开着思考时这次回答的思考块：调完工具的下一次请求原样带回（见 ProviderReplay）
 		stop := StopUnknown             // 这次请求为什么停：最后一段说了算
@@ -439,10 +446,13 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 						timeToFirstToken.Record(ctx, time.Since(started).Seconds())
 					}
 					answer.WriteString(delta.Text)
-					roundText.WriteString(delta.Text)
+					draft.text.WriteString(delta.Text)
 					if err := pushText(delta.Text); err != nil {
 						return err
 					}
+				}
+				if delta.Cited != nil {
+					draft.cite(*delta.Cited)
 				}
 				calls = append(calls, delta.ToolCalls...)
 				if delta.Usage != nil {
@@ -456,7 +466,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 			return nil
 		}
 		err := receive(request)
-		if errors.Is(err, ErrRequestRejected) && ctx.Err() == nil && roundText.Len() == 0 && len(calls) == 0 {
+		if errors.Is(err, ErrRequestRejected) && ctx.Err() == nil && draft.text.Len() == 0 && len(calls) == 0 {
 			from := 0
 			if accepted { // 之前的历史它收下过：只可能是这一轮新查到的
 				from = turnStart
@@ -491,12 +501,12 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		}
 		if stop == StopMaxTokens { // 到了输出上限：说出去的就是这些（适配不交出被截断的工具调用）
 			s.logger.Warn("回答到了模型的输出上限，没说完", "round", round, "output_tokens", outputTokens(roundUsage))
-			record.final.WriteString(roundText.String())
+			record.finishDraft()
 			record.truncated = true
 			break
 		}
 		if len(calls) == 0 {
-			record.final.WriteString(roundText.String())
+			record.finishDraft()
 			break
 		}
 		s.assignToolCallIDs(calls)
@@ -504,9 +514,10 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		if err := flushText(); err != nil {
 			return usage, err
 		}
-		toolRoundIndex := record.beginRound(roundText.String(), calls)
+		toolRoundIndex := record.beginRound(draft.text.String(), calls)
+		record.rounds[toolRoundIndex].cited, record.draft = draft.citations.orNil(), nil
 		// 思考块只跟着这一轮里接下来的请求（不进对话历史：历史记的是 record 那份）
-		exchange := []ChatMessage{{Role: RoleAssistant, Text: roundText.String(), ToolCalls: calls, Replay: roundReplay}}
+		exchange := []ChatMessage{{Role: RoleAssistant, Text: draft.text.String(), ToolCalls: calls, Replay: roundReplay}}
 		var frameMessages []ChatMessage // 看画面：图片只能放在用户消息里，排在所有工具结果之后
 		var directAnswer string         // 专家那句直接当这一轮的回答（不再请求前台模型）
 		switched, handOff := false, false

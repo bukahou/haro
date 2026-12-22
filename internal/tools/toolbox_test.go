@@ -446,6 +446,7 @@ type shownCards struct{ cards []brain.Card }
 
 func (*shownCards) ToolStarted(string, string)              {}
 func (*shownCards) ToolFinished(string)                     {}
+func (s *shownCards) SourcesCited([]brain.Source)           {}
 func (s *shownCards) RevisionSettled(brain.RevisionOutcome) {}
 func (s *shownCards) CardShown(card brain.Card)             { s.cards = append(s.cards, card) }
 

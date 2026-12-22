@@ -138,6 +138,7 @@ const (
 	EventToolStarted  EventType = "tool_started"
 	EventToolFinished EventType = "tool_finished"
 	EventCard         EventType = "card"
+	EventSources      EventType = "sources"
 	EventDone         EventType = "done"
 	EventFailed       EventType = "failed"
 )
@@ -145,13 +146,15 @@ const (
 // Event 是回答的一个事件。
 type Event struct {
 	Type   EventType
-	TurnID string                       // started
-	Text   string                       // text
-	CallID string                       // tool_started、tool_finished
-	Label  string                       // tool_started：在做什么（给人看的）
-	Card   *brain.Card                  // card
-	Status realtimeproto.ResponseStatus // done：completed / incomplete / cancelled
-	Reason realtimeproto.ResponseReason // failed、incomplete 的原因
+	TurnID string      // started
+	Text   string      // text
+	CallID string      // tool_started、tool_finished
+	Label  string      // tool_started：在做什么（给人看的）
+	Card   *brain.Card // card
+	// Sources：sources：这份回答引用了的资料，在 done、failed 之前
+	Sources []brain.Source
+	Status  realtimeproto.ResponseStatus // done：completed / incomplete / cancelled
+	Reason  realtimeproto.ResponseReason // failed、incomplete 的原因
 	// Revision：done、failed：换一轮的回答（重新回答、接着写）时的结果；平常的一轮是 nil
 	Revision *brain.RevisionOutcome
 }
@@ -167,6 +170,7 @@ type Turn struct {
 	ended    bool // 答完了、存好了，只剩关会话（Service.mu 管着）
 	// revision 是换一轮的回答的结果：回答的那个 goroutine 在结束的事件之前写好，pump 收到结束的事件以后才读
 	revision *brain.RevisionOutcome
+	sources  []brain.Source // 回答引用到的资料：同上，排在全部文字后面、结束之前发
 }
 
 // Events 是这一轮的事件。
@@ -185,6 +189,9 @@ func (t *Turn) ToolFinished(callID string) { t.emit(Event{Type: EventToolFinishe
 
 // CardShown 实现 brain.ActivityObserver。
 func (t *Turn) CardShown(card brain.Card) { t.emit(Event{Type: EventCard, Card: &card}) }
+
+// SourcesCited 实现 brain.ActivityObserver。
+func (t *Turn) SourcesCited(sources []brain.Source) { t.sources = sources }
 
 // RevisionSettled 实现 brain.ActivityObserver。
 func (t *Turn) RevisionSettled(outcome brain.RevisionOutcome) { t.revision = &outcome }
@@ -216,6 +223,8 @@ func (s *Service) threadOf(ctx context.Context, person, thread string) (conversa
 type Message struct {
 	Text       string
 	Attachment string
+	// Lookup：接着某样东西问的（例如一个调查）：先替模型查一次，见 brain.TextInput.Lookup
+	Lookup *brain.ToolCall
 }
 
 // Send 在这条对话里说一句：开一个打字会话答它。带的图片要是这条对话里传的。
@@ -224,7 +233,7 @@ func (s *Service) Send(ctx context.Context, speaker Speaker, thread string, mess
 	if err != nil {
 		return nil, err
 	}
-	input := brain.TextInput{Text: message.Text, Person: speaker.Owner, Language: language}
+	input := brain.TextInput{Text: message.Text, Person: speaker.Owner, Language: language, Lookup: message.Lookup}
 	if message.Attachment != "" {
 		image, err := s.imageIn(ctx, speaker.Owner, thread, message.Attachment)
 		if err != nil {
@@ -425,6 +434,9 @@ func (s *Service) pump(key turnKey, turn *Turn) {
 			s.mu.Lock()
 			turn.ended = true // 先记下再告诉 App：它收到结束就来读记录，不能还说正在答
 			s.mu.Unlock()
+			if len(turn.sources) > 0 {
+				turn.emit(Event{Type: EventSources, Sources: turn.sources})
+			}
 			if e.Status == realtimeproto.StatusFailed {
 				turn.emit(Event{Type: EventFailed, Reason: e.Reason, Revision: turn.revision})
 			} else {

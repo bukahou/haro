@@ -156,6 +156,7 @@ type AnthropicChatModel struct {
 	firstOutputTimeout time.Duration
 	requestTimeout     time.Duration
 	cacheTTL           anthropic.CacheControlEphemeralTTL // 缓存断点留多久；空 = API 的默认（5 分钟）
+	citable            brain.CitableResults               // nil = 不开引用（见 anthropic_citations.go）
 }
 
 // 提示词缓存留多久（AnthropicOptions.CacheTTL 的取值）。断点都用同一个，不混用（混用时 1 小时的要排在前面）。
@@ -233,6 +234,9 @@ type AnthropicOptions struct {
 	// CacheTTL 是提示词缓存留多久：CacheTTL1h 给隔一阵才再说话的对话用（写缓存贵一些，一小时内回来都读得到）；
 	// 连着请求的（后台调查一步接一步）用默认的 5 分钟就够。空 = 5 分钟
 	CacheTTL string
+	// Citable 不为 nil 时开着引用：它列出的工具结果用 search_result 块交给模型，回答里引用了哪几份随文字一起交出
+	// （brain.ReplyDelta.Cited，见 anthropic_citations.go）；nil = 工具结果照文字交，请求和不支持引用时一样
+	Citable brain.CitableResults
 }
 
 // NewAnthropicChatModel 创建模型（不发请求）。
@@ -240,7 +244,7 @@ func NewAnthropicChatModel(options AnthropicOptions) *AnthropicChatModel {
 	return &AnthropicChatModel{api: options.API, model: options.Model, maxTokens: options.MaxTokens,
 		effort: anthropic.OutputConfigEffort(options.Effort), thinking: options.Thinking, maxRetries: options.MaxRetries,
 		firstTokenTimeout: options.FirstTokenTimeout, firstOutputTimeout: options.FirstOutputTimeout, requestTimeout: options.RequestTimeout,
-		cacheTTL: anthropic.CacheControlEphemeralTTL(options.CacheTTL)}
+		cacheTTL: anthropic.CacheControlEphemeralTTL(options.CacheTTL), citable: options.Citable}
 }
 
 // cacheControl 是这个模型的缓存断点（留多久按 CacheTTL）。
@@ -283,7 +287,7 @@ func (e *RefusalError) Phrase() (string, map[string]string) { return brain.Phras
 // 流要以停下的原因（message_delta）和 message_stop 收尾：连接正常关掉却没收到它们，按流没收尾报错（和断开同一类）。
 func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
 	return func(yield func(brain.ReplyDelta, error) bool) {
-		params, err := m.request(request)
+		params, sent, err := m.request(request)
 		if err != nil {
 			yield(brain.ReplyDelta{}, err)
 			return
@@ -294,6 +298,7 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 		defer stream.Close() // 调用方提前 break 时关掉连接，即中止生成
 		var message anthropic.Message
 		stopped := false // 收到了 message_stop
+		cited := citationReader{sent: sent}
 		for stream.Next() {
 			deadline.started()
 			event := stream.Current()
@@ -305,14 +310,23 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 			case anthropic.MessageStopEvent:
 				stopped = true
 			case anthropic.ContentBlockStartEvent:
+				cited.begin()
 				if event.ContentBlock.Type != "thinking" && event.ContentBlock.Type != "redacted_thinking" { // 开始说话、开始调工具
 					deadline.speaking()
 				}
 			case anthropic.ContentBlockDeltaEvent:
-				if text, ok := event.Delta.AsAny().(anthropic.TextDelta); ok && text.Text != "" {
-					if !yield(brain.ReplyDelta{Text: text.Text}, nil) {
+				switch delta := event.Delta.AsAny().(type) {
+				case anthropic.TextDelta:
+					cited.wrote(delta.Text)
+					if delta.Text != "" && !yield(brain.ReplyDelta{Text: delta.Text}, nil) {
 						return
 					}
+				case anthropic.CitationsDelta:
+					cited.add(delta.Citation)
+				}
+			case anthropic.ContentBlockStopEvent:
+				if passage := cited.end(); passage != nil && !yield(brain.ReplyDelta{Cited: passage}, nil) {
+					return
 				}
 			}
 		}
@@ -346,10 +360,10 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 	}
 }
 
-// request 组装一次请求。
-func (m *AnthropicChatModel) request(request brain.ChatRequest) (anthropic.MessageNewParams, error) {
+// request 组装一次请求；sent 是用 search_result 块交出去的资料（按在请求里的先后，引用按这个次序指回来）。
+func (m *AnthropicChatModel) request(request brain.ChatRequest) (params anthropic.MessageNewParams, sent []brain.CitableResult, err error) {
 	messages, tools := request.Messages, request.Tools
-	params := anthropic.MessageNewParams{
+	params = anthropic.MessageNewParams{
 		Model:     anthropic.Model(m.model),
 		MaxTokens: int64(m.maxTokens),
 		Thinking:  m.thinkingConfig(),
@@ -357,7 +371,11 @@ func (m *AnthropicChatModel) request(request brain.ChatRequest) (anthropic.Messa
 	if m.effort != "" {
 		params.OutputConfig = anthropic.OutputConfigParam{Effort: m.effort}
 	}
-	system, converted := toAnthropicMessages(messages)
+	var citable map[int][]brain.CitableResult
+	if m.citable != nil {
+		citable = m.citable(messages)
+	}
+	system, converted, sent := convertMessages(messages, citable)
 	if system != "" {
 		// 断点 ①：工具定义 + 系统提示词。对话窗口滑动（最早一轮掉出去）时它们照样命中缓存
 		params.System = []anthropic.TextBlockParam{{Text: system, CacheControl: m.cacheControl()}}
@@ -377,22 +395,24 @@ func (m *AnthropicChatModel) request(request brain.ChatRequest) (anthropic.Messa
 	if len(tools) > 0 {
 		converted, err := toAnthropicTools(tools)
 		if err != nil {
-			return params, err
+			return params, nil, err
 		}
 		params.Tools = converted
 	}
-	return params, nil
+	return params, sent, nil
 }
 
 // ——— 消息转换 ———
 
-// toAnthropicMessages 把 brain 的消息转成 Claude 的格式：
+// convertMessages 把 brain 的消息转成 Claude 的格式：
 //   - 系统消息合并成顶层 system（haro 只在开头放一条）
 //   - 工具结果放进紧随其后的用户消息里（Claude 要求如此），看画面的那条用户消息排在工具结果之后、并进同一条
 //   - 连续同角色的消息合并成一条
 //   - 工具调用 ID 统一重写成 call_N（Claude 只认字母数字、下划线、横线；本地模型 / 别家给的 ID 不一定合格），调用与结果同步改
 //   - 配不上对的工具调用 / 结果（Claude 要求每个调用紧跟着它的结果，缺了直接 400）：调用去掉，结果改成普通文字
-func toAnthropicMessages(messages []brain.ChatMessage) (string, []anthropic.MessageParam) {
+//   - citable 里列出的工具结果（键是消息的下标）用 search_result 块交；它们按先后列在 sent 里
+func convertMessages(messages []brain.ChatMessage, citable map[int][]brain.CitableResult) (_ string, _ []anthropic.MessageParam,
+	sent []brain.CitableResult) {
 	answered := answeredToolCalls(messages)
 	ids := map[string]string{}
 	toolUseID := func(original string) string {
@@ -458,9 +478,14 @@ func toAnthropicMessages(messages []brain.ChatMessage) (string, []anthropic.Mess
 			}
 			addAssistant(blocks...)
 		case brain.RoleTool:
-			if id, ok := ids[msg.ToolCallID]; ok && pairedResult(messages, index) {
+			id, called := ids[msg.ToolCallID]
+			switch paired := called && pairedResult(messages, index); {
+			case paired && len(citable[index]) > 0:
+				addUser(searchResultsBlock(id, citable[index]))
+				sent = append(sent, citable[index]...)
+			case paired:
 				addUser(anthropic.NewToolResultBlock(id, toolResultText(msg.Text), false))
-			} else {
+			default:
 				addUser(anthropic.NewTextBlock(fmt.Sprintf("（工具 %s 的结果）%s", msg.ToolName, msg.Text)))
 			}
 		default: // 用户
@@ -474,7 +499,7 @@ func toAnthropicMessages(messages []brain.ChatMessage) (string, []anthropic.Mess
 			addUser(blocks...)
 		}
 	}
-	return strings.Join(system, "\n\n"), converted
+	return strings.Join(system, "\n\n"), converted, sent
 }
 
 // emptyToolResult 代替空的工具结果：Claude 不收空的文字块，带着它的请求（和之后每一次带着这段历史的请求）都会被拒。

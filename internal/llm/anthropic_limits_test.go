@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go/v2"
+
 	"github.com/bukahou/haro/internal/brain"
 )
 
@@ -69,7 +71,7 @@ func TestRequestBytesAreStable(t *testing.T) {
 		for i := range 5 {
 			tools = append(tools, brain.ToolSpec{Name: fmt.Sprintf("tool_%d", i), Parameters: json.RawMessage(schema)})
 		}
-		params, err := model.request(brain.ChatRequest{Messages: oneQuestion.Messages, Tools: tools})
+		params, _, err := model.request(brain.ChatRequest{Messages: oneQuestion.Messages, Tools: tools})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +95,7 @@ func TestRequestBytesAreStable(t *testing.T) {
 
 // 空的、只有空白的文字不发空文字块（接口不收）：工具结果写明没有内容，助手只有空白的话不带。
 func TestNoEmptyTextBlocks(t *testing.T) {
-	_, converted := toAnthropicMessages([]brain.ChatMessage{
+	_, converted := withoutCitations([]brain.ChatMessage{
 		{Role: brain.RoleUser, Text: "查一下"},
 		{Role: brain.RoleAssistant, Text: "\n\n", ToolCalls: []brain.ToolCall{{ID: "a", Name: "read"}}},
 		{Role: brain.RoleTool, ToolName: "read", ToolCallID: "a", Text: " "},
@@ -208,4 +210,10 @@ func TestCheckSettings(t *testing.T) {
 	if err := modelAt(t, server.URL, nil, AnthropicOptions{Thinking: ThinkingAdaptive}).CheckSettings(t.Context()); err != nil {
 		t.Errorf("收的不报错：%v", err)
 	}
+}
+
+// withoutCitations 是没开引用时的消息转换。
+func withoutCitations(messages []brain.ChatMessage) (string, []anthropic.MessageParam) {
+	system, converted, _ := convertMessages(messages, nil)
+	return system, converted
 }
