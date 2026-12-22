@@ -107,7 +107,7 @@ func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return fixture{server: server, store: store, admin: admin, adminKey: pair}
+	return fixture{server: server, store: store, admin: admin, adminKey: pair, images: images}
 }
 
 // stream 发一句、读完事件流，返回各事件。
@@ -295,6 +295,16 @@ func TestAttachmentsAndSearch(t *testing.T) {
 	found := f.list(t, "/api/v1/turns/search?q=%E7%8C%AB", "zh")
 	if len(found) != 1 || found[0]["conversation_id"] != "voice" || found[0]["kind"] != "voice" || found[0]["title"] != nil {
 		t.Errorf("搜「猫」（带上是哪种对话、标题）：%v", found)
+	}
+	// 记录在、图片文件没了（还原了旧的库之后会有）：当成没有这张图，不是服务端出错
+	if err := f.images.Remove(id); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := f.call(t, "GET", "/api/v1/attachments/"+id, key, ""); status != 404 || body["code"] != "not_found" {
+		t.Errorf("图片文件没了，取回：%d %v", status, body)
+	}
+	if status, _ := f.stream(t, "voice", key, fmt.Sprintf(`{"text":"再看看","attachment":%q}`, id)); status != 400 {
+		t.Errorf("图片文件没了，带着它说一句：%d", status)
 	}
 	contract, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.yaml")
 	if err != nil {

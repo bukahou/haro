@@ -214,6 +214,15 @@ func TestExpenseImagesDoNotReparse(t *testing.T) {
 	if stored, _ := service.Expense(ctx, "主人", expense.ID); !slices.Equal(stored.Images, swapped.Images) {
 		t.Errorf("存下的顺序：%v", stored.Images)
 	}
+	// 记录在、图片文件没了（还原了旧的库之后会有）：当成没有这张图
+	if err := files.Remove(first.Images[0]); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{first.Images[0], swapped.Images[1]} {
+		if _, err := service.ExpenseImage(ctx, "主人", expense.ID, id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("图片文件没了：%v", err)
+		}
+	}
 	if _, err := service.RemoveExpenseImage(ctx, "主人", expense.ID, first.Images[0]); err != nil {
 		t.Fatal(err)
 	}

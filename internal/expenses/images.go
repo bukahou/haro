@@ -2,7 +2,9 @@ package expenses
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"time"
 
@@ -78,11 +80,16 @@ func (s *Service) imageIn(images []string, imageID string) ([]byte, error) {
 	case len(images) == 0:
 		return nil, ErrNotFound
 	case imageID == "":
-		return s.images.Read(images[0])
+		imageID = images[0]
 	case !slices.Contains(images, imageID):
 		return nil, ErrNotFound
 	}
-	return s.images.Read(imageID)
+	data, err := s.images.Read(imageID)
+	if errors.Is(err, fs.ErrNotExist) { // 例如还原了旧的库，图已经删了
+		s.logger.Warn("原图的记录在、文件没了：当成没有这张图", "image", imageID)
+		return nil, ErrNotFound
+	}
+	return data, err
 }
 
 // reordered 是按 order 排好的这几张图：order 要是现有的图、每张正好一次，不然报哪一项不对。
