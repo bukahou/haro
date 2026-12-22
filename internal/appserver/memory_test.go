@@ -72,6 +72,13 @@ func (f *fakeMemory) List(_ context.Context, _ string, before int64, _ bool) (me
 	}
 	return listing, nil
 }
+func (f *fakeMemory) Residents(context.Context, string) (memory.ResidentUsage, error) {
+	return memory.ResidentUsage{Used: 5, Max: 1500}, nil
+}
+func (f *fakeMemory) Notes(context.Context, string, []int64) ([]notes.Note, error) { return nil, nil }
+func (f *fakeMemory) Update(context.Context, string, int64, *string, *memory.Carry) (memory.Outcome, error) {
+	return memory.Outcome{}, notes.ErrNotFound
+}
 func (f *fakeMemory) Search(_ context.Context, _ string, query string) ([]notes.Note, error) {
 	f.query = query
 	return []notes.Note{{ID: 1, Content: "猫叫小橘", Resident: true}}, nil

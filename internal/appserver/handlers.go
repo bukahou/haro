@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/spending"
 )
@@ -147,13 +149,28 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 	config := appapi.ClientConfig{ServerVersion: serverVersion(), ApiVersion: s.spec.Info.Version, MinAppVersion: s.opts.MinAppVersion,
 		Limits: appapi.Limits{ProfileMaxChars: s.opts.ProfileMaxChars, PageSize: pageSize, AttachmentMaxBytes: attachmentMaxBytes,
 			CalendarSyncDaysBack: calendarSyncDaysBack, CalendarSyncDaysAhead: calendarSyncDaysAhead, CalendarListDays: calendarListDays,
-			ReceiptKeepDays:     int(expenses.ReceiptRetention / (24 * time.Hour)),
-			ReceiptMaxImages:    expenses.MaxImages,
+			ReceiptKeepDays:  int(expenses.ReceiptRetention / (24 * time.Hour)),
+			ReceiptMaxImages: expenses.MaxImages,
+			MessageMaxChars:  maxMessageRunes, NoteMaxChars: memory.MaxContentRunes,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
 		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{
 			Connectors: s.opts.Connectors != nil || s.closed(appapi.UnavailableFeatureConnectors)}}
 	for _, lead := range calendar.AlertChoices {
 		config.CalendarAlertOptions = append(config.CalendarAlertOptions, int(lead/time.Second))
+	}
+	if s.opts.Expenses != nil {
+		if days := int(s.opts.Expenses.KeepDeleted() / (24 * time.Hour)); days > 0 {
+			config.Limits.ExpenseKeepDeletedDays = &days
+		}
+	}
+	if s.opts.Calendar != nil {
+		timed, allDay := s.opts.Calendar.DefaultAlertLeads()
+		config.CalendarDefaults = &appapi.CalendarDefaults{TimedAlerts: []int{int(timed.Seconds())}, AllDayAlerts: []int{int(allDay.Seconds())},
+			ShortNoticeSeconds: int(timed.Seconds()), ShortNoticeAlerts: []int{0}}
+	}
+	if quiet := s.opts.QuietHours; quiet != nil {
+		start, end := clockText(quiet.Start), clockText(quiet.End)
+		config.QuietHours = &appapi.QuietHours{Start: start, End: end, TimeZone: quiet.TimeZone, Label: start + "–" + end}
 	}
 	if len(s.opts.CapOptions) > 0 {
 		options := make([]appapi.Money, 0, len(s.opts.CapOptions))
@@ -164,6 +181,12 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 	}
 	return appapi.GetClientConfig200JSONResponse(config), nil
 }
+
+// clockText 是一天里的几点（HH:MM），since 是从 0 点起多久。
+func clockText(since time.Duration) string { return time.Time{}.Add(since).Format("15:04") }
+
+// daysText 是多少天（整数）。
+func daysText(span time.Duration) string { return strconv.Itoa(int(span / (24 * time.Hour))) }
 
 // maxLength 是契约里某个字段的 maxLength（没写时为 0）。
 func (s *Server) maxLength(schema, property string) int {
@@ -301,10 +324,15 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 			}
 			terminals = len(waiting)
 		}
+		overdue, err := s.overdueErasures(ctx)
+		if err != nil {
+			return s.internalError(ctx, "数没彻底删成的账号", err), nil
+		}
 		overview.Admin = &struct {
+			OverdueErasures  int `json:"overdue_erasures"`
 			PendingAccounts  int `json:"pending_accounts"`
 			PendingTerminals int `json:"pending_terminals"`
-		}{PendingAccounts: pending, PendingTerminals: terminals}
+		}{OverdueErasures: overdue, PendingAccounts: pending, PendingTerminals: terminals}
 	}
 	return appapi.GetOverview200JSONResponse(overview), nil
 }

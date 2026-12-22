@@ -125,6 +125,8 @@ type Viewer struct {
 type Query struct {
 	Kinds   []Kind   // 空 = 不限
 	Actions []Action // 空 = 不限
-	Before  string   // 往前翻：上一页最后一条的编号；空 = 从最新的开始
-	Limit   int      // 最多几条（要大于 0）
+	// SkipUndos：不要撤销、找回本身的记录（只列原来的改动，它的状态写着撤没撤）
+	SkipUndos bool
+	Before    string // 往前翻：上一页最后一条的编号；空 = 从最新的开始
+	Limit     int    // 最多几条（要大于 0）
 }

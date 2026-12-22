@@ -118,6 +118,9 @@ func selectList(ctx context.Context, tx *sql.Tx, owners []string, kinds []Kind, 
 			args = append(args, action)
 		}
 	}
+	if query.SkipUndos {
+		condition += ` AND undoes = ''`
+	}
 	if query.Before != "" {
 		condition += ` AND id < ?`
 		args = append(args, query.Before)

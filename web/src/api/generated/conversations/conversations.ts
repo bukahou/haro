@@ -12,16 +12,19 @@
  * - 时间：ISO 8601、UTC；App 按设备时区显示。
  * - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
  * - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
+ * - 写好的字（`title`、`detail`、`reason`、`*_note`、`*_label` 这些）按 `Accept-Language`，直接显示，不用自己拼；里面的时间按服务端的时区（家里的）写。
+ *   要按设备时区显示的，用旁边的原值（例如 `ChangeItem.occurrence.start`）。
  * - 以后会加值的清单写成 `type: string` + `x-extensible-enum`（现在有的值）：客户端按字符串读，不认识的忽略。
  * - App 请求时用 `User-Agent` 带上 App 的版本（例如 `haro-ios/1.0.0`）。
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.26.0
+ * OpenAPI spec version: 0.27.0
  */
 import type {
   AttachmentInfo,
   ChatEvent,
+  ConfirmationCard,
   ConfirmationDecision,
   Conversation,
   ConversationCreate,
@@ -98,7 +101,8 @@ export const listTurns = (
   /**
  * 响应是 `text/event-stream`：每个事件一行 `data: <ChatEvent 的 JSON>`，先是 `started`（带这一轮的 turn_id，停止时用），
  * 然后按发生的顺序：`text`（回答的文字片段，按顺序拼起来就是 Markdown）、`tool_started` / `tool_finished`（工具在做什么、做完没有）、
- * `research`（派了后台调查：卡片）、`confirmation`（要主人确认的操作：卡片，点了用 decideConfirmation），最后 `done` 或 `failed`。
+ * `research`（派了后台调查：卡片）、`confirmation`（要主人确认的操作：卡片，点了用 decideConfirmation）、
+ * `change`（新增、改、删、恢复了一样东西：卡片，能撤销），最后 `done` 或 `failed`。一次工具调用可以有几个 `change`。
  * 不认识的事件类型跳过即可（以后会加）。
  * App 断开后这一轮照样做完、存好（重新打开对话时用 `turns` 翻到）；要停止用 `turns/{turnId}/stop`。
  * 同一条对话同时只答一句：上一句还在答时回 409。
@@ -117,6 +121,9 @@ export const sendMessage = (
     }
   /**
  * 确认的是登录的账号本人（等同语音里「主人的声音 + 有时效的确认」）。过期、已经处理过、不是这条对话的，haro 会照实说没有执行。
+ * 同一次操作只执行一次：两处同时点时，先到的执行，后到的收到「已经处理过」的回答，不会做两遍。家里提出的（`source` = terminal）
+ * 在这里也能点。要动的东西在点之前变了的不做，流里另给一张新的 `confirmation` 卡片。做成了的，流里有 `change`。
+ * 等着确认的存在服务端的库里，服务端重启以后还能点。流断了、没收到结果时，重新读这一页看卡片的 `state`，不要直接再点一次。
  * 同一条对话同时只答一句：上一句还在答时回 409。
  * @summary 主人在确认卡片上点了确认 / 取消：按编号执行或作废那次操作，haro 再用一句话说结果（Server-Sent Events，同 sendMessage）
  */
@@ -129,6 +136,20 @@ export const decideConfirmation = (
       {url: `/api/v1/conversations/${conversationId}/confirmations/${actionId}`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: confirmationDecision
+    },
+      );
+    }
+  /**
+ * 只有 `can_retry` 是 true 的可以。返回的还是同一个 `action_id`，`state` 变回 open、有新的 `expires_at`；要动的内容变了的，`items` 以现在的为准。
+ * 不出新的卡片：历史里原来那张跟着变。重复点、已经重新提出来了的、没过期的、内容清掉了的、要动的东西没有了的回 409（重新读那一页看它现在怎样）。
+ * @summary 过期了的一次要确认的操作，用同样的内容重新提出来（卡片上的「再来一次」）；什么都不执行，仍要再点一次确认
+ */
+export const retryConfirmation = (
+    conversationId: string,
+    actionId: string,
+ ) => {
+      return apiRequest<ConfirmationCard>(
+      {url: `/api/v1/conversations/${conversationId}/confirmations/${actionId}/retry`, method: 'POST'
     },
       );
     }
@@ -189,6 +210,7 @@ export type RestoreConversationResult = NonNullable<Awaited<ReturnType<typeof re
 export type ListTurnsResult = NonNullable<Awaited<ReturnType<typeof listTurns>>>
 export type SendMessageResult = NonNullable<Awaited<ReturnType<typeof sendMessage>>>
 export type DecideConfirmationResult = NonNullable<Awaited<ReturnType<typeof decideConfirmation>>>
+export type RetryConfirmationResult = NonNullable<Awaited<ReturnType<typeof retryConfirmation>>>
 export type StopTurnResult = NonNullable<Awaited<ReturnType<typeof stopTurn>>>
 export type UploadAttachmentResult = NonNullable<Awaited<ReturnType<typeof uploadAttachment>>>
 export type GetAttachmentResult = NonNullable<Awaited<ReturnType<typeof getAttachment>>>

@@ -12,12 +12,14 @@
  * - 时间：ISO 8601、UTC；App 按设备时区显示。
  * - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
  * - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
+ * - 写好的字（`title`、`detail`、`reason`、`*_note`、`*_label` 这些）按 `Accept-Language`，直接显示，不用自己拼；里面的时间按服务端的时区（家里的）写。
+ *   要按设备时区显示的，用旁边的原值（例如 `ChangeItem.occurrence.start`）。
  * - 以后会加值的清单写成 `type: string` + `x-extensible-enum`（现在有的值）：客户端按字符串读，不认识的忽略。
  * - App 请求时用 `User-Agent` 带上 App 的版本（例如 `haro-ios/1.0.0`）。
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.26.0
+ * OpenAPI spec version: 0.27.0
  */
 import type {
   Expense,
@@ -248,6 +250,7 @@ export const updateExpense = (
       );
     }
   /**
+ * 删掉以后哪里都不再算它；`limits.expense_keep_deleted_days` 天内能撤销（undoChange），之后连原图彻底删掉
  * @summary 删一笔账，原图跟着删
  */
 export const deleteExpense = (
@@ -313,7 +316,7 @@ export const getExpenseImageById = (
       );
     }
   /**
- * @summary 从一笔账里去掉一张图（文件跟着删；一张都不剩也行；不重新读）
+ * @summary 从一笔账里去掉一张图（一张都不剩也行；不重新读；和删账一样能撤销，过了天数文件彻底删掉）
  */
 export const removeExpenseImage = (
     expenseId: string,

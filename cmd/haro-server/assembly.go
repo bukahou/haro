@@ -382,6 +382,14 @@ type researchNotifier interface {
 
 // changeSources 是对话里动得了的、有改动记录的几块（那组工具没开、库打不开单独关掉的不在里面）。
 func (kit tooling) changeSources(settings config.ServerSettings) []changes.Source {
+	if !settings.ToolGroupOn(config.ToolGroupExpenses) { // 记账给 App 用时，这组工具可以关着
+		kit.expenses = nil
+	}
+	return kit.appChangeSources()
+}
+
+// appChangeSources 是 App 的接口看得到、撤得了的几块（库打不开单独关掉的不在里面）。
+func (kit tooling) appChangeSources() []changes.Source {
 	var sources []changes.Source
 	if kit.calendar != nil {
 		sources = append(sources, kit.calendar)
@@ -389,7 +397,7 @@ func (kit tooling) changeSources(settings config.ServerSettings) []changes.Sourc
 	if kit.memory != nil {
 		sources = append(sources, kit.memory)
 	}
-	if kit.expenses != nil && settings.ToolGroupOn(config.ToolGroupExpenses) { // 记账给 App 用时，这组工具可以关着
+	if kit.expenses != nil {
 		sources = append(sources, kit.expenses)
 	}
 	return sources

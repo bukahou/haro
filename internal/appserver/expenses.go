@@ -46,6 +46,7 @@ type Expenses interface {
 	CategoryUsed(ctx context.Context, person, key string) (bool, error)
 	AddCategory(ctx context.Context, person, name string) (expenses.Category, error)
 	DeleteCategory(ctx context.Context, person, key string) error
+	KeepDeleted() time.Duration
 	ParseMonth(text string) (time.Time, error)
 	MonthFilter(month time.Time) expenses.Filter
 	Summarize(ctx context.Context, person string, month time.Time, currency string, converter money.Converter) (expenses.Summary, error)

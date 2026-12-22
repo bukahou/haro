@@ -12,13 +12,16 @@
  * - 时间：ISO 8601、UTC；App 按设备时区显示。
  * - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
  * - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
+ * - 写好的字（`title`、`detail`、`reason`、`*_note`、`*_label` 这些）按 `Accept-Language`，直接显示，不用自己拼；里面的时间按服务端的时区（家里的）写。
+ *   要按设备时区显示的，用旁边的原值（例如 `ChangeItem.occurrence.start`）。
  * - 以后会加值的清单写成 `type: string` + `x-extensible-enum`（现在有的值）：客户端按字符串读，不认识的忽略。
  * - App 请求时用 `User-Agent` 带上 App 的版本（例如 `haro-ios/1.0.0`）。
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.26.0
+ * OpenAPI spec version: 0.27.0
  */
+import type { BlocksParameter } from './blocksParameter';
 
 export type ListTurnsParams = {
   /**
@@ -31,4 +34,13 @@ export type ListTurnsParams = {
    * @minimum 0
    */
   after?: number;
+  /**
+   * 客户端认得哪些新的块（可以重复，例如 `blocks=change`）。没写的不给：旧版 App 遇到不认识的 `ReplyBlock.type` 会整页读不出来。
+   * 滤掉以后 `reply` 可以是空数组。不认识的值忽略，不回 400（App 可以比服务端新）。text / tool / research / confirmation 总是给。
+   * - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
+   *   家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
+   * @maxItems 20
+   * @items.maxLength 64
+   */
+  blocks?: BlocksParameter;
 };

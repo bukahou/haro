@@ -192,7 +192,7 @@ func TestUpdateMemory(t *testing.T) {
 			t.Errorf("%s：%v", name, err)
 		}
 	}
-	long := strings.Repeat("长", maxContentRunes+1)
+	long := strings.Repeat("长", MaxContentRunes+1)
 	if _, err := keeper.Update(t.Context(), "主人", note.ID, &long, nil); !errors.Is(err, ErrTooLong) {
 		t.Errorf("太长：%v", err)
 	}

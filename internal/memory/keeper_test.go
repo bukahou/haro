@@ -138,7 +138,7 @@ func TestRememberRecallForgetRestore(t *testing.T) {
 	if recollection, _ := keeper.Recall(ctx, "主人", "我车停哪了"); len(recollection.Notes) == 0 || recollection.Notes[0].ID != car.ID {
 		t.Errorf("恢复后又找得到：%+v", recollection.Notes)
 	}
-	if _, err := keeper.Remember(ctx, "主人", strings.Repeat("长", maxContentRunes+1), notes.SourceOwner, CarryNone); !errors.Is(err, ErrTooLong) {
+	if _, err := keeper.Remember(ctx, "主人", strings.Repeat("长", MaxContentRunes+1), notes.SourceOwner, CarryNone); !errors.Is(err, ErrTooLong) {
 		t.Errorf("太长的不记：%v", err)
 	}
 }

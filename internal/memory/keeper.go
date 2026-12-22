@@ -52,8 +52,8 @@ const (
 	// 到 searchLimit 为止）。和搜以前的对话同一个口径（chat 的 searchLimit）；定值
 	searchLimit     = 20
 	searchByMeaning = 5
-	// maxContentRunes：记住的一件事最长多少字：一两句话；长篇的材料不是记忆。定值
-	maxContentRunes = 500
+	// MaxContentRunes：记住的一件事最长多少字：一两句话；长篇的材料不是记忆。定值
+	MaxContentRunes = 500
 	// syncEmbedTimeout：记住时当场算向量最多等这么久，等不到就交给后台补（主人不用等）。定值
 	syncEmbedTimeout = 3 * time.Second
 	// queryEmbedTimeout：查的时候算问句的向量最多等这么久（这一轮主人在等回答）；等不到就只给最近记的。定值：
@@ -204,8 +204,8 @@ func (k *Keeper) update(ctx context.Context, person string, id int64, content *s
 }
 
 func checkLength(content string) error {
-	if runes := utf8.RuneCountInString(strings.TrimSpace(content)); runes > maxContentRunes {
-		return fmt.Errorf("%w（%d 字）：记一两句要点，最多 %d 字", ErrTooLong, runes, maxContentRunes)
+	if runes := utf8.RuneCountInString(strings.TrimSpace(content)); runes > MaxContentRunes {
+		return fmt.Errorf("%w（%d 字）：记一两句要点，最多 %d 字", ErrTooLong, runes, MaxContentRunes)
 	}
 	return nil
 }

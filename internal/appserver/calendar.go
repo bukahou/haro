@@ -37,6 +37,7 @@ type Calendar interface {
 	Delete(ctx context.Context, person, id string, scope calendar.Scope) error
 	Occurrences(ctx context.Context, person string, from, to time.Time) ([]calendar.Occurrence, error)
 	Location() *time.Location
+	DefaultAlertLeads() (timed, allDay time.Duration)
 	PhoneAlerts(ctx context.Context, person string, until time.Time) ([]calendar.PhoneAlert, error)
 	Sync(ctx context.Context, person, calendarID, name string, events []calendar.SyncedEvent) (calendar.SyncResult, error)
 	Unsync(ctx context.Context, person, calendarID string) error

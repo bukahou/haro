@@ -15,6 +15,7 @@ import (
 
 // AccountAdmin 是管理员管账号、邀请码（accounts.Store 实现）。
 type AccountAdmin interface {
+	OverdueErasures(ctx context.Context) ([]accounts.Account, error)
 	Approve(ctx context.Context, id string) (accounts.Account, error)
 	Disable(ctx context.Context, id string) (accounts.Account, error)
 	Enable(ctx context.Context, id string) (accounts.Account, error)
@@ -53,7 +54,36 @@ func (s *Server) accountSummary(ctx context.Context, account accounts.Account) (
 		due := account.DeletionDueAt
 		row.DeletionScheduledAt = &due
 	}
+	if account.ErasureOverdue(time.Now()) {
+		since, language := account.ErasureFailingSince, s.languageOf(ctx)
+		var places []string
+		for _, blocked := range account.ErasureBlockedBy {
+			place := s.texts.say(language, "erasure.place."+blocked.Place, nil)
+			if blocked.Closed {
+				place = s.texts.say(language, "erasure.closed", map[string]string{"place": place})
+			}
+			places = append(places, place)
+		}
+		row.ErasureOverdueSince = &since
+		row.ErasureNote = optional(s.texts.say(language, "erasure.note", map[string]string{"date": s.opts.Phrases.TimeText(language, dayOf(since), dayOf(since), true),
+			"places": s.joined(language, places)}))
+	}
 	return row, nil
+}
+
+// dayOf 是 at 那天（服务端的时区），写成全天日程的样子。
+func dayOf(at time.Time) time.Time {
+	year, month, day := at.Local().Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
+// overdueErasures 是有几个账号连着几天没彻底删成。
+func (s *Server) overdueErasures(ctx context.Context) (int, error) {
+	if s.opts.Admin == nil {
+		return 0, nil
+	}
+	overdue, err := s.opts.Admin.OverdueErasures(ctx)
+	return len(overdue), err
 }
 
 // manageAccount 是管理员对一个账号做一件事（批准、停用、恢复、删除），回改后的账号；停用、删除的断开它连着的终端。

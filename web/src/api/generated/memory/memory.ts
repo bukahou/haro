@@ -12,12 +12,14 @@
  * - 时间：ISO 8601、UTC；App 按设备时区显示。
  * - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
  * - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
+ * - 写好的字（`title`、`detail`、`reason`、`*_note`、`*_label` 这些）按 `Accept-Language`，直接显示，不用自己拼；里面的时间按服务端的时区（家里的）写。
+ *   要按设备时区显示的，用旁边的原值（例如 `ChangeItem.occurrence.start`）。
  * - 以后会加值的清单写成 `type: string` + `x-extensible-enum`（现在有的值）：客户端按字符串读，不认识的忽略。
  * - App 请求时用 `User-Agent` 带上 App 的版本（例如 `haro-ios/1.0.0`）。
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.26.0
+ * OpenAPI spec version: 0.27.0
  */
 import type {
   Backstory,
@@ -26,6 +28,7 @@ import type {
   ListNotesParams,
   Note,
   NoteList,
+  NoteUpdate,
   ResearchTask,
   SearchNotesParams
 } from '../model';
@@ -108,6 +111,24 @@ export const searchNotes = (
       );
     }
   /**
+ * - `essential` = true：永远带着（忌口、过敏、怎么称呼），连带 `resident` = true。位置满了的不改，回 409（`detail` 写明原因）。
+ * - `resident` = true：每次说话都带着。放不下的照样存，`resident` 变成 false，`notice` 写明。
+ * - `resident` = false：用到时再找（`essential` 跟着变成 false）；和 `essential` = true 一起给的回 400。
+ * 改了的记进最近的改动，能撤销。什么都没变的不记。同样的请求发两次，结果一样。
+ * @summary 改记住的一条（内容、要不要每次都带着）；没给的不动。返回改后的
+ */
+export const updateNote = (
+    noteId: number,
+    noteUpdate: NoteUpdate,
+ ) => {
+      return apiRequest<Note>(
+      {url: `/api/v1/memory/notes/${noteId}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: noteUpdate
+    },
+      );
+    }
+  /**
  * @summary 忘掉一条（能找回）
  */
 export const forgetNote = (
@@ -157,6 +178,7 @@ export type EditBackstoryItemResult = NonNullable<Awaited<ReturnType<typeof edit
 export type DeleteBackstoryItemResult = NonNullable<Awaited<ReturnType<typeof deleteBackstoryItem>>>
 export type ListNotesResult = NonNullable<Awaited<ReturnType<typeof listNotes>>>
 export type SearchNotesResult = NonNullable<Awaited<ReturnType<typeof searchNotes>>>
+export type UpdateNoteResult = NonNullable<Awaited<ReturnType<typeof updateNote>>>
 export type ForgetNoteResult = NonNullable<Awaited<ReturnType<typeof forgetNote>>>
 export type RestoreNoteResult = NonNullable<Awaited<ReturnType<typeof restoreNote>>>
 export type ListResearchTasksResult = NonNullable<Awaited<ReturnType<typeof listResearchTasks>>>

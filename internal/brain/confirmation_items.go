@@ -58,6 +58,7 @@ type ActionItem struct {
 	Kind   ActionItemKind `json:"kind,omitempty"`
 	Label  string         `json:"label,omitempty"` // 标题：日程、店的名字，提醒的话，记住的内容
 	At     time.Time      `json:"at,omitzero"`     // 什么时候；全天的只看日期
+	End    time.Time      `json:"end,omitzero"`    // 到什么时候（全天的不含那天）；没写的只有一个时刻
 	AllDay bool           `json:"all_day,omitempty"`
 	Scope  string         `json:"scope,omitempty"` // 重复的动到哪：this / future / all；不重复的为空
 	Amount money.Amount   `json:"amount,omitzero"`
@@ -70,10 +71,10 @@ type ActionItem struct {
 // sameItems 判断两次取出来的是不是同样的内容（时间按同一刻比，和时区的写法无关）。
 func sameItems(a, b []ActionItem) bool {
 	return slices.EqualFunc(a, b, func(x, y ActionItem) bool {
-		if !x.At.Truncate(time.Second).Equal(y.At.Truncate(time.Second)) {
+		if !x.At.Truncate(time.Second).Equal(y.At.Truncate(time.Second)) || !x.End.Truncate(time.Second).Equal(y.End.Truncate(time.Second)) {
 			return false
 		}
-		x.At, y.At = time.Time{}, time.Time{}
+		x.At, y.At, x.End, y.End = time.Time{}, time.Time{}, time.Time{}, time.Time{}
 		return reflect.DeepEqual(x, y)
 	})
 }
@@ -126,7 +127,11 @@ func (p Phrases) confirmationItem(language string, item ActionItem, limit int) C
 	}
 	var details []string
 	if !item.At.IsZero() {
-		details = append(details, p.itemTime(language, item.At, item.AllDay))
+		end := item.End
+		if end.IsZero() && item.AllDay {
+			end = item.At.AddDate(0, 0, 1)
+		}
+		details = append(details, p.TimeText(language, item.At, end, item.AllDay))
 	}
 	if item.Scope != "" {
 		details = append(details, p.Say(language, phraseItemScope+item.Scope, nil))

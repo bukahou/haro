@@ -123,9 +123,10 @@ func (b *ConversationBook) KeepConfirmationsIn(store PersistentConfirmations) er
 	return nil
 }
 
-// 处理完的、过期的要确认的操作，内容（参数、要动的几条）留 keepConfirmationContent，之后只剩结果；每 pruneConfirmationsEvery 清一次。定值
+// 处理完的、过期的要确认的操作，内容（参数、要动的几条）留 KeepConfirmationContent，之后只剩结果（隐私政策里写着）；
+// 每 pruneConfirmationsEvery 清一次。定值
 const (
-	keepConfirmationContent = 30 * 24 * time.Hour
+	KeepConfirmationContent = 30 * 24 * time.Hour
 	pruneConfirmationsEvery = 24 * time.Hour
 )
 
@@ -138,7 +139,7 @@ func (b *ConversationBook) RunConfirmationCleanup(ctx context.Context) {
 	ticker := time.NewTicker(pruneConfirmationsEvery)
 	defer ticker.Stop()
 	for {
-		if cleared, err := store.PruneConfirmations(time.Now().Add(-keepConfirmationContent)); err != nil {
+		if cleared, err := store.PruneConfirmations(time.Now().Add(-KeepConfirmationContent)); err != nil {
 			b.logger.Warn("清处理完的确认出错：下次再清", "err", err)
 		} else if cleared > 0 {
 			b.logger.Info("处理完满 30 天的确认：内容清掉了，只留结果", "cleared", cleared)

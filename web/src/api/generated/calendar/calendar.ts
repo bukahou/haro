@@ -12,12 +12,14 @@
  * - 时间：ISO 8601、UTC；App 按设备时区显示。
  * - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
  * - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
+ * - 写好的字（`title`、`detail`、`reason`、`*_note`、`*_label` 这些）按 `Accept-Language`，直接显示，不用自己拼；里面的时间按服务端的时区（家里的）写。
+ *   要按设备时区显示的，用旁边的原值（例如 `ChangeItem.occurrence.start`）。
  * - 以后会加值的清单写成 `type: string` + `x-extensible-enum`（现在有的值）：客户端按字符串读，不认识的忽略。
  * - App 请求时用 `User-Agent` 带上 App 的版本（例如 `haro-ios/1.0.0`）。
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.26.0
+ * OpenAPI spec version: 0.27.0
  */
 import type {
   CalendarEvent,
@@ -89,6 +91,15 @@ export const getEvent = (
       );
     }
   /**
+ * 改整个系列（`scope=all`）的时间，两种交法：
+ * - 带 `occurrence`（0.27.0 起）：start / end 写那一次改完的时间，整个系列挪多少由服务端换算（那一次的日期挪几天、钟点换成几点，
+ *   系列就跟着挪同样多，跨夏令时钟点不变）。挪到别的星期几时，新的 rrule 要一起给，对不上的回 400。
+ * - 不带 `occurrence`：start / end 就是系列第一次的时间（以前的写法，照旧）。
+ * 1. 改成不再重复（rrule 为 null）时不换算：start / end 写什么就是什么，只剩这一条。
+ * 2. 全天的和有钟点的互换时，`occurrence` 照原来那一次的 start 写（原来是全天的就是那天的 00:00Z），start / end 按新的写法。
+ *    按日子算挪几天：有钟点的看服务端时区里是哪一天，全天的看写的是哪一天。
+ * 3. ⚠️ 0.26.0 和更早的服务端收到 `scope=all` 又带 `occurrence` 时会忽略 occurrence，把 start 当成系列的开始（前面几次会不见）：
+ *    看 client-config 的 `api_version`，到 0.27.0 才能用新写法。
  * @summary 改一条 haro 自己的日程（重复的用 scope 说改哪些；返回改后的那条 —— 只改这一次、以后都改时是新拆出来的那条）
  */
 export const updateEvent = (
