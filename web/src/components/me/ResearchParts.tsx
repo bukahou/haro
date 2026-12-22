@@ -1,0 +1,119 @@
+"use client";
+
+// 一个后台调查的几块，对话里的卡片和「调查」那一页共用：查到哪一步、补了哪些条件、能做的事（补一句条件、取消、接着问）。
+import { ListPlus, MessageCircleQuestion, X } from "lucide-react";
+import { useTranslations } from "next-intl";
+import { useEffect, useState } from "react";
+
+import type { ResearchTask } from "@/api/generated/model";
+import { StepNote } from "@/components/changes/parts";
+import { OfferedActions } from "@/components/OfferedActions";
+import { confirmDialog, showToast } from "@/components/overlay";
+import { Button, Spinner } from "@/components/ui";
+import { isPlainEnter } from "@/lib/enterKey";
+import { useClientConfig } from "@/stores/clientConfig";
+import { isRunning, useResearch, watchResearch } from "@/stores/research";
+
+// useResearchTask 读一个调查，还在查的开着时自己更新
+export function useResearchTask(taskId: number): { task: ResearchTask | null; error: string | null } {
+  const task = useResearch((state) => state.tasks[String(taskId)]?.task ?? null);
+  const error = useResearch((state) => state.errors[String(taskId)] ?? null);
+  useEffect(() => watchResearch(taskId), [taskId]);
+  return { task, error };
+}
+
+export function ResearchProgress({ task }: { task: ResearchTask }) {
+  const t = useTranslations("research");
+  if (!isRunning(task)) return null;
+  return (
+    <div className="tool" role="status">
+      <Spinner />
+      {task.progress?.label ?? t("running")}
+    </div>
+  );
+}
+
+export function ResearchConditions({ conditions }: { conditions: string[] | undefined }) {
+  const t = useTranslations("research");
+  if (!conditions?.length) return null;
+  return (
+    <div className="sub">
+      <div className="cap">{t("conditions")}</div>
+      <ul className="conditions">
+        {conditions.map((condition, index) => (
+          <li key={index}>{condition}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ConditionForm({ task, onClose }: { task: ResearchTask; onClose: () => void }) {
+  const t = useTranslations("research");
+  const maxChars = useClientConfig((state) => state.config?.limits.research_condition_max_chars);
+  const busy = useResearch((state) => state.acting[String(task.task_id)] === "condition");
+  const [text, setText] = useState("");
+  const offer = task.add_condition;
+  const submit = async () => {
+    const condition = text.trim();
+    if (!condition || busy || !offer?.available) return;
+    if (!(await useResearch.getState().addCondition(task.task_id, condition))) return; // 没加上：字留着，下面写着原因
+    showToast(t("conditionAdded"));
+    onClose();
+  };
+  return (
+    <div className="condition-form">
+      <input
+        className="input"
+        autoFocus
+        value={text}
+        maxLength={maxChars}
+        placeholder={t("conditionPlaceholder")}
+        aria-label={t("addCondition")}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => isPlainEnter(event) && void submit()}
+      />
+      <Button small onClick={() => void submit()} disabled={busy || !text.trim() || !offer?.available}>
+        {busy && <Spinner />}
+        {t("add")}
+      </Button>
+      <Button small kind="plain" onClick={onClose}>
+        {t("notNow")}
+      </Button>
+      <p className="cap basis-full">{offer && !offer.available ? offer.reason : t("conditionHint")}</p>
+    </div>
+  );
+}
+
+// follow：查完以后「接着问」去哪：在对话里是函数（接在这条对话的输入框），在「调查」那一页是地址（开一条新对话）
+export function ResearchActions({ task, follow }: { task: ResearchTask; follow: string | (() => void) }) {
+  const t = useTranslations("research");
+  const key = String(task.task_id);
+  const acting = useResearch((state) => state.acting[key]);
+  const trouble = useResearch((state) => state.troubles[key]);
+  const [adding, setAdding] = useState(false);
+  const { cancel, read } = useResearch.getState();
+  const askCancel = () =>
+    confirmDialog({ title: t("cancelTitle"), body: t("cancelBody"), cancel: t("cancelKeep"), confirm: t("cancel"), run: () => void cancel(task.task_id) });
+  const canAdd = isRunning(task) && !!task.add_condition;
+  return (
+    <>
+      {adding && canAdd && <ConditionForm task={task} onClose={() => setAdding(false)} />}
+      <OfferedActions
+        actions={[
+          { key: "condition", offer: adding ? null : task.add_condition, label: t("addCondition"), icon: ListPlus, run: () => setAdding(true) },
+          { key: "cancel", offer: task.cancel, label: t("cancel"), icon: X, busy: acting === "cancel", run: askCancel },
+        ]}
+      />
+      {task.conclusion && !isRunning(task) && (
+        <div className="card-acts">
+          <Button small icon={MessageCircleQuestion} {...(typeof follow === "string" ? { href: follow } : { onClick: follow })}>
+            {t("follow")}
+          </Button>
+        </div>
+      )}
+      {/* 服务端说不行的原因，查完以后就不用再说了：看它现在的样子 */}
+      <StepNote trouble={isRunning(task) || trouble?.trouble.kind !== "problem" ? trouble?.trouble : undefined} said={[adding ? task.add_condition?.reason : null]} onRecheck={() => void read(task.task_id)} />
+    </>
+  );
+}

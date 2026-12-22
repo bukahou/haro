@@ -1,8 +1,8 @@
-// 收一轮回答的事件流：说一句（POST /conversations/{id}/messages）、点确认卡片（POST …/confirmations/{actionId}），
-// 响应都是 text/event-stream。浏览器的 EventSource 不能 POST、不能带令牌，所以用 fetch 读响应体，交给 eventsource-parser
+// 收一轮回答的事件流：说一句（POST /conversations/{id}/messages）、点确认卡片（POST …/confirmations/{actionId}）、
+// 重新回答和接着写最后一轮（POST …/turns/{seq}/regenerate、…/continue），响应都是 text/event-stream。浏览器的 EventSource 不能 POST、不能带令牌，所以用 fetch 读响应体，交给 eventsource-parser
 // 切成事件。令牌和刷新与别的接口同一套（request.ts）。
 //
-// 约定（契约 ChatEvent）：started → 按发生的顺序若干 text / tool_started / tool_finished / research / confirmation → done 或 failed。
+// 约定（契约 ChatEvent）：started → 按发生的顺序若干 text / tool_started / tool_finished / research / confirmation / change → sources → done 或 failed。
 // 流没以 done / failed 收尾 = 失败（连接断了），由调用方当出错处理（服务端照样会答完、存好，重新读这条对话就能看到）。
 import { createParser } from "eventsource-parser";
 
@@ -10,14 +10,16 @@ import { useSession } from "@/auth/session";
 
 import { knownBlocks } from "./blocks";
 import { apiBaseURL } from "./config";
-import type { ChatEvent, ConfirmationDecision, MessageSend, Problem } from "./generated/model";
+import type { ChatEvent, ConfirmationDecision, MessageSend, Problem, RegenerateTurn } from "./generated/model";
 import { ProblemError } from "./problem";
 import { interfaceLanguage, refreshTokens } from "./request";
 
 // StreamCutError 是连接断在半路：说的话服务端可能已经收到了（收到过 started 就是收到了），也可能没有。
 export class StreamCutError extends Error {}
 
-async function post(path: string, body: MessageSend | ConfirmationDecision, accessToken: string | undefined, signal: AbortSignal | undefined) {
+type StreamBody = MessageSend | ConfirmationDecision | RegenerateTurn;
+
+async function post(path: string, body: StreamBody, accessToken: string | undefined, signal: AbortSignal | undefined) {
   try {
     return await fetch(`${apiBaseURL}${path}`, {
       method: "POST",
@@ -59,9 +61,14 @@ export function decideStream(conversationId: string, actionId: string, body: Con
   return readStream(`${conversationPath(conversationId)}/confirmations/${encodeURIComponent(actionId)}${blocksQuery}`, body, onEvent, signal);
 }
 
+// reviseStream 换最后一轮的回答：重新回答，或者接着写。
+export function reviseStream(conversationId: string, seq: number, how: "regenerate" | "continue", onEvent: (event: ChatEvent) => void, signal?: AbortSignal) {
+  return readStream(`${conversationPath(conversationId)}/turns/${seq}/${how}${blocksQuery}`, {}, onEvent, signal);
+}
+
 async function readStream(
   path: string,
-  body: MessageSend | ConfirmationDecision,
+  body: StreamBody,
   onEvent: (event: ChatEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {

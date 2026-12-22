@@ -16,6 +16,7 @@ import { Banner, Button, Spinner, Tag } from "@/components/ui";
 import { useChanges } from "@/stores/changes";
 import { useChat } from "@/stores/chat";
 import { useConversations } from "@/stores/conversations";
+import { canRevise, revisionOf } from "@/stores/liveTurn";
 
 import { Composer } from "./Composer";
 import { useConversationTitle } from "./ConversationList";
@@ -79,7 +80,7 @@ export function Thread({ conversationId }: { conversationId: string }) {
   const t = useTranslations("chat");
   const conversation = useConversations((state) => state.list?.find((item) => item.conversation_id === conversationId));
   const state = useChat((store) => store.threads[conversationId]);
-  const { load, loadOlder, catchUp, reread, send, retry, stop, dismiss } = useChat.getState();
+  const { load, loadOlder, catchUp, reread, send, retry, stop, dismiss, follow } = useChat.getState();
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true); // 在底部时，新内容进来跟着滚到底
   const olderAnchor = useRef<number | null>(null);
@@ -115,6 +116,8 @@ export function Thread({ conversationId }: { conversationId: string }) {
 
   const turns = state?.turns;
   const live = state?.live ?? null;
+  const revision = live && revisionOf(live.request); // 正在重新回答、接着写：画在那一轮里
+  const following = state?.following ?? null;
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -191,7 +194,15 @@ export function Thread({ conversationId }: { conversationId: string }) {
           )}
           {state?.loaded && !turns?.length && !live && !answeringElsewhere && <EmptyThread incognito={!!conversation?.incognito} />}
           {turns?.map((turn) => (
-            <TurnView key={turn.seq} turn={turn} conversationId={conversationId} busy={answeringHere} explained={!!live?.failure && live.storedSeq === turn.seq} />
+            <TurnView
+              key={turn.seq}
+              turn={turn}
+              conversationId={conversationId}
+              busy={answeringHere}
+              explained={!!live?.failure && !revision && live.storedSeq === turn.seq}
+              live={revision?.seq === turn.seq ? live : null}
+              revisable={canRevise(live)}
+            />
           ))}
           {answeringElsewhere && (
             <div className="tool" role="status">
@@ -212,10 +223,13 @@ export function Thread({ conversationId }: { conversationId: string }) {
       <Composer
         busy={answeringHere}
         placeholder={t("placeholder")}
+        following={following?.question}
+        onUnfollow={() => follow(conversationId, null)}
         onStop={() => void stop(conversationId)}
         onSend={(text, image) => {
           pinned.current = true;
-          void send(conversationId, text, image);
+          follow(conversationId, null);
+          void send(conversationId, text, image, following);
         }}
       />
     </section>

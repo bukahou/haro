@@ -1,3 +1,4 @@
-// 告诉服务端这个网页认得哪些后来加的块（契约 blocks），写了才给：改动的卡片（change；要办的是 change_todo）、家里说的那几轮里的卡片。
-// 读记录（listTurns）和收事件流（stream.ts）带的是同一份：一边有一边没有的话，答完换成记录时卡片会忽然出来或者不见。
-export const knownBlocks = ["change", "change_todo"];
+// 告诉服务端这个网页认得哪些后来加的块（契约 blocks），写了才给：改动的卡片（change；要办的是 change_todo）、家里说的那几轮里的卡片、
+// 回答的出处（sources）。读记录（listTurns、listTurnVersions）和收事件流（stream.ts）带的是同一份：一边有一边没有的话，答完换成记录时
+// 卡片、出处会忽然出来或者不见。
+export const knownBlocks = ["change", "change_todo", "sources"];

@@ -1,87 +1,52 @@
 "use client";
 
-// 一个调查：问题、状态、结论（Markdown）、来源（点了在新标签页打开）、没查完的原因。
-import { ExternalLink } from "lucide-react";
+// 一个调查：问题、补的条件、状态和查到哪一步、结论（Markdown）、来源、没查完的原因，能做的事（补条件、取消、接着问）。
 import { useTranslations } from "next-intl";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect } from "react";
 
-import { getResearchTask } from "@/api/generated/memory/memory";
+import type { ResearchTask } from "@/api/generated/model";
 import { Markdown } from "@/components/chat/Markdown";
+import { ResearchActions, ResearchConditions, ResearchProgress, useResearchTask } from "@/components/me/ResearchParts";
 import { researchTone } from "@/components/me/researchTone";
-import { Banner, Card, Failure, Loading, Page, Spinner, Tag } from "@/components/ui";
+import { SourceList, type SourceItem } from "@/components/SourceList";
+import { Banner, Card, Failure, Loading, Page, Tag } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
-import { useApi } from "@/lib/useApi";
+import { webLink } from "@/lib/webLink";
 
-const researchPollMillis = 15_000;
+// 0.29.0 以前的服务端只给网址：标题写网站名
+const sourcesOf = (task: ResearchTask): SourceItem[] =>
+  task.source_list ?? task.sources.map((address) => ({ title: webLink(address)?.host ?? address, site: "", url: address }));
 
 export default function ResearchTaskPage() {
   const t = useTranslations("research");
   const time = useTimeFormat();
-  const { taskId } = useParams<{ taskId: string }>();
-  const { data, error, loading, reload } = useApi(useCallback(() => getResearchTask(Number(taskId)), [taskId]));
-  const running = data?.status === "queued" || data?.status === "running";
-  useEffect(() => { // 还在查：隔一会儿看一次，查完自己换成结论
-    if (!running) return;
-    const timer = setInterval(() => void reload(), researchPollMillis);
-    return () => clearInterval(timer);
-  }, [running, reload]);
+  const taskId = Number(useParams<{ taskId: string }>().taskId);
+  const { task, error } = useResearchTask(taskId);
   return (
     <Page title={t("detailTitle")} back="/me/research">
-      {loading && <Loading />}
+      {!task && !error && <Loading />}
       <Failure message={error} />
-      {data && (
+      {task && (
         <Card>
           <div className="stack">
             <div className="between items-start">
-              <span className="b text-lg">{data.question}</span>
-              <Tag tone={researchTone[data.status]}>{data.status_label}</Tag>
+              <span className="b text-lg">{task.question}</span>
+              <Tag tone={researchTone[task.status] ?? "neutral"}>{task.status_label}</Tag>
             </div>
-            <p className="cap">{time.dateTime(data.created_at)}</p>
-            {data.conclusion ? (
+            <p className="cap">{time.dateTime(task.created_at)}</p>
+            <ResearchConditions conditions={task.conditions} />
+            <ResearchProgress task={task} />
+            {task.conclusion && (
               <div className="ai-msg">
-                <Markdown text={data.conclusion} />
-              </div>
-            ) : running && (
-              <p className="hstack sub">
-                <Spinner />
-                {t("running")}
-              </p>
-            )}
-            {data.stop_reason && <Banner tone={data.status === "partial" ? "warn" : "danger"}>{data.stop_reason}</Banner>}
-            {data.sources.length > 0 && (
-              <div>
-                <h2 className="cap mb-2">{t("sources")}</h2>
-                <div className="wrap">
-                  {data.sources.map((source) => {
-                    const link = webLink(source);
-                    return link ? (
-                      <a key={source} className="chip max-w-full" href={link.href} target="_blank" rel="noopener noreferrer">
-                        <span className="ell">{link.host}</span>
-                        <ExternalLink size={13} aria-hidden />
-                      </a>
-                    ) : (
-                      <span key={source} className="tag max-w-full">
-                        <span className="ell">{source}</span>
-                      </span>
-                    );
-                  })}
-                </div>
+                <Markdown text={task.conclusion} />
               </div>
             )}
+            {task.stop_reason && <Banner tone={task.status === "partial" ? "warn" : "danger"}>{task.stop_reason}</Banner>}
+            <SourceList title={t("sources")} sources={sourcesOf(task)} />
+            <ResearchActions task={task} follow={`/chat/new?research=${task.task_id}`} />
           </div>
         </Card>
       )}
     </Page>
   );
-}
-
-// 来源是模型给的网址：解析得了、是 http / https 的才做成链接（显示网站名，整个地址在链接里）；别的照字面显示
-function webLink(source: string): { href: string; host: string } | null {
-  try {
-    const url = new URL(source);
-    return url.protocol === "https:" || url.protocol === "http:" ? { href: url.href, host: url.host } : null;
-  } catch {
-    return null;
-  }
 }

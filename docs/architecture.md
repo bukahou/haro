@@ -455,6 +455,11 @@ Next.js（standalone）+ React + next-intl（先只有中文，文字在 `web/me
   有的时候侧栏才多这一栏），到期了没彻底删成的账号标在「我的」和「账号」上。
 - **打勾**（`web/src/stores/todos.ts`）：点了马上画上；打了勾的留在原来的位置，停手 1.5 秒才重新读清单，下一次放在哪一组由服务端定；
   没收到回答的重新取那一件看做成没有。写着「今天」「几点前有效」的两页（要办的、等你处理）开着时每分钟重新读。
+- **重新回答、接着写**（`web/src/stores/chat.ts` 的 `revise`、`liveTurn.ts`）：新写的画在那一轮里（`TurnView`），服务端说收下了才拿掉原来的，没换成（`turn_changed: false`）就画回来；
+  不管怎么结束都重新取那一轮，换没换看 `answered_at` 和 `versions`。断了的隔 5 秒看一次：服务端还在写就等着，写完没换的说明原来的还在。先发的读后到不要，免得把换好的盖回旧的。
+- **句子后面的出处**（`web/src/components/chat/citationMarks.ts`）：按接口给的 `passages` 算出标在原文的哪个位置，Markdown 照平常解析完，再在语法树上找到那一处放；
+  ⛔ 不往原文里插字。代码、链接里面不放，放在后面；几段接起来不是 `text` 的不标。
+- **调查**（`web/src/stores/research.ts`）：对话里的卡片和「调查」那一页看同一份；还在查的按 `refresh_after_seconds` 再取，看不见时停。
 - 依赖装的时候不运行安装脚本（`web/.npmrc` 的 `ignore-scripts=true`，CI、镜像构建都一样）。
 
 ## App 的接口（`internal/appserver`）
