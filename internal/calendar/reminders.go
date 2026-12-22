@@ -55,7 +55,7 @@ func (d ReminderDesk) Set(ctx context.Context, person string, request reminders.
 	}
 	first := []reminders.EventAlert{{Next: planned.NextAt}} // 照刚算好的第一次挂：再过一两秒就到点的也不会漏
 	if err := d.Scheduler.ArmEvent(ctx, person, event.ID, first, func(lead time.Duration) string { return d.Calendar.alertText(event, lead) }); err != nil {
-		if _, undoErr := d.Calendar.log.Undo(ctx, viewer(person), change.ID); undoErr != nil {
+		if _, undoErr := d.Calendar.log.Undo(context.WithoutCancel(ctx), viewer(person), change.ID); undoErr != nil { // 这句话取消了也要撤干净
 			err = errors.Join(err, undoErr)
 		}
 		return reminders.Reminder{}, err

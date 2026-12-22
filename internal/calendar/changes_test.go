@@ -311,7 +311,9 @@ func TestReminderThatFailsToSaveDoesNotRing(t *testing.T) {
 		f := newFixture(t)
 		broken := &unreliableScheduler{ReminderScheduler: f.scheduler, broken: true}
 		desk := ReminderDesk{Calendar: f.calendar, Scheduler: broken}
-		if _, err := desk.Set(t.Context(), "主人", reminders.Request{Text: "吃药", After: time.Hour}); !errors.Is(err, errBroken) {
+		ctx, cancel := context.WithCancel(t.Context())
+		broken.beforeArm = cancel // 主人打断了：挂不上，撤的时候照样撤得掉
+		if _, err := desk.Set(ctx, "主人", reminders.Request{Text: "吃药", After: time.Hour}); !errors.Is(err, errBroken) {
 			t.Fatalf("应报错：%v", err)
 		}
 		if got := f.look(t); got != "" {
@@ -325,10 +327,14 @@ var errBroken = errors.New("写不进去")
 // unreliableScheduler 是 broken 时挂不上提醒的调度。
 type unreliableScheduler struct {
 	ReminderScheduler
-	broken bool
+	broken    bool
+	beforeArm func()
 }
 
 func (s *unreliableScheduler) ArmEvent(ctx context.Context, person, eventID string, alerts []reminders.EventAlert, text func(time.Duration) string) error {
+	if s.beforeArm != nil {
+		s.beforeArm()
+	}
 	if s.broken {
 		return errBroken
 	}
