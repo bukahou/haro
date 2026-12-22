@@ -49,9 +49,6 @@ type ExpenseMoney struct {
 	Rates      money.Converter
 }
 
-// errExpenseNotVerified：记账、改账、删账只认声纹认出的本人（App 里打字的是登录的本人）。
-var errExpenseNotVerified = errors.New("这句话没认出是登记过的人说的：只有本人的声音能记账、改账。照实告诉主人，请他再说一次")
-
 // ExpenseTools 是记账的四个工具：记一笔（直接记，复述）、查（按时间段、分类汇总，或按内容找）、改（直接改，复述）、
 // 删（会破坏，过确认闸）。分类的键写在说明里（固定的几类）；这个人自己加的分类由 ExpenseCategoryNote 按人补进说明。
 func ExpenseTools(book ExpenseBook, cash ExpenseMoney, location *time.Location, logger *slog.Logger) Builtin {
@@ -145,9 +142,6 @@ type addExpenseOutput struct {
 
 // add 记一笔：店名没说时用「花在什么上」；说了店名时「花在什么上」记成一行明细。分类认不出、没填时按这家店以前记的补。
 func (d expenseDesk) add(ctx context.Context, in addExpenseInput) (addExpenseOutput, error) {
-	if !brain.VoiceVerifiedFrom(ctx) {
-		return addExpenseOutput{}, errExpenseNotVerified
-	}
 	person := brain.SpeakerFrom(ctx)
 	what, merchant := strings.TrimSpace(in.What), strings.TrimSpace(in.Merchant)
 	spent, err := d.spentAt(in.SpentAt)
@@ -324,9 +318,6 @@ type expenseOutput struct {
 
 // update 只改给了的几项；改金额时，只有一行明细、而且它就是原来的合计（语音记的那种）时这一行跟着改，小票的明细不动。
 func (d expenseDesk) update(ctx context.Context, in updateExpenseInput) (expenseOutput, error) {
-	if !brain.VoiceVerifiedFrom(ctx) {
-		return expenseOutput{}, errExpenseNotVerified
-	}
 	person, category := brain.SpeakerFrom(ctx), strings.TrimSpace(in.Category)
 	if category != "" {
 		known, _, err := d.category(ctx, person, category, "")
@@ -381,9 +372,6 @@ type deleteExpenseOutput struct {
 }
 
 func (d expenseDesk) remove(ctx context.Context, in deleteExpenseInput) (deleteExpenseOutput, error) {
-	if !brain.VoiceVerifiedFrom(ctx) {
-		return deleteExpenseOutput{}, errExpenseNotVerified
-	}
 	person := brain.SpeakerFrom(ctx)
 	expense, err := d.book.Expense(ctx, person, in.ID)
 	if errors.Is(err, expenses.ErrNotFound) {

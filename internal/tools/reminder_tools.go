@@ -33,9 +33,6 @@ const (
 	RestoreReminderTool = "restore_reminder"
 )
 
-// errNotVerified：这句话的声纹没认出是登记过的人（v9 D4 c：只有本人的声音能定、恢复提醒；取消走确认闸，闸自己会查）。
-var errNotVerified = errors.New("这句话没认出是登记过的人说的：只有本人的声音能定提醒、恢复提醒。照实告诉主人，请他再说一次")
-
 // ReminderTools 是提醒的五个工具：定、查、改、取消（会破坏，过确认闸）、恢复。时间由模型算好交来（多少秒以后，或带时区的
 // RFC 3339），重复规则用 RFC 5545 的 RRULE；代码只校验和推算，不理解「明早」「每周一」这样的话。
 // 提醒按人记：只能查、取消、恢复自己的。
@@ -50,9 +47,6 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				"FREQ=WEEKLY;BYDAY=MO），第一次到点的时间用 at 给。定好后简短告诉主人什么时候提醒；这不是记事，不用说「记下了」。" +
 				"哪天几点有什么事（看牙医、开会）是安排，用 " + AddCalendarEventTool + "（它会提前提醒）。"},
 			func(ctx context.Context, in setReminderInput) (reminderOutput, error) {
-				if !brain.VoiceVerifiedFrom(ctx) {
-					return reminderOutput{}, errNotVerified
-				}
 				request := reminders.Request{Text: in.Text, Rule: in.RRule}
 				if in.AfterSeconds != nil {
 					request.After = time.Duration(*in.AfterSeconds) * time.Second
@@ -148,9 +142,6 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 			Description: "按编号恢复一个取消了的提醒。先用 " + ListRemindersTool + "（include_cancelled 填 true）找到编号。" +
 				"一次性的提醒时间已经过了就恢复不了，告诉主人要重新定。"},
 			func(ctx context.Context, in restoreReminderInput) (reminderOutput, error) {
-				if !brain.VoiceVerifiedFrom(ctx) {
-					return reminderOutput{}, errNotVerified
-				}
 				reminder, err := desk.Restore(ctx, brain.SpeakerFrom(ctx), in.ID)
 				logger.Info("恢复提醒", "id", in.ID, "err", err)
 				if errors.Is(err, reminders.ErrNotFound) {

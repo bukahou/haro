@@ -37,9 +37,6 @@ const (
 	RestoreMemoryTool = "restore_memory"
 )
 
-// errMemoryNotVerified：这句话的声纹没认出是登记过的人（v10 D6：只有本人的声音能记、恢复；忘掉走确认闸，闸自己会查）。
-var errMemoryNotVerified = errors.New("这句话没认出是登记过的人说的：只有本人的声音能让你记住、恢复。照实告诉主人，请他再说一次")
-
 // MemoryTools 是长期记忆的六个工具（v10，记事已并进来）：记住、按意思找、列出、改、忘掉（会破坏，过确认闸）、恢复。
 // 来源（主人让记的 / 你觉得该记的）和要不要一直带着由模型判断，代码不看内容；找哪一条、相关不相关也由模型判断。
 // 按人：只看得到、只改得了自己的和全家共用的。时间按 location 写给模型看。
@@ -54,9 +51,6 @@ func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) 
 				"哪天要做什么、几点有什么事用记日程的工具，到点要说一句的用定提醒的工具，都不记在这里。" +
 				"不记密码、银行卡和账户号、证件号码、验证码和密钥这类拿到就能直接用的信息，也不记别人的隐私。" + memoryResultNote},
 			func(ctx context.Context, in rememberInput) (savedMemoryOutput, error) {
-				if !brain.VoiceVerifiedFrom(ctx) {
-					return savedMemoryOutput{}, errMemoryNotVerified
-				}
 				source := notes.Source(in.Source)
 				if !source.Valid() {
 					return savedMemoryOutput{}, brain.InvalidArguments(errors.New("source 只能是 owner（主人让记的）或 model（你觉得该记的）"))
@@ -159,9 +153,6 @@ func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) 
 		AddTool(server, &mcp.Tool{Name: RestoreMemoryTool, Annotations: Changes,
 			Description: "按编号恢复忘掉的事。先用 " + ListMemoriesTool + "（include_forgotten 填 true）找到编号。"},
 			func(ctx context.Context, in restoreMemoryInput) (savedMemoryOutput, error) {
-				if !brain.VoiceVerifiedFrom(ctx) {
-					return savedMemoryOutput{}, errMemoryNotVerified
-				}
 				person := brain.SpeakerFrom(ctx)
 				note, err := desk.Restore(ctx, person, in.ID)
 				if errors.Is(err, notes.ErrNotFound) {

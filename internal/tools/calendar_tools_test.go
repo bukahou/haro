@@ -225,13 +225,14 @@ func TestDeleteCalendarEvent(t *testing.T) {
 		"没有的编号":      {"id": "nope"},
 		"scope 不对":   {"id": gym.Event.ID, "scope": "some"},
 		"只删一次却没给 at": {"id": gym.Event.ID, "scope": "this"},
+		"重复的没说删哪几次":  {"id": gym.Event.ID},
 		"那天没有这一次":    {"id": gym.Event.ID, "scope": "this", "at": "2026-12-09T19:00:00+09:00"},
 	} {
 		if _, err := callJSONWith[deleteCalendarEventOutput](t, confirmed, box, DeleteCalendarEventTool, arguments); !errors.Is(err, brain.ErrInvalidArguments) {
 			t.Errorf("%s：%v", name, err)
 		}
 	}
-	if _, err := callJSONWith[deleteCalendarEventOutput](t, confirmed, box, DeleteCalendarEventTool, map[string]any{"id": gym.Event.ID}); err != nil {
+	if _, err := callJSONWith[deleteCalendarEventOutput](t, confirmed, box, DeleteCalendarEventTool, map[string]any{"id": gym.Event.ID, "scope": "all"}); err != nil {
 		t.Fatal(err)
 	}
 	if listed, _ := callJSONWith[listCalendarOutput](t, ownerTurn(), box, ListCalendarTool,

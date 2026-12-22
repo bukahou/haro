@@ -279,6 +279,7 @@ type ToolSpec struct {
 	Description          string
 	Parameters           json.RawMessage // 参数的 JSON Schema
 	RequiresConfirmation bool            // 会删除或修改数据（MCP destructiveHint）：执行前要用户口头确认
+	ReadOnly             bool            // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
 	// Timeout 是这个工具单次执行最多多久（例如连接器连的外部服务比自带的工具慢）；0 = 会话的 ToolTimeout
 	Timeout time.Duration
 }
@@ -420,6 +421,10 @@ type voiceVerifiedKey struct{}
 func WithVoiceVerified(ctx context.Context, verified bool) context.Context {
 	return context.WithValue(ctx, voiceVerifiedKey{}, verified)
 }
+
+// ErrOwnerOnly 表示这句话没认出是登记过的人说的，会改东西的工具没有做（errors.Is 判断）：不是只读的工具都只听本人的，
+// 由执行的一方统一核对（自带的在工具箱、连接器的在连接器），各个工具不用自己查。App 里登录的本人算认出了。
+var ErrOwnerOnly = errors.New("这句话没认出是登记过的人说的：只有本人能让你做这件事，所以没有做。照实告诉主人，请他再说一次")
 
 type transcriptKey struct{}
 

@@ -211,9 +211,9 @@ func callJSONWith[Out any](t *testing.T, ctx context.Context, box *Toolbox, name
 	return out, nil
 }
 
-// confirmedFor 是带着主人对 tool 的确认的 ctx（确认闸执行时就是这样带的）。
+// confirmedFor 是认出了本人、带着主人对 tool 的确认的 ctx（确认闸执行时就是这样带的）。
 func confirmedFor(tool string) context.Context {
-	return brain.WithConfirmation(context.Background(), brain.Confirmation{ActionID: "act_1", Tool: tool, Person: "主人"})
+	return brain.WithConfirmation(brain.WithVoiceVerified(context.Background(), true), brain.Confirmation{ActionID: "act_1", Tool: tool, Person: "主人"})
 }
 
 // openMemory 建一个只在内存里的长期记忆（不按意思找：工具的测试不用嵌入服务）。
@@ -250,7 +250,7 @@ func TestDestructiveToolNeedsConfirmation(t *testing.T) {
 	for label, call := range map[string]context.Context{
 		"绕过会话直接调用":  owner(ctx),
 		"带着别的工具的确认": brain.WithSpeaker(confirmedFor("raise_monthly_cap"), "主人"),
-		"确认的人没认出来":  brain.WithConfirmation(ctx, brain.Confirmation{ActionID: "act_1", Tool: ForgetTool, Person: brain.SharedPerson}),
+		"确认的人没认出来":  brain.WithConfirmation(owner(ctx), brain.Confirmation{ActionID: "act_1", Tool: ForgetTool, Person: brain.SharedPerson}),
 	} {
 		if _, err := box.Call(call, brain.ToolCall{Name: ForgetTool, Arguments: forget}); !errors.Is(err, brain.ErrNotConfirmed) {
 			t.Errorf("%s：应拒绝执行：%v", label, err)

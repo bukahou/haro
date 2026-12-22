@@ -311,7 +311,7 @@ func (s *Session) callTool(ctx context.Context, record *turnRecord, call ToolCal
 	if err != nil {
 		var spoken SpokenError
 		switch {
-		case errors.As(err, &spoken): // 例如额度用完：不是暂时的，不提示重试
+		case errors.As(err, &spoken), errors.Is(err, ErrOwnerOnly): // 例如额度用完、没认出本人：不是暂时的，不提示重试
 			return toolFailedPrefix + err.Error()
 		case errors.Is(err, ErrInvalidArguments):
 			return toolFailedPrefix + err.Error() + invalidArgumentsHint

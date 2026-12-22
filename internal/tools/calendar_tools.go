@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -36,6 +35,7 @@ type Calendar interface {
 	OccurrencesWithin(ctx context.Context, person string, from, to time.Time, total int) ([]calendar.Occurrence, error)
 	Add(ctx context.Context, person string, input calendar.Input) (calendar.Saved, error)
 	Edit(ctx context.Context, person, id string, patch calendar.Patch, scope calendar.Scope) (calendar.Saved, error)
+	Get(ctx context.Context, person, id string) (calendar.Event, error)
 	Delete(ctx context.Context, person, id string, scope calendar.Scope) error
 }
 
@@ -125,9 +125,6 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				"全天的填 date，有钟点的填 start。提醒：主人说了提前多久填 alert_minutes（" + calendar.AllDayAlertBaseNote + "）；明说不用提醒填 no_alert；没说都不填，会按默认的补。" +
 				"要紧的细节（带医保卡）写进 notes。" + calendarResultNote},
 			func(ctx context.Context, in addCalendarEventInput) (calendarEventOutput, error) {
-				if !brain.VoiceVerifiedFrom(ctx) {
-					return calendarEventOutput{}, errCalendarNotVerified
-				}
 				input, err := in.calendarInput()
 				if err != nil {
 					return calendarEventOutput{}, brain.InvalidArguments(err)
@@ -159,12 +156,19 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 			})
 		AddTool(server, &mcp.Tool{Name: DeleteCalendarEventTool, Annotations: Destructive,
 			Description: "按编号删 haro 记的一个安排。先用 " + ListCalendarTool + " 找到 id（手机系统日历同步进来的没有 id，删不了，请主人在手机上删）。" +
-				"重复的安排：只删某一次时 scope 填 this、这一次和以后填 future，at 照 " + ListCalendarTool + " 结果里那一次的 start 原样填；" +
-				"整个都删不用填 scope。"},
+				"重复的安排必须填 scope（只删这一次 this、这一次和以后 future，at 照 " + ListCalendarTool + " 结果里那一次的 start 原样填；整个系列 all）；" +
+				"主人没说清删哪几次，先问他，不要自己定。"},
 			func(ctx context.Context, in deleteCalendarEventInput) (deleteCalendarEventOutput, error) {
-				scope, err := in.scope()
+				scope, err := scopeOf(in.Scope, in.At)
 				if err != nil {
 					return deleteCalendarEventOutput{}, brain.InvalidArguments(err)
+				}
+				event, err := events.Get(ctx, brain.SpeakerFrom(ctx), in.ID)
+				if err != nil {
+					return deleteCalendarEventOutput{}, calendarFailure(err)
+				}
+				if event.Rule != "" && scope.Kind == "" {
+					return deleteCalendarEventOutput{}, calendarFailure(calendar.ErrScopeNeeded)
 				}
 				err = events.Delete(ctx, brain.SpeakerFrom(ctx), in.ID, scope)
 				logger.Info("删日程", "id", in.ID, "scope", scope.Kind, "err", err)
@@ -187,7 +191,7 @@ func calendarFailure(err error) error {
 	case errors.Is(err, calendar.ErrReadOnly):
 		return brain.InvalidArguments(errors.New("这是手机系统日历同步进来的安排，haro 动不了：请主人在手机日历里改"))
 	case errors.Is(err, calendar.ErrScopeNeeded):
-		return brain.InvalidArguments(errors.New("这是重复的，要填 scope：主人没说清是只改这一次还是以后都改的话，先问他"))
+		return brain.InvalidArguments(errors.New("这是重复的，要填 scope：主人没说清是只这一次、还是以后都算的话，先问他"))
 	case errors.Is(err, calendar.ErrInvalid):
 		return brain.InvalidArguments(err)
 	}
@@ -201,9 +205,6 @@ func listedAt(occurrence calendar.Occurrence, location *time.Location) string {
 	}
 	return occurrence.Start.In(location).Format("2006-01-02 15:04")
 }
-
-// errCalendarNotVerified：记日程和定提醒一样，只认声纹认出的本人（App 里打字的是登录的本人）。
-var errCalendarNotVerified = errors.New("这句话没认出是登记过的人说的：只有本人的声音能往日历里记安排。照实告诉主人，请他再说一次")
 
 // calendarTime 是日程的时间写法：全天的填日期，有钟点的填时刻（记、改共用）。
 type calendarTime struct {
@@ -402,13 +403,8 @@ func eventView(event calendar.Event, location *time.Location) calendarEventJSON 
 
 type deleteCalendarEventInput struct {
 	ID    string `json:"id" jsonschema:"日程的编号（查日程结果里的 id）"`
-	Scope string `json:"scope,omitempty" jsonschema:"重复的安排删到哪：this 只删这一次、future 这一次和以后；整个都删不填"`
+	Scope string `json:"scope,omitempty" jsonschema:"重复的安排删到哪：this 只这一次、future 这一次和以后、all 整个系列"`
 	At    string `json:"at,omitempty" jsonschema:"scope 是 this、future 时：那一次的 start（照查日程的结果原样填）"`
-}
-
-// scope 是删到哪；不填 = 整个都删。
-func (in deleteCalendarEventInput) scope() (calendar.Scope, error) {
-	return scopeOf(cmp.Or(in.Scope, calendar.ScopeAll), in.At)
 }
 
 // scopeOf 把参数换成管到哪：this、future 要带那一次的开始（定时的是 RFC 3339，全天的是日期），all 可以带。

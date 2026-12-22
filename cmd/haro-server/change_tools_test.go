@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/config"
+	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/tools"
 )
 
@@ -143,7 +145,6 @@ func TestChangeToolsFollowToolGroups(t *testing.T) {
 
 // 会改东西的工具，没认出是本人时都不做（同样的参数，认出本人时能做）。
 func TestOnlyTheOwnerChangesThings(t *testing.T) {
-	t.Skip("等 1c：工具箱统一核对是不是本人（Toolbox.Call）；这几个工具自己不查，守门做好就去掉这一行")
 	kit := fullTooling(t)
 	owner := speaking(t, "主人")
 	stranger := brain.WithSpeaker(t.Context(), "主人") // 声纹没认出来，沿用上一句的人
@@ -161,11 +162,44 @@ func TestOnlyTheOwnerChangesThings(t *testing.T) {
 		{tools.UpdateReminderTool, map[string]any{"id": reminder, "text": "该喝药了。"}},
 		{tools.UpdateMemoryTool, map[string]any{"id": memory, "content": "不吃牛肉"}},
 	} {
-		if out, err := callTool(t, stranger, kit, c.tool, c.arguments); err == nil {
-			t.Errorf("%s：没认出本人也做了：%v", c.tool, out)
+		if out, err := callTool(t, stranger, kit, c.tool, c.arguments); !errors.Is(err, brain.ErrOwnerOnly) {
+			t.Errorf("%s：没认出本人也做了：%v %v", c.tool, out, err)
 		}
 		if _, err := callTool(t, owner, kit, c.tool, c.arguments); err != nil {
 			t.Errorf("%s：对照，本人能做：%v", c.tool, err)
+		}
+	}
+}
+
+// 工具箱里每个会改东西的工具都只听本人的：照工具清单逐个试，新加的自动算进来。只读的写在 readOnlyTools 里（把会改东西的
+// 错标成只读，这里会失败）；对照：本人调同一个工具不会因为「没认出本人」被拒。
+func TestEveryChangingToolListensOnlyToTheOwner(t *testing.T) {
+	kit := fullTooling(t)
+	readOnlyTools := []string{tools.ListCalendarTool, tools.ListRemindersTool, tools.RecallTool, tools.ListMemoriesTool, tools.FindExpensesTool,
+		tools.ListChangesTool, tools.WeatherTool, tools.WebSearchTool, tools.ReadWebPagesTool, research.StatusTool}
+	for label, ctx := range map[string]context.Context{
+		"算不出声纹，沿用上一句的人": brain.WithSpeaker(t.Context(), "主人"),
+		"全家共用":  brain.WithVoiceVerified(t.Context(), false),
+		"不在会话里": t.Context(),
+	} {
+		changing := 0
+		for _, spec := range kit.toolbox.Specs() {
+			if spec.ReadOnly != slices.Contains(readOnlyTools, spec.Name) {
+				t.Errorf("%s 标的只读是 %v：和这里列的不一样", spec.Name, spec.ReadOnly)
+			}
+			if spec.ReadOnly {
+				continue
+			}
+			changing++
+			if _, err := kit.toolbox.Call(ctx, brain.ToolCall{Name: spec.Name}); !errors.Is(err, brain.ErrOwnerOnly) {
+				t.Errorf("%s：%s 没有因为没认出本人被拒：%v", label, spec.Name, err)
+			}
+			if _, err := kit.toolbox.Call(speaking(t, "主人"), brain.ToolCall{Name: spec.Name}); errors.Is(err, brain.ErrOwnerOnly) {
+				t.Errorf("对照：本人调 %s 不该被拒", spec.Name)
+			}
+		}
+		if changing < 15 {
+			t.Fatalf("只查到 %d 个会改东西的工具：检查装置没生效", changing)
 		}
 	}
 }
