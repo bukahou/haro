@@ -31,6 +31,10 @@ func newFakeSession() *fakeSession {
 	return &fakeSession{events: make(chan realtimeproto.ServerEvent, 8), release: make(chan struct{})}
 }
 
+func (f *fakeSession) ProposeAgain(context.Context, string, string, string) (brain.ConfirmationRecord, error) {
+	return brain.ConfirmationRecord{}, brain.ErrNoSuchAction
+}
+
 func (f *fakeSession) SubmitText(input brain.TextInput) error {
 	f.said = input.Text
 	go func() {

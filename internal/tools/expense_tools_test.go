@@ -174,8 +174,8 @@ func TestFindUpdateDeleteExpense(t *testing.T) {
 		brain.ErrNotConfirmed) {
 		t.Fatalf("没确认不能删：%v", err)
 	}
-	confirmed := brain.WithConfirmation(ownerTurn(), brain.Confirmation{ActionID: "act_1", Tool: DeleteExpenseTool, Person: "主人"})
-	deleted, err := callJSONWith[deleteExpenseOutput](t, confirmed, box, DeleteExpenseTool, map[string]any{"id": lunch.ID})
+	remove := map[string]any{"id": lunch.ID}
+	deleted, err := callJSONWith[deleteExpenseOutput](t, agreed(t, box, DeleteExpenseTool, remove), box, DeleteExpenseTool, remove)
 	if err != nil || deleted.Deleted.Merchant != "午饭" {
 		t.Fatalf("删：%+v %v", deleted, err)
 	}

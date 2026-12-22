@@ -38,8 +38,9 @@ type turnRecord struct {
 	// final 是最后一段（不再调用工具时）说的话。段号：第 i 段工具往来是第 i 段，最后一段的段号 = 工具往来的段数
 	// （和说出口的句子上的段号对上：被打断时只算最后一段里听到的）
 	final strings.Builder
-	// askedConfirmation：这一轮存下了待确认的操作、要问主人（问话没说完就被打断时撤掉）
-	askedConfirmation bool
+	// proposed：这一轮新存下的待确认的操作（问话没说完就被打断时作废）；asking：这一轮的最后要问主人的（加上要再问一遍的）；
+	// asked：其中真的交出去了的（念了、出了卡片；模型中途出错时一件都没有）
+	proposed, asking, asked []string
 	// truncated：最后一段到了模型的输出上限，没说完
 	truncated bool
 	// capRaisedTo：这一轮主人确认后把月度上限提高到了多少（默认货币）；零值 = 没提高
@@ -211,9 +212,13 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 	case ending == turnFailed && answer == "":
 		answer = failedBeforeSpeaking
 	}
-	if ending == turnInterrupted && record.askedConfirmation { // 问确认时被打断：主人没听完问话，这一轮存下的作废
-		dropped := s.currentConversation().dropPendingActionsFrom(record.turn)
-		s.logger.Info("问确认时被打断：撤掉这一轮存下的待确认操作", "dropped", dropped)
+	switch {
+	case ending == turnCompleted, ending == turnTruncated: // 问话（或卡片）都交出去了
+		s.markAsked(record)
+	case ending == turnInterrupted && len(record.proposed) > 0: // 问确认时被打断：主人没听完问话，这一轮存下的作废
+		conversation := s.currentConversation()
+		dropped, err := conversation.confirmations.CancelConfirmations(conversation.Person(), conversation.Thread(), record.proposed, ReasonNotAsked, time.Now())
+		s.logger.Info("问确认时被打断：撤掉这一轮存下的待确认操作", "dropped", dropped, "err", err)
 	}
 	s.rememberTurn(record.turn, ConversationTurn{At: record.startedAt, Messages: record.messages(ending, answer),
 		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen()}, record.contextTokens, record.contextUnknown)

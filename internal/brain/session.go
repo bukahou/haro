@@ -132,8 +132,12 @@ type Session struct {
 	reportsPlayback bool            // 这个客户端会报播放情况（haro 终端）
 	answerRound     int             // 记进历史的最终回答是这次回答的第几段（之后才收到的截断只改这一段）
 	truncateAtMs    int64           // 终端说用户只听到了前这么多毫秒；-1 = 没有截断
-	answeredSeq     int             // 这次回答记成了对话里的第几轮（截断时只改这一轮）；0 = 还没记
-	responseItem    string          // 这次回答的是哪一句话（编号，打断的日志用）
+	// asked：这次醒着期间、在这条连接上问过主人的要确认的事（askedHere）；睡着时清掉。lastAsked 是最近一次回答里问的：
+	// 播放时被打断就当没问过
+	asked        map[confirmationKey]bool
+	lastAsked    []confirmationKey
+	answeredSeq  int    // 这次回答记成了对话里的第几轮（截断时只改这一轮）；0 = 还没记
+	responseItem string // 这次回答的是哪一句话（编号，打断的日志用）
 	// pendingDelivered：上一轮说完了，这一轮附上的情况（任务板的结论、额度提醒）等确认主人听完才算告诉了——
 	// 下一轮回答开始时还没收到截断就调用；播放中被打断就丢掉（之后再附上）。声音在终端播完要比服务端发完晚得多
 	pendingDelivered []func()
@@ -174,6 +178,7 @@ func NewSession(parts Components, opts Options, logger *slog.Logger) *Session {
 		parts: parts, opts: opts, logger: logger, conversation: conversation, truncateAtMs: -1,
 		events: make(chan realtimeproto.ServerEvent, 32),
 		closed: make(chan struct{}), lifetime: lifetime, endLifetime: endLifetime, noSpeaker: parts.TextOnly,
+		asked: map[confirmationKey]bool{},
 	}
 	if parts.Notices != nil && !parts.TextOnly { // 打字会话不收终端的提示、不自己开口（到点的提醒在终端上说）
 		parts.Notices.join(session)

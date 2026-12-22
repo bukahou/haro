@@ -96,7 +96,7 @@ func (s *Session) runResponse(ctx context.Context, job *transcriptionJob) {
 func (s *Session) beginResponse(item string) {
 	s.mu.Lock()
 	heard := s.pendingDelivered
-	s.pendingDelivered, s.pendingInterrupted = nil, nil
+	s.pendingDelivered, s.pendingInterrupted, s.lastAsked = nil, nil, nil
 	s.spoken, s.truncateAtMs, s.answeredSeq, s.responseItem, s.audioUnplayed, s.firstAudioAt = nil, -1, 0, item, false, time.Time{}
 	s.mu.Unlock()
 	for _, delivered := range heard { // 在这一轮附上情况之前：告诉过的不再附上
@@ -319,7 +319,7 @@ func (s *Session) speakAnswer(ctx context.Context, history []ChatMessage, input 
 
 // generateSentences 拉取模型的流式输出，切好的句子（带段号）写进 sentences。
 // 模型要求调用工具时：先把调用前说的话说出去 → 执行 → 把结果交回模型 → 再生成（步数和死循环见 tool_steps.go）；
-// 会破坏的工具先不执行：核对声音、存下参数（确认闸，见 confirmation.go），由模型用自己的话问主人，主人同意后再执行。
+// 要确认的工具先不执行：核对声音、存下参数（确认闸，见 confirmation.go），家里由代码在最后念给主人听，主人同意后再执行。
 // 工具往来和最后一段话随时记进 record（每个工具一做完就记，之后被打断、出错也不丢）。
 func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, input ChatMessage, view cameraView,
 	sentences chan<- sentence, answer *strings.Builder, record *turnRecord) (*ReplyUsage, error) {
@@ -545,11 +545,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 					handOff = true
 				}
 			default:
-				if s.requiresConfirmation(call.Name) { // 会破坏的：先问主人（确认闸）
-					result = s.holdForConfirmation(callCtx, record, call)
-				} else {
-					result = s.callTool(callCtx, record, call)
-				}
+				result = s.callOrAsk(callCtx, record, call) // 要确认的先问主人（确认闸）
 			}
 			result = record.limitResult(result)
 			record.recordResult(toolRoundIndex, call, result)
@@ -595,6 +591,14 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 	}
 	if err := flushText(); err != nil {
 		return usage, err
+	}
+	if question := s.askOwner(record); question != "" { // 要主人点头的事：原样念给他听，排在模型的话后面（不经情绪标记那一层：里面有别人写的字）
+		emotion = EmotionDefault
+		answer.WriteString(question)
+		record.final.WriteString(question)
+		if err := send(append(segmenter.Push(question), segmenter.Flush()...)); err != nil {
+			return usage, err
+		}
 	}
 	s.recordTurnUsage(span, agent.Name, usage, utf8.RuneCountInString(answer.String()))
 	s.logger.Info("阶段耗时", "stage", "brain.llm.stream", "elapsed", since(started))

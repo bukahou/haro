@@ -28,6 +28,7 @@ const listedChanges = 10
 // ChangeBook 是改动记录的工具要用的（changes.Book 实现）。
 type ChangeBook interface {
 	Changes(ctx context.Context, person string, query changes.Query) ([]changes.Change, error)
+	Change(ctx context.Context, person, id string) (changes.Change, error)
 	UndoChange(ctx context.Context, person, id string) (changes.Change, error)
 	RedoChange(ctx context.Context, person, id string) (changes.Change, error)
 }
@@ -62,9 +63,20 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 				}
 				return out, nil
 			})
-		AddTool(server, &mcp.Tool{Name: UndoChangeTool, Annotations: Changes,
+		AddRemovalTool(server, &mcp.Tool{Name: UndoChangeTool,
 			Description: "撤销一次改动：新增的去掉，改了的改回去，删了的找回来。id 用 " + ListChangesTool + " 结果里的；说不准主人指的是哪一次就先问他。" +
 				"撤销了又反悔的，同一个 id、redo 填 true 再找回来。结果里 done 为 false 时没有撤成，按 reason 照实告诉主人。"},
+			func(ctx context.Context, in undoChangeInput) ([]brain.ActionItem, error) {
+				change, err := book.Change(ctx, brain.SpeakerFrom(ctx), in.ID)
+				if errors.Is(err, changes.ErrNotFound) {
+					return nil, errNoSuchChange
+				}
+				if err != nil || !takesAway(change, in.Redo) {
+					return nil, err
+				}
+				item, err := changedItem(change)
+				return []brain.ActionItem{item}, err
+			},
 			func(ctx context.Context, in undoChangeInput) (undoChangeOutput, error) {
 				do := book.UndoChange
 				if in.Redo {
@@ -73,7 +85,7 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 				change, err := do(ctx, brain.SpeakerFrom(ctx), in.ID)
 				logger.Info("撤销改动", "change", in.ID, "redo", in.Redo, "kind", change.Kind, "err", err)
 				if errors.Is(err, changes.ErrNotFound) {
-					return undoChangeOutput{}, brain.InvalidArguments(errors.New("没有这个编号的改动：先用 " + ListChangesTool + " 找到 id"))
+					return undoChangeOutput{}, errNoSuchChange
 				}
 				for _, reason := range []error{changes.ErrChanged, changes.ErrUndone, changes.ErrNotUndone, changes.ErrExpired, changes.ErrPast} {
 					if errors.Is(err, reason) {
@@ -90,6 +102,39 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 				return undoChangeOutput{Done: true, Change: &view}, nil
 			})
 	}
+}
+
+var errNoSuchChange = brain.InvalidArguments(errors.New("没有这个编号的改动：先用 " + ListChangesTool + " 找到 id"))
+
+// takesAway 判断撤销（redo：再找回）这次改动会不会让一样东西没有了：撤销新增、恢复，或者把撤销了的删除再做一遍，等于删掉它。
+// 现在撤不了的不算（什么都不会做，由撤销那一步说明原因）。
+func takesAway(change changes.Change, redo bool) bool {
+	if redo {
+		return change.Status.CanRedo && change.Action == changes.ActionDeleted
+	}
+	return change.Status.CanUndo && (change.Action == changes.ActionCreated || change.Action == changes.ActionRestored)
+}
+
+// changedItem 是一次改动动到的那一条（给主人看的）。
+func changedItem(change changes.Change) (brain.ActionItem, error) {
+	main := change.Items[0]
+	state := main.After
+	if change.Action == changes.ActionDeleted {
+		state = main.Before
+	}
+	if state == nil || main.Cleared {
+		return brain.ActionItem{}, changes.ErrExpired
+	}
+	switch change.Kind {
+	case changes.KindMemory:
+		note, err := notes.NoteInChange(change, main, state)
+		return memoryItem(note), err
+	case changes.KindExpense:
+		expense, err := expenses.ExpenseInChange(change, main, state)
+		return expenseItem(expense), err
+	}
+	event, err := calendar.EventInChange(change, main, state)
+	return eventItem(event, calendar.Scope{Kind: change.Scope, At: change.Occurrence}), err
 }
 
 type listChangesInput struct {

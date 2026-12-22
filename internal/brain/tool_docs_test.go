@@ -21,8 +21,9 @@ func TestSessionToolsAreDocumented(t *testing.T) {
 		switch {
 		case !listed:
 			t.Errorf("会话工具 %s 没写进 architecture.md 的工具表", tool.name)
-		case documented != spec.RequiresConfirmation:
-			t.Errorf("architecture.md 的工具表里 %s 过不过确认闸写的是 %v，代码里是 %v", tool.name, documented, spec.RequiresConfirmation)
+		case documented != docstest.ConfirmMark(spec.RequiresConfirmation, spec.MayRequireConfirmation):
+			t.Errorf("architecture.md 的工具表里 %s 过不过确认闸写的是 %q，代码里是 %q", tool.name, documented,
+				docstest.ConfirmMark(spec.RequiresConfirmation, spec.MayRequireConfirmation))
 		}
 	}
 }

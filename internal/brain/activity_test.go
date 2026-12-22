@@ -46,6 +46,16 @@ func (a *activityRecorder) snapshot() ([]string, []brain.Card) {
 	return slices.Clone(a.events), slices.Clone(a.cards)
 }
 
+// actionOpen 判断那次操作还在等确认。
+func actionOpen(t *testing.T, book *brain.ConversationBook, person, thread, actionID string) bool {
+	t.Helper()
+	action, ok, err := book.Confirmation(person, thread, actionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok && action.StateAt(time.Now()) == brain.ConfirmationOpen
+}
+
 // textInput 在打字会话里交一句（可以是点卡片的决定），收事件直到这一轮结束。
 func textInput(t *testing.T, session *brain.Session, input brain.TextInput) []realtimeproto.ServerEvent {
 	t.Helper()
@@ -116,7 +126,7 @@ func TestTextSessionConfirmsOnlyFromCard(t *testing.T) {
 	if note := toolResultOf(t, model.Requests()[1])["note"].(string); !strings.Contains(note, "卡片") {
 		t.Errorf("要告诉模型请主人点卡片：%q", note)
 	}
-	if !book.ActionOpen("主人", "t1", "act_1") {
+	if !actionOpen(t, book, "主人", "t1", "act_1") {
 		t.Error("问完之后那次操作应还在等确认")
 	}
 
@@ -135,7 +145,7 @@ func TestTextSessionConfirmsOnlyFromCard(t *testing.T) {
 	if done := toolResultOf(t, model.Requests()[4]); done["status"] != "done" {
 		t.Errorf("执行结果应交给模型去说：%v", done)
 	}
-	if book.ActionOpen("主人", "t1", "act_1") {
+	if actionOpen(t, book, "主人", "t1", "act_1") {
 		t.Error("确认过的卡片不该还能点")
 	}
 	record, ok, _ := store.LoadConversation("主人", "t1")
@@ -170,7 +180,7 @@ func TestTextSessionCancelFromCard(t *testing.T) {
 		t.Cleanup(func() { _ = session.Close() })
 		textInput(t, session, input)
 	}
-	if len(toolbox.called()) != 0 || book.ActionOpen("主人", "t1", "act_1") {
+	if len(toolbox.called()) != 0 || actionOpen(t, book, "主人", "t1", "act_1") {
 		t.Errorf("取消了就不执行、卡片也不能再点：%v", toolbox.called())
 	}
 	if cancelled := toolResultOf(t, model.Requests()[2]); cancelled["status"] != "cancelled" {

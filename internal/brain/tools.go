@@ -310,9 +310,8 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 	return result, err
 }
 
-// callTool 执行一次工具调用，返回交给模型的结果文字；出错时把错误也交给模型，让它如实告诉用户。
-func (s *Session) callTool(ctx context.Context, record *turnRecord, call ToolCall) string {
-	result, err := s.runTool(ctx, record, call)
+// toolResultText 是一次工具调用交给模型的结果文字；出错时把错误也交给模型，让它如实告诉用户。
+func toolResultText(result string, err error) string {
 	if err != nil {
 		var spoken SpokenError
 		switch {

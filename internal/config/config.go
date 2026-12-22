@@ -132,7 +132,7 @@ type ServerSettings struct {
 	// 一份对话闲了这么久（最后一轮之后没人说话），就在后台同样提前压缩（0 = 不按闲置压缩）：和对话的提示词缓存
 	// （HARO_CLOUD_LLM_CACHE_TTL）一样长——缓存过期后再开口，第一次请求不必带着整段旧对话按全价重新处理
 	IdleCompactAfter time.Duration `env:"HARO_CONTEXT_IDLE_COMPACT" envDefault:"1h"`
-	// 会破坏的操作（删记事等）问了主人之后，多久没确认就作废；不设（0）= 程序里的默认值 brain.DefaultConfirmationTimeout
+	// 要主人确认的操作（提高上限、连接器里会改东西的……）问了主人之后，多久没确认就作废；不设（0）= 程序里的默认值 brain.DefaultConfirmationTimeout
 	ConfirmationTimeout time.Duration `env:"HARO_CONFIRMATION_TIMEOUT"`
 	// 单次工具执行最多多久（所有工具共用，包括远程 MCP）；天气这类工具在这个期限里自己分配主力和备用的时间。
 	// 不设（0）= 程序里的默认值 brain.DefaultToolTimeout

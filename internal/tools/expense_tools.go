@@ -50,7 +50,7 @@ type ExpenseMoney struct {
 }
 
 // ExpenseTools 是记账的四个工具：记一笔（直接记，复述）、查（按时间段、分类汇总，或按内容找）、改（直接改，复述）、
-// 删（会破坏，过确认闸）。分类的键写在说明里（固定的几类）；这个人自己加的分类由 ExpenseCategoryNote 按人补进说明。
+// 删（能找回，有时要先问主人，见 AddRemovalTool）。分类的键写在说明里（固定的几类）；这个人自己加的分类由 ExpenseCategoryNote 按人补进说明。
 func ExpenseTools(book ExpenseBook, cash ExpenseMoney, location *time.Location, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "expenses")
 	desk := expenseDesk{book: book, cash: cash, location: location, logger: logger}
@@ -73,9 +73,9 @@ func ExpenseTools(book ExpenseBook, cash ExpenseMoney, location *time.Location, 
 			Description: "改主人的一笔账：只填要改的几项（金额、币种、店或内容、分类、时间、付款方式、说明）。主人说「刚才那笔改成 1500」「那笔算交通」时用，" +
 				"id 用记账、查账结果里的。直接改，改好后一句话复述改成了什么。分类的键：" + keys + "。"},
 			desk.update)
-		AddTool(server, &mcp.Tool{Name: DeleteExpenseTool, Annotations: Destructive,
+		AddRemovalTool(server, &mcp.Tool{Name: DeleteExpenseTool,
 			Description: "删主人的一笔账（连原图一起删，删了找不回来）。id 用记账、查账结果里的；先跟主人说清删哪一笔（店、金额、日期）。"},
-			desk.remove)
+			desk.toRemove, desk.remove)
 	}
 }
 
@@ -369,6 +369,23 @@ type deleteExpenseInput struct {
 
 type deleteExpenseOutput struct {
 	Deleted expenseView `json:"deleted"`
+}
+
+// toRemove 是要删的那一笔（给主人看的）；没有这个编号时叫模型先查。
+func (d expenseDesk) toRemove(ctx context.Context, in deleteExpenseInput) ([]brain.ActionItem, error) {
+	expense, err := d.book.Expense(ctx, brain.SpeakerFrom(ctx), in.ID)
+	if errors.Is(err, expenses.ErrNotFound) {
+		return nil, brain.InvalidArguments(errors.New("没有这个编号的账：先用 " + FindExpensesTool + " 找到 id"))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []brain.ActionItem{expenseItem(expense)}, nil
+}
+
+// expenseItem 是给主人看的一笔账。
+func expenseItem(expense expenses.Expense) brain.ActionItem {
+	return brain.ActionItem{Label: expense.Merchant, At: expense.SpentAt, Amount: expense.Total}
 }
 
 func (d expenseDesk) remove(ctx context.Context, in deleteExpenseInput) (deleteExpenseOutput, error) {

@@ -177,6 +177,7 @@ func (s *Session) pumpStreamEvents(stream RecognizerStream) {
 			if !e.Awake {
 				s.speech = nil     // 识别流睡着时丢掉说到一半的那句，不会再有「说完」
 				s.lastSpeaker = "" // 对话窗口结束：下次醒来重新认人
+				clear(s.asked)     // 睡过一次：问过的事要先再说一遍是哪一件，主人才能确认
 				s.visitor, s.visitorVoice = nil, ""
 				s.startAnnouncementLocked()
 			}

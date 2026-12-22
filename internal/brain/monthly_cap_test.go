@@ -124,7 +124,7 @@ func TestOverBudgetRaiseNeedsConfirmation(t *testing.T) {
 	if spoken := braintest.Spoken(k.owner("可以")); !strings.Contains(spoken, "3500") || cap.count() != 1 {
 		t.Fatalf("同意后提高，并念提高后的上限：%q 提高了 %d 次", spoken, cap.count())
 	}
-	if got := cap.confirmations[0]; got != (brain.Confirmation{ActionID: "act_1", Tool: brain.RaiseMonthlyCapTool, Person: "主人"}) {
+	if got := cap.confirmations[0]; got.ActionID != "act_1" || got.Tool != brain.RaiseMonthlyCapTool || got.Person != "主人" {
 		t.Errorf("提高时要带上主人的确认（额度那一层据此守门）：%+v", got)
 	}
 	second := judge.Requests()[1]

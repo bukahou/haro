@@ -277,6 +277,20 @@ func (s *Service) Delete(ctx context.Context, person, id string, scope Scope) er
 	return nil
 }
 
+// Removing 核对 person 要删的是哪一条、管到哪（什么都不动）：重复的要说清删哪几次，没说时 ErrScopeNeeded，不当成整个系列；
+// 交回的范围是核对过的（选了第一次和以后的就是整个系列）。
+func (s *Service) Removing(ctx context.Context, person, id string, scope Scope) (Event, Scope, error) {
+	event, err := s.editable(ctx, person, id)
+	if err != nil {
+		return Event{}, scope, err
+	}
+	if event.Rule != "" && scope.Kind == "" {
+		return Event{}, scope, ErrScopeNeeded
+	}
+	scope.Kind, err = s.scopeKind(event, scope)
+	return event, scope, err
+}
+
 // scopeKind 核对改、删管到哪：一次的日程、或者选的是系列的第一次的「以后」都当成整个系列；这一次 / 以后要是系列里真有的一次。
 func (s *Service) scopeKind(event Event, scope Scope) (string, error) {
 	if event.Rule == "" || (scope.Kind == "" || scope.Kind == ScopeAll) && scope.At.IsZero() {

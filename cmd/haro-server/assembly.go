@@ -453,7 +453,15 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	}
 	components.Conversations = brain.NewConversationBook(store, options, logger) // 所有终端连接共用：换终端、重连、服务端重启都接得上
 	shutdown.add("对话簿", components.Conversations.Close)                          // 正在写的摘要停下、记完账
-	if built.summary != nil {                                                    // 滚动摘要：代理「摘要」，按它自己的用途记账
+	if deps.conversations != nil {                                               // 等主人确认的操作存进对话库：发版、重启以后还能点
+		if err := components.Conversations.KeepConfirmationsIn(deps.conversations); err != nil {
+			return brain.Components{}, options, brainExtras{}, err
+		}
+		shutdown.background("清处理完的确认", func() {
+			heldFor(ctx, deps.cleanupHold, func() { components.Conversations.RunConfirmationCleanup(ctx) })
+		})
+	}
+	if built.summary != nil { // 滚动摘要：代理「摘要」，按它自己的用途记账
 		components.Conversations.SummarizeWith(*built.summary)
 	}
 	if options.IdleCompactAfter > 0 { // 闲了一阵的对话在后台提前压缩：随 ctx（服务端的运行期）结束

@@ -37,6 +37,8 @@ type Card struct {
 	ActionID  string    `json:"action_id,omitempty"`
 	Tool      string    `json:"tool,omitempty"` // confirmation：要执行哪个工具
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// Items：confirmation：要动哪几条，只在刚出卡片时带着。不跟着对话存：内容只留在那次操作的记录里（ConfirmationRecord），按编号取
+	Items []ActionItem `json:"-"`
 }
 
 type cardSinkKey struct{}
@@ -114,10 +116,9 @@ type Decision struct {
 	Confirm  bool
 }
 
-// ActionOpen 判断这个人这条对话里的这次操作还在等确认（没过期、没确认也没取消）：App 显示历史里的确认卡片时用。
-func (b *ConversationBook) ActionOpen(person, thread, actionID string) bool {
-	action, ok := b.ConversationIn(person, thread).pendingAction(actionID)
-	return ok && time.Now().Before(action.ExpiresAt)
+// Confirmation 是这个人这条对话里的一次要确认的操作（什么状态的都给）：App 显示历史里的确认卡片时用。没有时 ok=false。
+func (b *ConversationBook) Confirmation(person, thread, actionID string) (action ConfirmationRecord, ok bool, err error) {
+	return b.confirmations.LoadConfirmation(person, thread, actionID)
 }
 
 // toolStarted 在执行一次调用前：打字会话里告诉 App 在做什么，并让这次调用报告的卡片记进这一轮、发给 App。

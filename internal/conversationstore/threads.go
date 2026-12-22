@@ -106,22 +106,38 @@ func lastAnswer(data string) string {
 
 // SetThreadTitle 给一条对话起标题。
 func (s *SQLiteStore) SetThreadTitle(ctx context.Context, person, id, title string) error {
-	return s.updateThread(ctx, `UPDATE threads SET title = ? WHERE person = ? AND thread = ?`, title, person, id)
+	return updateThread(ctx, s.db, `UPDATE threads SET title = ? WHERE person = ? AND thread = ?`, title, person, id)
 }
 
-// DeleteThread 删一条对话（软删除：能恢复）。
+// DeleteThread 删一条对话（软删除：能恢复），里面还在等确认的操作一起作废（恢复以后也不再等）。
 func (s *SQLiteStore) DeleteThread(ctx context.Context, person, id string, now time.Time) error {
-	return s.updateThread(ctx, `UPDATE threads SET deleted_at = ? WHERE person = ? AND thread = ? AND deleted_at IS NULL`,
-		now.Unix(), person, id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := updateThread(ctx, tx, `UPDATE threads SET deleted_at = ? WHERE person = ? AND thread = ? AND deleted_at IS NULL`,
+		now.Unix(), person, id); err != nil {
+		return err
+	}
+	if err := cancelThreadConfirmations(ctx, tx, person, id, now); err != nil {
+		return fmt.Errorf("作废这条对话里等确认的操作: %w", err)
+	}
+	return tx.Commit()
 }
 
 // RestoreThread 恢复删了的对话。
 func (s *SQLiteStore) RestoreThread(ctx context.Context, person, id string) error {
-	return s.updateThread(ctx, `UPDATE threads SET deleted_at = NULL WHERE person = ? AND thread = ? AND deleted_at IS NOT NULL`, person, id)
+	return updateThread(ctx, s.db, `UPDATE threads SET deleted_at = NULL WHERE person = ? AND thread = ? AND deleted_at IS NOT NULL`, person, id)
 }
 
-func (s *SQLiteStore) updateThread(ctx context.Context, query string, args ...any) error {
-	result, err := s.db.ExecContext(ctx, query, args...)
+// executor 是库或者一个事务。
+type executor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func updateThread(ctx context.Context, db executor, query string, args ...any) error {
+	result, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("改对话: %w", err)
 	}

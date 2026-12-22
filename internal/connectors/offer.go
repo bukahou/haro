@@ -118,10 +118,24 @@ func (s *Service) buildOffered(connectors []Connector) []offeredTool {
 			offered = append(offered, offeredTool{connectorID: connector.ID, tool: tool.Name, schema: schema,
 				spec: brain.ToolSpec{Name: name, Title: tool.Title, Description: description + fmt.Sprintf(untrustedNote, connector.Title()),
 					Parameters: tool.Parameters, RequiresConfirmation: tool.NeedsConfirmation(), Timeout: callTimeout,
-					ReadOnly: !tool.NeedsConfirmation(), Outside: brain.OutsideAlways}})
+					ReadOnly: !tool.NeedsConfirmation(), Outside: brain.OutsideAlways,
+					Service: ownerLabel(connector), ServiceTool: tool.Name}})
 		}
 	}
 	return offered
+}
+
+// ownerLabel 是要主人确认时写给他看的服务名：常用服务用 haro 起的名字；自己填地址接的，名字是服务自己报的（可以写成任何话），
+// 前面写上它真正的主机名。
+func ownerLabel(connector Connector) string {
+	if _, listed := PresetOf(connector.Preset); listed {
+		return connector.Title()
+	}
+	host := hostOf(connector.URL)
+	if connector.Name == "" || connector.Name == host {
+		return host
+	}
+	return host + " (" + connector.Name + ")"
 }
 
 // changed 是这个人的连接器有了变化：清掉缓存的工具清单（下一轮重新读）。

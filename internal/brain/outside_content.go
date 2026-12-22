@@ -44,6 +44,7 @@ type TurnGuard struct {
 	mu        sync.Mutex
 	inHistory bool // 带给模型的以前几轮里有
 	thisTurn  bool // 这一轮里看到的
+	removed   int  // 这一轮已经删掉、取消了几条（能找回的）
 }
 
 // NewTurnGuard 开始记一轮；outsideInHistory 是带给模型的历史里有没有别人写的内容。
@@ -60,6 +61,24 @@ func (g *TurnGuard) SawOutside() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.thisTurn || g.inHistory
+}
+
+// reasonToAsk 判断再删 count 条能找回的要不要先问主人；不用问时返回空，这几条算进这一轮。没有这一轮的记录（nil）时从严。
+func (g *TurnGuard) reasonToAsk(count int) AskReason {
+	if g == nil {
+		return AskNoTurn
+	}
+	return AskOutsideContent
+}
+
+// countRemoved 把主人确认过、要删的几条算进这一轮。
+func (g *TurnGuard) countRemoved(count int) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.removed += count
 }
 
 // seen 是这一轮记进历史时的那一项（只看这一轮自己的，历史里的各记各的）。

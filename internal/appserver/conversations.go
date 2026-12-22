@@ -34,7 +34,7 @@ type Chat interface {
 	CheckThread(ctx context.Context, person, thread string) error
 	Send(ctx context.Context, speaker chat.Speaker, thread string, message chat.Message, language string) (*chat.Turn, error)
 	Decide(ctx context.Context, speaker chat.Speaker, thread, actionID string, confirm bool, language string) (*chat.Turn, error)
-	ActionOpen(person, thread, actionID string) bool
+	Confirmation(person, thread, actionID string) (brain.ConfirmationRecord, bool)
 	Upload(ctx context.Context, person, thread string, data []byte) (conversationstore.Attachment, error)
 	Image(ctx context.Context, person, id string) ([]byte, error)
 	Search(ctx context.Context, person, query string) ([]conversationstore.FoundTurn, error)
@@ -292,13 +292,18 @@ func (s *Server) cardBlock(language, person, thread string, card brain.Card) app
 	if card.Kind == brain.CardResearch {
 		return appapi.ReplyBlock{Type: appapi.ReplyBlockTypeResearch, Research: &appapi.ResearchCard{TaskId: card.TaskID, Question: card.Question}}
 	}
-	confirmation := s.confirmationCard(language, card, s.opts.Chat.ActionOpen(person, thread, card.ActionID))
+	open := false
+	if action, ok := s.opts.Chat.Confirmation(person, thread, card.ActionID); ok {
+		card.ExpiresAt, card.Items = action.ExpiresAt, action.Items
+		open = action.StateAt(time.Now()) == brain.ConfirmationOpen
+	}
+	confirmation := s.confirmationCard(language, card, open)
 	return appapi.ReplyBlock{Type: appapi.ReplyBlockTypeConfirmation, Confirmation: &confirmation}
 }
 
-// confirmationCard 是给 App 的确认卡片：要做什么按这个工具给人看的说明。
+// confirmationCard 是给 App 的确认卡片：要做什么由代码写清（工具说明、动哪几条），不看模型怎么说。
 func (s *Server) confirmationCard(language string, card brain.Card, open bool) appapi.ConfirmationCard {
-	return appapi.ConfirmationCard{ActionId: card.ActionID, Label: s.opts.Phrases.ToolLabel(language, brain.ToolCall{Name: card.Tool}, ""),
+	return appapi.ConfirmationCard{ActionId: card.ActionID, Label: s.opts.Phrases.ConfirmationLabel(language, card.Tool, card.Items),
 		ExpiresAt: card.ExpiresAt, Open: open}
 }
 

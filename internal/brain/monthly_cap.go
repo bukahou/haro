@@ -101,7 +101,7 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 		}
 		switch call.Name {
 		case RaiseMonthlyCapTool:
-			s.holdForConfirmation(ctx, record, call)
+			s.holdForConfirmation(ctx, record, call, nil)
 		case confirmActionTool:
 			s.confirmAction(ctx, record, call)
 		case cancelActionTool:
@@ -115,9 +115,9 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 	case record.capRaisedTo.Micros > 0:
 		return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, PhraseMonthlyCapRaised,
 			map[string]string{"limit": record.capRaisedTo.Rounded(), PhraseCurrency: record.capRaisedTo.Currency}))
-	case record.askedConfirmation:
-		return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, PhraseConfirmCapRaise,
-			map[string]string{"raise": s.opts.MonthlyRaise.Rounded(), PhraseCurrency: s.opts.MonthlyRaise.Currency}))
+	}
+	if question := s.askOwner(record); question != "" {
+		return s.answerFixed(ctx, record, question)
 	}
 	var spoken SpokenError
 	if errors.As(capErr, &spoken) {
@@ -131,12 +131,17 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 // pendingActionNotes 是还没过期的待确认操作（那次小调用不带历史，靠这几行知道刚才问过什么）。
 func (s *Session) pendingActionNotes() []string {
 	var notes []string
-	for _, action := range s.currentConversation().unexpiredPendingActions(time.Now()) {
-		what := action.Call.Name
-		if action.Call.Name == RaiseMonthlyCapTool {
+	conversation := s.currentConversation()
+	open, err := conversation.confirmations.OpenConfirmations(conversation.Person(), conversation.Thread(), time.Now())
+	if err != nil {
+		s.logger.Warn("读待确认的操作出错：这次判断不知道刚才问过什么", "err", err)
+	}
+	for _, action := range open {
+		what := action.Tool
+		if action.Tool == RaiseMonthlyCapTool {
 			what = "把这个月的费用上限临时提高 " + s.opts.MonthlyRaise.String()
 		}
-		notes = append(notes, fmt.Sprintf("待确认的操作 %s：%s（刚才已经问过主人要不要做）", action.ID, what))
+		notes = append(notes, fmt.Sprintf("待确认的操作 %s：%s（刚才已经问过主人要不要做）", action.ActionID, what))
 	}
 	return notes
 }

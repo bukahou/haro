@@ -24,9 +24,11 @@ const (
 	metaSpeaker  = "haro/speaker"
 	metaVerified = "haro/voice_verified" // 这一轮的话是不是声纹认出的登记过的人说的（只许本人做的事据此决定，例如定提醒）
 	metaCall     = "haro/call"
-	metaSpoken   = "haro/spoken"            // 结果里：这个错误可以直接念给主人（brain.SpokenError），值是那句话的键和要填的值
-	metaInvalid  = "haro/invalid_arguments" // 结果里：这个错误是参数不对（brain.ErrInvalidArguments），值是 true
-	metaOutside  = "haro/outside_content"   // 工具定义里：结果会不会带回别人写的内容（brain.OutsideContent），见 bringsOutsideContent
+	metaSpoken   = "haro/spoken"              // 结果里：这个错误可以直接念给主人（brain.SpokenError），值是那句话的键和要填的值
+	metaInvalid  = "haro/invalid_arguments"   // 结果里：这个错误是参数不对（brain.ErrInvalidArguments），值是 true
+	metaNeeded   = "haro/confirmation_needed" // 结果里：什么都没做，要先问主人（brain.ConfirmationNeeded），值是原因和要动的几条
+	metaConfirms = "haro/confirms"            // 工具定义里：有时要先问主人（见 AddRemovalTool）
+	metaOutside  = "haro/outside_content"     // 工具定义里：结果会不会带回别人写的内容（brain.OutsideContent），见 bringsOutsideContent
 )
 
 // AddTool 注册一个内置工具：参数 In、结果 Out 都是结构体，工具定义由它们生成，调用前按定义校验参数
@@ -57,11 +59,16 @@ func AddTextTool[In any](server *mcp.Server, tool *mcp.Tool, run func(context.Co
 	})
 }
 
-// failedResult 是工具出错时交回去的：能念给主人的错误、参数不对的错误做成带标记的结果（Toolbox 那边还原成同样的错误），
+// failedResult 是工具出错时交回去的：能念给主人的错误、参数不对的错误、要先问主人的做成带标记的结果（Toolbox 那边还原成同样的错误），
 // 其余的交给 SDK 包成工具错误。
 func failedResult(err error) (*mcp.CallToolResult, error) {
 	var spoken brain.SpokenError
+	var needed *brain.ConfirmationNeeded
 	switch {
+	case errors.As(err, &needed):
+		result := &mcp.CallToolResult{Meta: mcp.Meta{metaNeeded: needed}}
+		result.SetError(err)
+		return result, nil
 	case errors.As(err, &spoken):
 		key, values := spoken.Phrase()
 		result := &mcp.CallToolResult{Meta: mcp.Meta{metaSpoken: spokenMeta{Phrase: key, Values: values}}}
@@ -110,11 +117,12 @@ func takeDuplicateNames(server *mcp.Server) []string {
 	return value.(*toolNames).duplicates
 }
 
-// ReadOnly、Changes、Destructive 是工具的标注（MCP 规范）：确认闸只看「会破坏」（brain.ToolSpec.RequiresConfirmation）。
+// ReadOnly、Changes、Destructive 是工具的标注（MCP 规范）。标了「会破坏」的每次都要主人确认；能找回的删除、取消用 AddRemovalTool
+// 注册，有时才问。
 var (
 	ReadOnly    = &mcp.ToolAnnotations{ReadOnlyHint: true}
 	Changes     = &mcp.ToolAnnotations{DestructiveHint: new(false)} // 会改数据但不会丢东西（记一条、恢复、派调查）
-	Destructive = &mcp.ToolAnnotations{DestructiveHint: new(true)}  // 会删掉或覆盖东西：执行前要主人确认
+	Destructive = &mcp.ToolAnnotations{DestructiveHint: new(true)}  // 会删掉或覆盖东西
 )
 
 // bringsOutsideContent 标明这个工具的结果会带回别人写的内容（when：每次都带、还是看结果），说明后面接上怎么对待它。

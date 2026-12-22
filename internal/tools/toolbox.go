@@ -92,9 +92,11 @@ func (b *Toolbox) add(server *MCPServer, caller toolCaller) error {
 			return fmt.Errorf("%s 的工具 %s：%w", server.name, tool.Name, err)
 		}
 		schemas[tool.Name] = resolved
+		sometimes := tool.Meta[metaConfirms] == confirmsSometimes // 要不要问由工具自己在动手之前判断
 		specs = append(specs, brain.ToolSpec{Name: tool.Name, Title: ToolTitle(tool), Description: tool.Description, Parameters: parameters,
-			ReadOnly: MarkedReadOnly(tool.Annotations), RequiresConfirmation: RequiresConfirmation(tool.Annotations),
-			Outside: outsideContentOf(tool)})
+			ReadOnly: MarkedReadOnly(tool.Annotations), RequiresConfirmation: !sometimes && RequiresConfirmation(tool.Annotations),
+			MayRequireConfirmation: sometimes,
+			Outside:                outsideContentOf(tool)})
 	}
 	for _, spec := range specs { // 全部校验过才加：不留下加了一半的服务
 		b.specs = append(b.specs, spec)

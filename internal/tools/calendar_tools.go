@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,7 +36,7 @@ type Calendar interface {
 	OccurrencesWithin(ctx context.Context, person string, from, to time.Time, total int) ([]calendar.Occurrence, error)
 	Add(ctx context.Context, person string, input calendar.Input) (calendar.Saved, error)
 	Edit(ctx context.Context, person, id string, patch calendar.Patch, scope calendar.Scope) (calendar.Saved, error)
-	Get(ctx context.Context, person, id string) (calendar.Event, error)
+	Removing(ctx context.Context, person, id string, scope calendar.Scope) (calendar.Event, calendar.Scope, error)
 	Delete(ctx context.Context, person, id string, scope calendar.Scope) error
 }
 
@@ -63,7 +64,7 @@ type listCalendarOutput struct {
 }
 
 // CalendarTools 是日程的四个工具：查（按时间段列出每一次，haro 自己的和系统日历同步进来的）、记（建一条 haro 自己的日程）、改（只改给了的
-// 几项）、删（会破坏，过确认闸）；改、删只动得了 haro 自己的。时间由模型按现在的日期算好交来；代码只校验和展开。
+// 几项）、删（能找回，有时要先问主人，见 AddRemovalTool）；改、删只动得了 haro 自己的。时间由模型按现在的日期算好交来；代码只校验和展开。
 func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "calendar")
 	return func(server *mcp.Server) {
@@ -155,21 +156,25 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				}
 				return savedView(ctx, saved, location), nil
 			})
-		AddTool(server, &mcp.Tool{Name: DeleteCalendarEventTool, Annotations: Destructive,
+		AddRemovalTool(server, &mcp.Tool{Name: DeleteCalendarEventTool,
 			Description: "按编号删 haro 记的一个安排。先用 " + ListCalendarTool + " 找到 id（手机系统日历同步进来的没有 id，删不了，请主人在手机上删）。" +
 				"重复的安排必须填 scope（只删这一次 this、这一次和以后 future，at 照 " + ListCalendarTool + " 结果里那一次的 start 原样填；整个系列 all）；" +
 				"主人没说清删哪几次，先问他，不要自己定。"},
+			func(ctx context.Context, in deleteCalendarEventInput) ([]brain.ActionItem, error) {
+				scope, err := scopeOf(in.Scope, in.At)
+				if err != nil {
+					return nil, brain.InvalidArguments(err)
+				}
+				event, scope, err := events.Removing(ctx, brain.SpeakerFrom(ctx), in.ID, scope)
+				if err != nil {
+					return nil, calendarFailure(err)
+				}
+				return []brain.ActionItem{eventItem(event, scope)}, nil
+			},
 			func(ctx context.Context, in deleteCalendarEventInput) (deleteCalendarEventOutput, error) {
 				scope, err := scopeOf(in.Scope, in.At)
 				if err != nil {
 					return deleteCalendarEventOutput{}, brain.InvalidArguments(err)
-				}
-				event, err := events.Get(ctx, brain.SpeakerFrom(ctx), in.ID)
-				if err != nil {
-					return deleteCalendarEventOutput{}, calendarFailure(err)
-				}
-				if event.Rule != "" && scope.Kind == "" {
-					return deleteCalendarEventOutput{}, calendarFailure(calendar.ErrScopeNeeded)
 				}
 				err = events.Delete(ctx, brain.SpeakerFrom(ctx), in.ID, scope)
 				logger.Info("删日程", "id", in.ID, "scope", scope.Kind, "err", err)
@@ -179,6 +184,19 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				return deleteCalendarEventOutput{Deleted: true}, nil
 			})
 	}
+}
+
+// eventItem 是给主人看的一条日程：重复的写明动到哪，只动某一次、某一次和以后的写那一次的时间。
+func eventItem(event calendar.Event, scope calendar.Scope) brain.ActionItem {
+	item := brain.ActionItem{Label: event.Title, At: event.Start, AllDay: event.AllDay}
+	if event.Rule == "" {
+		return item
+	}
+	item.Scope = cmp.Or(scope.Kind, calendar.ScopeAll)
+	if item.Scope != calendar.ScopeAll && !scope.At.IsZero() {
+		item.At = scope.At
+	}
+	return item
 }
 
 // calendarResultNote 是记、改日程的结果怎么跟主人说。

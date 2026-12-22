@@ -86,8 +86,9 @@ func TestToolTableInDocsMatchesCode(t *testing.T) {
 		switch {
 		case !listed:
 			t.Errorf("工具 %s 没写进 architecture.md 的工具表", spec.Name)
-		case documented != spec.RequiresConfirmation:
-			t.Errorf("architecture.md 的工具表里 %s 过不过确认闸写的是 %v，代码里是 %v", spec.Name, documented, spec.RequiresConfirmation)
+		case documented != docstest.ConfirmMark(spec.RequiresConfirmation, spec.MayRequireConfirmation):
+			t.Errorf("architecture.md 的工具表里 %s 过不过确认闸写的是 %q，代码里是 %q", spec.Name, documented,
+				docstest.ConfirmMark(spec.RequiresConfirmation, spec.MayRequireConfirmation))
 		}
 	}
 	if unknown := brain.UnknownTools(slices.Sorted(maps.Keys(table)), kit.toolbox); len(unknown) > 0 {

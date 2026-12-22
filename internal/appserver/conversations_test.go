@@ -368,7 +368,7 @@ func TestChatActivityAndConfirmationCard(t *testing.T) {
 		}
 	}
 	if status != 200 || !slices.Contains(kinds, "tool_started") || !slices.Contains(kinds, "tool_finished") || confirmation == nil ||
-		confirmation["action_id"] != "act_1" || confirmation["open"] != true || kinds[len(kinds)-1] != "done" {
+		confirmation["action_id"] != "act_1" || confirmation["open"] != true || !strings.Contains(confirmation["label"].(string), "参数 ids，「[3]」") || kinds[len(kinds)-1] != "done" {
 		t.Fatalf("事件流：%d %v", status, events)
 	}
 	if slices.Contains(tools.called(), "delete_note") {
@@ -387,6 +387,9 @@ func TestChatActivityAndConfirmationCard(t *testing.T) {
 		}
 		if block["type"] == "confirmation" {
 			open = block["confirmation"].(map[string]any)["open"]
+			if label := block["confirmation"].(map[string]any)["label"]; label != confirmation["label"] {
+				t.Errorf("重新打开对话，卡片上还是写清要做什么：%v", label)
+			}
 		}
 	}
 	if len(labels) != 2 || labels[0] != "搜索：笔记" || open != true {

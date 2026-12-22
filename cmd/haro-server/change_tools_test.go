@@ -33,9 +33,15 @@ func callTool(t *testing.T, ctx context.Context, kit tooling, name string, argum
 	return out, nil
 }
 
+// mustCall 调一个工具；它说要先问主人时，照要动的几条点头再调一次。
 func mustCall(t *testing.T, ctx context.Context, kit tooling, name string, arguments map[string]any) map[string]any {
 	t.Helper()
 	out, err := callTool(t, ctx, kit, name, arguments)
+	var needed *brain.ConfirmationNeeded
+	if errors.As(err, &needed) {
+		out, err = callTool(t, brain.WithConfirmation(ctx, brain.Confirmation{ActionID: "act_1", Tool: name, Person: brain.SpeakerFrom(ctx),
+			Items: needed.Items}), kit, name, arguments)
+	}
 	if err != nil {
 		t.Fatalf("%s：%v", name, err)
 	}
@@ -115,8 +121,7 @@ func TestDeletedOccurrenceCanBeFoundAndRestored(t *testing.T) {
 	kit := fullTooling(t)
 	owner := speaking(t, "主人")
 	id := dig(mustCall(t, owner, kit, tools.AddCalendarEventTool, map[string]any{"title": "例会", "start": "2099-01-01T10:00:00+09:00", "rrule": "FREQ=WEEKLY"}), "event", "id")
-	confirmed := brain.WithConfirmation(owner, brain.Confirmation{ActionID: "act_1", Tool: tools.DeleteCalendarEventTool, Person: "主人"})
-	mustCall(t, confirmed, kit, tools.DeleteCalendarEventTool, map[string]any{"id": id, "scope": "this", "at": "2099-01-08T10:00:00+09:00"})
+	mustCall(t, owner, kit, tools.DeleteCalendarEventTool, map[string]any{"id": id, "scope": "this", "at": "2099-01-08T10:00:00+09:00"})
 	deleted := mustCall(t, owner, kit, tools.ListChangesTool, nil)["changes"].([]any)[0]
 	if before, _ := dig(deleted, "before", "start").(string); !strings.Contains(before, "2099-01-0") || strings.Contains(before, "2099-01-01") || dig(deleted, "after") != nil {
 		t.Errorf("删的是 8 号那次：%v", deleted)
@@ -165,9 +170,7 @@ func TestOnlyTheOwnerChangesThings(t *testing.T) {
 		if out, err := callTool(t, stranger, kit, c.tool, c.arguments); !errors.Is(err, brain.ErrOwnerOnly) {
 			t.Errorf("%s：没认出本人也做了：%v %v", c.tool, out, err)
 		}
-		if _, err := callTool(t, owner, kit, c.tool, c.arguments); err != nil {
-			t.Errorf("%s：对照，本人能做：%v", c.tool, err)
-		}
+		mustCall(t, owner, kit, c.tool, c.arguments) // 对照：本人能做
 	}
 }
 

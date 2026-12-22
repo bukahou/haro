@@ -234,6 +234,11 @@ func (k *Keeper) List(ctx context.Context, person string, before int64, withForg
 	return listing, err
 }
 
+// Notes 取 person 看得到的这几条（忘掉的也在里面；没有的不出现）。
+func (k *Keeper) Notes(ctx context.Context, person string, ids []int64) ([]notes.Note, error) {
+	return k.notes.Get(ctx, person, ids)
+}
+
 // Forget 忘掉一条（软删除，可以恢复）；看不到或已经忘了返回 notes.ErrNotFound。
 func (k *Keeper) Forget(ctx context.Context, person string, id int64) (notes.Note, error) {
 	k.changing.Lock()

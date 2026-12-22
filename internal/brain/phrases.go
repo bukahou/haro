@@ -51,14 +51,37 @@ const (
 	PhraseCardCancel  = "card_cancel"
 	// {name}：这个人的连接器授权过期了、被撤销了（要在 App 或网页的连接器里重新接入）
 	PhraseConnectorReauthorize = "connector_reauthorize"
+	// 要主人确认的操作念给他听：{action}（工具说明）、{items}（动哪几条）；几条一起时还有 {count}
+	PhraseConfirmAction  = "confirm_action"
+	PhraseConfirmActions = "confirm_actions"
+	PhraseConfirmLabel   = "confirm_label" // 卡片上的一行：{action} {items}
+	// 要确认的一条怎么写（App 的卡片、念给主人听共用）：日期（{year} {month} {day}）、金额、重复的动到哪、外部服务的名字和工具、
+	// 参数的名字、太长的截短（{text} {total}）、一条里几项之间、几条之间的分隔
+	PhraseItemDate        = "item_date"
+	PhraseItemDateYear    = "item_date_year"
+	PhraseItemAmount      = "item_amount"
+	PhraseItemScopeThis   = phraseItemScope + "this"
+	PhraseItemScopeFuture = phraseItemScope + "future"
+	PhraseItemScopeAll    = phraseItemScope + "all"
+	PhraseItemService     = "item_service"
+	PhraseItemServiceTool = "item_service_tool"
+	PhraseItemArgument    = "item_argument"
+	PhraseItemCut         = "item_cut"
+	PhraseItemComma       = "item_comma"
+	PhraseItemSeparator   = "item_separator"
 )
+
+// phraseItemScope 后面接 ActionItem.Scope 就是那句的键。
+const phraseItemScope = "item_scope_"
 
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerDone, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
-	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback}
+	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback,
+	PhraseConfirmAction, PhraseConfirmActions, PhraseConfirmLabel, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
+	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator}
 
 // Phrases 是每种语言的固定的话：语种（识别给的，例如 zh、ja、en）→ 键 → 话。Default 是没有这种语言时用的。
 type Phrases struct {

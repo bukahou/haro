@@ -110,6 +110,11 @@ func TestWritingToolsNeedConfirmation(t *testing.T) {
 	if _, err := service.SetTools(t.Context(), caller, connector.ID, map[string]bool{"send_mail": true}); err != nil {
 		t.Fatal(err)
 	}
+	for _, spec := range service.SpecsFor(caller) { // 问主人时写的服务名：自己填地址接的写明真正的主机，后面才是它自称的名字
+		if spec.Service != "127.0.0.1 (mail)" || spec.ServiceTool != strings.TrimPrefix(spec.Name, "mcp_") || spec.Outside != brain.OutsideAlways {
+			t.Errorf("%s：%q %q %q", spec.Name, spec.Service, spec.ServiceTool, spec.Outside)
+		}
+	}
 	if _, err := service.CallFor(verified(t.Context()), caller, brain.ToolCall{Name: "mcp_send_mail"}); !errors.Is(err, brain.ErrNotConfirmed) || sent.Load() != 0 {
 		t.Errorf("没确认就发信：执行了 %d 次，%v", sent.Load(), err)
 	}

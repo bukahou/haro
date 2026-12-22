@@ -12,15 +12,29 @@ import (
 // ToolTableHeading 是 architecture.md 里工具表所在小节的标题。
 const ToolTableHeading = "### 工具"
 
-// confirmMark 是工具表第二列「过确认闸」里的记号：有它 = 这个工具执行前要主人的声音 + 有时效的确认；空着 = 不用。
-const confirmMark = "✓"
+// 工具表第二列「过确认闸」里的记号（要主人的声音 + 有时效的确认）：每次都要、有时要；空着 = 不用。
+const (
+	AlwaysConfirms    = "✓"
+	SometimesConfirms = "有时"
+)
+
+// ConfirmMark 是一个工具在表里该写的记号。
+func ConfirmMark(always, sometimes bool) string {
+	switch {
+	case always:
+		return AlwaysConfirms
+	case sometimes:
+		return SometimesConfirms
+	}
+	return ""
+}
 
 // toolName 匹配表格第一列里用反引号括起来的工具名。
 var toolName = regexp.MustCompile("`([a-z_]+)`")
 
-// ToolTable 读 path（architecture.md）里 ToolTableHeading 下面第一张表：工具名 → 要不要过确认闸。
-// 第一列是一个或几个用反引号括起来的工具名，第二列是 confirmMark 或空着；格式不对、名字重复时测试失败。
-func ToolTable(t testing.TB, path string) map[string]bool {
+// ToolTable 读 path（architecture.md）里 ToolTableHeading 下面第一张表：工具名 → 「过确认闸」的记号。
+// 第一列是一个或几个用反引号括起来的工具名，第二列是 AlwaysConfirms、SometimesConfirms 或空着；格式不对、名字重复时测试失败。
+func ToolTable(t testing.TB, path string) map[string]string {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -30,7 +44,7 @@ func ToolTable(t testing.TB, path string) map[string]bool {
 	if !found {
 		t.Fatalf("%s 里没有小节「%s」", path, ToolTableHeading)
 	}
-	table := map[string]bool{}
+	table := map[string]string{}
 	rows := 0
 	for line := range strings.Lines(section) {
 		line = strings.TrimSpace(line)
@@ -48,13 +62,11 @@ func ToolTable(t testing.TB, path string) map[string]bool {
 		if len(cells) < 2 {
 			t.Fatalf("%s 工具表的这一行少了「过确认闸」那一列：%s", path, line)
 		}
-		var confirm bool
-		switch mark := strings.TrimSpace(cells[1]); mark {
-		case confirmMark:
-			confirm = true
-		case "":
+		mark := strings.TrimSpace(cells[1])
+		switch mark {
+		case AlwaysConfirms, SometimesConfirms, "":
 		default:
-			t.Fatalf("%s 工具表第二列只能是 %s 或空着，现在是 %q：%s", path, confirmMark, mark, line)
+			t.Fatalf("%s 工具表第二列只能是 %s、%s 或空着，现在是 %q：%s", path, AlwaysConfirms, SometimesConfirms, mark, line)
 		}
 		names := toolName.FindAllStringSubmatch(cells[0], -1)
 		if len(names) == 0 {
@@ -64,7 +76,7 @@ func ToolTable(t testing.TB, path string) map[string]bool {
 			if _, dup := table[name[1]]; dup {
 				t.Fatalf("%s 工具表里 %s 写了两次", path, name[1])
 			}
-			table[name[1]] = confirm
+			table[name[1]] = mark
 		}
 	}
 	if len(table) == 0 {

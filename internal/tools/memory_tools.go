@@ -22,6 +22,7 @@ type MemoryDesk interface {
 	Update(ctx context.Context, person string, id int64, content *string, carry *memory.Carry) (memory.Outcome, error)
 	Recall(ctx context.Context, person, query string) (memory.Recollection, error)
 	List(ctx context.Context, person string, before int64, withForgotten bool) (memory.Listing, error)
+	Notes(ctx context.Context, person string, ids []int64) ([]notes.Note, error)
 	Forget(ctx context.Context, person string, id int64) (notes.Note, error)
 	Restore(ctx context.Context, person string, id int64) (notes.Note, error)
 	Residents(ctx context.Context, person string) (memory.ResidentUsage, error)
@@ -37,7 +38,7 @@ const (
 	RestoreMemoryTool = "restore_memory"
 )
 
-// MemoryTools 是长期记忆的六个工具（v10，记事已并进来）：记住、按意思找、列出、改、忘掉（会破坏，过确认闸）、恢复。
+// MemoryTools 是长期记忆的六个工具（v10，记事已并进来）：记住、按意思找、列出、改、忘掉（能找回，有时要先问主人，见 AddRemovalTool）、恢复。
 // 来源（主人让记的 / 你觉得该记的）和要不要一直带着由模型判断，代码不看内容；找哪一条、相关不相关也由模型判断。
 // 按人：只看得到、只改得了自己的和全家共用的。时间按 location 写给模型看。
 func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) Builtin {
@@ -132,15 +133,25 @@ func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) 
 				}
 				return out, nil
 			})
-		AddTool(server, &mcp.Tool{Name: ForgetTool, Annotations: Destructive,
+		AddRemovalTool(server, &mcp.Tool{Name: ForgetTool,
 			Description: "按编号忘掉记住的事（可以恢复），一次可以多条。先用 " + RecallTool + " 或 " + ListMemoriesTool + " 找到编号。" +
 				"结果里 not_found 是没有的编号，要如实告诉主人。"},
-			func(ctx context.Context, in forgetInput) (forgetOutput, error) {
+			func(ctx context.Context, in forgetInput) ([]brain.ActionItem, error) {
 				if len(in.IDs) == 0 {
-					return forgetOutput{}, brain.InvalidArguments(errors.New("ids 不能为空：要说清楚忘掉哪几条"))
+					return nil, brain.InvalidArguments(errors.New("ids 不能为空：要说清楚忘掉哪几条"))
 				}
+				found, err := desk.Notes(ctx, brain.SpeakerFrom(ctx), uniqueIDs(in.IDs))
+				var items []brain.ActionItem
+				for _, note := range found {
+					if note.DeletedAt.IsZero() {
+						items = append(items, memoryItem(note))
+					}
+				}
+				return items, err
+			},
+			func(ctx context.Context, in forgetInput) (forgetOutput, error) {
 				out := forgetOutput{Forgotten: []memoryJSON{}, NotFound: []int64{}}
-				for _, id := range in.IDs {
+				for _, id := range uniqueIDs(in.IDs) {
 					note, err := desk.Forget(ctx, brain.SpeakerFrom(ctx), id)
 					switch {
 					case errors.Is(err, notes.ErrNotFound):
@@ -278,6 +289,9 @@ type forgetOutput struct {
 	Forgotten []memoryJSON `json:"forgotten"`
 	NotFound  []int64      `json:"not_found"`
 }
+
+// memoryItem 是给主人看的一条记忆。
+func memoryItem(note notes.Note) brain.ActionItem { return brain.ActionItem{Label: note.Content} }
 
 func memoryView(note notes.Note, location *time.Location) memoryJSON {
 	view := memoryJSON{ID: note.ID, Content: note.Content, Source: string(note.Source), Shared: note.Person == "",

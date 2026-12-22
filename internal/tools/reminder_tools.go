@@ -33,7 +33,7 @@ const (
 	RestoreReminderTool = "restore_reminder"
 )
 
-// ReminderTools 是提醒的五个工具：定、查、改、取消（会破坏，过确认闸）、恢复。时间由模型算好交来（多少秒以后，或带时区的
+// ReminderTools 是提醒的五个工具：定、查、改、取消（能找回，有时要先问主人，见 AddRemovalTool）、恢复。时间由模型算好交来（多少秒以后，或带时区的
 // RFC 3339），重复规则用 RFC 5545 的 RRULE；代码只校验和推算，不理解「明早」「每周一」这样的话。
 // 提醒按人记：只能查、取消、恢复自己的。
 func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
@@ -116,15 +116,27 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				}
 				return reminderOutput{Reminder: reminderView(reminder, desk)}, nil
 			})
-		AddTool(server, &mcp.Tool{Name: CancelReminderTool, Annotations: Destructive,
+		AddRemovalTool(server, &mcp.Tool{Name: CancelReminderTool,
 			Description: "按编号取消提醒（取消后可以恢复），一次可以取消多个。先用 " + ListRemindersTool + " 找到编号。" +
 				"结果里 not_found 是没有的编号，要如实告诉主人。"},
-			func(ctx context.Context, in cancelRemindersInput) (cancelRemindersOutput, error) {
+			func(ctx context.Context, in cancelRemindersInput) ([]brain.ActionItem, error) {
 				if len(in.IDs) == 0 {
-					return cancelRemindersOutput{}, brain.InvalidArguments(errors.New("ids 不能为空：要说清楚取消哪几个"))
+					return nil, brain.InvalidArguments(errors.New("ids 不能为空：要说清楚取消哪几个"))
 				}
+				listing, err := desk.List(ctx, brain.SpeakerFrom(ctx), false)
+				var items []brain.ActionItem
+				for _, id := range uniqueIDs(in.IDs) {
+					for _, reminder := range listing.Active {
+						if reminder.ID == id {
+							items = append(items, reminderItem(reminder))
+						}
+					}
+				}
+				return items, err
+			},
+			func(ctx context.Context, in cancelRemindersInput) (cancelRemindersOutput, error) {
 				out := cancelRemindersOutput{Cancelled: []reminderJSON{}, NotFound: []int64{}}
-				for _, id := range in.IDs {
+				for _, id := range uniqueIDs(in.IDs) {
 					reminder, err := desk.Cancel(ctx, brain.SpeakerFrom(ctx), id)
 					logger.Info("取消提醒", "id", id, "err", err)
 					switch {
@@ -153,6 +165,15 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				return reminderOutput{Reminder: reminderView(reminder, desk)}, nil
 			})
 	}
+}
+
+// reminderItem 是给主人看的一条提醒；取消重复的是整个都不再响。
+func reminderItem(reminder reminders.Reminder) brain.ActionItem {
+	item := brain.ActionItem{Label: reminder.Text, At: reminder.NextAt}
+	if reminder.Rule != "" {
+		item.Scope = calendar.ScopeAll
+	}
+	return item
 }
 
 // reminderTime 解析提醒的时间；没填是零值。

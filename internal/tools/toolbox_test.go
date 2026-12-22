@@ -46,7 +46,7 @@ func echoTools(server *mcp.Server) {
 func confirmations(box *Toolbox) map[string]bool {
 	needs := map[string]bool{}
 	for _, spec := range box.Specs() {
-		needs[spec.Name] = spec.RequiresConfirmation
+		needs[spec.Name] = spec.RequiresConfirmation || spec.MayRequireConfirmation
 	}
 	return needs
 }
@@ -216,6 +216,17 @@ func confirmedFor(tool string) context.Context {
 	return brain.WithConfirmation(brain.WithVoiceVerified(context.Background(), true), brain.Confirmation{ActionID: "act_1", Tool: tool, Person: "主人"})
 }
 
+// agreed 是主人看过要动的几条、点了头以后的 ctx：先不带确认调一次，拿到要问主人的内容，再照它带上确认（确认闸就是这样做的）。
+func agreed(t *testing.T, box *Toolbox, tool string, arguments map[string]any) context.Context {
+	t.Helper()
+	_, err := box.Call(brain.WithTurnGuard(ownerTurn(), brain.NewTurnGuard(true)), brain.ToolCall{Name: tool, Arguments: arguments})
+	var needed *brain.ConfirmationNeeded
+	if !errors.As(err, &needed) {
+		t.Fatalf("%s：要先问主人，带上要动的几条：%v", tool, err)
+	}
+	return brain.WithConfirmation(ownerTurn(), brain.Confirmation{ActionID: "act_1", Tool: tool, Person: "主人", Items: needed.Items})
+}
+
 // openMemory 建一个只在内存里的长期记忆（不按意思找：工具的测试不用嵌入服务）。
 func openMemory(t *testing.T) (*memory.Keeper, notes.Repository) {
 	t.Helper()
@@ -259,7 +270,7 @@ func TestDestructiveToolNeedsConfirmation(t *testing.T) {
 	if list, _, err := store.List(ctx, "主人", 0, 10); err != nil || len(list) != 1 {
 		t.Fatalf("没确认的忘掉不该执行：%v %v", list, err)
 	}
-	forgotten, err := callJSONWith[forgetOutput](t, brain.WithSpeaker(confirmedFor(ForgetTool), "主人"), box, ForgetTool, forget)
+	forgotten, err := callJSONWith[forgetOutput](t, agreed(t, box, ForgetTool, forget), box, ForgetTool, forget)
 	if err != nil || len(forgotten.Forgotten) != 1 {
 		t.Errorf("带着主人的确认应能忘掉：%+v %v", forgotten, err)
 	}
@@ -313,8 +324,8 @@ func TestMemoryTools(t *testing.T) {
 	if err != nil || len(recalled.Memories) == 0 || recalled.Note == "" || len(recalled.Conversations) != 0 {
 		t.Errorf("没配嵌入服务：给最近的并写明，对话查不了：%+v %v", recalled, err)
 	}
-	forgotten, err := callJSONWith[forgetOutput](t, brain.WithSpeaker(confirmedFor(ForgetTool), "主人"), box, ForgetTool,
-		map[string]any{"ids": []any{ids[1], 999}})
+	forget := map[string]any{"ids": []any{ids[1], 999, ids[1]}}
+	forgotten, err := callJSONWith[forgetOutput](t, agreed(t, box, ForgetTool, forget), box, ForgetTool, forget)
 	if err != nil || len(forgotten.Forgotten) != 1 || len(forgotten.NotFound) != 1 || forgotten.NotFound[0] != 999 {
 		t.Errorf("forget：忘掉有的、没有的写进 not_found：%+v %v", forgotten, err)
 	}

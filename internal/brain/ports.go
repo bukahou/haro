@@ -281,9 +281,17 @@ type ToolSpec struct {
 	RequiresConfirmation bool            // 会删除或修改数据（MCP destructiveHint）：执行前要用户口头确认
 	ReadOnly             bool            // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
 	Outside              OutsideContent  // 结果会不会带回别人写的内容
+	// MayRequireConfirmation：有时要先问主人（能找回的删除、取消）：要不要问由工具在动手之前判断（AllowRemoval），要问时交回
+	// *ConfirmationNeeded。和 RequiresConfirmation（每次都问，工具不用自己说）只会有一个
+	MayRequireConfirmation bool
+	// Service、ServiceTool：连接器的工具是哪个外部服务的（给主人看的名字）、服务那边叫什么。自带的工具为空
+	Service, ServiceTool string
 	// Timeout 是这个工具单次执行最多多久（例如连接器连的外部服务比自带的工具慢）；0 = 会话的 ToolTimeout
 	Timeout time.Duration
 }
+
+// confirmable 判断这个工具会不会要主人确认（每次，或者有时）。
+func (s ToolSpec) confirmable() bool { return s.RequiresConfirmation || s.MayRequireConfirmation }
 
 // ToolCall 是模型发起的一次工具调用。ID 在一次会话内唯一（模型没给时由服务端补上），
 // 用来把调用和结果对上；各家模型对 ID 格式的要求不同，由适配器按目标模型重写。

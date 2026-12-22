@@ -215,12 +215,12 @@ func TestDeleteCalendarEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	confirmed := brain.WithConfirmation(ownerTurn(), brain.Confirmation{ActionID: "act_1", Tool: DeleteCalendarEventTool, Person: "主人"})
+	whole := map[string]any{"id": gym.Event.ID, "scope": "all"}
 	once := map[string]any{"id": gym.Event.ID, "scope": "this", "at": "2026-12-08T19:00:00+09:00"}
 	if _, err := callJSONWith[deleteCalendarEventOutput](t, ownerTurn(), box, DeleteCalendarEventTool, once); !errors.Is(err, brain.ErrNotConfirmed) {
 		t.Fatalf("删要主人确认：%v", err)
 	}
-	if out, err := callJSONWith[deleteCalendarEventOutput](t, confirmed, box, DeleteCalendarEventTool, once); err != nil || !out.Deleted {
+	if out, err := callJSONWith[deleteCalendarEventOutput](t, agreed(t, box, DeleteCalendarEventTool, once), box, DeleteCalendarEventTool, once); err != nil || !out.Deleted {
 		t.Fatalf("只删一次：%+v %v", out, err)
 	}
 	listed, _ := callJSONWith[listCalendarOutput](t, ownerTurn(), box, ListCalendarTool,
@@ -235,11 +235,11 @@ func TestDeleteCalendarEvent(t *testing.T) {
 		"重复的没说删哪几次":  {"id": gym.Event.ID},
 		"那天没有这一次":    {"id": gym.Event.ID, "scope": "this", "at": "2026-12-09T19:00:00+09:00"},
 	} {
-		if _, err := callJSONWith[deleteCalendarEventOutput](t, confirmed, box, DeleteCalendarEventTool, arguments); !errors.Is(err, brain.ErrInvalidArguments) {
+		if _, err := callJSONWith[deleteCalendarEventOutput](t, ownerTurn(), box, DeleteCalendarEventTool, arguments); !errors.Is(err, brain.ErrInvalidArguments) {
 			t.Errorf("%s：%v", name, err)
 		}
 	}
-	if _, err := callJSONWith[deleteCalendarEventOutput](t, confirmed, box, DeleteCalendarEventTool, map[string]any{"id": gym.Event.ID, "scope": "all"}); err != nil {
+	if _, err := callJSONWith[deleteCalendarEventOutput](t, agreed(t, box, DeleteCalendarEventTool, whole), box, DeleteCalendarEventTool, whole); err != nil {
 		t.Fatal(err)
 	}
 	if listed, _ := callJSONWith[listCalendarOutput](t, ownerTurn(), box, ListCalendarTool,

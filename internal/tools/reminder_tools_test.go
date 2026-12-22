@@ -71,8 +71,7 @@ func TestReminderToolsCancelAndRestore(t *testing.T) {
 	if _, err := box.Call(ownerTurn(), brain.ToolCall{Name: CancelReminderTool, Arguments: cancel}); !errors.Is(err, brain.ErrNotConfirmed) {
 		t.Fatalf("没确认不该取消：%v", err)
 	}
-	confirmed := brain.WithSpeaker(confirmedFor(CancelReminderTool), "主人")
-	cancelled, err := callJSONWith[cancelRemindersOutput](t, confirmed, box, CancelReminderTool, cancel)
+	cancelled, err := callJSONWith[cancelRemindersOutput](t, agreed(t, box, CancelReminderTool, cancel), box, CancelReminderTool, cancel)
 	if err != nil || len(cancelled.Cancelled) != 1 || len(cancelled.NotFound) != 1 || cancelled.NotFound[0] != 99 {
 		t.Fatalf("取消：%+v %v", cancelled, err)
 	}
