@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/tools"
@@ -101,7 +103,7 @@ func TestBrokenOptionalDatabasesOnlyCloseTheirFeature(t *testing.T) {
 	for _, name := range []string{dataConnectors, dataResearch, dataExpenses} {
 		refused := false
 		for _, place := range kit.personData {
-			refused = refused || place.Name == name && place.Data.ErasePerson(t.Context(), "account:a1") != nil
+			refused = refused || place.Name == name && errors.Is(place.Data.ErasePerson(t.Context(), "account:a1"), accounts.ErrPlaceClosed)
 		}
 		if !refused {
 			t.Errorf("%s 删不了，应报错", name)
