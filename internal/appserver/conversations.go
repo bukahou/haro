@@ -347,7 +347,7 @@ func (s *Server) RetryConfirmation(ctx context.Context, request appapi.RetryConf
 		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil), nil
 	case errors.Is(err, brain.ErrCannotRetry):
 		s.logger.Info("过期的操作没能重新提出来", "action", request.ActionId, "err", err)
-		return s.fail(ctx, http.StatusConflict, appapi.ErrorCodeConflict, nil), nil
+		return s.conflict(ctx, s.texts.say(s.languageOf(ctx), "confirmation.cannot_retry", nil)), nil
 	case err != nil:
 		return s.internalError(ctx, "重新提出要确认的操作", err), nil
 	}
@@ -391,7 +391,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
 		return
 	case errors.Is(err, chat.ErrBusy):
-		s.writeProblem(w, r, http.StatusConflict, appapi.ErrorCodeConflict, nil)
+		_ = s.conflict(r.Context(), s.texts.say(s.languageOf(r.Context()), "conversation.answering", nil)).write(w)
 		return
 	case err != nil:
 		s.logger.Error("开一轮打字出错", "err", err)
@@ -425,7 +425,7 @@ func (s *Server) decideConfirmation(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
 		return
 	case errors.Is(err, chat.ErrBusy):
-		s.writeProblem(w, r, http.StatusConflict, appapi.ErrorCodeConflict, nil)
+		_ = s.conflict(r.Context(), s.texts.say(s.languageOf(r.Context()), "conversation.answering", nil)).write(w)
 		return
 	case err != nil:
 		s.logger.Error("开一轮（点确认卡片）出错", "err", err)

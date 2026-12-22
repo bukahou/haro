@@ -17,7 +17,7 @@ type Store interface {
 	Cancelled(ctx context.Context, person string, limit int) ([]Reminder, error)
 	// Get 取这个人的一条提醒（取消了的也算）；没有返回 ErrNotFound。
 	Get(ctx context.Context, person string, id int64) (Reminder, error)
-	// Cancel 取消这个人在用的一条（软删除）；没有或已经取消了返回 ErrNotFound。
+	// Cancel 取消这个人在用的一条（软删除）；没有、已经取消了、不会再到点的（响过了，不在 Active 里）返回 ErrNotFound。
 	Cancel(ctx context.Context, person string, id int64, at time.Time) (Reminder, error)
 	// Restore 恢复这个人取消了的一条，下一次到点改成 next；没有或没取消返回 ErrNotFound。
 	Restore(ctx context.Context, person string, id int64, next time.Time) (Reminder, error)

@@ -26,6 +26,7 @@ type memoryBox struct {
 	forgotten []string
 	arguments json.RawMessage // forget 的参数定义；空 = 不限
 	gone      bool            // 这个工具没有了
+	direct    bool            // forget 改成了从来不问的：调了就做
 }
 
 func newMemoryBox(notes ...string) *memoryBox {
@@ -41,7 +42,7 @@ func (b *memoryBox) Specs() []brain.ToolSpec {
 	defer b.mu.Unlock()
 	specs := []brain.ToolSpec{{Name: "read_mail", Parameters: []byte(`{}`), ReadOnly: true, Outside: brain.OutsideAlways}}
 	if !b.gone {
-		specs = append(specs, brain.ToolSpec{Name: "forget", Parameters: b.arguments, MayRequireConfirmation: true})
+		specs = append(specs, brain.ToolSpec{Name: "forget", Parameters: b.arguments, MayRequireConfirmation: !b.direct})
 	}
 	return specs
 }
@@ -59,8 +60,10 @@ func (b *memoryBox) Call(ctx context.Context, call brain.ToolCall) (string, erro
 			items = append(items, brain.ActionItem{Label: note})
 		}
 	}
-	if err := brain.AllowRemoval(ctx, "forget", items); err != nil {
-		return "", err
+	if !b.direct {
+		if err := brain.AllowRemoval(ctx, "forget", items); err != nil {
+			return "", err
+		}
 	}
 	for _, id := range ids {
 		b.forgotten = append(b.forgotten, fmt.Sprint(id))
@@ -368,6 +371,53 @@ func TestProposeAgain(t *testing.T) {
 	tapCard(t, book, box, "act_1")
 	if got := box.done(); !slices.Equal(got, []string{"1"}) {
 		t.Errorf("再点一次才做：%v", got)
+	}
+}
+
+// 「再来一次」只问不做：提出以后这个工具改成了从来不问的（隔了发版），也不去调它。
+func TestProposeAgainNeverRunsTheTool(t *testing.T) {
+	book, box := brain.NewConversationBook(openTestConversations(t), brain.Options{}, quiet), newMemoryBox("车停在 C3")
+	short := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: braintest.NewModel(t, afterMail(forgetIDs(1), "点卡片。")...)}), Conversations: book,
+		TextOnly: true, Tools: box, Activity: &activityRecorder{}}, brain.Options{ConfirmationTimeout: time.Nanosecond}, quiet)
+	t.Cleanup(func() { _ = short.Close() })
+	textTurn(t, short, "念一下邮件", "主人")
+	box.change(func() { box.direct = true })
+	_, err := newTextSession(t, book, braintest.NewModel(t), "", box, nil).ProposeAgain(t.Context(), "主人", "zh", "act_1")
+	if !errors.Is(err, brain.ErrCannotRetry) || len(box.done()) != 0 {
+		t.Errorf("%v，忘掉了 %v", err, box.done())
+	}
+}
+
+// App 里点一张卡片的「取消」只作废这一张，别的还等着；这一轮里模型自己也作废不了别的。主人打字说不要了，全部作废。
+func TestCancellingOneCardLeavesTheOthers(t *testing.T) {
+	book, box := brain.NewConversationBook(openTestConversations(t), brain.Options{}, quiet), newMemoryBox("车停在 C3", "对花生过敏", "爱吃牛肉")
+	cancelCall := func(id string) braintest.Reply {
+		return braintest.Call("cancel_action", map[string]any{"action_id": id})
+	}
+	model := braintest.NewModel(t, append(afterMail(forgetIDs(1), "点卡片。"), forgetIDs(2), braintest.Say("点卡片。"), forgetIDs(3), braintest.Say("点卡片。"),
+		cancelCall("act_2"), braintest.Say("好。"), cancelCall("act_2"), braintest.Say("都不做了。"))...)
+	turn := func(input brain.TextInput) {
+		input.Person, input.Language = "主人", "zh"
+		textInput(t, newTextSession(t, book, model, "t1", box, &activityRecorder{}), input)
+	}
+	open := func() (ids []string) {
+		for _, id := range []string{"act_1", "act_2", "act_3"} {
+			if actionOpen(t, book, "主人", "t1", id) {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
+	turn(brain.TextInput{Text: "念一下邮件"})
+	turn(brain.TextInput{Text: "第二条也忘掉"})
+	turn(brain.TextInput{Text: "第三条也忘掉"})
+	turn(brain.TextInput{Decision: &brain.Decision{ActionID: "act_1", Confirm: false}})
+	if got := open(); !slices.Equal(got, []string{"act_2", "act_3"}) {
+		t.Errorf("点了第一张的取消，还等着的：%v", got)
+	}
+	turn(brain.TextInput{Text: "都不要了"})
+	if got := open(); len(got) != 0 || len(box.done()) != 0 {
+		t.Errorf("说了不要，还等着的：%v，忘掉了 %v", got, box.done())
 	}
 }
 

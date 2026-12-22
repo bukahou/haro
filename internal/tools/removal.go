@@ -60,7 +60,7 @@ func markAskedSometimes(tool *mcp.Tool) {
 }
 
 // AddRemovalTool 注册一个能找回的删除、取消工具。describe 按参数取出要动的几条（给主人看的就是它）：编号没有的不算；一条都没有时
-// 照样执行 run（由它说明没找到，或者这次其实不删东西）。
+// 照样执行 run（由它说明没找到，或者这次其实不删东西）；只来问的（brain.AskOnly）怎样都不执行。
 func AddRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe func(context.Context, In) ([]brain.ActionItem, error),
 	run func(context.Context, In) (Out, error)) {
 	tool.Annotations = Destructive
@@ -75,7 +75,7 @@ func AddRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe fu
 		if len(items) > maxRemovedAtOnce {
 			return nothing, brain.InvalidArguments(fmt.Errorf("一次最多 %d 条：分几次来", maxRemovedAtOnce))
 		}
-		if len(items) > 0 {
+		if len(items) > 0 || brain.AskOnly(ctx) {
 			if err := brain.AllowRemoval(ctx, tool.Name, items); err != nil {
 				return nothing, err
 			}

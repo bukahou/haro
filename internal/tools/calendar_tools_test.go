@@ -28,7 +28,14 @@ func newCalendarBoxAt(t *testing.T, now time.Time) *Toolbox {
 // newCalendarBoxWithService 同 newCalendarBoxAt，另外交出背后的日历（测试直接往里放手机日历同步来的）。
 func newCalendarBoxWithService(t *testing.T, now time.Time) (*Toolbox, *calendar.Service) {
 	t.Helper()
-	ctx, location := context.Background(), now.Location()
+	box, service, _ := newCalendarBoxOn(t, now.Location(), func() time.Time { return now })
+	return box, service
+}
+
+// newCalendarBoxOn 同上，现在几点由 clock 说，另外交出提醒的库（测试标成响过了）。
+func newCalendarBoxOn(t *testing.T, location *time.Location, clock func() time.Time) (*Toolbox, *calendar.Service, reminders.Store) {
+	t.Helper()
+	ctx := context.Background()
 	reminderStore, err := reminders.OpenSQLite(ctx, "")
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +50,6 @@ func newCalendarBoxWithService(t *testing.T, now time.Time) (*Toolbox, *calendar
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock := func() time.Time { return now }
 	scheduler := reminders.NewScheduler(reminderStore, nobody{}, reminders.SchedulerOptions{Location: location, Now: clock}, quietLogger)
 	service := calendar.NewService(store, calendar.Options{Scheduler: scheduler, Location: location, Now: clock, Logger: quietLogger, Phrases: phrases.Say,
 		Defaults: calendar.DefaultAlerts{Lead: time.Hour, AllDayDays: 1, AllDayTime: 20 * time.Hour}, Conflicts: calendar.ConflictLimits{Days: 60, Listed: 3}})
@@ -54,7 +60,7 @@ func newCalendarBoxWithService(t *testing.T, now time.Time) (*Toolbox, *calendar
 		t.Fatal(err)
 	}
 	t.Cleanup(box.Close)
-	return box, service
+	return box, service, reminderStore
 }
 
 // 记日程：全天的（连着几天）、有钟点的、重复的；只认本人；记进去查得到、带编号；参数不对叫模型改。

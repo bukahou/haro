@@ -100,8 +100,8 @@ func (s *SQLiteStore) Get(ctx context.Context, person string, id int64) (Reminde
 }
 
 func (s *SQLiteStore) Cancel(ctx context.Context, person string, id int64, at time.Time) (Reminder, error) {
-	return s.change(ctx, person, id, `UPDATE reminders SET cancelled_at = ? WHERE person = ? AND id = ? AND cancelled_at IS NULL`,
-		at.Unix(), person, id)
+	return s.change(ctx, person, id, `UPDATE reminders SET cancelled_at = ? WHERE person = ? AND id = ? AND cancelled_at IS NULL
+		AND next_at IS NOT NULL`, at.Unix(), person, id)
 }
 
 func (s *SQLiteStore) Restore(ctx context.Context, person string, id int64, next time.Time) (Reminder, error) {

@@ -524,7 +524,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 			case confirmActionTool:
 				result = s.confirmAction(callCtx, record, call)
 			case cancelActionTool:
-				result = s.cancelAction(call)
+				result = s.cancelAction(record, call)
 			case endConversationTool:
 				record.endConversation = true
 				result = endConversationResult

@@ -479,8 +479,8 @@ func TestConfirmationCardStates(t *testing.T) {
 		items[0].(map[string]any)["label"] != "爱吃牛肉" || fmt.Sprint(items[1]) != "map[after:不吃牛肉 before:爱吃牛肉 detail:<nil> label:内容]" {
 		t.Errorf("%v", card)
 	}
-	if status, _ := f.owner(t, "POST", path+id+"/retry", ""); status != 409 {
-		t.Errorf("没过期的不能重来：%d", status)
+	if status, problem := f.owner(t, "POST", path+id+"/retry", ""); status != 409 || problem["code"] != "conflict" || !strings.HasPrefix(problem["detail"].(string), "这张卡片不能再来一次") {
+		t.Errorf("没过期的不能重来：%d %v", status, problem)
 	}
 	f.expire(t, id)
 	if got := f.cards(t, "confirmation", "")[0]; got["state"] != "expired" || got["can_retry"] != true || got["open"] != false {
@@ -720,6 +720,14 @@ func TestTurnEndingsAnsweringAndErasures(t *testing.T) {
 	for deadline := time.Now().Add(5 * time.Second); page()["answering"] != true; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("正在答的时候没说出来")
+		}
+	}
+	for path, body := range map[string]string{"messages": `{"text":"再问一句"}`, "confirmations/act_1": `{"decision":"cancel"}`} {
+		for language, want := range map[string]string{"zh": "上一句还在答", "ja": "まだ答えています", "en": "still being answered"} {
+			status, problem := f.owner(t, "POST", "/api/v1/conversations/voice/"+path, body, "Accept-Language", language)
+			if detail, _ := problem["detail"].(string); status != 409 || problem["code"] != "conflict" || !strings.Contains(detail, want) {
+				t.Errorf("%s（%s）：%d %v", path, language, status, problem)
+			}
 		}
 	}
 

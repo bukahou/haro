@@ -24,7 +24,7 @@ import (
 //  4. confirm_action → 再核对：还在等确认、没过期、是之后的一轮、这次醒着的时候念给主人听过、这一轮说话的是登记过的人、
 //     参数还合工具现在的定义 → 取走（只有一处取得到）、用当初存下的参数执行（不用模型这次给的），执行时带上主人的确认
 //     （Confirmation，经 ctx）；要动的东西这中间变了就不做、重新问。执行失败时交回 failed，不算做成。
-//     cancel_action → 作废，同一个人其他待确认的一并作废。过期的自动作废。
+//     cancel_action → 作废，同一个人其他待确认的一并作废；在卡片上点的取消只作废那一张。过期的自动作废。
 // 只有「这一次允许」和「拒绝」，没有「以后都允许」。
 //
 // 执行方自己也守门（不假设上游拦过）：工具箱、连接器、提高月度上限都核对 ctx 里主人的确认，见不到就拒绝。
@@ -77,12 +77,40 @@ func (e *ConfirmationNeeded) Error() string {
 
 func (e *ConfirmationNeeded) Is(target error) bool { return target == ErrNotConfirmed }
 
+type askOnlyKey struct{}
+
+// WithAskOnly 标明这次调用只来问「要先问主人的话，动的是哪几条」（卡片上的「再来一次」）：有时才问的工具什么都不做，交回要动的几条
+// （ConfirmationNeeded），没有要动的就报错。
+func WithAskOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, askOnlyKey{}, true)
+}
+
+// AskOnly 判断这次调用是不是只来问的。
+func AskOnly(ctx context.Context) bool {
+	only, _ := ctx.Value(askOnlyKey{}).(bool)
+	return only
+}
+
+// errNothingToAsk：只来问的那次，没有要动的东西。
+var errNothingToAsk = errors.New("现在没有要动的东西")
+
+// answerAskOnly 是只来问的那次交回的：要动的几条，或者没有要动的。
+func answerAskOnly(items []ActionItem) error {
+	if len(items) == 0 {
+		return errNothingToAsk
+	}
+	return &ConfirmationNeeded{Reason: AskNoTurn, Items: items}
+}
+
 // MaxUnaskedRemovals 是一轮里一共删掉、取消几条以内不用先问（能找回的）。
 const MaxUnaskedRemovals = 3
 
 // AllowRemoval 是能找回的删除、取消的执行方在动手之前的核对，返回 nil 才能做：items 是要动的几条，从现在的数据里取。
 // 主人确认过、内容没变的，或者这一轮不用问的才行，要问的交回 *ConfirmationNeeded。允许的都算进这一轮删了几条。
 func AllowRemoval(ctx context.Context, tool string, items []ActionItem) error {
+	if AskOnly(ctx) {
+		return answerAskOnly(items)
+	}
 	guard, _ := ctx.Value(turnGuardKey{}).(*TurnGuard)
 	if confirmation, err := RequireConfirmation(ctx, tool, ""); err == nil {
 		if !sameItems(confirmation.Items, items) {
@@ -100,6 +128,9 @@ func AllowRemoval(ctx context.Context, tool string, items []ActionItem) error {
 // AllowChange 是不删东西、但会改东西的工具（记住、改）要不要先问主人的核对：主人确认过、要改的那一条没变的，或者模型看不到别人写的
 // 内容的才行。改成什么照当初存下的参数，不会变，不用再比（「十分钟后」这种写法，执行时算出来的时间会差一点）。
 func AllowChange(ctx context.Context, tool string, items []ActionItem) error {
+	if AskOnly(ctx) {
+		return answerAskOnly(items)
+	}
 	guard, _ := ctx.Value(turnGuardKey{}).(*TurnGuard)
 	if confirmation, err := RequireConfirmation(ctx, tool, ""); err == nil {
 		if !sameItems(recordsIn(confirmation.Items), recordsIn(items)) {
@@ -504,16 +535,20 @@ func (s *Session) handles(action ConfirmationRecord) bool {
 	return s.parts.TextOnly || action.Source == ViaTerminal
 }
 
-// cancelAction 执行 cancel_action：作废这个人在这条对话里待确认的操作（终端上只作废终端上提出的）。
-func (s *Session) cancelAction(call ToolCall) string {
+// cancelAction 执行 cancel_action：作废这个人在这条对话里待确认的操作（终端上只作废终端上提出的）。主人是在卡片上点的，只作废那一张：
+// 他说的是具体一件，别的还等着。
+func (s *Session) cancelAction(record *turnRecord, call ToolCall) string {
 	in, _ := DecodeArguments[actionInput](call.Arguments) // 编号不对也照样作废全部：主人说了不要
+	if decision := record.decision; decision != nil && in.ActionID != decision.ActionID {
+		return confirmationResult{Status: "refused", ActionID: in.ActionID, Note: "主人这次点的是另一张卡片：这一件没有作废，还等着他点。"}.text()
+	}
 	conversation, now := s.currentConversation(), time.Now()
 	open, err := conversation.confirmations.OpenConfirmations(conversation.Person(), conversation.Thread(), now)
 	dropped := 0
 	if err == nil {
 		var ids []string
 		for _, action := range open {
-			if s.handles(action) {
+			if s.handles(action) && (record.decision == nil || action.ActionID == record.decision.ActionID) {
 				ids = append(ids, action.ActionID)
 			}
 		}
@@ -555,11 +590,15 @@ func (s *Session) ProposeAgain(ctx context.Context, person, language, actionID s
 	}
 	spec, _ := s.specOf(call.Name)
 	items := s.itemsOf(spec, call)
-	if !spec.RequiresConfirmation { // 有时才问的：不带这一轮的记录去调，工具只会交回要动的几条、什么都不做（见 AllowRemoval）
-		_, err := s.parts.Tools.Call(WithVoiceVerified(WithSpeaker(ctx, person), true), call)
+	switch {
+	case spec.RequiresConfirmation:
+	case !spec.MayRequireConfirmation: // 提出以后改成了从来不问的：调了就会做
+		return ConfirmationRecord{}, fmt.Errorf("%w：这个工具现在不用确认", ErrCannotRetry)
+	default:
+		_, err := s.parts.Tools.Call(WithAskOnly(WithVoiceVerified(WithSpeaker(ctx, person), true)), call)
 		var needed *ConfirmationNeeded
 		if !errors.As(err, &needed) {
-			return ConfirmationRecord{}, fmt.Errorf("%w：%w", ErrCannotRetry, cmp.Or(err, errors.New("现在没有要动的东西")))
+			return ConfirmationRecord{}, fmt.Errorf("%w：%w", ErrCannotRetry, cmp.Or(err, errNothingToAsk))
 		}
 		items = needed.Items
 	}
@@ -595,7 +634,7 @@ func (s *Session) applyDecision(ctx context.Context, record *turnRecord) []ChatM
 	if decision.Confirm {
 		result = s.confirmAction(s.withCards(ctx, record, round, call), record, call) // 做了的改动、内容变了重新问的，都出卡片
 	} else {
-		result = s.cancelAction(call)
+		result = s.cancelAction(record, call)
 	}
 	record.recordResult(round, call, result)
 	s.keepOpenTurn(record) // 已经执行了：模型还没说结果服务端就重启的话，历史里也要有

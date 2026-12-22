@@ -1,10 +1,13 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/changes"
@@ -186,5 +189,75 @@ func TestToolChangesBecomeCards(t *testing.T) {
 	made.add(changes.Change{ID: "d", Undoes: "以前的"})
 	if len(made.list) != 2 || made.list[0].ID != "b" || made.list[1].ID != "d" {
 		t.Errorf("%+v", made.list)
+	}
+}
+
+// 响过了的提醒在清单里没有，取消也算没有这个编号：不管看没看过别人写的内容，都不会悄悄删掉那条已经过去的日程。
+func TestRungReminderCannotBeCancelled(t *testing.T) {
+	for name, outside := range map[string]bool{"平常": false, "看过别人写的内容": true} {
+		now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+		box, service, store := newCalendarBoxOn(t, time.UTC, func() time.Time { return now })
+		set, err := callJSONWith[reminderOutput](t, ownerTurn(), box, SetReminderTool, map[string]any{"text": "该喝水了。", "after_seconds": 600})
+		if err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(11 * time.Minute)
+		stored, err := store.Get(t.Context(), "主人", set.Reminder.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Spoken(t.Context(), stored.ID, stored.NextAt, now, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		out, err := callJSONWith[cancelRemindersOutput](t, brain.WithTurnGuard(ownerTurn(), brain.NewTurnGuard(outside)), box, CancelReminderTool,
+			map[string]any{"ids": []any{stored.ID}})
+		if err != nil || len(out.Cancelled) != 0 || !slices.Equal(out.NotFound, []int64{stored.ID}) {
+			t.Errorf("%s：%+v %v", name, out, err)
+		}
+		if left, err := service.Occurrences(t.Context(), "主人", now.Add(-time.Hour), now); err != nil || len(left) != 1 {
+			t.Errorf("%s：那条日程应还在：%v %v", name, left, err)
+		}
+	}
+}
+
+// 只来问要动哪几条的（App 里的「再来一次」）：有时才问的工具，不管有没有找到、这一轮平常会不会直接做，都不执行。
+func TestAskingNeverDoesIt(t *testing.T) {
+	var done []string
+	register := func(server *mcp.Server) {
+		describe := func(_ context.Context, in struct{ Label string }) ([]brain.ActionItem, error) {
+			if in.Label == "" { // 没找到
+				return nil, nil
+			}
+			return []brain.ActionItem{{Label: in.Label}}, nil
+		}
+		run := func(name string) func(context.Context, struct{ Label string }) (struct{}, error) {
+			return func(context.Context, struct{ Label string }) (struct{}, error) {
+				done = append(done, name)
+				return struct{}{}, nil
+			}
+		}
+		AddRemovalTool(server, &mcp.Tool{Name: "remove"}, describe, run("remove"))
+		AddAskedChangeTool(server, &mcp.Tool{Name: "change"}, describe, run("change"))
+	}
+	box, err := NewToolbox(t.Context(), quietLogger, register)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer box.Close()
+	for _, tool := range []string{"remove", "change"} {
+		for _, label := range []string{"", "看牙医"} {
+			var needed *brain.ConfirmationNeeded
+			_, err := box.Call(brain.WithAskOnly(ownerTurn()), brain.ToolCall{Name: tool, Arguments: map[string]any{"Label": label}})
+			if asked := errors.As(err, &needed); err == nil || asked != (label != "") || asked && needed.Items[0].Label != label {
+				t.Errorf("%s「%s」：%v", tool, label, err)
+			}
+		}
+		if len(done) != 0 {
+			t.Fatalf("只来问的，却做了：%v", done)
+		}
+		if _, err := box.Call(ownerTurn(), brain.ToolCall{Name: tool, Arguments: map[string]any{"Label": "看牙医"}}); err != nil || len(done) != 1 {
+			t.Errorf("对照：平常直接做：%v %v", err, done)
+		}
+		done = nil
 	}
 }

@@ -105,7 +105,7 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 		case confirmActionTool:
 			s.confirmAction(ctx, record, call)
 		case cancelActionTool:
-			s.cancelAction(call)
+			s.cancelAction(record, call)
 		}
 	}
 	s.mu.Lock()
