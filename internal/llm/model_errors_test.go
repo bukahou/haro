@@ -3,6 +3,8 @@ package llm
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +61,30 @@ func TestContractUnavailableIsTyped(t *testing.T) {
 		reply = collectContract(deadline, vendor.newModel(hanging), request, nil)
 		if reply.err == nil || errors.Is(reply.err, brain.ErrModelUnavailable) {
 			t.Errorf("调用方的期限到了不算连不上：%v", reply.err)
+		}
+	})
+}
+
+// 服务不收请求（可能是内容）、不给这个账户用（付款、没有这个模型）按状态码分开标；无痕、别的账号的日志里只写状态码这些，
+// 不写服务回的说明文字，原因照样看得出来。
+func TestContractRefusalsAreTyped(t *testing.T) {
+	forEachVendor(t, func(t *testing.T, vendor contractVendor) {
+		for status, want := range map[int]error{400: brain.ErrRequestRejected, 413: brain.ErrRequestRejected, 422: brain.ErrRequestRejected,
+			402: brain.ErrModelRefused, 404: brain.ErrModelRefused, 409: nil} {
+			server := vendor.newServer(t, llmtest.Script{Status: status, Message: "妈妈的体检结果 is not valid"})
+			err := collectContract(t.Context(), vendor.newModel(server), brain.ChatRequest{Messages: contractQuestion}, nil).err
+			for _, kind := range []error{brain.ErrRequestRejected, brain.ErrModelRefused, brain.ErrModelUnavailable} {
+				if errors.Is(err, kind) != (kind == want) {
+					t.Errorf("%d 应标成 %v：%v", status, want, err)
+				}
+			}
+			private := brain.LogModelError(brain.WithPrivateLog(t.Context()), err).Error()
+			if !strings.Contains(private, strconv.Itoa(status)) || strings.Contains(private, "体检") {
+				t.Errorf("%d：无痕时日志应有状态码、没有说明文字：%s", status, private)
+			}
+			if plain := brain.LogModelError(t.Context(), err).Error(); !strings.Contains(plain, "体检") {
+				t.Errorf("%d：主人自己的照写：%s", status, plain)
+			}
 		}
 	})
 }

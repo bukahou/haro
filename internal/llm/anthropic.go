@@ -273,6 +273,9 @@ func (e *RefusalError) Error() string {
 	return fmt.Sprintf("模型拒绝回答（%s）：%s", e.Category, e.Explanation)
 }
 
+// LogSafe 见 brain.LogModelError：Explanation 会说到主人问了什么，不写。
+func (e *RefusalError) LogSafe() string { return fmt.Sprintf("模型拒绝回答（%s）", e.Category) }
+
 // Phrase 见 brain.SpokenError。
 func (e *RefusalError) Phrase() (string, map[string]string) { return brain.PhraseRefused, nil }
 

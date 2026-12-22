@@ -38,9 +38,19 @@ func (a *Assistant) respondHandsFree(ctx context.Context, item string, speechEnd
 	}
 	if err != nil && ctx.Err() == nil {
 		a.logger.Error("本轮对话失败", "err", err)
+		a.playFailureTone(ctx, done)
 	}
 	a.endConversation = err == nil && done.EndConversation // 主人要结束这次对话：播完了，由主循环请语音前端休眠
 	return false
+}
+
+// playFailureTone 这一轮没答成时响一声：服务端念不出话（语音合成坏了）、没听成，主人只能靠它知道出错了。已经说出来的那几句先播完。
+// 主人打断、取消的，没听到字、不认识的人说的都不是 failed，不响。和服务端断线（ReasonServerDisconnected，终端自己补的）不在这里响：
+// 这次运行马上就结束，由看守按断线提示。旧的服务端也报 failed，照样响。
+func (a *Assistant) playFailureTone(ctx context.Context, done realtimeproto.ResponseDone) {
+	if done.Status == realtimeproto.StatusFailed && done.Reason != realtimeproto.ReasonServerDisconnected {
+		a.playClip(ctx, a.opts.FailureTone, "出错的提示音")
+	}
 }
 
 // suppressEcho 在终端出声（回答、醒着时的提示音）之前调用：出声期间语音前端不把听到的当成一句话，

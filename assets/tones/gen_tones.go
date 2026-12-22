@@ -7,8 +7,9 @@
 //	sleep.wav  ：轻轻的由高到低两声（对话结束、去休眠了；比断开那声更轻、更低）
 //	notice.wav ：明亮的「叮咚」（服务端有事告诉你，例如后台调查查完了）
 //	reminder.wav：高低交替的四声（到点的提醒，语音合成用不了时代替说话；比「叮咚」更像闹铃）
+//	failure.wav：低低的两声「嘟、嘟」（这一轮没答成，服务端念不出话；同一个音、比别的都低，听得出不是「叮咚」）
 //
-// 想用自己的声音录的提示音：放进一个目录（offline.wav、online.wav、sleep.wav、notice.wav、reminder.wav，16 bit PCM；
+// 想用自己的声音录的提示音：放进一个目录（offline.wav、online.wav、sleep.wav、notice.wav、reminder.wav、failure.wav，16 bit PCM；
 // 缺哪个就用内置的那个），设 HARO_TONES_DIR 指向它。
 //
 //	go run gen_tones.go   # 在 assets/tones 目录里运行
@@ -62,4 +63,5 @@ func main() {
 	writeWAV("sleep.wav", render(0.3, []note{{659, 0.25}, {440, 0.55}}))
 	writeWAV("notice.wav", render(0.45, []note{{1047, 0.2}, {784, 0.5}}))
 	writeWAV("reminder.wav", render(0.5, []note{{988, 0.18}, {1319, 0.18}, {988, 0.18}, {1319, 0.45}}))
+	writeWAV("failure.wav", render(0.5, []note{{330, 0.22}, {330, 0.42}}))
 }

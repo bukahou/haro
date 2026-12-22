@@ -1,9 +1,11 @@
 package brain_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"iter"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,11 +46,11 @@ func (*hugeResult) Call(context.Context, brain.ToolCall) (string, error) {
 	return strings.Repeat("长", 5000), nil
 }
 
-// 一次工具结果让模型服务拒收：只有那一轮失败，之后（和重启以后）照样能说话；以前存下的历史带着这样的结果，也只再失败一次。
+// 一次工具结果让模型服务拒收：去掉它再问一次，这一轮照样答；之后（和重启以后，存着的结果还在）照样能说话。
 func TestRejectedResultDoesNotPoisonTheConversation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "conversations.db")
 	options := brain.Options{MaxHistoryTurn: 0, CompactContextTokens: 80000, IdleCompactAfter: 20 * time.Millisecond}
-	model := &limitedModel{limit: 4000, Model: braintest.NewModel(t, braintest.Call("search_notes", map[string]any{}), braintest.Say("在。"), braintest.Say("在。"), braintest.Say("在。"), braintest.Say("在。"))}
+	model := &limitedModel{limit: 4000, Model: braintest.NewModel(t, braintest.Call("search_notes", map[string]any{}), braintest.Say("在。"), braintest.Say("在。"), braintest.Say("在。"), braintest.Say("在。"), braintest.Say("在。"))}
 	var failed []string
 	run := func(name string, ask ...string) {
 		store, err := conversationstore.OpenSQLite(t.Context(), path)
@@ -76,8 +78,141 @@ func TestRejectedResultDoesNotPoisonTheConversation(t *testing.T) {
 	}
 	run("第一次", "这两个月有什么安排", "你好", "在吗")
 	run("重启后", "你好", "在吗")
-	if len(failed) != 1 || failed[0] != "第一次：这两个月有什么安排" {
+	if len(failed) != 0 {
 		t.Errorf("失败的：%v", failed)
+	}
+	if model.rejected == 0 {
+		t.Error("应有被拒的请求（否则这个测试没测到东西）")
+	}
+}
+
+// refusingModel 是可以整个不收请求的模型（账户、设置的问题：和说了什么没关系）。
+type refusingModel struct {
+	*braintest.Model
+	refuse   error // 不为 nil 时每次请求都交出它
+	refusals int
+}
+
+func (m *refusingModel) StreamReply(ctx context.Context, request brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
+	if m.refuse == nil {
+		return m.Model.StreamReply(ctx, request)
+	}
+	m.refusals++
+	return func(yield func(brain.ReplyDelta, error) bool) { yield(brain.ReplyDelta{}, m.refuse) }
+}
+
+// storedTurns 是存着的历史和完整记录里的前 n 轮（不含之后新加的）。
+func storedTurns(t *testing.T, store *conversationstore.SQLiteStore, n int) string {
+	t.Helper()
+	record, _, err := store.LoadConversation("主人", "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns, err := store.ThreadTurns(t.Context(), "主人", "t1", 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, turn := range record.History[:min(n, len(record.History))] {
+		fmt.Fprintf(&b, "历史 %d %+v\n", turn.Seq, turn.Messages)
+	}
+	for _, turn := range turns {
+		if turn.Seq <= int64(n) {
+			fmt.Fprintf(&b, "记录 %d %+v\n", turn.Seq, turn.Messages)
+		}
+	}
+	return b.String()
+}
+
+// 账户、设置的问题也回「不收」：历史和完整记录一字不变，恢复以后模型照样看得到以前查到的；日志里有原因。
+func TestRefusalUnrelatedToHistoryLeavesItAlone(t *testing.T) {
+	store := openTestConversations(t)
+	var log bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&log, nil))
+	book := brain.NewConversationBook(store, brain.Options{}, logger)
+	model := &refusingModel{Model: braintest.NewModel(t, searchCarSpot, braintest.Say("在 C3。"), braintest.Say("C3 的 7 号位。"))}
+	ask := func(text string) realtimeproto.ResponseDone {
+		t.Helper()
+		session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Tools: &fakeToolbox{}, Conversations: book,
+			Thread: "t1", TextOnly: true}, brain.Options{}, logger)
+		defer session.Close()
+		return braintest.Done(t, textTurn(t, session, text, "主人"))
+	}
+	ask("车停哪了")
+	before := storedTurns(t, store, 1)
+	if !strings.Contains(before, "车停在C3的7号位") {
+		t.Fatalf("存着的：%s", before)
+	}
+	model.refuse = fmt.Errorf("%w: 400 credit balance is too low", brain.ErrRequestRejected)
+	for range 3 {
+		if done := ask("你好"); done.Status != realtimeproto.StatusFailed || done.Reason != realtimeproto.ReasonModelRefused {
+			t.Errorf("打字：应以失败结束，原因是模型不收：%+v", done)
+		}
+	}
+	if after := storedTurns(t, store, 1); after != before {
+		t.Errorf("历史、完整记录被改了：\n%s\n原来是：\n%s", after, before)
+	}
+	if reasons := strings.Count(log.String(), "credit balance is too low"); reasons < 3 {
+		t.Errorf("每次都要有带原因的日志：%d 次\n%s", reasons, log.String())
+	}
+	model.refuse = nil
+	ask("具体几号位")
+	carried := false
+	for _, message := range model.LastRequest().Messages {
+		carried = carried || strings.Contains(message.Text, "车停在C3的7号位")
+	}
+	if !carried {
+		t.Errorf("恢复以后，以前查到的应照样带给模型：%+v", model.LastRequest().Messages)
+	}
+}
+
+// 历史真的太长：去掉以前的工具结果再问一次就答了；之后不再带它们，也不再被拒。存着的历史、完整记录里都还在。
+func TestOversizedHistoryIsWithheldNotErased(t *testing.T) {
+	store := openTestConversations(t)
+	book := brain.NewConversationBook(store, brain.Options{}, quiet)
+	model := &limitedModel{limit: 100_000, Model: braintest.NewModel(t, braintest.Call("search_notes", nil), braintest.Say("查到了。"),
+		braintest.Say("在。"), braintest.Say("还在。"))}
+	ask := func(text string) {
+		t.Helper()
+		session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Tools: &hugeResult{}, Conversations: book,
+			Thread: "t1", TextOnly: true}, brain.Options{}, quiet)
+		defer session.Close()
+		if done := braintest.Done(t, textTurn(t, session, text, "主人")); done.Status != realtimeproto.StatusCompleted {
+			t.Errorf("「%s」应答得出来：%+v", text, done)
+		}
+	}
+	ask("这两个月有什么安排")
+	before := storedTurns(t, store, 1)
+	model.limit = 4000 // 之后带着那次结果就太长
+	ask("你好")
+	ask("在吗")
+	if model.rejected != 1 {
+		t.Errorf("只该被拒一次（之后不再带着那次结果）：%d 次", model.rejected)
+	}
+	if after := storedTurns(t, store, 1); after != before || !strings.Contains(after, strings.Repeat("长", 5000)) {
+		t.Errorf("存着的历史、完整记录不该变：原来 %d 字节，现在 %d 字节", len(before), len(after))
+	}
+}
+
+// 这一轮查到的太长：去掉它再问一次，这一轮照样答完；完整记录里照样留着查到的内容，之后不再带给模型。
+func TestOversizedResultOfThisTurnIsWithheld(t *testing.T) {
+	store := openTestConversations(t)
+	book := brain.NewConversationBook(store, brain.Options{}, quiet)
+	model := &limitedModel{limit: 4000, Model: braintest.NewModel(t, braintest.Call("search_notes", nil), braintest.Say("太长了，我没看成。"),
+		braintest.Say("在。"))}
+	for _, text := range []string{"这两个月有什么安排", "你好"} {
+		session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Tools: &hugeResult{}, Conversations: book,
+			Thread: "t1", TextOnly: true}, brain.Options{}, quiet)
+		if done := braintest.Done(t, textTurn(t, session, text, "主人")); done.Status != realtimeproto.StatusCompleted {
+			t.Errorf("「%s」应答得出来：%+v", text, done)
+		}
+		_ = session.Close()
+	}
+	if model.rejected != 1 {
+		t.Errorf("只该被拒一次：%d 次", model.rejected)
+	}
+	if stored := storedTurns(t, store, 1); strings.Count(stored, strings.Repeat("长", 5000)) != 2 {
+		t.Errorf("历史和完整记录里都应留着查到的内容：%d 字节", len(stored))
 	}
 }
 

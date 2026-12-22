@@ -229,6 +229,7 @@ func assistantOptions(settings config.TerminalSettings, sounds tones.Tones) assi
 		WakeWord:      assistant.WakeWordOptions{IdleTimeout: settings.WakeIdle, SleepTone: sounds.Sleep},
 		BargeIn:       settings.BargeIn != config.BargeInOff, // 一开口就停（voice）由 TurnDetection.InterruptResponse 带给服务端
 		NoticeTone:    sounds.Notice,
+		FailureTone:   sounds.Failure,
 		NoticeTones: map[string]realtimeproto.PCMAudio{ // 服务端那边听不见了：和服务端断开时同样的两声
 			realtimeproto.NoticeTranscriptionLost:     sounds.Offline,
 			realtimeproto.NoticeTranscriptionRestored: sounds.Online,
