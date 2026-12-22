@@ -68,7 +68,12 @@ type ItemAlert struct {
 	Clock  time.Duration `json:"clock,omitempty"`
 }
 
-// valueText 把一项的值写成 language 的字；没有时为空。
+// ValueText 把一项的值写成 language 的字（App 上显示）；没有时为空。
+func (p Phrases) ValueText(language string, value ItemValue) string {
+	return p.valueText(language, value, shownItemRunes)
+}
+
+// valueText 同 ValueText，太长的截到 limit 个字。
 func (p Phrases) valueText(language string, value ItemValue, limit int) string {
 	switch {
 	case value.Text != "":

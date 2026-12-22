@@ -153,7 +153,7 @@ func TestChangeCardsUndoAndRedo(t *testing.T) {
 	card := events[index]["change"].(map[string]any)
 	date := fmt.Sprintf("%d月%d日", int(day.Month()), day.Day())
 	item, conflicts := card["item"].(map[string]any), card["conflicts"].([]any)
-	if card["title"] != "记下了日程" || card["state"] != "current" || card["state_note"] != nil || item["label"] != "看牙医" || item["detail"] != date+" 15:00–16:00" ||
+	if card["title"] != "记下了日程" || card["state"] != "current" || card["state_note"] != nil || item["label"] != "看牙医" || item["detail"] != date+" 15:00–16:00" || item["alerts"] != "提前 1 小时" ||
 		card["undo"].(map[string]any)["available"] != true || card["before"] != nil || card["conflicts_note"] != "和这些安排时间撞了" || len(conflicts) != 1 ||
 		conflicts[0].(map[string]any)["text"] != "接孩子，"+date+" 15:00–17:00" {
 		t.Errorf("卡片：%v", card)

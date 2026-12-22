@@ -36,6 +36,11 @@ export interface ChangeItem {
      * @nullable
      */
   detail: string | null;
+  /**
+     * 只有日程有：什么时候提醒，写好的（例如「提前 1 小时」「前一天 20:00」「不提醒」）。主人没说、按默认补的也写在这里
+     * @nullable
+     */
+  alerts?: string | null;
   /** kind = event、reminder：日程和这一次的开始、结束；动整个系列的是接下来的一次 */
   occurrence?: Occurrence;
   expense?: Expense;

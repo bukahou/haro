@@ -215,6 +215,9 @@ func (w *changeWriter) occurrence(occurrence calendar.Occurrence, scope calendar
 	summary := changeview.EventItem(occurrence.Event, scope)
 	summary.At, summary.End = occurrence.Start, occurrence.End
 	shown := w.item(summary)
+	if occurrence.Event.Origin != calendar.OriginReminder { // 提醒就是到点说，不用再写一遍
+		shown.Alerts = optional(w.server.opts.Phrases.ValueText(w.language, changeview.AlertsValue(occurrence.Event)))
+	}
 	shown.Occurrence = &appapi.Occurrence{Event: eventOf(occurrence.Event), Start: occurrence.Start, End: occurrence.End, Recurring: occurrence.Event.Rule != ""}
 	return shown
 }

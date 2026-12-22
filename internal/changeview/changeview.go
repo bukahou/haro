@@ -126,7 +126,7 @@ func EventFields(before, after calendar.Event, scope calendar.Scope, location *t
 	repeats := scope.Kind != calendar.ScopeThis && before.Rule != after.Rule && !sameRepetition(was, now)
 	fields.add(brain.FieldRepeat, repeats, repeatValue(was), repeatValue(now))
 	fields.add(brain.FieldAlerts, before.AllDay != after.AllDay && len(before.Alerts)+len(after.Alerts) > 0 || !sameAlerts(before.Alerts, after.Alerts),
-		alertsValue(before), alertsValue(after))
+		AlertsValue(before), AlertsValue(after))
 	fields.text(brain.FieldLocation, before.Location, after.Location)
 	fields.text(brain.FieldNotes, before.Notes, after.Notes)
 	return fields
@@ -150,8 +150,8 @@ func sameAlerts(a, b []time.Duration) bool {
 	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
-// alertsValue 是提醒哪几次：早的在前。
-func alertsValue(event calendar.Event) brain.ItemValue {
+// AlertsValue 是一条日程提醒哪几次：早的在前。
+func AlertsValue(event calendar.Event) brain.ItemValue {
 	value := &brain.ItemAlerts{}
 	for _, lead := range slices.Backward(slices.Sorted(slices.Values(event.Alerts))) {
 		alert := brain.ItemAlert{Lead: lead}
