@@ -194,7 +194,7 @@ func (d ReminderDesk) editing(ctx context.Context, person string, id int64, edit
 }
 
 // Cancel 取消一条提醒。语音定提醒时建的日程就跟着删（它在 App 里另加的提醒也不再响）；挂在别的日程上的，只从那条日程里
-// 去掉这一个提醒。
+// 去掉这一个提醒，剩下的就是主人自己定的了：之后挪时间不再按默认补回来。
 func (d ReminderDesk) Cancel(ctx context.Context, person string, id int64) (reminders.Reminder, error) {
 	d.Calendar.changing.Lock()
 	defer d.Calendar.changing.Unlock()
@@ -215,6 +215,7 @@ func (d ReminderDesk) Cancel(ctx context.Context, person string, id int64) (remi
 		event.DeletedAt, action = &now, changes.ActionDeleted
 	} else {
 		event.Alerts = slices.DeleteFunc(event.Alerts, func(lead time.Duration) bool { return lead == reminder.Lead })
+		event.AlertsDefaulted = false
 	}
 	if _, err := d.Calendar.save(ctx, person, action, event, Scope{Kind: ScopeAll}, nil, event); err != nil {
 		return reminder, err

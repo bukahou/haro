@@ -174,6 +174,65 @@ func TestEditTitleKeepsEveryTime(t *testing.T) {
 	}
 }
 
+// 一天几次的，单独删过的几次改完以后还是那几次：只改标题的不动，挪了钟点的跟着挪，不会变成同一天的另一次；挪晚上那次时早上的不动，
+// 一天的次数变了的，只留新规则里还有的。
+func TestDeletedDosesStayTheSameOnes(t *testing.T) {
+	newYork, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("平常", func(t *testing.T) { deletedDosesStay(t, time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)) })
+	t.Run("中间夏令时结束了", func(t *testing.T) { deletedDosesStay(t, time.Date(2026, 10, 29, 0, 0, 0, 0, newYork)) }) // 11 月 1 日
+}
+
+// deletedDosesStay 从 eve 的第二天算第 1 天。
+func deletedDosesStay(t *testing.T, eve time.Time) {
+	dose := func(day, hour int) time.Time {
+		return time.Date(eve.Year(), eve.Month(), eve.Day()+day, hour, 0, 0, 0, eve.Location()).UTC()
+	}
+	skipped := []time.Time{dose(3, 20), dose(4, 8)}
+	const twice = "FREQ=DAILY;BYHOUR=8,20;BYMINUTE=0"
+	for name, c := range map[string]struct {
+		rule  string
+		patch Patch
+		scope Scope
+		want  []time.Time // 第 2 天到第 5 天
+	}{
+		"只改标题": {twice, Patch{Title: text("吃降压药")}, Scope{Kind: ScopeAll},
+			[]time.Time{dose(2, 8), dose(2, 20), dose(3, 8), dose(4, 20), dose(5, 8), dose(5, 20)}},
+		"从某一次起只改标题": {twice, Patch{Title: text("吃降压药")}, Scope{Kind: ScopeFuture, At: dose(2, 20)},
+			[]time.Time{dose(2, 8), dose(2, 20), dose(3, 8), dose(4, 20), dose(5, 8), dose(5, 20)}},
+		"早晚都晚一小时": {twice, Patch{When: at(dose(5, 9), time.Time{}), Rule: text("FREQ=DAILY;BYHOUR=9,21;BYMINUTE=0")}, Scope{Kind: ScopeAll, At: dose(5, 8)},
+			[]time.Time{dose(2, 9), dose(2, 21), dose(3, 9), dose(4, 21), dose(5, 9), dose(5, 21)}},
+		"早晚都晚一小时，拿晚上那次说": {twice, Patch{When: at(dose(5, 21), time.Time{}), Rule: text("FREQ=DAILY;BYHOUR=9,21;BYMINUTE=0")}, Scope{Kind: ScopeAll, At: dose(5, 20)},
+			[]time.Time{dose(2, 9), dose(2, 21), dose(3, 9), dose(4, 21), dose(5, 9), dose(5, 21)}},
+		"只有晚上的晚一小时": {twice, Patch{When: at(dose(5, 21), time.Time{}), Rule: text("FREQ=DAILY;BYHOUR=8,21;BYMINUTE=0")}, Scope{Kind: ScopeAll, At: dose(5, 20)},
+			[]time.Time{dose(2, 8), dose(2, 21), dose(3, 8), dose(4, 21), dose(5, 8), dose(5, 21)}},
+		"从某一次起，早晚都晚一小时": {twice, Patch{When: at(dose(3, 9), time.Time{}), Rule: text("FREQ=DAILY;BYHOUR=9,21;BYMINUTE=0")}, Scope{Kind: ScopeFuture, At: dose(3, 8)},
+			[]time.Time{dose(2, 8), dose(2, 20), dose(3, 9), dose(4, 21), dose(5, 9), dose(5, 21)}},
+		"以后只在晚上": {twice, Patch{When: at(dose(2, 20), time.Time{}), Rule: text("FREQ=DAILY;BYHOUR=20;BYMINUTE=0")}, Scope{Kind: ScopeAll, At: dose(2, 8)},
+			[]time.Time{dose(2, 20), dose(4, 20), dose(5, 20)}},
+		"中午加一次": {twice, Patch{Rule: text("FREQ=DAILY;BYHOUR=8,13,20;BYMINUTE=0")}, Scope{Kind: ScopeAll},
+			[]time.Time{dose(2, 8), dose(2, 13), dose(2, 20), dose(3, 8), dose(3, 13), dose(4, 13), dose(4, 20), dose(5, 8), dose(5, 13), dose(5, 20)}},
+		"每 12 小时的，晚一小时，截止跟着挪": {"FREQ=HOURLY;INTERVAL=12;UNTIL=" + dose(4, 20).Format("20060102T150405Z"), Patch{When: at(dose(2, 9), time.Time{})}, Scope{Kind: ScopeAll, At: dose(2, 8)},
+			[]time.Time{dose(2, 9), dose(2, 21), dose(3, 9), dose(4, 21)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixtureIn(t, eve.Location())
+			event := must[Event](t)(f.calendar.Create(t.Context(), "主人", Input{Title: "吃药", Start: dose(2, 8), End: dose(2, 8), Rule: c.rule}))
+			for _, at := range skipped {
+				if err := f.calendar.Delete(t.Context(), "主人", event.ID, Scope{Kind: ScopeThis, At: at}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			must[Saved](t)(f.calendar.Edit(t.Context(), "主人", event.ID, c.patch, c.scope))
+			if got := startsOf(t, f, dose(2, 0), dose(6, 0)); !slices.Equal(got, c.want) {
+				t.Errorf("得到 %v\n应为 %v", got, c.want)
+			}
+		})
+	}
+}
+
 // 只改给了的几项：别的不动；开始挪了没说结束的，时长不变；空的 = 清空；全天和有钟点的能互换；系统日历来的改不了。
 func TestEditOnlyWhatWasGiven(t *testing.T) {
 	start := time.Date(2026, 12, 3, 15, 0, 0, 0, time.UTC)

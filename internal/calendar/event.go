@@ -140,7 +140,7 @@ func checkRule(text string, start time.Time, location *time.Location, now time.T
 	if err != nil {
 		return err
 	}
-	if !rule.After(start, true).Equal(start.Truncate(time.Second)) {
+	if !startsRuleAt(rule, start) {
 		return errStartOffRule
 	}
 	if _, ok := reminders.TooClose(rule, start); ok {
@@ -157,6 +157,16 @@ func checkRule(text string, start time.Time, location *time.Location, now time.T
 			return fieldissue.InBody(ErrInvalid, "rrule_past", nil, "开始得太早、重复得又密，到现在已经有过太多次：从最近的一次开始", "start")
 		}
 	}
+}
+
+func startsRuleAt(rule *rrule.RRule, start time.Time) bool {
+	return rule.After(start, true).Equal(start.Truncate(time.Second))
+}
+
+// startsRule 判断从 start 开始的话，start 本身是不是这条规则里的一次。
+func startsRule(text string, start time.Time, location *time.Location) bool {
+	rule, err := parseRule(text, start, location)
+	return err == nil && startsRuleAt(rule, start)
 }
 
 // between 是和 [from, to) 有交集的每一次（开始的先后）；最多展开 maxListed 次，展开不完的标在最后一次上。
@@ -199,6 +209,29 @@ func (x expander) after(t time.Time) (time.Time, bool) {
 	}
 	next := x.set.After(t, false)
 	return next.UTC(), !next.IsZero()
+}
+
+// has 判断有没有正好在 at 开始的一次。
+func (x expander) has(at time.Time) bool {
+	next, ok := x.after(at.Add(-time.Second))
+	return ok && next.Equal(at)
+}
+
+// startsOn 是 at 那一天（全天的按 UTC 的日期，别的按当地的）开始的每一次。
+func (x expander) startsOn(at time.Time) []time.Time {
+	location := x.local
+	if x.event.AllDay {
+		location = time.UTC
+	}
+	year, month, day := at.In(location).Date()
+	from, to := time.Date(year, month, day, 0, 0, 0, 0, location), time.Date(year, month, day+1, 0, 0, 0, 0, location)
+	if x.set == nil {
+		if start := x.event.Start; !start.Before(from) && start.Before(to) {
+			return []time.Time{start}
+		}
+		return nil
+	}
+	return x.set.Between(from, to.Add(-time.Second), true)
 }
 
 func excluded(event Event, start time.Time) bool {

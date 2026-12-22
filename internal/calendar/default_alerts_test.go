@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/reminders"
 )
 
 // 没说要不要提醒的按默认补：有钟点的提前 1 小时，不到 1 小时的开始时，过去了的不加；全天的前一天 20 点（当地），过了就不加；
@@ -82,5 +83,29 @@ func TestDefaultAlertsFollowTheNewTime(t *testing.T) {
 	mine := []time.Duration{time.Hour, 2 * time.Hour}
 	if edited := must[Saved](t)(f.calendar.Edit(t.Context(), "主人", event.ID, Patch{Alerts: &mine}, Scope{})).Event; edited.AlertsDefaulted {
 		t.Error("主人改过提醒，不再算默认的")
+	}
+}
+
+// 按默认补的提醒被主人动过以后就是他自己定的：取消掉的，之后只挪时间不再补回来；在 App 的表单里把全天改成有钟点、提醒原样交回的，
+// 之后在对话里挪时间不再另补一个。
+func TestDefaultAlertsTheOwnerTouchedAreHis(t *testing.T) {
+	f := newFixture(t)
+	start := time.Date(2026, 12, 3, 15, 0, 0, 0, time.UTC)
+	later := Patch{When: at(start.Add(time.Hour), time.Time{})}
+	dentist := must[Event](t)(f.calendar.Create(t.Context(), "主人", Input{Title: "看牙医", Start: start, End: start, DefaultAlerts: true}))
+	list, err := f.desk.List(t.Context(), "主人", false)
+	if err != nil || len(list.Active) != 1 {
+		t.Fatalf("%+v %v", list, err)
+	}
+	must[reminders.Reminder](t)(f.desk.Cancel(t.Context(), "主人", list.Active[0].ID))
+	if moved := must[Saved](t)(f.calendar.Edit(t.Context(), "主人", dentist.ID, later, Scope{})); len(moved.Event.Alerts) != 0 || len(moved.NextAlerts) != 0 {
+		t.Errorf("取消掉的提醒又回来了：%v，下次响 %v", moved.Event.Alerts, moved.NextAlerts)
+	}
+
+	moving := must[Event](t)(f.calendar.Create(t.Context(), "主人", Input{Title: "搬家", Start: dateOf(start), End: dateOf(start), AllDay: true, DefaultAlerts: true}))
+	form := Input{Title: "搬家", Start: start, End: start, Alerts: moving.Alerts, AlertTerminal: true, AlertPhone: true}
+	must[Event](t)(f.calendar.Update(t.Context(), "主人", moving.ID, form, Scope{}))
+	if moved := must[Saved](t)(f.calendar.Edit(t.Context(), "主人", moving.ID, later, Scope{})); !slices.Equal(moved.Event.Alerts, moving.Alerts) {
+		t.Errorf("表单里交回的提醒 %v，挪了时间变成 %v", moving.Alerts, moved.Event.Alerts)
 	}
 }

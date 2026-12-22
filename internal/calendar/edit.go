@@ -190,7 +190,9 @@ func (s *Service) plan(ctx context.Context, original Event, input Input, scope S
 		input.Rule = ""
 	}
 	if kind == ScopeAll {
-		input = s.forSeries(original, scope.At, input)
+		if input, err = s.forSeries(original, scope.At, input); err != nil {
+			return editPlan{}, err
+		}
 	}
 	if err := s.validate(&input); err != nil {
 		return editPlan{}, err
@@ -285,28 +287,60 @@ func (s *Service) updatedSeries(original Event, input Input) (Event, error) {
 	return updated, err
 }
 
-// keepsDefaults 判断改完以后提醒还算不算按默认补的：主人改过提醒，就是他自己定的了。
+// keepsDefaults 判断改完以后提醒还算不算按默认补的：主人改过提醒，就是他自己定的了；全天和有钟点的互换、原来的提前量照样交回来的
+// （App 的表单）也是他定的：默认的两种不一样，这个提前量不再是默认的。
 func keepsDefaults(original Event, input Input) bool {
-	return input.DefaultAlerts || (original.AlertsDefaulted && slices.Equal(input.Alerts, original.Alerts))
+	return input.DefaultAlerts || (original.AlertsDefaulted && input.AllDay == original.AllDay && slices.Equal(input.Alerts, original.Alerts))
 }
 
 // forSeries 把「at 那一次改成 input」换算成整个系列的：那一次的日期挪几天、钟点换成几点，系列的开始就跟着挪同样多，时长照新的。
 // 没说是哪一次、说的就是第一次的，input 里的时间就是系列的开始；改成不再重复的只剩这一次，也照 input 的时间。
-func (s *Service) forSeries(original Event, at time.Time, input Input) Input {
+func (s *Service) forSeries(original Event, at time.Time, input Input) (Input, error) {
 	if original.Rule == "" || input.Rule == "" || at.IsZero() || at.Equal(original.Start) {
-		return input
+		return input, nil
 	}
 	length := input.End.Sub(input.Start)
 	if input.AllDay == original.AllDay && input.Start.Equal(at) {
 		input.Start = original.Start // 时间没动。不能照那一次的钟点算：一天几次的规则（早晚吃药）每次钟点不一样
 	} else {
-		input.Start = s.mover(original, at, Event{Start: input.Start, AllDay: input.AllDay})(original.Start)
+		start, err := s.seriesStart(original, at, input)
+		if err != nil {
+			return input, err
+		}
+		input.Start = start
 	}
 	input.End = input.Start.Add(length)
-	return input
+	return input, nil
+}
+
+// seriesStart 是「at 那一次改成 input 的开始」时系列的开始改到哪。一天几次的每次钟点不一样，不能换成那一次的：早晚都挪了的，挪同样多；
+// 只挪了晚上那次的（照同样多挪，新的规则里没有那个时刻），早上的钟点不动。
+func (s *Service) seriesStart(original Event, at time.Time, input Input) (time.Time, error) {
+	updated := Event{Start: input.Start, AllDay: input.AllDay}
+	moved := s.mover(original, at, updated)(original.Start)
+	ex, err := newExpander(original, s.location)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if input.AllDay || len(ex.startsOn(at)) <= 1 {
+		return moved, nil
+	}
+	from, to := s.ruleLocation(original), s.ruleLocation(updated)
+	onClock := func(wall time.Time) time.Time { // wall 是写成 UTC 的当地日期和钟点
+		year, month, day := wall.Date()
+		return time.Date(year, month, day, wall.Hour(), wall.Minute(), wall.Second(), 0, to).UTC()
+	}
+	start := floating(original.Start, from)
+	shifted := onClock(start.Add(floating(input.Start, to).Sub(floating(at, from))))
+	sameClock := onClock(start.AddDate(0, 0, daysBetween(at.In(from), input.Start.In(to))))
+	if startsRule(input.Rule, sameClock, to) && !startsRule(input.Rule, shifted, to) {
+		return sameClock, nil
+	}
+	return shifted, nil
 }
 
 // mover 是「from 那一次挪到 updated 的开始」时，原来系列里别的几次各挪到哪：日期差几天就差几天，钟点换成新的（按当地的日历算，跨夏令时也对）。
+// 一天几次的只看它挪到哪天，是那天的哪一次见 counterparts。
 func (s *Service) mover(original Event, from time.Time, updated Event) func(time.Time) time.Time {
 	to := updated.Start.In(s.ruleLocation(updated))
 	days := daysBetween(from.In(s.ruleLocation(original)), to)
@@ -316,23 +350,50 @@ func (s *Service) mover(original Event, from time.Time, updated Event) func(time
 	}
 }
 
-// carryExdates 是把 from 那一次起的日程改成 updated 以后还要排除的那几次（以前单独改过、删过的）：钟点、日期整体挪了就跟着
-// 挪同样多，新的规则里没有那一次的去掉。改成一次的日程没有排除。
+// counterparts 是「from 那一次挪到 updated 的开始」以后，原来的一次在改过的系列里是哪一次（没有就是 false）：开始没动的，还是那个时刻；
+// 挪了的，是挪到的那天里同样的第几次（晚上那次还是晚上那次，不会变成早上的）。一天的次数变了、对不上第几次的，新的规则里还有原来的时刻就是它。
+func (s *Service) counterparts(original Event, from time.Time, updated Event) (func(at time.Time) (time.Time, bool), error) {
+	original.Exdates, updated.Exdates = nil, nil // 要找的正是排除了的几次
+	before, err := newExpander(original, s.location)
+	if err != nil {
+		return nil, err
+	}
+	after, err := newExpander(updated, s.location)
+	if err != nil {
+		return nil, err
+	}
+	move, retimed := s.mover(original, from, updated), !updated.Start.Equal(from) || updated.AllDay != original.AllDay
+	return func(at time.Time) (time.Time, bool) {
+		if !retimed && after.has(at) {
+			return at, true
+		}
+		was, now := before.startsOn(at), after.startsOn(move(at))
+		if turn := slices.IndexFunc(was, at.Equal); turn >= 0 && len(was) == len(now) {
+			return now[turn].UTC(), true
+		}
+		if len(was) <= 1 {
+			at = move(at)
+		}
+		return at.UTC(), after.has(at)
+	}, nil
+}
+
+// carryExdates 是把 from 那一次起的日程改成 updated 以后还要排除的那几次（以前单独改过、删过的）：时间没动的照原样，整体挪了就跟着
+// 挪（见 counterparts），新的规则里没有那一次的去掉。改成一次的日程没有排除。
 func (s *Service) carryExdates(original Event, from time.Time, updated Event) ([]time.Time, error) {
 	if updated.Rule == "" || len(original.Exdates) == 0 {
 		return nil, nil
 	}
-	ex, err := newExpander(Event{Start: updated.Start, End: updated.End, AllDay: updated.AllDay, Rule: updated.Rule}, s.location)
+	counterpart, err := s.counterparts(original, from, updated)
 	if err != nil {
 		return nil, err
 	}
-	move := s.mover(original, from, updated)
 	var kept []time.Time
 	for _, at := range original.Exdates {
 		if at.Before(from) {
 			continue
 		}
-		if moved, ok := ex.after(move(at).Add(-time.Second)); ok && moved.Equal(move(at)) {
+		if moved, ok := counterpart(at); ok {
 			kept = append(kept, moved)
 		}
 	}
@@ -357,7 +418,16 @@ func (s *Service) carryUntil(original, updated Event) (string, error) {
 	if last.IsZero() {
 		return original.Rule, nil
 	}
-	moved := s.mover(original, original.Start, updated)(last)
+	endless := *option // 挪了以后最后一次可能在原来的截止之后
+	endless.Until = time.Time{}
+	counterpart, err := s.counterparts(original, original.Start, Event{Start: updated.Start, End: updated.End, AllDay: updated.AllDay, Rule: endless.RRuleString()})
+	if err != nil {
+		return "", err
+	}
+	moved, ok := counterpart(last)
+	if !ok {
+		moved = s.mover(original, original.Start, updated)(last)
+	}
 	if after.Before(option.Until.AddDate(1, 0, 0), true).Equal(moved) { // 截止不用动
 		return original.Rule, nil
 	}
