@@ -28,7 +28,7 @@ func newCalendarBox(t *testing.T) *Toolbox {
 	tokyo := time.FixedZone("JST", 9*3600)
 	now := func() time.Time { return time.Date(2026, 11, 29, 23, 0, 0, 0, tokyo) }
 	scheduler := reminders.NewScheduler(reminderStore, nobody{}, reminders.SchedulerOptions{Location: tokyo, Now: now}, quietLogger)
-	service := calendar.NewService(store, calendar.Options{Scheduler: scheduler, Location: tokyo, Now: now, Logger: quietLogger, AlertKey: "ahead",
+	service := calendar.NewService(store, calendar.Options{Scheduler: scheduler, Location: tokyo, Now: now, Logger: quietLogger,
 		Phrases: func(_, _ string, values map[string]string) string { return values["title"] }})
 	scheduler.UseEvents(service)
 	box, err := NewToolbox(ctx, quietLogger, CalendarTools(service, tokyo, quietLogger))

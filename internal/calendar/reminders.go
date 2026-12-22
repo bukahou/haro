@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/reminders"
 )
@@ -49,12 +50,13 @@ func (d ReminderDesk) Set(ctx context.Context, person string, request reminders.
 	if err != nil {
 		return reminders.Reminder{}, err
 	}
+	event.Language = brain.LanguageFrom(ctx) // 之后在 App 里给它加了提前的提醒时用
 	change, err := d.Calendar.save(ctx, person, changes.ActionCreated, event, Scope{}, event)
 	if err != nil {
 		return reminders.Reminder{}, err
 	}
-	first := []reminders.EventAlert{{Next: planned.NextAt}} // 照刚算好的第一次挂：再过一两秒就到点的也不会漏
-	if err := d.Scheduler.ArmEvent(ctx, person, event.ID, first, func(lead time.Duration) string { return d.Calendar.alertText(event, lead) }); err != nil {
+	first := []reminders.EventAlert{{Next: planned.NextAt, Text: event.Title}} // 照刚算好的第一次挂：再过一两秒就到点的也不会漏
+	if err := d.Scheduler.ArmEvent(ctx, person, event.ID, first); err != nil {
 		if _, undoErr := d.Calendar.log.Undo(context.WithoutCancel(ctx), viewer(person), change.ID); undoErr != nil { // 这句话取消了也要撤干净
 			err = errors.Join(err, undoErr)
 		}

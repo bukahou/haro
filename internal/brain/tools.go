@@ -284,7 +284,7 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 		timeout = spec.Timeout
 	}
 	person := s.currentConversation().Person()
-	ctx = WithTranscript(ctx, record.transcript)
+	ctx = WithLanguage(WithTranscript(ctx, record.transcript), s.currentLanguage())
 	ctx, cancel := context.WithTimeout(WithDeliveries(WithVoiceVerified(WithSpeaker(ctx, person), record.voiceVerified), record), timeout)
 	defer cancel()
 	started := time.Now()

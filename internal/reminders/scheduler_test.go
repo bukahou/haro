@@ -374,6 +374,14 @@ type flakyEvents struct {
 	fail    bool
 	rearmed []string
 	rearm   func()
+	text    string // 现在该说的话；空 = 没有这条日程
+}
+
+func (e *flakyEvents) AlertText(context.Context, string, time.Duration, time.Time) (string, bool, error) {
+	if e.fail {
+		return "", false, errors.New("database is locked")
+	}
+	return e.text, e.text != "", nil
 }
 
 func (e *flakyEvents) NextAlert(_ context.Context, _ string, _ time.Duration, after time.Time) (time.Time, bool, error) {
@@ -399,7 +407,7 @@ func TestUnansweredCalendarIsAskedAgain(t *testing.T) {
 	s, announcer, now := newScheduler(t)
 	events := &flakyEvents{fail: true}
 	s.UseEvents(events)
-	if err := s.ArmEvent(t.Context(), "主人", "e1", []EventAlert{{Next: now.Now().Add(time.Minute)}}, func(time.Duration) string { return "该吃药了" }); err != nil {
+	if err := s.ArmEvent(t.Context(), "主人", "e1", []EventAlert{{Next: now.Now().Add(time.Minute), Text: "该吃药了"}}); err != nil {
 		t.Fatal(err)
 	}
 	now.advance(time.Minute)
@@ -418,6 +426,60 @@ func TestUnansweredCalendarIsAskedAgain(t *testing.T) {
 	s.handleDue(t.Context())
 	if len(events.rearmed) != 1 {
 		t.Errorf("挂上以后不再重复挂：%v", events.rearmed)
+	}
+}
+
+// 终端断过线、晚了补说：说的是现在该说的话；问不到日历时照挂的时候存下的说。
+func TestLateReminderSaysWhatIsTrueNow(t *testing.T) {
+	for name, c := range map[string]struct {
+		events flakyEvents
+		want   string
+	}{
+		"问得到": {flakyEvents{text: "看牙医，还有 40 分钟。"}, "看牙医，还有 40 分钟。"},
+		"问不到": {flakyEvents{fail: true}, "看牙医，还有 1 小时。"},
+	} {
+		s, announcer, now := newScheduler(t)
+		s.UseEvents(&c.events)
+		alert := EventAlert{Lead: time.Hour, Next: now.Now().Add(time.Minute), Text: "看牙医，还有 1 小时。"}
+		if err := s.ArmEvent(t.Context(), "主人", "e1", []EventAlert{alert}); err != nil {
+			t.Fatal(err)
+		}
+		announcer.online = false
+		now.advance(time.Minute)
+		s.handleDue(t.Context())
+		announcer.online = true
+		now.advance(20 * time.Minute)
+		s.handleDue(t.Context())
+		if said := announcer.taken(); len(said) != 1 || said[0].Text != c.want {
+			t.Errorf("%s：说了 %+v，应为 %q", name, said, c.want)
+		}
+	}
+}
+
+// 正在说的时候日程改了标题、又重新挂了一遍：还是同一条，不再说第二遍；说完接着算下一次。
+func TestRearmingWhileSpeakingDoesNotRepeat(t *testing.T) {
+	s, announcer, now := newScheduler(t)
+	s.UseEvents(&flakyEvents{text: "该出门了"})
+	alert := EventAlert{Next: now.Now().Add(time.Minute), Text: "该出门了"}
+	if err := s.ArmEvent(t.Context(), "主人", "e1", []EventAlert{alert}); err != nil {
+		t.Fatal(err)
+	}
+	now.advance(time.Minute)
+	s.handleDue(t.Context())
+	alert.Text = "该出门了，带伞"
+	if err := s.ArmEvent(t.Context(), "主人", "e1", []EventAlert{alert}); err != nil {
+		t.Fatal(err)
+	}
+	s.handleDue(t.Context())
+	said := announcer.taken()
+	if len(said) != 1 {
+		t.Fatalf("说了 %d 遍", len(said))
+	}
+	said[0].Done(brain.AnnouncementSpoken)
+	s.handleDue(t.Context())
+	armed, err := s.EventReminders(t.Context(), "e1")
+	if err != nil || len(armed) != 1 || !armed[0].NextAt.Equal(now.Now().Add(24*time.Hour)) || len(announcer.taken()) != 0 {
+		t.Errorf("说完接着算下一次：%+v %v", armed, err)
 	}
 }
 

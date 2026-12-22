@@ -47,13 +47,14 @@ func newFixtureAt(t *testing.T, location *time.Location, path string) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	phrases, err := brain.LoadPhrases("")
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), reminders: reminderStore}
 	clock := func() time.Time { return f.now }
 	f.scheduler = reminders.NewScheduler(reminderStore, silentAnnouncer{}, reminders.SchedulerOptions{Location: location, Now: clock}, quiet)
-	f.calendar = NewService(store, Options{Scheduler: f.scheduler, Location: location, Now: clock, Logger: quiet, AlertKey: "ahead",
-		Phrases: func(_, _ string, values map[string]string) string {
-			return values["title"] + " 还有 " + values["minutes"] + " 分钟"
-		}})
+	f.calendar = NewService(store, Options{Scheduler: f.scheduler, Location: location, Now: clock, Logger: quiet, Phrases: phrases.Say})
 	f.scheduler.UseEvents(f.calendar)
 	f.desk = ReminderDesk{Calendar: f.calendar, Scheduler: f.scheduler}
 	return f
@@ -74,7 +75,7 @@ func TestCreateExpandAndArm(t *testing.T) {
 		t.Fatalf("三天：%d %v", len(occurrences), err)
 	}
 	armed, err := f.scheduler.EventReminders(ctx, event.ID)
-	if err != nil || len(armed) != 1 || !armed[0].NextAt.Equal(start.Add(-10*time.Minute)) || armed[0].Text != "吃药 还有 10 分钟" {
+	if err != nil || len(armed) != 1 || !armed[0].NextAt.Equal(start.Add(-10*time.Minute)) || armed[0].Text != "吃药，还有 10 分钟。" {
 		t.Fatalf("终端那边的提醒：%+v %v", armed, err)
 	}
 	next, ok, err := f.calendar.NextAlert(ctx, event.ID, 10*time.Minute, start)

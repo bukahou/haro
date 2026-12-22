@@ -23,7 +23,7 @@ import (
 
 // Scheduler 是终端那边说提醒的调度（reminders.Scheduler 实现）。
 type Scheduler interface {
-	ArmEvent(ctx context.Context, person, eventID string, alerts []reminders.EventAlert, text func(lead time.Duration) string) error
+	ArmEvent(ctx context.Context, person, eventID string, alerts []reminders.EventAlert) error
 	DisarmEvent(ctx context.Context, eventID string) error
 	Unadopted(ctx context.Context) ([]reminders.Reminder, error)
 	Adopt(ctx context.Context, id int64, eventID string) error
@@ -39,8 +39,7 @@ type Phrases func(language, key string, values map[string]string) string
 type Service struct {
 	store     *Store
 	scheduler Scheduler // nil = 不在终端响（没开提醒那组工具）
-	say       Phrases
-	alertKey  string // 「提前 N 分钟」那句的键（brain.PhraseCalendarAlertAhead）
+	say       Phrases   // nil = 只念标题
 	location  *time.Location
 	now       func() time.Time
 	logger    *slog.Logger
@@ -54,7 +53,6 @@ type Service struct {
 type Options struct {
 	Scheduler Scheduler
 	Phrases   Phrases
-	AlertKey  string
 	Location  *time.Location // 重复规则里的钟点、全天的日程按哪个时区；nil = time.Local
 	Now       func() time.Time
 	Logger    *slog.Logger
@@ -66,7 +64,7 @@ func NewService(store *Store, opts Options) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	s := &Service{store: store, scheduler: opts.Scheduler, say: opts.Phrases, alertKey: opts.AlertKey,
+	s := &Service{store: store, scheduler: opts.Scheduler, say: opts.Phrases,
 		location: cmp.Or(opts.Location, time.Local), now: now, logger: opts.Logger.With("component", "calendar")}
 	s.log = changes.NewLog(store.db, now, changeKinds, changes.Register(eventItem, changes.Subject[eventState](eventSubject{s})))
 	return s
@@ -275,7 +273,7 @@ func (s *Service) carryExdates(original Event, from time.Time, updated Event) ([
 		return nil, err
 	}
 	to := updated.Start.In(s.ruleLocation(updated))
-	days := int(dateOnly(to).Sub(dateOnly(from.In(s.ruleLocation(original)))).Hours() / 24)
+	days := daysBetween(from.In(s.ruleLocation(original)), to)
 	var kept []time.Time
 	for _, at := range original.Exdates {
 		if at.Before(from) {
@@ -604,30 +602,15 @@ func (s *Service) Reconcile(ctx context.Context) error {
 
 // mend 核对一条日程在终端挂着的提醒（hung），对不上就按日程重新挂；动过返回 true。
 func (s *Service) mend(ctx context.Context, event Event, hung []reminders.Reminder) (bool, error) {
-	now := s.now()
-	hungAt := map[time.Duration]reminders.Reminder{}
-	for _, reminder := range hung {
-		hungAt[reminder.Lead] = reminder
-	}
-	wanted, err := s.terminalAlerts(event, func(lead time.Duration) time.Time {
-		reminder, ok := hungAt[lead]
-		if !ok || reminder.NextAt.After(now) {
-			return now
-		}
-		// 到了点、还没说的：真是这条日程的一次就留着它（补说还是算错过，由调度定）
-		justBefore := reminder.NextAt.Add(-time.Second)
-		if at, ok, err := s.nextAlert(event, lead, justBefore); err == nil && ok && at.Equal(reminder.NextAt) {
-			return justBefore
-		}
-		return now
-	})
+	wanted, err := s.terminalAlerts(event, s.keepPending(event, hung))
 	if err != nil {
 		return false, err
 	}
 	same := len(hung) == len(wanted)
 	for _, alert := range wanted {
-		reminder, ok := hungAt[alert.Lead]
-		same = same && ok && reminder.NextAt.Equal(alert.Next) && reminder.Text == strings.TrimSpace(s.alertText(event, alert.Lead))
+		same = same && slices.ContainsFunc(hung, func(reminder reminders.Reminder) bool {
+			return reminder.Lead == alert.Lead && reminder.NextAt.Equal(alert.Next) && reminder.Text == strings.TrimSpace(alert.Text)
+		})
 	}
 	if same {
 		return false, nil
@@ -635,17 +618,43 @@ func (s *Service) mend(ctx context.Context, event Event, hung []reminders.Remind
 	return true, s.hang(ctx, event, wanted)
 }
 
-// rearm 取消这条日程在终端的提醒，按现在的内容重新挂（删了的、不在终端响的、没有提醒的、同步进来的：只取消）。
+// rearm 按日程现在的内容重新挂它在终端的提醒（删了的、不在终端响的、没有提醒的、同步进来的：只取消）。
 func (s *Service) rearm(ctx context.Context, event Event) error {
 	if s.scheduler == nil {
 		return nil
 	}
-	now := s.now()
-	alerts, err := s.terminalAlerts(event, func(time.Duration) time.Time { return now })
+	hung, err := s.scheduler.EventReminders(ctx, event.ID)
+	if err != nil {
+		return err
+	}
+	alerts, err := s.terminalAlerts(event, s.keepPending(event, hung))
 	if err != nil {
 		return err
 	}
 	return s.hang(ctx, event, alerts)
+}
+
+// keepPending 是每个提前量从什么时候起找下一次到点：一般是现在；挂着的那条到了点、还没说（正等终端连上补说），而且真是这条
+// 日程的一次，就留着它（补说还是算错过，由调度定）—— 改了时间的，那一次不再是，按新的来。
+func (s *Service) keepPending(event Event, hung []reminders.Reminder) func(lead time.Duration) time.Time {
+	now := s.now()
+	hungAt := map[time.Duration]time.Time{}
+	for _, reminder := range hung {
+		if !reminder.NextAt.IsZero() && !reminder.NextAt.After(now) {
+			hungAt[reminder.Lead] = reminder.NextAt
+		}
+	}
+	return func(lead time.Duration) time.Time {
+		pending, ok := hungAt[lead]
+		if !ok {
+			return now
+		}
+		justBefore := pending.Add(-time.Second)
+		if at, ok, err := s.nextAlert(event, lead, justBefore); err == nil && ok && at.Equal(pending) {
+			return justBefore
+		}
+		return now
+	}
 }
 
 // terminalAlerts 是这条日程该在终端响的提醒，每个提前量一条、在 after(提前量) 之后的下一次（删了的、不在终端响的、同步进来的没有）。
@@ -660,7 +669,7 @@ func (s *Service) terminalAlerts(event Event, after func(lead time.Duration) tim
 			return nil, fmt.Errorf("算下一次提醒: %w", err)
 		}
 		if ok {
-			alerts = append(alerts, reminders.EventAlert{Lead: lead, Next: next})
+			alerts = append(alerts, reminders.EventAlert{Lead: lead, Next: next, Text: s.alertText(event, lead, next, next)})
 		}
 	}
 	return alerts, nil
@@ -671,15 +680,7 @@ func (s *Service) hang(ctx context.Context, event Event, alerts []reminders.Even
 	if len(alerts) == 0 {
 		return s.scheduler.DisarmEvent(ctx, event.ID)
 	}
-	return s.scheduler.ArmEvent(ctx, event.Person, event.ID, alerts, func(lead time.Duration) string { return s.alertText(event, lead) })
-}
-
-// alertText 是到点在终端说的话：提前 0 = 标题；提前 N 分钟 = 固定句式（按日程建的时候的语言）。
-func (s *Service) alertText(event Event, lead time.Duration) string {
-	if lead == 0 || s.say == nil {
-		return event.Title
-	}
-	return s.say(event.Language, s.alertKey, map[string]string{"title": event.Title, "minutes": strconv.Itoa(int(lead.Minutes()))})
+	return s.scheduler.ArmEvent(ctx, event.Person, event.ID, alerts)
 }
 
 // SyncedEvent 是 App 交来的系统日历里的一次（重复的由系统展开好了，每次一条，编号各不相同）。

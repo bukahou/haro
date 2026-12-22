@@ -33,7 +33,7 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 		return nil, nil, nil, err
 	}
 	calendarService := calendar.NewService(events, calendar.Options{Scheduler: scheduler, Phrases: phrases.Say,
-		AlertKey: brain.PhraseCalendarAlertAhead, Location: scheduler.Location(), Logger: logger})
+		Location: scheduler.Location(), Logger: logger})
 	scheduler.UseEvents(calendarService)
 	if err := calendarService.Adopt(ctx); err != nil {
 		return nil, nil, nil, fmt.Errorf("把原来的提醒收编成日程: %w", err)

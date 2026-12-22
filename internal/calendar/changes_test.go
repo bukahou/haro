@@ -331,14 +331,14 @@ type unreliableScheduler struct {
 	beforeArm func()
 }
 
-func (s *unreliableScheduler) ArmEvent(ctx context.Context, person, eventID string, alerts []reminders.EventAlert, text func(time.Duration) string) error {
+func (s *unreliableScheduler) ArmEvent(ctx context.Context, person, eventID string, alerts []reminders.EventAlert) error {
 	if s.beforeArm != nil {
 		s.beforeArm()
 	}
 	if s.broken {
 		return errBroken
 	}
-	return s.ReminderScheduler.ArmEvent(ctx, person, eventID, alerts, text)
+	return s.ReminderScheduler.ArmEvent(ctx, person, eventID, alerts)
 }
 
 // 改了日程、终端那边没挂成：不用等重启，调度过一会儿按现在的日程挂上。

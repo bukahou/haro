@@ -28,8 +28,22 @@ const (
 	PhraseOverMonthlyBudgetRaisable = "over_monthly_budget_raisable"
 	PhraseConfirmCapRaise           = "confirm_cap_raise"  // {raise}：问主人要不要临时提高上限
 	PhraseMonthlyCapRaised          = "monthly_cap_raised" // {limit}：上限提高了
-	// {title} {minutes}：日历里的日程提前 {minutes} 分钟在终端响的提醒（提前 0 分钟的直接念标题）
-	PhraseCalendarAlertAhead = "calendar_alert_ahead"
+	// 日历里的日程在终端响的提醒（到点时直接念标题）。有钟点的：{title} {span}（还有多久，下面的 PhraseSpan* 拼成）、晚了补说时已经开始了；
+	// 全天的：{title}，按离那一天还有几天（{days}）
+	PhraseCalendarAlertAhead     = "calendar_alert_ahead"
+	PhraseCalendarAlertStarted   = "calendar_alert_started"
+	PhraseCalendarAlertToday     = "calendar_alert_today"
+	PhraseCalendarAlertTomorrow  = "calendar_alert_tomorrow"
+	PhraseCalendarAlertInTwoDays = "calendar_alert_in_two_days"
+	PhraseCalendarAlertInDays    = "calendar_alert_in_days"
+	// 一段时间怎么念：1 个单位、{count} 个单位，两段连起来（{first} {second}，例如 1 小时 30 分钟）
+	PhraseSpanDay     = "span_day"
+	PhraseSpanDays    = "span_days"
+	PhraseSpanHour    = "span_hour"
+	PhraseSpanHours   = "span_hours"
+	PhraseSpanMinute  = "span_minute"
+	PhraseSpanMinutes = "span_minutes"
+	PhraseSpanPair    = "span_pair"
 	// {spent} {limit}：这个账号这个月的费用到了管理员给它定的上限（不能口头提高）
 	PhraseOverAccountMonthly = "over_account_monthly"
 	// PhraseCardConfirm、PhraseCardCancel：主人在确认卡片上点的（记成主人这一轮说的话）
@@ -42,7 +56,9 @@ const (
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerDone, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
-	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback}
+	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
+	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
+	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback}
 
 // Phrases 是每种语言的固定的话：语种（识别给的，例如 zh、ja、en）→ 键 → 话。Default 是没有这种语言时用的。
 type Phrases struct {

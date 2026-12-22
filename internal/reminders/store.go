@@ -34,8 +34,8 @@ type Store interface {
 	// MissTold 记下错过的这几条已经告诉主人了。
 	MissTold(ctx context.Context, ids ...int64) error
 	// ForEvent 是一条日程在用的提醒；ReplaceForEvent 把它们换成 alerts（日程建了、改了、删了；空 = 只去掉），要么都换成、要么
-	// 都不动。换掉的不算主人取消的：错过了、还没告诉主人的那几条留着告诉他，只是不会再到点。同一个提前量以前取消过的，
-	// 又挂上就不算取消了：用回原来那一条（编号不变）。
+	// 都不动。提前量没变的还是原来那一条（编号不变：模型在对话里记着的编号、正在说的那一次都还对得上）；同一个提前量以前取消过的，
+	// 又挂上就不算取消了，也用回原来那一条。换掉的不算主人取消的：错过了、还没告诉主人的那几条留着告诉他，只是不会再到点。
 	ForEvent(ctx context.Context, eventID string) ([]Reminder, error)
 	ReplaceForEvent(ctx context.Context, eventID string, alerts []Reminder) error
 	// Armed 是所有人挂在日程上、还会到点（或到了点还没说）的提醒。

@@ -33,6 +33,8 @@ type Announcer interface {
 type EventAlerts interface {
 	// NextAlert 是这条日程、提前 lead 的提醒在 after 之后（不含）的下一次到点；日程没了、到头了返回 false。
 	NextAlert(ctx context.Context, eventID string, lead time.Duration, after time.Time) (time.Time, bool, error)
+	// AlertText 是 at 该响的那次提醒（提前 lead）现在说的话：晚了补说时「还有多久」按现在重新算；日程没了返回 false。
+	AlertText(ctx context.Context, eventID string, lead time.Duration, at time.Time) (string, bool, error)
 	// Rearm 按现在的日程把它的提醒重新挂一遍（说完以后没问到下一次时）。
 	Rearm(ctx context.Context, eventID string) error
 }
@@ -102,19 +104,20 @@ func (s *Scheduler) UseEvents(events EventAlerts) {
 	s.eventsMu.Unlock()
 }
 
-// EventAlert 是一条日程要在终端响的一个提醒：提前多久、下一次到点。
+// EventAlert 是一条日程要在终端响的一个提醒：提前多久、下一次到点、准时说的话。
 type EventAlert struct {
 	Lead time.Duration
 	Next time.Time
+	Text string
 }
 
-// ArmEvent 换掉一条日程在终端响的提醒（日程新建、改了、恢复了时）：原来的去掉，按 alerts 重新挂（text 给出到点要说的话）；
-// 同一个提前量以前取消过的，又挂上就不算取消了。
-func (s *Scheduler) ArmEvent(ctx context.Context, person, eventID string, alerts []EventAlert, text func(lead time.Duration) string) error {
+// ArmEvent 把一条日程在终端响的提醒换成 alerts（日程新建、改了、恢复了时）：提前量没变的还是原来那一条（编号不变），
+// 不在里面的去掉；同一个提前量以前取消过的，又挂上就不算取消了。
+func (s *Scheduler) ArmEvent(ctx context.Context, person, eventID string, alerts []EventAlert) error {
 	armed := make([]Reminder, 0, len(alerts))
 	for _, alert := range alerts {
 		next := alert.Next.UTC().Truncate(time.Second)
-		armed = append(armed, Reminder{Person: person, Text: text(alert.Lead), StartsAt: next, NextAt: next, Lead: alert.Lead})
+		armed = append(armed, Reminder{Person: person, Text: alert.Text, StartsAt: next, NextAt: next, Lead: alert.Lead})
 	}
 	if err := s.store.ReplaceForEvent(ctx, eventID, armed); err != nil {
 		return err
@@ -356,14 +359,12 @@ func (s *Scheduler) handleDue(ctx context.Context) time.Duration {
 			s.missed(ctx, reminder, occurrence, now)
 			continue
 		}
-		if !s.announce(reminder, occurrence) {
+		if !s.announce(ctx, reminder, occurrence) {
 			waiting = true
 		}
 	}
-	if !s.recordSpoken(ctx) {
-		waiting = true
-	}
-	if !s.rearmUnasked(ctx) {
+	// 「说过了」先都写进去，再重新挂：没写进去的那条看着还没说，重新挂会照旧留着它
+	if !s.recordSpoken(ctx) || !s.rearmUnasked(ctx) {
 		waiting = true
 	}
 	next, ok, err := s.store.NextDue(ctx, now) // 只看还没到的：已经交出去、正在等结果的不算，不然会一直睡过后面几条
@@ -450,12 +451,13 @@ func (s *Scheduler) calendar() EventAlerts {
 }
 
 // announce 把到了点的这一次（occurrence）交给 Announcer；交不出去（没有在线的终端）返回 false，之后再试。
-func (s *Scheduler) announce(reminder Reminder, occurrence time.Time) bool {
+func (s *Scheduler) announce(ctx context.Context, reminder Reminder, occurrence time.Time) bool {
+	text := s.textNow(ctx, reminder, occurrence)
 	s.mu.Lock()
 	s.inFlight[reminder.ID] = occurrence
 	s.mu.Unlock()
 	delivered := s.announcer.Announce(brain.Announcement{
-		Reason: realtimeproto.UnpromptedReminder, Person: reminder.Person, Text: reminder.Text,
+		Reason: realtimeproto.UnpromptedReminder, Person: reminder.Person, Text: text,
 		Note: fmt.Sprintf("到点提醒 #%d（定的时间是 %s）：下面这句是 haro 自己说出来的提醒，不是在回答主人。",
 			reminder.ID, occurrence.In(s.location).Format("1月2日 15:04")),
 		Done: func(outcome brain.AnnouncementOutcome) { s.finished(reminder, occurrence, outcome) },
@@ -473,6 +475,22 @@ func (s *Scheduler) announce(reminder Reminder, occurrence time.Time) bool {
 			"due", occurrence.In(s.location), "catch_up_until", occurrence.Add(CatchUpWindow).In(s.location))
 	}
 	return false
+}
+
+// textNow 是现在说的话：挂在日程上的问日历（「还有多久」按现在算）；问不到时用挂的时候存下的那句，总比不说好。
+func (s *Scheduler) textNow(ctx context.Context, reminder Reminder, occurrence time.Time) string {
+	events := s.calendar()
+	if reminder.EventID == "" || events == nil {
+		return reminder.Text
+	}
+	text, ok, err := events.AlertText(ctx, reminder.EventID, reminder.Lead, occurrence)
+	if err != nil {
+		s.logger.Warn("没问到日历现在该说的话：照挂的时候存下的说", "id", reminder.ID, "event", reminder.EventID, "err", err)
+	}
+	if err != nil || !ok {
+		return reminder.Text
+	}
+	return text
 }
 
 // finished 是一次开口的结果（在会话的 goroutine 里调用）：说出来了（或改播了提示音）就记下、算下一次；

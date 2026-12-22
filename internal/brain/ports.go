@@ -400,6 +400,19 @@ func SpeakerFrom(ctx context.Context) string {
 	return SharedPerson
 }
 
+type languageKey struct{}
+
+// WithLanguage 把主人这句话的语种放进 ctx（工具存下以后要念给主人的话时用，例如日程的提醒）；空 = 没认出来。
+func WithLanguage(ctx context.Context, language string) context.Context {
+	return context.WithValue(ctx, languageKey{}, language)
+}
+
+// LanguageFrom 取出主人这句话的语种；没有时为空（按默认语言念）。
+func LanguageFrom(ctx context.Context) string {
+	language, _ := ctx.Value(languageKey{}).(string)
+	return language
+}
+
 type voiceVerifiedKey struct{}
 
 // WithVoiceVerified 记下这一轮的话是不是声纹认出的登记过的人说的（算不出声纹、沿用上一句的人时不算）：
