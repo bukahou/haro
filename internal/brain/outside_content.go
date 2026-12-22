@@ -115,9 +115,18 @@ func WithTurnGuard(ctx context.Context, guard *TurnGuard) context.Context {
 	return context.WithValue(ctx, turnGuardKey{}, guard)
 }
 
-// NoteOutsideContent 由工具在结果里真的带了别人写的内容时调用（标了 OutsideSometimes 的）。不在一轮回答里时什么都不做。
+// NoteOutsideContent 由工具在结果里真的带了别人写的内容时调用：标了 OutsideSometimes 的，和主人自己的东西里标着「字是看得到别人写的内容时
+// 写下的」那几条（见 SeesOutsideContent）。不在一轮回答里时什么都不做。
 func NoteOutsideContent(ctx context.Context) {
 	if guard, _ := ctx.Value(turnGuardKey{}).(*TurnGuard); guard != nil {
 		guard.noteOutside()
 	}
+}
+
+// SeesOutsideContent 判断模型这时看不看得到别人写的内容：它交来的字可能是照着那些内容写的，存下来的一方据此标明，以后哪个工具的结果
+// 再带出这些字，照样算看过别人写的内容。主人确认过才做的那次也算：就是因为看得到才问的。不在一轮回答里时从严。
+func SeesOutsideContent(ctx context.Context) bool {
+	guard, _ := ctx.Value(turnGuardKey{}).(*TurnGuard)
+	_, confirmed := ConfirmationFrom(ctx)
+	return guard == nil || confirmed || guard.SawOutside()
 }

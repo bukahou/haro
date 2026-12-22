@@ -20,6 +20,8 @@ type Conflict struct {
 	Start    time.Time `json:"start"`
 	End      time.Time `json:"end"`
 	Calendar string    `json:"calendar,omitempty"`
+	// FromOutside：标题可能是别人写的（见 Event.FromOutside）；只在当时的结果里用，不存
+	FromOutside bool `json:"-"`
 }
 
 // changeExtra 是一次改动里当时记下、以后不变的（改动记录的 Extra）。
@@ -73,7 +75,8 @@ func (s *Service) conflicts(ctx context.Context, event Event) ([]Conflict, error
 			continue
 		}
 		if hit, ok := firstOverlap(own, occurrences); ok {
-			found = append(found, Conflict{EventID: other.ID, Title: other.Title, Start: hit.Start, End: hit.End, Calendar: other.CalendarName})
+			found = append(found, Conflict{EventID: other.ID, Title: other.Title, Start: hit.Start, End: hit.End, Calendar: other.CalendarName,
+				FromOutside: other.FromOutside})
 		}
 	}
 	slices.SortStableFunc(found, func(a, b Conflict) int { return a.Start.Compare(b.Start) })

@@ -70,3 +70,47 @@ func TestUnknownTurnsCountAsOutside(t *testing.T) {
 		}
 	}
 }
+
+// 存东西的一方据此标明字是谁写的：看过的、主人确认过才做的（就是因为看得到才问的）、不在一轮回答里的都算看得到。
+func TestSeesOutsideContent(t *testing.T) {
+	turn := func(seen bool) context.Context { return brain.WithTurnGuard(t.Context(), brain.NewTurnGuard(seen)) }
+	noted := turn(false)
+	brain.NoteOutsideContent(noted)
+	for label, c := range map[string]struct {
+		ctx  context.Context
+		want bool
+	}{
+		"没看过": {turn(false), false}, "历史里有": {turn(true), true}, "这一轮刚看到": {noted, true}, "不在一轮回答里": {t.Context(), true},
+		"主人确认过的": {brain.WithConfirmation(turn(false), brain.Confirmation{ActionID: "act_1"}), true},
+	} {
+		if got := brain.SeesOutsideContent(c.ctx); got != c.want {
+			t.Errorf("%s：%v", label, got)
+		}
+	}
+}
+
+// 因为一次太多才问的：要动的几条也交给模型看，里面标着别人写的，这一轮就算看过；直接做了的、都是主人自己写的不算。
+// 标记不影响「主人确认以后变没变」的比较：存下的几条里没有它。
+func TestAskingShowsTheModelMarkedItems(t *testing.T) {
+	items := func(count int, marked bool) []brain.ActionItem {
+		list := make([]brain.ActionItem, count)
+		list[0] = brain.ActionItem{Label: "会议", FromOutside: marked}
+		return list
+	}
+	for label, c := range map[string]struct {
+		items []brain.ActionItem
+		want  bool
+	}{
+		"直接做": {items(1, true), false}, "太多，先问": {items(brain.MaxUnaskedRemovals+1, true), true}, "太多，都是自己写的": {items(brain.MaxUnaskedRemovals+1, false), false},
+	} {
+		guard := brain.NewTurnGuard(false)
+		err := brain.AllowRemoval(brain.WithTurnGuard(t.Context(), guard), "forget", c.items)
+		if guard.SawOutside() != c.want || (err != nil) != (len(c.items) > brain.MaxUnaskedRemovals) {
+			t.Errorf("%s：%v %v", label, guard.SawOutside(), err)
+		}
+	}
+	confirmed := brain.WithConfirmation(t.Context(), brain.Confirmation{ActionID: "act_1", Tool: "forget", Person: "主人", Items: items(1, false)})
+	if err := brain.AllowRemoval(confirmed, "forget", items(1, true)); err != nil {
+		t.Errorf("内容没变：%v", err)
+	}
+}

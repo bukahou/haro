@@ -38,9 +38,9 @@ type ChangeBook interface {
 func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "changes")
 	return func(server *mcp.Server) {
-		AddTool(server, &mcp.Tool{Name: ListChangesTool, Annotations: ReadOnly,
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ListChangesTool, Annotations: ReadOnly,
 			Description: "看主人最近改了什么：日程、提醒、记忆、账目的新增、修改、删除（App 里改的也算），新的在前。" +
-				"主人说「刚才那个别删」「改回去」「昨天删的那条是什么」时，先用它找到是哪一次，再用 " + UndoChangeTool + "。"},
+				"主人说「刚才那个别删」「改回去」「昨天删的那条是什么」时，先用它找到是哪一次，再用 " + UndoChangeTool + "。"}),
 			func(ctx context.Context, in listChangesInput) (listChangesOutput, error) {
 				query := changes.Query{Before: in.Before, Limit: listedChanges + 1} // 多取一条：看还有没有更早的
 				switch kind := changes.Kind(in.Kind); kind {
@@ -56,7 +56,7 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 				}
 				out := listChangesOutput{Changes: []changeJSON{}, More: len(list) > listedChanges}
 				for _, change := range list[:min(len(list), listedChanges)] {
-					view, err := changeView(change, location)
+					view, err := changeView(ctx, change, location)
 					if err != nil {
 						return listChangesOutput{}, err
 					}
@@ -96,7 +96,7 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 				if err != nil {
 					return undoChangeOutput{}, err
 				}
-				view, err := changeView(change, location)
+				view, err := changeView(ctx, change, location)
 				if err != nil {
 					return undoChangeOutput{}, err
 				}
@@ -176,7 +176,7 @@ type undoChangeOutput struct {
 	Change *changeJSON `json:"change,omitempty"`
 }
 
-func changeView(change changes.Change, location *time.Location) (changeJSON, error) {
+func changeView(ctx context.Context, change changes.Change, location *time.Location) (changeJSON, error) {
 	view := changeJSON{ID: change.ID, At: change.At.In(location).Format(time.RFC3339), Kind: string(change.Kind), Action: string(change.Action),
 		Scope: change.Scope, Undoes: change.Undoes, State: string(change.Status.State), CanUndo: change.Status.CanUndo, CanRedo: change.Status.CanRedo}
 	if !view.CanUndo && !view.CanRedo && change.Status.Reason != nil {
@@ -188,17 +188,17 @@ func changeView(change changes.Change, location *time.Location) (changeJSON, err
 	}
 	var err error
 	if change.Kind == changes.KindEvent || change.Kind == changes.KindReminder {
-		view.Before, view.After, err = eventSides(change, location)
+		view.Before, view.After, err = eventSides(ctx, change, location)
 		return view, err
 	}
-	if view.Before, err = itemView(change, main, main.Before, location); err == nil {
-		view.After, err = itemView(change, main, main.After, location)
+	if view.Before, err = itemView(ctx, change, main, main.Before, location); err == nil {
+		view.After, err = itemView(ctx, change, main, main.After, location)
 	}
 	return view, err
 }
 
 // itemView 是一条记忆、一笔账在 state 时的样子；那时没有这一条是 nil。
-func itemView(change changes.Change, item changes.Item, state json.RawMessage, location *time.Location) (any, error) {
+func itemView(ctx context.Context, change changes.Change, item changes.Item, state json.RawMessage, location *time.Location) (any, error) {
 	if state == nil {
 		return nil, nil
 	}
@@ -207,20 +207,20 @@ func itemView(change changes.Change, item changes.Item, state json.RawMessage, l
 		return memoryView(note, location), err
 	}
 	expense, err := expenses.ExpenseInChange(change, item, state)
-	return expenseDesk{location: location}.viewNamed(expense, nil), err
+	return expenseDesk{location: location}.viewNamed(ctx, expense, nil), err
 }
 
 // eventSides 是一条日程改前、改后的样子（见 calendar.SidesOfChange）。
-func eventSides(change changes.Change, location *time.Location) (before, after any, err error) {
+func eventSides(ctx context.Context, change changes.Change, location *time.Location) (before, after any, err error) {
 	sides, err := calendar.SidesOfChange(change)
 	if err != nil {
 		return nil, nil, err
 	}
 	if sides.Before != nil {
-		before = eventView(*sides.Before, location)
+		before = eventView(ctx, *sides.Before, location)
 	}
 	if sides.After != nil {
-		after = eventView(*sides.After, location)
+		after = eventView(ctx, *sides.After, location)
 	}
 	return before, after, nil
 }

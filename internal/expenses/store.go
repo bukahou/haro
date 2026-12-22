@@ -272,7 +272,7 @@ func (s *Store) receipts(ctx context.Context, query string, args ...any) ([]Rece
 
 // expenseColumns 是存账目的列；读的时候另加图片编号（按顺序合成一个 JSON 数组，见 expenseSelect）。
 const expenseColumns = `id, person, merchant, spent_at, currency, total_micros, subtotal_micros, tax_micros, items_include_tax, payment_method,
-	category, note, items, receipt_id, created_at, updated_at`
+	category, note, items, receipt_id, from_outside, created_at, updated_at`
 
 const expenseSelect = `SELECT ` + expenseColumns + `,
 	(SELECT json_group_array(attachment_id ORDER BY position) FROM expense_images WHERE expense_id = expenses.id) FROM expenses`
@@ -339,13 +339,14 @@ func putExpense(ctx context.Context, tx *sql.Tx, expense Expense) error {
 	if err := dropVector(ctx, tx, expense.ID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO expenses (`+expenseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO expenses (`+expenseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET merchant = excluded.merchant, spent_at = excluded.spent_at, currency = excluded.currency,
 			total_micros = excluded.total_micros, subtotal_micros = excluded.subtotal_micros, tax_micros = excluded.tax_micros,
 			items_include_tax = excluded.items_include_tax, payment_method = excluded.payment_method, category = excluded.category,
-			note = excluded.note, items = excluded.items, updated_at = excluded.updated_at`,
+			note = excluded.note, items = excluded.items, from_outside = excluded.from_outside, updated_at = excluded.updated_at`,
 		expense.ID, expense.Person, expense.Merchant, expense.SpentAt.Unix(), expense.Total.Currency, expense.Total.Micros, subtotal, tax,
-		includeTax, expense.PaymentMethod, expense.Category, expense.Note, string(data), expense.ReceiptID, expense.CreatedAt.Unix(), expense.UpdatedAt.Unix())
+		includeTax, expense.PaymentMethod, expense.Category, expense.Note, string(data), expense.ReceiptID, expense.FromOutside,
+		expense.CreatedAt.Unix(), expense.UpdatedAt.Unix())
 	if err != nil {
 		return fmt.Errorf("存账目: %w", err)
 	}
@@ -500,7 +501,7 @@ func queryExpenses(ctx context.Context, db sqliteschema.Querier, query string, a
 		var includeTax sql.NullBool
 		var images string
 		if err := rows.Scan(&expense.ID, &expense.Person, &expense.Merchant, &spent, &currency, &total, &subtotal, &tax, &includeTax,
-			&expense.PaymentMethod, &expense.Category, &expense.Note, &items, &expense.ReceiptID, &created, &updated, &images); err != nil {
+			&expense.PaymentMethod, &expense.Category, &expense.Note, &items, &expense.ReceiptID, &expense.FromOutside, &created, &updated, &images); err != nil {
 			return nil, fmt.Errorf("读账目: %w", err)
 		}
 		expense.SpentAt, expense.CreatedAt, expense.UpdatedAt = time.Unix(spent, 0).UTC(), time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()

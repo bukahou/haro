@@ -16,7 +16,7 @@ import (
 
 // EventItem 是给主人看的一条日程：重复的写明动到哪，只动某一次、某一次和以后的写那一次的时间。
 func EventItem(event calendar.Event, scope calendar.Scope) brain.ActionItem {
-	item := brain.ActionItem{Label: event.Title, At: event.Start, AllDay: event.AllDay}
+	item := brain.ActionItem{Label: event.Title, At: event.Start, AllDay: event.AllDay, FromOutside: event.FromOutside}
 	if event.Rule == "" {
 		return item
 	}
@@ -35,7 +35,7 @@ func NoteItem(note notes.Note) brain.ActionItem { return brain.ActionItem{Label:
 
 // ExpenseItem 是给主人看的一笔账。
 func ExpenseItem(expense expenses.Expense) brain.ActionItem {
-	return brain.ActionItem{Label: expense.Merchant, At: expense.SpentAt, Amount: expense.Total}
+	return brain.ActionItem{Label: expense.Merchant, At: expense.SpentAt, Amount: expense.Total, FromOutside: expense.FromOutside}
 }
 
 // CategoryNamer 给账目的分类起名字：固定的给固定的话里的键，自己加的照原样。

@@ -405,7 +405,7 @@ func (s *Service) expenseWith(ctx context.Context, person string, draft Draft, c
 	}
 	expense := Expense{ID: id, Person: person, Merchant: merchant, SpentAt: draft.SpentAt.UTC().Truncate(time.Second), Total: total,
 		ItemsIncludeTax: draft.ItemsIncludeTax, PaymentMethod: strings.TrimSpace(draft.PaymentMethod), Category: draft.Category,
-		Note: strings.TrimSpace(draft.Note), CreatedAt: now, UpdatedAt: now}
+		Note: strings.TrimSpace(draft.Note), FromOutside: draft.FromOutside, CreatedAt: now, UpdatedAt: now}
 	for field, text := range map[string]string{"subtotal": draft.Subtotal, "tax": draft.Tax} {
 		if strings.TrimSpace(text) == "" {
 			continue
@@ -576,7 +576,16 @@ func (s *Service) amended(ctx context.Context, person, id string, change func(cu
 		return Expense{}, Expense{}, err
 	}
 	after.ID, after.Images, after.ReceiptID, after.CreatedAt = before.ID, before.Images, before.ReceiptID, before.CreatedAt
+	if sameWords(before, after) {
+		after.FromOutside = before.FromOutside // 字没动，是谁写的照旧。主人在 App 的表单里改过字的，就是他自己的了
+	}
 	return before, after, nil
+}
+
+// sameWords 判断两笔账上的字（店名、付款方式、说明、明细的名称）一样不一样；金额、时间、分类不看。
+func sameWords(a, b Expense) bool {
+	return a.Merchant == b.Merchant && a.PaymentMethod == b.PaymentMethod && a.Note == b.Note &&
+		slices.EqualFunc(a.Items, b.Items, func(x, y Item) bool { return x.Name == y.Name && x.PlainName == y.PlainName })
 }
 
 // Delete 删一笔账：哪里都不再算它，图和内容先留着、能撤销，满 keepDeleted 由 Prune 彻底删。

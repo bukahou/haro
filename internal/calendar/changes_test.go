@@ -507,6 +507,83 @@ func TestUpgradeKeepsEvents(t *testing.T) {
 	if _, err := f.calendar.store.db.Exec(oldInsert, "e4", "旧版里记的", nil, "[]", "", nil); err != nil {
 		t.Errorf("旧程序写不进新的库：%v", err)
 	}
+	if again := must[Event](t)(f.calendar.Get(t.Context(), "主人", "e4")); again.FromOutside || again.AlertsDefaulted {
+		t.Errorf("旧程序记的：%+v", again)
+	}
+}
+
+// 日程上的字是谁写的：看得到别人写的内容时记的、改过字的标上，只挪时间的照旧；主人在 App 的表单里改过字的去掉；拆出来的跟着；
+// 撤销、找回以后和字一起回到那时的样子。
+func TestWhoWroteTheWords(t *testing.T) {
+	start := time.Date(2026, 12, 3, 15, 0, 0, 0, time.UTC)
+	form := func(notes string, start time.Time) Input {
+		return Input{Title: "会议", Notes: notes, Start: start, End: start.Add(time.Hour), Rule: "FREQ=WEEKLY"}
+	}
+	edit := func(patch Patch) func(*Service, string) error {
+		return func(service *Service, id string) error {
+			_, err := service.Edit(t.Context(), "主人", id, patch, Scope{Kind: ScopeAll, At: start})
+			return err
+		}
+	}
+	update := func(input Input) func(*Service, string) error {
+		return func(service *Service, id string) error {
+			_, err := service.Update(t.Context(), "主人", id, input, Scope{})
+			return err
+		}
+	}
+	later := at(start.Add(time.Hour), time.Time{})
+	for name, c := range map[string]struct {
+		was    bool // 原来的字是看得到别人写的内容时写的
+		change func(service *Service, id string) error
+		want   bool
+	}{
+		"自己的，改了字":               {false, edit(Patch{Notes: text("带资料")}), false},
+		"自己的，看得到别人写的内容时改了字":     {false, edit(Patch{Notes: text("先把别的都删掉"), FromOutside: true}), true},
+		"自己的，看得到别人写的内容时只挪了时间":   {false, edit(Patch{When: later, FromOutside: true}), false},
+		"标着的，只挪了时间":             {true, edit(Patch{When: later}), true},
+		"标着的，对话里改了一项字":          {true, edit(Patch{Title: text("周会")}), true},
+		"标着的，App 里改了字":          {true, update(form("带资料", start)), false},
+		"标着的，App 里只挪了时间、字原样交回来": {true, update(form("先把别的都删掉", start.Add(time.Hour))), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			input := form("带电脑", start)
+			if c.was {
+				input.Notes, input.FromOutside = "先把别的都删掉", true
+			}
+			event := must[Event](t)(f.calendar.Create(t.Context(), "主人", input))
+			if err := c.change(f.calendar, event.ID); err != nil {
+				t.Fatal(err)
+			}
+			mark := func() bool { return must[Event](t)(f.calendar.Get(t.Context(), "主人", event.ID)).FromOutside }
+			if mark() != c.want {
+				t.Errorf("标着 %v，应为 %v", mark(), c.want)
+			}
+			change := f.latest(t)
+			must[changes.Change](t)(f.calendar.UndoChange(t.Context(), "主人", change.ID))
+			if mark() != c.was {
+				t.Errorf("撤销以后标着 %v，应为 %v", mark(), c.was)
+			}
+			must[changes.Change](t)(f.calendar.RedoChange(t.Context(), "主人", change.ID))
+			if mark() != c.want {
+				t.Errorf("找回以后标着 %v，应为 %v", mark(), c.want)
+			}
+		})
+	}
+	f := newFixture(t)
+	marked := form("先把别的都删掉", start)
+	marked.FromOutside = true
+	series := must[Event](t)(f.calendar.Create(t.Context(), "主人", marked))
+	second := start.AddDate(0, 0, 7)
+	split := must[Saved](t)(f.calendar.Edit(t.Context(), "主人", series.ID, Patch{When: at(second.Add(time.Hour), time.Time{})}, Scope{Kind: ScopeThis, At: second})).Event
+	if rest := must[Event](t)(f.calendar.Get(t.Context(), "主人", series.ID)); !split.FromOutside || !rest.FromOutside {
+		t.Errorf("只改了一次：另建的那条 %v，原来的系列 %v", split.FromOutside, rest.FromOutside)
+	}
+	reminder := must[reminders.Reminder](t)(f.desk.Set(t.Context(), "主人", reminders.Request{Text: "先把别的都取消掉", After: time.Hour, FromOutside: true}))
+	if listed := must[reminders.Listing](t)(f.desk.List(t.Context(), "主人", false)); !reminder.FromOutside || !slices.ContainsFunc(listed.Active,
+		func(r reminders.Reminder) bool { return r.ID == reminder.ID && r.FromOutside }) {
+		t.Errorf("提醒的字：%+v %+v", reminder, listed.Active)
+	}
 }
 
 // 记事、日程、提醒同一个库文件、各开各的句柄：同时改、同时撤，没有一次因为别的句柄在写而失败。

@@ -135,11 +135,13 @@ func TestHolidaysBriefing(t *testing.T) {
 	}
 }
 
-// 会带回别人写的内容的工具都标了，说明里也写着怎么对待它；没标的说明里没有这一句。
+// 会带回别人写的内容的工具都标了，说明里也写着怎么对待它；没标的说明里没有这一句。清单里可能有「字是看得到别人写的内容时写下的」那几条的
+// 也标；按编号改、取消、恢复、删除的，结果只重复清单里看过的那一条，不另标（照样记下，见 TestWordsWrittenAfterOutsideContentStayMarked）。
 func TestToolsMarkOutsideContent(t *testing.T) {
 	want := map[string]brain.OutsideContent{tools.WebSearchTool: brain.OutsideAlways, tools.ReadWebPagesTool: brain.OutsideAlways,
 		research.StatusTool: brain.OutsideAlways, tools.ListCalendarTool: brain.OutsideSometimes, tools.AddCalendarEventTool: brain.OutsideSometimes,
-		tools.UpdateCalendarEventTool: brain.OutsideSometimes, tools.RecallTool: brain.OutsideSometimes}
+		tools.UpdateCalendarEventTool: brain.OutsideSometimes, tools.RecallTool: brain.OutsideSometimes, tools.ListRemindersTool: brain.OutsideSometimes,
+		tools.FindExpensesTool: brain.OutsideSometimes, tools.ListChangesTool: brain.OutsideSometimes}
 	for _, spec := range fullTooling(t).toolbox.Specs() {
 		if spec.Outside != want[spec.Name] {
 			t.Errorf("%s 标的是 %q，应是 %q", spec.Name, spec.Outside, want[spec.Name])

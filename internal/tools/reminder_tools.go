@@ -48,7 +48,7 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				"FREQ=WEEKLY;BYDAY=MO），第一次到点的时间用 at 给。定好后简短告诉主人什么时候提醒；这不是记事，不用说「记下了」。" +
 				"哪天几点有什么事（看牙医、开会）是安排，用 " + AddCalendarEventTool + "（它会提前提醒）。"},
 			func(ctx context.Context, in setReminderInput) (reminderOutput, error) {
-				request := reminders.Request{Text: in.Text, Rule: in.RRule}
+				request := reminders.Request{Text: in.Text, Rule: in.RRule, FromOutside: brain.SeesOutsideContent(ctx)}
 				if in.AfterSeconds != nil {
 					request.After = time.Duration(*in.AfterSeconds) * time.Second
 				}
@@ -61,12 +61,12 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				if err != nil {
 					return reminderOutput{}, err
 				}
-				return reminderOutput{Reminder: reminderView(reminder, desk)}, nil
+				return reminderOutput{Reminder: reminderView(ctx, reminder, desk)}, nil
 			})
-		AddTool(server, &mcp.Tool{Name: ListRemindersTool, Annotations: ReadOnly,
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ListRemindersTool, Annotations: ReadOnly,
 			Description: "列出主人在用的提醒（带编号，按下一次到点排；in_seconds 是离下一次到点还有多少秒）。" +
 				"主人问有哪些提醒、还有多久、要取消或改某个提醒时，先用它找到编号。" +
-				"带 event_id 的是日程带的提醒，要改用 " + UpdateCalendarEventTool + " 改那条日程。主人要找回取消了的提醒时 include_cancelled 填 true。"},
+				"带 event_id 的是日程带的提醒，要改用 " + UpdateCalendarEventTool + " 改那条日程。主人要找回取消了的提醒时 include_cancelled 填 true。"}),
 			func(ctx context.Context, in listRemindersInput) (reminderListOutput, error) {
 				listing, err := desk.List(ctx, brain.SpeakerFrom(ctx), in.IncludeCancelled)
 				if err != nil {
@@ -74,12 +74,12 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				}
 				out := reminderListOutput{Reminders: []reminderJSON{}}
 				for _, reminder := range listing.Active {
-					out.Reminders = append(out.Reminders, reminderView(reminder, desk))
+					out.Reminders = append(out.Reminders, reminderView(ctx, reminder, desk))
 				}
 				if in.IncludeCancelled {
 					out.Cancelled = []reminderJSON{}
 					for _, reminder := range listing.Cancelled {
-						out.Cancelled = append(out.Cancelled, reminderView(reminder, desk))
+						out.Cancelled = append(out.Cancelled, reminderView(ctx, reminder, desk))
 					}
 				}
 				return out, nil
@@ -92,6 +92,7 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				if err != nil {
 					return nil, brain.InvalidArguments(err)
 				}
+				edit.FromOutside = brain.SeesOutsideContent(ctx)
 				before, after, scope, err := desk.Preview(ctx, brain.SpeakerFrom(ctx), in.ID, edit, in.Scope)
 				if err != nil {
 					return nil, updateReminderFailure(err)
@@ -103,12 +104,13 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				if err != nil {
 					return reminderOutput{}, brain.InvalidArguments(err)
 				}
+				edit.FromOutside = brain.SeesOutsideContent(ctx)
 				reminder, err := desk.Update(ctx, brain.SpeakerFrom(ctx), in.ID, edit, in.Scope)
 				logger.Info("改提醒", "id", in.ID, "scope", in.Scope, "now", reminder.ID, "err", err)
 				if err != nil {
 					return reminderOutput{}, updateReminderFailure(err)
 				}
-				return reminderOutput{Reminder: reminderView(reminder, desk)}, nil
+				return reminderOutput{Reminder: reminderView(ctx, reminder, desk)}, nil
 			})
 		AddRemovalTool(server, &mcp.Tool{Name: CancelReminderTool,
 			Description: "按编号取消提醒（取消后可以恢复），一次可以取消多个。先用 " + ListRemindersTool + " 找到编号。" +
@@ -139,7 +141,7 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 					case err != nil:
 						return out, err
 					default:
-						out.Cancelled = append(out.Cancelled, reminderView(reminder, desk))
+						out.Cancelled = append(out.Cancelled, reminderView(ctx, reminder, desk))
 					}
 				}
 				return out, nil
@@ -156,14 +158,14 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				if err != nil {
 					return reminderOutput{}, err
 				}
-				return reminderOutput{Reminder: reminderView(reminder, desk)}, nil
+				return reminderOutput{Reminder: reminderView(ctx, reminder, desk)}, nil
 			})
 	}
 }
 
 // reminderItem 是给主人看的一条提醒；取消重复的是整个都不再响。
 func reminderItem(reminder reminders.Reminder) brain.ActionItem {
-	item := brain.ActionItem{Label: reminder.Text, At: reminder.NextAt}
+	item := brain.ActionItem{Label: reminder.Text, At: reminder.NextAt, FromOutside: reminder.FromOutside}
 	if reminder.Rule != "" {
 		item.Scope = calendar.ScopeAll
 	}
@@ -276,7 +278,9 @@ type cancelRemindersOutput struct {
 	NotFound  []int64        `json:"not_found"`
 }
 
-func reminderView(reminder reminders.Reminder, desk ReminderDesk) reminderJSON {
+// reminderView 是交给模型的一条提醒；要说的话是别人写的，这一轮就算看过。
+func reminderView(ctx context.Context, reminder reminders.Reminder, desk ReminderDesk) reminderJSON {
+	noteFromOutside(ctx, reminder.FromOutside)
 	location := desk.Location()
 	view := reminderJSON{ID: reminder.ID, Text: reminder.Text, RRule: reminder.Rule}
 	if reminder.OfEvent {

@@ -67,11 +67,11 @@ func ExpenseTools(book ExpenseBook, cash ExpenseMoney, location *time.Location, 
 				"复述时告诉主人可以在 App 里加这个分类。结果里 first_use_of_category 为 true 时顺带说一句这是第一次用这个分类。" +
 				"拍了小票的不用这个：让主人在 App 里交小票。连金额都没说时才问主人。"},
 			desk.add)
-		AddTool(server, &mcp.Tool{Name: FindExpensesTool, Annotations: ReadOnly,
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: FindExpensesTool, Annotations: ReadOnly,
 			Description: "查主人的账：按时间段汇总（from、to，可以只看一个分类）、或按内容找（query，例如「咖啡」「牛肉」「亚马逊」，不限时间、意思相近的也找得到）。" +
 				"主人问「这个月花了多少」「上周吃饭花了多少」「上次买牛肉多少钱」时用；要改、删某一笔时先用它找到 id。合计已换成主人的默认货币，" +
 				"只算写着这几个字的；related_not_counted 是意思可能相近、没算进合计的几笔，你判断是不是主人问的：是的话自己加上并说明，不是就不提。" +
-				"有没换算进去的币种会单独列出。时间按情况说明里现在的日期和时间算；说给主人听时挑重点，不要逐笔念。分类的键：" + keys + "。"},
+				"有没换算进去的币种会单独列出。时间按情况说明里现在的日期和时间算；说给主人听时挑重点，不要逐笔念。分类的键：" + keys + "。"}),
 			desk.find)
 		AddAskedChangeTool(server, &mcp.Tool{Name: UpdateExpenseTool,
 			Description: "改主人的一笔账：只填要改的几项（金额、币种、店或内容、分类、时间、付款方式、说明）。主人说「刚才那笔改成 1500」「那笔算交通」时用，" +
@@ -153,7 +153,7 @@ func (d expenseDesk) add(ctx context.Context, in addExpenseInput) (addExpenseOut
 		return addExpenseOutput{}, brain.InvalidArguments(err)
 	}
 	draft := expenses.Draft{Merchant: cmp.Or(merchant, what), SpentAt: &spent, Currency: d.currency(ctx, person, in.Currency),
-		Total: strings.TrimSpace(in.Amount), PaymentMethod: in.PaymentMethod, Note: in.Note}
+		Total: strings.TrimSpace(in.Amount), PaymentMethod: in.PaymentMethod, Note: in.Note, FromOutside: brain.SeesOutsideContent(ctx)}
 	if merchant != "" && what != "" {
 		draft.Items = []expenses.DraftItem{{Name: what, Amount: draft.Total}}
 	}
@@ -296,11 +296,11 @@ func (d expenseDesk) summary(ctx context.Context, person string, found, related 
 		return cmp.Or(cmp.Compare(micros[b.Category], micros[a.Category]), strings.Compare(a.Category, b.Category))
 	})
 	for _, expense := range found[:min(len(found), listedExpenses)] {
-		out.Expenses = append(out.Expenses, d.viewNamed(expense, names))
+		out.Expenses = append(out.Expenses, d.viewNamed(ctx, expense, names))
 	}
 	out.More = max(len(found)-listedExpenses, 0)
 	for _, expense := range related {
-		out.Related = append(out.Related, d.viewNamed(expense, names))
+		out.Related = append(out.Related, d.viewNamed(ctx, expense, names))
 	}
 	return out, nil
 }
@@ -340,7 +340,9 @@ func (d expenseDesk) edit(ctx context.Context, person string, in updateExpenseIn
 		}
 		spent = &at
 	}
+	outside := brain.SeesOutsideContent(ctx)
 	return func(current *expenses.Draft) {
+		current.FromOutside = current.FromOutside || outside
 		if amount := strings.TrimSpace(in.Amount); amount != "" {
 			if len(current.Items) == 1 && current.Items[0].Amount == current.Total {
 				current.Items[0].Amount = amount
@@ -487,13 +489,15 @@ func (d expenseDesk) view(ctx context.Context, person string, expense expenses.E
 	if err != nil {
 		return expenseView{}, err
 	}
-	return d.viewNamed(expense, names), nil
+	return d.viewNamed(ctx, expense, names), nil
 }
 
 // viewItems 是交给模型看的明细名称最多几样（小票上百行时只给开头几样，模型说个大概）。
 const viewItems = 5
 
-func (d expenseDesk) viewNamed(expense expenses.Expense, names map[string]string) expenseView {
+// viewNamed 是交给模型的一笔账；上面的字是别人写的，这一轮就算看过。
+func (d expenseDesk) viewNamed(ctx context.Context, expense expenses.Expense, names map[string]string) expenseView {
+	noteFromOutside(ctx, expense.FromOutside)
 	view := expenseView{ID: expense.ID, SpentAt: expense.SpentAt.In(d.location).Format(time.RFC3339), Merchant: expense.Merchant,
 		Total: expense.Total.String(), Category: expense.Category, CategoryName: names[expense.Category], PaymentMethod: expense.PaymentMethod,
 		Note: expense.Note, FromReceipt: len(expense.Images) > 0}

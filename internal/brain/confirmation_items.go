@@ -66,6 +66,8 @@ type ActionItem struct {
 	// Was、Now 是 ItemField 的改之前、改之后
 	Was ItemValue `json:"was,omitzero"`
 	Now ItemValue `json:"now,omitzero"`
+	// FromOutside：这一条标着字是看得到别人写的内容时写下的。只在动手之前的核对里用（要问主人时内容也交给模型，见 askFirst），不存
+	FromOutside bool `json:"-"`
 }
 
 // sameItems 判断两次取出来的是不是同样的内容（时间按同一刻比，和时区的写法无关）。
@@ -75,6 +77,7 @@ func sameItems(a, b []ActionItem) bool {
 			return false
 		}
 		x.At, y.At, x.End, y.End = time.Time{}, time.Time{}, time.Time{}, time.Time{}
+		x.FromOutside, y.FromOutside = false, false // 存下的没有
 		return reflect.DeepEqual(x, y)
 	})
 }

@@ -114,13 +114,13 @@ func AllowRemoval(ctx context.Context, tool string, items []ActionItem) error {
 	guard, _ := ctx.Value(turnGuardKey{}).(*TurnGuard)
 	if confirmation, err := RequireConfirmation(ctx, tool, ""); err == nil {
 		if !sameItems(confirmation.Items, items) {
-			return &ConfirmationNeeded{Reason: AskChanged, Items: items}
+			return askFirst(ctx, AskChanged, items)
 		}
 		guard.countRemoved(len(items))
 		return nil
 	}
 	if reason := guard.removeUnasked(len(items)); reason != "" {
-		return &ConfirmationNeeded{Reason: reason, Items: items}
+		return askFirst(ctx, reason, items)
 	}
 	return nil
 }
@@ -134,14 +134,22 @@ func AllowChange(ctx context.Context, tool string, items []ActionItem) error {
 	guard, _ := ctx.Value(turnGuardKey{}).(*TurnGuard)
 	if confirmation, err := RequireConfirmation(ctx, tool, ""); err == nil {
 		if !sameItems(recordsIn(confirmation.Items), recordsIn(items)) {
-			return &ConfirmationNeeded{Reason: AskChanged, Items: items}
+			return askFirst(ctx, AskChanged, items)
 		}
 		return nil
 	}
 	if reason := guard.changeUnasked(); reason != "" {
-		return &ConfirmationNeeded{Reason: reason, Items: items}
+		return askFirst(ctx, reason, items)
 	}
 	return nil
+}
+
+// askFirst 是动手之前交回的「这次要先问主人」。要动的几条也交给模型看：里面标着别人写的，这一轮就算看过。
+func askFirst(ctx context.Context, reason AskReason, items []ActionItem) error {
+	if slices.ContainsFunc(items, func(item ActionItem) bool { return item.FromOutside }) {
+		NoteOutsideContent(ctx)
+	}
+	return &ConfirmationNeeded{Reason: reason, Items: items}
 }
 
 // RequireConfirmation 是执行方的核对：ctx 里要带着主人对 tool 这次操作的确认，确认的人是按声纹认出的人；

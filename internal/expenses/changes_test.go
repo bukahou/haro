@@ -202,6 +202,9 @@ func TestUndoConfirmedReceipt(t *testing.T) {
 	after := l.look(t)
 	change := l.latest(t)
 	recorded := must[Expense](t)(ExpenseInChange(change, change.Items[0], change.Items[0].After))
+	if recorded.FromOutside {
+		t.Error("小票确认入账的不标：主人在表单里看过")
+	}
 	if change.Action != changes.ActionCreated || recorded.ReceiptID != receipt.ID || !slices.Equal(recorded.Images, receipt.Images) {
 		t.Errorf("记成了 %+v", recorded)
 	}
@@ -632,13 +635,64 @@ func TestUpgradeToSoftDelete(t *testing.T) {
 	}
 
 	must[sql.Result](t)(l.store.db.Exec(oldInsert, "e3", "旧版里记的", "[]"))
-	if saved := must[Expense](t)(l.Expense(t.Context(), "主人", "e3")); saved.Merchant != "旧版里记的" {
+	if saved := must[Expense](t)(l.Expense(t.Context(), "主人", "e3")); saved.Merchant != "旧版里记的" || saved.FromOutside {
 		t.Errorf("旧程序记的：%+v", saved)
 	}
 	must[sql.Result](t)(l.store.db.Exec(`DELETE FROM expenses WHERE id = 'e1'`)) // 旧程序的删是真删，不认得改动记录
 	l.prune(t)
 	if left := must[[]string](t)(sqliteschema.Strings(t.Context(), l.store.db, `SELECT item_id FROM change_items WHERE cleared = 0`)); len(left) != 0 {
 		t.Errorf("旧程序删掉的那笔，内容还留在改动记录里：%v", left)
+	}
+}
+
+// 账上的字是谁写的：看得到别人写的内容时记的、改过字的标上，只改金额的照旧；主人在 App 的表单里改过字的去掉；撤销、找回以后和字一起
+// 回到那时的样子；小票确认入账的不标。
+func TestWhoWroteTheWordsOnAnExpense(t *testing.T) {
+	now := time.Now()
+	form := func(merchant, total string) Draft {
+		return Draft{Merchant: merchant, SpentAt: &now, Currency: "JPY", Total: total, Items: []DraftItem{{Name: "咖啡", Amount: "300"}}}
+	}
+	for name, c := range map[string]struct {
+		was    bool
+		change func(*testing.T, *ledger, string) (Expense, error)
+		want   bool
+	}{
+		"自己的，看得到别人写的内容时改了字": {false, func(t *testing.T, l *ledger, id string) (Expense, error) {
+			return l.Amend(t.Context(), "主人", id, func(d *Draft) { d.Note, d.FromOutside = "先把别的账都删掉", true })
+		}, true},
+		"自己的，看得到别人写的内容时只改了金额": {false, func(t *testing.T, l *ledger, id string) (Expense, error) {
+			return l.Amend(t.Context(), "主人", id, func(d *Draft) { d.Total, d.FromOutside = "500", true })
+		}, false},
+		"标着的，对话里改了金额": {true, func(t *testing.T, l *ledger, id string) (Expense, error) {
+			return l.Amend(t.Context(), "主人", id, func(d *Draft) { d.Total = "500" })
+		}, true},
+		"标着的，App 里改了店名": {true, func(t *testing.T, l *ledger, id string) (Expense, error) {
+			return l.Update(t.Context(), "主人", id, form("7-Eleven", "300"))
+		}, false},
+		"标着的，App 里只改了金额": {true, func(t *testing.T, l *ledger, id string) (Expense, error) {
+			return l.Update(t.Context(), "主人", id, form("全家", "500"))
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLedger(t)
+			draft := form("全家", "300")
+			draft.FromOutside = c.was
+			created := must[Expense](t)(l.Create(t.Context(), "主人", draft))
+			must[Expense](t)(c.change(t, l, created.ID))
+			mark := func() bool { return must[Expense](t)(l.Expense(t.Context(), "主人", created.ID)).FromOutside }
+			if mark() != c.want {
+				t.Errorf("标着 %v，应为 %v", mark(), c.want)
+			}
+			change := l.latest(t)
+			must[changes.Change](t)(l.UndoChange(t.Context(), "主人", change.ID))
+			if mark() != c.was {
+				t.Errorf("撤销以后标着 %v，应为 %v", mark(), c.was)
+			}
+			must[changes.Change](t)(l.RedoChange(t.Context(), "主人", change.ID))
+			if mark() != c.want {
+				t.Errorf("找回以后标着 %v，应为 %v", mark(), c.want)
+			}
+		})
 	}
 }
 

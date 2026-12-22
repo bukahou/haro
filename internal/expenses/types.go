@@ -87,6 +87,8 @@ type Draft struct {
 	SuggestedCategory string `json:"suggested_category,omitempty"`
 	// Mismatches：服务端对账对不上的地方（reconcile）
 	Mismatches []Mismatch `json:"mismatches,omitempty"`
+	// FromOutside：这次写的字可能来自别人写的内容（见 Expense.FromOutside）。改账时字没变的，照原来的（见 Service.amended）
+	FromOutside bool `json:"-"`
 }
 
 // DraftItem 是草稿里的一行明细（十进制写法）。Uncertain 是这一行看不清、拿不准的项（ItemFields 里的名字）。
@@ -151,6 +153,7 @@ type Expense struct {
 	Items                []Item
 	Images               []string // 原图的编号（按顺序）；手记的可以没有
 	ReceiptID            string   // 来自哪张小票；空 = 手记的（或者不知道）
+	FromOutside          bool     // 店名、明细、说明是模型看得到别人写的内容（网页、邮件……）时写下的：交给模型时照样当成别人写的。小票入账的不标
 	CreatedAt, UpdatedAt time.Time
 }
 
@@ -170,7 +173,7 @@ func DraftOf(expense Expense) Draft {
 	spent := expense.SpentAt
 	draft := Draft{Merchant: expense.Merchant, SpentAt: &spent, Currency: expense.Total.Currency, Total: expense.Total.Decimal(),
 		ItemsIncludeTax: expense.ItemsIncludeTax, PaymentMethod: expense.PaymentMethod, Category: expense.Category, Note: expense.Note,
-		Items: []DraftItem{}}
+		Items: []DraftItem{}, FromOutside: expense.FromOutside}
 	if expense.Subtotal != nil {
 		draft.Subtotal = expense.Subtotal.Decimal()
 	}

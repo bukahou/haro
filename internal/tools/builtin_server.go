@@ -133,6 +133,14 @@ func bringsOutsideContent(when brain.OutsideContent, tool *mcp.Tool) *mcp.Tool {
 	return tool
 }
 
+// noteFromOutside 在结果带着别人写的字时记下（见 brain.NoteOutsideContent）：手机日历同步来的，或者主人自己的东西里标着字是模型看得到
+// 别人写的内容时写下的。
+func noteFromOutside(ctx context.Context, fromOutside bool) {
+	if fromOutside {
+		brain.NoteOutsideContent(ctx)
+	}
+}
+
 // outsideContentOf 读出工具定义上的标注。
 func outsideContentOf(tool *mcp.Tool) brain.OutsideContent {
 	when, _ := tool.Meta[metaOutside].(string)

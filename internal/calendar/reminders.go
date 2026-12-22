@@ -50,6 +50,7 @@ func (d ReminderDesk) Set(ctx context.Context, person string, request reminders.
 	if err != nil {
 		return reminders.Reminder{}, err
 	}
+	event.FromOutside = request.FromOutside
 	event.Language = brain.LanguageFrom(ctx) // 之后在 App 里给它加了提前的提醒时用
 	change, err := d.Calendar.save(ctx, person, changes.ActionCreated, event, Scope{}, nil, event)
 	if err != nil {
@@ -88,7 +89,7 @@ func (d ReminderDesk) inUse(ctx context.Context, person string) (int, error) {
 	return count, nil
 }
 
-// armedAt 是这条日程提前 lead 的那个提醒（刚挂上的），重复规则在日程上，补进来。
+// armedAt 是这条日程提前 lead 的那个提醒（刚挂上的），重复规则、字是不是别人写的在日程上，补进来。
 func (d ReminderDesk) armedAt(ctx context.Context, event Event, lead time.Duration) (reminders.Reminder, error) {
 	armed, err := d.Scheduler.EventReminders(ctx, event.ID)
 	if err != nil {
@@ -96,14 +97,14 @@ func (d ReminderDesk) armedAt(ctx context.Context, event Event, lead time.Durati
 	}
 	for _, reminder := range armed {
 		if reminder.Lead == lead && reminder.Active() {
-			reminder.Rule = event.Rule
+			reminder.Rule, reminder.FromOutside = event.Rule, event.FromOutside
 			return reminder, nil
 		}
 	}
 	return reminders.Reminder{}, errors.New("存了日程，但没能挂上提醒：请主人在日历里看一下")
 }
 
-// List 实现 tools.ReminderDesk：重复规则在日程上，补进来。
+// List 实现 tools.ReminderDesk：重复规则、字是不是别人写的在日程上，补进来。
 func (d ReminderDesk) List(ctx context.Context, person string, withCancelled bool) (reminders.Listing, error) {
 	listing, err := d.Scheduler.List(ctx, person, withCancelled)
 	if err != nil {
@@ -118,7 +119,7 @@ func (d ReminderDesk) List(ctx context.Context, person string, withCancelled boo
 			if err != nil && !errors.Is(err, ErrNotFound) {
 				return reminders.Listing{}, err
 			}
-			list[i].Rule, list[i].OfEvent = event.Rule, err == nil && event.Origin != OriginReminder
+			list[i].Rule, list[i].OfEvent, list[i].FromOutside = event.Rule, err == nil && event.Origin != OriginReminder, event.FromOutside
 		}
 	}
 	return listing, nil
@@ -182,7 +183,7 @@ func (d ReminderDesk) editing(ctx context.Context, person string, id int64, edit
 	case !reminder.Active():
 		return reminderEdit{}, ErrReminderEnded
 	}
-	patch := Patch{Title: edit.Text, Rule: edit.Rule}
+	patch := Patch{Title: edit.Text, Rule: edit.Rule, FromOutside: edit.FromOutside}
 	if !edit.At.IsZero() {
 		planned, err := d.Scheduler.Prepare(reminders.Request{Text: event.Title, At: edit.At}) // 在将来、不太远
 		if err != nil {
@@ -209,6 +210,7 @@ func (d ReminderDesk) Cancel(ctx context.Context, person string, id int64) (remi
 	if err != nil {
 		return reminder, err
 	}
+	reminder.FromOutside = event.FromOutside
 	now, action := d.Calendar.now().UTC().Truncate(time.Second), changes.ActionUpdated // 挂在别的日程上的：算改那条日程
 	event.UpdatedAt = now
 	if event.Origin == OriginReminder {

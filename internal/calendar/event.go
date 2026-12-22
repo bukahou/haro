@@ -67,6 +67,7 @@ type Event struct {
 	Language                  string
 	SplitFrom                 string // 「只改这一次」「这一次和以后」拆出来的：原来那条的编号；空 = 不是
 	AlertsDefaulted           bool   // 提醒是 haro 按默认补的，不是主人定的
+	FromOutside               bool   // 标题、地点、备注是模型看得到别人写的内容（网页、邮件……）时写下的：交给模型时照样当成别人写的
 	CreatedAt, UpdatedAt      time.Time
 	DeletedAt                 *time.Time
 }

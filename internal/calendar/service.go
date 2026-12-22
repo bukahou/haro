@@ -85,6 +85,8 @@ type Input struct {
 	// DefaultAlerts：主人没说要不要提醒，按默认的补上（终端、手机都响）；Alerts 是另外要加的
 	DefaultAlerts bool
 	Language      string
+	// FromOutside：这次写的字可能来自别人写的内容（见 Event.FromOutside）。改的时候字没变的，照原来的（见 Service.plan）
+	FromOutside bool
 }
 
 // validate 校验内容；全天的按日期对齐。
@@ -154,7 +156,7 @@ func (s *Service) newEvent(person string, input Input) (Event, error) {
 	now := s.now().UTC().Truncate(time.Second)
 	return Event{ID: id, Person: person, Title: input.Title, Location: input.Location, Notes: input.Notes, Start: input.Start, End: input.End,
 		AllDay: input.AllDay, Rule: input.Rule, Alerts: input.Alerts, AlertTerminal: input.AlertTerminal, AlertPhone: input.AlertPhone,
-		Source: SourceHaro, Language: input.Language, CreatedAt: now, UpdatedAt: now}, nil
+		Source: SourceHaro, Language: input.Language, FromOutside: input.FromOutside, CreatedAt: now, UpdatedAt: now}, nil
 }
 
 // Saved 是记下、改好的一条日程：现在的样子，和它撞上的，在终端、手机接下来各在什么时候响一次（每个提醒的下一次，时间先后）。

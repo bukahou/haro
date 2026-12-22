@@ -33,13 +33,15 @@ type expenseState struct {
 	Items           []storedItem `json:"items,omitempty"`
 	Images          []string     `json:"images,omitempty"`
 	ReceiptID       string       `json:"receipt_id,omitempty"`
+	FromOutside     bool         `json:"from_outside,omitempty"`
 	CreatedAt       int64        `json:"created_at"`
 }
 
 func stateOf(expense Expense) *expenseState {
 	state := &expenseState{Merchant: expense.Merchant, SpentAt: expense.SpentAt.Unix(), Currency: expense.Total.Currency, Total: expense.Total.Micros,
 		ItemsIncludeTax: expense.ItemsIncludeTax, PaymentMethod: expense.PaymentMethod, Category: expense.Category, Note: expense.Note,
-		Items: storedItems(expense.Items), Images: expense.Images, ReceiptID: expense.ReceiptID, CreatedAt: expense.CreatedAt.Unix()}
+		Items: storedItems(expense.Items), Images: expense.Images, ReceiptID: expense.ReceiptID, FromOutside: expense.FromOutside,
+		CreatedAt: expense.CreatedAt.Unix()}
 	if expense.Subtotal != nil {
 		state.Subtotal = &expense.Subtotal.Micros
 	}
@@ -52,7 +54,7 @@ func stateOf(expense Expense) *expenseState {
 func (s expenseState) expense(id, person string) Expense {
 	expense := Expense{ID: id, Person: person, Merchant: s.Merchant, SpentAt: time.Unix(s.SpentAt, 0).UTC(), Total: money.Amount{Micros: s.Total, Currency: s.Currency},
 		ItemsIncludeTax: s.ItemsIncludeTax, PaymentMethod: s.PaymentMethod, Category: s.Category, Note: s.Note, Items: itemsFrom(s.Items, s.Currency),
-		Images: s.Images, ReceiptID: s.ReceiptID, CreatedAt: time.Unix(s.CreatedAt, 0).UTC()}
+		Images: s.Images, ReceiptID: s.ReceiptID, FromOutside: s.FromOutside, CreatedAt: time.Unix(s.CreatedAt, 0).UTC()}
 	if s.Subtotal != nil {
 		expense.Subtotal = &money.Amount{Micros: *s.Subtotal, Currency: s.Currency}
 	}

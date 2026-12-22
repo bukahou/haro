@@ -98,9 +98,8 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 					event := occurrence.Event
 					entry := calendarEntry{Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes,
 						Calendar: event.CalendarName}
-					if !event.Editable() { // 手机日历同步来的，可能是别人发的邀请
-						brain.NoteOutsideContent(ctx)
-					} else {
+					noteFromOutside(ctx, !event.Editable() || event.FromOutside) // 手机日历同步来的，可能是别人发的邀请
+					if event.Editable() {
 						entry.ID, entry.RRule, entry.Alerts = event.ID, event.Rule, minutesOf(event.Alerts)
 					}
 					if event.AllDay {
@@ -132,7 +131,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				if err != nil {
 					return calendarEventOutput{}, brain.InvalidArguments(err)
 				}
-				input.Language = brain.LanguageFrom(ctx)
+				input.Language, input.FromOutside = brain.LanguageFrom(ctx), brain.SeesOutsideContent(ctx)
 				saved, err := events.Add(ctx, brain.SpeakerFrom(ctx), input)
 				logger.Info("记日程", "id", saved.Event.ID, "all_day", input.AllDay, "repeats", input.Rule != "", "alerts", len(saved.Event.Alerts),
 					"conflicts", len(saved.Conflicts), "err", err)
@@ -150,6 +149,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				if err != nil {
 					return nil, brain.InvalidArguments(err)
 				}
+				patch.FromOutside = brain.SeesOutsideContent(ctx)
 				before, after, scope, err := events.Preview(ctx, brain.SpeakerFrom(ctx), in.ID, patch, scope)
 				if err != nil {
 					return nil, calendarFailure(err)
@@ -161,6 +161,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				if err != nil {
 					return calendarEventOutput{}, brain.InvalidArguments(err)
 				}
+				patch.FromOutside = brain.SeesOutsideContent(ctx)
 				saved, err := events.Edit(ctx, brain.SpeakerFrom(ctx), in.ID, patch, scope)
 				logger.Info("改日程", "id", in.ID, "scope", scope.Kind, "now", saved.Event.ID, "conflicts", len(saved.Conflicts), "err", err)
 				if err != nil {
@@ -393,14 +394,12 @@ type calendarConflict struct {
 }
 
 func savedView(ctx context.Context, saved calendar.Saved, location *time.Location) calendarEventOutput {
-	out := calendarEventOutput{Event: eventView(saved.Event, location)}
+	out := calendarEventOutput{Event: eventView(ctx, saved.Event, location)}
 	for _, at := range saved.NextAlerts {
 		out.NextAlerts = append(out.NextAlerts, at.In(location).Format(time.RFC3339))
 	}
 	for _, conflict := range saved.Conflicts {
-		if conflict.Calendar != "" { // 手机日历同步来的，标题是别人写的
-			brain.NoteOutsideContent(ctx)
-		}
+		noteFromOutside(ctx, conflict.Calendar != "" || conflict.FromOutside) // 手机日历同步来的，标题是别人写的
 		view := calendarConflict{Title: conflict.Title, Start: conflict.Start.In(location).Format(time.RFC3339), Calendar: conflict.Calendar}
 		if conflict.End.After(conflict.Start) {
 			view.End = conflict.End.In(location).Format(time.RFC3339)
@@ -410,7 +409,9 @@ func savedView(ctx context.Context, saved calendar.Saved, location *time.Locatio
 	return out
 }
 
-func eventView(event calendar.Event, location *time.Location) calendarEventJSON {
+// eventView 是交给模型的一条日程；字是别人写的，这一轮就算看过。
+func eventView(ctx context.Context, event calendar.Event, location *time.Location) calendarEventJSON {
+	noteFromOutside(ctx, event.FromOutside)
 	view := calendarEventJSON{ID: event.ID, Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes, RRule: event.Rule}
 	if event.AllDay {
 		view.Start = event.Start.Format(time.DateOnly)

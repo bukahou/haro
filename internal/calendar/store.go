@@ -38,7 +38,7 @@ func OpenStore(ctx context.Context, path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 const eventColumns = `id, person, title, location, notes, starts_at, ends_at, all_day, rrule, exdates, alerts, alert_terminal, alert_phone,
-	source, calendar, calendar_name, external_id, origin, language, split_from, alerts_defaulted, created_at, updated_at, deleted_at`
+	source, calendar, calendar_name, external_id, origin, language, split_from, alerts_defaulted, from_outside, created_at, updated_at, deleted_at`
 
 // put 存一条（新的或整条替换）。
 func (s *Store) put(ctx context.Context, event Event) error { return putEvent(ctx, s.db, event) }
@@ -55,14 +55,14 @@ func putEvent(ctx context.Context, db sqliteschema.Querier, event Event) error {
 	if event.DeletedAt != nil {
 		deleted = event.DeletedAt.Unix()
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO events (`+eventColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = db.ExecContext(ctx, `INSERT INTO events (`+eventColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET title = excluded.title, location = excluded.location, notes = excluded.notes,
 			starts_at = excluded.starts_at, ends_at = excluded.ends_at, all_day = excluded.all_day, rrule = excluded.rrule,
 			exdates = excluded.exdates, alerts = excluded.alerts, alert_terminal = excluded.alert_terminal, alert_phone = excluded.alert_phone,
-			alerts_defaulted = excluded.alerts_defaulted, calendar_name = excluded.calendar_name, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+			alerts_defaulted = excluded.alerts_defaulted, from_outside = excluded.from_outside, calendar_name = excluded.calendar_name, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
 		event.ID, event.Person, event.Title, event.Location, event.Notes, event.Start.Unix(), event.End.Unix(), event.AllDay, rule,
 		exdates, alerts, event.AlertTerminal, event.AlertPhone, event.Source, event.Calendar, event.CalendarName, event.ExternalID,
-		event.Origin, event.Language, event.SplitFrom, event.AlertsDefaulted, event.CreatedAt.Unix(), event.UpdatedAt.Unix(), deleted)
+		event.Origin, event.Language, event.SplitFrom, event.AlertsDefaulted, event.FromOutside, event.CreatedAt.Unix(), event.UpdatedAt.Unix(), deleted)
 	if err != nil {
 		return fmt.Errorf("存日程: %w", err)
 	}
@@ -224,7 +224,7 @@ func queryEvents(ctx context.Context, db sqliteschema.Querier, query string, arg
 		var deleted sql.NullInt64
 		if err := rows.Scan(&event.ID, &event.Person, &event.Title, &event.Location, &event.Notes, &starts, &ends, &event.AllDay, &rule,
 			&exdates, &alerts, &event.AlertTerminal, &event.AlertPhone, &event.Source, &event.Calendar, &event.CalendarName, &event.ExternalID,
-			&event.Origin, &event.Language, &event.SplitFrom, &event.AlertsDefaulted, &created, &updated, &deleted); err != nil {
+			&event.Origin, &event.Language, &event.SplitFrom, &event.AlertsDefaulted, &event.FromOutside, &created, &updated, &deleted); err != nil {
 			return nil, fmt.Errorf("读日程: %w", err)
 		}
 		event.Start, event.End = time.Unix(starts, 0).UTC(), time.Unix(ends, 0).UTC()
