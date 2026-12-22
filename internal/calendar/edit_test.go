@@ -89,6 +89,79 @@ func TestEditSeriesToAnotherWeekday(t *testing.T) {
 	}
 }
 
+// 拿第二周那次改整个系列、同时改成不再重复：就用交来的时间（没给时间的留在那一次），不能换算到系列的第一天。
+func TestEditSeriesIntoOneEvent(t *testing.T) {
+	first := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC) // 周三
+	second := first.AddDate(0, 0, 7)
+	moved := second.AddDate(0, 0, 1).Add(5 * time.Hour)
+	single := Input{Title: "例会", Start: moved, End: moved.Add(30 * time.Minute)}
+	for name, c := range map[string]struct {
+		edit func(service *Service, id string) error
+		want time.Time
+		long time.Duration
+	}{
+		"整条替换": {func(service *Service, id string) error {
+			_, err := service.Update(t.Context(), "主人", id, single, Scope{Kind: ScopeAll, At: second})
+			return err
+		}, moved, 30 * time.Minute},
+		"只改几项，给了时间": {func(service *Service, id string) error {
+			_, err := service.Edit(t.Context(), "主人", id, Patch{Rule: text(""), When: at(moved, time.Time{})}, Scope{Kind: ScopeAll, At: second})
+			return err
+		}, moved, time.Hour},
+		"只说不再重复": {func(service *Service, id string) error {
+			_, err := service.Edit(t.Context(), "主人", id, Patch{Rule: text("")}, Scope{Kind: ScopeAll, At: second})
+			return err
+		}, second, time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			event := must[Event](t)(f.calendar.Create(t.Context(), "主人", Input{Title: "例会", Start: first, End: first.Add(time.Hour), Rule: "FREQ=WEEKLY;BYDAY=WE"}))
+			if err := c.edit(f.calendar, event.ID); err != nil {
+				t.Fatal(err)
+			}
+			got := must[Event](t)(f.calendar.Get(t.Context(), "主人", event.ID))
+			if got.Rule != "" || !got.Start.Equal(c.want) || got.End.Sub(got.Start) != c.long {
+				t.Errorf("规则 %q，%s 起 %s，应为 %s 起 %s", got.Rule, got.Start, got.End.Sub(got.Start), c.want, c.long)
+			}
+		})
+	}
+}
+
+// 整个系列从全天换成有钟点的、反过来换：按那一次当地的日子算挪几天。东京早上八点在 UTC 还是前一天，不能差一天。
+func TestEditSeriesBetweenAllDayAndTimed(t *testing.T) {
+	tokyo := time.FixedZone("JST", 9*3600)
+	day := func(date int) time.Time { return time.Date(2026, 12, date, 0, 0, 0, 0, time.UTC) }
+	morning := func(date int) time.Time { return time.Date(2026, 12, date, 8, 0, 0, 0, tokyo) }
+	for name, c := range map[string]struct {
+		original, updated Input
+		occurrence        time.Time
+		want              []time.Time
+	}{
+		"全天换成早上八点": {Input{Title: "倒垃圾", Start: day(2), End: day(3), AllDay: true, Rule: "FREQ=WEEKLY"},
+			Input{Title: "倒垃圾", Start: morning(9), End: morning(9).Add(time.Hour), Rule: "FREQ=WEEKLY"}, day(9), []time.Time{morning(2), morning(9), morning(16)}},
+		"早上八点换成全天": {Input{Title: "倒垃圾", Start: morning(2), End: morning(2).Add(time.Hour), Rule: "FREQ=WEEKLY"},
+			Input{Title: "倒垃圾", Start: day(9), End: day(10), AllDay: true, Rule: "FREQ=WEEKLY"}, morning(9), []time.Time{day(2), day(9), day(16)}},
+		"换成全天，顺便晚一天": {Input{Title: "倒垃圾", Start: morning(2), End: morning(2).Add(time.Hour), Rule: "FREQ=WEEKLY"},
+			Input{Title: "倒垃圾", Start: day(10), End: day(11), AllDay: true, Rule: "FREQ=WEEKLY"}, morning(9), []time.Time{day(3), day(10), day(17)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixtureIn(t, tokyo)
+			event := must[Event](t)(f.calendar.Create(t.Context(), "主人", c.original))
+			got := must[Event](t)(f.calendar.Update(t.Context(), "主人", event.ID, c.updated, Scope{Kind: ScopeAll, At: c.occurrence}))
+			if got.ID != event.ID || got.AllDay != c.updated.AllDay || got.End.Sub(got.Start) != c.updated.End.Sub(c.updated.Start) {
+				t.Errorf("%+v", got)
+			}
+			var want []time.Time
+			for _, start := range c.want {
+				want = append(want, start.UTC())
+			}
+			if starts := startsOf(t, f, day(1), day(18)); !slices.Equal(starts, want) {
+				t.Errorf("得到 %v\n应为 %v", starts, want)
+			}
+		})
+	}
+}
+
 // 一天几次的，拿晚上那次改标题：每一次的时间都不动。
 func TestEditTitleKeepsEveryTime(t *testing.T) {
 	f := newFixture(t)

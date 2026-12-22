@@ -238,9 +238,9 @@ func keepsDefaults(original Event, input Input) bool {
 }
 
 // forSeries 把「at 那一次改成 input」换算成整个系列的：那一次的日期挪几天、钟点换成几点，系列的开始就跟着挪同样多，时长照新的。
-// 没说是哪一次、说的就是第一次的，input 里的时间就是系列的开始。
+// 没说是哪一次、说的就是第一次的，input 里的时间就是系列的开始；改成不再重复的只剩这一次，也照 input 的时间。
 func (s *Service) forSeries(original Event, at time.Time, input Input) Input {
-	if original.Rule == "" || at.IsZero() || at.Equal(original.Start) {
+	if original.Rule == "" || input.Rule == "" || at.IsZero() || at.Equal(original.Start) {
 		return input
 	}
 	length := input.End.Sub(input.Start)

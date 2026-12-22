@@ -192,6 +192,11 @@ func TestUpdateCalendarEvent(t *testing.T) {
 	if err != nil || once.Event.ID == meeting.ID || once.Event.RRule != "" || once.Event.Start != "2026-12-10T16:00:00+09:00" {
 		t.Errorf("只改一次的另建一条：%+v %v", once.Event, err)
 	}
+	class := add(map[string]any{"title": "游泳课", "start": "2026-12-02T18:00:00+09:00", "rrule": "FREQ=WEEKLY;BYDAY=WE"})
+	last, err := update(map[string]any{"id": class.ID, "scope": "all", "at": "2026-12-16T18:00:00+09:00", "start": "2026-12-17T19:00:00+09:00", "rrule": ""})
+	if err != nil || last.Event.RRule != "" || last.Event.Start != "2026-12-17T19:00:00+09:00" {
+		t.Errorf("改成只剩一次、挪到 17 号：%+v %v", last.Event, err)
+	}
 	for name, arguments := range map[string]map[string]any{
 		"没有的编号":      {"id": "nope", "title": "x"},
 		"没说改什么":      {"id": dentist.ID},
