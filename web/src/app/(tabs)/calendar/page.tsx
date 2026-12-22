@@ -11,9 +11,11 @@ import { useCallback, useMemo, useState } from "react";
 import { listHolidays, listOccurrences } from "@/api/generated/calendar/calendar";
 import type { Holiday, Occurrence } from "@/api/generated/model";
 import { occurrenceHref, useRepeatLabel } from "@/components/calendar/repeat";
-import { Banner, Button, Empty, Failure, IconButton, Loading, Page, SecTitle, Seg, Tag } from "@/components/ui";
+import { TodosEntry } from "@/components/todos/TodosEntry";
+import { Banner, Button, Empty, Failure, Group, IconButton, Loading, Page, SecTitle, Seg, Tag } from "@/components/ui";
 import { addDays, dateOfKey, dayKeyOf, daysOf, monthCells, rangeOf, timeOf, todayKey, truncationNotes, type DayKey } from "@/lib/calendarDays";
 import { useApi } from "@/lib/useApi";
+import { useAccount } from "@/stores/account";
 import { useClientConfig } from "@/stores/clientConfig";
 
 type View = "month" | "list";
@@ -246,6 +248,7 @@ function ListView() {
 export default function CalendarPage() {
   const t = useTranslations("calendar");
   const [view, setView] = useState<View>("month");
+  const todos = useAccount((state) => state.overview?.todos); // 要办的不在日历里：今天到期、过期的在这里说一声
   const now = new Date();
   const [cursor, setCursor] = useState({ year: now.getFullYear(), month: now.getMonth() });
   const [selected, setSelected] = useState<DayKey>(todayKey());
@@ -283,6 +286,11 @@ export default function CalendarPage() {
         </>
       }
     >
+      {todos && todos.today + todos.overdue > 0 && (
+        <Group className="mb-3">
+          <TodosEntry counts={todos} />
+        </Group>
+      )}
       {view === "month" ? (
         <MonthView
           year={cursor.year}

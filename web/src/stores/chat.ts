@@ -4,12 +4,14 @@
 // /chat/<编号>、切到别的页再回来，都不打断正在流回来的回答。
 import { create } from "zustand";
 
+import { knownBlocks as blocks } from "@/api/blocks";
 import { createConversation, listTurns, retryConfirmation, stopTurn, uploadAttachment } from "@/api/generated/conversations/conversations";
 import type { Change, ChatEvent, ConfirmationCard, Conversation, ReplyBlock, ResearchCard, Turn, TurnPage } from "@/api/generated/model";
 import { problemMessage, problemOf } from "@/api/problem";
 import { decideStream, sendMessageStream, StreamCutError } from "@/api/stream";
 import { without } from "@/lib/without";
 
+import { useAccount } from "./account";
 import { nextRead, useChanges, type StepTrouble } from "./changes";
 import { useConversations } from "./conversations";
 
@@ -55,9 +57,6 @@ export interface ThreadState {
 }
 
 const emptyThread: ThreadState = { turns: [], nextBefore: null, loaded: false, missing: false, error: null, loadingOlder: false, answering: false, live: null };
-
-// 告诉服务端这个网页认得哪些新的块（契约 blocks）：写了才给改动的卡片、家里说的那几轮里的卡片
-const blocks = ["change"];
 
 // 连接断了以后，隔多久看一次这一轮存好了没有、最多看多久（服务端照样会答完）
 const recoverEveryMillis = 5000;
@@ -231,6 +230,7 @@ export const useChat = create<ChatState>((set, get) => {
             useChanges.getState().learn([event.change], nextRead());
             useChanges.getState().announce();
           }
+          if (event.type === "confirmation") void useAccount.getState().refresh(); // 「等你处理」多了一件
       }
     };
     try {
@@ -338,8 +338,10 @@ export const useChat = create<ChatState>((set, get) => {
       }
     },
 
-    rereadCard: (conversationId, actionId) =>
-      get().reread(conversationId, thread(conversationId).turns.find((turn) => turn.reply.some((block) => cardIn(block, actionId)))?.seq),
+    rereadCard: async (conversationId, actionId) => {
+      await get().reread(conversationId, thread(conversationId).turns.find((turn) => turn.reply.some((block) => cardIn(block, actionId)))?.seq);
+      void useAccount.getState().refresh(); // 处理了、过期了：「等你处理」少一件
+    },
 
     // reopen 是过期的卡片上点了「再来一次」：同一张卡片重新等确认，什么都还没做
     reopen: async (conversationId, actionId) => {
@@ -356,6 +358,7 @@ export const useChat = create<ChatState>((set, get) => {
           live: live && { ...live, blocks: live.blocks.map(renew) },
         });
         set((state) => ({ decided: without(state.decided, key) }));
+        void useAccount.getState().refresh(); // 又在等你处理了
       } catch (failure) {
         trouble(problemOf(failure) ? { kind: "problem", message: problemMessage(failure) } : { kind: "unsure" });
         await get().recheckCard(conversationId, actionId);

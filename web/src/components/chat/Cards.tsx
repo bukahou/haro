@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { getResearchTask } from "@/api/generated/memory/memory";
 import type { ConfirmationCard as Confirmation, ResearchCard as Research, ResearchTask } from "@/api/generated/model";
 import { FieldChanges, LongText, StepNote } from "@/components/changes/parts";
+import { cardAnchor } from "@/components/chat/cardAnchor";
 import { Markdown } from "@/components/chat/Markdown";
 import { researchTone } from "@/components/me/researchTone";
 import { Button, Ico, Spinner, Tag, type IcoTone } from "@/components/ui";
@@ -105,7 +106,7 @@ export function ConfirmationCardView({ confirmation, conversationId, busy }: { c
   const items = confirmation.items ?? [];
   const changed = (item: (typeof items)[number]) => item.before != null || item.after != null; // 改的是哪一项；都没有的是要动的一条
   return (
-    <div className="confirm-card">
+    <div className="confirm-card" id={cardAnchor(id)}>
       <div className="hstack" style={{ alignItems: "flex-start", gap: 12 }}>
         <Ico icon={look.icon} tone={look.tone} />
         <div className="grow">

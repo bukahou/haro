@@ -8,6 +8,7 @@ import { createParser } from "eventsource-parser";
 
 import { useSession } from "@/auth/session";
 
+import { knownBlocks } from "./blocks";
 import { apiBaseURL } from "./config";
 import type { ChatEvent, ConfirmationDecision, MessageSend, Problem } from "./generated/model";
 import { ProblemError } from "./problem";
@@ -46,14 +47,16 @@ async function problemFrom(response: Response): Promise<ProblemError | StreamCut
 
 const conversationPath = (conversationId: string) => `/api/v1/conversations/${encodeURIComponent(conversationId)}`;
 
+const blocksQuery = `?${new URLSearchParams(knownBlocks.map((block) => ["blocks", block])).toString()}`;
+
 // sendMessageStream 发一句；decideStream 是在确认卡片上点了确认 / 取消。每收到一个事件调一次 onEvent；
 // 以 done / failed 收尾时正常返回；服务端说不行抛 ProblemError，连接断了（请求发出去了没有回答也算）抛 StreamCutError。
 export function sendMessageStream(conversationId: string, body: MessageSend, onEvent: (event: ChatEvent) => void, signal?: AbortSignal) {
-  return readStream(`${conversationPath(conversationId)}/messages`, body, onEvent, signal);
+  return readStream(`${conversationPath(conversationId)}/messages${blocksQuery}`, body, onEvent, signal);
 }
 
 export function decideStream(conversationId: string, actionId: string, body: ConfirmationDecision, onEvent: (event: ChatEvent) => void, signal?: AbortSignal) {
-  return readStream(`${conversationPath(conversationId)}/confirmations/${encodeURIComponent(actionId)}`, body, onEvent, signal);
+  return readStream(`${conversationPath(conversationId)}/confirmations/${encodeURIComponent(actionId)}${blocksQuery}`, body, onEvent, signal);
 }
 
 async function readStream(

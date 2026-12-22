@@ -11,6 +11,16 @@ import { without } from "@/lib/without";
 
 import { useAccount } from "./account";
 
+// 这个网页认得的几类
+export const changeKinds = ["event", "reminder", "todo", "expense", "memory"] as const;
+
+// changesOf 是「最近的改动」要看的：只看一类（kind），或者认得的都看；deleted = 只看删掉的。都看的时候也把几类写明：
+// 后来加的类别（要办的）不写明服务端不给
+export const changesOf = (kind: (typeof changeKinds)[number] | null, deleted: boolean): ListChangesParams => ({
+  kind: kind ? [kind] : [...changeKinds],
+  ...(deleted ? { action: ["deleted"] } : {}),
+});
+
 export type ChangeStep = "undo" | "redo";
 
 // 点了卡片上的按钮（撤销、找回、再来一次）以后没顺利做完：服务端写明的原因；没收到回答，不知道做成没有（step 是做的哪一步）；
@@ -152,9 +162,9 @@ export const useChanges = create<ChangesState>((set, get) => {
   };
 });
 
-// 动到的那一条的编号（日程、账目、记住的事）
+// 动到的那一条的编号（日程、账目、记住的事、要办的）
 const itemIdOf = (change: Change) =>
-  change.item?.occurrence?.event.event_id ?? change.item?.expense?.expense_id ?? change.item?.note?.note_id.toString() ?? null;
+  change.item?.occurrence?.event.event_id ?? change.item?.expense?.expense_id ?? change.item?.note?.note_id.toString() ?? change.item?.todo?.todo_id.toString() ?? null;
 
 // latestChange 是网页里刚做的那一次改动：删、改的接口不交回改动的编号，从最近的改动里找。没找到是 null。
 export async function latestChange(filter: ListChangesParams, itemId: string): Promise<Change | null> {

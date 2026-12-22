@@ -1,17 +1,19 @@
 "use client";
 
-// 「我的」：概览（后端一次算好：账号、这个月的花费、终端、记录、调查、管理员的待处理）+ 各页的入口（连接器服务端开了才有）。
+// 「我的」：概览（后端一次算好：账号、等你处理和要办的各几件、这个月的花费、终端、记录、调查、管理员的待处理）+ 各页的入口
+// （要办的、连接器服务端开了才有）。
 // 宽屏时设置和管理员也在侧栏左下角的菜单里；手机上没有那个菜单，所以这里也列着。
-import { BookOpen, FlaskConical, History, Home, KeyRound, MonitorSmartphone, Plug, Settings, Sparkles, User, Users } from "lucide-react";
+import { BookOpen, FlaskConical, History, Home, Inbox, KeyRound, MonitorSmartphone, Plug, Settings, Sparkles, User, Users } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 
 import { getOverview } from "@/api/generated/me/me";
 import { MonthSpendingCard } from "@/components/me/MonthSpendingCard";
 import { UnavailableNotice } from "@/components/me/UnavailableNotice";
+import { TodosEntry } from "@/components/todos/TodosEntry";
 import { Avatar, Badge, Button, Failure, Grid2, Group, ListRow, Loading, Page, SecTitle } from "@/components/ui";
 import { useApi } from "@/lib/useApi";
-import { accountsToHandle, deviceTimeZone } from "@/stores/account";
+import { deviceTimeZone, overdueErasures, waitingCount } from "@/stores/account";
 import { useClientConfig } from "@/stores/clientConfig";
 
 const loadOverview = () => getOverview({ time_zone: deviceTimeZone() });
@@ -38,6 +40,18 @@ export default function MePage() {
             </Button>
           </div>
           <UnavailableNotice features={unavailable} />
+          <div className="mt-3">
+            <Group>
+              <ListRow
+                href="/pending"
+                icon={Inbox}
+                title={t("menu.pending")}
+                sub={data.pending?.partial ? t("overview.pendingPartial") : t("overview.pending", { count: waitingCount(data) })}
+                right={<Badge count={waitingCount(data)} />}
+              />
+              {data.todos && <TodosEntry counts={data.todos} />}
+            </Group>
+          </div>
           <div className="mt-3">
             <Grid2>
               <MonthSpendingCard month={data.spending} href="/me/spending" />
@@ -76,10 +90,22 @@ export default function MePage() {
                   icon={Users}
                   tone="neutral"
                   title={t("menu.accounts")}
-                  sub={data.admin.overdue_erasures ? <span className="dng">{t("overview.overdueErasures", { count: data.admin.overdue_erasures })}</span> : null}
-                  right={<Badge count={accountsToHandle(data)} />}
+                  sub={
+                    data.admin.overdue_erasures ? (
+                      <span className="dng">{t("overview.overdueErasures", { count: data.admin.overdue_erasures })}</span>
+                    ) : data.admin.pending_accounts ? (
+                      t("overview.pendingAccounts", { count: data.admin.pending_accounts })
+                    ) : null
+                  }
+                  right={<Badge count={overdueErasures(data)} />}
                 />
-                <ListRow href="/me/admin/terminals" icon={MonitorSmartphone} tone="neutral" title={t("menu.pendingTerminals")} right={<Badge count={data.admin.pending_terminals} />} />
+                <ListRow
+                  href="/me/admin/terminals"
+                  icon={MonitorSmartphone}
+                  tone="neutral"
+                  title={t("menu.pendingTerminals")}
+                  sub={data.admin.pending_terminals ? t("overview.pendingTerminals", { count: data.admin.pending_terminals }) : null}
+                />
                 <ListRow href="/me/admin/invites" icon={KeyRound} tone="neutral" title={t("menu.invites")} />
               </Group>
             </>

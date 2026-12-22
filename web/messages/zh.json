@@ -6,8 +6,10 @@
   "tabs": {
     "chat": "聊天",
     "calendar": "日历",
+    "todos": "要办的",
     "expenses": "记账",
-    "me": "我的"
+    "me": "我的",
+    "pending": "等你处理"
   },
   "login": {
     "title": "登录 haro",
@@ -63,6 +65,7 @@
     "logout": "登出",
     "menu": {
       "spending": "花费",
+      "pending": "等你处理",
       "terminals": "终端",
       "profile": "主人资料",
       "home": "家的位置",
@@ -79,6 +82,10 @@
     },
     "overview": {
       "online": "/ {total} 台在线",
+      "pending": "{count, plural, =0 {现在没有} other {有 # 件在等你}}",
+      "pendingPartial": "有一类现在看不了，没算进去",
+      "pendingAccounts": "{count} 个等你同意",
+      "pendingTerminals": "{count} 台等你批准",
       "needsUpgrade": "{count} 台要升级",
       "upToDate": "都是最新版",
       "backstory": "{count} 条 · haro 每轮都会看到",
@@ -198,9 +205,12 @@
     "themeDark": "深色",
     "appearanceHint": "只改这台浏览器。界面语言：中文",
     "quietHours": "安静时段",
-    "quietHoursHint": "这段时间里，调查查完了不出声，等你下次说话再告诉你。日程和提醒照常响。",
+    "quietHoursHint": "这段时间里，调查查完了不出声，等你下次说话再告诉你。日程和提醒照常响；要办的等过了这段时间再提醒。",
     "quietHoursOff": "没设",
-    "quietHoursOffHint": "调查查完了，家里的终端马上出声告诉你。"
+    "quietHoursOffHint": "调查查完了，家里的终端马上出声告诉你。",
+    "todoNags": "要办的几点提醒",
+    "todoNagsOff": "不主动提醒",
+    "todoNagsHint": "家里的终端会说出来。几点是服务端定的，按家里的时间（{zone}）。"
   },
   "admin": {
     "accounts": {
@@ -382,13 +392,14 @@
   },
   "changes": {
     "title": "最近的改动",
-    "hint": "日程、提醒、账目、记住的事：加了、改了、删了什么都在这里。弄错了可以撤销，删掉的可以找回。",
+    "hint": "日程、提醒、要办的、账目、记住的事：加了、改了、删了什么都在这里。弄错了可以撤销，删掉的可以找回。",
     "all": "全部",
     "deleted": "删掉的",
     "anyKind": "都看",
     "kinds": {
       "event": "日程",
       "reminder": "提醒",
+      "todo": "要办的",
       "expense": "账目",
       "memory": "记住的事"
     },
@@ -564,6 +575,61 @@
     "substituteHoliday": "{name}（补休）",
     "readFailed": "没读到最新的，稍后再改",
     "timeMissing": "填上开始和结束的时刻"
+  },
+  "todos": {
+    "title": "要办的",
+    "new": "记一件",
+    "newTitle": "记一件要办的",
+    "editTitle": "改要办的",
+    "open": "没办的",
+    "done": "办完的",
+    "older": "更早的",
+    "empty": "没有要办的。点上面的「记一件」，或者对 haro 说「周五前要交电费」。",
+    "emptyDone": "还没有办完的。",
+    "counts": "{open, plural, =0 {现在没有} other {{today, plural, =0 {} other {今天 # 件，}}{overdue, plural, =0 {} other {过期 # 件，}}没办的一共 # 件}}",
+    "tickLabel": "办完了：{title}",
+    "repeats": "重复",
+    "undo": "撤销",
+    "reopened": "又变回没办的了",
+    "undoTrouble": {
+      "unsure": "连接断了，不知道撤销成了没有，刷新看看。",
+      "notDone": "没有撤销成，再试一次。"
+    },
+    "created": "记下了",
+    "createUnsure": "连接断了，不知道记上没有。先回清单看一眼，没有再存。",
+    "deleted": "删掉了",
+    "deleteTitle": "删掉这一件？",
+    "deleteBody": "「{title}」删了可以在「我的 → 最近的改动」里找回。",
+    "deleteBodyRepeating": "「{title}」以后也不再出。删了可以在「我的 → 最近的改动」里找回。",
+    "doneLocked": "办完了的只能改标题和备注。",
+    "dueScope": {
+      "title": "这一件会重复",
+      "body": "「{title}」{repeat}。新的期限用在哪几次？",
+      "once": "只这一次",
+      "onwards": "以后都改"
+    },
+    "form": {
+      "title": "要办什么",
+      "titlePlaceholder": "例如：交电费",
+      "dated": "有期限",
+      "timed": "到几点为止",
+      "due": "期限",
+      "day": "哪一天",
+      "time": "几点",
+      "timeMissing": "填上几点，或者关掉「到几点为止」",
+      "deviceTime": "按这台设备的时区（{here}）填；清单上写的是家里的时间（{home}）",
+      "repeat": "重复",
+      "keepRule": "不变：{repeat}",
+      "keepRuleNote": "新的日子不合这个规则的话存不上；改选「每周」这类，就从新的日子起重复。",
+      "notes": "备注",
+      "optional": "可以不填"
+    }
+  },
+  "pending": {
+    "title": "等你处理",
+    "hint": "要你点头、核对的事都在这里，点一下就去处理。",
+    "empty": "现在没有等你处理的事。",
+    "notAllListed": "一共 {total} 件，这里先列了 {listed} 件；处理掉一些，后面的就会出来。"
   },
   "expenses": {
     "title": "记账",

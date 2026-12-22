@@ -21,6 +21,8 @@ let stored: Turn[] = []; // 服务端存着的几轮
 let answering = false; // 服务端说有一轮正在答
 let asked: string[] = []; // 读记录的请求带的参数
 let offline = false; // 没网：什么都读不到
+let sent: string[] = []; // 发出去的请求带的参数
+let overviews = 0; // 概览（「等你处理」有几件）读了几次
 let onMessage: (response: ServerResponse, path: string) => void;
 
 const cut = (response: ServerResponse) => void response.destroy();
@@ -52,13 +54,16 @@ beforeEach(() => {
   conversationId = crypto.randomUUID();
   [posted, stored, offline, answering, asked] = [0, [], false, false, []];
   useSession.getState().signIn({ accessToken: "a", refreshToken: "r" });
+  [sent, overviews] = [[], 0];
   browser.serve((request, _body, response) => {
     const { pathname, search, searchParams: query } = new URL(request.url ?? "", "http://x");
     if (request.method === "POST") {
       posted++;
+      sent.push(search);
       return onMessage(response, pathname);
     }
     if (offline) return cut(response);
+    if (pathname.endsWith("/me/overview")) overviews++;
     if (!pathname.endsWith("/turns")) return json(response, []);
     asked.push(search);
     // 一页两轮，不带参数是最新的两轮
@@ -197,7 +202,7 @@ const open = (...held: Turn[]) => {
 
 test("改动的卡片：读记录、收事件流时都有，重复的事件不出两张；答完以后，前面说同一样东西的卡片也换成现在的样子", async () => {
   await open(turnOf(1, "记一条", [changeBlock("c1", "current")]));
-  assert.match(asked[0], /blocks=change/);
+  assert.equal(asked[0], "?blocks=change&blocks=change_todo"); // 要办的卡片要另外写明才给
   const before = useChanges.getState().touched;
   let duringStream: string[] = [];
   onMessage = (response) => {
@@ -209,6 +214,7 @@ test("改动的卡片：读记录、收事件流时都有，重复的事件不�
   await useChat.getState().send(conversationId, said, null);
   stop();
   assert.deepEqual(duringStream, ["tool", "change"]);
+  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo"]);
   assert.ok(useChanges.getState().touched > before); // 开着的日历、账目那几页据此重新读
   assert.equal(live(), null);
   assert.deepEqual(turns().map((turn) => turn.reply[0].change?.change_id), ["c1", "c2"]);
@@ -223,11 +229,28 @@ test("点了确认：那张卡片在往前翻出来的一页里，也重新取",
     stored = [turnOf(1, "删", [cardBlock("confirmed")]), turnOf(2, "别的"), turnOf(3, "别的"), turnOf(4, "确认")];
     stream(response, [{ type: "done", status: "completed" }]);
   };
+  const before = overviews;
   await useChat.getState().decide(conversationId, "act_1", true);
+  await new Promise((resolve) => realSetTimeout(resolve, 20));
+  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo"], true]); // 「等你处理」少了一件
   assert.deepEqual(Object.keys(useChat.getState().decided).filter((key) => key.startsWith(conversationId)), [cardKey(conversationId, "act_1")]);
   assert.equal(shownCard()?.state, "confirmed");
   assert.equal(live(), null);
   assert.deepEqual(turns().map((turn) => turn.seq), [1, 2, 3, 4]);
+});
+
+test("回答里出了要确认的卡片：侧栏上「等你处理」的数重新读；平常的一轮不读", async () => {
+  onMessage = answer;
+  await useChat.getState().send(conversationId, said, null);
+  await new Promise((resolve) => realSetTimeout(resolve, 20));
+  assert.equal(overviews, 0);
+  onMessage = (response) => {
+    stored = [...stored, turnOf(2, said, [cardBlock("open")])];
+    stream(response, [{ type: "confirmation", confirmation: cardOf("open") }, { type: "done", status: "completed" }]);
+  };
+  await useChat.getState().send(conversationId, said, null);
+  await new Promise((resolve) => realSetTimeout(resolve, 20));
+  assert.equal(overviews, 1);
 });
 
 test("点确认被拒绝：写服务端的原因，卡片重新取一次", async () => {

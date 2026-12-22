@@ -12,9 +12,8 @@ import { ChangeCard } from "@/components/changes/ChangeCard";
 import { UnavailableNotice } from "@/components/me/UnavailableNotice";
 import { Button, Chip, Empty, Failure, Loading, Page, SecTitle, Seg, Spinner } from "@/components/ui";
 import { dateOfKey, dayKeyOf, timeOf, todayKey, type DayKey } from "@/lib/calendarDays";
-import { useChanges } from "@/stores/changes";
+import { changeKinds as kinds, changesOf, useChanges } from "@/stores/changes";
 
-const kinds = ["event", "reminder", "expense", "memory"] as const;
 
 // 挨着的同一天放一组；时间不清楚的（很早以前的）单独一组
 function byDay(changes: Change[]): { day: DayKey | null; changes: Change[] }[] {
@@ -35,7 +34,7 @@ function ChangeHistory() {
   const query = useSearchParams();
   const deleted = query.get("show") === "deleted";
   const kind = kinds.find((name) => name === query.get("kind")) ?? null;
-  const filter = useMemo(() => ({ ...(kind ? { kind: [kind] } : {}), ...(deleted ? { action: ["deleted"] } : {}) }), [kind, deleted]);
+  const filter = useMemo(() => changesOf(kind, deleted), [kind, deleted]);
   const { list, known, touched } = useChanges();
   const { open, loadOlder } = useChanges.getState();
   useEffect(() => void open(filter), [filter, touched, open]);

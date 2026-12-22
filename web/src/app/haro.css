@@ -57,7 +57,7 @@ h1, h2, h3, h4, p { margin: 0; }
 .wrap { display: flex; flex-wrap: wrap; gap: 8px; }
 .hidden { display: none !important; }
 
-/* ---------- 外壳：一条侧栏（上面新对话、日历、记账、我的，下面对话列表；可收成图标栏）；窄屏底部四个标签 ---------- */
+/* ---------- 外壳：一条侧栏（上面新对话、日历、要办的、记账、我的、等你处理，下面对话列表；可收成图标栏） ---------- */
 .side {
   position: fixed; inset: 0 auto 0 0; width: var(--side); background: var(--card); padding: 12px 10px;
   display: flex; flex-direction: column; gap: 2px; overflow: hidden; z-index: 10;
@@ -353,6 +353,26 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.6; }
 .ev-time { width: 52px; flex: none; font-size: 12px; color: var(--muted); line-height: 1.35; }
 .ev-src { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
 @media (max-width: 1099px) { .cal-layout { grid-template-columns: 1fr; } }
+
+/* ---------- 要办的、等你处理 ---------- */
+.row.todo-row { align-items: flex-start; gap: 4px; padding: 4px 16px 4px 6px; cursor: default; }
+/* 能点的地方 44×44（手指点得准），看得见的圆 24 */
+.tick { width: 44px; height: 44px; flex: none; border: 0; background: none; padding: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 22px; }
+.tick .circle { width: 24px; height: 24px; border-radius: 12px; border: 2px solid var(--accent-ink); color: transparent; display: flex; align-items: center; justify-content: center; transition: background .15s, transform .15s; }
+.tick:hover .circle { background: var(--accent-soft); }
+.tick .circle svg { stroke-dasharray: 30; stroke-dashoffset: 30; transition: stroke-dashoffset .2s ease-out; }
+.ticked .tick .circle { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.ticked .tick .circle svg { stroke-dashoffset: 0; }
+.tick:active .circle { transform: scale(.88); }
+.tick[disabled] { cursor: default; opacity: .45; }
+.todo-link { display: block; padding: 10px 0; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.todo-link .t { transition: color .2s; }
+.todo-link:hover .t { color: var(--accent-ink); }
+.ticked .todo-link .t { color: var(--muted); text-decoration: line-through; }
+.todo-when { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; color: var(--muted); }
+.ticked .todo-when .dng { color: inherit; }
+.pending-detail { display: block; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .tick .circle, .tick .circle svg, .todo-link .t { transition: none; } }
 
 /* ---------- 记账 ---------- */
 .ledger-day { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); padding: 16px 4px 6px; }

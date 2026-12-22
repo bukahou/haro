@@ -44,7 +44,7 @@ test("撤不了：写原因、没有按钮；和状态说的一样时只写一�
 });
 
 test("没见过的种类、动作、状态，和少了的字段，都照样显示", () => {
-  assert.match(shown({ kind: "todo", action: "merged", state: "archived", state_note: "收起来了" }), /看牙医.*撤销/);
+  assert.match(shown({ kind: "以后加的", action: "merged", state: "archived", state_note: "收起来了" }), /看牙医.*撤销/);
   const { change_id, title } = base;
   assert.equal(wordsOf(render(createElement(ChangeCard, { change: { change_id, title } as Change }))), "改了日程");
 });
@@ -62,4 +62,13 @@ test("还在的能点进去；删掉的、撤销了的不能", () => {
   assert.equal(linked({}), true);
   assert.equal(linked({ state: "undone" }), false);
   assert.equal(linked({ action: "deleted" }), false);
+});
+
+test("要办的：打勾的卡片写着下一次是哪天，点标题去那一件，能撤销", () => {
+  const todo = { todo_id: 7 } as never;
+  const html = render(createElement(ChangeCard, {
+    change: { ...base, kind: "todo", title: "办完了", item: { label: "交电费", detail: "每月", todo }, fields: [{ label: "下一次", before: null, after: "1月25日" }], conflicts: [], conflicts_note: null },
+  }));
+  assert.match(wordsOf(html), /办完了 交电费 每月 下一次 没有 1月25日 撤销/);
+  assert.ok(html.includes('href="/todos/7"'));
 });
