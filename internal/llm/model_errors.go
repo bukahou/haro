@@ -17,13 +17,36 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 )
 
-// markUnavailable 把「连不上模型服务」的错误标成 brain.ErrModelUnavailable（errors.Is 判断），别的原样返回。
+// markUnavailable 把「连不上模型服务」的错误标成 brain.ErrModelUnavailable、「不收这次请求」的标成 brain.ErrRequestRejected
+// （errors.Is 判断），别的原样返回。
 // 调用方自己取消（主人打断、调查到了总时限）不算：那不是服务的问题。
 func markUnavailable(callerCtx context.Context, err error) error {
-	if err == nil || callerCtx.Err() != nil || !unavailable(err) {
+	if err == nil || callerCtx.Err() != nil {
+		return err
+	}
+	if rejected(err) {
+		return fmt.Errorf("%w: %w", brain.ErrRequestRejected, err)
+	}
+	if !unavailable(err) {
 		return err
 	}
 	return fmt.Errorf("%w: %w", brain.ErrModelUnavailable, err)
+}
+
+// rejected 判断是不是服务收到了请求、不收它的内容：格式不对或上下文太长（400）、请求体太大（413）、内容处理不了（422）。
+func rejected(err error) bool {
+	status := 0
+	var anthropicErr *anthropic.Error
+	var openaiErr *openai.Error
+	switch {
+	case errors.As(err, &anthropicErr) && anthropicErr.StatusCode == http.StatusOK: // 流开始之后来的 error 事件
+		return anthropicErr.Type() == anthropic.ErrorTypeInvalidRequestError
+	case errors.As(err, &anthropicErr):
+		status = anthropicErr.StatusCode
+	case errors.As(err, &openaiErr):
+		status = openaiErr.StatusCode
+	}
+	return slices.Contains([]int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity}, status)
 }
 
 // errStreamUnfinished 表示流读到了结尾（连接正常关掉），却没收到约定的结束标志（Claude：停下的原因和 message_stop；

@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -58,4 +59,48 @@ func publicOnlyClient() *http.Client {
 		return dialer.DialContext(ctx, network, address)
 	}
 	return &http.Client{Transport: transport}
+}
+
+// maxResponseBytes 是连接器的服务一次回答最多多大（按解压之后算）：对方回一个压得很小、解开几百 MB 的回答，会让服务端内存超限。
+// 平常的工具结果几十 KB；定值。
+const maxResponseBytes = 8 << 20
+
+// errResponseTooLarge 是对方的回答超过 maxResponseBytes。
+var errResponseTooLarge = fmt.Errorf("对方的回答太大（超过 %d MiB）", maxResponseBytes>>20)
+
+// limitResponses 返回一个每次回答都有大小上限的客户端（不改原来的）。
+func limitResponses(client *http.Client) *http.Client {
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	limited := *client
+	limited.Transport = limitedTransport{base: base}
+	return &limited
+}
+
+type limitedTransport struct{ base http.RoundTripper }
+
+func (t limitedTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.base.RoundTrip(request)
+	if err != nil {
+		return nil, err
+	}
+	response.Body = &limitedBody{ReadCloser: response.Body, left: maxResponseBytes}
+	return response, nil
+}
+
+// limitedBody 读过上限就报错（Transport 已经解压，数的是解开以后的）。
+type limitedBody struct {
+	io.ReadCloser
+	left int64
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		return 0, errResponseTooLarge
+	}
+	n, err := b.ReadCloser.Read(p[:min(int64(len(p)), b.left)])
+	b.left -= int64(n)
+	return n, err
 }

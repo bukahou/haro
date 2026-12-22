@@ -11,6 +11,13 @@ const components: Components = {
       {children}
     </a>
   ),
+  // 图片不自动加载：回答里的内容可能来自外面的网页，一加载就等于去访问那个地址。只给一个链接
+  img: ({ src, alt }) =>
+    typeof src === "string" && src ? (
+      <a href={src} target="_blank" rel="noopener noreferrer">
+        {alt || src}
+      </a>
+    ) : null,
   table: ({ children }) => (
     <div className="table-scroll">
       <table className="cardify">{children}</table>

@@ -31,6 +31,9 @@ type ChatRequest struct {
 	ForbidToolCalls bool
 }
 
+// ErrRequestRejected 表示模型服务收到了请求、但不收它的内容（太长、格式不对……，errors.Is 判断）：原样再发还是被拒。
+var ErrRequestRejected = errors.New("模型服务不收这次请求")
+
 // ErrModelUnavailable 表示连不上模型服务（网络不通、等不到回答、认证失败、限流、服务端出错或过载）：
 // 不是请求本身有问题，过一会儿再试可能就好了。适配层把厂商的错误标成它（errors.Is 判断）；
 // 大脑据此进入最低能力：不调用模型，念「连不上」和现在的时间（第 7 段）。
@@ -388,6 +391,19 @@ type voiceVerifiedKey struct{}
 // 只许本人做的事（例如定提醒）据此决定做不做。
 func WithVoiceVerified(ctx context.Context, verified bool) context.Context {
 	return context.WithValue(ctx, voiceVerifiedKey{}, verified)
+}
+
+type transcriptKey struct{}
+
+// WithTranscript 把这一轮到现在为止交给模型的对话（历史、主人这句、前几步的工具结果）放进工具执行用的 ctx。
+func WithTranscript(ctx context.Context, messages []ChatMessage) context.Context {
+	return context.WithValue(ctx, transcriptKey{}, messages)
+}
+
+// TranscriptFrom 取出这一轮的对话（例如核对网址是不是在里面出现过）；没有时为空。不要改它。
+func TranscriptFrom(ctx context.Context) []ChatMessage {
+	messages, _ := ctx.Value(transcriptKey{}).([]ChatMessage)
+	return messages
 }
 
 // VoiceVerifiedFrom 取出这一轮的话是不是声纹认出的登记过的人说的；没记过（不是在会话里调用）时为 false。

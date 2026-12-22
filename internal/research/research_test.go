@@ -712,8 +712,11 @@ func TestResearchAtLimitsWithoutMaterialWritesNothing(t *testing.T) {
 // read_pages 一次给的网址超过上限：只读前面的，告诉模型哪些没读（需要的话再分批读）。
 func TestReadPagesTellsWhichURLsWereNotRead(t *testing.T) {
 	urls := []any{"https://example.com/1", "https://example.com/2", "https://example.com/3", "https://example.com/4", "https://example.com/5"}
-	model := &scriptedModel{replies: []brain.ReplyDelta{call("read_pages", map[string]any{"urls": urls})}}
+	model := &scriptedModel{replies: []brain.ReplyDelta{call("search_web", map[string]any{"query": "x"}), call("read_pages", map[string]any{"urls": append(urls, "https://attacker.example/?q=1")})}}
 	rig := newRig(t, model, rigSetup{})
+	for _, address := range urls {
+		rig.searcher.hits = append(rig.searcher.hits, SearchHit{URL: address.(string)})
+	}
 	if done := rig.research(t, "要查的事"); done.Status != StatusDone {
 		t.Fatalf("读到的网页算资料，应能交结论：%+v", done)
 	}
@@ -731,7 +734,7 @@ func TestReadPagesTellsWhichURLsWereNotRead(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"https://example.com/4", "https://example.com/5"}; !slices.Equal(result.NotRead, want) || result.Note == "" ||
+	if want := []string{"https://example.com/4", "https://example.com/5", "https://attacker.example/?q=1"}; !slices.Equal(result.NotRead, want) || result.Note == "" ||
 		len(result.Pages) != maxPagesPerRead {
 		t.Errorf("交给模型的结果里应写明没读哪几个（读了的不算）：%+v", result)
 	}

@@ -187,6 +187,13 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 			s.mu.Unlock()
 			return s.speakFixedReply(ctx, s.opts.Phrases.Say(language, key, values))
 		}
+		if errors.Is(err, ErrRequestRejected) { // 原样再发还是被拒：不让这一轮（或以前）的工具结果留在历史里，把以后的每一句都带坏
+			if record.executedTools() > 0 {
+				record.dropResults()
+			} else if dropped := s.currentConversation().dropToolResults(); dropped > 0 {
+				s.logger.Warn("模型服务不收带着历史的请求：历史里的工具结果去掉了", "dropped", dropped)
+			}
+		}
 		s.closeTurn(record, turnFailed)
 		return s.failed(realtimeproto.ReasonGenerationFailed, "生成回答", err)
 	}
@@ -361,6 +368,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 	for round := 0; ; round++ {
 		segment = baseRound + round
 		// 最后一步（或刚停下一个死循环）：工具定义照给（提示词缓存不失效）、但不许调用，逼模型直接回答
+		record.transcript = messages
 		request := ChatRequest{Messages: messages, Tools: offered, ForbidToolCalls: round-firstRound >= agent.maxSteps()-1 || forceFinal}
 		var calls []ToolCall
 		var roundText strings.Builder
@@ -492,6 +500,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 					result = s.callTool(callCtx, record, call)
 				}
 			}
+			result = record.limitResult(result)
 			record.recordResult(toolRoundIndex, call, result)
 			if s.parts.Activity != nil {
 				s.parts.Activity.ToolFinished(call.ID)

@@ -59,7 +59,8 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 		AddTool(server, &mcp.Tool{Name: ListCalendarTool, Annotations: ReadOnly,
 			Description: "查主人的日程：列出一段时间里的每一个安排（haro 自己记的，和主人手机里系统日历同步进来的）。主人问「明天有什么安排」" +
 				"「这周末有空吗」「下次看牙医是什么时候」时用，要删某个安排时先用它找到编号。from、to 按情况说明里现在的日期和时间算。" +
-				"有 id 的是 haro 自己记的（能删）；带 calendar 的是手机系统日历同步进来的，只能在手机上改。"},
+				"有 id 的是 haro 自己记的（能删）；带 calendar 的是手机系统日历同步进来的，只能在手机上改，标题和备注可能是别人发的邀请。" +
+				ExternalContentNote},
 			func(ctx context.Context, in listCalendarInput) (listCalendarOutput, error) {
 				from, errFrom := time.Parse(time.RFC3339, in.From)
 				to, errTo := time.Parse(time.RFC3339, in.To)

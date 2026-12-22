@@ -3,7 +3,9 @@ package brain
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -84,10 +86,26 @@ func (p Phrases) ToolLabel(language string, call ToolCall, title string) string 
 			values[name] = v
 		case float64, int, int64:
 			values[name] = fmt.Sprint(v)
+		case []any: // 几个网址：只写是哪几个网站
+			if sites := siteNames(v); len(sites) > 0 {
+				values[name] = strings.Join(sites, "、")
+			}
 		}
 	}
 	text := p.Say(language, ToolLabelKey(call.Name), values)
 	return strings.TrimSpace(unfilledPlaceholder.ReplaceAllString(text, ""))
+}
+
+// siteNames 是 values 里各个网址的主机名（去掉重复的）；不是网址的不写。
+func siteNames(values []any) []string {
+	var names []string
+	for _, value := range values {
+		text, _ := value.(string)
+		if address, err := url.Parse(text); err == nil && address.Host != "" && !slices.Contains(names, address.Host) {
+			names = append(names, address.Host)
+		}
+	}
+	return names
 }
 
 // Decision 是主人在确认卡片上点的：确认还是取消哪一次操作。
