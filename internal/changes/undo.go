@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"errors"
 	"slices"
 	"time"
 )
@@ -160,7 +159,8 @@ func (l *Log) inspect(ctx context.Context, tx *sql.Tx, change *Change) error {
 	}
 }
 
-// checkTargets 问各个模块写不写得回去，填好能不能撤销（redo = 找回）、最晚到什么时候。
+// checkTargets 问各个模块写不写得回去，填好能不能撤销（redo = 找回）、最晚到什么时候。写不回去的、问的时候出错的都写成原因，
+// 不当成这里出错：一条旧记录有问题，不能让主人正在做的改动、整个清单跟着失败。
 func (l *Log) checkTargets(ctx context.Context, tx *sql.Tx, change *Change, redo bool) error {
 	var until time.Time
 	for _, item := range change.Items {
@@ -169,12 +169,9 @@ func (l *Log) checkTargets(ctx context.Context, tx *sql.Tx, change *Change, redo
 			return err
 		}
 		limit, err := subject.check(ctx, tx, item.ID, item.target(redo))
-		switch {
-		case errors.Is(err, ErrExpired), errors.Is(err, ErrPast), errors.Is(err, ErrChanged):
+		if err != nil {
 			change.Status.Reason = err
 			return nil
-		case err != nil:
-			return err
 		}
 		if !limit.IsZero() && (until.IsZero() || limit.Before(until)) {
 			until = limit

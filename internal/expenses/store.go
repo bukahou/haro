@@ -549,7 +549,8 @@ func moveImages(ctx context.Context, tx *sql.Tx, id string, images []string, at 
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO removed_images (attachment_id, expense_id, person, removed_at)
 		SELECT i.attachment_id, e.id, e.person, ? FROM expense_images i JOIN expenses e ON e.id = i.expense_id
-		WHERE e.id = ? AND i.attachment_id NOT IN (SELECT value FROM json_each(?))`, at.Unix(), id, string(keep)); err != nil {
+		WHERE e.id = ? AND i.attachment_id NOT IN (SELECT value FROM json_each(?))
+		ON CONFLICT (attachment_id) DO UPDATE SET removed_at = excluded.removed_at`, at.Unix(), id, string(keep)); err != nil {
 		return fmt.Errorf("记下去掉的图: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM removed_images WHERE expense_id = ? AND attachment_id IN (SELECT value FROM json_each(?))`,

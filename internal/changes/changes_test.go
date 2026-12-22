@@ -395,9 +395,13 @@ func TestSubjectDecidesWhetherItCanBeWrittenBack(t *testing.T) {
 	if _, err := s.log.Undo(t.Context(), owner, change.ID); !errors.Is(err, ErrPast) || s.nameOf(t, "a") != "" {
 		t.Errorf("撤：%v", err)
 	}
+	broken := errors.New("算不出来")
+	s.blocked = broken // 问的时候出错：正在做的改动、清单照样成
+	s.put(t, ActionUpdated, [2]string{"b", "碗"})
+	s.put(t, ActionUpdated, [2]string{"b", "大碗"})
 	list, err := s.log.List(t.Context(), owner, Query{Limit: 10})
-	if err != nil || len(list) != 2 {
-		t.Errorf("没撤成不记：%d 条 %v", len(list), err)
+	if err != nil || len(list) != 4 || !errors.Is(list[0].Status.Reason, broken) { // 没撤成的不记
+		t.Errorf("%d 条 %v", len(list), err)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/money"
 )
@@ -238,5 +239,22 @@ func TestFindTotalsOnlyMatched(t *testing.T) {
 	}
 	if out := find(map[string]any{"query": "全家", "from": "2026-06-01T00:00:00+09:00", "to": "2026-07-01T00:00:00+09:00"}); out.Count != 5 || out.Total != "2500 JPY" {
 		t.Errorf("半年前那个月：%d 笔 %s，应为 5 笔 2500 JPY", out.Count, out.Total)
+	}
+}
+
+// 工具里做的改动，调用方从 ctx 知道（changes.Observe）：查的不算；做的人是说话的人。
+func TestToolCallsReportTheirChanges(t *testing.T) {
+	box, _ := newExpenseBox(t)
+	var seen []changes.Change
+	ctx := changes.Observe(ownerTurn(), func(change changes.Change) { seen = append(seen, change) })
+	added, err := callJSONWith[addExpenseOutput](t, ctx, box, AddExpenseTool, map[string]any{"amount": "1200", "what": "午饭"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callJSONWith[findExpensesOutput](t, ctx, box, FindExpensesTool, map[string]any{"query": "午饭"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0].Action != changes.ActionCreated || seen[0].Items[0].ID != added.Expense.ID || seen[0].Actor != "主人" || !seen[0].Status.CanUndo {
+		t.Errorf("应收到一次「记了一笔」：%+v", seen)
 	}
 }

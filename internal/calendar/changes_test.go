@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
@@ -499,5 +500,63 @@ func TestUpgradeKeepsEvents(t *testing.T) {
 	}
 	if _, err := f.calendar.store.db.Exec(oldInsert, "e4", "旧版里记的", nil, "[]", "", nil); err != nil {
 		t.Errorf("旧程序写不进新的库：%v", err)
+	}
+}
+
+// 记事、日程、提醒同一个库文件、各开各的句柄：同时改、同时撤，没有一次因为别的句柄在写而失败。
+func TestModulesWriteTheSameFileTogether(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.db")
+	memories := must[*notes.SQLiteStore](t)(notes.OpenSQLite(t.Context(), path))
+	t.Cleanup(func() { _ = memories.Close() })
+	f := newFixtureAt(t, time.UTC, path)
+	start := f.now.AddDate(0, 0, 1)
+	const rounds = 15
+	run := func(work func(i int) error) func() {
+		return func() {
+			for i := range rounds {
+				if err := work(i); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}
+	}
+	undoLatest := func(list []changes.Change, err error, undo func(id string) error) error {
+		if err != nil || len(list) == 0 {
+			return errors.Join(err, errors.New("没有改动"))
+		}
+		return undo(list[0].ID)
+	}
+	viewer := changes.Viewer{Actor: "主人", Owners: []string{"主人"}}
+	var wg sync.WaitGroup
+	wg.Go(run(func(i int) error {
+		if _, err := memories.Save(t.Context(), notes.NewNote{Person: "主人", Content: fmt.Sprint("第", i, "件事"), Source: notes.SourceOwner}); err != nil {
+			return err
+		}
+		list, err := memories.ChangeLog().List(t.Context(), viewer, changes.Query{Limit: 1})
+		return undoLatest(list, err, func(id string) error { _, err := memories.ChangeLog().Undo(t.Context(), viewer, id); return err })
+	}))
+	wg.Go(run(func(i int) error {
+		event, err := f.calendar.Create(t.Context(), "主人", Input{Title: "看牙", Start: start, End: start.Add(time.Hour), Alerts: []time.Duration{0}, AlertTerminal: true})
+		if err != nil {
+			return err
+		}
+		if err := f.calendar.Delete(t.Context(), "主人", event.ID, Scope{}); err != nil {
+			return err
+		}
+		list, err := f.calendar.Changes(t.Context(), "主人", changes.Query{Kinds: []changes.Kind{changes.KindEvent}, Limit: 1})
+		return undoLatest(list, err, func(id string) error { _, err := f.calendar.UndoChange(t.Context(), "主人", id); return err })
+	}))
+	wg.Go(run(func(i int) error {
+		reminder, err := f.desk.Set(t.Context(), "主人", reminders.Request{Text: "吃药", After: time.Hour})
+		if err == nil {
+			_, err = f.desk.Cancel(t.Context(), "主人", reminder.ID)
+		}
+		return err
+	}))
+	wg.Wait()
+	if kinds := must[[]changes.Change](t)(memories.ChangeLog().List(t.Context(), viewer, changes.Query{Limit: 1000})); len(kinds) != 2*rounds ||
+		slices.ContainsFunc(kinds, func(change changes.Change) bool { return change.Kind != changes.KindMemory }) {
+		t.Errorf("记事那边只列自己的：%d 条", len(kinds))
 	}
 }

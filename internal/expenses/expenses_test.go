@@ -682,7 +682,7 @@ func TestConcurrentImagesAreAllKept(t *testing.T) {
 	}
 }
 
-// 系统时间看着不对（PruneAfter 不为 0）：启动后先不清过期的小票；平常一启动就清。
+// 系统时间看着不对（PruneAfter 不为 0）：启动后先不清过期的小票、删掉的账目；平常一启动就清。
 func TestPruneWaitsWhenToldTo(t *testing.T) {
 	for name, after := range map[string]time.Duration{"平常": 0, "时间看着不对": time.Hour} {
 		t.Run(name, func(t *testing.T) {
@@ -697,9 +697,13 @@ func TestPruneWaitsWhenToldTo(t *testing.T) {
 			}
 			jumped := func() time.Time { return time.Now().Add(ReceiptRetention + time.Hour) }
 			service := NewService(t.Context(), Options{Store: store, Images: files, Parser: fakeParser{}, Location: time.UTC, Logger: quiet,
-				Now: jumped, PruneAfter: after})
+				Now: jumped, PruneAfter: after, KeepDeleted: ReceiptRetention})
 			receipt := Receipt{ID: strings.Repeat("a", 32), Person: "主人", Status: StatusFailed, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 			if err := store.insertReceipt(t.Context(), receipt); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.db.Exec(`INSERT INTO expenses (id, person, merchant, spent_at, currency, total_micros, created_at, updated_at, deleted_at)
+				VALUES ('e1', '主人', '刚删的', 1, 'JPY', 1, 1, 1, ?)`, time.Now().Unix()); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
@@ -708,6 +712,10 @@ func TestPruneWaitsWhenToldTo(t *testing.T) {
 			_, err = service.Receipt(t.Context(), "主人", receipt.ID)
 			if pruned := errors.Is(err, ErrNotFound); pruned != (after == 0) {
 				t.Errorf("清掉了没有：%v（%v）", pruned, err)
+			}
+			var kept int
+			if err := store.db.QueryRow(`SELECT COUNT(*) FROM expenses`).Scan(&kept); err != nil || (kept == 0) != (after == 0) {
+				t.Errorf("删掉的账目还剩 %d 笔（%v）", kept, err)
 			}
 		})
 	}
