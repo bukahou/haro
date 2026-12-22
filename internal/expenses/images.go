@@ -97,6 +97,8 @@ func reordered(images, order []string) ([]string, error) {
 
 // AddReceiptImage 给一张还没入账的小票加一张图（排在最后），按新的几张重新读。
 func (s *Service) AddReceiptImage(ctx context.Context, person, id string, data []byte) (Receipt, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	receipt, err := s.Receipt(ctx, person, id)
 	if err != nil {
 		return Receipt{}, err
@@ -120,6 +122,8 @@ func (s *Service) AddReceiptImage(ctx context.Context, person, id string, data [
 
 // RemoveReceiptImage 从一张还没入账的小票里去掉一张图（文件跟着删），按剩下的重新读。最后一张不能去掉（ErrLastImage：要不要了就作废）。
 func (s *Service) RemoveReceiptImage(ctx context.Context, person, id, imageID string) (Receipt, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	receipt, err := s.Receipt(ctx, person, id)
 	if err != nil {
 		return Receipt{}, err
@@ -141,6 +145,8 @@ func (s *Service) RemoveReceiptImage(ctx context.Context, person, id, imageID st
 
 // ReorderReceiptImages 给一张还没入账的小票的图调顺序，按新的顺序重新读。
 func (s *Service) ReorderReceiptImages(ctx context.Context, person, id string, order []string) (Receipt, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	receipt, err := s.Receipt(ctx, person, id)
 	if err != nil {
 		return Receipt{}, err
@@ -172,6 +178,8 @@ func (s *Service) reparse(ctx context.Context, receipt Receipt, images []string)
 
 // AddExpenseImage 给一笔账加一张图（排在最后；手记的也可以补）。
 func (s *Service) AddExpenseImage(ctx context.Context, person, id string, data []byte) (Expense, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	expense, err := s.Expense(ctx, person, id)
 	if err != nil {
 		return Expense{}, err
@@ -192,6 +200,8 @@ func (s *Service) AddExpenseImage(ctx context.Context, person, id string, data [
 
 // RemoveExpenseImage 从一笔账里去掉一张图（文件跟着删；一张都不剩也行）。
 func (s *Service) RemoveExpenseImage(ctx context.Context, person, id, imageID string) (Expense, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	expense, err := s.Expense(ctx, person, id)
 	if err != nil {
 		return Expense{}, err
@@ -208,6 +218,8 @@ func (s *Service) RemoveExpenseImage(ctx context.Context, person, id, imageID st
 
 // ReorderExpenseImages 给一笔账的图调顺序。
 func (s *Service) ReorderExpenseImages(ctx context.Context, person, id string, order []string) (Expense, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	expense, err := s.Expense(ctx, person, id)
 	if err != nil {
 		return Expense{}, err

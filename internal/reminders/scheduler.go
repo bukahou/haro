@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -30,6 +32,8 @@ type Announcer interface {
 type EventAlerts interface {
 	// NextAlert 是这条日程、提前 lead 的提醒在 after 之后（不含）的下一次到点；日程没了、到头了返回 false。
 	NextAlert(ctx context.Context, eventID string, lead time.Duration, after time.Time) (time.Time, bool, error)
+	// Rearm 按现在的日程把它的提醒重新挂一遍（说完以后没问到下一次时）。
+	Rearm(ctx context.Context, eventID string) error
 }
 
 // Scheduler 管提醒：定、查、取消、恢复（给工具用），到点交给 Announcer 说出来（Run），
@@ -49,6 +53,7 @@ type Scheduler struct {
 
 	mu       sync.Mutex
 	inFlight map[int64]time.Time // 已经交出去、还没有结果的提醒 → 交出去的是哪一次到点
+	unasked  map[string]bool     // 说完（或错过）以后没问到下一次到点的日程：之后重新挂，免得从此不响
 	waiting  map[int64]bool      // 到点了、交不出去（没有在线的终端）的提醒：之后说出来算补说；日志只记第一次
 
 	cuts brain.BriefingCuts // 附上「错过了」的那一轮被主人打断了几次：被打断后最多再附上一次
@@ -77,7 +82,7 @@ func NewScheduler(store Store, announcer Announcer, opts SchedulerOptions, logge
 	return &Scheduler{store: store, announcer: announcer, location: cmp.Or(opts.Location, time.Local),
 		now: now, retry: cmp.Or(opts.Retry, defaultRetry),
 		logger: logger.With("component", "reminders"), wake: make(chan struct{}, 1),
-		inFlight: map[int64]time.Time{}, waiting: map[int64]bool{}}
+		inFlight: map[int64]time.Time{}, waiting: map[int64]bool{}, unasked: map[string]bool{}}
 }
 
 // UseEvents 接上日历：挂在日程上的提醒之后问它要下一次到点。
@@ -93,9 +98,9 @@ type EventAlert struct {
 	Next time.Time
 }
 
-// ArmEvent 换掉一条日程在终端响的提醒（日程新建、改了时）：原来的取消，按 alerts 重新加（text 给出到点要说的话）。
+// ArmEvent 换掉一条日程在终端响的提醒（日程新建、改了时）：原来的去掉，按 alerts 重新加（text 给出到点要说的话）。
 func (s *Scheduler) ArmEvent(ctx context.Context, person, eventID string, alerts []EventAlert, text func(lead time.Duration) string) error {
-	if err := s.store.CancelForEvent(ctx, eventID, s.now()); err != nil {
+	if err := s.store.DropForEvent(ctx, eventID); err != nil {
 		return err
 	}
 	for _, alert := range alerts {
@@ -109,9 +114,9 @@ func (s *Scheduler) ArmEvent(ctx context.Context, person, eventID string, alerts
 	return nil
 }
 
-// DisarmEvent 取消一条日程在终端响的提醒（日程删了）。
+// DisarmEvent 去掉一条日程在终端响的提醒（日程删了）。
 func (s *Scheduler) DisarmEvent(ctx context.Context, eventID string) error {
-	if err := s.store.CancelForEvent(ctx, eventID, s.now()); err != nil {
+	if err := s.store.DropForEvent(ctx, eventID); err != nil {
 		return err
 	}
 	s.Poke()
@@ -263,6 +268,11 @@ func (s *Scheduler) Restore(ctx context.Context, person string, id int64) (Remin
 	return reminder, err
 }
 
+// Get 取 person 的一条提醒（取消了的也算）；没有返回 ErrNotFound。
+func (s *Scheduler) Get(ctx context.Context, person string, id int64) (Reminder, error) {
+	return s.store.Get(ctx, person, id)
+}
+
 // Location 是推算钟点、给模型看时间用的时区。
 func (s *Scheduler) Location() *time.Location { return s.location }
 
@@ -309,7 +319,10 @@ func (s *Scheduler) handleDue(ctx context.Context) time.Duration {
 			waiting = true
 		}
 	}
-	next, ok, err := s.store.NextDue(ctx)
+	if !s.rearmUnasked(ctx) {
+		waiting = true
+	}
+	next, ok, err := s.store.NextDue(ctx, now) // 只看还没到的：已经交出去、正在等结果的不算，不然会一直睡过后面几条
 	switch {
 	case err != nil:
 		s.logger.Warn("读下一次到点失败：过一会儿再试", "err", err)
@@ -327,6 +340,40 @@ func (s *Scheduler) handleDue(ctx context.Context) time.Duration {
 		sleep = min(sleep, s.retry)
 	}
 	return sleep
+}
+
+// rearmUnasked 把没问到下一次到点的日程重新挂一遍；还有没挂成的返回 false（过 retry 再试）。
+func (s *Scheduler) rearmUnasked(ctx context.Context) bool {
+	s.mu.Lock()
+	pending := slices.Collect(maps.Keys(s.unasked))
+	s.mu.Unlock()
+	if len(pending) == 0 {
+		return true
+	}
+	events := s.calendar()
+	if events == nil {
+		return true
+	}
+	done := true
+	for _, eventID := range pending {
+		if err := events.Rearm(ctx, eventID); err != nil {
+			s.logger.Warn("重新挂日程的提醒还没成：过一会儿再试", "event", eventID, "err", err)
+			done = false
+			continue
+		}
+		s.mu.Lock()
+		delete(s.unasked, eventID)
+		s.mu.Unlock()
+		s.logger.Info("日程的提醒重新挂上了", "event", eventID)
+	}
+	return done
+}
+
+// calendar 是接上的日历（没接时为 nil）。
+func (s *Scheduler) calendar() EventAlerts {
+	s.eventsMu.RLock()
+	defer s.eventsMu.RUnlock()
+	return s.events
 }
 
 // announce 把到了点的这一次交给 Announcer；交不出去（没有在线的终端）返回 false，之后再试。
@@ -415,15 +462,16 @@ func (s *Scheduler) nextAfter(ctx context.Context, reminder Reminder, occurrence
 		from = now
 	}
 	if reminder.EventID != "" {
-		s.eventsMu.RLock()
-		events := s.events
-		s.eventsMu.RUnlock()
+		events := s.calendar()
 		if events == nil {
 			return time.Time{}
 		}
 		next, ok, err := events.NextAlert(ctx, reminder.EventID, reminder.Lead, from)
 		if err != nil {
-			s.logger.Error("问日历下一次到点出错：这条提醒先不再响（日程改动时会重新挂上）", "id", reminder.ID, "event", reminder.EventID, "err", err)
+			s.logger.Warn("没问到日历下一次到点：过一会儿重新挂这条日程的提醒", "id", reminder.ID, "event", reminder.EventID, "err", err)
+			s.mu.Lock()
+			s.unasked[reminder.EventID] = true
+			s.mu.Unlock()
 			return time.Time{}
 		}
 		if !ok {

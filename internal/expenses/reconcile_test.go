@@ -57,6 +57,21 @@ func TestReconcile(t *testing.T) {
 		{"不含税却没写小计：明细不核对", func() Draft {
 			return Draft{Currency: "JPY", Total: "1100", ItemsIncludeTax: &no, Items: []DraftItem{{Amount: "900"}}}
 		}, nil, nil},
+		{"内税、明细和小计对得上、合计读错", func() Draft {
+			return Draft{Currency: "JPY", Subtotal: "3980", Tax: "295", Total: "398", ItemsIncludeTax: &yes, Items: []DraftItem{{Amount: "3980"}}}
+		}, []string{MismatchItemsTotal}, []string{"total"}},
+		{"看不出含不含税、没读到税、合计读错", func() Draft {
+			return Draft{Currency: "JPY", Subtotal: "3980", Total: "3930", Items: []DraftItem{{Amount: "3980"}}}
+		}, []string{MismatchItemsTotal}, []string{"total"}},
+		{"看不出含不含税、小计加税是合计：对上", func() Draft {
+			return Draft{Currency: "JPY", Subtotal: "1000", Tax: "80", Total: "1080", Items: []DraftItem{{Amount: "1000"}}}
+		}, nil, nil},
+		{"外税、没有小计：明细加税要是合计", func() Draft {
+			return Draft{Currency: "JPY", Tax: "80", Total: "1980", ItemsIncludeTax: &no, Items: []DraftItem{{Amount: "1000"}}}
+		}, []string{MismatchSubtotalTax}, []string{"total"}},
+		{"外税、没有小计、对得上", func() Draft {
+			return Draft{Currency: "JPY", Tax: "80", Total: "1080", ItemsIncludeTax: &no, Items: []DraftItem{{Amount: "1000"}}}
+		}, nil, nil},
 		{"币种读不了：不核对", func() Draft {
 			return Draft{Currency: "", Total: "1", Items: []DraftItem{{Amount: "2"}}}
 		}, nil, nil},

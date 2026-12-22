@@ -100,7 +100,7 @@ func TestDueSpokenAndMissed(t *testing.T) {
 	store := openStore(t)
 	first := add(t, store, "主人", "该喝水了", base.Add(time.Minute))
 	second := add(t, store, "主人", "吃药", base.Add(2*time.Minute))
-	if next, ok, _ := store.NextDue(ctx); !ok || !next.Equal(first.NextAt) {
+	if next, ok, _ := store.NextDue(ctx, time.Time{}); !ok || !next.Equal(first.NextAt) {
 		t.Errorf("最早到点：%v %v", next, ok)
 	}
 	due, _ := store.Due(ctx, base.Add(90*time.Second))
@@ -113,7 +113,7 @@ func TestDueSpokenAndMissed(t *testing.T) {
 	if err := store.Missed(ctx, second.ID, second.NextAt, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := store.NextDue(ctx); ok {
+	if _, ok, _ := store.NextDue(ctx, time.Time{}); ok {
 		t.Error("都不会再到点了")
 	}
 	missed, _ := store.Unannounced(ctx, "主人")

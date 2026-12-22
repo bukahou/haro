@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/vectorindex"
 )
 
@@ -110,7 +111,7 @@ func (s *Service) indexPending(ctx context.Context) {
 		for i, expense := range pending {
 			texts[i] = meaningText(expense)
 		}
-		vectors, err := s.embedder.EmbedDocuments(ctx, texts)
+		vectors, failed, err := embedding.EmbedEach(ctx, s.embedder, texts)
 		if err != nil {
 			if s.failing.CompareAndSwap(false, true) {
 				s.logger.Warn("嵌入服务连不上：账目照样记，向量之后补", "err", err)
@@ -121,6 +122,10 @@ func (s *Service) indexPending(ctx context.Context) {
 			s.logger.Info("嵌入服务恢复了：接着补账目的向量")
 		}
 		for i, expense := range pending {
+			if failed[i] != nil { // 占个位置：不挡住后面的，也不每次都重算（改了这笔账会再算）
+				s.logger.Warn("这笔账算不了向量：按意思找不到它，按文字照样找得到", "expense", expense.ID, "chars", len([]rune(texts[i])), "err", failed[i])
+				vectors[i] = embedding.Placeholder()
+			}
 			if err := s.store.saveVector(ctx, expense.ID, model, vectors[i]); err != nil {
 				s.logger.Warn("存账目的向量失败", "expense", expense.ID, "err", err)
 				return

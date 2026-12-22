@@ -35,7 +35,7 @@ type ExpenseBook interface {
 	Create(ctx context.Context, person string, draft expenses.Draft) (expenses.Expense, error)
 	Expense(ctx context.Context, person, id string) (expenses.Expense, error)
 	Expenses(ctx context.Context, person string, filter expenses.Filter) ([]expenses.Expense, error)
-	Search(ctx context.Context, person, text string) ([]expenses.Expense, error)
+	Find(ctx context.Context, person, text string, filter expenses.Filter) (matched, related []expenses.Expense, err error)
 	Update(ctx context.Context, person, id string, draft expenses.Draft) (expenses.Expense, error)
 	Delete(ctx context.Context, person, id string) error
 	Categories(ctx context.Context, person string) ([]expenses.Category, error)
@@ -69,6 +69,7 @@ func ExpenseTools(book ExpenseBook, cash ExpenseMoney, location *time.Location, 
 		AddTool(server, &mcp.Tool{Name: FindExpensesTool, Annotations: ReadOnly,
 			Description: "查主人的账：按时间段汇总（from、to，可以只看一个分类）、或按内容找（query，例如「咖啡」「牛肉」「亚马逊」，不限时间、意思相近的也找得到）。" +
 				"主人问「这个月花了多少」「上周吃饭花了多少」「上次买牛肉多少钱」时用；要改、删某一笔时先用它找到 id。合计已换成主人的默认货币，" +
+				"只算写着这几个字的；related_not_counted 是意思可能相近、没算进合计的几笔，你判断是不是主人问的：是的话自己加上并说明，不是就不提。" +
 				"有没换算进去的币种会单独列出。时间按情况说明里现在的日期和时间算；说给主人听时挑重点，不要逐笔念。分类的键：" + keys + "。"},
 			desk.find)
 		AddTool(server, &mcp.Tool{Name: UpdateExpenseTool, Annotations: Changes,
@@ -219,6 +220,8 @@ type findExpensesOutput struct {
 	ByCategory []categoryTotal `json:"by_category,omitempty"`
 	Expenses   []expenseView   `json:"expenses"` // 新的在前，最多 listedExpenses 笔
 	More       int             `json:"more,omitempty"`
+	// Related：文字上没有 query、意思相近的几笔，没算进上面的合计和笔数
+	Related []expenseView `json:"related_not_counted,omitempty"`
 }
 
 // find 查账：from、to 和 query 至少给一样；按时间段时最长 maxExpenseSpan。
@@ -240,25 +243,23 @@ func (d expenseDesk) find(ctx context.Context, in findExpensesInput) (findExpens
 	} else if query == "" {
 		return findExpensesOutput{}, brain.InvalidArguments(errors.New("from、to（按时间段）和 query（按内容）至少填一样"))
 	}
-	var found []expenses.Expense
+	var found, related []expenses.Expense
 	var err error
+	filter := expenses.Filter{From: from, To: to, Category: in.Category}
 	if query != "" {
-		found, err = d.book.Search(ctx, person, query)
-		found = slices.DeleteFunc(found, func(expense expenses.Expense) bool {
-			return (!from.IsZero() && (expense.SpentAt.Before(from) || !expense.SpentAt.Before(to))) || (in.Category != "" && expense.Category != in.Category)
-		})
+		found, related, err = d.book.Find(ctx, person, query, filter)
 	} else {
-		found, err = d.book.Expenses(ctx, person, expenses.Filter{From: from, To: to, Category: in.Category})
+		found, err = d.book.Expenses(ctx, person, filter)
 	}
 	d.logger.Info("查账", "from", in.From, "to", in.To, "category", in.Category, "query", query != "", "found", len(found), "err", err)
 	if err != nil {
 		return findExpensesOutput{}, err
 	}
-	return d.summary(ctx, person, found)
+	return d.summary(ctx, person, found, related)
 }
 
 // summary 汇总查到的账：合计换成这个人的默认货币，按分类分组（大的在前），列出最新的几笔。
-func (d expenseDesk) summary(ctx context.Context, person string, found []expenses.Expense) (findExpensesOutput, error) {
+func (d expenseDesk) summary(ctx context.Context, person string, found, related []expenses.Expense) (findExpensesOutput, error) {
 	names, err := d.categoryNames(ctx, person)
 	if err != nil {
 		return findExpensesOutput{}, err
@@ -300,6 +301,9 @@ func (d expenseDesk) summary(ctx context.Context, person string, found []expense
 		out.Expenses = append(out.Expenses, d.viewNamed(expense, names))
 	}
 	out.More = max(len(found)-listedExpenses, 0)
+	for _, expense := range related {
+		out.Related = append(out.Related, d.viewNamed(expense, names))
+	}
 	return out, nil
 }
 

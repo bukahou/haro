@@ -1,7 +1,10 @@
 package calendar
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"slices"
 	"time"
 
 	"github.com/bukahou/haro/internal/reminders"
@@ -14,6 +17,7 @@ type ReminderScheduler interface {
 	List(ctx context.Context, person string, withCancelled bool) (reminders.Listing, error)
 	Cancel(ctx context.Context, person string, id int64) (reminders.Reminder, error)
 	Restore(ctx context.Context, person string, id int64) (reminders.Reminder, error)
+	Get(ctx context.Context, person string, id int64) (reminders.Reminder, error)
 	Location() *time.Location
 	Now() time.Time
 }
@@ -41,51 +45,108 @@ func (d ReminderDesk) Set(ctx context.Context, person string, request reminders.
 	if err := d.Scheduler.Adopt(ctx, reminder.ID, event.ID); err != nil {
 		return reminder, err
 	}
-	reminder.EventID, reminder.Rule = event.ID, ""
+	reminder.EventID = event.ID // 规则照样交回（存着的那条清掉了，规则在日程上）：主人要知道这是每天的
 	return reminder, nil
 }
 
-// List 实现 tools.ReminderDesk。
+// List 实现 tools.ReminderDesk：重复规则在日程上，补进来。
 func (d ReminderDesk) List(ctx context.Context, person string, withCancelled bool) (reminders.Listing, error) {
-	return d.Scheduler.List(ctx, person, withCancelled)
+	listing, err := d.Scheduler.List(ctx, person, withCancelled)
+	if err != nil {
+		return listing, err
+	}
+	for _, list := range [][]reminders.Reminder{listing.Active, listing.Cancelled} {
+		for i := range list {
+			if list[i].EventID == "" {
+				continue
+			}
+			event, err := d.Calendar.store.get(ctx, list[i].EventID)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return reminders.Listing{}, err
+			}
+			list[i].Rule = event.Rule
+		}
+	}
+	return listing, nil
 }
 
-// Cancel 取消一条提醒；是语音定提醒时建的日程就跟着删。
+// Cancel 取消一条提醒。语音定提醒时建的日程就跟着删（它在 App 里另加的提醒也不再响）；挂在别的日程上的，只从那条日程里
+// 去掉这一个提醒。
 func (d ReminderDesk) Cancel(ctx context.Context, person string, id int64) (reminders.Reminder, error) {
+	d.Calendar.changing.Lock()
+	defer d.Calendar.changing.Unlock()
 	reminder, err := d.Scheduler.Cancel(ctx, person, id)
 	if err != nil || reminder.EventID == "" {
 		return reminder, err
 	}
-	d.followEvent(ctx, person, reminder.EventID, true)
-	return reminder, nil
-}
-
-// Restore 恢复一条提醒；它的日程删了就跟着恢复。
-func (d ReminderDesk) Restore(ctx context.Context, person string, id int64) (reminders.Reminder, error) {
-	reminder, err := d.Scheduler.Restore(ctx, person, id)
-	if err != nil || reminder.EventID == "" {
+	event, err := d.Calendar.Get(ctx, person, reminder.EventID)
+	if errors.Is(err, ErrNotFound) { // 日程已经删了
+		return reminder, nil
+	}
+	if err != nil {
 		return reminder, err
 	}
-	d.followEvent(ctx, person, reminder.EventID, false)
-	return reminder, nil
-}
-
-// followEvent 让语音定提醒时建的那条日程跟着提醒删（deleted = true）或恢复。出错只记日志：提醒本身已经取消 / 恢复了。
-func (d ReminderDesk) followEvent(ctx context.Context, person, eventID string, deleted bool) {
-	event, err := d.Calendar.store.get(ctx, eventID)
-	if err != nil || event.Person != person || event.Origin != OriginReminder {
-		return
-	}
 	now := d.Calendar.now().UTC().Truncate(time.Second)
-	if deleted {
+	event.UpdatedAt = now
+	if event.Origin == OriginReminder {
 		event.DeletedAt = &now
 	} else {
-		event.DeletedAt = nil
+		event.Alerts = slices.DeleteFunc(event.Alerts, func(lead time.Duration) bool { return lead == reminder.Lead })
 	}
-	event.UpdatedAt = now
 	if err := d.Calendar.store.put(ctx, event); err != nil {
-		d.Calendar.logger.Warn("提醒的日程没能跟着改", "event", eventID, "deleted", deleted, "err", err)
+		return reminder, err
 	}
+	return reminder, d.Calendar.rearm(ctx, event)
+}
+
+// Restore 恢复一条取消了的提醒：按它的日程现在的内容重新挂（时间以日程为准）。日程在 App 里删掉了的、
+// 时间已经过了的不能恢复。
+func (d ReminderDesk) Restore(ctx context.Context, person string, id int64) (reminders.Reminder, error) {
+	d.Calendar.changing.Lock()
+	defer d.Calendar.changing.Unlock()
+	reminder, err := d.Scheduler.Get(ctx, person, id)
+	if err != nil {
+		return reminders.Reminder{}, err
+	}
+	if reminder.EventID == "" { // 还没挂到日程上的旧提醒
+		return d.Scheduler.Restore(ctx, person, id)
+	}
+	if reminder.CancelledAt.IsZero() {
+		return reminders.Reminder{}, reminders.ErrNotFound
+	}
+	event, err := d.Calendar.store.get(ctx, reminder.EventID)
+	if errors.Is(err, ErrNotFound) || (err == nil && (event.Person != person || (event.DeletedAt != nil && event.Origin != OriginReminder))) {
+		return reminders.Reminder{}, errors.New("这个提醒的日程已经删了，不能恢复：要的话重新定一个")
+	}
+	if err != nil {
+		return reminders.Reminder{}, err
+	}
+	event.DeletedAt, event.UpdatedAt = nil, d.Calendar.now().UTC().Truncate(time.Second)
+	if !slices.Contains(event.Alerts, reminder.Lead) {
+		event.Alerts = append(event.Alerts, reminder.Lead)
+		slices.Sort(event.Alerts)
+	}
+	event.AlertTerminal = true
+	if _, ok, err := d.Calendar.nextAlert(event, reminder.Lead, d.Calendar.now()); err != nil || !ok {
+		return reminders.Reminder{}, cmp.Or(err, errors.New("这个提醒的时间已经过了，不能恢复：要的话重新定一个"))
+	}
+	if err := d.Calendar.store.put(ctx, event); err != nil {
+		return reminders.Reminder{}, err
+	}
+	if err := d.Calendar.rearm(ctx, event); err != nil {
+		return reminders.Reminder{}, err
+	}
+	armed, err := d.Scheduler.EventReminders(ctx, event.ID)
+	if err != nil {
+		return reminders.Reminder{}, err
+	}
+	for _, restored := range armed {
+		if restored.Lead == reminder.Lead && restored.Active() {
+			restored.Rule = event.Rule
+			return restored, nil
+		}
+	}
+	return reminders.Reminder{}, errors.New("恢复了日程，但没能挂上提醒：请主人在日历里看一下")
 }
 
 // Location 实现 tools.ReminderDesk。

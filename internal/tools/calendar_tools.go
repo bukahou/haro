@@ -39,7 +39,7 @@ type calendarEntry struct {
 	Repeats  bool   `json:"repeats,omitempty"`
 	Title    string `json:"title"`
 	Start    string `json:"start"`         // 定时的：当地时间；全天的：日期
-	End      string `json:"end,omitempty"` // 定时的、有结束时间的
+	End      string `json:"end,omitempty"` // 定时的：结束时间；全天连着好几天的：最后一天（含）
 	AllDay   bool   `json:"all_day,omitempty"`
 	Location string `json:"location,omitempty"`
 	Notes    string `json:"notes,omitempty"`
@@ -48,6 +48,7 @@ type calendarEntry struct {
 
 type listCalendarOutput struct {
 	Entries []calendarEntry `json:"entries"`
+	Note    string          `json:"note,omitempty"`
 }
 
 // CalendarTools 是日程的三个工具：查（按时间段列出每一次，haro 自己的和系统日历同步进来的）、记（建一条 haro 自己的日程）、
@@ -76,6 +77,9 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 					return listCalendarOutput{}, err
 				}
 				out := listCalendarOutput{Entries: []calendarEntry{}}
+				if len(occurrences) >= calendar.MaxOccurrences {
+					out.Note = "这段时间太多，只给了最早的这些：要看后面的，缩短时间段再查。"
+				}
 				for _, occurrence := range occurrences {
 					event := occurrence.Event
 					entry := calendarEntry{Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes,
@@ -85,6 +89,9 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 					}
 					if event.AllDay {
 						entry.Start = occurrence.Start.Format(time.DateOnly)
+						if last := occurrence.End.AddDate(0, 0, -1); last.After(occurrence.Start) {
+							entry.End = last.Format(time.DateOnly)
+						}
 					} else {
 						entry.Start = occurrence.Start.In(location).Format(time.RFC3339)
 						if occurrence.End.After(occurrence.Start) {

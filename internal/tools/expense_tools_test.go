@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -199,5 +200,43 @@ func TestFindUpdateDeleteExpense(t *testing.T) {
 	}
 	if other := description("别人"); other != shared {
 		t.Errorf("别人看不到主人的分类：%q", other)
+	}
+}
+
+// 按内容查：合计只算写着这几个字的，一笔不漏（不止最新的 50 笔），时间段在查库时就管着；意思相近的另列、不算进合计。
+func TestFindTotalsOnlyMatched(t *testing.T) {
+	box, service := newExpenseBox(t)
+	ctx := brain.WithSpeaker(t.Context(), "主人")
+	add := func(what, amount string, at time.Time) {
+		t.Helper()
+		if _, err := service.Create(ctx, "主人", expenses.Draft{Merchant: what, Currency: "JPY", Total: amount, SpentAt: &at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	june := time.Date(2026, 6, 10, 3, 0, 0, 0, time.UTC)
+	for i := range 5 {
+		add("全家", "500", june.AddDate(0, 0, i))
+	}
+	for i := range 60 {
+		add("全家", "500", june.AddDate(0, 4, i))
+	}
+	add("房租", "98000", june)
+	find := func(arguments map[string]any) findExpensesOutput {
+		t.Helper()
+		text, err := box.Call(ctx, brain.ToolCall{Name: FindExpensesTool, Arguments: arguments})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out findExpensesOutput
+		if err := json.Unmarshal([]byte(text), &out); err != nil {
+			t.Fatalf("%v：%s", err, text)
+		}
+		return out
+	}
+	if out := find(map[string]any{"query": "全家"}); out.Count != 65 || out.Total != "32500 JPY" {
+		t.Errorf("全部：%d 笔 %s，应为 65 笔 32500 JPY", out.Count, out.Total)
+	}
+	if out := find(map[string]any{"query": "全家", "from": "2026-06-01T00:00:00+09:00", "to": "2026-07-01T00:00:00+09:00"}); out.Count != 5 || out.Total != "2500 JPY" {
+		t.Errorf("半年前那个月：%d 笔 %s，应为 5 笔 2500 JPY", out.Count, out.Total)
 	}
 }

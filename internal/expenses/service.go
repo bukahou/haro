@@ -31,6 +31,9 @@ type Images interface {
 
 // Service 是记账。
 type Service struct {
+	// changing：改账、改图都是先读、改好再整个写回，一个接一个来，免得同时改的盖掉对方
+	changing sync.Mutex
+
 	lifetime context.Context // 后台解析跟着它停
 	store    *Store
 	images   Images
@@ -297,6 +300,11 @@ func (s *Service) Create(ctx context.Context, person string, draft Draft) (Expen
 
 // expenseOf 校验草稿、换成账目（金额精确解析；币种按 ISO 4217）。
 func (s *Service) expenseOf(ctx context.Context, person string, draft Draft) (Expense, error) {
+	return s.expenseWith(ctx, person, draft, "")
+}
+
+// expenseWith 同 expenseOf；current 是这笔账现在的分类：没换分类时，分类已经删掉了也照样能改别的。
+func (s *Service) expenseWith(ctx context.Context, person string, draft Draft, current string) (Expense, error) {
 	// invalid 是草稿里 pointer 那一项不对（rule 是违反的规则，message 是给模型、日志看的说明）
 	invalid := func(rule string, values map[string]string, message string, pointer ...string) error {
 		return fieldissue.InBody(ErrInvalid, rule, values, message, pointer...)
@@ -324,7 +332,7 @@ func (s *Service) expenseOf(ctx context.Context, person string, draft Draft) (Ex
 	if err != nil {
 		return Expense{}, invalid("amount", nil, fmt.Sprintf("合计：%v", err), "total")
 	}
-	if draft.Category != "" {
+	if draft.Category != "" && draft.Category != current {
 		if ok, err := s.knownCategory(ctx, person, draft.Category); err != nil {
 			return Expense{}, err
 		} else if !ok {
@@ -418,15 +426,21 @@ func (s *Service) Expenses(ctx context.Context, person string, filter Filter) ([
 	return s.store.list(ctx, person, filter)
 }
 
-// Search 找这个人的账目（不限月份，新的在前，最多 SearchLimit 笔）：店名、明细的名称、说明里含有 text 的，
-// 加上意思上最像的几笔（配了嵌入服务时；算不出问句的向量时只按文字找）。
-func (s *Service) Search(ctx context.Context, person, text string) ([]Expense, error) {
-	found, err := s.store.search(ctx, person, text, SearchLimit)
-	if err != nil {
-		return nil, err
+// Find 按内容找这个人的账目（filter 里没写的不限）：matched 是店名、明细的名称、说明里含有 text 的，一笔不漏、新的在前，
+// 可以拿来算合计；related 是文字上没有、意思上最像的几笔（配了嵌入服务时）——总会给最像的，未必真的相关，不能算进合计。
+func (s *Service) Find(ctx context.Context, person, text string, filter Filter) (matched, related []Expense, err error) {
+	if matched, err = s.store.search(ctx, person, text, filter, 0); err != nil {
+		return nil, nil, err
 	}
+	related, err = s.related(ctx, person, text, filter, matched)
+	return matched, related, err
+}
+
+// related 是意思上和 text 最像、不在 matched 里、合 filter 的几笔（最像的在前）。
+func (s *Service) related(ctx context.Context, person, text string, filter Filter, matched []Expense) ([]Expense, error) {
+	var related []Expense
 	for _, id := range s.byMeaning(ctx, person, text) {
-		if slices.ContainsFunc(found, func(expense Expense) bool { return expense.ID == id }) {
+		if slices.ContainsFunc(matched, func(expense Expense) bool { return expense.ID == id }) {
 			continue
 		}
 		expense, err := s.store.expense(ctx, id)
@@ -436,10 +450,25 @@ func (s *Service) Search(ctx context.Context, person, text string) ([]Expense, e
 		case err != nil:
 			return nil, err
 		}
-		if expense.Person == person {
-			found = append(found, expense)
+		if expense.Person == person && filter.matches(expense) {
+			related = append(related, expense)
 		}
 	}
+	return related, nil
+}
+
+// Search 找这个人的账目（不限月份，新的在前，最多 SearchLimit 笔）：店名、明细的名称、说明里含有 text 的，
+// 加上意思上最像的几笔（配了嵌入服务时；算不出问句的向量时只按文字找）。给主人看清单用，不拿来算合计（见 Find）。
+func (s *Service) Search(ctx context.Context, person, text string) ([]Expense, error) {
+	found, err := s.store.search(ctx, person, text, Filter{}, SearchLimit)
+	if err != nil {
+		return nil, err
+	}
+	related, err := s.related(ctx, person, text, Filter{}, found)
+	if err != nil {
+		return nil, err
+	}
+	found = append(found, related...)
 	slices.SortStableFunc(found, func(a, b Expense) int {
 		return cmp.Or(b.SpentAt.Compare(a.SpentAt), b.CreatedAt.Compare(a.CreatedAt))
 	})
@@ -448,11 +477,13 @@ func (s *Service) Search(ctx context.Context, person, text string) ([]Expense, e
 
 // Update 整笔替换内容（图、建的时间不变；图另有接口改）。
 func (s *Service) Update(ctx context.Context, person, id string, draft Draft) (Expense, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	original, err := s.Expense(ctx, person, id)
 	if err != nil {
 		return Expense{}, err
 	}
-	updated, err := s.expenseOf(ctx, person, draft)
+	updated, err := s.expenseWith(ctx, person, draft, original.Category)
 	if err != nil {
 		return Expense{}, err
 	}
@@ -467,6 +498,8 @@ func (s *Service) Update(ctx context.Context, person, id string, draft Draft) (E
 
 // Delete 删一笔账，原图跟着删。
 func (s *Service) Delete(ctx context.Context, person, id string) error {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	expense, err := s.Expense(ctx, person, id)
 	if err != nil {
 		return err
@@ -507,7 +540,15 @@ func (s *Service) CategoryUsed(ctx context.Context, person, key string) (bool, e
 
 // CategoryOfMerchant 是这个人在这家店最近一笔账的分类（店名整个对上）；没记过、或者都没分类时为空。
 func (s *Service) CategoryOfMerchant(ctx context.Context, person, merchant string) (string, error) {
-	return s.store.categoryOfMerchant(ctx, person, merchant)
+	category, err := s.store.categoryOfMerchant(ctx, person, merchant)
+	if err != nil || category == "" {
+		return "", err
+	}
+	known, err := s.knownCategory(ctx, person, category) // 删掉了的分类不拿来补
+	if err != nil || !known {
+		return "", err
+	}
+	return category, nil
 }
 
 // AddCategory 加一个主人自己的分类（键随机，名字照原样）。

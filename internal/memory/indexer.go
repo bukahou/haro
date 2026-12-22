@@ -3,8 +3,10 @@ package memory
 import (
 	"context"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bukahou/haro/internal/conversationstore"
+	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/notes"
 )
 
@@ -137,7 +139,7 @@ func (k *Keeper) indexTurns(ctx context.Context, turns []conversationstore.Trans
 	model := k.embedder.Model()
 	for _, turn := range turns {
 		if turn.Text() == "" {
-			if err := k.transcripts.SaveTurnVector(ctx, turn.Person, turn.Seq, model, turn.Digest(), []float32{0}); err != nil {
+			if err := k.transcripts.SaveTurnVector(ctx, turn.Person, turn.Seq, model, turn.Digest(), embedding.Placeholder()); err != nil {
 				return err
 			}
 		}
@@ -156,10 +158,14 @@ func (k *Keeper) embedDocuments(ctx context.Context, texts []string) ([][]float3
 		return nil, nil
 	}
 	started := time.Now()
-	vectors, err := k.embedder.EmbedDocuments(ctx, texts)
+	vectors, failed, err := embedding.EmbedEach(ctx, k.embedder, texts)
 	embedDuration.Record(ctx, time.Since(started).Seconds())
 	if err == nil && k.failing.CompareAndSwap(true, false) {
 		k.logger.Info("嵌入服务恢复了：接着补向量")
+	}
+	for i, reason := range failed { // 占个位置：不挡住后面的，也不每次都重算
+		k.logger.Warn("有一条算不了向量：按意思找不到它", "chars", utf8.RuneCountInString(texts[i]), "err", reason)
+		vectors[i] = embedding.Placeholder()
 	}
 	return vectors, err
 }

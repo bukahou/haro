@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/bukahou/haro/internal/embedding"
@@ -361,6 +362,12 @@ type Filter struct {
 	Merchant string
 }
 
+// matches 判断一笔账合不合条件（零值的条件不看）。
+func (f Filter) matches(expense Expense) bool {
+	return (f.From.IsZero() || !expense.SpentAt.Before(f.From)) && (f.To.IsZero() || expense.SpentAt.Before(f.To)) &&
+		(f.Category == "" || expense.Category == f.Category) && (f.Merchant == "" || expense.Merchant == f.Merchant)
+}
+
 func (s *Store) list(ctx context.Context, person string, filter Filter) ([]Expense, error) {
 	query := expenseSelect + ` WHERE person = ? AND spent_at >= ? AND spent_at < ?`
 	args := []any{person, filter.From.Unix(), filter.To.Unix()}
@@ -375,13 +382,21 @@ func (s *Store) list(ctx context.Context, person string, filter Filter) ([]Expen
 	return s.expenses(ctx, query+` ORDER BY spent_at DESC, created_at DESC`, args...)
 }
 
-// search 是这个人店名、明细的名称（原文或通俗名）或说明里含有 text 的账目（不限月份，新的在前），最多 limit 笔。
-func (s *Store) search(ctx context.Context, person, text string, limit int) ([]Expense, error) {
+// search 是这个人店名、明细的名称（原文或通俗名）或说明里含有 text、合 filter 的账目（新的在前）；limit 为 0 时不限笔数。
+func (s *Store) search(ctx context.Context, person, text string, filter Filter, limit int) ([]Expense, error) {
 	pattern := sqliteschema.ContainsPattern(text)
-	return s.expenses(ctx, expenseSelect+` WHERE person = ? AND (merchant LIKE ? ESCAPE '\'
+	found, err := s.expenses(ctx, expenseSelect+` WHERE person = ? AND (merchant LIKE ? ESCAPE '\'
 		OR note LIKE ? ESCAPE '\' OR EXISTS (SELECT 1 FROM json_each(items) WHERE json_extract(value, '$.name') LIKE ? ESCAPE '\'
 			OR json_extract(value, '$.plain_name') LIKE ? ESCAPE '\'))
-		ORDER BY spent_at DESC, created_at DESC LIMIT ?`, person, pattern, pattern, pattern, pattern, limit)
+		ORDER BY spent_at DESC, created_at DESC`, person, pattern, pattern, pattern, pattern)
+	if err != nil {
+		return nil, err
+	}
+	found = slices.DeleteFunc(found, func(expense Expense) bool { return !filter.matches(expense) })
+	if limit > 0 {
+		found = found[:min(len(found), limit)]
+	}
+	return found, nil
 }
 
 // deleteExpense 删一笔账和它来自的那张小票的记录（同一个事务）。
