@@ -271,7 +271,16 @@ type pastTurnJSON struct {
 	At       string `json:"at,omitempty"` // 不知道时不写
 	Said     string `json:"said,omitempty"`
 	Answered string `json:"answered,omitempty"`
+	Note     string `json:"note,omitempty"` // 太长、只取了一段的写明
 }
+
+// maxPastTextRunes 是以前的一轮里主人说的、haro 答的各最多给多少字：贴过长文的一轮整段带上，会把别的结果挤出一次工具结果的上限
+// （2 万字，见 brain 的 limitResult）。按这个数，几轮对话和几条记忆都放得下，还留着转义的余量。
+// 取开头的一段：按意思找时比的就是开头（conversationstore 的 IndexedText，嵌入模型也只看得到前面一段），命中的在这里。定值
+const maxPastTextRunes = 1500
+
+// pastTurnCutNote 写在只取了一段的那一轮上。
+const pastTurnCutNote = "这一轮很长：太长的那段只给了开头，后面还有，不要当成全文"
 
 // savedMemoryOutput 是记、改、恢复一条的结果。
 type savedMemoryOutput struct {
@@ -349,7 +358,10 @@ func memoryView(note notes.Note, location *time.Location) memoryJSON {
 }
 
 func pastTurnView(turn conversationstore.TranscriptTurn, location *time.Location) pastTurnJSON {
-	view := pastTurnJSON{Said: turn.Said, Answered: turn.Answered}
+	view := pastTurnJSON{Said: brain.HeadRunes(turn.Said, maxPastTextRunes), Answered: brain.HeadRunes(turn.Answered, maxPastTextRunes)}
+	if view.Said != turn.Said || view.Answered != turn.Answered {
+		view.Note = pastTurnCutNote
+	}
 	if !turn.At.IsZero() {
 		view.At = turn.At.In(location).Format(time.RFC3339)
 	}
