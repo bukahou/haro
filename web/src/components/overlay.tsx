@@ -133,7 +133,7 @@ export function OverlayHost() {
               onClick={() => {
                 const action = toast.action;
                 useOverlay.setState({ toast: null });
-                void action?.run();
+                void Promise.resolve(action?.run()).catch((failure: unknown) => showToast(problemMessage(failure)));
               }}
             >
               {toast.action.label}

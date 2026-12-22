@@ -6,8 +6,9 @@ import clsx from "clsx";
 import { AlertTriangle, ArrowUp, Check, ChevronDown, ChevronRight, Copy, ImageIcon, MessageCircle, Mic, MoreHorizontal, Square, VenetianMask, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { isPlainEnter } from "@/lib/enterKey";
 import { deleteConversation, restoreConversation } from "@/api/generated/conversations/conversations";
 import type { ConfirmationCard, Conversation, ReplyBlock, ResearchCard, Turn } from "@/api/generated/model";
 import { openDialog, showToast } from "@/components/overlay";
@@ -156,7 +157,8 @@ function CopyReply({ text }: { text: string }) {
   );
 }
 
-function TurnView({ turn, conversationId, busy }: { turn: Turn; conversationId: string; busy: boolean }) {
+// 流回来每一小段都会重画这一页：以前的几轮没变就不重新解析 Markdown
+const TurnView = memo(function TurnView({ turn, conversationId, busy }: { turn: Turn; conversationId: string; busy: boolean }) {
   const t = useTranslations("chat");
   const replyText = turn.reply.filter((block) => block.type === "text" && block.text).map((block) => block.text).join("\n\n");
   return (
@@ -168,9 +170,9 @@ function TurnView({ turn, conversationId, busy }: { turn: Turn; conversationId: 
       {replyText && <CopyReply text={replyText} />}
     </>
   );
-}
+});
 
-function LiveView({ live, conversationId, onResend, onDismiss, onReload }: { live: LiveTurn; conversationId: string; onResend: () => void; onDismiss: () => void; onReload: () => void }) {
+function LiveView({ live, conversationId, onResend, onDismiss }: { live: LiveTurn; conversationId: string; onResend: () => void; onDismiss: () => void }) {
   const t = useTranslations("chat");
   const said = live.request.kind === "message" ? live.request.text : t(live.request.confirm ? "card.confirm" : "card.cancel");
   return (
@@ -203,11 +205,6 @@ function LiveView({ live, conversationId, onResend, onDismiss, onReload }: { liv
               {live.notSent && (
                 <Button small onClick={onResend}>
                   {t("resend")}
-                </Button>
-              )}
-              {live.failure.kind === "cut" && (
-                <Button small onClick={onReload}>
-                  {t("reload")}
                 </Button>
               )}
               <Button small kind="plain" onClick={onDismiss}>
@@ -302,7 +299,7 @@ export function Composer({ busy, onSend, onStop, placeholder }: { busy: boolean;
             }
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (isPlainEnter(event) && !event.shiftKey) {
               event.preventDefault();
               submit();
             }
@@ -374,6 +371,9 @@ function ThreadHead({ conversation, conversationId }: { conversation: Conversati
   );
 }
 
+// 停在一条对话上时，隔多久看一次别处有没有新说的
+const catchUpEveryMillis = 15_000;
+
 export function Thread({ conversationId }: { conversationId: string }) {
   const t = useTranslations("chat");
   const conversation = useConversations((state) => state.list?.find((item) => item.conversation_id === conversationId));
@@ -383,19 +383,22 @@ export function Thread({ conversationId }: { conversationId: string }) {
   const pinned = useRef(true); // 在底部时，新内容进来跟着滚到底
   const olderAnchor = useRef<number | null>(null);
 
+  // 补上别处（终端、手机）新说的几轮：打开这条对话时、回到这个窗口时、停在这里时隔一会儿一次；
+  // 这边正在回答时不读（答完会自己补）
   useEffect(() => {
-    if (!useChat.getState().threads[conversationId]?.loaded) void load(conversationId);
-  }, [conversationId, load]);
-
-  // 回到这个窗口时补上别处（终端、手机）新说的几轮；这边正在回答时不读（答完会自己补）
-  useEffect(() => {
-    const onVisible = () => {
+    const read = () => {
       const current = useChat.getState().threads[conversationId];
-      if (document.visibilityState === "visible" && current?.loaded && !current.live?.answering) void catchUp(conversationId);
+      if (!current?.loaded) void load(conversationId);
+      else if (document.visibilityState === "visible" && !current.live?.answering) void catchUp(conversationId);
     };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [conversationId, catchUp]);
+    read();
+    const timer = setInterval(read, catchUpEveryMillis);
+    document.addEventListener("visibilitychange", read);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", read);
+    };
+  }, [conversationId, load, catchUp]);
 
   const turns = state?.turns;
   const live = state?.live ?? null;
@@ -476,10 +479,6 @@ export function Thread({ conversationId }: { conversationId: string }) {
               conversationId={conversationId}
               onResend={() => void retry(conversationId)}
               onDismiss={() => dismiss(conversationId)}
-              onReload={() => {
-                dismiss(conversationId);
-                void load(conversationId);
-              }}
             />
           )}
         </div>

@@ -6,7 +6,31 @@ if (!process.env.NEXT_PUBLIC_API_URL) {
   throw new Error("NEXT_PUBLIC_API_URL 没设：本地开发写进 .env.development.local，构建镜像要 --build-arg NEXT_PUBLIC_API_URL");
 }
 
+// 安全响应头。脚本只许本站的（Next 把页面数据写在内联脚本里，静态页面没法逐次加随机数，所以内联的要放行）；
+// 能连的只有本站和接口 —— 万一有脚本混进来，也没法把 localStorage 里的令牌发到别处；不许别的网站把页面嵌进去。
+// 开发时（next dev）热更新要 eval、要 WebSocket，不加。
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' blob: data:",
+  "font-src 'self' data:",
+  `connect-src 'self' ${new URL(process.env.NEXT_PUBLIC_API_URL).origin}`,
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const securityHeaders = [
+  ...(process.env.NODE_ENV === "production" ? [{ key: "Content-Security-Policy", value: contentSecurityPolicy }] : []),
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+];
+
 const nextConfig: NextConfig = {
+  headers: async () => [{ source: "/:path*", headers: securityHeaders }],
   output: "standalone", // 镜像里只带运行要的文件（node server.js）
   poweredByHeader: false,
   agentRules: false, // next dev 不在仓里生成 AGENTS.md

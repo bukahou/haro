@@ -17,7 +17,7 @@ import {
   reorderReceiptImages,
 } from "@/api/generated/expenses/expenses";
 import type { Receipt } from "@/api/generated/model";
-import { fieldProblemsOf, problemMessage, type FieldProblems } from "@/api/problem";
+import { fieldProblemsOf, problemMessage, problemOf, type FieldProblems } from "@/api/problem";
 import { ExpenseForm, stateOfDraft } from "@/components/expenses/ExpenseForm";
 import { ImageStrip, moved } from "@/components/expenses/ImageStrip";
 import { useCategories } from "@/components/expenses/useCategories";
@@ -26,6 +26,7 @@ import { Banner, Button, Failure, Loading, Page, Spinner } from "@/components/ui
 import { useAccount } from "@/stores/account";
 
 const pollMillis = 2000;
+const patience = 5; // 连着这么多次没读到才报错
 
 export default function ReceiptPage() {
   const t = useTranslations();
@@ -42,14 +43,21 @@ export default function ReceiptPage() {
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let missed = 0;
     const poll = async () => {
       try {
         const latest = await getReceipt(receiptId);
         if (!alive) return;
+        missed = 0;
+        setError(null);
         setReceipt(latest);
         if (latest.status === "parsing") timer = setTimeout(() => void poll(), pollMillis);
       } catch (failure) {
-        if (alive) setError(problemMessage(failure));
+        if (!alive) return;
+        // 手机切换网络、锁屏时一次没连上很平常：接着问；说不在了的就不问了
+        const gone = problemOf(failure)?.code === "not_found";
+        if (gone || ++missed >= patience) setError(problemMessage(failure));
+        if (!gone) timer = setTimeout(() => void poll(), pollMillis * Math.min(missed, patience));
       }
     };
     void poll();
@@ -161,6 +169,13 @@ export default function ReceiptPage() {
             </Button>
           </div>
         </div>
+      </Page>
+    );
+  }
+  if (receipt.status !== "confirmed" && (receipt.status !== "ready" || !receipt.draft)) {
+    return (
+      <Page title={t("expenses.receipt")} back="/expenses">
+        <Banner>{t("expenses.unknownStatus")}</Banner>
       </Page>
     );
   }

@@ -100,7 +100,7 @@ export function EventForm({
   const t = useTranslations();
   const repeatLabel = useRepeatLabel();
   const alertLabel = useAlertLabel();
-  const options = useClientConfig((state) => state.config?.calendar_alert_options ?? []);
+  const options = useClientConfig((state) => state.config?.calendar_alert_options) ?? []; // 补空要在选择器外面：每次给一个新的空数组，React 会一直重画
   const [draft, setDraft] = useState(initial);
   const set = (change: Partial<EventDraft>) => setDraft((current) => ({ ...current, ...change }));
   const alertChoices = [...new Set([...options, ...draft.alerts])].sort((a, b) => a - b); // 语音定的、不在档位里的也列出来

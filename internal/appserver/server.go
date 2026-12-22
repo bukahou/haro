@@ -252,6 +252,7 @@ func (s *Server) outermost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit(r))
 		r, _ = withCaller(r, s.texts.pick(r.Header.Get("Accept-Language")))
+		w.Header().Set("X-Content-Type-Options", "nosniff") // 主人传的图片、模型写的字：浏览器只按写明的类型处理，不自己猜
 		next.ServeHTTP(w, r)
 	})
 }

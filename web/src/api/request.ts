@@ -10,7 +10,17 @@ import { useSession, type Tokens } from "@/auth/session";
 
 import { apiBaseURL } from "./config";
 
-const client = axios.create({ baseURL: apiBaseURL, timeout: 30_000 });
+const requestMillis = 30_000;
+const client = axios.create({ baseURL: apiBaseURL, timeout: requestMillis });
+
+// 上传（图片）按大小多给时间：上行每秒只有 50 KB 也传得完；一律 30 秒的话，几张大照片永远交不上
+const slowestUploadBytesPerMilli = 50;
+function timeoutOf(data: unknown): number {
+  if (!(data instanceof FormData)) return requestMillis;
+  let bytes = 0;
+  for (const value of data.values()) bytes += typeof value === "string" ? value.length : value.size;
+  return requestMillis + bytes / slowestUploadBytesPerMilli;
+}
 
 // 界面语言（服务端按它给错误说明、分类名这些文字）。先只有中文。
 export const interfaceLanguage = "zh";
@@ -45,7 +55,7 @@ export async function refreshTokens(used: string): Promise<Tokens | null> {
       const response = await axios.post(`${apiBaseURL}/api/v1/auth/refresh`, { refresh_token: latest.refreshToken },
         { timeout: 15_000 });
       const tokens = { accessToken: response.data.access_token as string, refreshToken: response.data.refresh_token as string };
-      useSession.getState().signIn(tokens);
+      useSession.getState().renew(tokens);
       return tokens;
     } catch (error) {
       if (error instanceof AxiosError && error.response?.status === 401) {
@@ -63,6 +73,7 @@ export async function refreshTokens(used: string): Promise<Tokens | null> {
 export async function apiRequest<T>(config: AxiosRequestConfig): Promise<T> {
   const send = (accessToken?: string) =>
     client.request<T>({
+      timeout: timeoutOf(config.data),
       ...config,
       headers: {
         ...config.headers,

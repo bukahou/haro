@@ -24,7 +24,7 @@ function AccountCard({ account, reload }: { account: AccountSummary; reload: () 
   const t = useTranslations();
   const money = useMoneyFormat();
   const time = useTimeFormat();
-  const capOptions = useClientConfig((state) => state.config?.monthly_cap_options ?? []);
+  const capOptions = useClientConfig((state) => state.config?.monthly_cap_options) ?? []; // 补空要在选择器外面：每次给一个新的空数组，React 会一直重画
   const [busy, setBusy] = useState(false);
   const id = account.account_id;
   const name = account.display_name || t("admin.accounts.anonymous");

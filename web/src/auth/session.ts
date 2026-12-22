@@ -13,7 +13,9 @@ export interface Tokens {
 
 interface SessionState {
   tokens: Tokens | null;
+  loginId: string | null; // 每次登录一个新的：别的标签页据此看出是换了一次登录，还是同一次登录刷新了令牌
   signIn: (tokens: Tokens) => void;
+  renew: (tokens: Tokens) => void; // 同一次登录换了新令牌
   signOut: () => void;
 }
 
@@ -21,18 +23,24 @@ export const useSession = create<SessionState>()(
   persist(
     (set) => ({
       tokens: null,
-      signIn: (tokens) => set({ tokens }),
-      signOut: () => set({ tokens: null }),
+      loginId: null,
+      signIn: (tokens) => set({ tokens, loginId: crypto.randomUUID() }),
+      renew: (tokens) => set({ tokens }),
+      signOut: () => set({ tokens: null, loginId: null }),
     }),
     { name: "haro-session", storage: createJSONStorage(() => localStorage) },
   ),
 );
 
-// 别的标签页登录 / 刷新 / 登出时，这边跟着换（persist 不会自己同步）。
+// 别的标签页登录 / 刷新 / 登出时，这边跟着换（persist 不会自己同步）。登出了、或者换了一次登录（可能是另一个人）时整页重来：
+// 前一个人的对话、日程还在内存里，只换令牌的话，按「后退」还看得到。
 if (typeof window !== "undefined") {
-  window.addEventListener("storage", (event) => {
-    if (event.key === "haro-session") {
-      void useSession.persist.rehydrate();
-    }
+  window.addEventListener("storage", async (event) => {
+    if (event.key !== "haro-session") return;
+    const before = useSession.getState();
+    await useSession.persist.rehydrate();
+    const after = useSession.getState();
+    if (before.tokens && !after.tokens) window.location.replace("/login");
+    else if (before.loginId !== after.loginId) window.location.replace("/");
   });
 }

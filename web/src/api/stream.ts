@@ -78,9 +78,14 @@ async function readStream(
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   // done / failed 是最后一个事件：收到就不再读（不等服务端关连接，中间的代理可能还留着它）
   while (!finished) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    parser.feed(value);
+    let chunk: ReadableStreamReadResult<string>;
+    try {
+      chunk = await reader.read();
+    } catch (failure) {
+      throw new StreamCutError("stream broke while reading", { cause: failure }); // 换网、锁屏、网络断开：各浏览器的写法不一样
+    }
+    if (chunk.done) break;
+    parser.feed(chunk.value);
   }
   if (finished) await reader.cancel().catch(() => undefined);
   if (!finished) {

@@ -12,7 +12,7 @@ import { listHolidays, listOccurrences } from "@/api/generated/calendar/calendar
 import type { Holiday, Occurrence } from "@/api/generated/model";
 import { occurrenceHref, useRepeatLabel } from "@/components/calendar/repeat";
 import { Button, Empty, Failure, IconButton, Loading, Page, SecTitle, Seg, Tag } from "@/components/ui";
-import { addDays, dateOfKey, daysOf, monthCells, rangeOf, timeOf, todayKey, type DayKey } from "@/lib/calendarDays";
+import { addDays, dateOfKey, dayKeyOf, daysOf, monthCells, rangeOf, timeOf, todayKey, type DayKey } from "@/lib/calendarDays";
 import { useApi } from "@/lib/useApi";
 import { useClientConfig } from "@/stores/clientConfig";
 
@@ -103,10 +103,10 @@ function DayList({ day, occurrences, holiday }: { day: DayKey; occurrences: Occu
 const holidayName = (t: ReturnType<typeof useTranslations<"calendar">>, holiday: Holiday) =>
   holiday.substitute ? t("substituteHoliday", { name: holiday.name }) : holiday.name;
 
-function byDay(occurrences: Occurrence[]): Map<DayKey, Occurrence[]> {
+function byDay(occurrences: Occurrence[], from: DayKey, to: DayKey): Map<DayKey, Occurrence[]> {
   const map = new Map<DayKey, Occurrence[]>();
   for (const occurrence of occurrences) {
-    for (const day of daysOf(occurrence)) {
+    for (const day of daysOf(occurrence, from, to)) {
       const list = map.get(day) ?? [];
       list.push(occurrence);
       map.set(day, list);
@@ -126,7 +126,7 @@ function MonthView({ year, month, selected, onSelect, onMonth }: { year: number;
     return listOccurrences(range);
   }, [cells]);
   const { data, error, loading } = useApi(load);
-  const days = useMemo(() => byDay(data ?? []), [data]);
+  const days = useMemo(() => byDay(data ?? [], cells[0], cells[cells.length - 1]), [data, cells]);
   // 节假日只是标记：读不到时不标，不挡日程
   const holidays = useApi(useCallback(() => listHolidays({ from: cells[0], to: addDays(cells[cells.length - 1], 1) }), [cells]));
   const holidayOf = useMemo(() => new Map((holidays.data?.days ?? []).map((holiday) => [holiday.date, holiday])), [holidays.data]);
@@ -185,7 +185,7 @@ function MonthView({ year, month, selected, onSelect, onMonth }: { year: number;
         </div>
       </div>
       <div>
-        {loading && !data ? <Loading /> : <DayList day={selected} occurrences={days.get(selected) ?? []} holiday={holidayOf.get(selected)} />}
+        {loading ? <Loading /> : data && <DayList day={selected} occurrences={days.get(selected) ?? []} holiday={holidayOf.get(selected)} />}
         <Failure message={error} />
       </div>
     </div>
@@ -196,14 +196,15 @@ function ListView() {
   const t = useTranslations("calendar");
   const format = useFormatter();
   const from = todayKey();
-  const listDays = useClientConfig((state) => state.config?.limits.calendar_list_days ?? 0); // 后端下发的业务参数
+  const listDays = useClientConfig((state) => state.config?.limits.calendar_list_days); // 后端下发的业务参数；还没读到时是空的
+  const to = addDays(from, (listDays ?? 1) - 1);
   const load = useCallback(
-    () => (listDays ? listOccurrences(rangeOf(from, addDays(from, listDays - 1))) : Promise.resolve([])),
-    [from, listDays],
+    () => (listDays ? listOccurrences(rangeOf(from, to)) : Promise.resolve([])),
+    [from, to, listDays],
   );
   const { data, error, loading } = useApi(load);
-  const days = useMemo(() => [...byDay(data ?? []).entries()].filter(([day]) => day >= from).sort(([a], [b]) => a.localeCompare(b)), [data, from]);
-  if (loading) return <Loading />;
+  const days = useMemo(() => [...byDay(data ?? [], from, to).entries()].sort(([a], [b]) => a.localeCompare(b)), [data, from, to]);
+  if (loading || !listDays) return <Loading />;
   if (error) return <Failure message={error} />;
   if (!days.length) return <Empty>{t("nothingAhead", { days: listDays })}</Empty>;
   return (
@@ -238,10 +239,11 @@ export default function CalendarPage() {
       setSelected(todayKey());
       return;
     }
-    setCursor(({ year, month }) => {
-      const next = new Date(year, month + delta, 1);
-      return { year: next.getFullYear(), month: next.getMonth() };
-    });
+    // 选着的那天跟着挪到新的月份（当月就选今天）：只读了这个月的，留在原来那天的话右边会说「没有安排」
+    const next = new Date(cursor.year, cursor.month + delta, 1);
+    const today = new Date();
+    setCursor({ year: next.getFullYear(), month: next.getMonth() });
+    setSelected(next.getFullYear() === today.getFullYear() && next.getMonth() === today.getMonth() ? todayKey() : dayKeyOf(next));
   };
   return (
     <Page

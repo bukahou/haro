@@ -11,14 +11,24 @@ interface ClientConfigState {
   load: () => Promise<void>;
 }
 
+// 没读到时隔多久再读（每次翻倍，最长一分钟）
+const firstRetryMillis = 2000;
+const longestRetryMillis = 60_000;
+
+let reading = false;
+
 export const useClientConfig = create<ClientConfigState>((set, get) => ({
-  config: null,
+  config: null, // null = 还没读到：⛔ 用到它的地方不能拿 0 顶替（0 天、0 张都是有意思的数）
   load: async () => {
-    if (get().config) return;
-    try {
-      set({ config: await getClientConfig() });
-    } catch {
-      // 读不到时用到它的地方不做本地检查，交给服务端校验
+    if (reading) return;
+    reading = true;
+    for (let wait = firstRetryMillis; !get().config; wait = Math.min(wait * 2, longestRetryMillis)) {
+      try {
+        set({ config: await getClientConfig() });
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
     }
+    reading = false;
   },
 }));

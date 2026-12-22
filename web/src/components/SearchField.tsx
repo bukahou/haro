@@ -4,6 +4,8 @@
 import { Search } from "lucide-react";
 import { useState } from "react";
 
+import { isPlainEnter } from "@/lib/enterKey";
+
 export function SearchField({ initial = "", placeholder, onSearch }: { initial?: string; placeholder: string; onSearch: (q: string) => void }) {
   const [input, setInput] = useState(initial);
   return (
@@ -19,7 +21,7 @@ export function SearchField({ initial = "", placeholder, onSearch }: { initial?:
           if (!event.target.value.trim()) onSearch(""); // 清空了：回到不搜的样子
         }}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing && input.trim()) onSearch(input.trim());
+          if (isPlainEnter(event) && input.trim()) onSearch(input.trim());
         }}
       />
     </label>
