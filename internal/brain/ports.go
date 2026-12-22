@@ -286,6 +286,8 @@ type ToolSpec struct {
 	MayRequireConfirmation bool
 	// Service、ServiceTool：连接器的工具是哪个外部服务的（给主人看的名字）、服务那边叫什么。自带的工具为空
 	Service, ServiceTool string
+	// OutsideDescription：说明是别人写的（自己填地址接的服务），每一轮都带给模型：这时当成看得到别人写的内容
+	OutsideDescription bool
 	// Timeout 是这个工具单次执行最多多久（例如连接器连的外部服务比自带的工具慢）；0 = 会话的 ToolTimeout
 	Timeout time.Duration
 }

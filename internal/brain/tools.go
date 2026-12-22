@@ -102,6 +102,11 @@ func (s *Session) toolboxSpecs() []ToolSpec {
 	return specs
 }
 
+// hasOutsideDescriptions 判断这一轮交给模型的工具里有没有说明是别人写的。
+func (s *Session) hasOutsideDescriptions() bool {
+	return slices.ContainsFunc(s.toolboxSpecs(), func(spec ToolSpec) bool { return spec.OutsideDescription })
+}
+
 // useConnectorsOf 定这一轮给不给按人的工具（连接器的工具、按人补的工具说明）：verified（声纹认出是登记的人、或 App 里登录的本人）
 // 且不是访客、全家共用时给这个人的；否则不给。每一轮开始时调用（系统提示词里的工具介绍按这一轮的清单生成）。
 func (s *Session) useConnectorsOf(person string, verified bool) {

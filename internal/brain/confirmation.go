@@ -91,7 +91,20 @@ func AllowRemoval(ctx context.Context, tool string, items []ActionItem) error {
 		guard.countRemoved(len(items))
 		return nil
 	}
-	if reason := guard.reasonToAsk(len(items)); reason != "" {
+	if reason := guard.removeUnasked(len(items)); reason != "" {
+		return &ConfirmationNeeded{Reason: reason, Items: items}
+	}
+	return nil
+}
+
+// AllowChange 是不删东西、但会改东西的工具（记住、改）要不要先问主人的核对：主人确认过的、模型看不到别人写的内容的才行。
+// 哪些工具要这样核对由工具箱定；给主人看的是这次调用的全部参数（CallItems）。
+func AllowChange(ctx context.Context, tool string, items []ActionItem) error {
+	guard, _ := ctx.Value(turnGuardKey{}).(*TurnGuard)
+	if _, err := RequireConfirmation(ctx, tool, ""); err == nil { // 参数是当初存下的那份，不会变
+		return nil
+	}
+	if reason := guard.changeUnasked(); reason != "" {
 		return &ConfirmationNeeded{Reason: reason, Items: items}
 	}
 	return nil
@@ -277,7 +290,7 @@ func (s *Session) itemsOf(spec ToolSpec, call ToolCall) []ActionItem {
 	if call.Name == RaiseMonthlyCapTool {
 		return []ActionItem{{Amount: s.opts.MonthlyRaise}}
 	}
-	return callItems(spec, call.Arguments)
+	return CallItems(spec, call.Arguments)
 }
 
 func (s *Session) confirmationTimeout() time.Duration {

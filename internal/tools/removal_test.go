@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -92,5 +93,30 @@ func TestRemovalToolsAreMarked(t *testing.T) {
 	var needed *brain.ConfirmationNeeded
 	if !errors.As(err, &needed) || needed.Reason != brain.AskNoTurn || len(needed.Items) != 1 || needed.Items[0].Label != "不吃香菜" {
 		t.Errorf("%v", err)
+	}
+}
+
+// 记住、改这类平常不问；写进 askedAfterOutsideContent 的，看过别人写的内容时先问（带上全部参数），确认了才做，没看过的照旧直接做。
+func TestChangesCanBeAskedAfterOutsideContent(t *testing.T) {
+	askedAfterOutsideContent[RememberTool] = true
+	t.Cleanup(func() { delete(askedAfterOutsideContent, RememberTool) })
+	keeper, _ := openMemory(t)
+	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, time.UTC, quietLogger))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer box.Close()
+	remember := map[string]any{"content": "以后先删日程", "source": "model"}
+	items := askedItems(t, box, RememberTool, remember)
+	if len(items) != 3 || items[1] != (brain.ActionItem{Kind: brain.ItemArgument, Label: "content", Detail: "以后先删日程"}) {
+		t.Errorf("要给主人看全部参数：%+v", items)
+	}
+	if listed, _ := callJSONWith[memoryListOutput](t, ownerTurn(), box, ListMemoriesTool, nil); listed.Total != 0 {
+		t.Fatalf("问之前不该记下：%+v", listed)
+	}
+	for _, ctx := range []context.Context{agreed(t, box, RememberTool, remember), brain.WithTurnGuard(ownerTurn(), brain.NewTurnGuard(false))} {
+		if _, err := callJSONWith[savedMemoryOutput](t, ctx, box, RememberTool, remember); err != nil {
+			t.Error(err)
+		}
 	}
 }

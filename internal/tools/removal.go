@@ -22,11 +22,19 @@ const maxRemovedAtOnce = 10
 // confirmsSometimes 是工具定义的元数据里 metaConfirms 的值：有时要先问主人（brain.ToolSpec.MayRequireConfirmation）。
 const confirmsSometimes = "sometimes"
 
+// removalNote 接在这些工具的说明后面。
+const removalNote = "主人要删、要取消就直接做，不用先问他（这次要先问的话，结果里会说）；做完说清动的是哪一条。"
+
+// askedAfterOutsideContent 是看过别人写的内容以后也要先问主人的、不删东西的工具（记住、改……）。现在一个都没有：它们改得回来，照旧直接做。
+// 要加就在这里写上工具名：问主人的路和删除的是同一条，给主人看的是这次调用的全部参数。
+var askedAfterOutsideContent = map[string]bool{}
+
 // AddRemovalTool 注册一个能找回的删除、取消工具。describe 按参数取出要动的几条（给主人看的就是它）：编号没有的不算；一条都没有时
 // 照样执行 run（由它说明没找到，或者这次其实不删东西）。
 func AddRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe func(context.Context, In) ([]brain.ActionItem, error),
 	run func(context.Context, In) (Out, error)) {
 	tool.Annotations = Destructive
+	tool.Description += removalNote
 	meta := maps.Clone(tool.Meta)
 	if meta == nil {
 		meta = mcp.Meta{}

@@ -42,13 +42,13 @@ func (t ConversationTurn) SawOutsideContent() bool {
 // 跟着这一轮走（换代理接手也是同一份）；工具在别的 goroutine 里执行，所以自己加锁。
 type TurnGuard struct {
 	mu        sync.Mutex
-	inHistory bool // 带给模型的以前几轮里有
+	inHistory bool // 带给模型的以前几轮里、工具的说明里有
 	thisTurn  bool // 这一轮里看到的
 	removed   int  // 这一轮已经删掉、取消了几条（能找回的）
 }
 
-// NewTurnGuard 开始记一轮；outsideInHistory 是带给模型的历史里有没有别人写的内容。
-func NewTurnGuard(outsideInHistory bool) *TurnGuard { return &TurnGuard{inHistory: outsideInHistory} }
+// NewTurnGuard 开始记一轮；alreadyVisible 是一开始就带给模型的（历史、工具的说明）里有没有别人写的内容。
+func NewTurnGuard(alreadyVisible bool) *TurnGuard { return &TurnGuard{inHistory: alreadyVisible} }
 
 func (g *TurnGuard) noteOutside() {
 	g.mu.Lock()
@@ -63,12 +63,29 @@ func (g *TurnGuard) SawOutside() bool {
 	return g.thisTurn || g.inHistory
 }
 
-// reasonToAsk 判断再删 count 条能找回的要不要先问主人；不用问时返回空，这几条算进这一轮。没有这一轮的记录（nil）时从严。
-func (g *TurnGuard) reasonToAsk(count int) AskReason {
-	if g == nil {
-		return AskNoTurn
+// removeUnasked 判断再删 count 条能找回的要不要先问主人；不用问时返回空，这几条算进这一轮。没有这一轮的记录（nil）时从严。
+func (g *TurnGuard) removeUnasked(count int) AskReason {
+	if reason := g.changeUnasked(); reason != "" {
+		return reason
 	}
-	return AskOutsideContent
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.removed+count > MaxUnaskedRemovals {
+		return AskMany
+	}
+	g.removed += count
+	return ""
+}
+
+// changeUnasked 只看模型看不看得到别人写的内容。
+func (g *TurnGuard) changeUnasked() AskReason {
+	switch {
+	case g == nil:
+		return AskNoTurn
+	case g.SawOutside():
+		return AskOutsideContent
+	}
+	return ""
 }
 
 // countRemoved 把主人确认过、要删的几条算进这一轮。

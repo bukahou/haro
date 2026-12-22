@@ -111,6 +111,7 @@ func (s *Service) buildOffered(connectors []Connector) []offeredTool {
 				continue
 			}
 			taken[name] = true
+			_, listed := PresetOf(connector.Preset)
 			description := strings.TrimSpace(tool.Description)
 			if description != "" {
 				description = ownWordsNote + description + "\n"
@@ -119,7 +120,7 @@ func (s *Service) buildOffered(connectors []Connector) []offeredTool {
 				spec: brain.ToolSpec{Name: name, Title: tool.Title, Description: description + fmt.Sprintf(untrustedNote, connector.Title()),
 					Parameters: tool.Parameters, RequiresConfirmation: tool.NeedsConfirmation(), Timeout: callTimeout,
 					ReadOnly: !tool.NeedsConfirmation(), Outside: brain.OutsideAlways,
-					Service: ownerLabel(connector), ServiceTool: tool.Name}})
+					Service: ownerLabel(connector), ServiceTool: tool.Name, OutsideDescription: !listed}})
 		}
 	}
 	return offered

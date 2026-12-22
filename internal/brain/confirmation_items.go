@@ -179,8 +179,8 @@ func (p Phrases) itemsLine(language string, items []ActionItem) string {
 	return strings.Join(texts, p.Say(language, PhraseItemSeparator, nil))
 }
 
-// callItems 是照参数写出一次调用要给主人看的：哪个外部服务的哪个工具、全部参数（按名字排，一个都不省）。
-func callItems(spec ToolSpec, arguments map[string]any) []ActionItem {
+// CallItems 是照参数写出一次调用要给主人看的：哪个外部服务的哪个工具、全部参数（按名字排，一个都不省）。
+func CallItems(spec ToolSpec, arguments map[string]any) []ActionItem {
 	items := []ActionItem{{Label: cmp.Or(spec.Title, spec.Name)}}
 	if spec.Service != "" { // 服务自己起的标题不用：它可以写成任何话
 		items[0] = ActionItem{Kind: ItemService, Label: spec.Service, Detail: spec.ServiceTool}

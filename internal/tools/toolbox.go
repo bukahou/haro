@@ -92,7 +92,7 @@ func (b *Toolbox) add(server *MCPServer, caller toolCaller) error {
 			return fmt.Errorf("%s 的工具 %s：%w", server.name, tool.Name, err)
 		}
 		schemas[tool.Name] = resolved
-		sometimes := tool.Meta[metaConfirms] == confirmsSometimes // 要不要问由工具自己在动手之前判断
+		sometimes := tool.Meta[metaConfirms] == confirmsSometimes || askedAfterOutsideContent[tool.Name] // 要不要问在动手之前判断
 		specs = append(specs, brain.ToolSpec{Name: tool.Name, Title: ToolTitle(tool), Description: tool.Description, Parameters: parameters,
 			ReadOnly: MarkedReadOnly(tool.Annotations), RequiresConfirmation: !sometimes && RequiresConfirmation(tool.Annotations),
 			MayRequireConfirmation: sometimes,
@@ -214,6 +214,11 @@ func (b *Toolbox) Call(ctx context.Context, call brain.ToolCall) (string, error)
 	}
 	if confirmed {
 		if _, err := brain.RequireConfirmation(ctx, call.Name, ""); err != nil {
+			return "", err
+		}
+	}
+	if askedAfterOutsideContent[call.Name] {
+		if err := brain.AllowChange(ctx, call.Name, brain.CallItems(brain.ToolSpec{Name: call.Name}, call.Arguments)); err != nil {
 			return "", err
 		}
 	}

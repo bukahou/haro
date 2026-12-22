@@ -111,7 +111,7 @@ func TestWritingToolsNeedConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, spec := range service.SpecsFor(caller) { // 问主人时写的服务名：自己填地址接的写明真正的主机，后面才是它自称的名字
-		if spec.Service != "127.0.0.1 (mail)" || spec.ServiceTool != strings.TrimPrefix(spec.Name, "mcp_") || spec.Outside != brain.OutsideAlways {
+		if spec.Service != "127.0.0.1 (mail)" || spec.ServiceTool != strings.TrimPrefix(spec.Name, "mcp_") || spec.Outside != brain.OutsideAlways || !spec.OutsideDescription {
 			t.Errorf("%s：%q %q %q", spec.Name, spec.Service, spec.ServiceTool, spec.Outside)
 		}
 	}
