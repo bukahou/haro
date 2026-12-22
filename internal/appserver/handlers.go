@@ -246,7 +246,7 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 	if s.opts.Research != nil {
 		running, err := s.opts.Research.Running(ctx, account.OwnerPerson)
 		if err != nil {
-			return s.internalError(ctx, "数调查", err), nil
+			s.unreadable(&overview, appapi.UnavailableFeatureResearch, err)
 		}
 		overview.Research.Running = running
 	}
@@ -275,17 +275,18 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 	if s.opts.Expenses != nil {
 		receipts, err := s.opts.Expenses.OpenReceipts(ctx, account.OwnerPerson)
 		if err != nil {
-			return s.internalError(ctx, "数小票", err), nil
-		}
-		pending := 0
-		for _, receipt := range receipts {
-			if receipt.AwaitsOwner() {
-				pending++
+			s.unreadable(&overview, appapi.UnavailableFeatureExpenses, err)
+		} else {
+			pending := 0
+			for _, receipt := range receipts {
+				if receipt.AwaitsOwner() {
+					pending++
+				}
 			}
+			overview.Expenses = &struct {
+				PendingReceipts int `json:"pending_receipts"`
+			}{PendingReceipts: pending}
 		}
-		overview.Expenses = &struct {
-			PendingReceipts int `json:"pending_receipts"`
-		}{PendingReceipts: pending}
 	}
 	if account.Role == accounts.RoleAdmin {
 		pending, err := s.pendingAccounts(ctx)
@@ -306,6 +307,12 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 		}{PendingAccounts: pending, PendingTerminals: terminals}
 	}
 	return appapi.GetOverview200JSONResponse(overview), nil
+}
+
+// unreadable 把概览里读不出来的一块（库开着、里面坏了）标成用不了，记下原因：不让整个概览跟着出错。
+func (s *Server) unreadable(overview *appapi.Overview, feature appapi.UnavailableFeature, err error) {
+	s.logger.Error("概览里有一块读不出来：标成用不了，别的照常", "feature", feature, "err", err)
+	overview.Unavailable = append(overview.Unavailable, feature)
 }
 
 // startOfDay 是 at 那天（按 location）的零点。

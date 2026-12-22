@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -66,7 +67,7 @@ func checkMissingDatabases(ctx context.Context, settings config.ServerSettings, 
 		if file.essential && !settings.CreateMissingDatabases {
 			return fmt.Errorf("%s %s 不见了（或是空文件），别的库里却有数据：多半是换错了卷、没拷全，或还原换到一半（旁边的文件：%s）。"+
 				"先找回它；确实要从空的开始（例如第一次开 App 的接口），设 HARO_CREATE_MISSING_DATABASES=true 启动一次",
-				file.label, file.path, strings.Join(nearby, "、"))
+				file.label, file.path, cmp.Or(strings.Join(nearby, "、"), "没有"))
 		}
 		logger.Warn("库文件不见了（或是空文件），别的库里却有数据：新建一个空的，原来的内容都看不到了", "label", file.label, "db", file.path,
 			"nearby", nearby)

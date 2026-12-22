@@ -1,6 +1,8 @@
 package appserver
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -8,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/expenses"
 )
 
 // 库打不开、被单独关掉的几块：它们的接口回 503 feature_unavailable（没开的照旧是 501），概览说得出是哪几块，别的照常。
@@ -62,5 +65,31 @@ func TestClosedFeaturesSayTheyAreUnavailable(t *testing.T) {
 	}
 	if _, config := f.call(t, "GET", "/api/v1/client-config", "", ""); config["features"].(map[string]any)["connectors"] != true {
 		t.Errorf("连接器开着、只是现在用不了，入口照样显示：%v", config["features"])
+	}
+}
+
+type books = Expenses // 换个名字嵌进去：接口里有个方法就叫 Expenses
+
+// brokenBooks 是库开着、里面读不出来的记账。
+type brokenBooks struct{ books }
+
+func (brokenBooks) OpenReceipts(context.Context, string) ([]expenses.Receipt, error) {
+	return nil, errors.New("database disk image is malformed (11)")
+}
+
+// 库开得了、里面坏了：概览只把那一块标成用不了，别的照常给。
+func TestOverviewSurvivesUnreadableFeature(t *testing.T) {
+	f := newFixture(t)
+	handler, err := NewHandler(t.Context(), Options{Accounts: f.store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
+		Logger: quietLogger, Expenses: brokenBooks{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	f.server = server
+	status, overview := f.call(t, "GET", "/api/v1/me/overview", f.adminKey.AccessToken, "")
+	if listed, _ := overview["unavailable"].([]any); status != http.StatusOK || !slices.Contains(listed, any("expenses")) || overview["expenses"] != nil {
+		t.Errorf("概览：%d %v", status, overview)
 	}
 }

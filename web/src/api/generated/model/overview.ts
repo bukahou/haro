@@ -30,8 +30,8 @@ import type { UnavailableFeature } from './unavailableFeature';
 
 export interface Overview {
   /**
-     * 现在用不了的几块（它的库打不开，服务端启动时只关掉了它；平常是空的）。这几块的接口回 503 feature_unavailable，
-     * 这里对应的数字没有意义（research.running 是 0、expenses 是 null）
+     * 现在用不了的几块（它的库打不开，服务端启动时只关掉了它，那几块的接口回 503 feature_unavailable；或者里面的数据读不出来）。
+     * 平常是空的。这里对应的数字没有意义（research.running 是 0、expenses 是 null）
      */
   unavailable: UnavailableFeature[];
   /** 登录的这个账号（「我的」页头部用，不用再调 /api/v1/me） */
