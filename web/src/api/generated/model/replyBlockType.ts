@@ -25,7 +25,8 @@
 
 /**
  * text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）；
- * change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）
+ * change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）；
+ * sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没引用资料的回答没有）
  */
 export type ReplyBlockType = typeof ReplyBlockType[keyof typeof ReplyBlockType];
 
@@ -36,4 +37,5 @@ export const ReplyBlockType = {
   research: 'research',
   confirmation: 'confirmation',
   change: 'change',
+  sources: 'sources',
 } as const;

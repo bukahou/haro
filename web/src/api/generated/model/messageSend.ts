@@ -35,4 +35,10 @@ export interface MessageSend {
      * @nullable
      */
   attachment?: string | null;
+  /**
+     * 这一句是接着哪个调查问的（0.29.0）：haro 先取出它的结论和来源再答（还没查完的，取出查到哪一步），之后也能打开来源里的网址。
+     * 没有这个调查回 400（`detail` 是 research_task_id）
+     * @nullable
+     */
+  research_task_id?: number | null;
 }

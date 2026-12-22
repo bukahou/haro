@@ -32,6 +32,7 @@ import type {
   ConversationCreate,
   DecideConfirmationParams,
   FoundTurn,
+  ListTurnVersionsParams,
   ListTurnsParams,
   MessageSend,
   RegenerateTurn,
@@ -210,9 +211,11 @@ export const continueTurn = (
 export const listTurnVersions = (
     conversationId: string,
     seq: number,
+    params?: ListTurnVersionsParams,
  ) => {
       return apiRequest<TurnVersions>(
-      {url: `/api/v1/conversations/${conversationId}/turns/${seq}/versions`, method: 'GET'
+      {url: `/api/v1/conversations/${conversationId}/turns/${seq}/versions`, method: 'GET',
+        params
     },
       );
     }

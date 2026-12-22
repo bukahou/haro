@@ -14,7 +14,6 @@ import (
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/notes"
-	"github.com/bukahou/haro/internal/research"
 )
 
 // researchListLimit 是列出最近几个调查。
@@ -296,49 +295,4 @@ func (s *Server) RestoreNote(ctx context.Context, request appapi.RestoreNoteRequ
 		return s.internalError(ctx, "找回一条", err), nil
 	}
 	return appapi.RestoreNote200JSONResponse(noteOf(note)), nil
-}
-
-func (s *Server) researchTaskOf(ctx context.Context, task research.Task) appapi.ResearchTask {
-	return appapi.ResearchTask{TaskId: task.ID, Question: task.Question, Status: appapi.ResearchStatus(task.Status),
-		StatusLabel: s.texts.say(languageFrom(ctx), "research."+string(task.Status), nil), Conclusion: optional(task.Conclusion),
-		Sources: append([]string{}, task.Sources...), StopReason: optional(task.StopReason), CreatedAt: task.CreatedAt}
-}
-
-// ListResearchTasks 实现 appapi.StrictServerInterface。
-func (s *Server) ListResearchTasks(ctx context.Context, _ appapi.ListResearchTasksRequestObject) (appapi.ListResearchTasksResponseObject, error) {
-	account, denied := s.me(ctx)
-	if denied != nil {
-		return *denied, nil
-	}
-	if s.opts.Research == nil {
-		return s.absent(ctx, appapi.UnavailableFeatureResearch), nil
-	}
-	tasks, err := s.opts.Research.Tasks(ctx, account.OwnerPerson, researchListLimit)
-	if err != nil {
-		return s.internalError(ctx, "读调查", err), nil
-	}
-	out := appapi.ListResearchTasks200JSONResponse{}
-	for _, task := range tasks {
-		out = append(out, s.researchTaskOf(ctx, task))
-	}
-	return out, nil
-}
-
-// GetResearchTask 实现 appapi.StrictServerInterface。
-func (s *Server) GetResearchTask(ctx context.Context, request appapi.GetResearchTaskRequestObject) (appapi.GetResearchTaskResponseObject, error) {
-	account, denied := s.me(ctx)
-	if denied != nil {
-		return *denied, nil
-	}
-	if s.opts.Research == nil {
-		return s.absent(ctx, appapi.UnavailableFeatureResearch), nil
-	}
-	task, err := s.opts.Research.Task(ctx, account.OwnerPerson, request.TaskId)
-	switch {
-	case errors.Is(err, research.ErrTaskNotFound):
-		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil), nil
-	case err != nil:
-		return s.internalError(ctx, "读调查", err), nil
-	}
-	return appapi.GetResearchTask200JSONResponse(s.researchTaskOf(ctx, task)), nil
 }

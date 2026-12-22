@@ -89,11 +89,13 @@ type TerminalRegistry interface {
 	RejectRegistration(ctx context.Context, registrationID string) error
 }
 
-// Research 是某个人的后台调查（research.Runner 实现）：进行中的有几个、最近的、一个。
+// Research 是某个人的后台调查（research.Runner 实现）：进行中的有几个、最近的、一个；取消、补条件。
 type Research interface {
 	Running(ctx context.Context, person string) (int, error)
 	Tasks(ctx context.Context, person string, limit int) ([]research.Task, error)
 	Task(ctx context.Context, person string, id int64) (research.Task, error)
+	Cancel(ctx context.Context, person string, id int64) (research.Task, error)
+	AddCondition(ctx context.Context, person string, id int64, condition string) (research.Task, error)
 }
 
 // Backstory 是背景记录池（backstory.Service 实现）。

@@ -110,7 +110,7 @@ func (s *Server) ListTurnVersions(ctx context.Context, request appapi.ListTurnVe
 	case err != nil:
 		return s.internalError(ctx, "读换掉的回答", err), nil
 	}
-	writer := s.turnWriter(ctx, account, nil)
+	writer := s.turnWriter(ctx, account, request.Params.Blocks)
 	page := appapi.TurnVersions{Versions: []appapi.TurnVersion{}, KeptMax: brain.MaxAnswerVersions}
 	for _, version := range versions {
 		item := appapi.TurnVersion{Version: version.Version, Reply: writer.replyBlocks(ctx, thread, brain.ViaApp, version.Messages),

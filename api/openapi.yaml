@@ -517,7 +517,8 @@ paths:
           in: query
           required: false
           description: |
-            客户端认得哪些后来加的改动卡片（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件。
+            客户端认得哪些后来加的（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件；
+            写了 `sources` 的，流里才有 `sources` 事件（0.29.0）。
             别的几类的 `change` 事件不写也给。不认识的值忽略
           style: form
           explode: true
@@ -723,6 +724,7 @@ paths:
       summary: 这一轮换掉了的回答（重新回答以前的），旧的在前；现在的那份在 listTurns 里
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
+        - $ref: '#/components/parameters/Blocks'
       responses:
         '200':
           description: 换掉了的回答；没换过是空的
@@ -1072,6 +1074,76 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/research/tasks/{taskId}/cancel:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    post:
+      tags: [memory]
+      operationId: cancelResearchTask
+      summary: 取消一个在排队、在查的调查；返回取消以后的样子
+      description: 已经结束的回 409（`detail` 写明原因），重新取它看现在怎样。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 取消了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchTask'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
+  /api/v1/research/tasks/{taskId}/conditions:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    post:
+      tags: [memory]
+      operationId: addResearchCondition
+      summary: 给一个在排队、在查的调查补一句条件；返回补上以后的样子
+      description: |
+        从下一步起照它查，结论也照它。补上了才回 200。已经在写结论、核对，或者结束了的来不及：回 409，`detail` 写明原因，这个条件没有加上；
+        可以等查完接着问（sendMessage 的 research_task_id），或者带着条件重新派一个。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResearchCondition'
+      responses:
+        '200':
+          description: 补上了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchTask'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
   /api/v1/changes:
     get:
       tags: [changes]
@@ -2806,6 +2878,7 @@ components:
       description: |
         客户端认得哪些新的块（可以重复，例如 `blocks=change`）。没写的不给：旧版 App 遇到不认识的 `ReplyBlock.type` 会整页读不出来。
         滤掉以后 `reply` 可以是空数组。不认识的值忽略，不回 400（App 可以比服务端新）。text / tool / research / confirmation 总是给。
+        - `sources`：回答的出处（0.29.0）：`ReplyBlock.type` = sources 的一块，和文字块上的 `passages`
         - `change_todo`：要办的改动卡片（`ReplyBlock.type` 也是 change，`Change.kind` 是 todo）。和 `change` 各管各的：两样都要就都写
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
           家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
@@ -4492,8 +4565,9 @@ components:
       type: string
       description: |
         text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）；
-        change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）
-      enum: [text, tool, research, confirmation, change]
+        change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）；
+        sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没引用资料的回答没有）
+      enum: [text, tool, research, confirmation, change, sources]
     ReplyBlock:
       type: object
       required: [type]
@@ -4524,6 +4598,55 @@ components:
           description: |
             type = text：`text` 的末尾由系统补的那句说明的原文（到了输出上限，没说完）；没有是 null。`text` 里照样带着它：
             认得这一项的客户端把它从 `text` 末尾去掉，另外显示，接着写的文字接在去掉以后的后面
+        passages:
+          type: array
+          description: |
+            type = text：`text` 按引用分成的几段，按顺序接起来就是 `text`；想在句子后面标出处时用它，不标就照旧用 `text`。
+            只给在 `blocks` 里写了 sources 的；这段文字没引用资料时没有这一项
+          items:
+            $ref: '#/components/schemas/TextPassage'
+        sources:
+          type: array
+          description: type = sources：引用到的资料，按第一次引用的先后，同一个网址一条
+          items:
+            $ref: '#/components/schemas/CitedSource'
+    TextPassage:
+      type: object
+      required: [text, sources]
+      properties:
+        text:
+          type: string
+        sources:
+          type: array
+          description: 这一段引用了哪几条（`CitedSource.number`，从小到大）；空 = 没引用
+          items:
+            type: integer
+    CitedSource:
+      type: object
+      description: 回答里真引用到的一份资料（由模型服务的引用信息得出，不是从文字里找的）
+      required: [number, kind, title, site, url, research_task_id]
+      properties:
+        number:
+          type: integer
+          description: 在这份回答里的编号，从 1 起
+        kind:
+          type: string
+          description: web 网页；research 一次后台调查的结论。以后会加，不认识的照样显示 title、site
+          x-extensible-enum: [web, research]
+        title:
+          type: string
+        site:
+          type: string
+          description: 标题下面的小字：网站名；research 是「后台调查」（按 Accept-Language）
+        url:
+          type: string
+          nullable: true
+          description: 点了打开的网址（http / https）；research 是 null
+        research_task_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: kind = research：哪一个调查（点了打开它；它自己的来源在 ResearchTask.source_list）
     ResearchCard:
       type: object
       description: 派出去的后台调查（进度和结论用 getResearchTask 取）
@@ -4803,6 +4926,13 @@ components:
           nullable: true
           maxLength: 64
           description: 这一句带的图片（先在这条对话里上传拿到的 attachment_id；先只收一张）
+        research_task_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: |
+            这一句是接着哪个调查问的（0.29.0）：haro 先取出它的结论和来源再答（还没查完的，取出查到哪一步），之后也能打开来源里的网址。
+            没有这个调查回 400（`detail` 是 research_task_id）
     ConfirmationDecision:
       type: object
       required: [decision]
@@ -4812,8 +4942,10 @@ components:
           enum: [confirm, cancel]
     ChatEventType:
       type: string
-      description: started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ done 或 failed
-      enum: [started, text, tool_started, tool_finished, research, confirmation, change, done, failed]
+      description: |
+        started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ sources → done 或 failed。
+        sources 只给在地址里写了 `blocks=sources` 的，回答没引用资料时没有
+      enum: [started, text, tool_started, tool_finished, research, confirmation, change, sources, done, failed]
     ChatEvent:
       type: object
       required: [type]
@@ -4849,6 +4981,12 @@ components:
         message:
           type: string
           description: failed：给人看的说明（按 Accept-Language）；code 是 generation_failed（模型出错）或 internal
+        sources:
+          type: array
+          description: |
+            sources：这份回答引用到的资料（接着写的，连原来那部分的一起）。哪一段引用了哪几条，答完后重新取这一轮，在文字块的 `passages` 里
+          items:
+            $ref: '#/components/schemas/CitedSource'
         turn_changed:
           type: boolean
           description: |
@@ -5051,6 +5189,72 @@ components:
         created_at:
           type: string
           format: date-time
+        conditions:
+          type: array
+          description: 主人后来补的条件，按补的先后（0.29.0）；和 `question` 合起来才是要查的
+          items:
+            type: string
+        progress:
+          description: 在排队、在查的查到哪一步（0.29.0）；结束了是 null
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ResearchProgress'
+        cancel:
+          description: 「取消」这个按钮（0.29.0，cancelResearchTask）；null = 不显示（结束了）
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/AnswerAction'
+        add_condition:
+          description: 「补一句条件」（0.29.0，addResearchCondition）；null = 不显示（结束了）。在写结论、核对了就补不了，`reason` 写明
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/AnswerAction'
+        source_list:
+          type: array
+          description: 来源，和 `sources` 是同样的几条，多了标题和网站名（0.29.0）
+          items:
+            $ref: '#/components/schemas/WebSource'
+    WebSource:
+      type: object
+      required: [title, site, url]
+      properties:
+        title:
+          type: string
+          description: 标题；不知道时是网站名
+        site:
+          type: string
+          description: 网站名
+        url:
+          type: string
+          nullable: true
+          description: 点了打开的网址（http / https）；不是网址的是 null
+    ResearchProgress:
+      type: object
+      required: [step, label, updated_at, refresh_after_seconds]
+      properties:
+        step:
+          type: string
+          description: 走到哪一步（程序用，例如选图标）；以后会加，不认识的只显示 `label`
+          x-extensible-enum: [queued, planning, searching, reading, thinking, writing, checking, rechecking]
+        label:
+          type: string
+          description: 写好的一句（按 Accept-Language），直接显示，例如「在读第 4 页」。家里问「查得怎样了」时说的是同一句
+        updated_at:
+          type: string
+          format: date-time
+          description: 什么时候走到这一步的
+        refresh_after_seconds:
+          type: integer
+          description: 正显示着它时，隔几秒再取一次（getResearchTask）；不在前台时不用取
+    ResearchCondition:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 补的一句条件，例如「只看两万日元以下的」
     EventInput:
       type: object
       required: [title, start, end, all_day, alerts, alert_terminal, alert_phone]

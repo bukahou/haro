@@ -24,7 +24,8 @@
  */
 
 /**
- * started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ done 或 failed
+ * started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ sources → done 或 failed。
+ * sources 只给在地址里写了 `blocks=sources` 的，回答没引用资料时没有
  */
 export type ChatEventType = typeof ChatEventType[keyof typeof ChatEventType];
 
@@ -37,6 +38,7 @@ export const ChatEventType = {
   research: 'research',
   confirmation: 'confirmation',
   change: 'change',
+  sources: 'sources',
   done: 'done',
   failed: 'failed',
 } as const;

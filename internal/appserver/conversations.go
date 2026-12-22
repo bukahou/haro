@@ -273,6 +273,10 @@ func (w *turnWriter) ending(ending brain.TurnEnding) (value, note *string) {
 // replyBlocks 是一份回答里的文字、调用了的工具、卡片，按顺序；via 是这一轮从哪来。
 func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messages []brain.ChatMessage) []appapi.ReplyBlock {
 	s, language, blocks := w.server, w.changes.language, []appapi.ReplyBlock{}
+	var sources []brain.Source // 引用到的资料；客户端没写认得出处时是空的
+	if w.blocks.has(blockSources) {
+		sources = brain.CitedSources(messages)
+	}
 	for _, message := range messages {
 		switch {
 		case message.Role == brain.RoleAssistant:
@@ -286,6 +290,9 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 					block.Placeholder = &message.StandIn
 				}
 				block.TailNote = optional(message.Text[len(message.Text)-message.SystemTail:])
+				if len(sources) > 0 {
+					block.Passages = textPassages(message, text, sources)
+				}
 				blocks = append(blocks, block)
 			}
 		case message.Role == brain.RoleTool:
@@ -300,6 +307,10 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeChange, Change: &change})
 			}
 		}
+	}
+	if len(sources) > 0 {
+		list := s.citedSources(language, sources)
+		blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeSources, Sources: &list})
 	}
 	return blocks
 }
@@ -416,8 +427,13 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if message.Attachment != nil {
 		attachment = *message.Attachment
 	}
+	lookup, denied := s.askedResearch(r.Context(), account.OwnerPerson, message.ResearchTaskId)
+	if denied != nil {
+		_ = denied.write(w)
+		return
+	}
 	turn, err := s.opts.Chat.Send(r.Context(), speaker, threadOf(r.PathValue("conversationId")),
-		chat.Message{Text: message.Text, Attachment: attachment}, language)
+		chat.Message{Text: message.Text, Attachment: attachment, Lookup: lookup}, language)
 	switch {
 	case errors.Is(err, chat.ErrAttachmentNotFound), errors.Is(err, chat.ErrNoImages):
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "attachment"})
@@ -492,6 +508,9 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.T
 			if event.Type == chat.EventCard && event.Card.Kind == brain.CardChange && !writer.blocks.shows(event.Card.Change) {
 				continue
 			}
+			if event.Type == chat.EventSources && !writer.blocks.has(blockSources) {
+				continue
+			}
 			data, err := json.Marshal(writer.event(r.Context(), event))
 			if err != nil {
 				return
@@ -519,7 +538,7 @@ type eventWriter struct {
 	blocks         knownBlocks
 }
 
-// streamBlocks 是流里给哪些改动的卡片：最早的四类总是给（0.27.0 起就是这样），后来加的要在地址里写明。
+// streamBlocks 是流里给哪些后来加的：最早的四类改动卡片总是给（0.27.0 起就是这样），别的（要办的卡片、出处）要在地址里写明。
 func streamBlocks(r *http.Request) knownBlocks {
 	return append(knownBlocks{blockChange}, r.URL.Query()["blocks"]...)
 }
@@ -545,6 +564,9 @@ func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEve
 		}
 		block := s.cardBlock(ctx, w.person, w.thread, *event.Card)
 		out.Type, out.Research, out.Confirmation = appapi.ChatEventType(block.Type), block.Research, block.Confirmation
+	case chat.EventSources:
+		list := s.citedSources(s.languageOf(ctx), event.Sources)
+		out.Sources = &list
 	case chat.EventDone:
 		status := appapi.ChatEventStatusCompleted
 		switch event.Status {
