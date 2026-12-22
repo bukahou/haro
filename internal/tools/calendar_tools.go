@@ -121,7 +121,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 			})
 		AddTool(server, &mcp.Tool{Name: AddCalendarEventTool, Annotations: Changes,
 			Description: "在主人的日历里记一个安排（App 里看得到）：哪天要做什么、几点有什么事都记在这里，例如「下周三下午三点看牙医」。" +
-				"到点要你说一句话的（「十分钟后叫我」）用 " + SetReminderTool + "；没有日子、以后用得上的事用 " + RememberTool + "。" +
+				"到点要你说一句话的（「十分钟后叫我」）用 " + SetReminderTool + "；没有日子、以后用得上的事用记住的工具。" +
 				"全天的填 date，有钟点的填 start。提醒：主人说了提前多久填 alert_minutes（" + calendar.AllDayAlertBaseNote + "）；明说不用提醒填 no_alert；没说都不填，会按默认的补。" +
 				"要紧的细节（带医保卡）写进 notes。" + calendarResultNote},
 			func(ctx context.Context, in addCalendarEventInput) (calendarEventOutput, error) {
@@ -176,8 +176,8 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 	}
 }
 
-// calendarResultNote 是记、改日程的结果怎么跟主人说。
-const calendarResultNote = "说完办了什么，再按结果顺口说会在什么时候提醒（next_alerts，没有就是不提醒）、和哪些安排时间撞了（conflicts；照样记下了）。"
+// calendarResultNote 是记、改日程的结果怎么跟主人说。撞上的可能是手机日历同步来的，标题是别人写的。
+const calendarResultNote = "说完办了什么，再按结果顺口说会在什么时候提醒（next_alerts，没有就是不提醒）、和哪些安排时间撞了（conflicts；照样记下了）。" + ExternalContentNote
 
 // calendarFailure 把日历的错误换成交给模型的：编号不对、参数不合规的叫它改正再调。
 func calendarFailure(err error) error {

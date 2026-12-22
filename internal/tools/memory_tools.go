@@ -51,7 +51,7 @@ func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) 
 			Description: "记住一件以后用得上的事：偏好、事实、东西放在哪。主人说「记一下」「你记住」时 source 填 owner；他顺口说出的（「我不吃香菜」）、" +
 				"你觉得该记的，填 model，不用先问。忌口、过敏、怎么称呼他，carry 填 essential；作息、习惯这类每次说话都该记着的填 usual。" +
 				"以前记过、现在变了的，用 " + UpdateMemoryTool + " 改那一条，不要再记一条。" +
-				"哪天要做什么、几点有什么事记进日历（" + AddCalendarEventTool + "），到点要说一句的用 " + SetReminderTool + "，都不记在这里。" +
+				"哪天要做什么、几点有什么事用记日程的工具，到点要说一句的用定提醒的工具，都不记在这里。" +
 				"不记密码、银行卡和账户号、证件号码、验证码和密钥这类拿到就能直接用的信息，也不记别人的隐私。" + memoryResultNote},
 			func(ctx context.Context, in rememberInput) (savedMemoryOutput, error) {
 				if !brain.VoiceVerifiedFrom(ctx) {
