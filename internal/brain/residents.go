@@ -7,6 +7,17 @@ type Residents struct {
 	Owner      string // 账号本人
 	Guest      string // 账号的访客
 	OwnerVoice string // 本人的声纹名（声纹认出的说话人名字；accounts.VoiceprintNameOf）；空 = 同 Owner
+	// OtherAccount 判断一个声纹名是不是别的账号的本人（accounts.IsAccountVoiceprint）：不分账号的终端上他们也算访客，
+	// 不能替这家人确认危险的操作、提高上限，也看不到自己账号的东西。nil = 没有别的账号
+	OtherAccount func(speaker string) bool
+}
+
+// VisitorPerson 是不分账号的终端上的访客（别的账号的人）：对话另存一份，看不到这家人的资料和全家共用的记忆。
+const VisitorPerson = "_visitor"
+
+// visitor 判断不分账号时，认出的这个声音是不是别的账号的人。
+func (r Residents) visitor(speaker string) bool {
+	return !r.separate() && r.OtherAccount != nil && r.OtherAccount(speaker)
 }
 
 // ownerVoice 是认出本人时声纹报的名字。
@@ -31,6 +42,8 @@ func (r Residents) shared() string {
 // personFor 是声纹认出的名字在这台终端上算谁。
 func (r Residents) personFor(speaker string) string {
 	switch {
+	case r.visitor(speaker):
+		return VisitorPerson
 	case !r.separate():
 		return speaker
 	case speaker == r.ownerVoice():
@@ -39,15 +52,16 @@ func (r Residents) personFor(speaker string) string {
 	return r.Guest
 }
 
-// verified 判断这句的声纹算不算「声纹确认」（确认闸只让这样的人发起、确认会破坏的操作）：分账号时只有本人算。
+// verified 判断这句的声纹算不算「声纹确认」（确认闸只让这样的人发起、确认会破坏的操作）：分账号时只有本人算；
+// 不分账号时登记过的都算，别的账号的人除外。
 func (r Residents) verified(speaker string) bool {
-	return speaker != "" && (!r.separate() || speaker == r.ownerVoice())
+	return speaker != "" && !r.visitor(speaker) && (!r.separate() || speaker == r.ownerVoice())
 }
 
 // speakerLine 是告诉模型现在谁在说话的那一行；访客、全家共用时没有。
 func (r Residents) speakerLine(person string) string {
 	switch {
-	case person == "" || person == SharedPerson || (r.separate() && person == r.Guest):
+	case person == "" || person == SharedPerson || person == VisitorPerson || (r.separate() && person == r.Guest):
 		return ""
 	case r.separate():
 		return "现在说话的是这台终端的主人（按声纹认出）。"

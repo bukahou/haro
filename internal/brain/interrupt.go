@@ -84,7 +84,7 @@ func (s *Session) truncateLastAnswerLocked() bool {
 	if !s.conversation.replaceAnswer(s.answeredSeq, heard) {
 		return false
 	}
-	s.logger.Info("被打断：历史改为只记听到的部分", "item", s.responseItem, "played_ms", s.truncateAtMs, "heard", heard)
+	s.logger.Info("被打断：历史改为只记听到的部分", "item", s.responseItem, "played_ms", s.truncateAtMs, "heard", logText(s.privateLog(), heard))
 	return true
 }
 

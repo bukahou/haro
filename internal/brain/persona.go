@@ -129,7 +129,7 @@ func (s *Session) systemPrompt() string {
 	conversation := s.conversation
 	s.mu.Unlock()
 	profile := ""
-	if s.parts.Profiles != nil {
+	if s.parts.Profiles != nil && conversation.Person() != VisitorPerson {
 		profile = s.parts.Profiles.Profile(conversation.Person())
 	}
 	prompt := composeSystemPrompt(s.parts.Front.Instructions, toolOverview(s.offeredTools()), profile, conversation.currentPersona())

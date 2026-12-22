@@ -56,7 +56,7 @@ func RequireConfirmation(ctx context.Context, tool, person string) (Confirmation
 		return Confirmation{}, fmt.Errorf("%w：%s 会删掉或改掉东西，要主人确认后才能执行", ErrNotConfirmed, tool)
 	case confirmation.Tool != tool:
 		return Confirmation{}, fmt.Errorf("%w：主人确认的是 %s，不是 %s", ErrNotConfirmed, confirmation.Tool, tool)
-	case confirmation.Person == "" || confirmation.Person == SharedPerson:
+	case confirmation.Person == "" || confirmation.Person == SharedPerson || confirmation.Person == VisitorPerson:
 		return Confirmation{}, fmt.Errorf("%w：%s 的确认没有认出是谁", ErrNotConfirmed, tool)
 	case person != "" && confirmation.Person != person:
 		return Confirmation{}, fmt.Errorf("%w：%s 是 %s 确认的，不是 %s", ErrNotConfirmed, tool, confirmation.Person, person)

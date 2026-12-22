@@ -49,7 +49,7 @@ func (q *inquiry) runTool(ctx context.Context, call brain.ToolCall, searchCap in
 			return err
 		})
 		report.searches++
-		r.logger.Info("调查：搜索", "query", in.Query, "results", len(hits), "err", err)
+		r.logger.Info("调查：搜索", "query", brain.LogText(ctx, in.Query), "results", len(hits), "err", err)
 		if err == nil {
 			q.sources.addHits(hits)
 		}

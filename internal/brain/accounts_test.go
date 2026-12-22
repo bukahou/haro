@@ -7,9 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/reminders"
 )
@@ -123,5 +125,37 @@ func TestWakeArbitrationIsPerAccount(t *testing.T) {
 	}
 	if !woke["管理员家"] || !woke["B 家"] {
 		t.Error("两户人家同时叫，只有一家叫醒")
+	}
+}
+
+// householdProfile 是这家人的资料。
+type householdProfile struct{}
+
+func (householdProfile) Profile(string) string { return "家里的门牌：3-1-1" }
+
+// 别的账号的本人（登记过声纹）到管理员家说话：算访客 —— 能聊天，不能确认危险的操作、提高上限，看不到这家人的资料；
+// 对话不记成家里人的，也不记进他自己的账号。
+func TestOtherAccountIsAVisitorAtHome(t *testing.T) {
+	voice := accounts.VoiceprintNameOf("account:b")
+	limit := &fakeCap{}
+	model := braintest.NewModel(t, braintest.Call("raise_monthly_cap", nil), braintest.Say("这个要家里人来。"),
+		braintest.Call("confirm_action", map[string]any{"action_id": "act_1"}), braintest.Say("不行。"))
+	store := openTestConversations(t)
+	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model}, Synthesizer: fakeSynthesizer{}, MonthlyCap: limit, Profiles: householdProfile{},
+		Residents: brain.Residents{OtherAccount: accounts.IsAccountVoiceprint}, Conversations: brain.NewConversationBook(store, brain.Options{}, quiet)},
+		brain.Options{MonthlyRaise: money.Of(500, "JPY")})
+	for _, text := range []string{"把上限提高一点", "好"} {
+		braintest.Ask(t, k.session, k.stream, braintest.Utterance{Text: text, Speaker: voice, SpeakerChecked: true})
+	}
+	if limit.count() != 0 {
+		t.Error("提高了管理员的上限")
+	}
+	if prompt := model.Requests()[0].Messages[0].Text; strings.Contains(prompt, "3-1-1") {
+		t.Error("提示词里带着这家人的资料")
+	}
+	for person, want := range map[string]bool{brain.VisitorPerson: true, voice: false, "account:b": false, brain.SharedPerson: false} {
+		if _, found, err := store.LoadConversation(person, ""); err != nil || found != want {
+			t.Errorf("%q 名下有没有对话：%v（%v），应为 %v", person, found, err, want)
+		}
 	}
 }

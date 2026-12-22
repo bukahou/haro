@@ -90,7 +90,7 @@ type Speaker struct {
 }
 
 // SessionFactory 为这个人的一条对话开一个打字会话；activity 收这一轮里发生的事（工具在做什么、卡片）。
-type SessionFactory func(speaker Speaker, thread string, activity brain.ActivityObserver) TextSession
+type SessionFactory func(speaker Speaker, thread conversationstore.Thread, activity brain.ActivityObserver) TextSession
 
 // titleTimeout 是起一次标题最多等多久（后台做：起不成就没有标题，下一轮再起）。
 const titleTimeout = 30 * time.Second
@@ -175,19 +175,25 @@ func (t *Turn) CardShown(card brain.Card) { t.emit(Event{Type: EventCard, Card: 
 
 // CheckThread 核对这条对话是这个人的、没删（语音那条总是有）。
 func (s *Service) CheckThread(ctx context.Context, person, thread string) error {
+	_, err := s.threadOf(ctx, person, thread)
+	return err
+}
+
+// threadOf 取出这个人的这条对话（没删的；语音那条总是有）。
+func (s *Service) threadOf(ctx context.Context, person, thread string) (conversationstore.Thread, error) {
 	if thread == brain.VoiceThread {
-		return nil
+		return conversationstore.Thread{Person: person, ID: thread}, nil
 	}
 	found, err := s.store.ThreadOf(ctx, person, thread)
 	switch {
 	case errors.Is(err, conversationstore.ErrThreadNotFound):
-		return ErrNotFound
+		return conversationstore.Thread{}, ErrNotFound
 	case err != nil:
-		return err
+		return conversationstore.Thread{}, err
 	case found.DeletedAt != nil:
-		return ErrNotFound
+		return conversationstore.Thread{}, ErrNotFound
 	}
-	return nil
+	return found, nil
 }
 
 // Message 是说的一句：文字，和可选的一张图片（先用 Upload 传上来的附件编号）。
@@ -198,7 +204,8 @@ type Message struct {
 
 // Send 在这条对话里说一句：开一个打字会话答它。带的图片要是这条对话里传的。
 func (s *Service) Send(ctx context.Context, speaker Speaker, thread string, message Message, language string) (*Turn, error) {
-	if err := s.CheckThread(ctx, speaker.Owner, thread); err != nil {
+	found, err := s.threadOf(ctx, speaker.Owner, thread)
+	if err != nil {
 		return nil, err
 	}
 	input := brain.TextInput{Text: message.Text, Person: speaker.Owner, Language: language}
@@ -209,17 +216,18 @@ func (s *Service) Send(ctx context.Context, speaker Speaker, thread string, mess
 		}
 		input.Image, input.Attachment = image, message.Attachment
 	}
-	return s.start(speaker, thread, input, message.Text)
+	return s.start(speaker, found, input, message.Text)
 }
 
 // Decide 是主人在确认卡片上点了确认 / 取消：开一个打字会话，先按编号确认或作废那次操作，再由 haro 说结果。
 // 过期了、处理过了的也照样开（haro 照实说没有执行）。
 func (s *Service) Decide(ctx context.Context, speaker Speaker, thread, actionID string, confirm bool, language string) (*Turn, error) {
-	if err := s.CheckThread(ctx, speaker.Owner, thread); err != nil {
+	found, err := s.threadOf(ctx, speaker.Owner, thread)
+	if err != nil {
 		return nil, err
 	}
 	input := brain.TextInput{Person: speaker.Owner, Language: language, Decision: &brain.Decision{ActionID: actionID, Confirm: confirm}}
-	return s.start(speaker, thread, input, "")
+	return s.start(speaker, found, input, "")
 }
 
 // ActionOpen 判断确认卡片上的那次操作还在不在等确认（没设 Actions 时都当已失效）。
@@ -228,13 +236,13 @@ func (s *Service) ActionOpen(person, thread, actionID string) bool {
 }
 
 // start 开一个打字会话答这一句（同一条对话同时只答一句）。said 是起标题用的主人原话（点卡片的没有）。
-func (s *Service) start(speaker Speaker, thread string, input brain.TextInput, said string) (*Turn, error) {
+func (s *Service) start(speaker Speaker, thread conversationstore.Thread, input brain.TextInput, said string) (*Turn, error) {
 	text := said
 	id, err := randomID()
 	if err != nil {
 		return nil, err
 	}
-	key := turnKey{person: speaker.Owner, thread: thread}
+	key := turnKey{person: speaker.Owner, thread: thread.ID}
 	turn := &Turn{ID: id, said: text, events: make(chan Event, 64), detached: make(chan struct{})}
 	s.mu.Lock()
 	if s.closing {

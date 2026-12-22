@@ -91,7 +91,7 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	s.mu.Lock()
 	s.conversation = conversation // 说给他听：记进他的对话，被打断时也改他的
 	s.mu.Unlock()
-	s.logger.Info("服务端自己开口", "reason", announcement.Reason, "person", conversation.Person(), "text", announcement.Text)
+	s.logger.Info("服务端自己开口", "reason", announcement.Reason, "person", conversation.Person(), "text", logText(s.privateLog(), announcement.Text))
 
 	done := s.speakFixedReply(ctx, 0, announcement.Text)
 	s.mu.Lock()

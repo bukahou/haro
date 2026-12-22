@@ -241,7 +241,7 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 	}
 	if ending != turnCompleted {
 		s.logger.Info("这一轮没说完：照实记进历史", "item", item, "ending", endingLabel(ending),
-			"tools_done", record.executedTools(), "answer", answer)
+			"tools_done", record.executedTools(), "answer", logText(s.privateLog(), answer))
 	}
 	return true
 }

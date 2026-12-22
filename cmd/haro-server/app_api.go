@@ -14,6 +14,7 @@ import (
 	"github.com/bukahou/haro/internal/brainserver"
 	"github.com/bukahou/haro/internal/chat"
 	"github.com/bukahou/haro/internal/config"
+	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/household"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/profile"
@@ -98,9 +99,10 @@ type appBrain struct {
 // textSessions 为打字对话开会话：同一套部件，只发文字、接在指定的线程、不用摄像头；别的账号只认本人（同终端）；
 // 这一轮里发生的事（工具在做什么、卡片）交给 activity。
 func (b appBrain) textSessions(logger *slog.Logger) chat.SessionFactory {
-	return func(speaker chat.Speaker, thread string, activity brain.ActivityObserver) chat.TextSession {
+	return func(speaker chat.Speaker, thread conversationstore.Thread, activity brain.ActivityObserver) chat.TextSession {
 		parts := b.components
-		parts.TextOnly, parts.Thread, parts.Camera, parts.Residents, parts.Activity = true, thread, nil, brain.Residents{}, activity
+		parts.TextOnly, parts.Thread, parts.Camera, parts.Residents, parts.Activity = true, thread.ID, nil, brain.Residents{}, activity
+		parts.Incognito = thread.Incognito
 		if !speaker.Admin {
 			parts.Residents = brain.Residents{Owner: speaker.Owner, Guest: speaker.Guest}
 		}

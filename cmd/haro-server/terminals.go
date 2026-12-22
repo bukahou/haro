@@ -71,10 +71,11 @@ func (r terminalRegistrar) PollRegistration(ctx context.Context, pollToken strin
 	return outcome, nil
 }
 
-// residentsOf 是这条连接的终端所属账号的两个人：管理员账号的终端、没带设备凭证的终端不分账号（声纹名照用）。
+// residentsOf 是这条连接的终端所属账号的两个人：管理员账号的终端、没带设备凭证的终端不分账号（声纹名照用，
+// 别的账号的人算访客）。
 func residentsOf(terminal brainserver.Terminal) brain.Residents {
 	if terminal.Identity == nil || terminal.Identity.Admin {
-		return brain.Residents{}
+		return brain.Residents{OtherAccount: accounts.IsAccountVoiceprint}
 	}
 	return brain.Residents{Owner: terminal.Identity.Owner, Guest: terminal.Identity.Guest,
 		OwnerVoice: accounts.VoiceprintNameOf(terminal.Identity.Owner)}

@@ -105,7 +105,10 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonNoInputAudio}
 	}
 	ctx = WithBillingPerson(ctx, s.parts.Residents.Owner) // 认出说话的人之前（受限回答）：算这台终端所在的账号（管理员的终端为空）
-	var tools []string                                    // 这一轮调用了哪些工具（按调用顺序）
+	if s.privateLog() {
+		ctx = WithPrivateLog(ctx)
+	}
+	var tools []string // 这一轮调用了哪些工具（按调用顺序）
 	defer func() {
 		s.logger.Info("一轮结束", "item", job.item, "status", done.Status, "reason", done.Reason, "tools", tools,
 			"camera", slices.Contains(tools, lookAtCameraTool), "elapsed", since(job.started))
@@ -128,7 +131,7 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	s.emit(realtimeproto.InputAudioTranscriptionCompleted{Transcript: job.text, Speaker: s.parts.Residents.reported(job.speaker),
 		SpeakerChecked: job.speakerChecked})
 	if job.speakerChecked && job.speaker == "" { // 不是登记的人说的（这次醒着认出了谁时，haro-asr 已经按他报）
-		s.logger.Info("不是登记的人说的，不回答", "text", job.text)
+		s.logger.Info("不是登记的人说的，不回答", "text", LogText(ctx, job.text))
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonUnknownSpeaker}
 	}
 	speaker := s.speakerFor(job)
@@ -641,7 +644,7 @@ func (s *Session) speakUtterance(ctx context.Context, index, round int, utteranc
 		attribute.Float64("haro.segment.audio_seconds", total.Seconds()))
 	recordSpanError(span, err)
 	if err != nil && ctx.Err() == nil {
-		s.logger.Error("语音合成失败", "index", index, "text", utterance.Text, "err", err)
+		s.logger.Error("语音合成失败", "index", index, "text", logText(s.privateLog(), utterance.Text), "err", err)
 		return err
 	}
 	s.logger.Info("合成一句", "index", index, "emotion", emotionLabel(utterance.Emotion),
