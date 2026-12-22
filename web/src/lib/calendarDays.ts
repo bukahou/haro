@@ -66,3 +66,6 @@ export const rangeOf = (from: DayKey, toInclusive: DayKey) => ({
   from: dateOfKey(from).toISOString(),
   to: dateOfKey(addDays(toInclusive, 1)).toISOString(),
 });
+
+// 重复得很密、没有全给的日程，后端写在给出来的最后一次上的说明（只列到哪天）
+export const truncationNotes = (occurrences: Occurrence[]): string[] => occurrences.flatMap((occurrence) => occurrence.truncation_note ?? []);

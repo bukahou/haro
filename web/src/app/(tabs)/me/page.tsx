@@ -16,13 +16,14 @@ import { useClientConfig } from "@/stores/clientConfig";
 
 const loadOverview = () => getOverview({ time_zone: deviceTimeZone() });
 
-// Unavailable 写明现在用不了的几块（它的库打不开，服务端只关掉了它）；平常没有。
+// Unavailable 写明现在用不了的几块（它的库打不开，服务端只关掉了它）；平常没有。以后加的、这个版本不认识的忽略。
 function Unavailable({ features }: { features: UnavailableFeature[] }) {
   const t = useTranslations("me.unavailable");
-  if (!features.length) return null;
+  const names = features.filter((feature) => t.has(`names.${feature}`)).map((feature) => t(`names.${feature}`));
+  if (!names.length) return null;
   return (
     <div className="mt-3">
-      <Banner>{t("notice", { names: features.map((feature) => t(`names.${feature}`)).join(t("separator")) })}</Banner>
+      <Banner>{t("notice", { names: names.join(t("separator")) })}</Banner>
     </div>
   );
 }

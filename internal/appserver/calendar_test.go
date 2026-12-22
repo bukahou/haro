@@ -132,6 +132,28 @@ func TestCalendarOverHTTP(t *testing.T) {
 	if status, _ := f.call(t, "DELETE", "/api/v1/calendar/syncs/work-1", key, ""); status != 404 {
 		t.Errorf("没同步过的：%d", status)
 	}
+	// 重复得很密的没有全给：最后一次上写着只列到哪天（按请求的语言），别的日程上没有
+	water := fmt.Sprintf(`{"title":"喝水","start":%q,"end":%q,"all_day":false,"rrule":"FREQ=MINUTELY;INTERVAL=5","alerts":[],"alert_terminal":false,"alert_phone":false}`,
+		start.Format(time.RFC3339), start.Format(time.RFC3339))
+	if status, body := f.call(t, "POST", "/api/v1/calendar/events", key, water); status != 201 {
+		t.Fatalf("建很密的：%d %v", status, body)
+	}
+	for language, layout := range map[string]string{"zh": "「喝水」次数太多，只列到 1月2日", "ja": "「喝水」は回数が多いため、1月2日までの表示です", "en": "“喝水” repeats too often; shown through Jan 2"} {
+		var notes []string
+		last := ""
+		for _, occurrence := range f.list(t, window, language) {
+			if occurrence["event"].(map[string]any)["title"] == "喝水" {
+				last = occurrence["start"].(string)
+			}
+			if note, ok := occurrence["truncation_note"].(string); ok {
+				notes = append(notes, note)
+			}
+		}
+		listed, err := time.Parse(time.RFC3339, last)
+		if err != nil || len(notes) != 1 || notes[0] != listed.Format(layout) {
+			t.Errorf("%s：%v，应为 %q（%v）", language, notes, listed.Format(layout), err)
+		}
+	}
 	bad := fmt.Sprintf(`{"title":"错","start":%q,"end":%q,"all_day":false,"rrule":"FREQ=NEVER","alerts":[],"alert_terminal":true,"alert_phone":true}`,
 		start.Format(time.RFC3339), start.Format(time.RFC3339))
 	if status, body := f.call(t, "POST", "/api/v1/calendar/events", key, bad); status != 400 || body["code"] != "validation_failed" ||

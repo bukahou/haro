@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import type { Occurrence } from "@/api/generated/model";
 
-import { daysOf, monthCells } from "./calendarDays.ts";
+import { daysOf, monthCells, truncationNotes } from "./calendarDays.ts";
 
 const allDay = (start: string, end: string) => ({ start: `${start}T00:00:00Z`, end: `${end}T00:00:00Z`, event: { all_day: true } }) as Occurrence;
 
@@ -27,4 +27,11 @@ test("月视图总是整周，每一天都在、不重复", () => {
       assert.equal(cells.filter((key) => key.startsWith(`${year}-${String(month + 1).padStart(2, "0")}-`)).length, days);
     }
   }
+});
+
+test("没有全列的日程的说明，每条一句；平常没有", () => {
+  const plain = allDay("2026-12-01", "2026-12-02");
+  const cut = { ...plain, truncation_note: "「喝水」次数太多，只列到 12月19日" };
+  assert.deepEqual(truncationNotes([plain, cut, plain]), ["「喝水」次数太多，只列到 12月19日"]);
+  assert.deepEqual(truncationNotes([plain]), []);
 });

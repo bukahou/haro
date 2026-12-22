@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.25.0
+  version: 0.26.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -13,6 +13,7 @@ info:
     - 时间：ISO 8601、UTC；App 按设备时区显示。
     - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
     - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
+    - 以后会加值的清单写成 `type: string` + `x-extensible-enum`（现在有的值）：客户端按字符串读，不认识的忽略。
     - App 请求时用 `User-Agent` 带上 App 的版本（例如 `haro-ios/1.0.0`）。
     - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
     - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
@@ -843,6 +844,7 @@ paths:
       tags: [calendar]
       operationId: listOccurrences
       summary: 一段时间里的每一次（重复的已经展开；haro 自己的和系统日历同步进来的，开始的先后）
+      description: 平常的日程（一天一次以内的）总是全给；重复得很密的（例如每半小时一次）太多时只给前面的，见 Occurrence.truncation_note。
       parameters:
         - name: from
           in: query
@@ -3208,7 +3210,7 @@ components:
       description: |
         会因为库打不开而单独关掉的几块：connectors 连接器、research 后台调查、expenses 记账（账目、小票）。
         以后可能加新的值，不认识的忽略
-      enum: [connectors, research, expenses]
+      x-extensible-enum: [connectors, research, expenses]
     Overview:
       type: object
       required: [account, terminals, memory, research, spending, unavailable]
@@ -3941,6 +3943,11 @@ components:
           format: date-time
         recurring:
           type: boolean
+        truncation_note:
+          type: string
+          description: |
+            只有重复得很密、这段时间里没有全给的日程才有，写在给出来的最后一次上：给人看的一句话，说清列到哪天
+            （例如「喝水」次数太多，只列到 12月19日），按 Accept-Language 的语言。日历上要显示出来：后面那几天没有它，不是没安排
     HolidayList:
       type: object
       required: [country, days]
