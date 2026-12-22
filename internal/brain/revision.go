@@ -20,6 +20,8 @@ import (
 // （ConversationStore.ReviseTurn），写库失败就当没换。没答成、被停下的：
 //   - 重新回答：留着原来的。只有新的那次已经改了东西（记了日程……）时才换上它：做过的事要留在历史里，原来的在旧版本里；
 //   - 接着写：写出来的接上去，还算没写完（能再接）；一个字都没写出来就和原来一样。
+//
+// 重新回答已经改了东西、却换不上（写库失败、家里又说过话了）：当成单独的一轮接在历史后面，不请主人再点。
 
 // RevisionKind 是怎么换。
 type RevisionKind string
@@ -57,11 +59,12 @@ const (
 	BlockNotCutOff   RevisionBlock = "not_cut_off"  // 接着写：不是到输出上限停下的
 	BlockTooManyMore RevisionBlock = "too_many"     // 接着写：接过太多次了
 	BlockNotSaved    RevisionBlock = "not_saved"    // 答好了，没存进去
+	BlockActedApart  RevisionBlock = "acted_apart"  // 没换上，但已经办了事：另记成单独的一轮，不用再点
 )
 
 // RevisionBlocks 是全部（接口那层每一个都要有说明）。
 var RevisionBlocks = []RevisionBlock{BlockNotLast, BlockSpoken, BlockAnswering, BlockActed, BlockAwaiting, BlockUnknown, BlockOutOfReach,
-	BlockImageGone, BlockNotCutOff, BlockTooManyMore, BlockNotSaved}
+	BlockImageGone, BlockNotCutOff, BlockTooManyMore, BlockNotSaved, BlockActedApart}
 
 // RevisionError 是这一轮不能换。
 type RevisionError struct{ Block RevisionBlock }
@@ -340,7 +343,8 @@ func (s *Session) finishRevision(ctx context.Context, record *turnRecord, answer
 	return done
 }
 
-// settleRevision 按这次怎么结束换上新的（changed = true）或者留着原来的。err 不为空 = 该换却没换上。
+// settleRevision 按这次怎么结束换上新的（changed = true）或者留着原来的。err 不为空 = 该换却没换上：已经改了东西的另记成一轮
+// （BlockActedApart）；没改东西的什么都不留，这次提出的要确认的操作也作废（卡片只在没换上的那份里）。
 func (s *Session) settleRevision(record *turnRecord, ending turnEnding) (changed bool, err error) {
 	record.revision.settled = true
 	if ending == turnInterrupted {
@@ -368,17 +372,24 @@ func (s *Session) settleRevision(record *turnRecord, ending turnEnding) (changed
 	} else {
 		if answered {
 			s.markAsked(record)
-		} else if len(record.proposed) > 0 { // 没答成：这次存下的要确认的操作作废（卡片只在这份没答成的回答里）
-			dropped, err := conversation.confirmations.CancelConfirmations(conversation.Person(), conversation.Thread(), record.proposed, ReasonNotAsked, time.Now())
-			s.logger.Info("重新回答没答成：撤掉这次存下的待确认操作", "dropped", dropped, "err", err)
+		} else { // 没答成：这次存下的要确认的操作作废（卡片只在这份没答成的回答里）
+			s.dropProposed(record)
 		}
 		if !answered && len(record.changed) == 0 {
 			return false, nil
 		}
 		next, archive = record.turnAnswered(ending, said), true
 	}
-	if err := conversation.replaceTurn(record.turn, record.revision.previous, next, archive); err != nil {
+	switch err = conversation.replaceTurn(record.turn, record.revision.previous, next, archive); {
+	case err == nil:
+		conversation.compactAfterTurn(record.contextTokens, record.contextUnknown)
+	case len(record.changed) == 0:
+		s.dropProposed(record)
 		return false, err
+	default: // 和强制结束以后换不上时一样（见 recoverRevision）。没存进库的留在内存里，下次保存时补上
+		s.logger.Warn("重新回答没换上，已经改了东西：另记成单独的一轮", "seq", record.revision.Seq, "err", err)
+		next.At, err = record.startedAt, &RevisionError{Block: BlockActedApart}
+		s.rememberTurn(record.turn, next, record.contextTokens, record.contextUnknown)
 	}
 	s.showSources(next.Messages)
 	if ending == turnCompleted {
@@ -386,8 +397,17 @@ func (s *Session) settleRevision(record *turnRecord, ending turnEnding) (changed
 			delivered()
 		}
 	}
-	conversation.compactAfterTurn(record.contextTokens, record.contextUnknown)
-	return true, nil
+	return err == nil, err
+}
+
+// dropProposed 作废重新回答的这次提出的、还等着主人确认的操作：它的卡片不会留在对话里。
+func (s *Session) dropProposed(record *turnRecord) {
+	if len(record.proposed) == 0 {
+		return
+	}
+	conversation := s.currentConversation()
+	dropped, err := conversation.confirmations.CancelConfirmations(conversation.Person(), conversation.Thread(), record.proposed, ReasonNotAsked, time.Now())
+	s.logger.Info("重新回答没换上：撤掉这次存下的待确认操作", "dropped", dropped, "err", err)
 }
 
 // extended 是接上 more（cited 是它里面的引用）以后的这一轮；finished = 写完了，否则最后照样补上「没写完」那句（还能再接）。

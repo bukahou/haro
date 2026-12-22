@@ -505,7 +505,7 @@ Next.js（standalone）+ React + next-intl（先只有中文，文字在 `web/me
   最后一轮能换回答（`internal/brain/revision.go`，存法见 `internal/conversationstore`）：**重新回答**用当时那句话和当时之前的历史再答一次，
   换掉的那份存进 `turn_versions`（最多 10 份，只给主人翻看，不带给模型、搜不到）；**接着写**把到输出上限停下的那一轮从断开的地方接下去，不调用工具，
   最多接 5 次。新的回答在一个事务里写成之前，原来的一个字都不动；没答成、停下、写库失败、被强制结束都留着原来的，只有新的那次已经改了东西
-  （日程、记忆……）时才换上它。家里说的、办过事的、有等着确认的、正在答的不行，原因由服务端给（`Turn.regenerate`、`Turn.continue_writing`）。
+  （日程、记忆……）时才换上它；这时却换不上（写库失败、家里又说过话了），就把那次另记成后面单独的一轮。家里说的、办过事的、有等着确认的、正在答的不行，原因由服务端给（`Turn.regenerate`、`Turn.continue_writing`）。
   同一条对话同时只答一句。App 里新建的对话第一轮答完后，代理「起标题」在后台起标题（记在「对话摘要」的用途里）。
   图片：`POST /conversations/{id}/attachments`（请求体就是 JPEG / PNG / WebP，上限在 client-config）解码、长边缩到 1568 像素以内、统一存成 JPEG
   （`internal/attachments`，文件在 `HARO_ATTACHMENTS_DIR`，对话库记谁的、哪条对话的），说一句时带附件编号：图片只交给这一轮的模型，历史里记编号

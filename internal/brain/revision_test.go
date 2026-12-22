@@ -472,6 +472,108 @@ func TestSpeakingAtHomeWinsOverRegenerate(t *testing.T) {
 	}
 }
 
+// 新的那次已经办了事却没换上（旧版本存不进去、整个库都写不进去）：办过的事另记成单独的一轮，原来的还在；告诉主人不用再点，
+// 再点也不会再办一遍。库写不进去的留在内存里，下次保存时补上。
+func TestActedRegenerateNotSavedIsKeptApart(t *testing.T) {
+	for name, table := range map[string]string{"旧版本存不进去": "turn_versions", "整个写不进去": "conversations"} {
+		t.Run(name, func(t *testing.T) {
+			c := newTypedChat(t, brain.Options{}, braintest.Say("原来的。"), braintest.Call("save", nil), braintest.Say("记好了。"), braintest.Say("嗯。"))
+			c.say("记一下")
+			broken := table != "turn_versions"
+			if broken {
+				execOn(t, c.path, `CREATE TRIGGER broken BEFORE UPDATE ON conversations BEGIN SELECT RAISE(ABORT, '写不进'); END`)
+			} else {
+				c.refuseVersions(true)
+			}
+			_, done, outcome := c.revise(brain.Regenerate, 1)
+			if done.Status != realtimeproto.StatusFailed || outcome.Changed || outcome.Block != brain.BlockActedApart {
+				t.Errorf("%+v %+v", done, outcome)
+			}
+			if _, err := c.begin(brain.Regenerate, 1); blockOf(err) != brain.BlockNotLast {
+				t.Errorf("不能再办一遍：%v", err)
+			}
+			if broken {
+				if turns := c.turns(); len(turns) != 1 {
+					t.Fatalf("对照：库写不进去，%+v", turns)
+				}
+				execOn(t, c.path, `DROP TRIGGER broken`)
+			} else {
+				c.refuseVersions(false)
+			}
+			c.say("第二句")
+			turns := c.turns()
+			if len(turns) != 3 || lastText(turns[0].Messages) != "原来的。" || !turns[1].Messages[2].Changed || lastText(turns[1].Messages) != "记好了。" ||
+				turns[1].Messages[0].Text != "记一下" || turns[1].Via != brain.ViaApp || !turns[1].At.After(turns[0].At.Add(-time.Second)) || len(c.versions(1)) != 0 {
+				t.Fatalf("原来的、办过事的、之后的各一轮：%+v", turns)
+			}
+			if data, _ := json.Marshal(c.model.LastRequest().Messages); !strings.Contains(string(data), "记好了。") || !strings.Contains(string(data), `"save"`) {
+				t.Errorf("模型知道自己办过：%s", data)
+			}
+		})
+	}
+}
+
+// 语音那条里打的一句在重新回答、已经办了事，这时家里又说了一句：换不上，办过的事接在家里那轮后面。
+func TestActedRegenerateLosesToHomeIsKeptApart(t *testing.T) {
+	c := newTypedChat(t, brain.Options{}, braintest.Say("原来的。"), braintest.Call("save", nil),
+		braintest.Reply{Chunks: []string{"记", "好", "了。"}, Delay: 150 * time.Millisecond})
+	c.thread = brain.VoiceThread
+	c.say("打的一句")
+	session, err := c.begin(brain.Regenerate, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for len(c.model.Requests()) < 3 { // 办完了，正在说
+		time.Sleep(time.Millisecond)
+	}
+	home := braintest.NewModel(t, braintest.Say("家里的回答。"))
+	k := newTalker(t, brain.Components{Front: brain.Agent{Model: home}, Synthesizer: fakeSynthesizer{}, Conversations: c.book,
+		Residents: brain.Residents{}}, c.opts)
+	braintest.Ask(t, k.session, k.stream, braintest.Utterance{Text: "家里说的一句", Speaker: "主人", SpeakerChecked: true})
+	_, done := finish(t, session)
+	if outcome := c.outcome(); done.Status != realtimeproto.StatusFailed || outcome.Changed || outcome.Block != brain.BlockActedApart {
+		t.Errorf("%+v %+v", done, outcome)
+	}
+	var texts []string
+	for _, turn := range c.turns() {
+		texts = append(texts, lastText(turn.Messages))
+	}
+	if !slices.Equal(texts, []string{"原来的。", "家里的回答。", "记好了。"}) || !c.turns()[2].Messages[2].Changed {
+		t.Errorf("%v", texts)
+	}
+}
+
+// 新的那次提出了要确认的操作，却没换上：没办事的作废（卡片哪里都没有，不能还等着）；办了事、另记成一轮的，卡片在那一轮里，照样等着。
+func TestProposalOfAnUnsavedRegenerate(t *testing.T) {
+	for name, acted := range map[string]bool{"只提出了确认": false, "还办了别的事": true} {
+		t.Run(name, func(t *testing.T) {
+			replies := []braintest.Reply{braintest.Say("原来的。")}
+			if acted {
+				replies = append(replies, braintest.Call("save", nil))
+			}
+			c := newTypedChat(t, brain.Options{}, append(replies, braintest.Call("risky", nil), braintest.Say("请点确认。"))...)
+			c.say("删一下")
+			c.refuseVersions(true)
+			_, _, outcome := c.revise(brain.Regenerate, 1)
+			open, err := c.store.AllOpenConfirmations("主人", time.Now())
+			if err != nil || outcome.Changed {
+				t.Fatal(outcome, err)
+			}
+			var cards []string
+			for _, turn := range c.turns() {
+				for _, message := range turn.Messages {
+					if message.Card != nil && message.Card.Kind == brain.CardConfirmation {
+						cards = append(cards, message.Card.ActionID)
+					}
+				}
+			}
+			if want := map[bool]int{false: 0, true: 1}[acted]; len(open) != want || len(cards) != want || (acted && open[0].ActionID != cards[0]) {
+				t.Errorf("还等着 %d 件，卡片 %v", len(open), cards)
+			}
+		})
+	}
+}
+
 // 旧版本最多留 MaxAnswerVersions 份，编号不重来。
 func TestVersionsAreCapped(t *testing.T) {
 	c := newTypedChat(t, brain.Options{}, braintest.Say("0"))

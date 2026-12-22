@@ -170,7 +170,7 @@ export const retryConfirmation = (
  * 能不能点看 `Turn.regenerate`；真的点了以后服务端再核对一遍，不能时回 409，`detail` 写明原因，什么都没动。
  * 流和 sendMessage 的一样（`started` 里的 turn_id 照样用来停止）。最后的 `done` / `failed` 带 `turn_changed`：
  * true = 换成新的了；false = 停下了、没答成，原来的回答还在（`failed` 的 `message` 写明原因）。不管哪种，结束以后重新取这一轮
- * （`listTurns` 带 `after` = seq - 1）；断线的也这样取。
+ * （`listTurns` 带 `after` = seq - 1）；断线的也这样取。很少见的一种：没换上、但这一次已经改了东西，那一次另记成后面新的一轮，一起取得到。
  * @summary 重新回答最后一轮；新的回答以 Server-Sent Events 流回来
  */
 export const regenerateTurn = (
