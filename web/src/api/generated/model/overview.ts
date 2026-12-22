@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.24.0
+ * OpenAPI spec version: 0.25.0
  */
 import type { MonthSpending } from './monthSpending';
 import type { OverviewAccount } from './overviewAccount';
@@ -26,8 +26,14 @@ import type { OverviewExpenses } from './overviewExpenses';
 import type { OverviewMemory } from './overviewMemory';
 import type { OverviewResearch } from './overviewResearch';
 import type { OverviewTerminals } from './overviewTerminals';
+import type { UnavailableFeature } from './unavailableFeature';
 
 export interface Overview {
+  /**
+     * 现在用不了的几块（它的库打不开，服务端启动时只关掉了它；平常是空的）。这几块的接口回 503 feature_unavailable，
+     * 这里对应的数字没有意义（research.running 是 0、expenses 是 null）
+     */
+  unavailable: UnavailableFeature[];
   /** 登录的这个账号（「我的」页头部用，不用再调 /api/v1/me） */
   account: OverviewAccount;
   terminals: OverviewTerminals;

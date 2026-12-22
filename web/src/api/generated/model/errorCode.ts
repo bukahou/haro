@@ -16,11 +16,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.24.0
+ * OpenAPI spec version: 0.25.0
  */
 
 /**
- * 稳定的错误码（App 按它判断，不看文字）。not_implemented = 这个接口契约里有、服务端还没做（HTTP 501；分批上线时出现）
+ * 稳定的错误码（App 按它判断，不看文字）。not_implemented = 这个接口契约里有、服务端还没做（HTTP 501；分批上线时出现）；
+ * feature_unavailable = 这一块的库打不开，服务端关掉了它，别的照常（HTTP 503；要管理员在服务端还原，重试没有用。现在关掉了哪几块见 Overview.unavailable）
  */
 export type ErrorCode = typeof ErrorCode[keyof typeof ErrorCode];
 
@@ -41,6 +42,7 @@ export const ErrorCode = {
   pairing_attempts_exceeded: 'pairing_attempts_exceeded',
   upgrade_required: 'upgrade_required',
   not_implemented: 'not_implemented',
+  feature_unavailable: 'feature_unavailable',
   generation_failed: 'generation_failed',
   connector_unsupported: 'connector_unsupported',
   connector_unreachable: 'connector_unreachable',

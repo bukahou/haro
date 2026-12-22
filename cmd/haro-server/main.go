@@ -38,6 +38,7 @@ import (
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/speech"
 	"github.com/bukahou/haro/internal/spending"
+	"github.com/bukahou/haro/internal/sqliteschema"
 	"github.com/bukahou/haro/internal/telemetry"
 	"github.com/bukahou/haro/internal/tools"
 	"github.com/bukahou/haro/internal/weather"
@@ -66,7 +67,12 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil)).With("service", telemetry.ServiceServer)
 	slog.SetDefault(logger)
 	if err := run(logger); err != nil && !errors.Is(err, context.Canceled) {
-		logger.Error("haro-server 退出", "err", err)
+		var unreadable *sqliteschema.OpenError
+		if errors.As(err, &unreadable) { // 库打不开：写明哪个文件、怎么还原
+			logger.Error("haro-server 退出：库打不开", append([]any{"err", err}, restoreHint(unreadable.Path)...)...)
+		} else {
+			logger.Error("haro-server 退出", "err", err)
+		}
 		os.Exit(1)
 	}
 }

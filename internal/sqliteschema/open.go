@@ -36,9 +36,27 @@ const BusyTimeout = 5 * time.Second
 // 拿到库文件照样搜得到原文）。内存库用不着这几项。
 var filePragmas = []string{fmt.Sprintf("busy_timeout(%d)", BusyTimeout.Milliseconds()), "journal_mode(WAL)", "secure_delete(1)"}
 
+// OpenError 是库文件 Path 打不开：文件坏了、没有权限、表结构升不上去。
+type OpenError struct {
+	Path string
+	Err  error
+}
+
+func (e *OpenError) Error() string { return e.Err.Error() }
+func (e *OpenError) Unwrap() error { return e.Err }
+
 // Open 打开（没有就建）path 上的 SQLite 库，并把表结构升到最新（migrations 是这个库的迁移文件，见 Migrate）。
 // 目录没有就建；只开一个连接：SQLite 同时只有一个写者，内存库每个连接各是一份库。path 为空 = 只在内存里（进程退出就没了）。
+// 打不开时返回 *OpenError，不动原来的文件。
 func Open(ctx context.Context, path string, migrations fs.FS, options Options) (*sql.DB, error) {
+	db, err := open(ctx, path, migrations, options)
+	if err != nil {
+		return nil, &OpenError{Path: path, Err: err}
+	}
+	return db, nil
+}
+
+func open(ctx context.Context, path string, migrations fs.FS, options Options) (*sql.DB, error) {
 	location, err := prepareLocation(path, options)
 	if err != nil {
 		return nil, err

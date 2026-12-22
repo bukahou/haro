@@ -7,18 +7,31 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 
 import { getOverview } from "@/api/generated/me/me";
+import type { UnavailableFeature } from "@/api/generated/model";
 import { MonthSpendingCard } from "@/components/me/MonthSpendingCard";
-import { Avatar, Badge, Button, Failure, Grid2, Group, ListRow, Loading, Page, SecTitle } from "@/components/ui";
+import { Avatar, Badge, Banner, Button, Failure, Grid2, Group, ListRow, Loading, Page, SecTitle } from "@/components/ui";
 import { useApi } from "@/lib/useApi";
 import { deviceTimeZone } from "@/stores/account";
 import { useClientConfig } from "@/stores/clientConfig";
 
 const loadOverview = () => getOverview({ time_zone: deviceTimeZone() });
 
+// Unavailable 写明现在用不了的几块（它的库打不开，服务端只关掉了它）；平常没有。
+function Unavailable({ features }: { features: UnavailableFeature[] }) {
+  const t = useTranslations("me.unavailable");
+  if (!features.length) return null;
+  return (
+    <div className="mt-3">
+      <Banner>{t("notice", { names: features.map((feature) => t(`names.${feature}`)).join(t("separator")) })}</Banner>
+    </div>
+  );
+}
+
 export default function MePage() {
   const t = useTranslations("me");
   const { data, error, loading } = useApi(loadOverview);
   const connectors = useClientConfig((state) => state.config?.features.connectors ?? false);
+  const unavailable = data?.unavailable ?? []; // 服务端还没升级时没有这一项
   return (
     <Page title={t("title")}>
       {loading && <Loading />}
@@ -35,6 +48,7 @@ export default function MePage() {
               {t("menu.settings")}
             </Button>
           </div>
+          <Unavailable features={unavailable} />
           <div className="mt-3">
             <Grid2>
               <MonthSpendingCard month={data.spending} href="/me/spending" />
@@ -55,13 +69,13 @@ export default function MePage() {
           <Group>
             <ListRow href="/chat/backstory" icon={BookOpen} title={t("menu.backstory")} sub={t("overview.backstory", { count: data.memory.background_items })} />
             <ListRow href="/me/memory" icon={Sparkles} title={t("menu.memory")} sub={t("overview.memory", { resident: data.memory.resident, notes: data.memory.notes })} />
-            <ListRow href="/me/research" icon={FlaskConical} title={t("menu.research")} sub={t("overview.research", { count: data.research.running })} />
+            <ListRow href="/me/research" icon={FlaskConical} title={t("menu.research")} sub={unavailable.includes("research") ? t("unavailable.row") : t("overview.research", { count: data.research.running })} />
           </Group>
           <SecTitle>{t("aboutHome")}</SecTitle>
           <Group>
             <ListRow href="/me/profile" icon={User} tone="neutral" title={t("menu.profile")} sub={t("overview.profile")} />
             <ListRow href="/me/home" icon={Home} tone="neutral" title={t("menu.home")} sub={t("overview.home")} />
-            {connectors && <ListRow href="/me/connectors" icon={Plug} tone="neutral" title={t("menu.connectors")} sub={t("overview.connectors")} />}
+            {connectors && <ListRow href="/me/connectors" icon={Plug} tone="neutral" title={t("menu.connectors")} sub={unavailable.includes("connectors") ? t("unavailable.row") : t("overview.connectors")} />}
           </Group>
           {data.admin && (
             <>

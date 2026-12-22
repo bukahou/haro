@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +39,29 @@ func (s *Server) languageOf(ctx context.Context) string {
 // notImplemented 是契约里有、这一步还没做的接口（分批上线）：如实回 501，⛔ 不装成成功。
 func (s *Server) notImplemented(ctx context.Context) problemReply {
 	return s.fail(ctx, http.StatusNotImplemented, appapi.ErrorCodeNotImplemented, nil)
+}
+
+// closed 表示 feature 这一块的库打不开、被单独关掉了。
+func (s *Server) closed(feature appapi.UnavailableFeature) bool {
+	return slices.Contains(s.opts.Unavailable, feature)
+}
+
+// absence 是服务端没有 feature 这一块时回的状态和错误码：被单独关掉的 503，本来就没开的 501。
+func (s *Server) absence(feature appapi.UnavailableFeature) (int, appapi.ErrorCode) {
+	if s.closed(feature) {
+		return http.StatusServiceUnavailable, appapi.ErrorCodeFeatureUnavailable
+	}
+	return http.StatusNotImplemented, appapi.ErrorCodeNotImplemented
+}
+
+func (s *Server) absent(ctx context.Context, feature appapi.UnavailableFeature) problemReply {
+	status, code := s.absence(feature)
+	return s.fail(ctx, status, code, nil)
+}
+
+func (s *Server) writeAbsent(w http.ResponseWriter, r *http.Request, feature appapi.UnavailableFeature) {
+	status, code := s.absence(feature)
+	s.writeProblem(w, r, status, code, nil)
 }
 
 // internalError 记下出错的原因，回 500（原因不给 App 看）。
@@ -126,7 +150,8 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 			ReceiptKeepDays:     int(expenses.ReceiptRetention / (24 * time.Hour)),
 			ReceiptMaxImages:    expenses.MaxImages,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
-		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{Connectors: s.opts.Connectors != nil}}
+		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{
+			Connectors: s.opts.Connectors != nil || s.closed(appapi.UnavailableFeatureConnectors)}}
 	for _, lead := range calendar.AlertChoices {
 		config.CalendarAlertOptions = append(config.CalendarAlertOptions, int(lead/time.Second))
 	}
@@ -204,7 +229,7 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 		}
 		location = loaded
 	}
-	var overview appapi.Overview
+	overview := appapi.Overview{Unavailable: append([]appapi.UnavailableFeature{}, s.opts.Unavailable...)}
 	overview.Account.DisplayName, overview.Account.Role = account.DisplayName, appapi.Role(account.Role)
 	terminals, err := s.terminalCounts(ctx, account)
 	if err != nil {

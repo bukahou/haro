@@ -14,6 +14,7 @@ import (
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/agents"
+	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/appserver"
 	"github.com/bukahou/haro/internal/backstory"
 	"github.com/bukahou/haro/internal/brain"
@@ -212,6 +213,8 @@ type tooling struct {
 	calendar     *calendar.Service        // 日历；提醒那组工具关着时为 nil
 	connectors   *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
 	expenses     *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
+	// closed 是库打不开、单独关掉的几块（上面对应的那个字段是 nil）
+	closed []appapi.UnavailableFeature
 	// personData 是按人存数据的地方（彻底删账号时逐个删）：每建好一处就登记在这里（App 的接口那边再加对话）
 	personData []accounts.NamedData
 }
@@ -292,30 +295,38 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		}
 		if settings.ResearchesWithCloud() {
 			runner, closeRunner, err := startResearch(ctx, settings, newAgentAssembly(settings, catalog, deps, logger), searcher, logger)
-			if err != nil {
+			if err := kit.closeIfUnreadable(appapi.UnavailableFeatureResearch, err, logger); err != nil {
 				return kit, err
 			}
-			kit.research = runner
-			kit.personData = append(kit.personData, accounts.NamedData{Name: dataResearch, Data: runner})
-			shutdown.add("后台调查", closeRunner)
-			builtins = append(builtins, tools.ResearchTools(runner))
-			kit.briefers = append(kit.briefers, runner)
-			runner.OnFinished(func(task research.Task) { // 查完了：让他最近说话的那台终端响一声，叫醒后任务板会先说结论
-				delivered := kit.notices.Notify(task.Person, realtimeproto.HaroNotice{Kind: realtimeproto.NoticeResearchDone})
-				logger.Info("调查结束：通知终端", "id", task.ID, "status", task.Status, "terminals", delivered)
-			})
+			if runner == nil {
+				kit.personData = append(kit.personData, accounts.NamedData{Name: dataResearch, Data: closedData{appapi.UnavailableFeatureResearch}})
+			} else {
+				kit.research = runner
+				kit.personData = append(kit.personData, accounts.NamedData{Name: dataResearch, Data: runner})
+				shutdown.add("后台调查", closeRunner)
+				builtins = append(builtins, tools.ResearchTools(runner))
+				kit.briefers = append(kit.briefers, runner)
+				runner.OnFinished(func(task research.Task) { // 查完了：让他最近说话的那台终端响一声，叫醒后任务板会先说结论
+					delivered := kit.notices.Notify(task.Person, realtimeproto.HaroNotice{Kind: realtimeproto.NoticeResearchDone})
+					logger.Info("调查结束：通知终端", "id", task.ID, "status", task.Status, "terminals", delivered)
+				})
+			}
 		}
 	}
 	var personal map[string]tools.Personalizer // 说明要按人补一段的工具
 	// 记账：App 交小票、语音记账共用（配置校验保证了有存原图的目录）
 	if settings.ExpensesDB != "" {
 		service, err := openExpenses(ctx, settings, catalog, deps, logger, shutdown)
-		if err != nil {
+		if err := kit.closeIfUnreadable(appapi.UnavailableFeatureExpenses, err, logger); err != nil {
 			return kit, err
 		}
 		kit.expenses = service
-		kit.personData = append(kit.personData, accounts.NamedData{Name: dataExpenses, Data: service})
-		if settings.ToolGroupOn(config.ToolGroupExpenses) {
+		if service == nil {
+			kit.personData = append(kit.personData, accounts.NamedData{Name: dataExpenses, Data: closedData{appapi.UnavailableFeatureExpenses}})
+		} else {
+			kit.personData = append(kit.personData, accounts.NamedData{Name: dataExpenses, Data: service})
+		}
+		if service != nil && settings.ToolGroupOn(config.ToolGroupExpenses) {
 			cash := tools.ExpenseMoney{CurrencyOf: personCurrency{accounts: deps.accounts.store, fallback: settings.Currency()}.of, Rates: deps.rates}
 			builtins = append(builtins, tools.ExpenseTools(service, cash, time.Local, logger))
 			note := tools.ExpenseCategoryNote(service) // 这个人自己加的分类
@@ -366,8 +377,12 @@ func openConnectors(ctx context.Context, settings config.ServerSettings, deps se
 		CallbackURL: public + appserver.ConnectorCallbackPath, ClientMetadataURL: public + appserver.ConnectorMetadataPath,
 		ClientURI: settings.AppWebURL, Credentials: credentials, Client: deps.httpClient, Reserved: reserved,
 		Logger: logger.With("component", "connectors")})
-	if err != nil {
+	if err := kit.closeIfUnreadable(appapi.UnavailableFeatureConnectors, err, logger); err != nil {
 		return err
+	}
+	if service == nil {
+		kit.personData = append(kit.personData, accounts.NamedData{Name: dataConnectors, Data: closedData{appapi.UnavailableFeatureConnectors}})
+		return nil
 	}
 	shutdown.add("连接器", service.Close)
 	kit.connectors = service

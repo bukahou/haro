@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.24.0
+ * OpenAPI spec version: 0.25.0
  */
 import type {
   ClientMetadataDocument,
@@ -37,6 +37,7 @@ import { apiRequest } from '../../request';
   /**
  * 连接器是这个账号自己接的外部服务（按 MCP 标准授权）：别的账号看不到、用不到。接好、开着的工具，打字时和声纹认出是本人的语音里，
  * haro 都能用来回答。服务端没开连接器（client-config 的 `features.connectors` 是 false）时回 501。
+ * 连接器的库打不开时回 503（feature_unavailable）。
  * @summary 我的连接器 + 可以添加的常用服务
  */
 export const listConnectors = (

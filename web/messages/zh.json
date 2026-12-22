@@ -86,6 +86,16 @@
       "home": "问天气、「家附近」按这里算",
       "connectors": "邮箱这类外部服务：接好了 haro 就能帮你查"
     },
+    "unavailable": {
+      "notice": "{names}现在用不了：存它的数据库打不开，要在服务端还原。别的功能照常。",
+      "names": {
+        "connectors": "连接器",
+        "research": "后台调查",
+        "expenses": "记账"
+      },
+      "separator": "、",
+      "row": "现在用不了"
+    },
     "records": "记录",
     "aboutHome": "关于我和家",
     "logoutConfirm": {
