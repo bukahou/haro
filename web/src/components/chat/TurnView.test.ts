@@ -8,7 +8,7 @@ import { openBrowser } from "../../testing/browser.ts";
 const browser = await openBrowser();
 const { createElement } = await import("react");
 const { render, wordsOf } = await import("../../testing/render.ts");
-const { TurnView } = await import("./Thread.tsx");
+const { TurnView } = await import("./TurnView.tsx");
 after(() => browser.close());
 
 const html = (reply: ReplyBlock[], turn: Partial<Turn> = {}, explained = false) =>

@@ -13,7 +13,8 @@ import { MenuButton } from "@/components/shell/MenuButton";
 import { Toggle } from "@/components/ui";
 import { useChat } from "@/stores/chat";
 
-import { Composer, EmptyThread } from "./Thread";
+import { Composer } from "./Composer";
+import { EmptyThread } from "./Thread";
 
 export function NewConversation() {
   const t = useTranslations("chat");

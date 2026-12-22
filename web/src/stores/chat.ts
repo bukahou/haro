@@ -6,7 +6,7 @@ import { create } from "zustand";
 
 import { knownBlocks as blocks } from "@/api/blocks";
 import { createConversation, listTurns, retryConfirmation, stopTurn, uploadAttachment } from "@/api/generated/conversations/conversations";
-import type { Change, ChatEvent, ConfirmationCard, Conversation, ReplyBlock, ResearchCard, Turn, TurnPage } from "@/api/generated/model";
+import type { ChatEvent, Conversation, ReplyBlock, Turn, TurnPage } from "@/api/generated/model";
 import { problemMessage, problemOf } from "@/api/problem";
 import { decideStream, sendMessageStream, StreamCutError } from "@/api/stream";
 import { without } from "@/lib/without";
@@ -14,36 +14,7 @@ import { without } from "@/lib/without";
 import { useAccount } from "./account";
 import { nextRead, useChanges, type StepTrouble } from "./changes";
 import { useConversations } from "./conversations";
-
-export type LiveFailure =
-  | { kind: "problem"; message: string } // 服务端写好的说明（额度用完、出错……）
-  | { kind: "cut" } // 服务端收下以后断了（照样会答完，重新读这条对话就能看到）
-  | { kind: "unsure" }; // 还没说收下就断了：不知道收到没有，查过没有（notSent）才给重发，免得说两遍、记两笔
-
-// 正在答的这一轮里，按发生的顺序：文字、工具（在做 / 做完）、卡片
-export type LiveBlock =
-  | { type: "text"; text: string }
-  | { type: "tool"; callId: string; label: string; done: boolean }
-  | { type: "research"; research: ResearchCard }
-  | { type: "confirmation"; confirmation: ConfirmationCard }
-  | { type: "change"; change: Change };
-
-// 这一轮是怎么来的：说一句（可以带图），或者在确认卡片上点了确认 / 取消
-export type LiveRequest = { kind: "message"; text: string; image: File | null } | { kind: "decision"; actionId: string; confirm: boolean };
-
-export interface LiveTurn {
-  request: LiveRequest;
-  imageURL: string | null;
-  blocks: LiveBlock[];
-  turnId: string | null; // started 之后才有，停止时用
-  answering: boolean;
-  ending: "incomplete" | "cancelled" | null; // 不是正常答完时怎么结束的
-  failure: LiveFailure | null;
-  notSent: boolean; // 服务端没收下（上传失败、额度用完、上一句还在答……），或者断了以后查过、记录里没有：可以重发
-  storedSeq: number | null; // 已经读回服务端存的记录，是哪一轮：话和回答看记录里的，这里只剩出错的说明；null = 还没有
-  sinceSeq: number; // 说这句之前手上最后一轮的编号：读回来的记录里比它新的才可能是这一轮
-  stopping: boolean; // 按了停止：还在上传、还没拿到编号的，等能停时马上停
-}
+import { applyEvent, type LiveBlock, type LiveRequest, type LiveTurn } from "./liveTurn";
 
 export interface ThreadState {
   turns: Turn[]; // 旧的在前
@@ -66,32 +37,6 @@ const absentChecks = 2;
 
 // 起标题是后台做的，第一轮答完后过一会儿才有：答完时读一次列表，过一会儿再读一次
 const titleRecheckMillis = 8000;
-
-// 一个事件落到这一轮的几块上（不认识的事件跳过：契约说以后会加）
-function applyEvent(blocks: LiveBlock[], event: ChatEvent): LiveBlock[] {
-  switch (event.type) {
-    case "text": {
-      const last = blocks[blocks.length - 1];
-      if (last?.type === "text") return [...blocks.slice(0, -1), { type: "text", text: last.text + (event.text ?? "") }];
-      return [...blocks, { type: "text", text: event.text ?? "" }];
-    }
-    case "tool_started":
-      return [...blocks, { type: "tool", callId: event.call_id ?? "", label: event.label ?? "", done: false }];
-    case "tool_finished":
-      return blocks.map((block) => (block.type === "tool" && block.callId === event.call_id ? { ...block, done: true } : block));
-    case "research":
-      return event.research ? [...blocks, { type: "research", research: event.research }] : blocks;
-    case "confirmation":
-      return event.confirmation ? [...blocks, { type: "confirmation", confirmation: event.confirmation }] : blocks;
-    case "change": {
-      const change = event.change;
-      if (!change || blocks.some((block) => block.type === "change" && block.change.change_id === change.change_id)) return blocks;
-      return [...blocks, { type: "change", change }];
-    }
-    default:
-      return blocks;
-  }
-}
 
 // 新读到的几轮并进手上的（旧的在前，同一轮以新读到的为准）；比手上最早的还早的不要，那些由往前翻接上。没有不一样的就原样交回，
 // 画面不重画、不滚动。
