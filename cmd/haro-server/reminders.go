@@ -32,8 +32,7 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	calendarService := calendar.NewService(events, calendar.Options{Scheduler: scheduler, Phrases: phrases.Say,
-		Location: scheduler.Location(), Logger: logger})
+	calendarService := calendar.NewService(events, calendarOptions(settings, scheduler, phrases.Say, logger))
 	scheduler.UseEvents(calendarService)
 	if err := calendarService.Adopt(ctx); err != nil {
 		return nil, nil, nil, fmt.Errorf("把原来的提醒收编成日程: %w", err)
@@ -58,4 +57,12 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 		return errors.Join(store.Close(), events.Close())
 	}
 	return scheduler, calendarService, stop, nil
+}
+
+// calendarOptions 是日历的部件和部署的配置（默认提醒、找撞车的范围）。
+func calendarOptions(settings config.ServerSettings, scheduler *reminders.Scheduler, phrases calendar.Phrases, logger *slog.Logger) calendar.Options {
+	return calendar.Options{Scheduler: scheduler, Phrases: phrases, Location: scheduler.Location(), Logger: logger,
+		Defaults: calendar.DefaultAlerts{Lead: settings.DefaultAlertLead, AllDayDays: settings.DefaultAllDayAlertDays,
+			AllDayTime: time.Duration(settings.DefaultAllDayAlertTime)},
+		Conflicts: calendar.ConflictLimits{Days: settings.CalendarConflictDays, Listed: settings.CalendarConflictLimit}}
 }

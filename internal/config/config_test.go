@@ -333,6 +333,10 @@ func TestValidateBrainTable(t *testing.T) {
 		{"删掉的账目留 0 天", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 0} }, "HARO_DELETED_KEEP_DAYS"},
 		{"没写删掉的账目留几天", func(s *ServerSettings) { s.DeletedKeepDays = nil }, "HARO_DELETED_KEEP_DAYS"},
 		{"留几天写了不认得的类别", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 30, "event": 30} }, "HARO_DELETED_KEEP_DAYS"},
+		{"默认提前多久是负数", func(s *ServerSettings) { s.DefaultAlertLead = -time.Hour }, "HARO_DEFAULT_ALERT_LEAD"},
+		{"全天的默认提醒写成当天", func(s *ServerSettings) { s.DefaultAllDayAlertDays = 0 }, "HARO_DEFAULT_ALL_DAY_ALERT_DAYS"},
+		{"撞车往后看 0 天", func(s *ServerSettings) { s.CalendarConflictDays = 0 }, "HARO_CALENDAR_CONFLICT_DAYS"},
+		{"撞车列负数条", func(s *ServerSettings) { s.CalendarConflictLimit = -1 }, "HARO_CALENDAR_CONFLICT_LIMIT"},
 		{"记账没有存原图的目录", func(s *ServerSettings) { s.ExpensesDB, s.AttachmentsDir = "/tmp/expenses.db", "" }, "HARO_ATTACHMENTS_DIR"},
 		{"公网的入口和局域网同一个地址", func(s *ServerSettings) { s.PublicListen, s.AccountsDB = s.ServerListen, "/tmp/a.db" }, "HARO_PUBLIC_LISTEN"},
 		{"公网的入口没有账号库", func(s *ServerSettings) { s.PublicListen, s.AccountsDB = ":59131", "" }, "HARO_ACCOUNTS_DB"},
@@ -652,5 +656,19 @@ func TestKeepDeleted(t *testing.T) {
 	settings = serverSettingsFrom(t, map[string]string{"HARO_DELETED_KEEP_DAYS": "expense:7"})
 	if expense, event := settings.KeepDeleted(KeptExpenses), settings.KeepDeleted("event"); expense != 7*24*time.Hour || event != 0 {
 		t.Errorf("账目留 %v，日程留 %v", expense, event)
+	}
+}
+
+// 默认提醒的几点按「时:分」写；写错了启动失败。
+func TestClockTime(t *testing.T) {
+	if got := serverSettingsFrom(t, nil).DefaultAllDayAlertTime; time.Duration(got) != 20*time.Hour {
+		t.Errorf("默认 %v", time.Duration(got))
+	}
+	for text, want := range map[string]time.Duration{"07:30": 7*time.Hour + 30*time.Minute, "00:00": 0, "24:00": -1, "8点": -1, "20:00:30": -1} {
+		var clock ClockTime
+		err := clock.UnmarshalText([]byte(text))
+		if (err != nil) != (want < 0) || (err == nil && time.Duration(clock) != want) {
+			t.Errorf("%q：%v %v", text, time.Duration(clock), err)
+		}
 	}
 }

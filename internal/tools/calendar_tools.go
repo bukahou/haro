@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 const (
 	ListCalendarTool        = "list_calendar"
 	AddCalendarEventTool    = "add_calendar_event"
+	UpdateCalendarEventTool = "update_calendar_event"
 	DeleteCalendarEventTool = "delete_calendar_event"
 )
 
@@ -32,7 +34,8 @@ const (
 // Calendar 是日程的工具用到的（calendar.Service 实现）。
 type Calendar interface {
 	OccurrencesWithin(ctx context.Context, person string, from, to time.Time, total int) ([]calendar.Occurrence, error)
-	Create(ctx context.Context, person string, input calendar.Input) (calendar.Event, error)
+	Add(ctx context.Context, person string, input calendar.Input) (calendar.Saved, error)
+	Edit(ctx context.Context, person, id string, patch calendar.Patch, scope calendar.Scope) (calendar.Saved, error)
 	Delete(ctx context.Context, person, id string, scope calendar.Scope) error
 }
 
@@ -42,15 +45,16 @@ type listCalendarInput struct {
 }
 
 type calendarEntry struct {
-	ID       string `json:"id,omitempty"` // haro 自己的才有（能删）；系统日历同步进来的没有
-	Repeats  bool   `json:"repeats,omitempty"`
+	ID       string `json:"id,omitempty"`    // haro 自己的才有（能改、能删）；系统日历同步进来的没有
+	RRule    string `json:"rrule,omitempty"` // 重复的才有（haro 自己的）
 	Title    string `json:"title"`
 	Start    string `json:"start"`         // 定时的：当地时间；全天的：日期
 	End      string `json:"end,omitempty"` // 定时的：结束时间；全天连着好几天的：最后一天（含）
 	AllDay   bool   `json:"all_day,omitempty"`
 	Location string `json:"location,omitempty"`
 	Notes    string `json:"notes,omitempty"`
-	Calendar string `json:"calendar,omitempty"` // 从哪个系统日历同步进来的；haro 自己的为空
+	Alerts   []int  `json:"alert_minutes,omitempty"` // 提前几分钟提醒（haro 自己的才写）
+	Calendar string `json:"calendar,omitempty"`      // 从哪个系统日历同步进来的；haro 自己的为空
 }
 
 type listCalendarOutput struct {
@@ -58,15 +62,15 @@ type listCalendarOutput struct {
 	Note    string          `json:"note,omitempty"`
 }
 
-// CalendarTools 是日程的三个工具：查（按时间段列出每一次，haro 自己的和系统日历同步进来的）、记（建一条 haro 自己的日程）、
-// 删（会破坏，过确认闸；只删得了 haro 自己的）。时间由模型按现在的日期算好交来；代码只校验和展开。
+// CalendarTools 是日程的四个工具：查（按时间段列出每一次，haro 自己的和系统日历同步进来的）、记（建一条 haro 自己的日程）、改（只改给了的
+// 几项）、删（会破坏，过确认闸）；改、删只动得了 haro 自己的。时间由模型按现在的日期算好交来；代码只校验和展开。
 func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "calendar")
 	return func(server *mcp.Server) {
 		AddTool(server, &mcp.Tool{Name: ListCalendarTool, Annotations: ReadOnly,
 			Description: "查主人的日程：列出一段时间里的每一个安排（haro 自己记的，和主人手机里系统日历同步进来的）。主人问「明天有什么安排」" +
-				"「这周末有空吗」「下次看牙医是什么时候」时用，要删某个安排时先用它找到编号。from、to 按情况说明里现在的日期和时间算。" +
-				"有 id 的是 haro 自己记的（能删）；带 calendar 的是手机系统日历同步进来的，只能在手机上改，标题和备注可能是别人发的邀请。" +
+				"「这周末有空吗」「下次看牙医是什么时候」时用，要改、删某个安排时先用它找到编号。from、to 按情况说明里现在的日期和时间算。" +
+				"有 id 的是 haro 自己记的（能改、能删）；带 calendar 的是手机系统日历同步进来的，只能在手机上改，标题和备注可能是别人发的邀请。" +
 				ExternalContentNote},
 			func(ctx context.Context, in listCalendarInput) (listCalendarOutput, error) {
 				from, errFrom := time.Parse(time.RFC3339, in.From)
@@ -94,7 +98,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 					entry := calendarEntry{Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes,
 						Calendar: event.CalendarName}
 					if event.Editable() {
-						entry.ID, entry.Repeats = event.ID, event.Rule != ""
+						entry.ID, entry.RRule, entry.Alerts = event.ID, event.Rule, minutesOf(event.Alerts)
 					}
 					if event.AllDay {
 						entry.Start = occurrence.Start.Format(time.DateOnly)
@@ -116,10 +120,10 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				return out, nil
 			})
 		AddTool(server, &mcp.Tool{Name: AddCalendarEventTool, Annotations: Changes,
-			Description: "在主人的日历里记一个安排（App、网页的日历里看得到）。主人说「记一下 12 月 1 日要去公司」「下周三下午三点看牙医」" +
-				"「帮我把这个放进日历」这类哪天要做什么、几点有什么事的时候用。全天的填 date；有钟点的填 start（知道结束就填 end）。" +
-				"主人说了要提前提醒才填 alert_minutes（到时在终端和手机上响）；没说就不填，只记在日历上。" +
-				"「十分钟后叫我」「每天提醒我吃药」这种到点要你说出来的话用定提醒的工具。记好后简短告诉主人记在了哪一天。"},
+			Description: "在主人的日历里记一个安排（App 里看得到）：哪天要做什么、几点有什么事都记在这里，例如「下周三下午三点看牙医」。" +
+				"到点要你说一句话的（「十分钟后叫我」）用 " + SetReminderTool + "；没有日子、以后用得上的事用 " + RememberTool + "。" +
+				"全天的填 date，有钟点的填 start。提醒：主人说了提前多久填 alert_minutes（" + calendar.AllDayAlertBaseNote + "）；明说不用提醒填 no_alert；没说都不填，会按默认的补。" +
+				"要紧的细节（带医保卡）写进 notes。" + calendarResultNote},
 			func(ctx context.Context, in addCalendarEventInput) (calendarEventOutput, error) {
 				if !brain.VoiceVerifiedFrom(ctx) {
 					return calendarEventOutput{}, errCalendarNotVerified
@@ -128,15 +132,30 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				if err != nil {
 					return calendarEventOutput{}, brain.InvalidArguments(err)
 				}
-				event, err := events.Create(ctx, brain.SpeakerFrom(ctx), input)
-				logger.Info("记日程", "id", event.ID, "all_day", input.AllDay, "repeats", input.Rule != "", "alerts", len(input.Alerts), "err", err)
-				if errors.Is(err, calendar.ErrInvalid) {
+				input.Language = brain.LanguageFrom(ctx)
+				saved, err := events.Add(ctx, brain.SpeakerFrom(ctx), input)
+				logger.Info("记日程", "id", saved.Event.ID, "all_day", input.AllDay, "repeats", input.Rule != "", "alerts", len(saved.Event.Alerts),
+					"conflicts", len(saved.Conflicts), "err", err)
+				if err != nil {
+					return calendarEventOutput{}, calendarFailure(err)
+				}
+				return savedView(saved, location), nil
+			})
+		AddTool(server, &mcp.Tool{Name: UpdateCalendarEventTool, Annotations: Changes,
+			Description: "改 haro 记的一个安排：id 用 " + ListCalendarTool + "、记日程结果里的，只填要改的几项（改开始、没填结束的，时长不变）。" +
+				"手机日历同步进来的没有 id，改不了：请主人在手机日历里改。重复的安排必须填 scope 和 at；主人没说清是只改这一次还是以后都改，先问他，不要自己定。" +
+				"挪到别的星期几、以后都改的，rrule 也一起给。" + calendarResultNote + "只改了几次的会另建一条，之后用结果里的新 id。"},
+			func(ctx context.Context, in updateCalendarEventInput) (calendarEventOutput, error) {
+				patch, scope, err := in.patch()
+				if err != nil {
 					return calendarEventOutput{}, brain.InvalidArguments(err)
 				}
+				saved, err := events.Edit(ctx, brain.SpeakerFrom(ctx), in.ID, patch, scope)
+				logger.Info("改日程", "id", in.ID, "scope", scope.Kind, "now", saved.Event.ID, "conflicts", len(saved.Conflicts), "err", err)
 				if err != nil {
-					return calendarEventOutput{}, err
+					return calendarEventOutput{}, calendarFailure(err)
 				}
-				return calendarEventOutput{Event: eventView(event, location)}, nil
+				return savedView(saved, location), nil
 			})
 		AddTool(server, &mcp.Tool{Name: DeleteCalendarEventTool, Annotations: Destructive,
 			Description: "按编号删 haro 记的一个安排。先用 " + ListCalendarTool + " 找到 id（手机系统日历同步进来的没有 id，删不了，请主人在手机上删）。" +
@@ -149,19 +168,30 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				}
 				err = events.Delete(ctx, brain.SpeakerFrom(ctx), in.ID, scope)
 				logger.Info("删日程", "id", in.ID, "scope", scope.Kind, "err", err)
-				switch {
-				case errors.Is(err, calendar.ErrNotFound):
-					return deleteCalendarEventOutput{}, brain.InvalidArguments(errors.New("没有这个编号的日程：先用 " + ListCalendarTool + " 找到 id"))
-				case errors.Is(err, calendar.ErrReadOnly):
-					return deleteCalendarEventOutput{}, brain.InvalidArguments(errors.New("这是手机系统日历同步进来的安排，haro 删不了：请主人在手机上删"))
-				case errors.Is(err, calendar.ErrInvalid):
-					return deleteCalendarEventOutput{}, brain.InvalidArguments(err)
-				case err != nil:
-					return deleteCalendarEventOutput{}, err
+				if err != nil {
+					return deleteCalendarEventOutput{}, calendarFailure(err)
 				}
 				return deleteCalendarEventOutput{Deleted: true}, nil
 			})
 	}
+}
+
+// calendarResultNote 是记、改日程的结果怎么跟主人说。
+const calendarResultNote = "说完办了什么，再按结果顺口说会在什么时候提醒（next_alerts，没有就是不提醒）、和哪些安排时间撞了（conflicts；照样记下了）。"
+
+// calendarFailure 把日历的错误换成交给模型的：编号不对、参数不合规的叫它改正再调。
+func calendarFailure(err error) error {
+	switch {
+	case errors.Is(err, calendar.ErrNotFound):
+		return brain.InvalidArguments(errors.New("没有这个编号的日程：先用 " + ListCalendarTool + " 找到 id"))
+	case errors.Is(err, calendar.ErrReadOnly):
+		return brain.InvalidArguments(errors.New("这是手机系统日历同步进来的安排，haro 动不了：请主人在手机日历里改"))
+	case errors.Is(err, calendar.ErrScopeNeeded):
+		return brain.InvalidArguments(errors.New("这是重复的，要填 scope：主人没说清是只改这一次还是以后都改的话，先问他"))
+	case errors.Is(err, calendar.ErrInvalid):
+		return brain.InvalidArguments(err)
+	}
+	return err
 }
 
 // listedAt 是一次的日期和钟点（全天的只有日期），当地时间。
@@ -175,54 +205,142 @@ func listedAt(occurrence calendar.Occurrence, location *time.Location) string {
 // errCalendarNotVerified：记日程和定提醒一样，只认声纹认出的本人（App 里打字的是登录的本人）。
 var errCalendarNotVerified = errors.New("这句话没认出是登记过的人说的：只有本人的声音能往日历里记安排。照实告诉主人，请他再说一次")
 
-type addCalendarEventInput struct {
-	Title        string `json:"title" jsonschema:"安排的标题：简短，用主人说话的语言（例如「去公司」「看牙医」）"`
-	Date         string `json:"date,omitempty" jsonschema:"全天的安排：哪一天（YYYY-MM-DD）。和 start 二选一"`
-	EndDate      string `json:"end_date,omitempty" jsonschema:"全天的安排连着好几天时：最后一天（YYYY-MM-DD，含这一天）；只有一天不填"`
-	Start        string `json:"start,omitempty" jsonschema:"有钟点的安排：开始（RFC 3339，带时区偏移，例如 2026-12-03T15:00:00+09:00）。和 date 二选一"`
-	End          string `json:"end,omitempty" jsonschema:"有钟点的安排：结束（RFC 3339，带时区偏移）；主人没说就不填"`
-	Location     string `json:"location,omitempty" jsonschema:"地点（主人说了才填）"`
-	Notes        string `json:"notes,omitempty" jsonschema:"备注（主人说了要记的细节）"`
-	RRule        string `json:"rrule,omitempty" jsonschema:"重复的安排：RFC 5545 的重复规则一行（例如 FREQ=WEEKLY;BYDAY=WE）；一次的不填"`
-	AlertMinutes []int  `json:"alert_minutes,omitempty" jsonschema:"主人要提前提醒时：提前几分钟（0 = 到点时，可以有几个）；主人没说就不填"`
+// calendarTime 是日程的时间写法：全天的填日期，有钟点的填时刻（记、改共用）。
+type calendarTime struct {
+	Date    string `json:"date,omitempty" jsonschema:"全天的：哪一天（YYYY-MM-DD）。和 start 二选一"`
+	EndDate string `json:"end_date,omitempty" jsonschema:"全天连着好几天的：最后一天（含）"`
+	Start   string `json:"start,omitempty" jsonschema:"有钟点的：开始（RFC 3339，带时区偏移，例如 2026-12-03T15:00:00+09:00）"`
+	End     string `json:"end,omitempty" jsonschema:"有钟点的：结束（同上）；主人没说就不填"`
 }
 
-// calendarInput 把参数换成日程：date、start 正好一个；全天的日期按那一天（结束是最后一天的第二天）；提醒在终端、手机都响。
-func (in addCalendarEventInput) calendarInput() (calendar.Input, error) {
-	input := calendar.Input{Title: in.Title, Location: in.Location, Notes: in.Notes, Rule: in.RRule}
+// when 把写法换成开始、结束：没写的是零值。
+func (in calendarTime) when() (calendar.When, error) {
+	var when calendar.When
+	var err error
 	switch {
-	case (in.Date == "") == (in.Start == ""):
-		return calendar.Input{}, errors.New("date（全天）、start（有钟点）正好填一个")
-	case in.Date != "":
-		day, err := time.Parse(time.DateOnly, in.Date)
-		if err != nil {
-			return calendar.Input{}, errors.New("date 要写成 YYYY-MM-DD")
+	case (in.Date != "" || in.EndDate != "") && (in.Start != "" || in.End != ""):
+		return when, errors.New("全天的填 date、end_date，有钟点的填 start、end，不要混着填")
+	case in.Date != "" || in.EndDate != "":
+		when.AllDay = true
+		if in.Date != "" {
+			if when.Start, err = time.Parse(time.DateOnly, in.Date); err != nil {
+				return when, errors.New("date 要写成 YYYY-MM-DD")
+			}
 		}
-		input.AllDay, input.Start, input.End = true, day, day.AddDate(0, 0, 1)
 		if in.EndDate != "" {
 			last, err := time.Parse(time.DateOnly, in.EndDate)
-			if err != nil || last.Before(day) {
-				return calendar.Input{}, errors.New("end_date 要写成 YYYY-MM-DD，而且不早于 date")
+			if err != nil || last.Before(when.Start) {
+				return when, errors.New("end_date 要写成 YYYY-MM-DD，而且不早于 date")
 			}
-			input.End = last.AddDate(0, 0, 1)
+			when.End = last.AddDate(0, 0, 1)
 		}
 	default:
-		start, err := time.Parse(time.RFC3339, in.Start)
-		if err != nil {
-			return calendar.Input{}, errors.New("start 要是 RFC 3339 的时间、带时区偏移")
+		if in.Start != "" {
+			if when.Start, err = time.Parse(time.RFC3339, in.Start); err != nil {
+				return when, errors.New("start 要是 RFC 3339 的时间、带时区偏移")
+			}
 		}
-		input.Start, input.End = start, start
 		if in.End != "" {
-			if input.End, err = time.Parse(time.RFC3339, in.End); err != nil {
-				return calendar.Input{}, errors.New("end 要是 RFC 3339 的时间、带时区偏移")
+			if when.End, err = time.Parse(time.RFC3339, in.End); err != nil {
+				return when, errors.New("end 要是 RFC 3339 的时间、带时区偏移")
 			}
 		}
 	}
-	for _, minutes := range in.AlertMinutes {
-		input.Alerts = append(input.Alerts, time.Duration(minutes)*time.Minute)
+	return when, nil
+}
+
+type addCalendarEventInput struct {
+	Title string `json:"title" jsonschema:"标题：简短，用主人说话的语言（例如「看牙医」）"`
+	calendarTime
+	Location          string `json:"location,omitempty" jsonschema:"地点（主人说了才填）"`
+	Notes             string `json:"notes,omitempty" jsonschema:"备注（主人说了要记的细节）"`
+	RRule             string `json:"rrule,omitempty" jsonschema:"重复的：RFC 5545 的重复规则一行（例如 FREQ=WEEKLY;BYDAY=WE）"`
+	AlertMinutes      []int  `json:"alert_minutes,omitempty" jsonschema:"主人说了提前多久提醒：提前几分钟（0 = 到点时，可以有几个）"`
+	NoAlert           bool   `json:"no_alert,omitempty" jsonschema:"主人明说不用提醒"`
+	ExtraAlertMinutes []int  `json:"extra_alert_minutes,omitempty" jsonschema:"主人没说提醒，但要准备或出远门：你觉得该在默认的之外再早提醒一次时填"`
+}
+
+// calendarInput 把参数换成日程：date、start 正好一个（没说结束的，全天是一天、有钟点的没有时长）；提醒在终端、手机都响。
+func (in addCalendarEventInput) calendarInput() (calendar.Input, error) {
+	if (in.Date == "") == (in.Start == "") {
+		return calendar.Input{}, errors.New("date（全天）、start（有钟点）正好填一个")
 	}
-	input.AlertTerminal, input.AlertPhone = len(input.Alerts) > 0, len(input.Alerts) > 0
+	when, err := in.when()
+	if err != nil {
+		return calendar.Input{}, err
+	}
+	input := calendar.Input{Title: in.Title, Location: in.Location, Notes: in.Notes, Rule: in.RRule, Start: when.Start, End: when.End, AllDay: when.AllDay}
+	if input.End.IsZero() {
+		input.End = input.Start // 全天的由日历补成一天
+	}
+	said := len(in.AlertMinutes) > 0
+	switch {
+	case said && in.NoAlert, len(in.ExtraAlertMinutes) > 0 && (said || in.NoAlert):
+		return calendar.Input{}, errors.New("alert_minutes（主人说了提前多久）、no_alert（明说不用）、extra_alert_minutes（没说、你想多加一次）只能填一个")
+	case said:
+		input.Alerts, input.AlertTerminal, input.AlertPhone = leadsOf(in.AlertMinutes), true, true
+	case !in.NoAlert:
+		input.Alerts, input.DefaultAlerts = leadsOf(in.ExtraAlertMinutes), true
+	}
 	return input, nil
+}
+
+func leadsOf(minutes []int) []time.Duration {
+	var leads []time.Duration
+	for _, minute := range minutes {
+		leads = append(leads, time.Duration(minute)*time.Minute)
+	}
+	return leads
+}
+
+func minutesOf(leads []time.Duration) []int {
+	var minutes []int
+	for _, lead := range leads {
+		minutes = append(minutes, int(lead/time.Minute))
+	}
+	return minutes
+}
+
+type updateCalendarEventInput struct {
+	ID    string `json:"id" jsonschema:"日程的编号"`
+	Scope string `json:"scope,omitempty" jsonschema:"重复的改哪几次：this 只这一次、future 这一次和以后、all 整个系列"`
+	At    string `json:"at,omitempty" jsonschema:"重复的：说的是哪一次，照查日程结果里那一次的 start 原样填；新的时间也按这一次的写"`
+	Title string `json:"title,omitempty" jsonschema:"新的标题"`
+	calendarTime
+	Location     *string `json:"location,omitempty" jsonschema:"新的地点；空串 = 去掉"`
+	Notes        *string `json:"notes,omitempty" jsonschema:"新的备注（整段换掉，原来的要留就一起写上）；空串 = 去掉"`
+	RRule        *string `json:"rrule,omitempty" jsonschema:"新的重复规则；空串 = 不再重复"`
+	AlertMinutes []int   `json:"alert_minutes,omitempty" jsonschema:"提醒改成提前几分钟（整组换掉）"`
+	NoAlert      bool    `json:"no_alert,omitempty" jsonschema:"不用提醒了"`
+}
+
+// patch 把参数换成要改的几项和管到哪；一项都没给时报错。
+func (in updateCalendarEventInput) patch() (calendar.Patch, calendar.Scope, error) {
+	scope, err := scopeOf(in.Scope, in.At)
+	if err != nil {
+		return calendar.Patch{}, scope, err
+	}
+	patch := calendar.Patch{Location: in.Location, Notes: in.Notes, Rule: in.RRule}
+	if in.Title != "" {
+		patch.Title = &in.Title
+	}
+	if in.calendarTime != (calendarTime{}) {
+		when, err := in.when()
+		if err != nil {
+			return patch, scope, err
+		}
+		patch.When = &when
+	}
+	switch leads := leadsOf(in.AlertMinutes); {
+	case len(leads) > 0 && in.NoAlert:
+		return patch, scope, errors.New("alert_minutes 和 no_alert 只能填一个")
+	case len(leads) > 0 || in.NoAlert:
+		patch.Alerts = &leads
+	}
+	if patch == (calendar.Patch{}) {
+		return patch, scope, errors.New("要改什么没有填")
+	}
+	return patch, scope, nil
 }
 
 type calendarEventJSON struct {
@@ -238,7 +356,31 @@ type calendarEventJSON struct {
 }
 
 type calendarEventOutput struct {
-	Event calendarEventJSON `json:"event"`
+	Event      calendarEventJSON  `json:"event"`
+	NextAlerts []string           `json:"next_alerts,omitempty"` // 接下来各在什么时候提醒（每个提醒的下一次）
+	Conflicts  []calendarConflict `json:"conflicts,omitempty"`   // 时间撞上的安排
+}
+
+type calendarConflict struct {
+	Title    string `json:"title"`
+	Start    string `json:"start"`
+	End      string `json:"end,omitempty"`
+	Calendar string `json:"calendar,omitempty"` // 从哪个系统日历同步进来的
+}
+
+func savedView(saved calendar.Saved, location *time.Location) calendarEventOutput {
+	out := calendarEventOutput{Event: eventView(saved.Event, location)}
+	for _, at := range saved.NextAlerts {
+		out.NextAlerts = append(out.NextAlerts, at.In(location).Format(time.RFC3339))
+	}
+	for _, conflict := range saved.Conflicts {
+		view := calendarConflict{Title: conflict.Title, Start: conflict.Start.In(location).Format(time.RFC3339), Calendar: conflict.Calendar}
+		if conflict.End.After(conflict.Start) {
+			view.End = conflict.End.In(location).Format(time.RFC3339)
+		}
+		out.Conflicts = append(out.Conflicts, view)
+	}
+	return out
 }
 
 func eventView(event calendar.Event, location *time.Location) calendarEventJSON {
@@ -254,9 +396,7 @@ func eventView(event calendar.Event, location *time.Location) calendarEventJSON 
 			view.End = event.End.In(location).Format(time.RFC3339)
 		}
 	}
-	for _, lead := range event.Alerts {
-		view.AlertMinutes = append(view.AlertMinutes, int(lead/time.Minute))
-	}
+	view.AlertMinutes = minutesOf(event.Alerts)
 	return view
 }
 
@@ -266,22 +406,32 @@ type deleteCalendarEventInput struct {
 	At    string `json:"at,omitempty" jsonschema:"scope 是 this、future 时：那一次的 start（照查日程的结果原样填）"`
 }
 
-// scope 把参数换成删到哪：this、future 要带那一次的开始（定时的是 RFC 3339，全天的是日期）。
+// scope 是删到哪；不填 = 整个都删。
 func (in deleteCalendarEventInput) scope() (calendar.Scope, error) {
-	switch in.Scope {
-	case "", calendar.ScopeAll:
-		return calendar.Scope{Kind: calendar.ScopeAll}, nil
-	case calendar.ScopeThis, calendar.ScopeFuture:
+	return scopeOf(cmp.Or(in.Scope, calendar.ScopeAll), in.At)
+}
+
+// scopeOf 把参数换成管到哪：this、future 要带那一次的开始（定时的是 RFC 3339，全天的是日期），all 可以带。
+func scopeOf(kind, at string) (calendar.Scope, error) {
+	scope := calendar.Scope{Kind: kind}
+	switch kind {
+	case "", calendar.ScopeAll, calendar.ScopeThis, calendar.ScopeFuture:
 	default:
-		return calendar.Scope{}, errors.New("scope 只能是 this、future，或者不填（整个都删）")
+		return scope, errors.New("scope 只能是 this、future、all")
 	}
-	if at, err := time.Parse(time.RFC3339, in.At); err == nil {
-		return calendar.Scope{Kind: in.Scope, At: at}, nil
+	if at == "" {
+		if kind == calendar.ScopeThis || kind == calendar.ScopeFuture {
+			return scope, errors.New("scope 是 this、future 时 at 要填那一次的 start（照查日程的结果原样填）")
+		}
+		return scope, nil
 	}
-	if day, err := time.Parse(time.DateOnly, in.At); err == nil {
-		return calendar.Scope{Kind: in.Scope, At: day}, nil
+	var err error
+	if scope.At, err = time.Parse(time.RFC3339, at); err != nil {
+		if scope.At, err = time.Parse(time.DateOnly, at); err != nil {
+			return scope, errors.New("at 要照查日程结果里那一次的 start 原样填")
+		}
 	}
-	return calendar.Scope{}, errors.New("scope 是 this、future 时 at 要填那一次的 start（照查日程的结果原样填）")
+	return scope, nil
 }
 
 type deleteCalendarEventOutput struct {

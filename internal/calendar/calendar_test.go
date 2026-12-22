@@ -54,7 +54,8 @@ func newFixtureAt(t *testing.T, location *time.Location, path string) *fixture {
 	f := &fixture{now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC), reminders: reminderStore}
 	clock := func() time.Time { return f.now }
 	f.scheduler = reminders.NewScheduler(reminderStore, silentAnnouncer{}, reminders.SchedulerOptions{Location: location, Now: clock}, quiet)
-	f.calendar = NewService(store, Options{Scheduler: f.scheduler, Location: location, Now: clock, Logger: quiet, Phrases: phrases.Say})
+	f.calendar = NewService(store, Options{Scheduler: f.scheduler, Location: location, Now: clock, Logger: quiet, Phrases: phrases.Say,
+		Defaults: DefaultAlerts{Lead: time.Hour, AllDayDays: 1, AllDayTime: 20 * time.Hour}, Conflicts: ConflictLimits{Days: 60, Listed: 3}})
 	f.scheduler.UseEvents(f.calendar)
 	f.desk = ReminderDesk{Calendar: f.calendar, Scheduler: f.scheduler}
 	return f

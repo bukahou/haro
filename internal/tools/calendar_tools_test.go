@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,13 @@ import (
 
 func newCalendarBox(t *testing.T) *Toolbox {
 	t.Helper()
-	ctx := context.Background()
+	return newCalendarBoxAt(t, time.Date(2026, 11, 29, 23, 0, 0, 0, time.FixedZone("JST", 9*3600)))
+}
+
+// newCalendarBoxAt 是日程、提醒的工具，和线上一样接在一起；现在是 now（时区也按它）。
+func newCalendarBoxAt(t *testing.T, now time.Time) *Toolbox {
+	t.Helper()
+	ctx, location := context.Background(), now.Location()
 	reminderStore, err := reminders.OpenSQLite(ctx, "")
 	if err != nil {
 		t.Fatal(err)
@@ -25,13 +32,17 @@ func newCalendarBox(t *testing.T) *Toolbox {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	tokyo := time.FixedZone("JST", 9*3600)
-	now := func() time.Time { return time.Date(2026, 11, 29, 23, 0, 0, 0, tokyo) }
-	scheduler := reminders.NewScheduler(reminderStore, nobody{}, reminders.SchedulerOptions{Location: tokyo, Now: now}, quietLogger)
-	service := calendar.NewService(store, calendar.Options{Scheduler: scheduler, Location: tokyo, Now: now, Logger: quietLogger,
-		Phrases: func(_, _ string, values map[string]string) string { return values["title"] }})
+	phrases, err := brain.LoadPhrases("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := func() time.Time { return now }
+	scheduler := reminders.NewScheduler(reminderStore, nobody{}, reminders.SchedulerOptions{Location: location, Now: clock}, quietLogger)
+	service := calendar.NewService(store, calendar.Options{Scheduler: scheduler, Location: location, Now: clock, Logger: quietLogger, Phrases: phrases.Say,
+		Defaults: calendar.DefaultAlerts{Lead: time.Hour, AllDayDays: 1, AllDayTime: 20 * time.Hour}, Conflicts: calendar.ConflictLimits{Days: 60, Listed: 3}})
 	scheduler.UseEvents(service)
-	box, err := NewToolbox(ctx, quietLogger, CalendarTools(service, tokyo, quietLogger))
+	box, err := NewToolbox(ctx, quietLogger, CalendarTools(service, location, quietLogger),
+		ReminderTools(calendar.ReminderDesk{Calendar: service, Scheduler: scheduler}, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,8 +61,8 @@ func TestAddCalendarEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if office.Event.Start != "2026-12-01" || !office.Event.AllDay || office.Event.End != "" || office.Event.AlertMinutes != nil {
-		t.Errorf("全天、一天、不响：%+v", office.Event)
+	if office.Event.Start != "2026-12-01" || !office.Event.AllDay || office.Event.End != "" {
+		t.Errorf("全天、一天：%+v", office.Event)
 	}
 	trip, err := callJSONWith[calendarEventOutput](t, ownerTurn(), box, AddCalendarEventTool,
 		map[string]any{"title": "出差", "date": "2026-12-02", "end_date": "2026-12-04"})
@@ -88,8 +99,104 @@ func TestAddCalendarEvent(t *testing.T) {
 	for _, entry := range listed.Entries {
 		titles[entry.Title] = entry
 	}
-	if titles["去公司"].ID != office.Event.ID || !titles["健身"].Repeats || titles["看牙医"].Location != "车站前" {
+	if titles["去公司"].ID != office.Event.ID || titles["健身"].RRule == "" || titles["看牙医"].Location != "车站前" {
 		t.Errorf("查得到、带编号：%+v", listed.Entries)
+	}
+}
+
+// 没说提醒的按默认补、说清会在什么时候响；明说不用的不加；要出远门的多加一次；说了几种的叫模型改。提醒按主人说话的语言说。
+func TestAddCalendarEventAlerts(t *testing.T) {
+	box := newCalendarBox(t)
+	trip := func(extra map[string]any) map[string]any {
+		arguments := map[string]any{"title": "看牙医", "start": "2026-12-03T15:00:00+09:00"}
+		for key, value := range extra {
+			arguments[key] = value
+		}
+		return arguments
+	}
+	for name, c := range map[string]struct {
+		arguments map[string]any
+		minutes   []int
+		next      []string
+	}{
+		"没说":     {trip(nil), []int{60}, []string{"2026-12-03T14:00:00+09:00"}},
+		"空的算没说":  {trip(map[string]any{"alert_minutes": []int{}}), []int{60}, []string{"2026-12-03T14:00:00+09:00"}},
+		"不用提醒":   {trip(map[string]any{"no_alert": true}), nil, nil},
+		"提前半小时":  {trip(map[string]any{"alert_minutes": []int{30}}), []int{30}, []string{"2026-12-03T14:30:00+09:00"}},
+		"多加前一天的": {trip(map[string]any{"extra_alert_minutes": []int{1440}}), []int{60, 1440}, []string{"2026-12-02T15:00:00+09:00", "2026-12-03T14:00:00+09:00"}},
+		"全天的":    {map[string]any{"title": "交房租", "date": "2026-12-03"}, []int{240}, []string{"2026-12-02T20:00:00+09:00"}},
+	} {
+		out, err := callJSONWith[calendarEventOutput](t, brain.WithLanguage(ownerTurn(), "ja"), box, AddCalendarEventTool, c.arguments)
+		if err != nil || !slices.Equal(out.Event.AlertMinutes, c.minutes) || !slices.Equal(out.NextAlerts, c.next) {
+			t.Errorf("%s：%+v %v", name, out, err)
+		}
+	}
+	for name, extra := range map[string]map[string]any{
+		"又说了又不用": {"alert_minutes": []int{30}, "no_alert": true},
+		"又说了又多加": {"alert_minutes": []int{30}, "extra_alert_minutes": []int{60}},
+		"不用又多加":  {"no_alert": true, "extra_alert_minutes": []int{60}},
+	} {
+		if _, err := callJSONWith[calendarEventOutput](t, ownerTurn(), box, AddCalendarEventTool, trip(extra)); !errors.Is(err, brain.ErrInvalidArguments) {
+			t.Errorf("%s：%v", name, err)
+		}
+	}
+	listed, err := callJSONWith[reminderListOutput](t, ownerTurn(), box, ListRemindersTool, map[string]any{})
+	if err != nil || !slices.ContainsFunc(listed.Reminders, func(r reminderJSON) bool {
+		return r.Text == "看牙医まで、あと1時間です。" && r.EventID != ""
+	}) {
+		t.Errorf("提醒按日语说：%+v %v", listed.Reminders, err)
+	}
+}
+
+// 改日程：只改给了的；撞了的说出来；重复的不带范围退回、叫模型先问主人；只改一次的给新编号；没给要改什么、编号不对的退回。
+func TestUpdateCalendarEvent(t *testing.T) {
+	box := newCalendarBox(t)
+	add := func(arguments map[string]any) calendarEventJSON {
+		t.Helper()
+		out, err := callJSONWith[calendarEventOutput](t, ownerTurn(), box, AddCalendarEventTool, arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Event
+	}
+	update := func(arguments map[string]any) (calendarEventOutput, error) {
+		return callJSONWith[calendarEventOutput](t, ownerTurn(), box, UpdateCalendarEventTool, arguments)
+	}
+	dentist := add(map[string]any{"title": "看牙医", "start": "2026-12-03T15:00:00+09:00", "end": "2026-12-03T16:00:00+09:00", "location": "车站前", "notes": "空腹"})
+	add(map[string]any{"title": "接孩子", "start": "2026-12-04T17:30:00+09:00"})
+	moved, err := update(map[string]any{"id": dentist.ID, "start": "2026-12-04T17:00:00+09:00", "location": ""})
+	if err != nil || moved.Event.ID != dentist.ID || moved.Event.End != "2026-12-04T18:00:00+09:00" || moved.Event.Location != "" || moved.Event.Notes != "空腹" ||
+		!slices.Equal(moved.NextAlerts, []string{"2026-12-04T16:00:00+09:00"}) {
+		t.Errorf("挪到 4 号五点、去掉地点：%+v %v", moved, err)
+	}
+	if len(moved.Conflicts) != 1 || moved.Conflicts[0].Title != "接孩子" || moved.Conflicts[0].Start != "2026-12-04T17:30:00+09:00" {
+		t.Errorf("撞了接孩子：%+v", moved.Conflicts)
+	}
+	meeting := add(map[string]any{"title": "例会", "start": "2026-12-03T10:00:00+09:00", "rrule": "FREQ=WEEKLY;BYDAY=TH"})
+	later := map[string]any{"id": meeting.ID, "start": "2026-12-10T16:00:00+09:00"}
+	if _, err := update(later); !errors.Is(err, brain.ErrInvalidArguments) || !strings.Contains(err.Error(), "先问他") {
+		t.Errorf("没说只改这一次还是以后都改：%v", err)
+	}
+	later["scope"], later["at"] = "all", "2026-12-10T10:00:00+09:00"
+	if all, err := update(later); err != nil || all.Event.Start != "2026-12-03T16:00:00+09:00" || all.Event.ID != meeting.ID {
+		t.Errorf("以后都改到四点，3 号那次也还在：%+v %v", all.Event, err)
+	}
+	once, err := update(map[string]any{"id": meeting.ID, "scope": "this", "at": "2026-12-10T16:00:00+09:00", "title": "例会（带材料）"})
+	if err != nil || once.Event.ID == meeting.ID || once.Event.RRule != "" || once.Event.Start != "2026-12-10T16:00:00+09:00" {
+		t.Errorf("只改一次的另建一条：%+v %v", once.Event, err)
+	}
+	for name, arguments := range map[string]map[string]any{
+		"没有的编号":      {"id": "nope", "title": "x"},
+		"没说改什么":      {"id": dentist.ID},
+		"全天、钟点混着填":   {"id": dentist.ID, "date": "2026-12-04", "start": "2026-12-04T10:00:00+09:00"},
+		"又提醒又不提醒":    {"id": dentist.ID, "alert_minutes": []int{5}, "no_alert": true},
+		"挪到别的星期没给规则": {"id": meeting.ID, "scope": "all", "at": "2026-12-17T16:00:00+09:00", "start": "2026-12-18T16:00:00+09:00"},
+		"没有那一次":      {"id": meeting.ID, "scope": "all", "at": "2026-12-18T16:00:00+09:00", "start": "2026-12-18T17:00:00+09:00"},
+		"scope 写错":   {"id": meeting.ID, "scope": "next", "at": "2026-12-17T16:00:00+09:00", "title": "x"},
+	} {
+		if _, err := update(arguments); !errors.Is(err, brain.ErrInvalidArguments) {
+			t.Errorf("%s：%v", name, err)
+		}
 	}
 }
 

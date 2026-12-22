@@ -150,9 +150,13 @@ func (s *Service) ringsAgain(event Event) (bool, error) {
 }
 
 // save 在一个事务里存下一次改动动到的几条日程（events，第一条是主要的），连同改动记录：要么都存下，要么都不动。actor 是做的人；
-// original 是动之前的那条，scope 是管到哪（重复的日程才记）。终端的提醒由调用方在之后重新挂。
-func (s *Service) save(ctx context.Context, actor string, action changes.Action, original Event, scope Scope, events ...Event) (changes.Change, error) {
+// original 是动之前的那条，scope 是管到哪（重复的日程才记），conflicts 是当时和哪些撞了（一起记下）。终端的提醒由调用方在之后重新挂。
+func (s *Service) save(ctx context.Context, actor string, action changes.Action, original Event, scope Scope, conflicts []Conflict,
+	events ...Event) (changes.Change, error) {
 	about := changes.About{Person: original.Person, Actor: actor, Kind: kindOf(original), Action: action}
+	if len(conflicts) > 0 {
+		about.Extra = changeExtra{Conflicts: conflicts}
+	}
 	if original.Rule != "" {
 		about.Scope = scope.Kind
 	}

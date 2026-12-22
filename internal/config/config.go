@@ -73,6 +73,19 @@ func (s *FrameSize) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// ClockTime 是「时:分」写法的钟点配置（24 小时制，例如 20:00）：从 0 点起多久。
+type ClockTime time.Duration
+
+// UnmarshalText 解析「时:分」；写错时报错（启动失败）。
+func (c *ClockTime) UnmarshalText(text []byte) error {
+	at, err := time.Parse("15:04", string(text))
+	if err != nil {
+		return fmt.Errorf("钟点要写成「时:分」，例如 20:00，现在是 %q", text)
+	}
+	*c = ClockTime(time.Duration(at.Hour())*time.Hour + time.Duration(at.Minute())*time.Minute)
+	return nil
+}
+
 // Common 是终端和服务端都用的配置。
 type Common struct {
 	// RemovedSettingNotes 是环境里还写着、但已经删掉的配置项的提醒（不从环境变量读；启动时写进日志）
@@ -248,6 +261,15 @@ type ServerSettings struct {
 	NotesDB           string `env:"HARO_NOTES_DB"`                           // 记事与记忆（v10：记事已并进记忆）、提醒的存储：SQLite 文件路径（服务端直接连）
 	// 列出记忆、没法按意思找时交给模型挑的最多条数（新的在前）；超过时结果里写明一共几条、只给了几条
 	NotesListLimit int `env:"HARO_NOTES_LIST_LIMIT" envDefault:"200"`
+
+	// 对话里记日程、主人没说要不要提醒时按默认补（App 手动新建时用同一套）：有钟点的提前多久，不到这么久就开始的改成开始时；
+	// 全天的在前几天的几点
+	DefaultAlertLead       time.Duration `env:"HARO_DEFAULT_ALERT_LEAD" envDefault:"1h"`
+	DefaultAllDayAlertDays int           `env:"HARO_DEFAULT_ALL_DAY_ALERT_DAYS" envDefault:"1"`
+	DefaultAllDayAlertTime ClockTime     `env:"HARO_DEFAULT_ALL_DAY_ALERT_TIME" envDefault:"20:00"`
+	// 记、改日程时找时间撞上的：重复的往后看几天、最多列几条
+	CalendarConflictDays  int `env:"HARO_CALENDAR_CONFLICT_DAYS" envDefault:"60"`
+	CalendarConflictLimit int `env:"HARO_CALENDAR_CONFLICT_LIMIT" envDefault:"3"`
 	// 长期记忆按意思找（v10）：OpenAI 兼容的嵌入接口的根（集群里是 Text Embeddings Inference，例如 http://host/v1）。
 	// 不设 = 不按意思找（照样能记、列、忘、恢复；「查」只给最近记的，以前的对话查不了）。环境相关：没有默认值
 	EmbeddingURL    string `env:"HARO_EMBEDDING_URL"`
@@ -461,7 +483,7 @@ func (settings TerminalSettings) validateTerminal() error {
 // validateBrain 校验服务端的配置。判断说完、唤醒词要用到的模型由服务端（haro-asr）加载，所以也在这里看。
 func (settings ServerSettings) validateBrain() error {
 	for _, validate := range []func() error{settings.validateCommon, settings.validateSpeech, settings.validateModels,
-		settings.validateSpending, settings.validateWeather, settings.validateStorage, settings.validateConversation,
+		settings.validateSpending, settings.validateWeather, settings.validateStorage, settings.validateCalendar, settings.validateConversation,
 		settings.validateResearch, settings.validateListen, settings.validateToolGroups, settings.validateAppAPI, settings.validateConnectors} {
 		if err := validate(); err != nil {
 			return err
@@ -615,6 +637,19 @@ func (settings ServerSettings) validateResearch() error {
 		notNegative("HARO_RESEARCH_RECHECK_TIMEOUT", settings.ResearchRecheckTimeout),
 		notNegative("HARO_RESEARCH_REVIEW_TIMEOUT", settings.ResearchReviewTimeout),
 		notNegative("HARO_RESEARCH_MAX_OUTPUT_TOKENS", settings.ResearchMaxOutputTokens), reviewer)
+}
+
+// validateCalendar 检查默认的提醒（最多提前一周，和日程的上限一样；全天的从那天 0 点往前算，不能写成当天）和找撞车的范围。
+func (settings ServerSettings) validateCalendar() error {
+	switch {
+	case settings.DefaultAlertLead < 0 || settings.DefaultAlertLead > 7*24*time.Hour:
+		return fmt.Errorf("HARO_DEFAULT_ALERT_LEAD 要在 0 到 7 天（168h）之间，现在是 %v", settings.DefaultAlertLead)
+	case settings.DefaultAllDayAlertDays < 1 || settings.DefaultAllDayAlertDays > 7:
+		return fmt.Errorf("HARO_DEFAULT_ALL_DAY_ALERT_DAYS 要在 1 到 7 之间（全天的日程提前几天提醒），现在是 %d", settings.DefaultAllDayAlertDays)
+	case settings.CalendarConflictDays < 1 || settings.CalendarConflictDays > 366:
+		return fmt.Errorf("HARO_CALENDAR_CONFLICT_DAYS 要在 1 到 366 之间，现在是 %d", settings.CalendarConflictDays)
+	}
+	return errors.Join(notNegative("HARO_CALENDAR_CONFLICT_LIMIT", settings.CalendarConflictLimit))
 }
 
 // KeptExpenses 是 HARO_DELETED_KEEP_DAYS 里账目那一类的名字（和改动记录里的类别 changes.KindExpense 同一个写法）。

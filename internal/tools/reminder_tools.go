@@ -9,12 +9,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/reminders"
 )
 
-// ReminderDesk 是提醒的工具要用的（reminders.Scheduler 实现）。
+// ReminderDesk 是提醒的工具要用的（calendar.ReminderDesk 实现：提醒存成日程）。
 type ReminderDesk interface {
 	Set(ctx context.Context, person string, request reminders.Request) (reminders.Reminder, error)
+	Update(ctx context.Context, person string, id int64, edit reminders.Edit, scope string) (reminders.Reminder, error)
 	List(ctx context.Context, person string, withCancelled bool) (reminders.Listing, error)
 	Cancel(ctx context.Context, person string, id int64) (reminders.Reminder, error)
 	Restore(ctx context.Context, person string, id int64) (reminders.Reminder, error)
@@ -26,6 +28,7 @@ type ReminderDesk interface {
 const (
 	SetReminderTool     = "set_reminder"
 	ListRemindersTool   = "list_reminders"
+	UpdateReminderTool  = "update_reminder"
 	CancelReminderTool  = "cancel_reminder"
 	RestoreReminderTool = "restore_reminder"
 )
@@ -33,7 +36,7 @@ const (
 // errNotVerified：这句话的声纹没认出是登记过的人（v9 D4 c：只有本人的声音能定、恢复提醒；取消走确认闸，闸自己会查）。
 var errNotVerified = errors.New("这句话没认出是登记过的人说的：只有本人的声音能定提醒、恢复提醒。照实告诉主人，请他再说一次")
 
-// ReminderTools 是提醒的四个工具：定、查、取消（会破坏，过确认闸）、恢复。时间由模型算好交来（多少秒以后，或带时区的
+// ReminderTools 是提醒的五个工具：定、查、改、取消（会破坏，过确认闸）、恢复。时间由模型算好交来（多少秒以后，或带时区的
 // RFC 3339），重复规则用 RFC 5545 的 RRULE；代码只校验和推算，不理解「明早」「每周一」这样的话。
 // 提醒按人记：只能查、取消、恢复自己的。
 func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
@@ -45,7 +48,7 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				"时间二选一：after_seconds（多少秒以后，「十分钟后」这种用它）；at（RFC 3339，带时区偏移，例如 2026-11-27T07:00:00+09:00，" +
 				"「明早七点」这种用它，按情况说明里现在的日期和时间算）。每天、每周这种重复的再加 rrule（RFC 5545，例如 FREQ=DAILY、" +
 				"FREQ=WEEKLY;BYDAY=MO），第一次到点的时间用 at 给。定好后简短告诉主人什么时候提醒；这不是记事，不用说「记下了」。" +
-				"只想记在日历上、不用到点说出来的安排用记日程的工具。"},
+				"哪天几点有什么事（看牙医、开会）是安排，用 " + AddCalendarEventTool + "（它会提前提醒）。"},
 			func(ctx context.Context, in setReminderInput) (reminderOutput, error) {
 				if !brain.VoiceVerifiedFrom(ctx) {
 					return reminderOutput{}, errNotVerified
@@ -54,12 +57,9 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				if in.AfterSeconds != nil {
 					request.After = time.Duration(*in.AfterSeconds) * time.Second
 				}
-				if in.At != "" {
-					at, err := time.Parse(time.RFC3339, in.At)
-					if err != nil {
-						return reminderOutput{}, brain.InvalidArguments(errors.New("at 要是 RFC 3339 的时间、带时区偏移（例如 2026-11-27T07:00:00+09:00）"))
-					}
-					request.At = at
+				var err error
+				if request.At, err = reminderTime(in.At); err != nil {
+					return reminderOutput{}, err
 				}
 				reminder, err := desk.Set(ctx, brain.SpeakerFrom(ctx), request)
 				logger.Info("定提醒", "id", reminder.ID, "err", err)
@@ -70,7 +70,8 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 			})
 		AddTool(server, &mcp.Tool{Name: ListRemindersTool, Annotations: ReadOnly,
 			Description: "列出主人在用的提醒（带编号，按下一次到点排；in_seconds 是离下一次到点还有多少秒）。" +
-				"主人问有哪些提醒、还有多久、要取消或改某个提醒时，先用它找到编号。主人要找回取消了的提醒时 include_cancelled 填 true。"},
+				"主人问有哪些提醒、还有多久、要取消或改某个提醒时，先用它找到编号。" +
+				"带 event_id 的是日程带的提醒，要改用 " + UpdateCalendarEventTool + " 改那条日程。主人要找回取消了的提醒时 include_cancelled 填 true。"},
 			func(ctx context.Context, in listRemindersInput) (reminderListOutput, error) {
 				listing, err := desk.List(ctx, brain.SpeakerFrom(ctx), in.IncludeCancelled)
 				if err != nil {
@@ -88,9 +89,42 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				}
 				return out, nil
 			})
+		AddTool(server, &mcp.Tool{Name: UpdateReminderTool, Annotations: Changes,
+			Description: "改一个在用的提醒：时间、到点说的话、重复规则，只填要改的。id 用 " + ListRemindersTool + "、定提醒结果里的；时间的写法和定提醒一样，" +
+				"是下一次改到什么时候。重复的必须填 scope；主人没说清是只改下一次还是以后都改，先问他。改好后告诉主人什么时候提醒，之后用结果里的 id。"},
+			func(ctx context.Context, in updateReminderInput) (reminderOutput, error) {
+				edit := reminders.Edit{Rule: in.RRule}
+				if in.Text != "" {
+					edit.Text = &in.Text
+				}
+				var err error
+				if edit.At, err = reminderTime(in.At); err != nil {
+					return reminderOutput{}, err
+				}
+				if in.AfterSeconds != nil {
+					if in.At != "" {
+						return reminderOutput{}, brain.InvalidArguments(errors.New("after_seconds 和 at 只能填一个"))
+					}
+					edit.At = desk.Now().Add(time.Duration(*in.AfterSeconds) * time.Second)
+				}
+				if edit == (reminders.Edit{}) {
+					return reminderOutput{}, brain.InvalidArguments(errors.New("要改什么没有填"))
+				}
+				switch in.Scope {
+				case "", calendar.ScopeThis, calendar.ScopeAll:
+				default:
+					return reminderOutput{}, brain.InvalidArguments(errors.New("scope 只能是 this（只改下一次）、all（以后都改）"))
+				}
+				reminder, err := desk.Update(ctx, brain.SpeakerFrom(ctx), in.ID, edit, in.Scope)
+				logger.Info("改提醒", "id", in.ID, "scope", in.Scope, "now", reminder.ID, "err", err)
+				if err != nil {
+					return reminderOutput{}, updateReminderFailure(err)
+				}
+				return reminderOutput{Reminder: reminderView(reminder, desk)}, nil
+			})
 		AddTool(server, &mcp.Tool{Name: CancelReminderTool, Annotations: Destructive,
 			Description: "按编号取消提醒（取消后可以恢复），一次可以取消多个。先用 " + ListRemindersTool + " 找到编号。" +
-				"结果里 not_found 是没有的编号，要如实告诉主人。要改时间的，取消旧的再定一个新的。"},
+				"结果里 not_found 是没有的编号，要如实告诉主人。"},
 			func(ctx context.Context, in cancelRemindersInput) (cancelRemindersOutput, error) {
 				if len(in.IDs) == 0 {
 					return cancelRemindersOutput{}, brain.InvalidArguments(errors.New("ids 不能为空：要说清楚取消哪几个"))
@@ -130,6 +164,42 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 	}
 }
 
+// reminderTime 解析提醒的时间；没填是零值。
+func reminderTime(text string) (time.Time, error) {
+	if text == "" {
+		return time.Time{}, nil
+	}
+	at, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return time.Time{}, brain.InvalidArguments(errors.New("at 要是 RFC 3339 的时间、带时区偏移（例如 2026-11-27T07:00:00+09:00）"))
+	}
+	return at, nil
+}
+
+// updateReminderFailure 把改提醒的错误换成交给模型的：说清该改哪个参数、该用哪个工具。
+func updateReminderFailure(err error) error {
+	switch {
+	case errors.Is(err, reminders.ErrNotFound):
+		return brain.InvalidArguments(errors.New("没有这个编号的在用的提醒：先用 " + ListRemindersTool + " 找到编号"))
+	case errors.Is(err, calendar.ErrOfEvent):
+		return brain.InvalidArguments(errors.New("这是一条日程带的提醒：用 " + UpdateCalendarEventTool + " 改那条日程（event_id）的 alert_minutes"))
+	case errors.Is(err, calendar.ErrScopeNeeded):
+		return brain.InvalidArguments(errors.New("这是重复的提醒，要填 scope：主人没说清是只改下一次还是以后都改的话，先问他"))
+	case errors.Is(err, calendar.ErrInvalid), errors.Is(err, calendar.ErrReminderEnded):
+		return brain.InvalidArguments(err)
+	}
+	return err
+}
+
+type updateReminderInput struct {
+	ID           int64   `json:"id" jsonschema:"提醒的编号"`
+	Text         string  `json:"text,omitempty" jsonschema:"新的、到点时要说的完整一句话"`
+	AfterSeconds *int64  `json:"after_seconds,omitempty" jsonschema:"改到多少秒以后（和 at 二选一）"`
+	At           string  `json:"at,omitempty" jsonschema:"改到什么时候：RFC 3339，带时区偏移"`
+	RRule        *string `json:"rrule,omitempty" jsonschema:"新的重复规则；空串 = 不再重复"`
+	Scope        string  `json:"scope,omitempty" jsonschema:"重复的改哪几次：this 只改下一次、all 以后都改"`
+}
+
 type setReminderInput struct {
 	Text         string `json:"text" jsonschema:"到点时要直接对主人说的完整一句话（主人说话的语言）"`
 	AfterSeconds *int64 `json:"after_seconds,omitempty" jsonschema:"多少秒以后提醒（和 at 二选一）"`
@@ -156,6 +226,7 @@ type reminderJSON struct {
 	NextAt      string `json:"next_at,omitempty"`    // 下一次到点；不会再到点时不写
 	InSeconds   *int64 `json:"in_seconds,omitempty"` // 离下一次到点还有多少秒（在用的才有）
 	RRule       string `json:"rrule,omitempty"`
+	EventID     string `json:"event_id,omitempty"` // 是一条日程带的提醒时：那条日程的编号
 	CancelledAt string `json:"cancelled_at,omitempty"`
 }
 
@@ -176,6 +247,9 @@ type cancelRemindersOutput struct {
 func reminderView(reminder reminders.Reminder, desk ReminderDesk) reminderJSON {
 	location := desk.Location()
 	view := reminderJSON{ID: reminder.ID, Text: reminder.Text, RRule: reminder.Rule}
+	if reminder.OfEvent {
+		view.EventID = reminder.EventID
+	}
 	if !reminder.NextAt.IsZero() {
 		view.NextAt = reminder.NextAt.In(location).Format(time.RFC3339)
 		if reminder.Active() {

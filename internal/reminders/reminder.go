@@ -29,6 +29,15 @@ type Reminder struct {
 	// EventID：属于日历里的哪条日程（这种提醒没有 Rule，下一次到点问日历）；空 = 还没收编的旧提醒
 	EventID string
 	Lead    time.Duration // 比日程开始提前多久
+	// OfEvent：是一条普通日程带的提醒，不是语音定的那种（要改去改那条日程）。日历列提醒时填
+	OfEvent bool
+}
+
+// Edit 是改一条提醒的其中几项：nil、零值 = 不动。
+type Edit struct {
+	Text *string
+	At   time.Time // 下一次改到什么时候响
+	Rule *string   // 空串 = 不再重复
 }
 
 // Repeats 表示这是重复的提醒。

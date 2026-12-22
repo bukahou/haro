@@ -51,7 +51,7 @@ func (d ReminderDesk) Set(ctx context.Context, person string, request reminders.
 		return reminders.Reminder{}, err
 	}
 	event.Language = brain.LanguageFrom(ctx) // 之后在 App 里给它加了提前的提醒时用
-	change, err := d.Calendar.save(ctx, person, changes.ActionCreated, event, Scope{}, event)
+	change, err := d.Calendar.save(ctx, person, changes.ActionCreated, event, Scope{}, nil, event)
 	if err != nil {
 		return reminders.Reminder{}, err
 	}
@@ -118,10 +118,51 @@ func (d ReminderDesk) List(ctx context.Context, person string, withCancelled boo
 			if err != nil && !errors.Is(err, ErrNotFound) {
 				return reminders.Listing{}, err
 			}
-			list[i].Rule = event.Rule
+			list[i].Rule, list[i].OfEvent = event.Rule, err == nil && event.Origin != OriginReminder
 		}
 	}
 	return listing, nil
+}
+
+// 改提醒时改不了的几种。
+var (
+	ErrOfEvent       = errors.New("这是一条日程带的提醒：改那条日程的提醒")
+	ErrReminderEnded = errors.New("这个提醒已经响过了，不会再到点：要的话重新定一个")
+)
+
+// Update 改语音定的一条提醒：说的话、下一次什么时候响、重复规则。重复的要说清管到哪（kind：this 只改下一次、all 以后都改），没说时
+// ErrScopeNeeded；只改下一次的另建一条，交回的是那一条。
+func (d ReminderDesk) Update(ctx context.Context, person string, id int64, edit reminders.Edit, kind string) (reminders.Reminder, error) {
+	d.Calendar.changing.Lock()
+	defer d.Calendar.changing.Unlock()
+	reminder, err := d.Scheduler.Get(ctx, person, id)
+	if err != nil {
+		return reminders.Reminder{}, err
+	}
+	event, err := d.Calendar.Get(ctx, person, reminder.EventID)
+	switch {
+	case errors.Is(err, ErrNotFound) || (err == nil && !reminder.CancelledAt.IsZero()):
+		return reminders.Reminder{}, reminders.ErrNotFound
+	case err != nil:
+		return reminders.Reminder{}, err
+	case event.Origin != OriginReminder:
+		return reminders.Reminder{}, ErrOfEvent
+	case !reminder.Active():
+		return reminders.Reminder{}, ErrReminderEnded
+	}
+	patch := Patch{Title: edit.Text, Rule: edit.Rule}
+	if !edit.At.IsZero() {
+		planned, err := d.Scheduler.Prepare(reminders.Request{Text: event.Title, At: edit.At}) // 在将来、不太远
+		if err != nil {
+			return reminders.Reminder{}, err
+		}
+		patch.When = &When{Start: planned.StartsAt}
+	}
+	saved, err := d.Calendar.edit(ctx, person, event, patch, Scope{Kind: kind, At: reminder.NextAt.Add(reminder.Lead)})
+	if err != nil {
+		return reminders.Reminder{}, err
+	}
+	return d.armedAt(ctx, saved.Event, reminder.Lead)
 }
 
 // Cancel 取消一条提醒。语音定提醒时建的日程就跟着删（它在 App 里另加的提醒也不再响）；挂在别的日程上的，只从那条日程里
@@ -147,7 +188,7 @@ func (d ReminderDesk) Cancel(ctx context.Context, person string, id int64) (remi
 	} else {
 		event.Alerts = slices.DeleteFunc(event.Alerts, func(lead time.Duration) bool { return lead == reminder.Lead })
 	}
-	if _, err := d.Calendar.save(ctx, person, action, event, Scope{Kind: ScopeAll}, event); err != nil {
+	if _, err := d.Calendar.save(ctx, person, action, event, Scope{Kind: ScopeAll}, nil, event); err != nil {
 		return reminder, err
 	}
 	return reminder, d.Calendar.rearm(ctx, event)
@@ -188,7 +229,7 @@ func (d ReminderDesk) Restore(ctx context.Context, person string, id int64) (rem
 	if _, ok, err := d.Calendar.nextAlert(event, reminder.Lead, d.Calendar.now()); err != nil || !ok {
 		return reminders.Reminder{}, cmp.Or(err, errors.New("这个提醒的时间已经过了，不能恢复：要的话重新定一个"))
 	}
-	if _, err := d.Calendar.save(ctx, person, action, event, Scope{Kind: ScopeAll}, event); err != nil {
+	if _, err := d.Calendar.save(ctx, person, action, event, Scope{Kind: ScopeAll}, nil, event); err != nil {
 		return reminders.Reminder{}, err
 	}
 	if err := d.Calendar.rearm(ctx, event); err != nil { // 挂上去的同时，原来那条的取消标记去掉
