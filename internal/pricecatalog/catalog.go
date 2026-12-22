@@ -73,6 +73,20 @@ func Load(ctx context.Context, client *http.Client, url, provider, cachePath str
 	return cached, report, nil
 }
 
+// Reload 重拉一次（服务端运行期间）：拉到了返回新的一份、存到 cachePath（空 = 不存），models 里取不到价、和 c 差得离谱的
+// 照用 c 里的；拉不到返回 c 自己，原因在 FetchErr。
+func (c Catalog) Reload(ctx context.Context, client *http.Client, url, cachePath string, models []string) (Catalog, LoadReport) {
+	fetched, err := fetch(ctx, client, url, c.Provider)
+	if err != nil {
+		return c, LoadReport{FetchErr: err}
+	}
+	report := LoadReport{Kept: fetched.keepFrom(c, models)}
+	if cachePath != "" {
+		report.SaveErr = save(cachePath, fetched)
+	}
+	return fetched, report
+}
+
 // implausibleFactor：单价和上次存的差这么多倍以上，当成目录写错了（真的调价没有这么大）。
 const implausibleFactor = 10
 

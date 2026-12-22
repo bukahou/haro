@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strconv"
 	"sync"
 	"time"
@@ -17,8 +18,45 @@ import (
 type Pricing struct {
 	// 每个用到的模型都要在表里：要花钱的写单价，本地模型标 Free。不在表里 = 组装漏了（记账模型建不起来，见 Knows）
 	Models map[string]TokenPrice
+	// Updates 是之后重拉到的单价（里面有的模型以它为准）；nil = 单价不变
+	Updates *PriceUpdates
 	// 搜索服务每个积分的美元单价（Tavily 免费额度内为 0；R5 默认把搜索封在免费额度内）
 	SearchCreditUSD float64
+}
+
+// PriceUpdates 是运行期间换上的新单价：Pricing 按值传，都指向同一份，换了大家一起用新的。零值可用，可以并发使用。
+type PriceUpdates struct {
+	mu     sync.RWMutex
+	prices map[string]TokenPrice
+}
+
+// Set 换上 model 的新单价。
+func (u *PriceUpdates) Set(model string, price TokenPrice) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.prices == nil {
+		u.prices = map[string]TokenPrice{}
+	}
+	u.prices[model] = price
+}
+
+func (u *PriceUpdates) priceOf(model string) (TokenPrice, bool) {
+	if u == nil {
+		return TokenPrice{}, false
+	}
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	price, ok := u.prices[model]
+	return price, ok
+}
+
+// priceOf 是 model 现在的单价；不在表里返回 false。
+func (p Pricing) priceOf(model string) (TokenPrice, bool) {
+	if price, ok := p.Updates.priceOf(model); ok {
+		return price, true
+	}
+	price, ok := p.Models[model]
+	return price, ok
 }
 
 // TokenPrice 是每百万 token 的美元单价。
@@ -43,6 +81,9 @@ type PriceTier struct {
 	Price            TokenPrice // 用其中的四个单价
 }
 
+// Equal 判断两份单价一样。
+func (p TokenPrice) Equal(other TokenPrice) bool { return reflect.DeepEqual(p, other) }
+
 // forInput 是输入 promptTokens 个 token 的那次请求用的单价：超过了哪一档的门槛就用那一档（取最高的），都没超过用平常的。
 func (p TokenPrice) forInput(promptTokens int) TokenPrice {
 	chosen := p
@@ -56,7 +97,7 @@ func (p TokenPrice) forInput(promptTokens int) TokenPrice {
 
 // Knows 判断这个模型在不在价格表里（要花钱的写了单价，或者标了不花钱）。
 func (p Pricing) Knows(model string) bool {
-	_, ok := p.Models[model]
+	_, ok := p.priceOf(model)
 	return ok
 }
 
@@ -65,7 +106,7 @@ const defaultCacheWriteFactor = 1.25
 
 // LLMCost 算一次模型调用花了多少（美元）：没命中缓存的输入、缓存读、缓存写、输出各按各的价。
 func (p Pricing) LLMCost(model string, usage brain.ReplyUsage) money.Amount {
-	price, ok := p.Models[model]
+	price, ok := p.priceOf(model)
 	if !ok || price.Free { // 不在表里的建不出记账模型（NewMeteredChatModel），走不到这里
 		return money.Amount{Currency: money.USD}
 	}

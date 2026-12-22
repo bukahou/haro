@@ -332,6 +332,10 @@ func loadPricing(ctx context.Context, settings config.ServerSettings, client *ht
 			"input", price.InputUSDPerMillion, "output", price.OutputUSDPerMillion, "cache_read", price.CacheReadUSDPerMillion,
 			"cache_write", price.CacheWriteUSDPerMillion, "tiers", len(price.Tiers), "fetched_at", catalog.FetchedAt)
 	}
+	pricing.Updates = &spending.PriceUpdates{}
+	refresher := &priceRefresher{client: client, url: settings.ModelPricesURL, cache: settings.ModelPricesCache, models: cloudModels,
+		current: catalog, updates: pricing.Updates, logger: logger}
+	go refresher.run(ctx) // 之后每天重拉一次，随 ctx 结束
 	return pricing, nil
 }
 
