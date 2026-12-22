@@ -225,6 +225,9 @@ func (c *Conversation) replaceTurn(open int64, previous, next ConversationTurn, 
 		c.mu.Unlock()
 		return &RevisionError{Block: BlockNotLast}
 	}
+	if !archive { // 接着写：答的时候可能刚记下这一轮的工具结果不再带（见 withholdToolResults），不拿开始时的那份盖掉
+		next.ResultsWithheld = c.history[last].ResultsWithheld
+	}
 	c.mu.Unlock()
 	record := c.record()
 	if turn := record.Turn(previous.Seq); turn != nil {

@@ -661,6 +661,20 @@ func TestContinueAnswer(t *testing.T) {
 	c.say("谢谢")
 }
 
+// 接着写的时候，带着工具结果的请求被拒收、去掉以后才收：这一轮记着不再带工具结果，下一句不用先被拒一次。
+func TestContinueKeepsWithheldResults(t *testing.T) {
+	c := newTypedChat(t, brain.Options{}, braintest.Call("look", nil), cutReply("写到一半"),
+		braintest.Reply{Err: brain.ErrRequestRejected}, braintest.Say("写完了。"))
+	c.say("第一句")
+	if _, done, outcome := c.revise(brain.ContinueAnswer, 1); done.Status != realtimeproto.StatusCompleted || !outcome.Changed {
+		t.Fatalf("%+v %+v", done, outcome)
+	}
+	record, _, _ := c.store.LoadConversation("主人", c.thread)
+	if turn := record.History[0]; !turn.ResultsWithheld || lastText(turn.Messages) != "写到一半写完了。" {
+		t.Errorf("%+v", turn)
+	}
+}
+
 // 接着写有次数上限。
 func TestContinueLimit(t *testing.T) {
 	c := newTypedChat(t, brain.Options{}, cutReply("0"))

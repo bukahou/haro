@@ -516,7 +516,8 @@ Next.js（standalone）+ React + next-intl（先只有中文，文字在 `web/me
   没写的和 0.26.0 一模一样（`testdata/turns-0.26.json` 守着），家里说的几轮里的卡片也跟着它给。后来加的类别各用一个新的值
   （要办的是 `change_todo`，流里也要写；`GET /changes` 要写 `kind=todo`），照 0.27.0 的写法来问的什么都没变（`testdata/old-clients-0.27.json` 守着）。契约里以后会加值的清单写成 `x-extensible-enum`。
   每一轮记下怎么结束的（`Turn.ending`），没有回答时系统补的说明另外标出来；`TurnPage.answering` 说这条对话现在有没有一轮正在答（家里说的也算）。
-  背景记录池（`internal/backstory`）：对话闲下来后（跟着闲置压缩的时间），把新轮次（无痕、删了的对话除外）交给代理「背景记录池」并进去，
+  背景记录池（`internal/backstory`）：对话闲下来后（跟着闲置压缩的时间），把新轮次（无痕、删了的对话除外）交给代理「背景记录池」并进去
+  （并过以后换了回答的，只把那一轮照新的再并一次；主人删过从那一轮来的条目就不再并），
   每天整理一次；代理用 `save_backstory` 交回清单（不从文字里找），主人在 App 里改过的条目只读、后台不改不删；总长度 3000 字，
   接在主人资料后面放进系统提示词（内存里一份，每轮不读库），App 里能关掉。`/memory/backstory`、`/memory/notes`、`/research/tasks` 是查看、改的接口
   （调查只读，不标「已告诉」）。
