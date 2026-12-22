@@ -14,7 +14,7 @@ export default function ExpenseStatsPage() {
   const t = useTranslations("expenses");
   const money = useMoneyFormat();
   const [month, setMonth] = useState<string | undefined>(undefined);
-  const { data, error, loading } = useApi(useCallback(() => summarizeExpenses(month ? { month } : undefined), [month]));
+  const { data, error, loading } = useApi(useCallback(() => summarizeExpenses(month ? { month } : undefined), [month]), { live: true });
   return (
     <Page title={t("stats")} back="/expenses">
       {loading && !data && <Loading />}

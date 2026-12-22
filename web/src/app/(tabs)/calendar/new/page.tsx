@@ -9,6 +9,7 @@ import { createEvent } from "@/api/generated/calendar/calendar";
 import { fieldProblemsOf, problemMessage, type FieldProblems } from "@/api/problem";
 import { EventForm, inputOf, newDraft } from "@/components/calendar/EventForm";
 import { occurrenceHref } from "@/components/calendar/repeat";
+import { useConflictNotice } from "@/components/calendar/useConflictNotice";
 import { showToast } from "@/components/overlay";
 import { Page } from "@/components/ui";
 import { todayKey } from "@/lib/calendarDays";
@@ -16,6 +17,7 @@ import { todayKey } from "@/lib/calendarDays";
 function NewEvent() {
   const t = useTranslations("calendar");
   const router = useRouter();
+  const noticeConflicts = useConflictNotice();
   const date = useSearchParams().get("date");
   const [busy, setBusy] = useState(false);
   const [problems, setProblems] = useState<FieldProblems>({});
@@ -33,6 +35,7 @@ function NewEvent() {
             const created = await createEvent(inputOf(draft));
             showToast(t("saved"));
             router.replace(occurrenceHref({ event: created, start: created.start, end: created.end, recurring: created.rrule !== null }));
+            void noticeConflicts(created);
           } catch (failure) {
             setProblems(fieldProblemsOf(failure));
             showToast(problemMessage(failure));

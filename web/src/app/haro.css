@@ -300,10 +300,29 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.6; }
 .thumb .x { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 10px; border: 0; background: rgba(0, 0, 0, .55); color: #fff; font-size: 12px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .res-card, .confirm-card { background: var(--card); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; max-width: 520px; }
 .confirm-card { background: var(--tile); box-shadow: var(--shadow); }
+/* 改动的卡片：标题、动的那一条、旧的 → 新的、撞车、按钮。长标题换行，不撑破 */
+.change-card, .confirm-card { overflow-wrap: anywhere; }
+.change-card .item a { color: inherit; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.change-card .item a:hover { color: var(--accent-ink); }
+.change-card .item.gone { color: var(--muted); }
+.field-changes { margin: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.field-changes > div { display: flex; gap: 10px; }
+.field-changes dt { color: var(--muted); flex: none; min-width: 2em; max-width: 40%; }
+.field-changes dd { margin: 0; flex: 1; min-width: 0; }
+.field-changes dd svg { display: inline; margin: 0 6px; color: var(--muted); vertical-align: -2px; }
+.field-changes .was { color: var(--muted); text-decoration: line-through; }
+.conflicts { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--warn); }
+.confirm-items { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--fill); }
+.card-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.step-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--danger); }
+/* 「最近的改动」那一页：卡片占满一行 */
+.change-list { display: flex; flex-direction: column; gap: 10px; }
+.change-list .change-card { max-width: none; }
 .no-thread { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; color: var(--muted); height: 100%; }
 @media (max-width: 899px) {
   .chat { grid-template-columns: 1fr; }
   .msgs { padding: 16px 14px 10px; }
+  .card-acts .btn.sm { height: 40px; padding: 0 16px; } /* 手指点得准 */
   .me-msg { max-width: 86%; }
   /* Markdown 表格：手机上每一行拆成一张卡片，格子前面写那一列的标题（data-th） */
   .ai-msg .table-scroll { overflow: visible; }

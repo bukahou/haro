@@ -1,12 +1,23 @@
 // 测试用的假浏览器和假服务端：网页的 store、接口代码原样跑在 Node 里（登录存在假的 localStorage，请求真的发到本机的假服务端）。
-// 用法：先 openBrowser，再动态 import 要测的模块（"@/…" 和不带后缀的路径由这里的解析钩子认）。
-import { existsSync } from "node:fs";
+// 用法：先 openBrowser，再动态 import 要测的模块（"@/…" 和不带后缀的路径由这里的解析钩子认；画面的 .tsx 用 typescript 转成 JS，
+// 配 render.ts 渲染成 HTML 看写了什么）。
+import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { registerHooks } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import ts from "typescript";
+
 const sourceRoot = fileURLToPath(new URL("../", import.meta.url));
+
+// 从 ES 模块里引用的 CommonJS 包（react、next）包一层：钩子开着时 Node 22 自己转会出错
+function importedPackage(address: string): string {
+  const path = fileURLToPath(address);
+  const names = Object.keys(createRequire(address)(path) as object).filter((name) => name !== "default" && /^[A-Za-z_$][\w$]*$/.test(name));
+  return `import { createRequire } from "node:module"; const found = createRequire(import.meta.url)(${JSON.stringify(path)});
+    export default found; export const { ${names.join(", ")} } = found;`;
+}
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -15,10 +26,21 @@ registerHooks({
       : specifier.startsWith(".") && context.parentURL?.startsWith("file:")
         ? new URL(specifier, context.parentURL).href
         : null;
-    for (const suffix of base ? [".ts", "/index.ts"] : []) {
+    for (const suffix of base ? [".ts", ".tsx", "/index.ts"] : []) {
       if (existsSync(fileURLToPath(base + suffix))) return next(base + suffix, context);
     }
-    return next(specifier, context);
+    return next(/^next\/[a-z]+$/.test(specifier) ? `${specifier}.js` : specifier, context); // next/link 这类：打包工具认，Node 要写后缀
+  },
+  load(address, context, next) {
+    if (address.includes("/node_modules/")) {
+      const loaded = next(address, context);
+      return loaded.format === "commonjs" && context.conditions.includes("import") ? { format: "module", source: importedPackage(address), shortCircuit: true } : loaded;
+    }
+    if (!address.startsWith("file:")) return next(address, context);
+    if (address.endsWith(".json")) return { format: "module", source: `export default ${readFileSync(fileURLToPath(address), "utf8")}`, shortCircuit: true };
+    if (!address.endsWith(".tsx")) return next(address, context);
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 };
+    return { format: "module", source: ts.transpileModule(readFileSync(fileURLToPath(address), "utf8"), { compilerOptions }).outputText, shortCircuit: true };
   },
 });
 

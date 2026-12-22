@@ -18,7 +18,7 @@ const loadReceipts = () => listReceipts();
 
 function OpenReceipts() {
   const t = useTranslations("expenses");
-  const { data } = useApi(loadReceipts);
+  const { data } = useApi(loadReceipts, { live: true });
   if (!data?.length) return null;
   const parsing = data.filter((receipt) => receipt.status === "parsing").length;
   const waiting = data.length - parsing;
@@ -42,9 +42,9 @@ export default function ExpensesPage() {
   const money = useMoneyFormat();
   const [month, setMonth] = useState<string | undefined>(undefined); // 不带 = 服务端的这个月
   const [category, setCategory] = useState<string | null>(null);
-  const summary = useApi(useCallback(() => summarizeExpenses(month ? { month } : undefined), [month]));
+  const summary = useApi(useCallback(() => summarizeExpenses(month ? { month } : undefined), [month]), { live: true });
   const shownMonth = month ?? summary.data?.month;
-  const list = useApi(useCallback(() => listExpenses({ ...(month ? { month } : {}), ...(category ? { category } : {}) }), [month, category]));
+  const list = useApi(useCallback(() => listExpenses({ ...(month ? { month } : {}), ...(category ? { category } : {}) }), [month, category]), { live: true });
   const days = useMemo(() => {
     const groups = new Map<string, Expense[]>();
     for (const expense of list.data ?? []) {

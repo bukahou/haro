@@ -140,7 +140,7 @@ function MonthView({ year, month, selected, onSelect, onMonth }: { year: number;
     const range = rangeOf(cells[0], cells[cells.length - 1]);
     return listOccurrences(range);
   }, [cells]);
-  const { data, error, loading } = useApi(load);
+  const { data, error, loading } = useApi(load, { live: true });
   const days = useMemo(() => byDay(data ?? [], cells[0], cells[cells.length - 1]), [data, cells]);
   // 节假日只是标记：读不到时不标，不挡日程
   const holidays = useApi(useCallback(() => listHolidays({ from: cells[0], to: addDays(cells[cells.length - 1], 1) }), [cells]));
@@ -218,7 +218,7 @@ function ListView() {
     () => (listDays ? listOccurrences(rangeOf(from, to)) : Promise.resolve([])),
     [from, to, listDays],
   );
-  const { data, error, loading } = useApi(load);
+  const { data, error, loading } = useApi(load, { live: true });
   const days = useMemo(() => [...byDay(data ?? [], from, to).entries()].sort(([a], [b]) => a.localeCompare(b)), [data, from, to]);
   if (loading || !listDays) return <Loading />;
   if (error) return <Failure message={error} />;

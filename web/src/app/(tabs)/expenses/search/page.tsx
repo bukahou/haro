@@ -14,7 +14,7 @@ import { useApi } from "@/lib/useApi";
 
 function Results({ q }: { q: string }) {
   const t = useTranslations("expenses");
-  const { data, error, loading } = useApi(useCallback(() => searchExpenses({ q }), [q]));
+  const { data, error, loading } = useApi(useCallback(() => searchExpenses({ q }), [q]), { live: true });
   if (loading) return <Loading />;
   if (error) return <Failure message={error} />;
   if (!data?.length) return <Empty icon={Search}>{t("searchNone", { q })}</Empty>;

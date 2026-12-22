@@ -72,6 +72,7 @@
       "invites": "邀请码",
       "backstory": "背景记录池",
       "memory": "长期记忆",
+      "changes": "最近的改动",
       "research": "后台调查",
       "connectors": "连接器"
     },
@@ -80,7 +81,9 @@
       "needsUpgrade": "{count} 台要升级",
       "upToDate": "都是最新版",
       "backstory": "{count} 条 · haro 每轮都会看到",
-      "memory": "常驻 {resident} 条 · 记事 {notes} 条",
+      "memory": "每次带着 {resident} 条 · 用到时再找 {notes} 条",
+      "changes": "看改了什么，能撤销，删掉的能找回",
+      "overdueErasures": "有 {count} 个账号到期了没彻底删成",
       "research": "{count} 个在查",
       "profile": "haro 每轮都会看到的、你和家里的情况",
       "home": "问天气、「家附近」按这里算",
@@ -192,7 +195,11 @@
     "themeSystem": "跟系统",
     "themeLight": "浅色",
     "themeDark": "深色",
-    "appearanceHint": "只改这台浏览器。界面语言：中文"
+    "appearanceHint": "只改这台浏览器。界面语言：中文",
+    "quietHours": "安静时段",
+    "quietHoursHint": "这段时间里，调查查完了不出声，等你下次说话再告诉你。日程和提醒照常响。",
+    "quietHoursOff": "没设",
+    "quietHoursOffHint": "调查查完了，家里的终端马上出声告诉你。"
   },
   "admin": {
     "accounts": {
@@ -322,6 +329,7 @@
     "copy": "复制",
     "copied": "复制了这条回答",
     "copyFailed": "没复制成",
+    "answeringElsewhere": "haro 正在答，答完会出现在这里……",
     "ending": {
       "incomplete": "（到了长度上限，没说完）",
       "cancelled": "（停止了：已经说出来的留着）"
@@ -333,6 +341,9 @@
     "notFound": "没查到这一句",
     "notFoundHint": "多半没发出去。重发之前会再查一遍，不会说两遍。",
     "cut": "连接断了。haro 照样会答完，答完会自己出现在这里。",
+    "decisionNotSent": "刚才点的没有生效",
+    "decisionNotFound": "刚才点的多半没有送到",
+    "decisionUnsureHint": "不知道做成没有。看上面那张卡片：写着「等你确认」就是还没做，可以再点一次，不会做两遍。",
     "resend": "重发",
     "reload": "刷新",
     "dismiss": "知道了",
@@ -356,13 +367,50 @@
       "details": "看调查"
     },
     "confirmation": {
-      "needed": "需要你确认",
-      "expired": "已过期，没有执行",
+      "needed": "等你确认",
       "closed": "已经处理了",
+      "working": "收到了，正在处理……",
+      "fromHome": "家里说的",
       "cancel": "取消",
       "confirm": "确认",
-      "countdown": "{seconds} 秒内不确认就自动作废"
+      "until": "{time} 前没确认就作废，什么都不会做",
+      "retry": "再来一次",
+      "retryHint": "重新问一次，还要再点确认才会做"
     }
+  },
+  "changes": {
+    "title": "最近的改动",
+    "hint": "日程、提醒、账目、记住的事：加了、改了、删了什么都在这里。弄错了可以撤销，删掉的可以找回。",
+    "all": "全部",
+    "deleted": "删掉的",
+    "anyKind": "都看",
+    "kinds": {
+      "event": "日程",
+      "reminder": "提醒",
+      "expense": "账目",
+      "memory": "记住的事"
+    },
+    "empty": "还没有改动",
+    "emptyFiltered": "没有这样的改动",
+    "older": "更早的",
+    "noTime": "时间不清楚的",
+    "alerts": "提醒",
+    "changedTo": "改成",
+    "fieldEmpty": "没有",
+    "fieldRemoved": "去掉了",
+    "step": {
+      "undo": "撤销",
+      "redo": "找回",
+      "undoDelete": "找回",
+      "redoDelete": "再删掉"
+    },
+    "trouble": {
+      "unsure": "连接断了，不知道做成没有。",
+      "notDone": "刚才没有做成，可以再点一次。",
+      "recheck": "看看现在怎样"
+    },
+    "notFound": "没找到刚才那一次，请到「我的 → 最近的改动」里看",
+    "undone": "撤销了"
   },
   "backstory": {
     "title": "背景记录池",
@@ -380,9 +428,24 @@
   },
   "memory": {
     "title": "长期记忆",
-    "hint": "你让 haro 记的、它觉得该记的。常驻的每轮都会带上，别的在需要时按意思找。",
+    "hint": "你让 haro 记的、它觉得该记的。有几条每次说话都带着，别的在用到时按意思找。",
     "count": "{count} 条",
-    "resident": "常驻",
+    "content": "记住的内容",
+    "chars": "{count} / {max} 字",
+    "usageTitle": "每次说话都带着的",
+    "leftOut": "位置不够，没带上",
+    "changedAt": "{time} 改过",
+    "carryLabel": "什么时候带着",
+    "carry": {
+      "always": "永远带着",
+      "resident": "每次带着",
+      "onDemand": "用到时再找"
+    },
+    "carryHint": {
+      "always": "忌口、过敏、怎么称呼你这类，一次都不能漏的。",
+      "resident": "位置够的时候每次都带；不够时让给「永远带着」的。",
+      "onDemand": "平时不带，聊到相关的事时 haro 自己找出来。"
+    },
     "forget": "忘掉",
     "restore": "找回",
     "forgotten": "忘掉了",
@@ -433,6 +496,7 @@
       "all": "删掉了"
     },
     "scopeBody": "「{title}」{rule}。要动哪几次？",
+    "scopeOnce": "改成不重复以后，选「全部」只留下这一条，别的几次都没有了。",
     "scope": {
       "this": "只这一次",
       "future": "这次和以后的",
@@ -441,7 +505,11 @@
     "editScopeTitle": "这是重复的日程",
     "deleteScopeTitle": "删除重复的日程",
     "deleteTitle": "删除日程？",
-    "deleteBody": "「{title}」和它的提醒会一起删掉。",
+    "deleteBody": "「{title}」和它的提醒会一起删掉。删了可以在「我的 → 最近的改动」里找回。",
+    "conflict": {
+      "title": "存好了，时间撞上了",
+      "ok": "知道了"
+    },
     "readOnly": "从「{name}」同步来的，只能看、不能改。要改请在系统日历里改。",
     "noAlerts": "不提醒",
     "alertTerminal": "终端说出来",
@@ -458,7 +526,8 @@
       "atTime": "到点",
       "minutes": "提前 {count} 分钟",
       "hours": "提前 {count} 小时",
-      "days": "提前 {count} 天"
+      "days": "提前 {count} 天",
+      "allDay": "{days, plural, =0 {当天} =1 {前一天} other {前 # 天}} {time}"
     },
     "form": {
       "title": "标题",
@@ -470,6 +539,8 @@
       "repeat": "重复",
       "keepRule": "保持原来的规则",
       "alerts": "提醒（可以选几个）",
+      "defaultAlerts": "先按平常的填上了：{alerts}。不想要就点掉。",
+      "noDefaultAlerts": "这个时间没有默认的提醒，要的话自己选。",
       "where": "在哪里提醒",
       "location": "地点",
       "notes": "备注",
@@ -543,12 +614,13 @@
     "recorded": "记下了",
     "expense": "一笔账",
     "editTitle": "改这笔账",
-    "imageNote": "原图跟着这笔账：能补、能去掉、能调顺序（不重新读，金额照旧手改）；删账时一起删",
+    "imageNote": "原图跟着这笔账：能补、能去掉、能调顺序（不重新读，金额照旧手改）",
+    "imageRemoved": "去掉了这一张",
     "noImage": "手记的，没有原图",
     "taxRateShort": "税 {rate}%",
     "deleteTitle": "删除这笔账？",
-    "deleteBody": "删了找不回来。",
-    "deleteBodyImage": "账目和它的原图会一起删掉，删了找不回来。",
+    "deleteBody": "删了可以在「我的 → 最近的改动」里找回。",
+    "deleteBodyDays": "{days} 天内可以在「我的 → 最近的改动」里找回，之后连原图一起彻底删掉。",
     "deleted": "删掉了",
     "delete": "删除这笔账",
     "byCategory": "按分类",

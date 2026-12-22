@@ -1,7 +1,7 @@
 "use client";
 
 // 一笔账：合计、时间、分类、付款、说明、明细、原图（几张，能加、去掉、调顺序：入账了的不重新读，金额照旧手改）；
-// 能改、能删（原图一起删）。
+// 能改、能删。删掉的账、去掉的图都能撤销，过了服务端定的天数才彻底删。
 import clsx from "clsx";
 import { Pencil, Trash2 } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
@@ -18,6 +18,7 @@ import {
 } from "@/api/generated/expenses/expenses";
 import type { Expense } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
+import { useUndoToast } from "@/components/changes/useUndoToast";
 import { ImageStrip, moved } from "@/components/expenses/ImageStrip";
 import { confirmDialog, showToast } from "@/components/overlay";
 import {
@@ -33,22 +34,29 @@ import {
 import { timeOf } from "@/lib/calendarDays";
 import { useMoneyFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
+import { useClientConfig } from "@/stores/clientConfig";
 
 function ExpenseView({ initial }: { initial: Expense }) {
   const t = useTranslations();
   const format = useFormatter();
   const money = useMoneyFormat();
   const router = useRouter();
+  const showWithUndo = useUndoToast();
+  const keepDays = useClientConfig((state) => state.config?.limits.expense_keep_deleted_days); // null = 一直留着
   const [expense, setExpense] = useState(initial);
   const [busy, setBusy] = useState(false);
   const loadImage = useCallback(
     (imageId: string) => getExpenseImageById(initial.expense_id, imageId),
     [initial.expense_id],
   );
-  const changeImages = async (change: () => Promise<Expense>) => {
+  const changeImages = async (
+    change: () => Promise<Expense>,
+    changed?: () => void,
+  ) => {
     setBusy(true);
     try {
       setExpense(await change());
+      changed?.();
     } catch (failure) {
       showToast(problemMessage(failure));
     } finally {
@@ -86,8 +94,15 @@ function ExpenseView({ initial }: { initial: Expense }) {
               )
             }
             onRemove={(imageId) =>
-              void changeImages(() =>
-                removeExpenseImage(expense.expense_id, imageId),
+              void changeImages(
+                () => removeExpenseImage(expense.expense_id, imageId),
+                () =>
+                  showWithUndo(
+                    t("expenses.imageRemoved"),
+                    { kind: ["expense"], action: ["updated"] },
+                    expense.expense_id,
+                    () => void changeImages(() => getExpense(expense.expense_id)),
+                  ),
               )
             }
             onAdd={(file) =>
@@ -193,14 +208,18 @@ function ExpenseView({ initial }: { initial: Expense }) {
               onClick={() =>
                 confirmDialog({
                   title: t("expenses.deleteTitle"),
-                  body: expense.has_image
-                    ? t("expenses.deleteBodyImage")
+                  body: keepDays
+                    ? t("expenses.deleteBodyDays", { days: keepDays })
                     : t("expenses.deleteBody"),
                   confirm: t("common.delete"),
                   cancel: t("common.cancel"),
                   run: async () => {
                     await deleteExpense(expense.expense_id);
-                    showToast(t("expenses.deleted"));
+                    showWithUndo(
+                      t("expenses.deleted"),
+                      { kind: ["expense"], action: ["deleted"] },
+                      expense.expense_id,
+                    );
                     router.replace("/expenses");
                   },
                 })
