@@ -8,7 +8,7 @@
 >
 > Install a terminal (Linux x86_64 / arm64; macOS builds are paused; user-level, no root):
 > `curl -fsSL https://github.com/bukahou/haro/releases/latest/download/install.sh | sh -s -- --server-url http://<server>:59130`.
-> The server ships as the Docker image `bukahou/haro-server` (models included; see [deploy/server/MODELS.md](deploy/server/MODELS.md)).
+> The server ships as the Docker image `ghcr.io/bukahou/haro-server` (models included; see [deploy/server/MODELS.md](deploy/server/MODELS.md)).
 >
 > ⚠️ The server and speech-recognition endpoints have **no authentication** — run them only on a trusted LAN.
 
@@ -31,7 +31,7 @@ curl -fsSL https://github.com/bukahou/haro/releases/latest/download/install.sh |
 ```
 
 选项（`--version`、`--no-service`、`--uninstall`）见 [scripts/install.sh](scripts/install.sh)。
-服务端是 Docker 镜像 `bukahou/haro-server`（模型已经在镜像里：[deploy/server/MODELS.md](deploy/server/MODELS.md)）。
+服务端是 Docker 镜像 `ghcr.io/bukahou/haro-server`（模型已经在镜像里：[deploy/server/MODELS.md](deploy/server/MODELS.md)）。
 
 ⚠️ 服务端与识别服务的接口没有鉴权，只在可信的局域网里运行。
 
