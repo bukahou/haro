@@ -2,6 +2,8 @@ package memory
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 	"unicode/utf8"
 
@@ -78,7 +80,7 @@ func (k *Keeper) indexPending(ctx context.Context) {
 			break
 		}
 		if err := k.indexNotes(ctx, pending); err != nil {
-			k.embedFailed(err)
+			k.indexFailed(ctx, err)
 			return
 		}
 	}
@@ -95,7 +97,7 @@ func (k *Keeper) indexPending(ctx context.Context) {
 			return
 		}
 		if err := k.indexTurns(ctx, pending); err != nil {
-			k.embedFailed(err)
+			k.indexFailed(ctx, err)
 			return
 		}
 	}
@@ -114,7 +116,7 @@ func (k *Keeper) indexNotes(ctx context.Context, list []notes.Note) error {
 	model := k.embedder.Model()
 	for i, note := range list {
 		if err := k.notes.SaveVector(ctx, note.ID, model, vectors[i]); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errSaveVector, err)
 		}
 		k.index.Put(KindNote, note.Person, note.ID, vectors[i])
 	}
@@ -140,13 +142,13 @@ func (k *Keeper) indexTurns(ctx context.Context, turns []conversationstore.Trans
 	for _, turn := range turns {
 		if turn.Text() == "" {
 			if err := k.transcripts.SaveTurnVector(ctx, turn.Person, turn.Seq, model, turn.Digest(), embedding.Placeholder()); err != nil {
-				return err
+				return fmt.Errorf("%w: %w", errSaveVector, err)
 			}
 		}
 	}
 	for i, turn := range withText {
 		if err := k.transcripts.SaveTurnVector(ctx, turn.Person, turn.Seq, model, turn.Digest(), vectors[i]); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errSaveVector, err)
 		}
 		k.index.Put(KindTurn, turn.Person, turn.Seq, vectors[i])
 	}
@@ -158,7 +160,7 @@ func (k *Keeper) embedDocuments(ctx context.Context, texts []string) ([][]float3
 		return nil, nil
 	}
 	started := time.Now()
-	vectors, failed, err := embedding.EmbedEach(ctx, k.embedder, texts)
+	vectors, failed, err := k.batches.Embed(ctx, k.embedder, texts)
 	embedDuration.Record(ctx, time.Since(started).Seconds())
 	if err == nil && k.failing.CompareAndSwap(true, false) {
 		k.logger.Info("嵌入服务恢复了：接着补向量")
@@ -170,8 +172,18 @@ func (k *Keeper) embedDocuments(ctx context.Context, texts []string) ([][]float3
 	return vectors, err
 }
 
-// embedFailed：嵌入服务连不上（第一次记警告，之后不刷屏），下一次再试。
-func (k *Keeper) embedFailed(err error) {
+// errSaveVector：向量算出来了，没存进库（盘满、库被锁）：和嵌入服务没关系。
+var errSaveVector = errors.New("存向量")
+
+// indexFailed：这一批没补成，下一次再试。原因分开写：存不进库的每次都记；嵌入服务连不上的第一次记警告，之后不刷屏。
+func (k *Keeper) indexFailed(ctx context.Context, err error) {
+	if ctx.Err() != nil { // 正在关停
+		return
+	}
+	if errors.Is(err, errSaveVector) {
+		k.logger.Warn("向量算出来了、没存进库：过一会儿再补", "err", err)
+		return
+	}
 	if k.failing.CompareAndSwap(false, true) {
 		k.logger.Warn("嵌入服务连不上：记忆照样存，向量之后补", "err", err)
 	}

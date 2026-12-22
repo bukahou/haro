@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"slices"
 	"strings"
@@ -471,7 +472,17 @@ func (s *Service) Image(ctx context.Context, person, id string) ([]byte, error) 
 	} else if err != nil {
 		return nil, err
 	}
-	return s.images.Read(id)
+	return s.readImage(id, ErrNotFound)
+}
+
+// readImage 读一张图片的文件；记录在、文件没了（例如还原了旧的库）时返回 missing，留一条警告。
+func (s *Service) readImage(id string, missing error) ([]byte, error) {
+	data, err := s.images.Read(id)
+	if errors.Is(err, fs.ErrNotExist) {
+		s.logger.Warn("图片的记录在、文件没了：当成没有这张图", "image", id)
+		return nil, missing
+	}
+	return data, err
 }
 
 // imageIn 取这条对话里传的一张图片（别的对话的、别人的都当成没有）。
@@ -486,7 +497,7 @@ func (s *Service) imageIn(ctx context.Context, person, thread, id string) ([]byt
 	case err != nil:
 		return nil, err
 	}
-	return s.images.Read(id)
+	return s.readImage(id, ErrAttachmentNotFound)
 }
 
 // ErrAttachmentNotFound 是说的一句带的图片不是这条对话里传的。

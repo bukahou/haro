@@ -42,7 +42,7 @@ func (s *Server) connectorsFor(ctx context.Context) (string, *problemReply) {
 		return "", denied
 	}
 	if s.opts.Connectors == nil {
-		reply := s.notImplemented(ctx)
+		reply := s.absent(ctx, appapi.UnavailableFeatureConnectors)
 		return "", &reply
 	}
 	return account.OwnerPerson, nil
@@ -180,6 +180,9 @@ func (s *Server) SetConnectorTools(ctx context.Context, request appapi.SetConnec
 
 // GetConnectorClientMetadata 实现 appapi.StrictServerInterface：haro 公开的客户端身份（给授权服务器读）。
 func (s *Server) GetConnectorClientMetadata(ctx context.Context, _ appapi.GetConnectorClientMetadataRequestObject) (appapi.GetConnectorClientMetadataResponseObject, error) {
+	if s.closed(appapi.UnavailableFeatureConnectors) {
+		return s.absent(ctx, appapi.UnavailableFeatureConnectors), nil
+	}
 	if s.opts.Connectors == nil {
 		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil), nil
 	}
@@ -198,6 +201,10 @@ func (s *Server) GetConnectorClientMetadata(ctx context.Context, _ appapi.GetCon
 
 // finishConnectorAuthorization 是对方授权完回来的地址：交给连接器处理，跳回发起的一方（带上结果和哪个连接器）。
 func (s *Server) finishConnectorAuthorization(w http.ResponseWriter, r *http.Request) {
+	if s.closed(appapi.UnavailableFeatureConnectors) {
+		s.writeAbsent(w, r, appapi.UnavailableFeatureConnectors)
+		return
+	}
 	if s.opts.Connectors == nil {
 		s.writeProblem(w, r, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
 		return

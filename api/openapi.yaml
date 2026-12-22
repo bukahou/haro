@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.24.0
+  version: 0.25.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -1670,6 +1670,7 @@ paths:
       description: |
         连接器是这个账号自己接的外部服务（按 MCP 标准授权）：别的账号看不到、用不到。接好、开着的工具，打字时和声纹认出是本人的语音里，
         haro 都能用来回答。服务端没开连接器（client-config 的 `features.connectors` 是 false）时回 501。
+        连接器的库打不开时回 503（feature_unavailable）。
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
       responses:
@@ -2354,7 +2355,8 @@ components:
     ErrorCode:
       type: string
       description: |
-        稳定的错误码（App 按它判断，不看文字）。not_implemented = 这个接口契约里有、服务端还没做（HTTP 501；分批上线时出现）
+        稳定的错误码（App 按它判断，不看文字）。not_implemented = 这个接口契约里有、服务端还没做（HTTP 501；分批上线时出现）；
+        feature_unavailable = 这一块的库打不开，服务端关掉了它，别的照常（HTTP 503；要管理员在服务端还原，重试没有用。现在关掉了哪几块见 Overview.unavailable）
       enum:
         - unauthorized
         - token_expired
@@ -2371,6 +2373,7 @@ components:
         - pairing_attempts_exceeded
         - upgrade_required
         - not_implemented
+        - feature_unavailable
         - generation_failed
         - connector_unsupported
         - connector_unreachable
@@ -3162,7 +3165,7 @@ components:
       properties:
         connectors:
           type: boolean
-          description: 连接器（服务端设了加密授权用的密钥才开）
+          description: 连接器（服务端设了加密授权用的密钥才开；开着但库打不开时照样是 true，接口回 503 feature_unavailable）
     Role:
       type: string
       enum: [admin, member]
@@ -3200,10 +3203,23 @@ components:
         default_currency:
           type: string
           pattern: '^[A-Z]{3}$'
+    UnavailableFeature:
+      type: string
+      description: |
+        会因为库打不开而单独关掉的几块：connectors 连接器、research 后台调查、expenses 记账（账目、小票）。
+        以后可能加新的值，不认识的忽略
+      enum: [connectors, research, expenses]
     Overview:
       type: object
-      required: [account, terminals, memory, research, spending]
+      required: [account, terminals, memory, research, spending, unavailable]
       properties:
+        unavailable:
+          type: array
+          description: |
+            现在用不了的几块（它的库打不开，服务端启动时只关掉了它，那几块的接口回 503 feature_unavailable；或者里面的数据读不出来）。
+            平常是空的。这里对应的数字没有意义（research.running 是 0、expenses 是 null）
+          items:
+            $ref: '#/components/schemas/UnavailableFeature'
         account:
           type: object
           description: 登录的这个账号（「我的」页头部用，不用再调 /api/v1/me）

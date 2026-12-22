@@ -288,7 +288,7 @@ func (s *Server) expensesFor(ctx context.Context) (string, *problemReply) {
 		return "", denied
 	}
 	if s.opts.Expenses == nil {
-		reply := s.notImplemented(ctx)
+		reply := s.absent(ctx, appapi.UnavailableFeatureExpenses)
 		return "", &reply
 	}
 	return account.OwnerPerson, nil
@@ -303,7 +303,7 @@ func (s *Server) uploadReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opts.Expenses == nil {
-		s.writeProblem(w, r, http.StatusNotImplemented, appapi.ErrorCodeNotImplemented, nil)
+		s.writeAbsent(w, r, appapi.UnavailableFeatureExpenses)
 		return
 	}
 	hint := expenses.Hint{Category: r.URL.Query().Get("category"), Note: r.URL.Query().Get("note"), Language: languageFrom(r.Context())}
@@ -346,7 +346,7 @@ func (s *Server) serveExpenseImage(w http.ResponseWriter, r *http.Request, image
 		return
 	}
 	if s.opts.Expenses == nil {
-		s.writeProblem(w, r, http.StatusNotImplemented, appapi.ErrorCodeNotImplemented, nil)
+		s.writeAbsent(w, r, appapi.UnavailableFeatureExpenses)
 		return
 	}
 	data, err := image(r.Context(), account.OwnerPerson)
@@ -545,7 +545,7 @@ func (s *Server) SummarizeExpenses(ctx context.Context, request appapi.Summarize
 		return *denied, nil
 	}
 	if s.opts.Expenses == nil {
-		return s.notImplemented(ctx), nil
+		return s.absent(ctx, appapi.UnavailableFeatureExpenses), nil
 	}
 	person := account.OwnerPerson
 	month, err := s.opts.Expenses.ParseMonth(deref(request.Params.Month))

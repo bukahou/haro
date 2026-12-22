@@ -10,6 +10,9 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
+// defaultVersionTable 是 goose 默认记表结构版本的表；几个模块共用一个库文件时，各自的表名以它开头。
+const defaultVersionTable = "goose_db_version"
+
 // Migrate 把 db 的表结构升到最新。files 是用 //go:embed migrations/*.sql 编进程序的迁移文件；
 // options 是给 goose 的额外设置（例如用 Go 写的迁移步骤）。
 func Migrate(ctx context.Context, db *sql.DB, files fs.FS, options ...goose.ProviderOption) error {

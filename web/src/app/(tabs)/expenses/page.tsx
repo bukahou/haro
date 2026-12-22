@@ -117,7 +117,7 @@ export default function ExpensesPage() {
           <Loading />
         </div>
       )}
-      <Failure message={list.error} />
+      <Failure message={list.error === summary.error ? null : list.error} />
       {list.data &&
         (days.length ? (
           days.map(([day, expenses]) => (

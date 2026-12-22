@@ -127,7 +127,7 @@ func (s *Server) addImage(w http.ResponseWriter, r *http.Request, status int, ad
 		return
 	}
 	if s.opts.Expenses == nil {
-		s.writeProblem(w, r, http.StatusNotImplemented, appapi.ErrorCodeNotImplemented, nil)
+		s.writeAbsent(w, r, appapi.UnavailableFeatureExpenses)
 		return
 	}
 	data, ok := s.readImage(w, r)

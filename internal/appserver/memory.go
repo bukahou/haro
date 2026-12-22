@@ -223,7 +223,7 @@ func (s *Server) ListResearchTasks(ctx context.Context, _ appapi.ListResearchTas
 		return *denied, nil
 	}
 	if s.opts.Research == nil {
-		return s.notImplemented(ctx), nil
+		return s.absent(ctx, appapi.UnavailableFeatureResearch), nil
 	}
 	tasks, err := s.opts.Research.Tasks(ctx, account.OwnerPerson, researchListLimit)
 	if err != nil {
@@ -243,7 +243,7 @@ func (s *Server) GetResearchTask(ctx context.Context, request appapi.GetResearch
 		return *denied, nil
 	}
 	if s.opts.Research == nil {
-		return s.notImplemented(ctx), nil
+		return s.absent(ctx, appapi.UnavailableFeatureResearch), nil
 	}
 	task, err := s.opts.Research.Task(ctx, account.OwnerPerson, request.TaskId)
 	switch {

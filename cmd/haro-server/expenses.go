@@ -33,7 +33,7 @@ func openExpenses(ctx context.Context, settings config.ServerSettings, catalog a
 		embedder = deps.embedder
 	}
 	service := expenses.NewService(ctx, expenses.Options{Store: books, Images: images, Parser: expenses.AgentParser{Agent: receipt},
-		Logger: logger, Embedder: embedder})
+		Logger: logger, Embedder: embedder, PruneAfter: deps.cleanupHold})
 	shutdown.background("读小票", func() { service.Run(ctx); service.Wait() })
 	logger.Info("记账：交小票由代理读成草稿，主人确认才入账", "db", settings.ExpensesDB, "search_by_meaning", service.SearchesByMeaning())
 	return service, nil

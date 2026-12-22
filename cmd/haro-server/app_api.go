@@ -4,9 +4,11 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/appserver"
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/backstory"
@@ -118,10 +120,10 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		logger.Info("App 的接口：没设 HARO_APP_PUBLIC_URL，不开")
 		return nil, nil
 	}
-	shutdown.background("清过期的令牌", func() { pruneTokens(ctx, store, logger) })
+	shutdown.background("清过期的令牌", func() { heldFor(ctx, deps.cleanupHold, func() { pruneTokens(ctx, store, logger) }) })
 	options := appserver.Options{Accounts: store, Admin: store, Spending: deps.guard, Terminals: online, Registry: store, DefaultCurrency: settings.Currency(),
 		MinAppVersion: settings.AppMinVersion, CapOptions: settings.MonthlyCapOptions(), ProfileMaxChars: profile.MaxRunes,
-		Household: kit.household, WebURL: settings.AppWebURL, Phrases: assembled.options.Phrases, Privacy: privacyFacts(settings),
+		Unavailable: kit.closed, Household: kit.household, WebURL: settings.AppWebURL, Phrases: assembled.options.Phrases, Privacy: privacyFacts(settings),
 		Logger: logger.With("component", "app-api"),
 		Login: &appserver.LoginOptions{Issuer: settings.OIDCIssuer, ClientID: settings.OIDCClientID,
 			ClientSecret: settings.OIDCClientSecret, CookieSecret: settings.OIDCCookieSecret, PublicURL: settings.AppPublicURL}}
@@ -134,6 +136,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		if images, err = attachments.OpenFiles(settings.AttachmentsDir); err != nil {
 			return nil, err
 		}
+		reportOrphanImages(ctx, images, deps.conversations, kit.expenses, slices.Contains(kit.closed, appapi.UnavailableFeatureExpenses), logger)
 	}
 	if deps.conversations != nil { // 打字对话要对话库（线程、完整记录）
 		chatOptions := chat.Options{Store: deps.conversations, Sessions: assembled.textSessions(logger), Logger: logger}
@@ -183,7 +186,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		Data: voiceprintEraser{asrURL: settings.ASRURL, client: deps.httpClient}})
 	purger := accounts.Purger{Store: store, Data: personData, Logger: logger.With("component", "account-purge"),
 		IdleAnonymousAfter: time.Duration(settings.AnonymousIdleDays) * 24 * time.Hour}
-	shutdown.background("彻底删到期的账号", func() { purger.Run(ctx) })
+	shutdown.background("彻底删到期的账号", func() { heldFor(ctx, deps.cleanupHold, func() { purger.Run(ctx) }) })
 	handler, err := appserver.NewHandler(ctx, options)
 	if err != nil {
 		return nil, err

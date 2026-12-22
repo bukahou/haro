@@ -323,10 +323,10 @@ type blockingSpoken struct {
 	release chan struct{}
 }
 
-func (b *blockingSpoken) Spoken(ctx context.Context, id int64, at, next time.Time) error {
+func (b *blockingSpoken) Spoken(ctx context.Context, id int64, occurrence, at, next time.Time) error {
 	close(b.entered)
 	<-b.release
-	return b.Store.Spoken(ctx, id, at, next)
+	return b.Store.Spoken(ctx, id, occurrence, at, next)
 }
 
 // 说完以后、记下「说过了」之前（这期间调度可能被别的事叫醒），同一条不会再交一次；记下之后不再到点。
@@ -433,5 +433,108 @@ func TestPendingAnnouncementDoesNotDelayOthers(t *testing.T) {
 	s.handleDue(t.Context()) // 甲的交出去了，一直没有结果
 	if sleep := s.handleDue(t.Context()); sleep > 5*time.Minute {
 		t.Errorf("乙的 5 分钟后到点，却打算睡 %v", sleep)
+	}
+}
+
+// fullDisk 是写不进「说过了」的账本（盘满、只读）：full 时每次都失败，数着试了几次。
+type fullDisk struct {
+	Store
+	full  bool
+	tries int
+}
+
+func (d *fullDisk) Spoken(ctx context.Context, id int64, occurrence, at, next time.Time) error {
+	if d.full {
+		d.tries++
+		return errors.New("database or disk is full (13)")
+	}
+	return d.Store.Spoken(ctx, id, occurrence, at, next)
+}
+
+// speakDue 看一遍到点的，交出去的都当说完了；返回说了哪几句。
+func speakDue(t *testing.T, s *Scheduler, announcer *fakeAnnouncer) []string {
+	t.Helper()
+	s.handleDue(t.Context())
+	var texts []string
+	for _, announcement := range announcer.taken() {
+		texts = append(texts, announcement.Text)
+		announcement.Done(brain.AnnouncementSpoken)
+	}
+	return texts
+}
+
+// 说过了、但「说过了」写不进库：只说一遍，之后只补写；过了补说的时间也不当成错过。写得进以后补上。
+func TestUnrecordedSpokenIsNotRepeated(t *testing.T) {
+	s, announcer, now := newScheduler(t)
+	disk := &fullDisk{Store: s.store, full: true}
+	s.store = disk
+	reminder, err := s.Set(t.Context(), "主人", Request{Text: "该吃药了。", After: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now.advance(time.Minute)
+	spoken := speakDue(t, s, announcer)
+	for range 5 {
+		spoken = append(spoken, speakDue(t, s, announcer)...)
+	}
+	now.advance(CatchUpWindow + time.Minute)
+	spoken = append(spoken, speakDue(t, s, announcer)...)
+	if len(spoken) != 1 {
+		t.Fatalf("应只说一遍，说了 %d 遍", len(spoken))
+	}
+	if sleep := s.handleDue(t.Context()); sleep > s.retry || disk.tries < 2 {
+		t.Errorf("应隔 %v 补写一次：打算睡 %v，试了 %d 次", s.retry, sleep, disk.tries)
+	}
+	if missed := s.Brief("主人"); len(missed.Lines) != 0 {
+		t.Errorf("说过了的不算错过：%v", missed.Lines)
+	}
+	disk.full = false
+	if again := speakDue(t, s, announcer); len(again) != 0 {
+		t.Errorf("补写之后又说了：%v", again)
+	}
+	stored, err := s.store.Get(t.Context(), "主人", reminder.ID)
+	if err != nil || stored.SpokenAt.IsZero() || !stored.NextAt.IsZero() {
+		t.Errorf("应补记上说过了、不再到点：%+v %v", stored, err)
+	}
+}
+
+// 库一直写不进时，重复的提醒到了下一次照样说（下一次记在内存里），每一次还是只说一遍。
+func TestUnrecordedSpokenKeepsRepeating(t *testing.T) {
+	s, announcer, now := newScheduler(t)
+	s.store = &fullDisk{Store: s.store, full: true}
+	if _, err := s.Set(t.Context(), "主人", Request{Text: "该喝水了。", At: now.Now().Add(time.Minute), Rule: "FREQ=HOURLY"}); err != nil {
+		t.Fatal(err)
+	}
+	now.advance(time.Minute)
+	for hour := range 3 {
+		if spoken := append(speakDue(t, s, announcer), speakDue(t, s, announcer)...); len(spoken) != 1 {
+			t.Fatalf("第 %d 次应说一遍，说了 %d 遍", hour+1, len(spoken))
+		}
+		now.advance(time.Hour)
+	}
+}
+
+// 说过了还没记下时，主人取消又恢复（重新排了时间）：补写不能盖掉新排的那一次。
+func TestLateRecordDoesNotOverwriteRestored(t *testing.T) {
+	s, announcer, now := newScheduler(t)
+	disk := &fullDisk{Store: s.store, full: true}
+	s.store = disk
+	reminder, err := s.Set(t.Context(), "主人", Request{Text: "该喝水了。", At: now.Now().Add(time.Minute), Rule: "FREQ=DAILY;COUNT=1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now.advance(time.Minute)
+	speakDue(t, s, announcer)
+	later := now.Now().Add(time.Hour).UTC()
+	if _, err := s.Cancel(t.Context(), "主人", reminder.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.Restore(t.Context(), "主人", reminder.ID, later); err != nil {
+		t.Fatal(err)
+	}
+	disk.full = false
+	speakDue(t, s, announcer)
+	if stored, err := s.store.Get(t.Context(), "主人", reminder.ID); err != nil || !stored.NextAt.Equal(later) {
+		t.Errorf("新排的 %v 被盖成了 %v（%v）", later, stored.NextAt, err)
 	}
 }

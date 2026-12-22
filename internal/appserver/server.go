@@ -128,6 +128,9 @@ type Options struct {
 	// Phrases：每种语言的固定的话（工具给人看的说明在这里，和大脑同一份）；零值 = 程序里带的那份
 	Phrases brain.Phrases
 	Logger  *slog.Logger
+
+	// Unavailable 是库打不开、被单独关掉的几块（对应的那个字段是 nil）：它们的接口回 503，概览里列出来
+	Unavailable []appapi.UnavailableFeature
 }
 
 // Server 实现 appapi.StrictServerInterface。

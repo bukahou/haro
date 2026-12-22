@@ -107,7 +107,7 @@ func TestDueSpokenAndMissed(t *testing.T) {
 	if len(due) != 1 || due[0].ID != first.ID {
 		t.Fatalf("到点的只有第一条：%v", due)
 	}
-	if err := store.Spoken(ctx, first.ID, base.Add(90*time.Second), time.Time{}); err != nil {
+	if err := store.Spoken(ctx, first.ID, base.Add(time.Minute), base.Add(90*time.Second), time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Missed(ctx, second.ID, second.NextAt, time.Time{}); err != nil {

@@ -28,7 +28,16 @@ func fullTooling(t *testing.T) tooling {
 // toolingWith 同 fullTooling，装配前按 adjust 改配置（例如只开某几组、接外部服务）。
 func toolingWith(t *testing.T, adjust func(*config.ServerSettings)) tooling {
 	t.Helper()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	kit, err := buildTestTooling(t, adjust, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kit
+}
+
+// buildTestTooling 同 toolingWith，装配出的错交给调用方，日志写到 logger。
+func buildTestTooling(t *testing.T, adjust func(*config.ServerSettings), logger *slog.Logger) (tooling, error) {
+	t.Helper()
 	dir := t.TempDir()
 	settings := config.ServerSettings{NotesDB: filepath.Join(dir, "notes.db"), NotesListLimit: 200, // 不设 HARO_TOOLS = 全开
 		ExpensesDB: filepath.Join(dir, "expenses.db"), AttachmentsDir: filepath.Join(dir, "attachments"),
@@ -58,11 +67,7 @@ func toolingWith(t *testing.T, adjust func(*config.ServerSettings)) tooling {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kit, err := buildTooling(ctx, settings, catalog, deps, logger, &shutdown)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return kit
+	return buildTooling(ctx, settings, catalog, deps, logger, &shutdown)
 }
 
 // architecture.md 的工具表（模型能触发哪些动作）和代码对得上：工具箱里每个工具都写在表里，要不要过确认闸和工具的标注一致；

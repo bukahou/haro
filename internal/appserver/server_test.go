@@ -17,6 +17,7 @@ import (
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/money"
@@ -62,6 +63,7 @@ type fixture struct {
 	store    *accounts.Store
 	admin    accounts.Account
 	adminKey accounts.TokenPair
+	images   *attachments.Files // 打字对话的图片（newChatFixture 才有）
 }
 
 func newFixture(t *testing.T) fixture {

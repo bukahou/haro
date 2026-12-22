@@ -55,8 +55,17 @@ type Scheduler struct {
 	inFlight map[int64]time.Time // 已经交出去、还没有结果的提醒 → 交出去的是哪一次到点
 	unasked  map[string]bool     // 说完（或错过）以后没问到下一次到点的日程：之后重新挂，免得从此不响
 	waiting  map[int64]bool      // 到点了、交不出去（没有在线的终端）的提醒：之后说出来算补说；日志只记第一次
+	// unrecorded：说出来了、「说过了」还没写进库的（盘满、库只读）：之后只补写，不再开口
+	unrecorded map[int64]spokenRecord
 
 	cuts brain.BriefingCuts // 附上「错过了」的那一轮被主人打断了几次：被打断后最多再附上一次
+}
+
+// spokenRecord 是一次还没写进库的「说过了」。
+type spokenRecord struct {
+	stored time.Time // 库里还写着的那一次到点
+	at     time.Time // 说出来的时间
+	next   time.Time // 下一次到点；零值 = 不会再到点
 }
 
 // SchedulerOptions 是调度的可调部分；零值的字段用默认值。
@@ -82,7 +91,7 @@ func NewScheduler(store Store, announcer Announcer, opts SchedulerOptions, logge
 	return &Scheduler{store: store, announcer: announcer, location: cmp.Or(opts.Location, time.Local),
 		now: now, retry: cmp.Or(opts.Retry, defaultRetry),
 		logger: logger.With("component", "reminders"), wake: make(chan struct{}, 1),
-		inFlight: map[int64]time.Time{}, waiting: map[int64]bool{}, unasked: map[string]bool{}}
+		inFlight: map[int64]time.Time{}, waiting: map[int64]bool{}, unasked: map[string]bool{}, unrecorded: map[int64]spokenRecord{}}
 }
 
 // UseEvents 接上日历：挂在日程上的提醒之后问它要下一次到点。
@@ -127,6 +136,9 @@ func (s *Scheduler) DisarmEvent(ctx context.Context, eventID string) error {
 func (s *Scheduler) EventReminders(ctx context.Context, eventID string) ([]Reminder, error) {
 	return s.store.ForEvent(ctx, eventID)
 }
+
+// Armed 是所有人挂在日程上、还会到点（或到了点还没说）的提醒。日历启动时核对用。
+func (s *Scheduler) Armed(ctx context.Context) ([]Reminder, error) { return s.store.Armed(ctx) }
 
 // Unadopted 是还没挂到日程上的在用提醒（旧的）。日历启动时收编用。
 func (s *Scheduler) Unadopted(ctx context.Context) ([]Reminder, error) { return s.store.Unadopted(ctx) }
@@ -304,20 +316,26 @@ func (s *Scheduler) handleDue(ctx context.Context) time.Duration {
 		return s.retry
 	}
 	waiting := false
+	sleep := maxSleep
 	for _, reminder := range due {
-		s.mu.Lock()
-		_, busy := s.inFlight[reminder.ID]
-		s.mu.Unlock()
-		if busy {
+		occurrence, pending := s.pendingOccurrence(reminder)
+		if !pending {
 			continue
 		}
-		if late := now.Sub(reminder.NextAt); late > CatchUpWindow {
-			s.missed(ctx, reminder, now)
+		if early := occurrence.Sub(now); early > 0 { // 这一次说过了（还没写进库），下一次还没到
+			sleep = min(sleep, early)
 			continue
 		}
-		if !s.announce(reminder) {
+		if late := now.Sub(occurrence); late > CatchUpWindow {
+			s.missed(ctx, reminder, occurrence, now)
+			continue
+		}
+		if !s.announce(reminder, occurrence) {
 			waiting = true
 		}
+	}
+	if !s.recordSpoken(ctx) {
+		waiting = true
 	}
 	if !s.rearmUnasked(ctx) {
 		waiting = true
@@ -332,7 +350,6 @@ func (s *Scheduler) handleDue(ctx context.Context) time.Duration {
 	default:
 		nextDue.Record(ctx, 0)
 	}
-	sleep := maxSleep
 	if ok && next.After(now) {
 		sleep = min(sleep, next.Sub(now))
 	}
@@ -340,6 +357,36 @@ func (s *Scheduler) handleDue(ctx context.Context) time.Duration {
 		sleep = min(sleep, s.retry)
 	}
 	return sleep
+}
+
+// pendingOccurrence 是这条到了点的提醒该说哪一次：一般就是库里写的那一次；那一次说过了、还没写进库的，看内存里的下一次。
+// 正在说的、没有下一次的返回 false。
+func (s *Scheduler) pendingOccurrence(reminder Reminder) (time.Time, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, busy := s.inFlight[reminder.ID]; busy {
+		return time.Time{}, false
+	}
+	if record, ok := s.unrecorded[reminder.ID]; ok && record.stored.Equal(reminder.NextAt) {
+		return record.next, !record.next.IsZero()
+	}
+	return reminder.NextAt, true
+}
+
+// recordSpoken 补写还没记下的「说过了」；还有没写进去的返回 false（过 retry 再试）。正在说下一次的先不写：说完一起记。
+func (s *Scheduler) recordSpoken(ctx context.Context) bool {
+	s.mu.Lock()
+	records := maps.Clone(s.unrecorded)
+	maps.DeleteFunc(records, func(id int64, _ spokenRecord) bool { _, busy := s.inFlight[id]; return busy })
+	s.mu.Unlock()
+	for id, record := range records {
+		if err := s.store.Spoken(ctx, id, record.stored, record.at, record.next); err != nil {
+			return false // 库还写不进：别的也一样
+		}
+		s.forgetUnrecorded(id)
+		s.logger.Info("补记下提醒已说出", "id", id, "spoken", record.at.In(s.location), "next", formatNext(record.next, s.location))
+	}
+	return true
 }
 
 // rearmUnasked 把没问到下一次到点的日程重新挂一遍；还有没挂成的返回 false（过 retry 再试）。
@@ -376,16 +423,15 @@ func (s *Scheduler) calendar() EventAlerts {
 	return s.events
 }
 
-// announce 把到了点的这一次交给 Announcer；交不出去（没有在线的终端）返回 false，之后再试。
-func (s *Scheduler) announce(reminder Reminder) bool {
-	occurrence := reminder.NextAt
+// announce 把到了点的这一次（occurrence）交给 Announcer；交不出去（没有在线的终端）返回 false，之后再试。
+func (s *Scheduler) announce(reminder Reminder, occurrence time.Time) bool {
 	s.mu.Lock()
 	s.inFlight[reminder.ID] = occurrence
 	s.mu.Unlock()
 	delivered := s.announcer.Announce(brain.Announcement{
 		Reason: realtimeproto.UnpromptedReminder, Person: reminder.Person, Text: reminder.Text,
 		Note: fmt.Sprintf("到点提醒 #%d（定的时间是 %s）：下面这句是 haro 自己说出来的提醒，不是在回答主人。",
-			reminder.ID, reminder.NextAt.In(s.location).Format("1月2日 15:04")),
+			reminder.ID, occurrence.In(s.location).Format("1月2日 15:04")),
 		Done: func(outcome brain.AnnouncementOutcome) { s.finished(reminder, occurrence, outcome) },
 	})
 	if delivered {
@@ -428,10 +474,14 @@ func (s *Scheduler) finished(reminder Reminder, occurrence time.Time, outcome br
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
 	next := s.nextAfter(ctx, reminder, occurrence, now)
-	if err := s.store.Spoken(ctx, reminder.ID, now, next); err != nil {
-		// 没记下：下一轮会把它当成还没说、再说一遍（宁可多说一遍，不能悄悄不说）
-		s.logger.Error("记下提醒已说出失败：可能会再说一遍", "id", reminder.ID, "err", err)
-		return
+	if err := s.store.Spoken(ctx, reminder.ID, reminder.NextAt, now, next); err != nil {
+		// 写不进库就记在内存里，之后只补写；补上之前重启了的话会再说一遍（宁可多说一遍，不能悄悄不说）
+		s.logger.Error("记下提醒已说出失败：之后补写", "id", reminder.ID, "retry", s.retry, "err", err)
+		s.mu.Lock()
+		s.unrecorded[reminder.ID] = spokenRecord{stored: reminder.NextAt, at: now, next: next}
+		s.mu.Unlock()
+	} else {
+		s.forgetUnrecorded(reminder.ID)
 	}
 	spoken.Add(ctx, 1, metric.WithAttributes(attribute.Bool("haro.reminder.chimed", outcome == brain.AnnouncementChimed),
 		attribute.Bool("haro.reminder.caught_up", caughtUp)))
@@ -439,19 +489,27 @@ func (s *Scheduler) finished(reminder Reminder, occurrence time.Time, outcome br
 		"next", formatNext(next, s.location))
 }
 
-// missed 记下这一次错过了（到点后超过 CatchUpWindow 还没说出来）：主人下次开口时告诉他；重复的接着算下一次。
-func (s *Scheduler) missed(ctx context.Context, reminder Reminder, now time.Time) {
-	next := s.nextAfter(ctx, reminder, reminder.NextAt, now)
-	if err := s.store.Missed(ctx, reminder.ID, reminder.NextAt, next); err != nil {
+// forgetUnrecorded：这条的「说过了」不用再补写了（写进去了更新的）。
+func (s *Scheduler) forgetUnrecorded(id int64) {
+	s.mu.Lock()
+	delete(s.unrecorded, id)
+	s.mu.Unlock()
+}
+
+// missed 记下这一次（occurrence）错过了（到点后超过 CatchUpWindow 还没说出来）：主人下次开口时告诉他；重复的接着算下一次。
+func (s *Scheduler) missed(ctx context.Context, reminder Reminder, occurrence, now time.Time) {
+	next := s.nextAfter(ctx, reminder, occurrence, now)
+	if err := s.store.Missed(ctx, reminder.ID, occurrence, next); err != nil {
 		s.logger.Error("记下提醒错过了失败", "id", reminder.ID, "err", err)
 		return
 	}
+	s.forgetUnrecorded(reminder.ID)
 	s.mu.Lock()
 	delete(s.waiting, reminder.ID)
 	s.mu.Unlock()
 	missedCount.Add(ctx, 1)
 	s.logger.Warn("提醒错过了（一直没有在线的终端）：主人下次开口时告诉他", "id", reminder.ID, "person", reminder.Person,
-		"due", reminder.NextAt.In(s.location), "next", formatNext(next, s.location))
+		"due", occurrence.In(s.location), "next", formatNext(next, s.location))
 }
 
 // nextAfter 是这一次（occurrence）之后、现在之后的下一次到点；一次性的、或规则到头了为零值。

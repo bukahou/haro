@@ -23,6 +23,7 @@ import (
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/conversationstore"
+	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/telemetry"
 )
@@ -80,6 +81,7 @@ type Keeper struct {
 	logger      *slog.Logger
 	wake        chan struct{}
 	failing     atomic.Bool // 嵌入服务正连不上（开始失败、恢复时各记一条日志）
+	batches     embedding.Batches
 }
 
 // NewKeeper 创建长期记忆。embedder、transcripts 可以为 nil（见 Keeper 的字段）；listLimit 是列出时最多给几条。

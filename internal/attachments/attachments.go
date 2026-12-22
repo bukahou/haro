@@ -13,7 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // 注册 WebP 解码
@@ -126,6 +128,40 @@ func (f *Files) Read(id string) ([]byte, error) {
 		return nil, err
 	}
 	return os.ReadFile(path)
+}
+
+// StoredFile 是目录里的一个文件；ID 为空 = 不是存好的图片（写到一半留下的临时文件）。
+type StoredFile struct {
+	ID        string
+	Size      int64
+	WrittenAt time.Time
+}
+
+// List 列出目录里的全部文件（含写到一半留下的临时文件）。
+func (f *Files) List() ([]StoredFile, error) {
+	entries, err := os.ReadDir(f.dir)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]StoredFile, 0, len(entries))
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if errors.Is(err, os.ErrNotExist) { // 列的时候刚好删掉了
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if entry.IsDir() {
+			continue
+		}
+		file := StoredFile{Size: info.Size(), WrittenAt: info.ModTime()}
+		if id, ok := strings.CutSuffix(entry.Name(), ".jpg"); ok && idPattern.MatchString(id) {
+			file.ID = id
+		}
+		files = append(files, file)
+	}
+	return files, nil
 }
 
 // Remove 删一张图片（没有也不算出错）。
