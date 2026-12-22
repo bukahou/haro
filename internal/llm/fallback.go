@@ -52,16 +52,15 @@ func (f *FallbackChatModel) StreamReply(ctx context.Context, request brain.ChatR
 			return
 		}
 		// 拿到的名额每条路都要按结果还回去（半开时只放一个请求去试，不还就一直半开、再也不试主模型）：
-		// 正常结束、调用方不要了都算主模型通着
-		recorded := false
+		// 正常结束、调用方不要了都算主模型通着；还没得到结果就被打断的见 recordOutcome
+		produced, recorded := false, false
 		record := func(err error) {
 			if !recorded {
 				recorded = true
-				f.primaryDown.RecordError(err)
+				recordOutcome(f.primaryDown, err, produced || ctx.Err() == nil)
 			}
 		}
-		defer record(nil)
-		produced := false
+		defer func() { record(nil) }()
 		for delta, err := range f.primary.StreamReply(ctx, request) {
 			if err != nil {
 				record(err)
@@ -78,11 +77,30 @@ func (f *FallbackChatModel) StreamReply(ctx context.Context, request brain.ChatR
 			if delta.Text != "" || len(delta.ToolCalls) > 0 {
 				produced = true
 			}
+			if !produced && saidNothing(delta, request) {
+				f.logger.Warn("主模型一个字都没说就结束了，这一次改用备用模型", "primary", f.primaryName, "secondary", f.secondaryName,
+					"truncated", delta.Stop == brain.StopMaxTokens)
+				f.streamSecondary(ctx, request, yield)
+				return
+			}
 			if !yield(delta, nil) {
 				return
 			}
 		}
 	}
+}
+
+// saidNothing 判断主模型的回答是不是空着结束了（前面什么都没产出，last 是最后一段）：思考把输出上限用完了，或者没有内容。
+// 刚调完工具就结束的不算没答：它可能在调工具之前已经说过了。
+func saidNothing(last brain.ReplyDelta, request brain.ChatRequest) bool {
+	switch last.Stop {
+	case brain.StopMaxTokens:
+		return true
+	case brain.StopCompleted:
+		messages := request.Messages
+		return len(messages) == 0 || messages[len(messages)-1].Role != brain.RoleTool
+	}
+	return false
 }
 
 // streamSecondary 这一次由备用模型回答，原样转发。

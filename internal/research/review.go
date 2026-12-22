@@ -204,7 +204,7 @@ func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Ti
 		}
 		q.r.logger.Warn("审查没做成：用草稿", "err", err)
 		report.review = reviewFailed
-		report.reason = joinReasons(report.reason, "没审查成："+err.Error())
+		report.reason = joinReasons(report.reason, "没核对过：审查没做成")
 		return
 	}
 	report.doubts = len(verdict.Doubts)
@@ -219,11 +219,14 @@ func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Ti
 		}
 		q.r.logger.Warn("审查发现了疑点，复查没交出新结论：用草稿，记成部分", "doubts", len(verdict.Doubts), "err", err)
 		report.review, report.status = reviewRecheckFailed, StatusPartial
-		report.reason = joinReasons(report.reason, fmt.Sprintf("审查发现了 %d 处疑点，没能复查：%v", len(verdict.Doubts), err))
+		report.reason = joinReasons(report.reason, fmt.Sprintf("审查发现了 %d 处疑点，没能复查", len(verdict.Doubts)))
 		return
 	}
 	report.review = reviewRechecked
-	report.conclusion, report.sources = revised.Conclusion, revised.Sources
+	report.conclusion = revised.Conclusion
+	if len(revised.Sources) > 0 { // 复查没再列来源：草稿的来源照用
+		report.sources = revised.Sources
+	}
 }
 
 // draftReceived 是复查前给上一步交草稿的调用回的结果（每个调用后面都要跟着它的结果）。

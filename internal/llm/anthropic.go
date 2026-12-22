@@ -16,6 +16,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
 
 	"github.com/bukahou/haro/internal/brain"
 )
@@ -45,6 +46,21 @@ func (a *ClaudeAPI) CheckCredentials(ctx context.Context, model string) error {
 	}
 	return err
 }
+
+// CheckSettings 确认这个模型收现在的设置（思考的写法、名字）：同样只数一次 token、不花钱。不收时交回的错误 errors.Is
+// brain.ErrRequestRejected 或 ErrModelNotFound；连不上是别的错误（和设置没关系）。
+func (m *AnthropicChatModel) CheckSettings(ctx context.Context) error {
+	_, err := m.api.client.Messages.CountTokens(ctx, anthropic.MessageCountTokensParams{Model: anthropic.Model(m.model), Thinking: m.thinkingConfig(),
+		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock("ping"))}}, option.WithMaxRetries(0))
+	var apiErr *anthropic.Error
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w（%s）: %w", ErrModelNotFound, m.model, err)
+	}
+	return markUnavailable(ctx, err)
+}
+
+// ErrModelNotFound 表示没有这个模型（名字写错、退役了）。
+var ErrModelNotFound = errors.New("没有这个模型")
 
 // claudeProductionURL 是 Claude API 的正式地址（和 SDK 的 option.WithEnvironmentProduction 一样）。
 const claudeProductionURL = "https://api.anthropic.com/"
@@ -130,15 +146,16 @@ func CheckClaudeCredentials(apiKey string) error {
 // 不放在请求末尾：每轮附在主人这句话前面的「现在的情况」（时间、位置……）每轮都变、也不进历史，
 // 断点放末尾的话，下一轮从上一句主人的话开始就对不上，之前的对话每轮整段重写（2026-11-18 集群实测：缓存写占花费 8 成）。
 type AnthropicChatModel struct {
-	api               *ClaudeAPI
-	model             string
-	maxTokens         int
-	effort            anthropic.OutputConfigEffort
-	thinking          string
-	maxRetries        int
-	firstTokenTimeout time.Duration
-	requestTimeout    time.Duration
-	cacheTTL          anthropic.CacheControlEphemeralTTL // 缓存断点留多久；空 = API 的默认（5 分钟）
+	api                *ClaudeAPI
+	model              string
+	maxTokens          int
+	effort             anthropic.OutputConfigEffort
+	thinking           string
+	maxRetries         int
+	firstTokenTimeout  time.Duration
+	firstOutputTimeout time.Duration
+	requestTimeout     time.Duration
+	cacheTTL           anthropic.CacheControlEphemeralTTL // 缓存断点留多久；空 = API 的默认（5 分钟）
 }
 
 // 提示词缓存留多久（AnthropicOptions.CacheTTL 的取值）。断点都用同一个，不混用（混用时 1 小时的要排在前面）。
@@ -207,6 +224,9 @@ type AnthropicOptions struct {
 	// FirstTokenTimeout 是等 Claude 开始回答（第一个流式事件）最多多久，超时就取消这次请求、按连不上报错；0 = 不限。
 	// 不用单独的 HTTP 客户端做「响应头超时」：多一个 HTTP 客户端就多一份令牌缓存（见 ClaudeAPI）。
 	FirstTokenTimeout time.Duration
+	// FirstOutputTimeout 是等它开始说话或调工具最多多久：开着思考时，第一个流式事件在思考之前就来了，之后可以想很久一声不吭。
+	// 超时同样取消、按连不上报错；0 = 不限（后台的用途）。
+	FirstOutputTimeout time.Duration
 	// RequestTimeout 是一次请求从发出到流结束最多多久；0 = 只受调用方的 context 管（例如后台调查有自己的总时限）。
 	// 不放在共用的 HTTP 客户端上：客户端的总超时连读流也算在内，各用途要的长短不同。
 	RequestTimeout time.Duration
@@ -219,7 +239,7 @@ type AnthropicOptions struct {
 func NewAnthropicChatModel(options AnthropicOptions) *AnthropicChatModel {
 	return &AnthropicChatModel{api: options.API, model: options.Model, maxTokens: options.MaxTokens,
 		effort: anthropic.OutputConfigEffort(options.Effort), thinking: options.Thinking, maxRetries: options.MaxRetries,
-		firstTokenTimeout: options.FirstTokenTimeout, requestTimeout: options.RequestTimeout,
+		firstTokenTimeout: options.FirstTokenTimeout, firstOutputTimeout: options.FirstOutputTimeout, requestTimeout: options.RequestTimeout,
 		cacheTTL: anthropic.CacheControlEphemeralTTL(options.CacheTTL)}
 }
 
@@ -265,7 +285,7 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 			yield(brain.ReplyDelta{}, err)
 			return
 		}
-		deadline := newStreamDeadline(ctx, m.requestTimeout, m.firstTokenTimeout)
+		deadline := newStreamDeadline(ctx, m.requestTimeout, m.firstTokenTimeout, m.firstOutputTimeout)
 		defer deadline.close()
 		stream := m.api.client.Messages.NewStreaming(deadline.ctx, params, option.WithMaxRetries(m.maxRetries))
 		defer stream.Close() // 调用方提前 break 时关掉连接，即中止生成
@@ -281,6 +301,10 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 			switch event := event.AsAny().(type) {
 			case anthropic.MessageStopEvent:
 				stopped = true
+			case anthropic.ContentBlockStartEvent:
+				if event.ContentBlock.Type != "thinking" && event.ContentBlock.Type != "redacted_thinking" { // 开始说话、开始调工具
+					deadline.speaking()
+				}
 			case anthropic.ContentBlockDeltaEvent:
 				if text, ok := event.Delta.AsAny().(anthropic.TextDelta); ok && text.Text != "" {
 					if !yield(brain.ReplyDelta{Text: text.Text}, nil) {
@@ -290,12 +314,7 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 			}
 		}
 		if err := stream.Err(); err != nil { // 出错、被取消：照样交出知道的那部分用量（记账不漏）
-			if deadline.noFirstToken() {
-				yield(brain.ReplyDelta{Usage: partialUsage(message)},
-					markUnavailable(ctx, fmt.Errorf("请求 Claude: %w（等了 %v）", errNoFirstToken, m.firstTokenTimeout)))
-				return
-			}
-			yield(brain.ReplyDelta{Usage: partialUsage(message)}, markUnavailable(ctx, fmt.Errorf("请求 Claude: %w", err)))
+			yield(brain.ReplyDelta{Usage: partialUsage(message)}, markUnavailable(ctx, fmt.Errorf("请求 Claude: %w", deadline.explain(err))))
 			return
 		}
 		if !stopped || message.StopReason == "" {
@@ -426,7 +445,7 @@ func toAnthropicMessages(messages []brain.ChatMessage) (string, []anthropic.Mess
 				continue
 			}
 			var blocks []anthropic.ContentBlockParamUnion
-			if msg.Text != "" {
+			if strings.TrimSpace(msg.Text) != "" { // 空的、只有空白的文字块接口不收
 				blocks = append(blocks, anthropic.NewTextBlock(msg.Text))
 			}
 			for _, call := range msg.ToolCalls {
@@ -437,13 +456,13 @@ func toAnthropicMessages(messages []brain.ChatMessage) (string, []anthropic.Mess
 			addAssistant(blocks...)
 		case brain.RoleTool:
 			if id, ok := ids[msg.ToolCallID]; ok && pairedResult(messages, index) {
-				addUser(anthropic.NewToolResultBlock(id, msg.Text, false))
+				addUser(anthropic.NewToolResultBlock(id, toolResultText(msg.Text), false))
 			} else {
 				addUser(anthropic.NewTextBlock(fmt.Sprintf("（工具 %s 的结果）%s", msg.ToolName, msg.Text)))
 			}
 		default: // 用户
 			var blocks []anthropic.ContentBlockParamUnion
-			if msg.Text != "" {
+			if strings.TrimSpace(msg.Text) != "" { // 空的、只有空白的文字块接口不收
 				blocks = append(blocks, anthropic.NewTextBlock(msg.Text))
 			}
 			if len(msg.Image) > 0 {
@@ -453,6 +472,16 @@ func toAnthropicMessages(messages []brain.ChatMessage) (string, []anthropic.Mess
 		}
 	}
 	return strings.Join(system, "\n\n"), converted
+}
+
+// emptyToolResult 代替空的工具结果：Claude 不收空的文字块，带着它的请求（和之后每一次带着这段历史的请求）都会被拒。
+const emptyToolResult = "（没有内容）"
+
+func toolResultText(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return emptyToolResult
+	}
+	return text
 }
 
 // markPreviousTurnForCache 在「上一轮结束处」打缓存断点：这一轮主人说的话（最后一条不以工具结果开头的用户消息）
@@ -556,41 +585,32 @@ func toolsSeenIn(messages []brain.ChatMessage) []brain.ToolSpec {
 	return specs
 }
 
-// toAnthropicTools 转换工具定义（参数是 JSON Schema：properties / required 放进对应字段，其余原样带上）。
+// toAnthropicTools 转换工具定义。参数定义（JSON Schema）整段编成键按固定顺序排的 JSON 再交给 SDK：工具定义排在提示词缓存的
+// 最前面，同样的工具每次请求的字节都要一样 —— SDK 自己写多余的键（$schema 之类）时按 map 的随机顺序。
 func toAnthropicTools(tools []brain.ToolSpec) ([]anthropic.ToolUnionParam, error) {
 	converted := make([]anthropic.ToolUnionParam, 0, len(tools))
 	for _, tool := range tools {
-		schema := anthropic.ToolInputSchemaParam{}
+		schema := map[string]any{}
 		if len(tool.Parameters) > 0 {
-			var fields map[string]any
-			if err := json.Unmarshal(tool.Parameters, &fields); err != nil {
+			if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
 				return nil, fmt.Errorf("工具 %s 的参数定义不是合法 JSON: %w", tool.Name, err)
 			}
-			for key, value := range fields {
-				switch key {
-				case "type": // 固定是 object
-				case "properties":
-					schema.Properties = value
-				case "required":
-					list, _ := value.([]any)
-					for _, name := range list {
-						if text, ok := name.(string); ok {
-							schema.Required = append(schema.Required, text)
-						}
-					}
-				default:
-					if schema.ExtraFields == nil {
-						schema.ExtraFields = map[string]any{}
-					}
-					schema.ExtraFields[key] = value
-				}
-			}
 		}
-		if schema.Properties == nil {
-			// 没有参数的工具（以及按历史补上的工具）也要有 input_schema：全空时 SDK 会省掉这个字段，Claude 回 400
-			schema.Properties = map[string]any{}
+		if schema == nil { // 参数定义是 null
+			schema = map[string]any{}
 		}
-		wire := anthropic.ToolParam{Name: tool.Name, InputSchema: schema}
+		schema["type"] = "object"
+		if schema["properties"] == nil { // 没有参数的工具（以及按历史补上的工具）也要有
+			schema["properties"] = map[string]any{}
+		}
+		if schema["required"] == nil {
+			delete(schema, "required")
+		}
+		encoded, err := json.Marshal(schema) // map 的键按字典序写出
+		if err != nil {
+			return nil, fmt.Errorf("工具 %s 的参数定义: %w", tool.Name, err)
+		}
+		wire := anthropic.ToolParam{Name: tool.Name, InputSchema: param.Override[anthropic.ToolInputSchemaParam](json.RawMessage(encoded))}
 		if tool.Description != "" {
 			wire.Description = anthropic.String(tool.Description)
 		}
@@ -611,7 +631,8 @@ func toolCallsOf(content []anthropic.ContentBlockUnion) ([]brain.ToolCall, error
 		}
 		arguments := map[string]any{}
 		if text := strings.TrimSpace(string(use.Input)); text != "" && text != "null" {
-			if err := json.Unmarshal(use.Input, &arguments); err != nil {
+			var err error
+			if arguments, err = decodeArguments(use.Input); err != nil {
 				return nil, fmt.Errorf("工具 %s 的参数不是合法 JSON: %w", use.Name, err)
 			}
 		}

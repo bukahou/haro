@@ -205,6 +205,14 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 		s.closeTurn(record, turnFailed)
 		return s.failed(realtimeproto.ReasonGenerationFailed, "生成回答", err)
 	}
+	if answer == "" && !record.endConversation { // 思考把输出上限用完了，或者模型给了空的回答：不能让主人干等一场什么都听不到
+		s.logger.Warn("模型一个字都没说就结束了：告诉主人没答上来", "truncated", record.truncated, "tools_done", record.executedTools())
+		phrase := PhraseNoAnswer
+		if record.executedTools() > 0 {
+			phrase = PhraseNoAnswerDone
+		}
+		return s.answerFixed(ctx, record, s.opts.Phrases.Say(s.currentLanguage(), phrase, nil))
+	}
 	ending, done := turnCompleted, realtimeproto.ResponseDone{Status: realtimeproto.StatusCompleted,
 		EndConversation: record.endConversation} // 主人要结束对话：终端播完就休眠
 	if record.truncated { // 到了输出上限：照「没说完」告诉终端（OpenAI Realtime 同样的状态和原因）

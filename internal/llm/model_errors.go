@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,51 @@ func rejected(err error) bool {
 		status = openaiErr.StatusCode
 	}
 	return slices.Contains([]int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity}, status)
+}
+
+// fromAPI 判断这个错误是不是接口正常回应的（带状态码、错误体），而不是连接、读取出的错。
+func fromAPI(err error) bool {
+	var anthropicErr *anthropic.Error
+	var openaiErr *openai.Error
+	var streamErr *ssestream.StreamError
+	return errors.As(err, &anthropicErr) || errors.As(err, &openaiErr) || errors.As(err, &streamErr)
+}
+
+// decodeArguments 解出工具调用的参数。超过 2^53 的整数（有的服务拿它当编号）留成 int64：当浮点数的话末几位会变。
+func decodeArguments(data []byte) (map[string]any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var arguments map[string]any
+	if err := decoder.Decode(&arguments); err != nil {
+		return nil, err
+	}
+	for key, value := range arguments {
+		arguments[key] = plainNumbers(value)
+	}
+	return arguments, nil
+}
+
+// maxExactFloat 是 float64 能一个不差地表示的最大整数。
+const maxExactFloat = 1 << 53
+
+func plainNumbers(value any) any {
+	switch value := value.(type) {
+	case json.Number:
+		if whole, err := value.Int64(); err == nil && (whole > maxExactFloat || whole < -maxExactFloat) {
+			return whole
+		}
+		number, _ := value.Float64()
+		return number
+	case []any:
+		for i := range value {
+			value[i] = plainNumbers(value[i])
+		}
+	case map[string]any:
+		for key := range value {
+			value[key] = plainNumbers(value[key])
+		}
+	}
+	return value
 }
 
 // errStreamUnfinished 表示流读到了结尾（连接正常关掉），却没收到约定的结束标志（Claude：停下的原因和 message_stop；

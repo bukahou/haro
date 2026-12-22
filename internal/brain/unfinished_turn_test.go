@@ -164,3 +164,27 @@ func TestConfirmedActionWithoutResultIsUnknown(t *testing.T) {
 		t.Errorf("发了 %d 次；交给模型：%v", tool.sent.Load(), result)
 	}
 }
+
+// 模型一个字都没说就结束（思考把输出上限用完了，或给了空的回答）：念一句固定的话，不让主人干等。
+func TestSilentAnswerIsExplained(t *testing.T) {
+	phrases, err := brain.LoadPhrases("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := braintest.NewModel(t, braintest.Reply{Truncated: true}, braintest.Reply{},
+		braintest.Call("search_notes", map[string]any{}), braintest.Reply{},
+		braintest.Reply{Chunks: []string{"我看看。"}, ToolCalls: braintest.Call("search_notes", map[string]any{}).ToolCalls}, braintest.Reply{})
+	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model}, Synthesizer: fakeSynthesizer{}, Tools: &fakeToolbox{}},
+		brain.Options{Phrases: phrases})
+	for _, c := range []struct{ name, phrase string }{{"用完输出上限", brain.PhraseNoAnswer}, {"空的回答", brain.PhraseNoAnswer},
+		{"调过工具", brain.PhraseNoAnswerDone}, {"调工具前说过话", ""}} {
+		spoken := braintest.Spoken(k.ask("帮我想一道难题"))
+		want := phrases.Say("zh", c.phrase, nil)
+		if c.phrase == "" {
+			want = "我看看。"
+		}
+		if spoken != want {
+			t.Errorf("%s：念的是 %q，应为 %q", c.name, spoken, want)
+		}
+	}
+}

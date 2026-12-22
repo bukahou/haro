@@ -204,15 +204,15 @@ func (r *Runner) Cancel(ctx context.Context, person string, id int64) (Task, err
 	if task.Status.Finished() {
 		return task, fmt.Errorf("调查 #%d 已经%s，不用取消", id, task.Status.Label())
 	}
+	cancelled, err := r.store.Finish(ctx, id, StatusCancelled, "", nil, "主人说不查了")
+	if err != nil { // 没记上就不停：停了又没记上的话，它会一直算「在查」、占着名额
+		return Task{}, err
+	}
 	r.mu.Lock()
 	cancel := r.cancels[id]
 	r.mu.Unlock()
 	if cancel != nil {
-		cancel() // 在查：让它停下（runTask 会记成取消）
-	}
-	cancelled, err := r.store.Finish(ctx, id, StatusCancelled, "", nil, "主人说不查了")
-	if err != nil {
-		return Task{}, err
+		cancel() // 在查：让它停下
 	}
 	if !cancelled { // 刚好在这之前查完了：以查完的为准
 		task, err := r.store.Get(ctx, id)

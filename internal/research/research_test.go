@@ -1159,3 +1159,45 @@ func TestResearchStopsAtCallTokenLimit(t *testing.T) {
 		model.mu.Unlock()
 	}
 }
+
+// lockedOnCancel 是记「取消」时写不进的任务账本。
+type lockedOnCancel struct{ TaskStore }
+
+func (s lockedOnCancel) Finish(ctx context.Context, id int64, status Status, conclusion string, sources []string, reason string) (bool, error) {
+	if status == StatusCancelled {
+		return false, errors.New("database is locked")
+	}
+	return s.TaskStore.Finish(ctx, id, status, conclusion, sources, reason)
+}
+
+// 取消没记上：调查不停（停了又没记上，会一直算「在查」、占着名额），错误交回去。
+func TestCancelThatCannotBeRecordedDoesNotStop(t *testing.T) {
+	store := lockedOnCancel{openTestStore(t)}
+	rig := &researchRig{store: store, searcher: &fakeSearcher{}, budget: &fakeBudget{}, finished: make(chan Task, 16)}
+	rig.runner = newTestRunner(t, store, &scriptedModel{hang: true}, rig.searcher, rig.budget, rigSetup{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rig.run(ctx)
+	task, _, err := rig.runner.Start(ctx, "me", "问题")
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := func() bool {
+		rig.runner.mu.Lock()
+		defer rig.runner.mu.Unlock()
+		return len(rig.runner.cancels) == 1
+	}
+	for range 100 {
+		if got, _ := store.Get(ctx, task.ID); got.Status == StatusRunning && running() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := rig.runner.Cancel(ctx, "me", task.ID); err == nil {
+		t.Error("没记上应报错")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if !running() {
+		t.Error("没记上却停了：任务会一直算在查")
+	}
+}

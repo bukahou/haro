@@ -342,10 +342,12 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	if err != nil {
 		return brain.Components{}, options, brainExtras{}, err
 	}
-	built, err := newAgentAssembly(settings, catalog, deps, logger).build(kit.toolbox, kit.expertSearch)
+	assembly := newAgentAssembly(settings, catalog, deps, logger)
+	built, err := assembly.build(kit.toolbox, kit.expertSearch)
 	if err != nil {
 		return brain.Components{}, options, brainExtras{}, err
 	}
+	go assembly.checkModelSettings(ctx)
 	logger.Info("预热模型（本地第一次可能要几十秒；云端不用预热）", "model", activeModel(settings))
 	if err := brain.WarmUp(ctx, built.front.Model); err != nil {
 		logger.Warn("模型预热失败，第一轮对话会比较慢", "err", err)
@@ -368,6 +370,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		store = deps.conversations
 	}
 	components.Conversations = brain.NewConversationBook(store, options, logger) // 所有终端连接共用：换终端、重连、服务端重启都接得上
+	shutdown.add("对话簿", components.Conversations.Close)                          // 正在写的摘要停下、记完账
 	if built.summary != nil {                                                    // 滚动摘要：代理「摘要」，按它自己的用途记账
 		components.Conversations.SummarizeWith(*built.summary)
 	}
@@ -386,7 +389,12 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		if err != nil {
 			return brain.Components{}, options, brainExtras{}, err
 		}
-		go pool.Run(ctx)
+		running := make(chan struct{})
+		go func() {
+			defer close(running)
+			pool.Run(ctx)
+		}()
+		shutdown.add("背景记录池", func() error { <-running; return nil }) // 正在并的那次随 ctx 停下，等它记完账
 		components.Profiles = backstory.WithProfile{Profiles: kit.household, Pool: pool}
 		extras.backstory = pool
 		logger.Info("背景记录池：对话闲下来后并入、每天整理，接在主人资料后面", "idle", idle, "max_runes", backstory.MaxRunes)

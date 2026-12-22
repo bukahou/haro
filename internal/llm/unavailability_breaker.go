@@ -87,22 +87,28 @@ func (g *guardedModel) StreamReply(ctx context.Context, request brain.ChatReques
 			return
 		}
 		var failure error
-		defer func() {
-			if errors.Is(failure, brain.ErrModelUnavailable) {
-				b.breaker.RecordFailure()
-			} else {
-				b.breaker.RecordSuccess()
-			}
-		}()
+		answered := false // 收到过它的内容
+		defer func() { recordOutcome(b.breaker, failure, answered || ctx.Err() == nil) }()
 		for delta, err := range g.inner.StreamReply(ctx, request) {
 			if err != nil {
 				failure = err
 			}
+			answered = answered || delta.Text != "" || len(delta.ToolCalls) > 0
 			if !yield(delta, err) || err != nil {
 				return
 			}
 		}
 	}
+}
+
+// recordOutcome 按结果归还一次请求的名额。settled 为 false 是还没得到结果就被打断了：平常不影响（服务本来就通着）；
+// 半开着去试的那一次不能算通，照没通处理，过一会儿再试。
+func recordOutcome(breaker circuitbreaker.CircuitBreaker[any], failure error, settled bool) {
+	if errors.Is(failure, brain.ErrModelUnavailable) || (!settled && breaker.IsHalfOpen()) {
+		breaker.RecordFailure()
+		return
+	}
+	breaker.RecordSuccess()
 }
 
 // Brief 实现 brain.Briefer：刚恢复时告诉模型断过多久（这一轮说完、主人听完才算告诉了）。

@@ -79,11 +79,26 @@ type ConversationBook struct {
 	seqs   map[string]int // 人 → 发出去的最大编号（第一次用到时从存储读）
 
 	summaryAgent *Agent // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
+	// summaries 是正在写的摘要；关停（Close）时停下、等它们记完账
+	summaries      sync.WaitGroup
+	lifetime       context.Context
+	stopBackground context.CancelFunc
 }
 
 // NewConversationBook 创建对话簿。opts 提供性格档案、默认性格与历史轮数。
 func NewConversationBook(store ConversationStore, opts Options, logger *slog.Logger) *ConversationBook {
-	return &ConversationBook{store: store, opts: opts, logger: logger, byKey: map[conversationKey]*Conversation{}, seqs: map[string]int{}}
+	lifetime, stop := context.WithCancel(context.Background())
+	return &ConversationBook{store: store, opts: opts, logger: logger, byKey: map[conversationKey]*Conversation{}, seqs: map[string]int{},
+		lifetime: lifetime, stopBackground: stop}
+}
+
+// Close 关停：正在写的摘要停下（没压进去的照旧留着，下次再压），等它们收尾 —— 之后才能关账本、对话库。
+func (b *ConversationBook) Close() error {
+	b.mu.Lock()
+	b.stopBackground()
+	b.mu.Unlock()
+	b.summaries.Wait()
+	return nil
 }
 
 // conversationKey 是一条对话：谁的、哪一条。

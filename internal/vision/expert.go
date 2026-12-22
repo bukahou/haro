@@ -176,8 +176,9 @@ func (e *Expert) ExamineFrame(ctx context.Context, question brain.FrameQuestion)
 		if e.search != nil && searches < e.rules.MaxSearches && round < maxRounds {
 			specs = append(specs, searchSpec)
 		}
-		text, calls, usage, err := complete(ctx, e.model, messages, specs)
-		promptTokens, outputTokens = promptTokens+usage.PromptTokens, outputTokens+usage.OutputTokens
+		reply, err := brain.CollectReply(ctx, e.model, brain.ChatRequest{Messages: messages, Tools: specs})
+		text, calls := reply.Text, reply.ToolCalls
+		promptTokens, outputTokens = promptTokens+reply.Usage.PromptTokens, outputTokens+reply.Usage.OutputTokens
 		if err != nil {
 			e.logger.Warn("看画面的专家出错", "model", e.modelName, "elapsed", since(started), "err", err)
 			return brain.FrameReport{}, err
@@ -187,7 +188,7 @@ func (e *Expert) ExamineFrame(ctx context.Context, question brain.FrameQuestion)
 			if tooLong == nil && chars > brain.CameraAnswerChars && round < maxRounds {
 				tooLong = &report
 				e.logger.Info("看画面：专家那句超了字数，请它压短", "chars", chars)
-				messages = e.answerCalls(ctx, messages, round, text, calls, &searches, shortenRequest(chars))
+				messages = e.answerCalls(ctx, messages, round, reply, &searches, shortenRequest(chars))
 				continue
 			}
 			if tooLong != nil && report.Spoken == "" { // 压短时没交出那句：用压短前的
@@ -214,20 +215,22 @@ func (e *Expert) ExamineFrame(ctx context.Context, question brain.FrameQuestion)
 			reminded = true
 			continue
 		}
-		messages = e.answerCalls(ctx, messages, round, text, calls, &searches, "")
+		messages = e.answerCalls(ctx, messages, round, reply, &searches, "")
 	}
 }
 
 // answerCalls 把专家这一轮的工具调用和各自的结果接到消息后面：搜索照常执行；report_frame 的结果是 reportReply
 // （请它压短时），没有时按没有这个工具处理。
-func (e *Expert) answerCalls(ctx context.Context, messages []brain.ChatMessage, round int, text string, calls []brain.ToolCall,
-	searches *int, reportReply string) []brain.ChatMessage {
+func (e *Expert) answerCalls(ctx context.Context, messages []brain.ChatMessage, round int, reply brain.Reply, searches *int,
+	reportReply string) []brain.ChatMessage {
+	calls := reply.ToolCalls
 	for i := range calls {
 		if calls[i].ID == "" {
 			calls[i].ID = fmt.Sprintf("v%d-%d", round, i)
 		}
 	}
-	messages = append(messages, brain.ChatMessage{Role: brain.RoleAssistant, Text: text, ToolCalls: calls})
+	messages = append(messages, brain.ChatMessage{Role: brain.RoleAssistant, Text: strings.TrimSpace(reply.Text), ToolCalls: calls,
+		Replay: reply.Replay}) // 开着思考时，上一步的思考原样带回，不用从头想
 	for _, call := range calls {
 		result := reportReply
 		if call.Name != reportTool || reportReply == "" {
@@ -296,9 +299,5 @@ func (e *Expert) runTool(ctx context.Context, call brain.ToolCall, searches *int
 }
 
 // complete 请求模型一次，收齐文字、工具调用与用量；被截断、没交代为什么停都按失败（退回把画面交给前台）。
-func complete(ctx context.Context, model brain.ChatModel, messages []brain.ChatMessage, specs []brain.ToolSpec) (string, []brain.ToolCall, brain.ReplyUsage, error) {
-	reply, err := brain.CollectReply(ctx, model, brain.ChatRequest{Messages: messages, Tools: specs})
-	return reply.Text, reply.ToolCalls, reply.Usage, err
-}
 
 func since(started time.Time) time.Duration { return time.Since(started).Round(time.Millisecond) }

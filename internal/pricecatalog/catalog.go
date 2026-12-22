@@ -37,20 +37,26 @@ type Catalog struct {
 
 // LoadReport 说明这次用的是哪一份（写日志用）。
 type LoadReport struct {
-	FromCache bool  // 拉取失败，用的是本地存的那份
-	FetchErr  error // 拉取失败的原因
-	SaveErr   error // 拉到了，但没存到本地（这次照用，下次拉不到时就没有可退的）
+	FromCache bool             // 拉取失败，用的是本地存的那份
+	Kept      map[string]error // 拉到了，但这几个模型的价取不到或差得离谱（原因）：用上次存的
+	FetchErr  error            // 拉取失败的原因
+	SaveErr   error            // 拉到了，但没存到本地（这次照用，下次拉不到时就没有可退的）
 }
 
 // ErrUnknownModel 表示目录里没有这个模型（或它没有标价）。
 var ErrUnknownModel = errors.New("模型价格目录里没有这个模型的价格")
 
 // Load 拉取目录里 provider 这一家的价格：拉到了就存一份到 cachePath（空 = 不存）；拉不到时读 cachePath。
-func Load(ctx context.Context, client *http.Client, url, provider, cachePath string) (Catalog, LoadReport, error) {
+// models 是要用的模型：拉到的目录里哪个取不到价（改名、漏了、写法变了），或者和上次存的差出一个数量级，就用上次存的那个模型的价
+// （那是真的价，不是猜的），也不让坏的盖掉好的；上次也没有的交给调用方判断（见 Price）。
+func Load(ctx context.Context, client *http.Client, url, provider, cachePath string, models []string) (Catalog, LoadReport, error) {
 	var report LoadReport
 	catalog, err := fetch(ctx, client, url, provider)
 	if err == nil {
 		if cachePath != "" {
+			if saved, err := load(cachePath, provider); err == nil {
+				report.Kept = catalog.keepFrom(saved, models)
+			}
 			report.SaveErr = save(cachePath, catalog)
 		}
 		return catalog, report, nil
@@ -67,6 +73,33 @@ func Load(ctx context.Context, client *http.Client, url, provider, cachePath str
 	return cached, report, nil
 }
 
+// implausibleFactor：单价和上次存的差这么多倍以上，当成目录写错了（真的调价没有这么大）。
+const implausibleFactor = 10
+
+// keepFrom 把 models 里这一份取不到价、或差得离谱的，换成 saved 里的那份；返回换了哪些、为什么。
+func (c Catalog) keepFrom(saved Catalog, models []string) map[string]error {
+	kept := map[string]error{}
+	for _, model := range models {
+		old, err := saved.Price(model)
+		if err != nil { // 上次也没有：没得换
+			continue
+		}
+		price, err := c.Price(model)
+		if err == nil && (differsWildly(price.InputUSDPerMillion, old.InputUSDPerMillion) ||
+			differsWildly(price.OutputUSDPerMillion, old.OutputUSDPerMillion)) {
+			err = fmt.Errorf("和上次存的差太多（输入 %v → %v，输出 %v → %v）", old.InputUSDPerMillion, price.InputUSDPerMillion,
+				old.OutputUSDPerMillion, price.OutputUSDPerMillion)
+		}
+		if err != nil {
+			c.models[model] = saved.models[model]
+			kept[model] = err
+		}
+	}
+	return kept
+}
+
+func differsWildly(a, b float64) bool { return a > b*implausibleFactor || b > a*implausibleFactor }
+
 // Price 返回 model 的单价（每百万 token 的美元价，含按上下文分的档）。目录里没有、没标输入输出价、
 // 或者分档的方式认不出来时报错：宁可起不来，也不按猜的价格记账。
 func (c Catalog) Price(model string) (spending.TokenPrice, error) {
@@ -79,9 +112,15 @@ func (c Catalog) Price(model string) (spending.TokenPrice, error) {
 		if tier.Tier.Type != "context" || tier.Tier.Size <= 0 {
 			return spending.TokenPrice{}, fmt.Errorf("%s 的分档价格认不出来（类型 %q）", model, tier.Tier.Type)
 		}
+		if tier.Input <= 0 || tier.Output <= 0 { // 没标价的档不能当成不花钱
+			return spending.TokenPrice{}, fmt.Errorf("%s 超过 %d token 的那一档没标价", model, tier.Tier.Size)
+		}
 		price.Tiers = append(price.Tiers, spending.PriceTier{AboveInputTokens: tier.Tier.Size, Price: tier.wireRates.tokenPrice()})
 	}
-	if entry.Cost.ContextOver200K != nil { // 老写法：上下文超过 20 万 token 的一档
+	if over := entry.Cost.ContextOver200K; over != nil { // 老写法：上下文超过 20 万 token 的一档
+		if over.Input <= 0 || over.Output <= 0 {
+			return spending.TokenPrice{}, fmt.Errorf("%s 超过 20 万 token 的那一档没标价", model)
+		}
 		price.Tiers = append(price.Tiers, spending.PriceTier{AboveInputTokens: 200_000, Price: entry.Cost.ContextOver200K.tokenPrice()})
 	}
 	slices.SortFunc(price.Tiers, func(a, b spending.PriceTier) int { return a.AboveInputTokens - b.AboveInputTokens })
@@ -164,6 +203,9 @@ func fetch(ctx context.Context, client *http.Client, url, provider string) (Cata
 	var prices wireProvider
 	if err := json.Unmarshal(raw, &prices); err != nil {
 		return Catalog{}, fmt.Errorf("目录里 %q 这一家的格式看不懂: %w", provider, err)
+	}
+	if prices.Models == nil {
+		prices.Models = map[string]wireModel{}
 	}
 	return Catalog{Provider: provider, FetchedAt: time.Now().UTC(), models: prices.Models}, nil
 }

@@ -238,13 +238,14 @@ func newClaudeAPI(settings config.ServerSettings, httpClient *http.Client) (*llm
 
 // cloudModelSpec 是一个云端模型的参数：同一个云端接口，不同用途（聊天、更强的模型、看画面、调查）各一套。
 type cloudModelSpec struct {
-	model             string
-	maxTokens         int
-	effort, thinking  string        // 只对 anthropic 有效
-	cacheTTL          string        // 提示词缓存留多久（只对 anthropic 有效；空 = 5 分钟）
-	retries           int           // SDK 在 429 / 5xx / 断线时自己重试几次
-	firstTokenTimeout time.Duration // 等开始回答最多多久；0 = 不限
-	requestTimeout    time.Duration // 整次请求最多多久；0 = 只受调用方的 context 管
+	model              string
+	maxTokens          int
+	effort, thinking   string        // 只对 anthropic 有效
+	cacheTTL           string        // 提示词缓存留多久（只对 anthropic 有效；空 = 5 分钟）
+	retries            int           // SDK 在 429 / 5xx / 断线时自己重试几次
+	firstTokenTimeout  time.Duration // 等开始回答最多多久；0 = 不限
+	firstOutputTimeout time.Duration // 等它开口（说话或调工具）最多多久；0 = 不限
+	requestTimeout     time.Duration // 整次请求最多多久；0 = 只受调用方的 context 管
 }
 
 // newCloudChatModel 按 HARO_CLOUD_LLM_API 创建云端的 model：openai = OpenAI 兼容接口（用 client），
@@ -254,7 +255,8 @@ func newCloudChatModel(settings config.ServerSettings, claude *llm.ClaudeAPI, sp
 	if settings.CloudLLMAPI == config.CloudAPIAnthropic {
 		return llm.WithRequestTelemetry(llm.NewAnthropicChatModel(llm.AnthropicOptions{API: claude, Model: spec.model,
 			MaxTokens: spec.maxTokens, Effort: spec.effort, Thinking: spec.thinking, MaxRetries: spec.retries,
-			FirstTokenTimeout: spec.firstTokenTimeout, RequestTimeout: spec.requestTimeout, CacheTTL: spec.cacheTTL}),
+			FirstTokenTimeout: spec.firstTokenTimeout, FirstOutputTimeout: spec.firstOutputTimeout, RequestTimeout: spec.requestTimeout,
+			CacheTTL: spec.cacheTTL}),
 			llm.ProviderAnthropic, spec.model)
 	}
 	return llm.WithRequestTelemetry(llm.NewOpenAIChatModel(llm.OpenAIOptions{BaseURL: settings.CloudLLMURL, Model: spec.model,
@@ -279,7 +281,8 @@ func loadPricing(ctx context.Context, settings config.ServerSettings, client *ht
 	if len(cloudModels) == 0 {
 		return pricing, nil
 	}
-	catalog, report, err := pricecatalog.Load(ctx, client, settings.ModelPricesURL, settings.ModelPricesProvider, settings.ModelPricesCache)
+	catalog, report, err := pricecatalog.Load(ctx, client, settings.ModelPricesURL, settings.ModelPricesProvider, settings.ModelPricesCache,
+		cloudModels)
 	if err != nil {
 		return pricing, fmt.Errorf("模型单价: %w", err)
 	}
@@ -292,6 +295,9 @@ func loadPricing(ctx context.Context, settings config.ServerSettings, client *ht
 			"cache", settings.ModelPricesCache)
 	case settings.ModelPricesCache == "":
 		logger.Warn("没设 HARO_MODEL_PRICES_CACHE：模型价格目录拉到的不存，下次拉不到时服务端起不来")
+	}
+	for model, why := range report.Kept {
+		logger.Warn("模型价格目录里这个模型的价用不了：用上次存的", "model", model, "err", why)
 	}
 	for _, model := range cloudModels {
 		price, err := catalog.Price(model)
@@ -462,7 +468,7 @@ func exchangeRates(ctx context.Context, settings config.ServerSettings, client *
 	if !settings.HasSpendingCaps() {
 		return money.SameCurrencyOnly{}, nil
 	}
-	rates := money.NewECBRates(settings.ExchangeRatesURL, settings.ExchangeRatesCache, client, logger)
+	rates := money.NewECBRates(settings.ExchangeRatesURL, settings.ExchangeRatesCache, []string{settings.Currency(), money.USD}, client, logger)
 	if err := rates.Load(ctx); err != nil {
 		return nil, fmt.Errorf("参考汇率: %w", err)
 	}

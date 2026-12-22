@@ -425,6 +425,8 @@ func TestNumericSettingRanges(t *testing.T) {
 		{"HARO_FIRST_SEGMENT_MIN_RUNES", func(s *ServerSettings) { s.FirstSegmentMinRunes = -1 }},
 		{"HARO_LOCAL_LLM_TIMEOUT", func(s *ServerSettings) { s.LocalLLMTimeout = 0 }},
 		{"HARO_CLOUD_LLM_TIMEOUT", func(s *ServerSettings) { s.CloudLLMTimeout = 0 }},
+		{"HARO_CLOUD_LLM_OUTPUT_TIMEOUT", func(s *ServerSettings) { s.CloudLLMOutputTimeout = 0 }},
+		{"HARO_STRONG_LLM_OUTPUT_TIMEOUT", func(s *ServerSettings) { s.StrongLLMOutputTimeout = 0 }},
 		{"HARO_CLOUD_LLM_MAX_TOKENS", func(s *ServerSettings) { s.CloudMaxTokens = 0 }},
 		{"HARO_STRONG_LLM_TIMEOUT", func(s *ServerSettings) { s.StrongLLMTimeout = -time.Second }},
 		{"HARO_REQUEST_TIMEOUT", func(s *ServerSettings) { s.RequestTimeout = 0 }},

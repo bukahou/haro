@@ -174,7 +174,7 @@ func collectText(t *testing.T, model brain.ChatModel) (string, error) {
 	return text.String(), nil
 }
 
-// v7：提示词缓存的读、写各按各的价；没配缓存价时按普通输入价（记多不记少）。
+// v7：提示词缓存的读、写各按各的价；没配缓存价时读按输入价、写按输入价的 1.25 倍（记多不记少）。
 func TestPricingWithPromptCache(t *testing.T) {
 	usage := brain.ReplyUsage{PromptTokens: 1_000_000, CacheReadTokens: 600_000, CacheWriteTokens: 300_000, OutputTokens: 100_000}
 	priced := Pricing{Models: map[string]TokenPrice{"claude": {InputUSDPerMillion: 0.10, OutputUSDPerMillion: 0.50,
@@ -184,9 +184,9 @@ func TestPricingWithPromptCache(t *testing.T) {
 		t.Errorf("带缓存的费用 = %v，应为 0.1035 美元", got)
 	}
 	unpriced := Pricing{Models: map[string]TokenPrice{"claude": {InputUSDPerMillion: 0.10, OutputUSDPerMillion: 0.50}}}
-	// 没配缓存价：100 万输入全按 0.10 + 输出 0.05 = 0.15 美元
-	if got := unpriced.LLMCost("claude", usage); got != money.Of(0.15, money.USD) {
-		t.Errorf("没配缓存价时应按普通输入价算 = %v，应为 0.15 美元", got)
+	// 没配缓存价：没命中 10 万 + 读 60 万按 0.10，写 30 万按 0.125，输出 0.05 = 0.07 + 0.0375 + 0.05 = 0.1575 美元
+	if got := unpriced.LLMCost("claude", usage); got != money.Of(0.1575, money.USD) {
+		t.Errorf("没配缓存价时的费用 = %v，应为 0.1575 美元", got)
 	}
 }
 
@@ -406,5 +406,29 @@ func TestGuardSummary(t *testing.T) {
 	_ = ledger.Record(ctx, Charge{Purpose: PurposeChat, Item: "llm:x", Cost: jpy(200)})
 	if summary, _ := guard.Summary(ctx); summary.Status != StatusReached {
 		t.Errorf("到了上限：%+v", summary.Status)
+	}
+}
+
+// 用到八成的提醒附上时现算：口头提高了上限，说的是新的上限；没说出口就过了月，不再说上个月的。
+func TestWarningIsCurrentWhenTold(t *testing.T) {
+	ledger := openTestLedger(t)
+	guard := NewGuard(ledger, Limits{Currency: "JPY", Monthly: jpy(3000), WarnRatio: 0.8}, fixedRates{}, slog.New(slog.DiscardHandler))
+	now := time.Date(2026, 12, 31, 22, 0, 0, 0, time.Local)
+	guard.now = func() time.Time { return now }
+	if err := ledger.Record(t.Context(), Charge{At: now.Add(-time.Hour), Purpose: PurposeChat, Item: "x", Cost: jpy(2500)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.AllowPaidLLM(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.RaiseCap(t.Context(), CapRaise{At: now, Amount: jpy(500), Person: "主人"}); err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Join(guard.Brief("").Lines, ""); !strings.Contains(lines, "3500") && !strings.Contains(lines, "3,500") {
+		t.Errorf("应说提高之后的上限：%q", lines)
+	}
+	now = time.Date(2027, 1, 1, 8, 0, 0, 0, time.Local)
+	if lines := guard.Brief("").Lines; len(lines) != 0 {
+		t.Errorf("过了月还在说：%q", lines)
 	}
 }
