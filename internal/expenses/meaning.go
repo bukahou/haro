@@ -111,7 +111,7 @@ func (s *Service) indexPending(ctx context.Context) {
 		for i, expense := range pending {
 			texts[i] = meaningText(expense)
 		}
-		vectors, failed, err := embedding.EmbedEach(ctx, s.embedder, texts)
+		vectors, failed, err := s.batches.Embed(ctx, s.embedder, texts)
 		if err != nil {
 			if s.failing.CompareAndSwap(false, true) {
 				s.logger.Warn("嵌入服务连不上：账目照样记，向量之后补", "err", err)

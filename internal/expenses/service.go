@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/fieldissue"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/vectorindex"
@@ -51,6 +52,7 @@ type Service struct {
 	index    *vectorindex.Index[vectorKey]
 	wake     chan struct{}
 	failing  atomic.Bool // 嵌入服务正连不上（开始失败、恢复时各记一条日志）
+	batches  embedding.Batches
 }
 
 // Options 是记账的部件。
