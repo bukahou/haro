@@ -48,7 +48,7 @@ func TestLoadFetchesAndSaves(t *testing.T) {
 	healthy.Store(true)
 	server, _ := catalogServer(t, &healthy)
 	cache := filepath.Join(t.TempDir(), "data", "model-prices.json")
-	catalog, report, err := Load(context.Background(), server.Client(), server.URL, "anthropic", cache)
+	catalog, report, err := Load(context.Background(), server.Client(), server.URL, "anthropic", cache, nil)
 	if err != nil || report.FromCache || report.SaveErr != nil || catalog.FetchedAt.IsZero() {
 		t.Fatalf("应拉到并存下：%+v %v", report, err)
 	}
@@ -75,7 +75,7 @@ func TestPriceRefusesWhatItCannotPrice(t *testing.T) {
 	var healthy atomic.Bool
 	healthy.Store(true)
 	server, _ := catalogServer(t, &healthy)
-	catalog, _, err := Load(context.Background(), server.Client(), server.URL, "anthropic", "")
+	catalog, _, err := Load(context.Background(), server.Client(), server.URL, "anthropic", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,25 +95,25 @@ func TestLoadFallsBackToSavedCopy(t *testing.T) {
 	healthy.Store(true)
 	server, requests := catalogServer(t, &healthy)
 	cache := filepath.Join(t.TempDir(), "model-prices.json")
-	first, _, err := Load(context.Background(), server.Client(), server.URL, "anthropic", cache)
+	first, _, err := Load(context.Background(), server.Client(), server.URL, "anthropic", cache, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	healthy.Store(false)
-	catalog, report, err := Load(context.Background(), server.Client(), server.URL, "anthropic", cache)
+	catalog, report, err := Load(context.Background(), server.Client(), server.URL, "anthropic", cache, nil)
 	if err != nil || !report.FromCache || report.FetchErr == nil || requests.Load() != 2 || !catalog.FetchedAt.Equal(first.FetchedAt) {
 		t.Fatalf("拉不到时应用本地存的：%+v %v", report, err)
 	}
 	if price, err := catalog.Price("claude-sonnet-5-5"); err != nil || price.OutputUSDPerMillion != 10 {
 		t.Errorf("本地存的那份照样能查：%+v %v", price, err)
 	}
-	if _, _, err := Load(context.Background(), server.Client(), server.URL, "openai", cache); err == nil {
+	if _, _, err := Load(context.Background(), server.Client(), server.URL, "openai", cache, nil); err == nil {
 		t.Error("本地存的是别的厂商：不该用")
 	}
-	if _, _, err := Load(context.Background(), server.Client(), server.URL, "anthropic", filepath.Join(t.TempDir(), "none.json")); err == nil {
+	if _, _, err := Load(context.Background(), server.Client(), server.URL, "anthropic", filepath.Join(t.TempDir(), "none.json"), nil); err == nil {
 		t.Error("拉不到又没有存的：应报错")
 	}
-	if _, _, err := Load(context.Background(), server.Client(), server.URL, "anthropic", ""); err == nil {
+	if _, _, err := Load(context.Background(), server.Client(), server.URL, "anthropic", "", nil); err == nil {
 		t.Error("拉不到又没设本地存放处：应报错")
 	}
 }
@@ -123,7 +123,7 @@ func TestLoadRejectsMissingProvider(t *testing.T) {
 	var healthy atomic.Bool
 	healthy.Store(true)
 	server, _ := catalogServer(t, &healthy)
-	if _, report, err := Load(context.Background(), server.Client(), server.URL, "nobody", ""); err == nil || report.FetchErr == nil {
+	if _, report, err := Load(context.Background(), server.Client(), server.URL, "nobody", "", nil); err == nil || report.FetchErr == nil {
 		t.Errorf("没有这一家应报错：%+v %v", report, err)
 	}
 }
@@ -133,7 +133,7 @@ func TestTierPricesApplyAboveThreshold(t *testing.T) {
 	var healthy atomic.Bool
 	healthy.Store(true)
 	server, _ := catalogServer(t, &healthy)
-	catalog, _, err := Load(context.Background(), server.Client(), server.URL, "anthropic", "")
+	catalog, _, err := Load(context.Background(), server.Client(), server.URL, "anthropic", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,5 +150,59 @@ func TestTierPricesApplyAboveThreshold(t *testing.T) {
 	}
 	if diff := large - 0.0525005; diff > 1e-6 || diff < -1e-6 {
 		t.Errorf("超过门槛整次按高一档：%v", large)
+	}
+}
+
+// 目录拉得到，但要用的模型改了名、没标价、分档没标价、价写错了一个数量级：用上次存的真价格，也不让坏的盖掉好的；
+// 之后连不上时照样起得来。正常的调价照收。
+func TestBadCatalogKeepsLastGoodPrice(t *testing.T) {
+	const model = "claude-haiku-5-5"
+	page := func(name, cost string) string {
+		return `{"anthropic":{"models":{"` + name + `":{"cost":` + cost + `}}}}`
+	}
+	body, up := page(model, `{"input":0.1,"output":0.5,"cache_read":0.01,"cache_write":0.125}`), true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !up {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+	cache := filepath.Join(t.TempDir(), "prices.json")
+	price := func() (float64, int) {
+		t.Helper()
+		catalog, report, err := Load(t.Context(), server.Client(), server.URL, "anthropic", cache, []string{model})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := catalog.Price(model)
+		if err != nil {
+			t.Fatalf("起不来：%v", err)
+		}
+		return got.InputUSDPerMillion, len(report.Kept)
+	}
+	if got, _ := price(); got != 0.1 {
+		t.Fatalf("第一次：%v", got)
+	}
+	for name, bad := range map[string]string{
+		"改了名":    page("claude-haiku-5.5", `{"input":0.1,"output":0.5}`),
+		"没标价":    page(model, `{}`),
+		"分档没标价":  page(model, `{"input":0.1,"output":0.5,"tiers":[{"input":0,"output":0,"tier":{"type":"context","size":100000}}]}`),
+		"单位写错":   page(model, `{"input":0.0000001,"output":0.0000005}`),
+		"一个都没有了": `{"anthropic":{}}`,
+	} {
+		body, up = bad, true
+		if got, kept := price(); got != 0.1 || kept != 1 {
+			t.Errorf("%s：价 %v，换回上次的 %d 个", name, got, kept)
+		}
+		up = false
+		if got, _ := price(); got != 0.1 {
+			t.Errorf("%s 之后连不上：价 %v", name, got)
+		}
+	}
+	body, up = page(model, `{"input":0.2,"output":1}`), true
+	if got, kept := price(); got != 0.2 || kept != 0 {
+		t.Errorf("正常的调价应照收：%v（换回 %d 个）", got, kept)
 	}
 }

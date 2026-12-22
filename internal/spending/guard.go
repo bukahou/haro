@@ -60,6 +60,9 @@ func (p Pricing) Knows(model string) bool {
 	return ok
 }
 
+// defaultCacheWriteFactor：目录没标写缓存的价时按输入价的几倍算（宁可记多）。来源：Anthropic 的价目，5 分钟缓存写入 = 输入价 × 1.25。
+const defaultCacheWriteFactor = 1.25
+
 // LLMCost 算一次模型调用花了多少（美元）：没命中缓存的输入、缓存读、缓存写、输出各按各的价。
 func (p Pricing) LLMCost(model string, usage brain.ReplyUsage) money.Amount {
 	price, ok := p.Models[model]
@@ -73,7 +76,7 @@ func (p Pricing) LLMCost(model string, usage brain.ReplyUsage) money.Amount {
 		cacheRead = price.InputUSDPerMillion
 	}
 	if cacheWrite <= 0 {
-		cacheWrite = price.InputUSDPerMillion
+		cacheWrite = price.InputUSDPerMillion * defaultCacheWriteFactor
 	}
 	longWrite := min(usage.CacheWriteLongTokens, usage.CacheWriteTokens)
 	longWritePrice := cacheWrite
@@ -162,7 +165,7 @@ type Guard struct {
 
 	mu         sync.Mutex
 	warnedFor  string // 已经提醒过的月份（"2026-11"），每月只提醒一次
-	pendingMsg string // 还没告诉主人的提醒
+	pendingFor string // 还没告诉主人的提醒是哪个月的；空 = 没有（说的话附上时现算，见 Brief）
 }
 
 // AccountCaps 是每个账号的月上限（accounts.Store 实现）：零值 = 不设。管理员（账号为空）用全局的上限，不问它。
@@ -333,15 +336,7 @@ func (g *Guard) allowGlobalMonthly(ctx context.Context, account string) error {
 	if g.limits.Monthly.Micros <= 0 {
 		return nil
 	}
-	totals, err := g.spentSince(ctx, g.startOfMonth())
-	if err != nil {
-		return err
-	}
-	spent, err := g.inDefault(totals.Spent)
-	if err != nil {
-		return err
-	}
-	limit, err := g.monthlyLimit(ctx)
+	spent, limit, err := g.globalMonth(ctx)
 	if err != nil {
 		return err
 	}
@@ -349,13 +344,12 @@ func (g *Guard) allowGlobalMonthly(ctx context.Context, account string) error {
 		return g.overMonthly(spent, limit, account == "")
 	}
 	if g.limits.WarnRatio > 0 && spent.Value() >= limit.Value()*g.limits.WarnRatio {
-		month := g.startOfMonth().Format("2006-01")
+		month := g.startOfMonth().Format(warnMonthLayout)
 		g.mu.Lock()
 		if g.warnedFor != month {
 			g.warnedFor = month
-			g.pendingMsg = fmt.Sprintf("这个月的费用（大模型和搜索）已经用到约 %s（上限 %s，%.0f%%）。超过上限后暂停回答（主人可以口头临时提高上限）。",
-				spent, limit, spent.Value()/limit.Value()*100)
-			g.logger.Warn("💴 "+g.pendingMsg, "spent", spent.String(), "limit", limit.String())
+			g.pendingFor = month
+			g.logger.Warn("💴 "+warnText(spent, limit), "spent", spent.String(), "limit", limit.String())
 		}
 		g.mu.Unlock()
 	}
@@ -411,19 +405,55 @@ func (g *Guard) Brief(person string) brain.Briefing {
 		return brain.Briefing{}
 	}
 	g.mu.Lock()
-	msg := g.pendingMsg
+	month := g.pendingFor
 	g.mu.Unlock()
-	if msg == "" {
+	if month == "" {
 		return brain.Briefing{}
 	}
-	return brain.Briefing{Lines: []string{"额度提醒（找机会用一句话告诉主人，不用展开）：" + msg},
-		Delivered: func() {
-			g.mu.Lock()
-			defer g.mu.Unlock()
-			if g.pendingMsg == msg { // 这期间又换了新的提醒就留着新的
-				g.pendingMsg = ""
-			}
-		}}
+	told := func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.pendingFor == month { // 这期间又有了新的月份的提醒就留着
+			g.pendingFor = ""
+		}
+	}
+	if month != g.startOfMonth().Format(warnMonthLayout) { // 上个月的，没说出口就过月了：不用说了
+		told()
+		return brain.Briefing{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), briefTimeout)
+	defer cancel()
+	spent, limit, err := g.globalMonth(ctx)
+	if err != nil {
+		g.logger.Warn("额度提醒：现在算不出用了多少，下一轮再说", "err", err)
+		return brain.Briefing{}
+	}
+	return brain.Briefing{Lines: []string{"额度提醒（找机会用一句话告诉主人，不用展开）：" + warnText(spent, limit)}, Delivered: told}
+}
+
+// warnMonthLayout 是记「提醒过哪个月」的写法；briefTimeout 是附上提醒时读账本最多等多久（本机的库，平常几毫秒）。
+const (
+	warnMonthLayout = "2006-01"
+	briefTimeout    = time.Second
+)
+
+// warnText 是用到提醒比例时说的话。
+func warnText(spent, limit money.Amount) string {
+	return fmt.Sprintf("这个月的费用（大模型和搜索）已经用到约 %s（上限 %s，%.0f%%）。超过上限后暂停回答（主人可以口头临时提高上限）。",
+		spent, limit, spent.Value()/limit.Value()*100)
+}
+
+// globalMonth 是这个月全局一共花了多少、上限多少（含口头提高的）。
+func (g *Guard) globalMonth(ctx context.Context) (spent, limit money.Amount, err error) {
+	totals, err := g.spentSince(ctx, g.startOfMonth())
+	if err != nil {
+		return money.Amount{}, money.Amount{}, err
+	}
+	if spent, err = g.inDefault(totals.Spent); err != nil {
+		return money.Amount{}, money.Amount{}, err
+	}
+	limit, err = g.monthlyLimit(ctx)
+	return spent, limit, err
 }
 
 // SearchMeter 按用途给搜索查额度、记账（实现 tools.SearchMeter、research.Meter）：快查用 PurposeSearch，后台调查用 PurposeResearch。

@@ -125,7 +125,7 @@ func (m *OpenAIChatModel) StreamReply(ctx context.Context, request brain.ChatReq
 			yield(brain.ReplyDelta{}, err)
 			return
 		}
-		deadline := newStreamDeadline(ctx, m.requestTimeout, m.firstTokenTimeout)
+		deadline := newStreamDeadline(ctx, m.requestTimeout, m.firstTokenTimeout, 0)
 		defer deadline.close()
 		stream := m.client.Chat.Completions.NewStreaming(deadline.ctx, params)
 		defer stream.Close() // 调用方提前 break 时关掉连接，即中止生成
@@ -147,10 +147,7 @@ func (m *OpenAIChatModel) StreamReply(ctx context.Context, request brain.ChatReq
 			}
 		}
 		if err := stream.Err(); err != nil { // 用量要到流的最后才报：出错、被取消时不知道
-			if deadline.noFirstToken() {
-				err = fmt.Errorf("%w（等了 %v）", errNoFirstToken, m.firstTokenTimeout)
-			}
-			yield(brain.ReplyDelta{Usage: unknownUsage()}, markUnavailable(ctx, fmt.Errorf("请求模型（%s）: %w", m.model, err)))
+			yield(brain.ReplyDelta{Usage: unknownUsage()}, markUnavailable(ctx, fmt.Errorf("请求模型（%s）: %w", m.model, deadline.explain(err))))
 			return
 		}
 		usage := usageFromOpenAI(accumulated.Usage, usageSeen, thinkingChars)
@@ -245,7 +242,8 @@ func toolCallsFromOpenAI(calls []openai.ChatCompletionMessageToolCallUnion) ([]b
 	for _, call := range calls {
 		arguments := map[string]any{}
 		if text := strings.TrimSpace(call.Function.Arguments); text != "" {
-			if err := json.Unmarshal([]byte(text), &arguments); err != nil {
+			var err error
+			if arguments, err = decodeArguments([]byte(text)); err != nil {
 				return nil, fmt.Errorf("工具 %s 的参数不是合法 JSON: %w", call.Function.Name, err)
 			}
 		}

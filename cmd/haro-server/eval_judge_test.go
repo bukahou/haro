@@ -112,7 +112,7 @@ type evalJudge struct {
 func newEvalJudge(t *testing.T, settings config.ServerSettings, key, model, thinking string, maxTokens int) *evalJudge {
 	t.Helper()
 	prices, _, err := pricecatalog.Load(context.Background(), &http.Client{Timeout: 30 * time.Second}, settings.ModelPricesURL,
-		settings.ModelPricesProvider, "")
+		settings.ModelPricesProvider, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

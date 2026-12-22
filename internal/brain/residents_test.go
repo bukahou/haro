@@ -44,6 +44,18 @@ func TestResidentsOwnerVoice(t *testing.T) {
 	}
 }
 
+// 管理员的终端：别的账号的人登记过的声纹算访客，不算声纹确认；家里人照旧。
+func TestOtherAccountsAreVisitors(t *testing.T) {
+	r := Residents{OtherAccount: func(speaker string) bool { return speaker == "account-b" }}
+	if person := r.personFor("account-b"); person != VisitorPerson || r.verified("account-b") || r.speakerLine(person) != "" ||
+		r.reported("account-b") != VisitorPerson {
+		t.Errorf("别的账号的人：算成 %q、确认 %v、告诉终端 %q", person, r.verified("account-b"), r.reported("account-b"))
+	}
+	if r.personFor("主人") != "主人" || !r.verified("主人") {
+		t.Error("家里人照旧")
+	}
+}
+
 // personalTools 是一个人接了一个连接器、有一个工具。
 type personalTools struct{ owner string }
 

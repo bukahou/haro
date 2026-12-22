@@ -2,6 +2,7 @@ package backstory
 
 import (
 	"context"
+	"errors"
 	"io"
 	"iter"
 	"log/slog"
@@ -214,5 +215,64 @@ func TestFailuresBackOff(t *testing.T) {
 	day()
 	if third := day(); third < 1 || third > 2 {
 		t.Errorf("一直不成时，之后一天试了 %d 次（应一次左右）", third)
+	}
+}
+
+// duringMerger 在后台整理的那段时间里做一件事（主人正好在 App 里改、删）。
+type duringMerger struct{ during func() }
+
+func (m *duringMerger) Merge(_ context.Context, _, current []Entry, turns []conversationstore.FoundTurn) ([]Entry, error) {
+	m.during()
+	out := append([]Entry{}, current...)
+	for _, turn := range turns {
+		out = append(out, Entry{Text: turn.Messages[0].Text, SourceSeq: turn.Seq})
+	}
+	return out, nil
+}
+
+// 后台等模型的时候主人改了、删了：那次的结果不要，改掉的、删掉的不回来；下一轮再并进新的。
+func TestOwnerChangesDuringMergeWin(t *testing.T) {
+	store, err := conversationstore.OpenSQLite(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	merger := &duringMerger{}
+	service, err := Open(t.Context(), store, merger, time.Hour, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveTurns(t, store, "主人", "", 1)
+	now := turnAt(1).Add(2 * time.Hour)
+	service.now = func() time.Time { return now }
+	items := []conversationstore.BackstoryItem{{ID: "a", Text: "在 A 公司上班"}, {ID: "b", Text: "正在看牙医"}}
+	if err := store.ReplaceGenerated(t.Context(), "主人", items, 0, &now, now); err != nil {
+		t.Fatal(err)
+	}
+	merger.during = func() {
+		if err := errors.Join(service.Edit(t.Context(), "主人", "a", "已经离开 A 公司"), service.Delete(t.Context(), "主人", "b")); err != nil {
+			t.Error(err)
+		}
+	}
+	service.Tick(t.Context())
+	if block := service.Block("主人"); strings.Contains(block, "正在看牙医") || strings.Contains(block, "在 A 公司上班") || !strings.Contains(block, "已经离开") {
+		t.Errorf("带进提示词的：%s", block)
+	}
+	merger.during = func() {}
+	service.Tick(t.Context())
+	if block := service.Block("主人"); !strings.Contains(block, "第1句") || !strings.Contains(block, "已经离开") {
+		t.Errorf("下一轮应并进新的对话：%s", block)
+	}
+
+	merger.during = func() { // 彻底删账号时后台正好在并：删完不写回，内存里的也清掉
+		if err := service.Erase(t.Context(), "主人", func() error { _, err := store.ErasePerson(t.Context(), "主人"); return err }); err != nil {
+			t.Error(err)
+		}
+	}
+	saveTurns(t, store, "主人", "", 1, 2)
+	now = turnAt(2).Add(30 * time.Hour)
+	service.Tick(t.Context())
+	if left, _ := store.BackstoryOf(t.Context(), "主人"); len(left.Items) != 0 || service.Block("主人") != "" {
+		t.Errorf("删完还剩 %d 条；内存里：%q", len(left.Items), service.Block("主人"))
 	}
 }

@@ -58,7 +58,7 @@ func newService(t *testing.T) (*Service, *conversationstore.SQLiteStore, chan *f
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	opened := make(chan *fakeSession, 4)
-	service := NewService(context.Background(), Options{Store: store, Sessions: func(Speaker, string, brain.ActivityObserver) TextSession {
+	service := NewService(context.Background(), Options{Store: store, Sessions: func(Speaker, conversationstore.Thread, brain.ActivityObserver) TextSession {
 		session := newFakeSession()
 		opened <- session
 		return session
@@ -103,6 +103,22 @@ func TestSendDetachStop(t *testing.T) {
 	}
 	if _, err := service.Send(ctx, speaker, brain.VoiceThread, Message{Text: "接着说"}, "zh"); err != nil {
 		t.Errorf("答完了应能接着说：%v", err)
+	}
+}
+
+// 关停：正在答的停下来、等它收尾（会话关掉）再返回；之后不接新的。
+func TestCloseWaitsForRunningTurns(t *testing.T) {
+	service, _, opened := newService(t)
+	speaker := Speaker{Owner: "主人", Admin: true}
+	if _, err := service.Send(t.Context(), speaker, brain.VoiceThread, Message{Text: "你好"}, "zh"); err != nil {
+		t.Fatal(err)
+	}
+	session := <-opened
+	if err := service.Close(); err != nil || !session.closed.Load() {
+		t.Errorf("关停返回时这一轮应已收尾：%v %v", session.closed.Load(), err)
+	}
+	if _, err := service.Send(t.Context(), speaker, brain.VoiceThread, Message{Text: "还在吗"}, "zh"); !errors.Is(err, errClosing) {
+		t.Errorf("关停后不接新的：%v", err)
 	}
 }
 

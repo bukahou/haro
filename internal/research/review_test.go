@@ -144,7 +144,8 @@ func sameMessage(a, b brain.ChatMessage) bool {
 	return a.Role == b.Role && a.Text == b.Text && a.ToolCallID == b.ToolCallID && len(a.ToolCalls) == len(b.ToolCalls)
 }
 
-// 审查没做成（出错、超时、没用工具交回、交回的不对、额度用完）：用草稿，原因里写明没审查成，不复查。
+// 审查没做成（出错、超时、没用工具交回、交回的不对、额度用完）：用草稿，
+// 原因里写明没核对过（具体怎么坏的只进日志，不给主人看），不复查。
 func TestReviewFailureKeepsDraft(t *testing.T) {
 	overloaded := errors.New("overloaded")
 	cases := []struct {
@@ -152,17 +153,17 @@ func TestReviewFailureKeepsDraft(t *testing.T) {
 		reviewer *reviewerModel
 		refuse   bool          // 审查前调查的额度用完了
 		timeout  time.Duration // 审查的时限
-		reason   string        // 原因里该有的
+		detail   string        // 怎么坏的：不该出现在给主人看的原因里
 	}{
-		{name: "审查出错", reviewer: &reviewerModel{err: overloaded}, reason: overloaded.Error()},
-		{name: "审查超时", reviewer: &reviewerModel{hang: true}, timeout: 50 * time.Millisecond, reason: "超过了"},
-		{name: "没用工具交回", reviewer: &reviewerModel{reply: brain.ReplyDelta{Text: "都有依据。"}}, reason: "submit_review"},
-		{name: "问题种类不认识", reviewer: &reviewerModel{reply: reviewDoubts(doubt("B 更贵", "made_up", "x"))}, reason: "made_up"},
+		{name: "审查出错", reviewer: &reviewerModel{err: overloaded}, detail: overloaded.Error()},
+		{name: "审查超时", reviewer: &reviewerModel{hang: true}, timeout: 50 * time.Millisecond, detail: "超过了"},
+		{name: "没用工具交回", reviewer: &reviewerModel{reply: brain.ReplyDelta{Text: "都有依据。"}}, detail: "submit_review"},
+		{name: "问题种类不认识", reviewer: &reviewerModel{reply: reviewDoubts(doubt("B 更贵", "made_up", "x"))}, detail: "made_up"},
 		{name: "通过却列了疑点", reviewer: &reviewerModel{reply: call("submit_review", map[string]any{"verdict": "pass",
-			"doubts": []map[string]any{doubt("B 更贵", "unsupported", "x")}})}, reason: "pass"},
-		{name: "有疑点却没列", reviewer: &reviewerModel{reply: call("submit_review", map[string]any{"verdict": "doubts"})}, reason: "doubts"},
-		{name: "缺了必填的参数", reviewer: &reviewerModel{reply: call("submit_review", map[string]any{})}, reason: "verdict"},
-		{name: "额度用完", reviewer: &reviewerModel{reply: reviewPass()}, refuse: true, reason: "额度"},
+			"doubts": []map[string]any{doubt("B 更贵", "unsupported", "x")}})}, detail: "pass"},
+		{name: "有疑点却没列", reviewer: &reviewerModel{reply: call("submit_review", map[string]any{"verdict": "doubts"})}, detail: "doubts"},
+		{name: "缺了必填的参数", reviewer: &reviewerModel{reply: call("submit_review", map[string]any{})}, detail: "verdict"},
+		{name: "额度用完", reviewer: &reviewerModel{reply: reviewPass()}, refuse: true, detail: "额度"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -173,8 +174,9 @@ func TestReviewFailureKeepsDraft(t *testing.T) {
 				model.onRequest = map[int]func(){2: func() { rig.budget.refuseWith(errors.New("今天的调查额度用完了")) }}
 			}
 			done := rig.research(t, "要查的事")
-			if done.Status != StatusDone || done.Conclusion != scriptedConclusion || !strings.Contains(done.StopReason, c.reason) {
-				t.Errorf("应用草稿、原因里写明没审查成（含 %q）：%+v", c.reason, done)
+			if done.Status != StatusDone || done.Conclusion != scriptedConclusion || !strings.Contains(done.StopReason, "没核对过") ||
+				strings.Contains(done.StopReason, c.detail) {
+				t.Errorf("应用草稿、原因里写明没核对过（不带 %q）：%+v", c.detail, done)
 			}
 			if model.requests != 2 {
 				t.Errorf("没审查成就不复查：调查的模型被问了 %d 次", model.requests)

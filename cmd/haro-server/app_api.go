@@ -14,6 +14,7 @@ import (
 	"github.com/bukahou/haro/internal/brainserver"
 	"github.com/bukahou/haro/internal/chat"
 	"github.com/bukahou/haro/internal/config"
+	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/household"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/profile"
@@ -98,9 +99,10 @@ type appBrain struct {
 // textSessions 为打字对话开会话：同一套部件，只发文字、接在指定的线程、不用摄像头；别的账号只认本人（同终端）；
 // 这一轮里发生的事（工具在做什么、卡片）交给 activity。
 func (b appBrain) textSessions(logger *slog.Logger) chat.SessionFactory {
-	return func(speaker chat.Speaker, thread string, activity brain.ActivityObserver) chat.TextSession {
+	return func(speaker chat.Speaker, thread conversationstore.Thread, activity brain.ActivityObserver) chat.TextSession {
 		parts := b.components
-		parts.TextOnly, parts.Thread, parts.Camera, parts.Residents, parts.Activity = true, thread, nil, brain.Residents{}, activity
+		parts.TextOnly, parts.Thread, parts.Camera, parts.Residents, parts.Activity = true, thread.ID, nil, brain.Residents{}, activity
+		parts.Incognito = thread.Incognito
 		if !speaker.Admin {
 			parts.Residents = brain.Residents{Owner: speaker.Owner, Guest: speaker.Guest}
 		}
@@ -149,12 +151,15 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		} else {
 			logger.Info("App 的打字对话：没设 HARO_ATTACHMENTS_DIR，不收图片")
 		}
-		options.Chat = chat.NewService(ctx, chatOptions)
+		conversations := chat.NewService(ctx, chatOptions)
+		shutdown.add("打字对话", conversations.Close)
+		options.Chat = conversations
 	}
 	personData := kit.personData
 	if deps.conversations != nil {
 		personData = append(personData, accounts.NamedData{Name: dataConversations,
-			Data: conversationEraser{book: assembled.components.Conversations, store: deps.conversations, images: images, logger: logger}})
+			Data: conversationEraser{book: assembled.components.Conversations, store: deps.conversations,
+				backstory: assembled.backstory, images: images, logger: logger}})
 	}
 	if kit.memory != nil {
 		options.Memory = kit.memory
@@ -187,21 +192,21 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	return handler, nil
 }
 
-// pruneTokens 每天清一次早就过期的登录令牌、终端不再来问的登记，随 ctx 结束。
+// pruneTokens 启动时、之后每天清一次早就过期的登录令牌、终端不再来问的登记，随 ctx 结束。
 func pruneTokens(ctx context.Context, store *accounts.Store, logger *slog.Logger) {
 	ticker := time.NewTicker(tokenPruneEvery)
 	defer ticker.Stop()
 	for {
+		if err := store.PruneTokens(ctx); err != nil && ctx.Err() == nil {
+			logger.Warn("清过期的登录令牌失败", "err", err)
+		}
+		if err := store.PruneRegistrations(ctx); err != nil && ctx.Err() == nil {
+			logger.Warn("清过期的终端登记失败", "err", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := store.PruneTokens(ctx); err != nil {
-				logger.Warn("清过期的登录令牌失败", "err", err)
-			}
-			if err := store.PruneRegistrations(ctx); err != nil {
-				logger.Warn("清过期的终端登记失败", "err", err)
-			}
 		}
 	}
 }

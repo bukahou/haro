@@ -95,7 +95,7 @@ func (s *Session) toolboxSpecs() []ToolSpec {
 // useConnectorsOf 定这一轮给不给按人的工具（连接器的工具、按人补的工具说明）：verified（声纹认出是登记的人、或 App 里登录的本人）
 // 且不是访客、全家共用时给这个人的；否则不给。每一轮开始时调用（系统提示词里的工具介绍按这一轮的清单生成）。
 func (s *Session) useConnectorsOf(person string, verified bool) {
-	if !verified || person == SharedPerson || person == s.parts.Residents.Guest {
+	if !verified || person == SharedPerson || person == VisitorPerson || person == s.parts.Residents.Guest {
 		person = ""
 	}
 	s.mu.Lock()
@@ -291,7 +291,7 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 	span.SetAttributes(semconv.GenAIOperationNameExecuteTool, semconv.GenAIToolName(call.Name), semconv.GenAIToolCallID(call.ID))
 	recordSpanError(span, err)
 	arguments, _ := json.Marshal(call.Arguments)
-	s.logger.Info("调用工具", "tool", call.Name, "arguments", string(arguments), "elapsed", since(started), "err", err)
+	s.logger.Info("调用工具", "tool", call.Name, "arguments", LogText(ctx, string(arguments)), "elapsed", since(started), "err", err)
 	return result, err
 }
 

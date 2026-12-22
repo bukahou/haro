@@ -7,6 +7,7 @@ model: base
 purpose: summary
 tools: []
 max_steps: 1
+no_thinking: true        # 思考也算在下面的输出上限里，会把正文挤掉
 max_output_tokens: 60
 ---
 给一段聊天起一个简短的标题，让人在对话列表里一眼认出聊的是什么：不超过 {{.TitleChars}} 个字，用这段聊天的语言写。

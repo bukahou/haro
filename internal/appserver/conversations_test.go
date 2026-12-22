@@ -90,9 +90,9 @@ func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox
 	service := chat.NewService(ctx, chat.Options{Store: conversations, Images: images, Logger: quietLogger,
 		Titler:  chat.AgentTitler{Agent: brain.Agent{Name: "起标题", Model: titleModel{}}},
 		Actions: book,
-		Sessions: func(speaker chat.Speaker, thread string, activity brain.ActivityObserver) chat.TextSession {
+		Sessions: func(speaker chat.Speaker, thread conversationstore.Thread, activity brain.ActivityObserver) chat.TextSession {
 			parts := brain.Components{Front: brain.Agent{Name: "前台", Model: model, MaxSteps: 8, RepeatLimit: 3, RepeatWindow: 4},
-				Conversations: book, Thread: thread, TextOnly: true, Activity: activity,
+				Conversations: book, Thread: thread.ID, TextOnly: true, Activity: activity,
 				NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(4, 40) }}
 			if tools != nil {
 				parts.Tools = tools

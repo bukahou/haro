@@ -51,6 +51,8 @@ type turnRecord struct {
 	// transcript：这一步请求模型时带的对话（工具核对用，见 WithTranscript）；resultRunes：这一轮的工具结果一共多少字
 	transcript  []ChatMessage
 	resultRunes int
+	// summary：这一轮系统提示词里带的滚动摘要
+	summary string
 	// extraNotes：这一轮情况说明里额外的附注（例如叫醒后的第一句）
 	extraNotes []string
 	// delivered：要「主人听完这一轮才算告诉了」的事——附上的情况的确认（任务板、额度提醒）和工具登记的（OnDelivered）；
@@ -130,14 +132,15 @@ func (r *turnRecord) executedTools() int {
 
 // 收尾时补的话（给模型看的历史，不念给主人）。
 const (
-	toolNotRunInterrupted = "（这一轮被主人打断，这个调用没有执行）"
-	toolNotRunFailed      = "（这一轮出错了，这个调用没有执行）"
-	toolNotRunRestarted   = "（服务端在这一轮中途重启了，这个调用没有执行）"
-	failedBeforeSpeaking  = "（这一轮出错了，没有说出回答）"
-	restartedUnfinished   = "（服务端在这一轮中途重启了，没有说完）"
-	toolResultDropped     = "（这次的结果没有留下：模型服务没收下带着它的请求，多半是太长）"
-	nothingSaid           = "（这一轮没有说话）"
-	answerTruncated       = "（回答到了输出上限，后面的没有说出来）"
+	toolNotRunInterrupted  = "（这一轮被主人打断，这个调用没有执行）"
+	toolNotRunFailed       = "（这一轮出错了，这个调用没有执行）"
+	toolNotRunRestarted    = "（服务端在这一轮中途重启了，这个调用没有执行）"
+	stoppedBeforeAnswering = "（还没开始回答就停止了）"
+	failedBeforeSpeaking   = "（这一轮出错了，没有说出回答）"
+	restartedUnfinished    = "（服务端在这一轮中途重启了，没有说完）"
+	toolResultDropped      = "（这次的结果没有留下：模型服务没收下带着它的请求，多半是太长）"
+	nothingSaid            = "（这一轮没有说话）"
+	answerTruncated        = "（回答到了输出上限，后面的没有说出来）"
 )
 
 // messages 把这一轮整理成写进历史的一组消息：主人的话 → 每段工具往来（每个调用都有结果）→ 最后的回答。
@@ -174,7 +177,8 @@ func (r *turnRecord) messages(ending turnEnding, answer string) []ChatMessage {
 }
 
 // closeTurn 收尾：按这一轮怎么结束整理出最后的回答，连同工具往来一起写进历史。
-// 什么都没发生（没做任何工具、终端没报播到哪、也没说出一句）的被打断 / 出错的一轮不记。返回记没记。
+// 语音里什么都没发生（没做任何工具、终端没报播到哪、也没说出一句）的被打断 / 出错的一轮不记；打字的都记：主人打的话已经在
+// 对话里了，重新打开时不能没有。返回记没记。
 func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 	s.mu.Lock()
 	var answer string
@@ -192,6 +196,8 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 			if answer == "" {
 				answer = interruptedBeforeSpeaking
 			}
+		} else { // 打字：发出去的文字就是看到了；语音没报播到哪（断线、服务端关停）：发给终端的都算听到了，之后才报来的再改
+			answer = spokenText(s.spoken, record.finalRound())
 		}
 	case turnFailed:
 		answer = spokenText(s.spoken, record.finalRound())
@@ -200,10 +206,12 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 	item := s.responseItem
 	s.mu.Unlock()
 
-	if ending != turnCompleted && answer == "" && record.executedTools() == 0 { // 什么都没发生（例如没播就取消了）
+	if ending != turnCompleted && answer == "" && record.executedTools() == 0 && !s.parts.TextOnly { // 什么都没发生（例如没播就取消了）
 		return false
 	}
 	switch {
+	case ending == turnInterrupted && answer == "" && s.parts.TextOnly:
+		answer = stoppedBeforeAnswering
 	case ending == turnInterrupted && answer == "":
 		answer = interruptedBeforeSpeaking
 	case ending == turnFailed && answer == "":
@@ -235,12 +243,12 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 	}
 	if ending != turnCompleted {
 		s.logger.Info("这一轮没说完：照实记进历史", "item", item, "ending", endingLabel(ending),
-			"tools_done", record.executedTools(), "answer", answer)
+			"tools_done", record.executedTools(), "answer", logText(s.privateLog(), answer))
 	}
 	return true
 }
 
-// keepOpenTurn 这一轮做完了一个工具：先按「服务端重启、没说完」的样子存一份。之后正常收尾时被替换掉；
+// keepOpenTurn 这一轮做完了一个工具（打字的一开始就）：先按「服务端重启、没说完」的样子存一份。之后正常收尾时被替换掉；
 // 万一服务端在这一轮中途重启，下次读到它照实接进历史（做过的工具不会丢）。
 func (s *Session) keepOpenTurn(record *turnRecord) {
 	s.currentConversation().keepOpenTurn(record.turn, ConversationTurn{At: record.startedAt, Via: s.via(), TerminalID: s.parts.TerminalID,

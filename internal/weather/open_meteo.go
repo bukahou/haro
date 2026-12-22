@@ -72,7 +72,8 @@ func (c *OpenMeteoClient) ForecastFor(ctx context.Context, place Place, days int
 		"forecast_days": {strconv.Itoa(clampDays(days))},
 	}
 	var response struct {
-		Current struct {
+		Timezone string `json:"timezone"`
+		Current  struct {
 			Time        string   `json:"time"`
 			Temperature *float64 `json:"temperature_2m"`
 			FeelsLike   *float64 `json:"apparent_temperature"`
@@ -100,7 +101,7 @@ func (c *OpenMeteoClient) ForecastFor(ctx context.Context, place Place, days int
 	if now.Temperature == nil && now.FeelsLike == nil && now.Humidity == nil && now.WeatherCode == nil && now.WindSpeed == nil {
 		return Forecast{}, errNoCurrentWeather
 	}
-	forecast := Forecast{Place: place, Source: "Open-Meteo", Current: Current{Time: now.Time, Weather: describeOptionalWMOCode(now.WeatherCode),
+	forecast := Forecast{Place: place, Source: "Open-Meteo", TimeZone: response.Timezone, Current: Current{Time: now.Time, Weather: describeOptionalWMOCode(now.WeatherCode),
 		Temperature: now.Temperature, FeelsLike: now.FeelsLike, Humidity: now.Humidity, WindSpeed: now.WindSpeed}}
 	daily := response.Daily
 	for i, date := range daily.Time {

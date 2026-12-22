@@ -123,17 +123,17 @@ func (s *Session) switchPersona(arguments map[string]any) string {
 	return fmt.Sprintf("已切换为「%s」，从这句起按新的性格说话。", persona.Name)
 }
 
-// systemPrompt 拼出系统提示词：前台的基础规则 + 工具介绍 + 主人资料 + 当前性格的风格（+ 之前聊过的摘要）。
-func (s *Session) systemPrompt() string {
+// systemPrompt 拼出系统提示词：前台的基础规则 + 工具介绍 + 主人资料 + 当前性格的风格（+ 之前聊过的摘要 summary）。
+func (s *Session) systemPrompt(summary string) string {
 	s.mu.Lock()
 	conversation := s.conversation
 	s.mu.Unlock()
 	profile := ""
-	if s.parts.Profiles != nil {
+	if s.parts.Profiles != nil && conversation.Person() != VisitorPerson {
 		profile = s.parts.Profiles.Profile(conversation.Person())
 	}
 	prompt := composeSystemPrompt(s.parts.Front.Instructions, toolOverview(s.offeredTools()), profile, conversation.currentPersona())
-	if note := summaryNote(conversation.currentSummary()); note != "" {
+	if note := summaryNote(summary); note != "" {
 		prompt += "\n\n" + note
 	}
 	return prompt

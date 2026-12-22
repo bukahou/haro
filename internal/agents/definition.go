@@ -84,6 +84,8 @@ type Definition struct {
 	RepeatWindow int `yaml:"repeat_window"`
 	// MaxOutputTokens 是每次最多输出多少 token；0 = 用配置里的 HARO_CLOUD_LLM_MAX_TOKENS
 	MaxOutputTokens int `yaml:"max_output_tokens"`
+	// NoThinking：不思考（云端 base 档开着思考时也关掉）。交回的东西很短、输出上限很小的代理用：思考也算在输出上限里，会把正文挤掉
+	NoThinking bool `yaml:"no_thinking"`
 	// TimeoutText 是调用一次最多等多久（例如 25s），解析后放在 Timeout；MaxSearches 是一次最多联网查几次。
 	// 这两项只有认它们的代理能写（见 agentFields）
 	TimeoutText string        `yaml:"timeout"`

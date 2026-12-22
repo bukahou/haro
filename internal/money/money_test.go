@@ -89,7 +89,7 @@ func TestECBConvert(t *testing.T) {
 	var healthy atomic.Bool
 	healthy.Store(true)
 	server := ecbServer(t, &healthy)
-	rates := NewECBRates(server.URL, "", server.Client(), quietLogger)
+	rates := NewECBRates(server.URL, "", nil, server.Client(), quietLogger)
 	if err := rates.Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -119,15 +119,15 @@ func TestECBFallsBackToSavedCopy(t *testing.T) {
 	healthy.Store(true)
 	server := ecbServer(t, &healthy)
 	cache := filepath.Join(t.TempDir(), "data", "rates.json")
-	if err := NewECBRates(server.URL, cache, server.Client(), quietLogger).Load(context.Background()); err != nil {
+	if err := NewECBRates(server.URL, cache, nil, server.Client(), quietLogger).Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	healthy.Store(false)
-	rates := NewECBRates(server.URL, cache, server.Client(), quietLogger)
+	rates := NewECBRates(server.URL, cache, nil, server.Client(), quietLogger)
 	if err := rates.Load(context.Background()); err != nil || rates.Table().PerEUR["JPY"] != 176 {
 		t.Errorf("拉不到时应用存的那份：%v", err)
 	}
-	if err := NewECBRates(server.URL, "", server.Client(), quietLogger).Load(context.Background()); err == nil {
+	if err := NewECBRates(server.URL, "", nil, server.Client(), quietLogger).Load(context.Background()); err == nil {
 		t.Error("拉不到、也没有存的那份：应起不来")
 	}
 }
@@ -181,5 +181,34 @@ func TestDecimal(t *testing.T) {
 		if got := amount.Decimal(); got != text {
 			t.Errorf("%s 写回来是 %s", text, got)
 		}
+	}
+}
+
+// 新的一份少了要用的币种、或写错了一位：不换、也不盖掉存的那份；少了用不着的币种照换。
+func TestBadRatesAreNotAdopted(t *testing.T) {
+	day := func(rates string) string {
+		return `<?xml version="1.0"?><Envelope><Cube><Cube time="2026-12-21">` + rates + `</Cube></Cube></Envelope>`
+	}
+	const dollar = `<Cube currency="USD" rate="1.1"/>`
+	body := day(dollar + `<Cube currency="JPY" rate="170"/><Cube currency="CNY" rate="7.8"/>`)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
+	defer server.Close()
+	cache := filepath.Join(t.TempDir(), "rates.json")
+	load := func() float64 {
+		t.Helper()
+		rates := NewECBRates(server.URL, cache, []string{"JPY", USD}, server.Client(), quietLogger)
+		if err := rates.Load(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return rates.Table().PerEUR["JPY"]
+	}
+	load()
+	for name, bad := range map[string]string{"少了日元": day(dollar), "写错两位": day(dollar + `<Cube currency="JPY" rate="1.70"/>`)} {
+		if body = bad; load() != 170 {
+			t.Errorf("%s：应接着用上一份", name)
+		}
+	}
+	if body = day(dollar + `<Cube currency="JPY" rate="175"/>`); load() != 175 {
+		t.Error("少了用不着的币种，应照换")
 	}
 }

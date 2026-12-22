@@ -28,6 +28,8 @@ type Components struct {
 	Residents   Residents      // 这台终端所属账号的两个人；零值 = 不分账号（声纹名照用）
 	// Thread 是这条会话接在这个人的哪一条对话；VoiceThread（零值）= 语音那条
 	Thread string
+	// Incognito：这条对话是无痕的（内容不写进日志，见 privateLog）
+	Incognito bool
 	// TerminalID 是哪台终端（设备凭证认出的编号；没配对的、打字会话为空）：记进每一轮
 	TerminalID string
 	// TextOnly：打字会话（App 的打字入口）—— 不开识别流、不合成语音、只发文字，说的话由 SubmitText 交进来
@@ -357,13 +359,13 @@ func (s *Session) tryEmit(event realtimeproto.ServerEvent) bool {
 	}
 }
 
-// historyWithInstructions 返回「系统提示词 + 当前说话人的历史」的副本。
-func (s *Session) historyWithInstructions() []ChatMessage {
-	messages := []ChatMessage{}
-	if prompt := s.systemPrompt(); prompt != "" {
+// historyWithInstructions 返回「系统提示词 + 当前说话人的历史」的副本，和提示词里带的摘要（这一轮途中重写提示词时照用）。
+func (s *Session) historyWithInstructions() (messages []ChatMessage, summary string) {
+	summary, history := s.currentConversation().snapshot()
+	if prompt := s.systemPrompt(summary); prompt != "" {
 		messages = append(messages, ChatMessage{Role: RoleSystem, Text: prompt})
 	}
-	return append(messages, s.currentConversation().messages()...)
+	return append(messages, history...), summary
 }
 
 // currentConversation 返回这一轮说话人的对话。

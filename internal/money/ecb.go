@@ -48,7 +48,8 @@ func (t RateTable) convert(micros int64, from, to string) (int64, error) {
 // 拉不到时用上次拉到的（存在 cachePath）。
 type ECBRates struct {
 	url       string
-	cachePath string // 空 = 不存
+	cachePath string   // 空 = 不存
+	needed    []string // 一定要有的币种：少了哪个，那一份就不用
 	client    *http.Client
 	logger    *slog.Logger
 
@@ -56,14 +57,39 @@ type ECBRates struct {
 	current RateTable
 }
 
-// NewECBRates 准备汇率（这时不拉）。
-func NewECBRates(url, cachePath string, client *http.Client, logger *slog.Logger) *ECBRates {
-	return &ECBRates{url: url, cachePath: cachePath, client: client, logger: logger}
+// NewECBRates 准备汇率（这时不拉）。needed 是换算时一定要用的币种（默认货币、服务商计价的币种）。
+func NewECBRates(url, cachePath string, needed []string, client *http.Client, logger *slog.Logger) *ECBRates {
+	return &ECBRates{url: url, cachePath: cachePath, needed: needed, client: client, logger: logger}
+}
+
+// maxRateJump：要用的币种和上一份比差这么多倍以上，当成那一份写错了。
+const maxRateJump = 3
+
+// usable 判断新拉到的这一份能不能换上：要用的币种都在，和上一份（previous，可以是零值）比没有差得离谱。
+// 少了一种、错了一位都会让费用上限失灵，所以不换，接着用上一份。
+func (r *ECBRates) usable(table, previous RateTable) error {
+	for _, code := range r.needed {
+		rate := table.PerEUR[code]
+		if rate <= 0 {
+			return fmt.Errorf("参考汇率里没有 %s", code)
+		}
+		if old := previous.PerEUR[code]; old > 0 && (rate > old*maxRateJump || old > rate*maxRateJump) {
+			return fmt.Errorf("参考汇率里 %s 和上一份（%s）差太多：%v → %v", code, previous.Date.Format(time.DateOnly), old, rate)
+		}
+	}
+	return nil
 }
 
 // Load 启动时拉一次：拉到就存一份到 cachePath；拉不到用上次存的；都没有就报错——不按猜的汇率判断费用上限。
 func (r *ECBRates) Load(ctx context.Context) error {
 	table, err := r.fetch(ctx)
+	if err == nil {
+		var saved RateTable // 上次存的；没有时不比
+		if r.cachePath != "" {
+			saved, _ = loadRateTable(r.cachePath)
+		}
+		err = r.usable(table, saved)
+	}
 	if err == nil {
 		r.set(table)
 		r.save(table)
@@ -75,6 +101,9 @@ func (r *ECBRates) Load(ctx context.Context) error {
 	cached, cacheErr := loadRateTable(r.cachePath)
 	if cacheErr != nil {
 		return fmt.Errorf("拉取参考汇率（%s）失败: %w；本地存的那份也用不了: %w", r.url, err, cacheErr)
+	}
+	if err := r.usable(cached, RateTable{}); err != nil {
+		return fmt.Errorf("本地存的那份汇率用不了: %w", err)
 	}
 	r.set(cached)
 	r.logger.Warn("参考汇率拉不到：用上次存的那份", "err", err, "date", cached.Date.Format(time.DateOnly), "cache", r.cachePath)
@@ -91,6 +120,9 @@ func (r *ECBRates) RunRefresh(ctx context.Context) {
 			return
 		case <-ticker.C:
 			table, err := r.fetch(ctx)
+			if err == nil {
+				err = r.usable(table, r.Table())
+			}
 			if err != nil {
 				r.logger.Warn("参考汇率重拉失败：接着用现在这份", "err", err, "date", r.Table().Date.Format(time.DateOnly))
 				continue

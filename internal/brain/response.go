@@ -105,7 +105,10 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonNoInputAudio}
 	}
 	ctx = WithBillingPerson(ctx, s.parts.Residents.Owner) // 认出说话的人之前（受限回答）：算这台终端所在的账号（管理员的终端为空）
-	var tools []string                                    // 这一轮调用了哪些工具（按调用顺序）
+	if s.privateLog() {
+		ctx = WithPrivateLog(ctx)
+	}
+	var tools []string // 这一轮调用了哪些工具（按调用顺序）
 	defer func() {
 		s.logger.Info("一轮结束", "item", job.item, "status", done.Status, "reason", done.Reason, "tools", tools,
 			"camera", slices.Contains(tools, lookAtCameraTool), "elapsed", since(job.started))
@@ -128,7 +131,7 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	s.emit(realtimeproto.InputAudioTranscriptionCompleted{Transcript: job.text, Speaker: s.parts.Residents.reported(job.speaker),
 		SpeakerChecked: job.speakerChecked})
 	if job.speakerChecked && job.speaker == "" { // 不是登记的人说的（这次醒着认出了谁时，haro-asr 已经按他报）
-		s.logger.Info("不是登记的人说的，不回答", "text", job.text)
+		s.logger.Info("不是登记的人说的，不回答", "text", LogText(ctx, job.text))
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonUnknownSpeaker}
 	}
 	speaker := s.speakerFor(job)
@@ -155,7 +158,12 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 			}
 		}
 	}()
-	history := append(s.historyWithInstructions(), situation...)
+	history, summary := s.historyWithInstructions()
+	record.summary = summary
+	history = append(history, situation...)
+	if s.parts.TextOnly { // 主人打的话先存下：答到一半服务端重启也不丢
+		s.keepOpenTurn(record)
+	}
 	answer, usage, err := s.speakAnswer(ctx, history, input, cameraView{request: job.text}, record)
 	return s.finishAnswer(ctx, record, answer, usage, err)
 }
@@ -173,7 +181,7 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 		s.mu.Lock()
 		language := s.language
 		s.mu.Unlock()
-		return s.speakFixedReply(ctx, s.opts.Phrases.Say(language, PhraseModelUnavailable,
+		return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, PhraseModelUnavailable,
 			map[string]string{"time": time.Now().Format("15:04")}))
 	case err != nil && errors.Is(err, ErrMonthlyCapReached) && answer == "" && record.executedTools() == 0 && s.canRaiseMonthlyCap():
 		return s.answerOverBudget(ctx, record, err) // 上限到了：不回答，但主人可以口头临时提高（第 7 段）
@@ -185,7 +193,7 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 			s.mu.Lock()
 			language := s.language
 			s.mu.Unlock()
-			return s.speakFixedReply(ctx, s.opts.Phrases.Say(language, key, values))
+			return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, key, values))
 		}
 		if errors.Is(err, ErrRequestRejected) { // 原样再发还是被拒：不让这一轮（或以前）的工具结果留在历史里，把以后的每一句都带坏
 			if record.executedTools() > 0 {
@@ -196,6 +204,14 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 		}
 		s.closeTurn(record, turnFailed)
 		return s.failed(realtimeproto.ReasonGenerationFailed, "生成回答", err)
+	}
+	if answer == "" && !record.endConversation { // 思考把输出上限用完了，或者模型给了空的回答：不能让主人干等一场什么都听不到
+		s.logger.Warn("模型一个字都没说就结束了：告诉主人没答上来", "truncated", record.truncated, "tools_done", record.executedTools())
+		phrase := PhraseNoAnswer
+		if record.executedTools() > 0 {
+			phrase = PhraseNoAnswerDone
+		}
+		return s.answerFixed(ctx, record, s.opts.Phrases.Say(s.currentLanguage(), phrase, nil))
 	}
 	ending, done := turnCompleted, realtimeproto.ResponseDone{Status: realtimeproto.StatusCompleted,
 		EndConversation: record.endConversation} // 主人要结束对话：终端播完就休眠
@@ -213,10 +229,28 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 // 识别服务断开时等的回答立刻失败，这个期限只兜「它还连着却一直不给结果」的情况。
 var transcriptionWaitTimeout = 10 * time.Second
 
-// speakFixedReply 不经过大模型，直接合成一句固定的话。
-func (s *Session) speakFixedReply(ctx context.Context, text string) realtimeproto.ResponseDone {
+// answerFixed 用一句固定的话回答这一轮（连不上模型、到上限了……），和平常的回答一样记进历史。
+// 这一轮附上的情况（任务板、提醒……）没有告诉主人：不算告诉了，下一轮再附上。
+func (s *Session) answerFixed(ctx context.Context, record *turnRecord, text string) realtimeproto.ResponseDone {
+	record.delivered, record.interrupted = nil, nil
+	done, ending := s.speakFixedReply(ctx, record.finalRound(), text), turnCompleted
+	switch done.Status {
+	case realtimeproto.StatusCancelled:
+		ending = turnInterrupted
+	case realtimeproto.StatusFailed:
+		ending = turnFailed
+	default:
+		record.final.Reset()
+		record.final.WriteString(stripEmotionTags(text))
+	}
+	s.closeTurn(record, ending)
+	return done
+}
+
+// speakFixedReply 不经过大模型，直接合成一句固定的话；round 是它属于这一轮的第几段。
+func (s *Session) speakFixedReply(ctx context.Context, round int, text string) realtimeproto.ResponseDone {
 	text = stripEmotionTags(text)
-	if err := s.speakUtterance(ctx, 0, 0, Utterance{Text: text, Emotion: s.voiceEmotion(EmotionDefault)}); err != nil {
+	if err := s.speakUtterance(ctx, 0, round, Utterance{Text: text, Emotion: s.voiceEmotion(EmotionDefault)}); err != nil {
 		if ctx.Err() != nil {
 			return realtimeproto.ResponseDone{Status: realtimeproto.StatusCancelled}
 		}
@@ -514,7 +548,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		exchange = append(exchange, frameMessages...)
 		messages = append(messages, exchange...)
 		if switched && len(messages) > 0 && messages[0].Role == RoleSystem { // 换了性格：这次回答剩下的部分就按新性格说
-			messages[0].Text = s.systemPrompt()
+			messages[0].Text = s.systemPrompt(record.summary)
 			messages = WithoutReplay(messages) // 系统提示词改了：之前的思考块带回去会被拒
 		}
 		if directAnswer != "" {
@@ -620,7 +654,7 @@ func (s *Session) speakUtterance(ctx context.Context, index, round int, utteranc
 		attribute.Float64("haro.segment.audio_seconds", total.Seconds()))
 	recordSpanError(span, err)
 	if err != nil && ctx.Err() == nil {
-		s.logger.Error("语音合成失败", "index", index, "text", utterance.Text, "err", err)
+		s.logger.Error("语音合成失败", "index", index, "text", logText(s.privateLog(), utterance.Text), "err", err)
 		return err
 	}
 	s.logger.Info("合成一句", "index", index, "emotion", emotionLabel(utterance.Emotion),

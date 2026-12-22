@@ -61,6 +61,7 @@ func (s *Service) SpecsFor(person string) []brain.ToolSpec {
 func (s *Service) offeredFor(person string) []offeredTool {
 	s.mu.Lock()
 	cached, ok := s.offered[person]
+	changes := s.changes[person]
 	s.mu.Unlock()
 	if ok {
 		return cached
@@ -74,7 +75,9 @@ func (s *Service) offeredFor(person string) []offeredTool {
 	}
 	offered := s.buildOffered(connectors)
 	s.mu.Lock()
-	s.offered[person] = offered
+	if s.changes[person] == changes {
+		s.offered[person] = offered
+	}
 	s.mu.Unlock()
 	return offered
 }
@@ -117,6 +120,7 @@ func (s *Service) buildOffered(connectors []Connector) []offeredTool {
 func (s *Service) changed(person, _ string) {
 	s.mu.Lock()
 	delete(s.offered, person)
+	s.changes[person]++
 	s.mu.Unlock()
 }
 

@@ -37,7 +37,9 @@ type Forecast struct {
 	Current Current   `json:"current"`
 	Days    []DayCast `json:"days"`
 	Source  string    `json:"source"`
-	Note    string    `json:"note,omitempty"`
+	// TimeZone 是上面的时间、日期按哪个时区（IANA 名字）：国外的地方和主人的日期可能差一天
+	TimeZone string `json:"time_zone,omitempty"`
+	Note     string `json:"note,omitempty"`
 }
 
 // Current 是现在的天气。

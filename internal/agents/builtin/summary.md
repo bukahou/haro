@@ -7,6 +7,7 @@ model: base
 purpose: summary
 tools: []
 max_steps: 1
+no_thinking: true        # 思考也算在下面的输出上限里，会把正文挤掉
 max_output_tokens: 800   # 正文要求的字数（SummaryChars）写满也放得下；聊天的输出上限可能不够
 timeout: 60s             # 一次压缩最多等多久（后台做，等久了下次再压）
 ---

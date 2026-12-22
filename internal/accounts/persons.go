@@ -38,6 +38,12 @@ func BillingAccountOf(person string) string {
 // voiceprintPrefix 是别的账号的本人登记声纹时的名字开头（声纹的名字做文件名，不收冒号）。
 const voiceprintPrefix = "account-"
 
+// IsAccountVoiceprint 判断声纹报的这个名字是不是哪个账号的本人（VoiceprintNameOf 写出来的），而不是管理员家沿用的声纹名。
+func IsAccountVoiceprint(name string) bool {
+	id, found := strings.CutPrefix(name, voiceprintPrefix)
+	return found && id != ""
+}
+
 // VoiceprintNameOf 是这个人登记声纹、被认出时用的名字：PersonsOf 写出来的本人是「account-<编号>」（访客不登记声纹）；
 // 别的（管理员沿用的声纹名）照原样。
 func VoiceprintNameOf(person string) string {

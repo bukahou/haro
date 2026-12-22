@@ -27,7 +27,7 @@ func TestLoadLiveCatalog(t *testing.T) {
 	if models[0] == "" {
 		models = []string{"claude-haiku-5-5", "claude-sonnet-5-5"}
 	}
-	catalog, report, err := Load(context.Background(), &http.Client{}, url, provider, "")
+	catalog, report, err := Load(context.Background(), &http.Client{}, url, provider, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

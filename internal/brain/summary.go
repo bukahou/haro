@@ -58,10 +58,20 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 	previous, batch := c.summary, append([]ConversationTurn(nil), c.unsummarized...)
 	c.mu.Unlock()
 
+	b.mu.Lock() // 和 Close 排开：它开始等之后不再有新的
+	stopped := b.lifetime.Err() != nil
+	if !stopped {
+		b.summaries.Add(1)
+	}
+	b.mu.Unlock()
+	if stopped {
+		return
+	}
 	go func() {
-		ctx, cancel := context.WithCancel(context.Background())
+		defer b.summaries.Done()
+		ctx, cancel := context.WithCancel(b.lifetime)
 		if agent.Timeout > 0 { // 一次压缩最多等多久（定义里的 timeout）
-			ctx, cancel = context.WithTimeout(context.Background(), agent.Timeout)
+			ctx, cancel = context.WithTimeout(b.lifetime, agent.Timeout)
 		}
 		defer cancel()
 		summary, err := summarizeTurns(WithBillingPerson(ctx, c.person), b.logger, *agent, previous, batch) // 花费算这条对话的人

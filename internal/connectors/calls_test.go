@@ -16,7 +16,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
-	"github.com/bukahou/haro/internal/tools"
 )
 
 const caller = "account:a1"
@@ -89,7 +88,7 @@ func TestWritesAreSentOnce(t *testing.T) {
 			if sent.Load() != 1 || err == nil {
 				t.Errorf("主人确认 1 次，服务执行了 %d 次；交给模型：%v", sent.Load(), err)
 			}
-			if unknown := errors.Is(err, tools.ErrOutcomeUnknown); unknown != (mode != "回 JSON-RPC 错误") {
+			if unknown := errors.Is(err, brain.ErrOutcomeUnknown); unknown != (mode != "回 JSON-RPC 错误") {
 				t.Errorf("不知道做没做成 = %v：%v", unknown, err)
 			}
 		})

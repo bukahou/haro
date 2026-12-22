@@ -88,6 +88,7 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 	tools := judge.offer(append([]ToolSpec{raiseMonthlyCapSpec}, s.confirmationSpecs()...))
 	reply, err := CollectReply(ctx, judge.Model, ChatRequest{Messages: messages, Tools: tools})
 	if ctx.Err() != nil {
+		s.closeTurn(record, turnInterrupted)
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusCancelled}
 	}
 	if err != nil { // 判断失败（每天的次数用完、连不上……）：照样告诉主人到上限了
@@ -112,17 +113,18 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 	s.mu.Unlock()
 	switch {
 	case record.capRaisedTo.Micros > 0:
-		return s.speakFixedReply(ctx, s.opts.Phrases.Say(language, PhraseMonthlyCapRaised,
+		return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, PhraseMonthlyCapRaised,
 			map[string]string{"limit": record.capRaisedTo.Rounded(), PhraseCurrency: record.capRaisedTo.Currency}))
 	case record.askedConfirmation:
-		return s.speakFixedReply(ctx, s.opts.Phrases.Say(language, PhraseConfirmCapRaise,
+		return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, PhraseConfirmCapRaise,
 			map[string]string{"raise": s.opts.MonthlyRaise.Rounded(), PhraseCurrency: s.opts.MonthlyRaise.Currency}))
 	}
 	var spoken SpokenError
 	if errors.As(capErr, &spoken) {
 		key, values := spoken.Phrase()
-		return s.speakFixedReply(ctx, s.opts.Phrases.Say(language, key, values))
+		return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, key, values))
 	}
+	s.closeTurn(record, turnFailed)
 	return s.failed(realtimeproto.ReasonGenerationFailed, "生成回答", capErr)
 }
 

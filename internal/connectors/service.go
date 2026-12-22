@@ -55,6 +55,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	offered map[string][]offeredTool // 人 → 交给大脑的工具（缓存）
+	changes map[string]int           // 人 → 连接器变过几次（读清单期间变了的，读到的不缓存）
 }
 
 // Open 打开连接器的库、接好加密。ctx 是服务端的运行期：闲置的会话在后台断开，随它结束。
@@ -72,7 +73,7 @@ func Open(ctx context.Context, opts Options) (*Service, error) {
 	}
 	service := &Service{store: store, sealer: sealer, credentials: map[string]Credentials{}, callbackURL: opts.CallbackURL,
 		clientURI: opts.ClientURI, presetClient: opts.Client, publicClient: limitResponses(publicOnlyClient()), reserved: map[string]bool{},
-		logger: opts.Logger, now: opts.Now, live: &livePool{byID: map[string]*liveConnection{}}, offered: map[string][]offeredTool{}}
+		logger: opts.Logger, now: opts.Now, live: &livePool{byID: map[string]*liveConnection{}}, offered: map[string][]offeredTool{}, changes: map[string]int{}}
 	if strings.HasPrefix(opts.ClientMetadataURL, "https://") {
 		service.metadataURL = opts.ClientMetadataURL
 	}
@@ -316,13 +317,14 @@ func (s *Service) Remove(ctx context.Context, person, id string) error {
 	return nil
 }
 
-// ErasePerson 删掉这个人的全部连接器（彻底删账号时用；不请对方作废：账号都没了，令牌跟着删掉）。
+// ErasePerson 删掉这个人的全部连接器（彻底删账号时用）：先逐个请对方作废授权（尽力而为，只写日志），再删掉 haro 存的。
 func (s *Service) ErasePerson(ctx context.Context, person string) error {
 	connectors, err := s.store.list(ctx, person)
 	if err != nil {
 		return err
 	}
 	for _, connector := range connectors {
+		s.revoke(ctx, connector)
 		s.live.drop(connector.ID)
 	}
 	if err := s.store.erasePerson(ctx, person); err != nil {

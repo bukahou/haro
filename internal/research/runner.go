@@ -78,6 +78,7 @@ type Runner struct {
 
 	mu       sync.Mutex
 	cancels  map[int64]context.CancelFunc // 在查的任务 → 取消它
+	private  map[int64]bool               // 内容不写进日志的任务（派它的那一轮标了 brain.WithPrivateLog）
 	finished func(Task)                   // 任务结束（查完 / 没查完 / 失败）时调用；主人取消的不调用
 
 	cuts brain.BriefingCuts // 任务板附上「查完了」的那一轮被主人打断了几次：被打断后最多再附上一次
@@ -100,7 +101,8 @@ func NewRunner(store TaskStore, agents Agents, searcher Searcher, meter Meter, b
 		logger: logger.With("component", "research"), now: time.Now,
 		investigationSpecs: offered(agents.Investigator, searchWebSpec, readPagesSpec, submitConclusionSpec),
 		submitSpecs:        offered(agents.Investigator, submitConclusionSpec),
-		queue:              make(chan int64, queueCapacity), ready: make(chan struct{}), cancels: map[int64]context.CancelFunc{}}
+		queue:              make(chan int64, queueCapacity), ready: make(chan struct{}), cancels: map[int64]context.CancelFunc{},
+		private: map[int64]bool{}}
 	if agents.Reviewer != nil {
 		r.reviewSpecs = offered(*agents.Reviewer, submitReviewSpec)
 	}
@@ -162,8 +164,13 @@ func (r *Runner) Start(ctx context.Context, person, question string) (Task, int,
 	if err != nil {
 		return Task{}, 0, err
 	}
+	if brain.PrivateLogFrom(ctx) {
+		r.mu.Lock()
+		r.private[task.ID] = true
+		r.mu.Unlock()
+	}
 	r.queue <- task.ID // 只有这里往队列里放（creating 锁着），上面看过有位置：不会等
-	r.logger.Info("派出调查", "id", task.ID, "person", person, "question", question, "ahead", len(active))
+	r.logger.Info("派出调查", "id", task.ID, "person", person, "question", brain.LogText(ctx, question), "ahead", len(active))
 	return task, len(active), nil
 }
 
@@ -197,15 +204,15 @@ func (r *Runner) Cancel(ctx context.Context, person string, id int64) (Task, err
 	if task.Status.Finished() {
 		return task, fmt.Errorf("调查 #%d 已经%s，不用取消", id, task.Status.Label())
 	}
+	cancelled, err := r.store.Finish(ctx, id, StatusCancelled, "", nil, "主人说不查了")
+	if err != nil { // 没记上就不停：停了又没记上的话，它会一直算「在查」、占着名额
+		return Task{}, err
+	}
 	r.mu.Lock()
 	cancel := r.cancels[id]
 	r.mu.Unlock()
 	if cancel != nil {
-		cancel() // 在查：让它停下（runTask 会记成取消）
-	}
-	cancelled, err := r.store.Finish(ctx, id, StatusCancelled, "", nil, "主人说不查了")
-	if err != nil {
-		return Task{}, err
+		cancel() // 在查：让它停下
 	}
 	if !cancelled { // 刚好在这之前查完了：以查完的为准
 		task, err := r.store.Get(ctx, id)
@@ -220,6 +227,11 @@ func (r *Runner) Cancel(ctx context.Context, person string, id int64) (Task, err
 }
 
 func (r *Runner) runTask(ctx context.Context, id int64) {
+	defer func() {
+		r.mu.Lock()
+		delete(r.private, id)
+		r.mu.Unlock()
+	}()
 	task, err := r.store.Get(ctx, id)
 	switch {
 	case errors.Is(err, ErrTaskNotFound):
@@ -241,7 +253,11 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 	defer cancel()
 	r.mu.Lock()
 	r.cancels[id] = cancel
+	private := r.private[id]
 	r.mu.Unlock()
+	if private {
+		taskCtx = brain.WithPrivateLog(taskCtx)
+	}
 	defer func() {
 		r.mu.Lock()
 		delete(r.cancels, id)

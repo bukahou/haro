@@ -53,6 +53,9 @@ func WeatherTools(places PlaceFinder, forecaster weather.Forecaster, home weathe
 				if err != nil {
 					return weatherOutput{}, err
 				}
+				if days > weather.MaxForecastDays {
+					out.Note = strings.TrimSpace(out.Note + fmt.Sprintf(" 最多只有 %d 天的预报：再往后的没有。", weather.MaxForecastDays))
+				}
 				out.Forecast = &forecast
 				return out, nil
 			})
@@ -65,7 +68,9 @@ func pickPlace(ctx context.Context, places PlaceFinder, home weather.HomeLocator
 	out *weatherOutput) (place weather.Place, found bool, err error) {
 	name := strings.TrimSpace(in.Place)
 	switch {
-	case in.Latitude != nil && in.Longitude != nil:
+	case (in.Latitude == nil) != (in.Longitude == nil):
+		return weather.Place{}, false, brain.InvalidArguments(errors.New("latitude、longitude 要一起填"))
+	case in.Latitude != nil:
 		return weather.Place{Name: name, Latitude: *in.Latitude, Longitude: *in.Longitude}, true, nil
 	case name == "":
 		if home == nil {

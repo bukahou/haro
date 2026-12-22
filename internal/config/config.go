@@ -142,9 +142,11 @@ type ServerSettings struct {
 	AnthropicAPIKey string `env:"HARO_ANTHROPIC_API_KEY"`
 	// anthropic 的回答力度（low / medium / high；思考写法是 adaptive 时还可以 xhigh / max）：聊天和摘要求快，调查多花点力气
 	// （HARO_RESEARCH_EFFORT 管后台调查的两个代理：查资料的和审查结论的；在后台、主人不用等，开着思考用 xhigh）
-	CloudLLMEffort  string        `env:"HARO_CLOUD_LLM_EFFORT" envDefault:"low"`
-	ResearchEffort  string        `env:"HARO_RESEARCH_EFFORT" envDefault:"xhigh"`
-	CloudLLMTimeout time.Duration `env:"HARO_CLOUD_LLM_TIMEOUT" envDefault:"4s"` // 等云端开始响应的上限（要大于 0），超过就当连不上（正常 2 s 内开始响应）
+	CloudLLMEffort string `env:"HARO_CLOUD_LLM_EFFORT" envDefault:"low"`
+	ResearchEffort string `env:"HARO_RESEARCH_EFFORT" envDefault:"xhigh"`
+	// 等它开始说话或调工具的上限（要大于 0）：开着思考时，「开始响应」之后还可以想很久。前台、强模型各一个
+	CloudLLMOutputTimeout time.Duration `env:"HARO_CLOUD_LLM_OUTPUT_TIMEOUT" envDefault:"20s"`
+	CloudLLMTimeout       time.Duration `env:"HARO_CLOUD_LLM_TIMEOUT" envDefault:"4s"` // 等云端开始响应的上限（要大于 0），超过就当连不上（正常 2 s 内开始响应）
 	// 每次最多输出多少 token（要大于 0）：开着思考时思考也算在里面；要能装下思考加上约 300 字的详细回答（上限只是封顶，按实际输出计费）
 	CloudMaxTokens int `env:"HARO_CLOUD_LLM_MAX_TOKENS" envDefault:"4000"`
 	// anthropic 的思考：disabled（关掉）/ between_tools（Sonnet 5.5 关掉思考的写法，它不接受 disabled）/ adaptive（开着，想多少由模型按力度定；
@@ -169,8 +171,9 @@ type ServerSettings struct {
 	StrongLLMThinking string `env:"HARO_STRONG_LLM_THINKING" envDefault:"adaptive"`
 	// 每次最多输出多少 token（要大于 0）：开着思考时思考也算在里面。看图评测里一次最多约 1,100（high）/ 1,800（xhigh）；
 	// 接手重答要带着整段对话想、可能还要调工具，留出余量（上限只是封顶，按实际输出计费）
-	StrongLLMMaxTokens int           `env:"HARO_STRONG_LLM_MAX_TOKENS" envDefault:"8000"`
-	StrongLLMTimeout   time.Duration `env:"HARO_STRONG_LLM_TIMEOUT" envDefault:"10s"` // 看画面 / 纠正时等它开始回答的上限（带图片比平时慢）
+	StrongLLMMaxTokens     int           `env:"HARO_STRONG_LLM_MAX_TOKENS" envDefault:"8000"`
+	StrongLLMOutputTimeout time.Duration `env:"HARO_STRONG_LLM_OUTPUT_TIMEOUT" envDefault:"60s"`
+	StrongLLMTimeout       time.Duration `env:"HARO_STRONG_LLM_TIMEOUT" envDefault:"10s"` // 看画面 / 纠正时等它开始回答的上限（带图片比平时慢）
 	// vision 用在哪：expert = 它当幕后专家看画面，把判断交给云端模型转述（前台始终是云端模型）；
 	// takeover = 带画面的那次请求直接换它回答。都要 HARO_STRONG_LLM_USE 里有 vision
 	StrongLLMVisionMode string `env:"HARO_STRONG_LLM_VISION_MODE" envDefault:"expert"`
@@ -504,8 +507,8 @@ func (settings ServerSettings) validateModels() error {
 		}
 	}
 	if err := errors.Join(positive("HARO_LOCAL_LLM_TIMEOUT", settings.LocalLLMTimeout),
-		positive("HARO_CLOUD_LLM_TIMEOUT", settings.CloudLLMTimeout), positive("HARO_CLOUD_LLM_MAX_TOKENS", settings.CloudMaxTokens),
-		positive("HARO_STRONG_LLM_TIMEOUT", settings.StrongLLMTimeout), positive("HARO_STRONG_LLM_MAX_TOKENS", settings.StrongLLMMaxTokens),
+		positive("HARO_CLOUD_LLM_TIMEOUT", settings.CloudLLMTimeout), positive("HARO_CLOUD_LLM_OUTPUT_TIMEOUT", settings.CloudLLMOutputTimeout), positive("HARO_CLOUD_LLM_MAX_TOKENS", settings.CloudMaxTokens),
+		positive("HARO_STRONG_LLM_TIMEOUT", settings.StrongLLMTimeout), positive("HARO_STRONG_LLM_OUTPUT_TIMEOUT", settings.StrongLLMOutputTimeout), positive("HARO_STRONG_LLM_MAX_TOKENS", settings.StrongLLMMaxTokens),
 		positive("HARO_REQUEST_TIMEOUT", settings.RequestTimeout)); err != nil {
 		return err
 	}

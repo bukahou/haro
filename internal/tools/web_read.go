@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -55,17 +56,22 @@ func webReadTool(server *mcp.Server, searcher WebSearcher, meter SearchMeter, pa
 			}
 			pages, err := searcher.ReadPages(ctx, urls, pageRunes, strings.TrimSpace(in.Focus), meter)
 			if err != nil {
-				logger.Info("读网页", "urls", urls, "err", err)
+				logger.Info("读网页", "urls", brain.LogText(ctx, strings.Join(urls, " ")), "err", err)
 				return out, err
 			}
+			missing := slices.Clone(urls) // 要读的里，搜索服务一个字没提的
 			for _, page := range pages {
+				missing = slices.DeleteFunc(missing, func(raw string) bool { return addressKey(raw) == addressKey(page.URL) })
 				if page.Error != "" {
 					out.NotRead = append(out.NotRead, notReadPage{URL: page.URL, Reason: page.Error})
 					continue
 				}
 				out.Pages = append(out.Pages, page)
 			}
-			logger.Info("读网页", "urls", urls, "read", len(out.Pages), "not_read", len(out.NotRead))
+			for _, raw := range missing {
+				out.NotRead = append(out.NotRead, notReadPage{URL: raw, Reason: "没有读到（搜索服务没给这一页的结果）"})
+			}
+			logger.Info("读网页", "urls", brain.LogText(ctx, strings.Join(urls, " ")), "read", len(out.Pages), "not_read", len(out.NotRead))
 			return out, nil
 		})
 }

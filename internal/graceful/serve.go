@@ -49,6 +49,7 @@ func ServeAll(ctx context.Context, endpoints []Endpoint, timing Timing, logger *
 			}),
 			BaseContext:       func(net.Listener) context.Context { return sessionsCtx },
 			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       2 * time.Minute, // 没有请求的长连接；WebSocket 接管之后不受它管
 		}
 		servers = append(servers, server)
 		go func(listener net.Listener) { serving <- server.Serve(listener) }(endpoint.Listener)

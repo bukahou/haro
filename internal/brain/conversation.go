@@ -35,7 +35,7 @@ type ConversationRecord struct {
 	ToolCallCount int
 	ActionCount   int // 待确认操作的编号编到第几了（见 nextActionID）
 	TurnCount     int // 轮次编到第几了（每一轮按它编号，完整的对话记录按编号存）
-	// OpenTurns 是还没收尾的几轮（做完了工具、还没说完；按说话的先后）：已经整理成「服务端重启、没说完」的样子。
+	// OpenTurns 是还没收尾的几轮（打字的一开始就有，语音的做完了工具才有；按说话的先后）：已经整理成「服务端重启、没说完」的样子。
 	// 正常收尾时清掉自己那轮；读到它说明上次服务端在这一轮中途重启，照实接进历史
 	OpenTurns []ConversationTurn
 	UpdatedAt time.Time
@@ -79,11 +79,26 @@ type ConversationBook struct {
 	seqs   map[string]int // 人 → 发出去的最大编号（第一次用到时从存储读）
 
 	summaryAgent *Agent // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
+	// summaries 是正在写的摘要；关停（Close）时停下、等它们记完账
+	summaries      sync.WaitGroup
+	lifetime       context.Context
+	stopBackground context.CancelFunc
 }
 
 // NewConversationBook 创建对话簿。opts 提供性格档案、默认性格与历史轮数。
 func NewConversationBook(store ConversationStore, opts Options, logger *slog.Logger) *ConversationBook {
-	return &ConversationBook{store: store, opts: opts, logger: logger, byKey: map[conversationKey]*Conversation{}, seqs: map[string]int{}}
+	lifetime, stop := context.WithCancel(context.Background())
+	return &ConversationBook{store: store, opts: opts, logger: logger, byKey: map[conversationKey]*Conversation{}, seqs: map[string]int{},
+		lifetime: lifetime, stopBackground: stop}
+}
+
+// Close 关停：正在写的摘要停下（没压进去的照旧留着，下次再压），等它们收尾 —— 之后才能关账本、对话库。
+func (b *ConversationBook) Close() error {
+	b.mu.Lock()
+	b.stopBackground()
+	b.mu.Unlock()
+	b.summaries.Wait()
+	return nil
 }
 
 // conversationKey 是一条对话：谁的、哪一条。
@@ -259,16 +274,21 @@ func cloneTurns(turns []ConversationTurn) []ConversationTurn {
 // messages 返回历史消息的副本（不含系统提示词）。每一轮前面加一条时间标记（系统合成）：
 // 模型分得清哪句是什么时候说的（隔天的「明天」、几十分钟前说的「现在几点」）；标记由存下的时间算出，每次都一样，不影响提示词缓存。
 func (c *Conversation) messages() []ChatMessage {
+	_, messages := c.snapshot()
+	return messages
+}
+
+// snapshot 一次取出滚动摘要和窗口里的历史：分两次取的话，后台的摘要恰好在中间写完，那几轮两边都没有。
+func (c *Conversation) snapshot() (summary string, messages []ChatMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var messages []ChatMessage
 	for _, turns := range [][]ConversationTurn{c.unsummarized, c.history} { // 还没压进摘要的，先照常带着
 		for _, turn := range turns {
 			messages = append(messages, ChatMessage{Role: RoleUser, Text: turnTimeLabel(turn.At), Synthetic: true})
 			messages = append(messages, turn.Messages...)
 		}
 	}
-	return messages
+	return c.summary, messages
 }
 
 // turnTimeLabel 是一轮前面的时间标记（本地时间，和每轮告诉模型的「现在是……」同一种写法、同一个时区：年份和星期都带上，

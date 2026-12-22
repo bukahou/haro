@@ -81,9 +81,15 @@ func clientOfState(state string) Client {
 	return ClientApp
 }
 
+// finishTimeout 是授权回来以后换令牌、连上、读工具清单一共最多多久。
+const finishTimeout = time.Minute
+
 // FinishAuthorization 处理对方授权完回来的请求（回调的查询参数）：只认 haro 发出去的 state（有时效、只用一次）；
 // 换到令牌后加密存下、连上服务读出工具。不返回 error：结果都写进 Outcome（跳回发起方时带着），出错的细节写日志。
 func (s *Service) FinishAuthorization(ctx context.Context, query url.Values) Outcome {
+	// 授权码只能用一次：开始换令牌之后，关掉浏览器也要把令牌存下
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+	defer cancel()
 	state := query.Get("state")
 	outcome := Outcome{Client: clientOfState(state), Result: ResultExpired}
 	if state == "" {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -308,6 +310,9 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 		maxTokens = cmp.Or(definition.MaxOutputTokens, s.StrongLLMMaxTokens) // 它开着思考时思考也算在里面，比聊天的上限大
 		spec = cloudModelSpec{model: s.StrongLLMModel, maxTokens: maxTokens, effort: s.StrongLLMEffort,
 			thinking: s.StrongLLMThinking, firstTokenTimeout: s.StrongLLMTimeout, requestTimeout: s.RequestTimeout}
+		if definition.Name == agents.Strong { // 主人在等它开口
+			spec.firstOutputTimeout = s.StrongLLMOutputTimeout
+		}
 	case s.LLMProvider == config.LLMLocal && !background: // base 档、本地模型
 		local, err := llm.NewOllamaChatModel(s.OllamaURL, s.Model, maxTokens, localModelOptions(s, a.client))
 		if err != nil {
@@ -319,15 +324,45 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 	default: // base 档、云端模型
 		spec = cloudModelSpec{model: s.CloudLLMModel, maxTokens: maxTokens, effort: s.CloudLLMEffort,
 			thinking: s.CloudLLMThinking, cacheTTL: s.CloudLLMCacheTTL, firstTokenTimeout: s.CloudLLMTimeout, requestTimeout: s.RequestTimeout}
+		if definition.Name == agents.Front {
+			spec.firstOutputTimeout = s.CloudLLMOutputTimeout
+		}
+	}
+	if definition.NoThinking && spec.thinking == llm.ThinkingAdaptive {
+		spec.thinking = llm.ThinkingDisabled
 	}
 	if background {
-		spec.effort, spec.retries, spec.firstTokenTimeout, spec.requestTimeout = s.ResearchEffort, researchRetries, 0, 0
+		spec.effort, spec.retries, spec.firstTokenTimeout, spec.firstOutputTimeout, spec.requestTimeout = s.ResearchEffort, researchRetries, 0, 0, 0
 		spec.cacheTTL = "" // 一步接一步地请求：5 分钟的缓存就够，1 小时的写缓存贵
 		spec.thinking = cmp.Or(s.ResearchThinking, spec.thinking)
 		spec.maxTokens = cmp.Or(s.ResearchMaxOutputTokens, spec.maxTokens)
 	}
 	return spending.NewMeteredChatModel(newCloudChatModel(s, a.claude, spec, a.client), spec.model, purpose, a.pricing, a.ledger, logger),
 		spec.model, nil
+}
+
+// checkModelSettings 启动后在后台核对一次：前台、更强的模型收不收现在的设置（名字、思考的写法）。不收的话每次请求都会失败，
+// 更强的模型还会一直由前台悄悄顶替，听不出来，所以在日志里报错。只数 token，不花钱；一时连不上的不在这里报（就绪检查管）。
+func (a agentAssembly) checkModelSettings(ctx context.Context) {
+	s := a.settings
+	if s.CloudLLMAPI != config.CloudAPIAnthropic {
+		return
+	}
+	specs := map[string]cloudModelSpec{}
+	if s.UsesCloudLLM() {
+		specs["前台"] = cloudModelSpec{model: s.CloudLLMModel, thinking: s.CloudLLMThinking}
+	}
+	if s.StrongLLMModel != "" {
+		specs["更强的模型"] = cloudModelSpec{model: s.StrongLLMModel, thinking: s.StrongLLMThinking}
+	}
+	for name, spec := range specs {
+		checkCtx, cancel := context.WithTimeout(ctx, readinessTimeout)
+		err := llm.NewAnthropicChatModel(llm.AnthropicOptions{API: a.claude, Model: spec.model, Thinking: spec.thinking}).CheckSettings(checkCtx)
+		cancel()
+		if errors.Is(err, brain.ErrRequestRejected) || errors.Is(err, llm.ErrModelNotFound) {
+			a.logger.Error("模型不收现在的设置：用到它的每次请求都会失败，改配置", "use", name, "model", spec.model, "thinking", spec.thinking, "err", err)
+		}
+	}
 }
 
 // localModelOptions 是本地模型（ollama）的请求参数：等它开始回答按本地的上限（冷启动要先载入模型），不按云端的。
