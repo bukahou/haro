@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/bukahou/akasha/pkg/oidcrp"
 
@@ -51,7 +53,7 @@ type LoginOptions struct {
 }
 
 type login struct {
-	flow        *oidcrp.Flow
+	flow        atomic.Pointer[oidcrp.Flow] // nil = 登录服务还没连上
 	server      *Server
 	webCallback string // 网页版的回调页；空 = 没有网页版
 }
@@ -112,7 +114,7 @@ func (s *Server) newLogin(ctx context.Context, opts LoginOptions) (*login, error
 		}
 		handler.webCallback = webCallback
 	}
-	flow, err := oidcrp.New(ctx, oidcrp.Config{
+	config := oidcrp.Config{
 		IssuerURL:       opts.Issuer,
 		ClientID:        opts.ClientID,
 		ClientSecret:    opts.ClientSecret,
@@ -125,12 +127,56 @@ func (s *Server) newLogin(ctx context.Context, opts LoginOptions) (*login, error
 		OnAuthenticated: handler.authenticated,
 		OnError:         handler.failed,
 		Logger:          s.logger,
-	})
-	if err != nil {
+	}
+	// 配置写错了就起不来：oidcrp 先查配置、再去连，用已经取消的 context 只走到「去连」为止
+	unreachable, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := oidcrp.New(unreachable, config); err != nil && !errors.Is(err, context.Canceled) {
 		return nil, fmt.Errorf("准备 akasha 登录（%s）: %w", opts.Issuer, err)
 	}
-	handler.flow = flow
+	// 登录服务一时连不上不耽误启动：家里的语音、已经登录的 App 用不着它
+	firstTry, cancel := context.WithTimeout(ctx, loginFirstTry)
+	defer cancel()
+	if err := handler.connect(firstTry, config); err != nil {
+		s.logger.Error("登录服务连不上：先起来，登录暂时用不了，后台接着连", "issuer", opts.Issuer, "err", err)
+		go handler.keepConnecting(ctx, config, loginRetryFrom)
+	}
 	return handler, nil
+}
+
+// 连登录服务的几个时长：启动时最多等多久；连不上之后隔多久再试（每次翻倍，最长 loginRetryUpTo）。
+const (
+	loginFirstTry  = 5 * time.Second
+	loginRetryFrom = 2 * time.Second
+	loginRetryUpTo = time.Minute
+)
+
+// connect 拉登录服务的地址文档，建好登录流程。
+func (l *login) connect(ctx context.Context, config oidcrp.Config) error {
+	flow, err := oidcrp.New(ctx, config)
+	if err != nil {
+		return err
+	}
+	l.flow.Store(flow)
+	return nil
+}
+
+// keepConnecting 一直试到连上为止，随 ctx 结束。
+func (l *login) keepConnecting(ctx context.Context, config oidcrp.Config, wait time.Duration) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		err := l.connect(ctx, config)
+		if err == nil {
+			l.server.logger.Info("登录服务连上了：可以登录了", "issuer", config.IssuerURL)
+			return
+		}
+		wait = min(wait*2, loginRetryUpTo)
+		l.server.logger.Warn("登录服务还是连不上", "issuer", config.IssuerURL, "retry_in", wait, "err", err)
+	}
 }
 
 // start 开始登录：client、invite 参数编成 oidcrp 认的 next，再交给它（跳到 akasha）。写错的邀请码当没带；
@@ -159,10 +205,22 @@ func (l *login) start(w http.ResponseWriter, r *http.Request) {
 		query.Set("next", next)
 	}
 	r.URL.RawQuery = query.Encode()
-	l.flow.Start(w, r)
+	flow := l.flow.Load()
+	if flow == nil {
+		l.failed(w, r, oidcrp.ReasonUpstream, target.next())
+		return
+	}
+	flow.Start(w, r)
 }
 
-func (l *login) callback(w http.ResponseWriter, r *http.Request) { l.flow.Callback(w, r) }
+func (l *login) callback(w http.ResponseWriter, r *http.Request) {
+	flow := l.flow.Load()
+	if flow == nil {
+		l.failed(w, r, oidcrp.ReasonUpstream, "")
+		return
+	}
+	flow.Callback(w, r)
+}
 
 // returnTo 是回跳的地址（后面接「#令牌」或「?oidc_error=」）：网页版发起的回网页的回调页，其余回 App。
 func (l *login) returnTo(target loginTarget) string {

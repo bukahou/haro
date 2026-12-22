@@ -3,6 +3,7 @@ package brain_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -27,9 +28,9 @@ func TestPrivateContentStaysOutOfLogs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var log bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&log, nil))
-			model := braintest.NewModel(t, braintest.Call("save_note", map[string]any{"text": secret}),
+			model := braintest.NewModel(t, braintest.Call("save_note", map[string]any{"text": secret}), braintest.Call("fail", nil),
 				braintest.Reply{Chunks: []string{"你说的是" + secret + "，"}, Hang: true})
-			session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Tools: &slowTools{}, TextOnly: true,
+			session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Tools: &failingTools{message: "找不到标题里有「" + secret + "」的邮件"}, TextOnly: true,
 				Residents: c.residents, Incognito: c.incognito}, brain.Options{}, logger)
 			if err := session.SubmitText(brain.TextInput{Text: "记一下" + secret, Person: "account:a1", Language: "zh"}); err != nil {
 				t.Fatal(err)
@@ -48,4 +49,21 @@ func TestPrivateContentStaysOutOfLogs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// failingTools 的 fail 报错，报错的文字里带着查的内容（连接器的常这样）。
+type failingTools struct {
+	slowTools
+	message string
+}
+
+func (f *failingTools) Specs() []brain.ToolSpec {
+	return append(f.slowTools.Specs(), brain.ToolSpec{Name: "fail", Parameters: []byte(`{}`)})
+}
+
+func (f *failingTools) Call(ctx context.Context, call brain.ToolCall) (string, error) {
+	if call.Name == "fail" {
+		return "", errors.New(f.message)
+	}
+	return f.slowTools.Call(ctx, call)
 }

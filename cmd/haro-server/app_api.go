@@ -118,7 +118,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		logger.Info("App 的接口：没设 HARO_APP_PUBLIC_URL，不开")
 		return nil, nil
 	}
-	go pruneTokens(ctx, store, logger)
+	shutdown.background("清过期的令牌", func() { pruneTokens(ctx, store, logger) })
 	options := appserver.Options{Accounts: store, Admin: store, Spending: deps.guard, Terminals: online, Registry: store, DefaultCurrency: settings.Currency(),
 		MinAppVersion: settings.AppMinVersion, CapOptions: settings.MonthlyCapOptions(), ProfileMaxChars: profile.MaxRunes,
 		Household: kit.household, WebURL: settings.AppWebURL, Phrases: assembled.options.Phrases, Privacy: privacyFacts(settings),
@@ -181,8 +181,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	personData = append(personData, accounts.NamedData{Name: dataVoiceprints,
 		Data: voiceprintEraser{asrURL: settings.ASRURL, client: deps.httpClient}})
-	go accounts.Purger{Store: store, Data: personData, Logger: logger.With("component", "account-purge"),
-		IdleAnonymousAfter: time.Duration(settings.AnonymousIdleDays) * 24 * time.Hour}.Run(ctx)
+	purger := accounts.Purger{Store: store, Data: personData, Logger: logger.With("component", "account-purge"),
+		IdleAnonymousAfter: time.Duration(settings.AnonymousIdleDays) * 24 * time.Hour}
+	shutdown.background("彻底删到期的账号", func() { purger.Run(ctx) })
 	handler, err := appserver.NewHandler(ctx, options)
 	if err != nil {
 		return nil, err

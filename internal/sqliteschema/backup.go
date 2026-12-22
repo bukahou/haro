@@ -1,0 +1,213 @@
+package sqliteschema
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pressly/goose/v3"
+)
+
+// 升级表结构之前的备份和还原。备份放在库文件旁边，文件名写明是谁的迁移、从第几版开始
+// （例如 notes.db.before-calendar-v1）：几个模块共用一个库文件时互不覆盖；一次迁移分几步、中途出错重启再试时，
+// 最早那份（还没动过的样子）也留得住。
+
+const (
+	backupInfix = ".before-"
+	// keptBackups 是每个模块最多留最近几次升级之前的备份；maxBackupAge 是最多留多久：备份里有主人的内容，
+	// 彻底删掉的东西不能一直留在里面
+	keptBackups  = 3
+	maxBackupAge = 30 * 24 * time.Hour
+	// retryWindow：同一版的备份在这段时间里已经有了，就当是同一次升级在重试，不再存（留着最早那份）
+	retryWindow = 24 * time.Hour
+)
+
+func (o Options) gooseOptions() []goose.ProviderOption {
+	if o.VersionTable == "" {
+		return o.Migrate
+	}
+	return append(slices.Clone(o.Migrate), goose.WithTableName(o.VersionTable))
+}
+
+// label 是备份文件名里写的「谁的迁移」：各用各的版本表时取表名里自己的那段。
+func (o Options) label() string {
+	return cmp.Or(strings.TrimPrefix(o.VersionTable, "goose_db_version_"), "schema")
+}
+
+func backupPath(path, label string, version int64) string {
+	return path + backupInfix + label + "-v" + strconv.FormatInt(version, 10)
+}
+
+// backupBeforeMigrate 在有待跑的迁移时，先把库原样存一份（SQLite 的 VACUUM INTO：一致的快照，库开着也能做）。
+// 迁移出了错（哪怕事务回滚了）、或迁移后发现数据不对，都能拿它还原（见 Restore）。库还是空的（第一次建）时不备份。
+// 不管要不要迁移，都清掉过期的、太多的备份。
+func backupBeforeMigrate(ctx context.Context, db *sql.DB, files fs.FS, path string, options Options) error {
+	provider, err := newProvider(db, files, options.gooseOptions()...)
+	if err != nil {
+		return err
+	}
+	pending, err := provider.HasPending(ctx)
+	if err != nil {
+		return err
+	}
+	if pending {
+		current, err := provider.GetDBVersion(ctx)
+		if err != nil {
+			return err
+		}
+		if current > 0 {
+			if err := saveBackup(ctx, db, backupPath(path, options.label(), current)); err != nil {
+				return err
+			}
+		}
+	}
+	return pruneBackups(path, options.label(), time.Now())
+}
+
+func saveBackup(ctx context.Context, db *sql.DB, backup string) error {
+	switch info, err := os.Stat(backup); {
+	case err == nil && time.Since(info.ModTime()) < retryWindow:
+		return nil
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	unfinished := backup + ".unfinished" // 存完再改名：存到一半断了，不会留下一份看着像样的
+	if err := removeIfPresent(unfinished); err != nil {
+		return err
+	}
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, unfinished); err != nil {
+		return fmt.Errorf("迁移前备份到 %s: %w", backup, err)
+	}
+	if err := os.Chmod(unfinished, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(unfinished, backup)
+}
+
+// pruneBackups 清掉 label 这个模块过期的、多出来的备份。
+func pruneBackups(path, label string, now time.Time) error {
+	backups, err := Backups(path)
+	if err != nil {
+		return err
+	}
+	kept := 0
+	for _, backup := range backups { // 新的在前
+		if !strings.HasPrefix(backup.Path, path+backupInfix+label+"-v") {
+			continue
+		}
+		if kept < keptBackups && now.Sub(backup.SavedAt) < maxBackupAge {
+			kept++
+			continue
+		}
+		if err := removeIfPresent(backup.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Backup 是一份升级表结构之前的备份。
+type Backup struct {
+	Path    string
+	SavedAt time.Time
+}
+
+// Backups 列出 path 这个库的备份，新的在前。
+func Backups(path string) ([]Backup, error) {
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	var backups []Backup
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), filepath.Base(path)+backupInfix) || strings.HasSuffix(entry.Name(), ".unfinished") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil, err
+		}
+		backups = append(backups, Backup{Path: filepath.Join(filepath.Dir(path), entry.Name()), SavedAt: info.ModTime()})
+	}
+	slices.SortFunc(backups, func(a, b Backup) int { return b.SavedAt.Compare(a.SavedAt) })
+	return backups, nil
+}
+
+// sidecars 是 SQLite 放在库文件旁边的附属文件。还没合并进库的改动在 -wal 里：只换库文件、不管它的话，SQLite 会把旧的改动
+// 重新套到还原好的库上，看着没有报错，其实没还原。
+var sidecars = []string{"-wal", "-shm"}
+
+// Restore 把 path 这个库还原成 backup 的内容；原来的（连同附属文件）改名留着，返回它的新名字。库要先没有人在用。
+func Restore(path, backup string) (replaced string, err error) {
+	if err := checkIntact(backup); err != nil {
+		return "", err
+	}
+	replaced = path + ".replaced-" + time.Now().Format("20060102-150405")
+	restoring := path + ".restoring" // 先整份写好再换
+	if err := copyFile(backup, restoring); err != nil {
+		return "", errors.Join(err, removeIfPresent(restoring))
+	}
+	for _, suffix := range append(slices.Clone(sidecars), "") { // 附属文件先挪走：中途断了，也不会套到还原好的库上
+		if err := os.Rename(path+suffix, replaced+suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	return replaced, os.Rename(restoring, path)
+}
+
+// checkIntact 确认这份备份打得开、没有坏。
+func checkIntact(backup string) error {
+	if _, err := os.Stat(backup); err != nil {
+		return err
+	}
+	absolute, err := filepath.Abs(backup)
+	if err != nil {
+		return err
+	}
+	location := url.URL{Scheme: "file", Path: absolute, RawQuery: "mode=ro&immutable=1"} // 只读：备份旁边不留附属文件
+	db, err := sql.Open("sqlite", location.String())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var result string
+	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&result); err != nil {
+		return fmt.Errorf("备份 %s 打不开: %w", backup, err)
+	}
+	if result != "ok" {
+		return fmt.Errorf("备份 %s 是坏的：%s", backup, result)
+	}
+	return nil
+}
+
+func copyFile(from, to string) error {
+	source, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	target, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(target, source)
+	return errors.Join(err, target.Sync(), target.Close())
+}
+
+func removeIfPresent(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}

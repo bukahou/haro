@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/agents"
 	"github.com/bukahou/haro/internal/appserver"
@@ -57,17 +59,50 @@ func (s *shutdownSteps) add(name string, step func() error) {
 	*s = append(*s, shutdownStep{name: name, run: step})
 }
 
-// run 依次收尾；出了错的各步不吞掉，最后合成一行警告（数据库的 WAL 没合并、遥测没发出去之类：数据还在，但要留痕）。
-func (s shutdownSteps) run(logger *slog.Logger) {
+// background 在后台跑 loop（它随服务端的 ctx 停），并登记一步：关停时等它停下，之后才关它要用的库。
+func (s *shutdownSteps) background(name string, loop func()) {
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		loop()
+	}()
+	s.add(name, func() error { <-stopped; return nil })
+}
+
+// 收尾的期限：每一步最多 shutdownStepLimit，全部加起来最多 shutdownStepsLimit（到了之后剩下的每步只给 shutdownLastChance，
+// 关库平常几毫秒）。加上停止接新连接、会话收尾的 7 秒，比 k8s 的宽限期 30 秒短。
+const (
+	shutdownStepLimit  = 4 * time.Second
+	shutdownStepsLimit = 15 * time.Second
+	shutdownLastChance = 200 * time.Millisecond
+)
+
+// run 依次收尾；出了错的、到期限还没做完的各步不吞掉，最后合成一行警告（数据库的 WAL 没合并、遥测没发出去之类：
+// 数据还在，但要留痕）。接收者是指针：`defer steps.run(logger)` 写在登记之前也看得到后来登记的
+// （接收者是值的话，执行到 defer 那一行就把空的清单拷走了，一步都不做）。
+func (s *shutdownSteps) run(logger *slog.Logger) {
+	started := time.Now()
 	var problems []error
-	for i := len(s) - 1; i >= 0; i-- {
-		if err := s[i].run(); err != nil {
-			problems = append(problems, fmt.Errorf("%s：%w", s[i].name, err))
+	for i := len(*s) - 1; i >= 0; i-- {
+		step := (*s)[i]
+		limit := max(min(shutdownStepLimit, shutdownStepsLimit-time.Since(started)), shutdownLastChance)
+		done := make(chan error, 1)
+		go func() { done <- step.run() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				problems = append(problems, fmt.Errorf("%s：%w", step.name, err))
+			}
+		case <-time.After(limit):
+			problems = append(problems, fmt.Errorf("%s：%v 内没做完，照样往下关", step.name, limit))
 		}
 	}
+	elapsed := time.Since(started).Round(time.Millisecond)
 	if len(problems) > 0 {
-		logger.Warn("关停时有几步没做好", "steps", len(problems), "err", errors.Join(problems...))
+		logger.Warn("关停时有几步没做好", "steps", len(problems), "elapsed", elapsed, "err", errors.Join(problems...))
+		return
 	}
+	logger.Info("收尾都做完了", "steps", len(*s), "elapsed", elapsed)
 }
 
 // startTelemetry 开启遥测；关停的最后一步在期限内（telemetry.ShutdownTimeout）把还没发出的发出去，采集器连不上时不卡住退出。
@@ -128,8 +163,18 @@ func connectServices(ctx context.Context, settings config.ServerSettings, logger
 	if settings.UsageDB == "" {
 		logger.Warn("没设 HARO_USAGE_DB：用量只记在内存里，服务端重启后额度重新计算")
 	}
-	rates, err := exchangeRates(ctx, settings, deps.httpClient, logger)
-	if err != nil {
+	// 汇率、模型单价要连外网：同时拉（外网连得上却不回答时，一个接一个等要一分钟，启动探针等不了那么久）
+	var rates money.Converter
+	var fetching errgroup.Group
+	fetching.Go(func() (err error) {
+		rates, err = exchangeRates(ctx, settings, deps.httpClient, logger)
+		return err
+	})
+	fetching.Go(func() (err error) {
+		deps.pricing, err = loadPricing(ctx, settings, deps.httpClient, logger)
+		return err
+	})
+	if err := fetching.Wait(); err != nil {
 		return deps, err
 	}
 	currency := settings.Currency()
@@ -149,8 +194,7 @@ func connectServices(ctx context.Context, settings config.ServerSettings, logger
 	} else {
 		logger.Warn("没设 HARO_EMBEDDING_URL：长期记忆不按意思找（照样能记、列、忘、恢复；查只给最近记的，以前的对话查不了）")
 	}
-	deps.pricing, err = loadPricing(ctx, settings, deps.httpClient, logger)
-	return deps, err
+	return deps, nil
 }
 
 // tooling 是工具，以及每轮补充给模型的情况说明、给终端的提示。
@@ -375,7 +419,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		components.Conversations.SummarizeWith(*built.summary)
 	}
 	if options.IdleCompactAfter > 0 { // 闲了一阵的对话在后台提前压缩：随 ctx（服务端的运行期）结束
-		go components.Conversations.RunIdleCompaction(ctx)
+		shutdown.background("闲置压缩", func() { components.Conversations.RunIdleCompaction(ctx) })
 		logger.Info("对话闲了一阵就在后台提前压缩", "idle", options.IdleCompactAfter)
 	}
 	var extras brainExtras
@@ -389,12 +433,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		if err != nil {
 			return brain.Components{}, options, brainExtras{}, err
 		}
-		running := make(chan struct{})
-		go func() {
-			defer close(running)
-			pool.Run(ctx)
-		}()
-		shutdown.add("背景记录池", func() error { <-running; return nil }) // 正在并的那次随 ctx 停下，等它记完账
+		shutdown.background("背景记录池", func() { pool.Run(ctx) }) // 正在并的那次随 ctx 停下，等它记完账
 		components.Profiles = backstory.WithProfile{Profiles: kit.household, Pool: pool}
 		extras.backstory = pool
 		logger.Info("背景记录池：对话闲下来后并入、每天整理，接在主人资料后面", "idle", idle, "max_runes", backstory.MaxRunes)

@@ -46,7 +46,16 @@ import (
 func main() {
 	showVersion := flag.Bool("version", false, "打印版本号后退出")
 	versionJSON := flag.Bool("json", false, "和 -version 一起用：输出一行 JSON（program、version、os、arch、go），给 CI 读")
+	restoreDB := flag.String("restore-db", "", "把这个库文件还原成升级表结构之前的备份后退出（先停下服务端；不带 -from 时列出有哪些备份）")
+	restoreFrom := flag.String("from", "", "和 -restore-db 一起用：用哪一份备份")
 	flag.Parse()
+	if *restoreDB != "" {
+		if err := restoreDatabase(os.Stdout, *restoreDB, *restoreFrom); err != nil {
+			fmt.Fprintln(os.Stderr, "还原：", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *showVersion {
 		if err := buildinfo.WriteVersion(os.Stdout, "haro-server", *versionJSON); err != nil {
 			fmt.Fprintln(os.Stderr, "打印版本号：", err)
@@ -84,7 +93,10 @@ func run(logger *slog.Logger) error {
 	defer stop()
 	// 关停时依次收尾（后开的先关）：会话都结束之后才停后台调查、关数据库，最后发出遥测
 	var shutdown shutdownSteps
-	defer shutdown.run(logger)
+	defer func() {
+		stop() // 启动到一半出错退出时 ctx 还没结束：先让后台的停下，不然收尾要一个个等到期限
+		shutdown.run(logger)
+	}()
 
 	if err := startTelemetry(ctx, settings, &shutdown); err != nil {
 		return err
@@ -115,8 +127,8 @@ func run(logger *slog.Logger) error {
 	return serve(ctx, settings, components, options, deps, entry, logger)
 }
 
-// 关停各步的期限（加起来 10 秒，比 k8s 的宽限期 30 秒短）：停止接新连接、等普通请求 2 秒 → 会话收尾 5 秒 →
-// 后台调查停下 2 秒 → 遥测发出 1 秒（telemetry.ShutdownTimeout，终端也用它）。
+// 关停各步的期限：停止接新连接、等普通请求 2 秒 → 会话收尾 5 秒 → 依次收尾（shutdownSteps.run，合计最多 15 秒；下面几个是
+// 其中几步自己的期限），比 k8s 的宽限期 30 秒短。
 const (
 	shutdownRequests  = 2 * time.Second
 	shutdownSessions  = 5 * time.Second
@@ -322,12 +334,14 @@ func weatherHome(ctx context.Context, settings config.ServerSettings, httpClient
 		return nil
 	case home.ByIP:
 		locator := weather.NewIPHome(settings.WeatherIPLocateURL, settings.WeatherHomeName, httpClient)
-		if place, err := locator.Home(ctx, ""); err != nil {
-			logger.Warn("天气：按 IP 定位家的位置失败（问天气时再试）", "err", err)
-		} else {
-			logger.Info("天气：按 IP 推定家在这附近（城市级；偏了就在 HARO_WEATHER_HOME 填坐标）",
-				"place", place.Name, "region", place.Region, "country", place.CountryCode)
-		}
+		go func() { // 只是先查一次、写进日志：不耽误启动
+			if place, err := locator.Home(ctx, ""); err != nil {
+				logger.Warn("天气：按 IP 定位家的位置失败（问天气时再试）", "err", err)
+			} else {
+				logger.Info("天气：按 IP 推定家在这附近（城市级；偏了就在 HARO_WEATHER_HOME 填坐标）",
+					"place", place.Name, "region", place.Region, "country", place.CountryCode)
+			}
+		}()
 		return locator
 	default:
 		return weather.FixedHome{Place: weather.Place{Name: settings.WeatherHomeName, Latitude: home.Latitude, Longitude: home.Longitude}}

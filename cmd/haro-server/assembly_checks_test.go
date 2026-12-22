@@ -123,3 +123,32 @@ func TestConnectorKeySizeMatches(t *testing.T) {
 		t.Errorf("配置校验 %d 字节，连接器要 %d", config.ConnectorKeySize, connectors.KeySize)
 	}
 }
+
+// run 里是「先 defer 收尾、再一步步登记」：后来登记的也要做到，后登记的先做；后台循环等它停下；
+// 有一步卡住时到期限照样往下做。
+func TestShutdownRunsStepsAddedAfterDefer(t *testing.T) {
+	var order []string
+	func() {
+		ctx, stop := context.WithCancel(t.Context())
+		var shutdown shutdownSteps
+		defer func() {
+			stop()
+			shutdown.run(slog.New(slog.DiscardHandler))
+		}()
+		shutdown.add("库", func() error { order = append(order, "库"); return nil })
+		shutdown.background("循环", func() { <-ctx.Done(); order = append(order, "循环") })
+	}()
+	if !slices.Equal(order, []string{"循环", "库"}) {
+		t.Errorf("做了的：%v", order)
+	}
+
+	var direct shutdownSteps
+	ran := false
+	func() {
+		defer direct.run(slog.New(slog.DiscardHandler)) // 这样写也要看得到后来登记的
+		direct.add("库", func() error { ran = true; return nil })
+	}()
+	if !ran {
+		t.Error("defer 之后登记的没做")
+	}
+}

@@ -316,6 +316,13 @@ jobs:
     env:
       TAG: ${{ needs.ci.outputs.tag }}
     steps:
+      # 重跑一次旧的发版、或者又合并了新的：这次的提交已经不是 main 最新的，不能把线上改回去
+      - name: 确认这次的提交还是 main 最新的
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}" --jq .sha)
+          [ "$latest" = "$GITHUB_SHA" ] || { echo "::error::main 已经到 ${latest}，这次是 ${GITHUB_SHA}：不改线上的版本（要退回旧版本，改部署仓库的镜像标签）"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
