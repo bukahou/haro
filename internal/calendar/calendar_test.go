@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -241,5 +242,71 @@ func TestErasePerson(t *testing.T) {
 	}
 	if listing, _ := f.scheduler.List(ctx, "别人", false); len(listing.Active) != 1 {
 		t.Errorf("别人的提醒：%+v", listing)
+	}
+}
+
+// 改整个系列：以前单独改过、删过的那几次不会重新出现；钟点挪了排除的跟着挪；规则变了以后没有那一次的不留。
+func TestSeriesEditKeepsExceptions(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	start := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC) // 星期二
+	base := Input{Title: "晨会", Start: start, End: start.Add(time.Hour), Rule: "FREQ=DAILY"}
+	event, err := f.calendar.Create(ctx, "主人", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := func(n int) time.Time { return start.AddDate(0, 0, n) }
+	if err := f.calendar.Delete(ctx, "主人", event.ID, Scope{Kind: ScopeThis, At: day(1)}); err != nil {
+		t.Fatal(err)
+	}
+	starts := func() []time.Time {
+		occurrences, err := f.calendar.Occurrences(ctx, "主人", start.Add(-time.Hour), day(4))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []time.Time
+		for _, occurrence := range occurrences {
+			out = append(out, occurrence.Start)
+		}
+		return out
+	}
+	update := func(change func(*Input)) {
+		t.Helper()
+		change(&base)
+		if _, err := f.calendar.Update(ctx, "主人", event.ID, base, Scope{Kind: ScopeAll}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(func(input *Input) { input.Title = "站会" })
+	if got := starts(); !slices.Equal(got, []time.Time{day(0), day(2), day(3)}) {
+		t.Errorf("只改标题：%v", got)
+	}
+	update(func(input *Input) { input.Start, input.End = input.Start.Add(2*time.Hour), input.End.Add(2*time.Hour) })
+	if got := starts(); !slices.Equal(got, []time.Time{day(0).Add(2 * time.Hour), day(2).Add(2 * time.Hour), day(3).Add(2 * time.Hour)}) {
+		t.Errorf("往后挪两小时：%v", got)
+	}
+	update(func(input *Input) { input.Rule = "FREQ=WEEKLY;BYDAY=TU" })
+	if saved, _ := f.calendar.Get(ctx, "主人", event.ID); len(saved.Exdates) != 0 {
+		t.Errorf("新的规则里没有那一次，不用再排除：%v", saved.Exdates)
+	}
+}
+
+// 「共 5 次」的从第三次起改：一共还是 5 次，不会多出来。
+func TestFutureEditKeepsTheTotalCount(t *testing.T) {
+	f := newFixture(t)
+	start := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	base := Input{Title: "康复训练", Start: start, End: start.Add(time.Hour), Rule: "FREQ=DAILY;COUNT=5"}
+	event, err := f.calendar.Create(t.Context(), "主人", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	third := start.AddDate(0, 0, 2)
+	later := base
+	later.Start, later.End = third.Add(time.Hour), third.Add(2*time.Hour)
+	if _, err := f.calendar.Update(t.Context(), "主人", event.ID, later, Scope{Kind: ScopeFuture, At: third}); err != nil {
+		t.Fatal(err)
+	}
+	if occurrences, err := f.calendar.Occurrences(t.Context(), "主人", start, start.AddDate(0, 0, 30)); err != nil || len(occurrences) != 5 {
+		t.Errorf("一共 %d 次，应为 5 次（%v）", len(occurrences), err)
 	}
 }

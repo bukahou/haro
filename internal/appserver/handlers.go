@@ -236,9 +236,16 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 		if err != nil {
 			return s.internalError(ctx, "数今天的日程", err), nil
 		}
+		reminding := 0
+		for _, occurrence := range occurrences {
+			if occurrence.Event.Origin == calendar.OriginReminder {
+				reminding++
+			}
+		}
 		overview.Calendar = &struct {
 			TodayOccurrences int `json:"today_occurrences"`
-		}{TodayOccurrences: len(occurrences)}
+			TodayReminders   int `json:"today_reminders"`
+		}{TodayOccurrences: len(occurrences) - reminding, TodayReminders: reminding}
 	}
 	if s.opts.Expenses != nil {
 		receipts, err := s.opts.Expenses.OpenReceipts(ctx, account.OwnerPerson)

@@ -22,6 +22,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 
 	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
@@ -99,7 +100,7 @@ func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox
 			return brain.NewSession(parts, options, quietLogger)
 		}})
 	handler, err := NewHandler(ctx, Options{Accounts: store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
-		ProfileMaxChars: 10000, Chat: service, Logger: quietLogger})
+		ProfileMaxChars: 10000, Chat: service, Registry: store, Logger: quietLogger})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,5 +400,39 @@ func TestChatActivityAndConfirmationCard(t *testing.T) {
 		if block := block.(map[string]any); block["type"] == "confirmation" && block["confirmation"].(map[string]any)["open"] != false {
 			t.Errorf("确认过的卡片不能再点：%v", block)
 		}
+	}
+}
+
+// 每一轮给出从哪来：App 里打的写 app、没有终端；家里说的带终端编号和现在的名字，移除了的只有编号；开始记之前的都是空。
+func TestTurnsTellWhereTheyCameFrom(t *testing.T) {
+	f := newChatFixture(t)
+	f.stream(t, "voice", f.adminKey.AccessToken, `{"text":"在吗"}`)
+	_, page := f.call(t, "GET", "/api/v1/conversations/voice/turns", f.adminKey.AccessToken, "")
+	turns, _ := page["turns"].([]any)
+	if len(turns) != 1 || turns[0].(map[string]any)["via"] != "app" || turns[0].(map[string]any)["terminal"] != nil {
+		t.Fatalf("App 里打的：%v", turns)
+	}
+	registration, err := f.store.StartRegistration(t.Context(), "客厅", "v0.0.1", "192.168.1.30", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired, err := f.store.PairRegistration(t.Context(), f.admin.ID, registration.Code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{opts: Options{Registry: f.store}, logger: quietLogger}
+	names := server.terminalNames(t.Context(), f.admin)
+	shown := func(turn conversationstore.RecordedTurn) appapi.Turn {
+		return server.turnOf(t.Context(), "主人", "", turn, names)
+	}
+	if home := shown(conversationstore.RecordedTurn{Via: brain.ViaTerminal, TerminalID: paired.ID}); home.Via == nil || *home.Via != appapi.TurnViaTerminal ||
+		home.Terminal == nil || home.Terminal.Name == nil || *home.Terminal.Name != "客厅" {
+		t.Errorf("家里说的：%+v %+v", home.Via, home.Terminal)
+	}
+	if removed := shown(conversationstore.RecordedTurn{Via: brain.ViaTerminal, TerminalID: "移除了的"}); removed.Terminal == nil || removed.Terminal.Name != nil {
+		t.Errorf("移除了的终端只给编号：%+v", removed.Terminal)
+	}
+	if old := shown(conversationstore.RecordedTurn{}); old.Via != nil || old.Terminal != nil {
+		t.Errorf("开始记之前的应为空：%+v %+v", old.Via, old.Terminal)
 	}
 }

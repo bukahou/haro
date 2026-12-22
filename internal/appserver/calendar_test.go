@@ -11,6 +11,7 @@ import (
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/reminders"
 )
 
 // 日历：建（每周的、提前 10 分钟）→ 展开的每一次 → 只改其中一次 → 手机的提醒 → 系统日历同步（只读，改它 409）→ 删；不合规的 400。
@@ -54,10 +55,27 @@ func TestCalendarOverHTTP(t *testing.T) {
 	if status, body := f.call(t, "POST", "/api/v1/calendar/events", key, dentist); status != 201 {
 		t.Fatalf("建今天的：%d %v", status, body)
 	}
+	remindersDB, err := reminders.OpenSQLite(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = remindersDB.Close() })
+	desk := calendar.ReminderDesk{Calendar: service, Scheduler: reminders.NewScheduler(remindersDB, brain.NewNoticeHub(), reminders.SchedulerOptions{Location: time.UTC}, quietLogger)}
+	reminder, err := desk.Set(ctx, "主人", reminders.Request{Text: "该吃药了", After: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, event := f.call(t, "GET", "/api/v1/calendar/events/"+reminder.EventID, key, ""); event["origin"] != "reminder" || created["origin"] != "owner" {
+		t.Errorf("怎么来的：提醒 %v、日程 %v", event["origin"], created["origin"])
+	}
 	status, overview := f.call(t, "GET", "/api/v1/me/overview?time_zone=UTC", key, "")
-	if today, _ := overview["calendar"].(map[string]any); status != 200 || today["today_occurrences"] != float64(1) {
+	if today, _ := overview["calendar"].(map[string]any); status != 200 || today["today_occurrences"] != float64(1) || today["today_reminders"] != float64(1) {
 		t.Errorf("今天几个日程：%d %v", status, overview)
 	}
+	if _, err := desk.Cancel(ctx, "主人", reminder.ID); err != nil { // 后面数手机的提醒，不要这一条
+		t.Fatal(err)
+	}
+
 	status, overview = f.call(t, "GET", "/api/v1/me/overview?time_zone=Mars%2FOlympus", key, "")
 	if got := problemErrors(overview); status != 400 || got["time_zone"] == "" {
 		t.Errorf("不认识的时区：%d %v", status, overview)

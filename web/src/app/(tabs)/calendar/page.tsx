@@ -50,7 +50,7 @@ function OccurrenceRow({ occurrence }: { occurrence: Occurrence }) {
               {alerts && (
                 <>
                   <Bell size={13} aria-hidden />
-                  {alerts}
+                  {event.origin === "reminder" ? t("reminder") : alerts}
                 </>
               )}
               {occurrence.recurring && (

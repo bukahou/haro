@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.23.0
+ * OpenAPI spec version: 0.24.0
  */
 
 /**
@@ -24,6 +24,8 @@
  * @nullable
  */
 export type OverviewCalendar = {
-  /** 今天有几次日程（和 listOccurrences 同一个口径：自己的和系统日历同步进来的，重复的按展开后的每一次算）；「今天」按 time_zone */
+  /** 今天有几次日程（和 listOccurrences 同一个口径：自己的和系统日历同步进来的，重复的按展开后的每一次算），不算提醒（origin = reminder）；「今天」按 time_zone */
   today_occurrences: number;
+  /** 今天有几次提醒（origin = reminder 的，同样按每一次算） */
+  today_reminders: number;
 } | null;

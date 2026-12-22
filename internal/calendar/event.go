@@ -176,3 +176,20 @@ func untilBefore(rule string, at time.Time, location *time.Location) (string, er
 	text := option.RRuleString()
 	return text, nil
 }
+
+// remainingFrom 是从 at 那一次起接着用的规则：写明次数的（COUNT）去掉 at 之前的几次，别的照原样。
+func remainingFrom(event Event, at time.Time, location *time.Location) (string, error) {
+	option, err := rrule.StrToROptionInLocation(event.Rule, location)
+	if err != nil {
+		return "", err
+	}
+	if option.Count == 0 {
+		return event.Rule, nil
+	}
+	rule, err := parseRule(event.Rule, event.Start, location)
+	if err != nil {
+		return "", err
+	}
+	option.Count = max(option.Count-len(rule.Between(event.Start, at.Add(-time.Second), true)), 1)
+	return option.RRuleString(), nil
+}

@@ -16,7 +16,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.23.0
+ * OpenAPI spec version: 0.24.0
  */
 
 export * from './acceptLanguageParameter';
@@ -66,6 +66,7 @@ export * from './deleteEventParams';
 export * from './editScopeParameter';
 export * from './errorCode';
 export * from './eventInput';
+export * from './eventOrigin';
 export * from './expense';
 export * from './expenseCategory';
 export * from './expenseCategoryInput';
@@ -166,6 +167,8 @@ export * from './tokenPairTokenType';
 export * from './turn';
 export * from './turnPage';
 export * from './turnRef';
+export * from './turnTerminal';
+export * from './turnVia';
 export * from './unauthorizedResponse';
 export * from './updateEventParams';
 export * from './uploadReceiptBodyOne';
