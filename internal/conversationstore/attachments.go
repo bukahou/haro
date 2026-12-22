@@ -34,6 +34,11 @@ func (s *SQLiteStore) AddAttachment(ctx context.Context, attachment Attachment) 
 	return nil
 }
 
+// AttachmentIDs 是所有人发过的图片的编号（删了的对话里的也算：恢复对话时还要用）。
+func (s *SQLiteStore) AttachmentIDs(ctx context.Context) ([]string, error) {
+	return sqliteschema.Strings(ctx, s.db, `SELECT id FROM attachments`)
+}
+
 // AttachmentOf 是这个人的一张图片。
 func (s *SQLiteStore) AttachmentOf(ctx context.Context, person, id string) (Attachment, error) {
 	attachment := Attachment{ID: id, Person: person}

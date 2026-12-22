@@ -110,6 +110,7 @@ func run(logger *slog.Logger) error {
 	if err := checkMissingDatabases(ctx, settings, logger); err != nil {
 		return err
 	}
+	reportReplacedDatabases(settings, logger)
 	hold := cleanupHold(settings, time.Now(), logger)
 	deps, err := connectServices(ctx, settings, logger, &shutdown)
 	if err != nil {

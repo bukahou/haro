@@ -46,24 +46,14 @@ func HasData(ctx context.Context, path string) (bool, error) {
 		return false, err
 	}
 	defer db.Close()
-	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table'`)
+	tables, err := Strings(ctx, db, `SELECT name FROM sqlite_master WHERE type = 'table'`)
 	if err != nil {
 		return false, err
 	}
-	var tables []string
-	for rows.Next() {
-		var table string
-		if err := rows.Scan(&table); err != nil {
-			return false, errors.Join(err, rows.Close())
-		}
-		if !strings.HasPrefix(table, "sqlite_") && !strings.HasPrefix(table, defaultVersionTable) {
-			tables = append(tables, table)
-		}
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return false, err
-	}
 	for _, table := range tables {
+		if strings.HasPrefix(table, "sqlite_") || strings.HasPrefix(table, defaultVersionTable) {
+			continue
+		}
 		var filled bool
 		quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"` // 表名不能用参数，按 SQL 标识符的写法加引号
 		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+quoted+`)`).Scan(&filled); err != nil {
@@ -74,6 +64,24 @@ func HasData(ctx context.Context, path string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// Strings 跑一条只取一列文字的查询。
+func Strings(ctx context.Context, db *sql.DB, query string, args ...any) ([]string, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var values []string
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
 }
 
 // openReadOnly 只读地打开库文件；extra 是附加的 URI 参数（例如 immutable=1：旁边不留附属文件）。

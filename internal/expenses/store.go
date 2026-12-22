@@ -49,6 +49,11 @@ var (
 		insert: `INSERT INTO expense_images (expense_id, position, attachment_id) VALUES (?, ?, ?)`}
 )
 
+// imageIDs 是所有人的小票、账目记着的图片编号。
+func (s *Store) imageIDs(ctx context.Context) ([]string, error) {
+	return sqliteschema.Strings(ctx, s.db, `SELECT attachment_id FROM receipt_images UNION SELECT attachment_id FROM expense_images`)
+}
+
 // replace 把一笔的图整组换成 images（按顺序；空 = 都去掉）。
 func (t imageTable) replace(ctx context.Context, db execer, id string, images []string) error {
 	if _, err := db.ExecContext(ctx, t.clear, id); err != nil {

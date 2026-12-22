@@ -158,6 +158,30 @@ func Backups(path string) ([]Backup, error) {
 // replacedInfix：还原时换下来的原来那份叫 <库>.replaced-<时间>。
 const replacedInfix = ".replaced-"
 
+// ReplacedFile 是还原时换下来的一个旧文件。
+type ReplacedFile struct {
+	Path string
+	Size int64
+}
+
+// ReplacedFiles 列出 path 这个库还原时换下来的旧文件（连同附属文件）；目录看不了时为空。
+func ReplacedFiles(path string) []ReplacedFile {
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return nil
+	}
+	var files []ReplacedFile
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), filepath.Base(path)+replacedInfix) {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			files = append(files, ReplacedFile{Path: filepath.Join(filepath.Dir(path), entry.Name()), Size: info.Size()})
+		}
+	}
+	return files
+}
+
 // sidecars 是 SQLite 放在库文件旁边的附属文件。还没合并进库的改动在 -wal 里：只换库文件、不管它的话，SQLite 会把旧的改动
 // 重新套到还原好的库上，看着没有报错，其实没还原。
 var sidecars = []string{"-wal", "-shm"}
