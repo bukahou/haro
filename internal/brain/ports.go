@@ -34,8 +34,12 @@ type ChatRequest struct {
 // ErrOutcomeUnknown 表示会改东西的操作发出去了、却没收到结果：不知道做没做成（errors.Is 判断）。
 var ErrOutcomeUnknown = errors.New("没收到结果，不知道做没做成：先查一下现在的情况，不要直接再做一次")
 
-// ErrRequestRejected 表示模型服务收到了请求、但不收它的内容（太长、格式不对……，errors.Is 判断）：原样再发还是被拒。
+// ErrRequestRejected 表示模型服务收到了请求、但不收（errors.Is 判断）：原样再发还是被拒。多半是内容的问题（太长、格式不对……），
+// 也可能是账户、设置的问题（有的服务用同一个状态码回）：光看它分不出来，去掉工具结果再试一次才知道（见 generateSentences）。
 var ErrRequestRejected = errors.New("模型服务不收这次请求")
+
+// ErrModelRefused 表示模型服务明说这个账户、这套设置用不了（欠费、没有这个模型，errors.Is 判断）：和说了什么无关，要改账户或配置。
+var ErrModelRefused = errors.New("模型服务不给用（账户或设置的问题）")
 
 // ErrModelUnavailable 表示连不上模型服务（网络不通、等不到回答、认证失败、限流、服务端出错或过载）：
 // 不是请求本身有问题，过一会儿再试可能就好了。适配层把厂商的错误标成它（errors.Is 判断）；

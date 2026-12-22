@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"unicode/utf8"
 )
@@ -49,3 +50,27 @@ func (e *unwrittenError) Unwrap() error { return e.err }
 
 // privateLog 判断这个会话的内容写不写进日志。
 func (s *Session) privateLog() bool { return s.parts.Incognito || s.parts.Residents.separate() }
+
+// contentFreeError 是能说清原因、又不带对话内容的错误（模型适配层交出的）：日志里不便写全文时写 LogSafe。
+type contentFreeError interface {
+	error
+	// LogSafe 是这个错误能写进任何日志的样子：状态码、错误类型、请求编号这些，⛔ 不带服务回的说明文字（里面可能有请求的内容）
+	LogSafe() string
+}
+
+// LogModelError 是模型出的错写进日志的样子：平常照写；标了 WithPrivateLog 时只写能写的部分，原因照样看得出来。
+func LogModelError(ctx context.Context, err error) error {
+	if err == nil || !PrivateLogFrom(ctx) {
+		return err
+	}
+	var safe contentFreeError
+	if errors.As(err, &safe) {
+		return errors.New(safe.LogSafe())
+	}
+	for _, known := range []error{ErrRequestRejected, ErrModelRefused, ErrModelUnavailable, ErrMonthlyCapReached, ErrStopUnknown} {
+		if errors.Is(err, known) {
+			return known
+		}
+	}
+	return fmt.Errorf("%T%w", err, LogError(ctx, err))
+}

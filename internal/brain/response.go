@@ -180,7 +180,7 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusCancelled}
 	case err != nil && errors.Is(err, ErrModelUnavailable) && answer == "" && record.executedTools() == 0:
 		// 最低能力（第 7 段）：连不上就不调用任何模型，念一句固定的话：连不上 + 现在的时间（报时是顺带给的，不用判断主人问的是什么）
-		s.logger.Warn("连不上模型服务：告诉主人，顺带报时", "err", err)
+		s.logger.Warn("连不上模型服务：告诉主人，顺带报时", "err", LogModelError(ctx, err))
 		s.mu.Lock()
 		language := s.language
 		s.mu.Unlock()
@@ -191,22 +191,20 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 	case err != nil:
 		var spoken SpokenError
 		if errors.As(err, &spoken) && answer == "" && record.executedTools() == 0 { // 例如额度用完了：直接告诉主人
-			s.logger.Warn("模型不可用，告诉主人原因", "err", err)
+			s.logger.Warn("模型不可用，告诉主人原因", "err", LogModelError(ctx, err))
 			key, values := spoken.Phrase()
 			s.mu.Lock()
 			language := s.language
 			s.mu.Unlock()
 			return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, key, values))
 		}
-		if errors.Is(err, ErrRequestRejected) { // 原样再发还是被拒：不让这一轮（或以前）的工具结果留在历史里，把以后的每一句都带坏
-			if record.executedTools() > 0 {
-				record.dropResults()
-			} else if dropped := s.currentConversation().dropToolResults(); dropped > 0 {
-				s.logger.Warn("模型服务不收带着历史的请求：历史里的工具结果去掉了", "dropped", dropped)
-			}
+		s.logger.Warn("模型没答成", "tools_done", record.executedTools(), "err", LogModelError(ctx, err))
+		reason := realtimeproto.ReasonGenerationFailed
+		if refusedByService(err) {
+			reason = realtimeproto.ReasonModelRefused
 		}
 		s.closeTurn(record, turnFailed)
-		return s.failed(realtimeproto.ReasonGenerationFailed, "生成回答", err)
+		return s.failed(reason, "生成回答", err)
 	}
 	if answer == "" && !record.endConversation { // 思考把输出上限用完了，或者模型给了空的回答：不能让主人干等一场什么都听不到
 		s.logger.Warn("模型一个字都没说就结束了：告诉主人没答上来", "truncated", record.truncated, "tools_done", record.executedTools())
@@ -389,6 +387,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		return send(segmenter.Flush())
 	}
 
+	turnStart := len(history) // 从这里起是这一轮的（之前是系统提示词、历史、现在的情况）
 	messages := append(history, input)
 	if record.decision != nil { // 主人在确认卡片上点了：先确认或作废（记成这一轮的一次工具往来），模型再照结果说
 		messages = append(messages, s.applyDecision(ctx, record)...)
@@ -397,6 +396,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 	specs := s.toolSpecs()
 	// 这一轮先由前台回答；交给接手的代理后，剩下的请求都由它回答（带着同样的历史和系统提示词），步数从交接时重新算
 	agent, handedOver, firstRound := s.parts.Front, false, 0
+	accepted := false // 现在这个代理收下过这一轮的请求：之前的历史它收得下
 	ctx = startAgent(ctx, agent.Name)
 	span.SetAttributes(semconv.GenAIOperationNameInvokeAgent, semconv.GenAIAgentName(agent.Name))
 	defer func() { span.SetAttributes(semconv.GenAIAgentName(agent.Name)) }() // 交给了接手的代理时，记最后回答的那个
@@ -412,31 +412,54 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		var roundUsage *ReplyUsage
 		var roundReplay *ProviderReplay // 开着思考时这次回答的思考块：调完工具的下一次请求原样带回（见 ProviderReplay）
 		stop := StopUnknown             // 这次请求为什么停：最后一段说了算
-		for delta, err := range agent.Model.StreamReply(ctx, request) {
-			if err != nil {
-				recordSpanError(span, err)
-				return usage.add(roundUsage), err
-			}
-			if delta.Text != "" {
-				if !sawToken {
-					sawToken = true
-					span.AddEvent("first_token")
-					timeToFirstToken.Record(ctx, time.Since(started).Seconds())
+		// receive 发一次请求，边收边交出去
+		receive := func(request ChatRequest) error {
+			for delta, err := range agent.Model.StreamReply(ctx, request) {
+				if err != nil {
+					return err
 				}
-				answer.WriteString(delta.Text)
-				roundText.WriteString(delta.Text)
-				if err := pushText(delta.Text); err != nil {
-					return usage.add(roundUsage), err
+				accepted = true
+				if delta.Text != "" {
+					if !sawToken {
+						sawToken = true
+						span.AddEvent("first_token")
+						timeToFirstToken.Record(ctx, time.Since(started).Seconds())
+					}
+					answer.WriteString(delta.Text)
+					roundText.WriteString(delta.Text)
+					if err := pushText(delta.Text); err != nil {
+						return err
+					}
+				}
+				calls = append(calls, delta.ToolCalls...)
+				if delta.Usage != nil {
+					roundUsage = delta.Usage
+				}
+				if delta.Replay != nil {
+					roundReplay = delta.Replay
+				}
+				stop = delta.Stop
+			}
+			return nil
+		}
+		err := receive(request)
+		if errors.Is(err, ErrRequestRejected) && ctx.Err() == nil && roundText.Len() == 0 && len(calls) == 0 {
+			from := 0
+			if accepted { // 之前的历史它收下过：只可能是这一轮新查到的
+				from = turnStart
+			}
+			if slimmed, removed := withoutToolResults(messages, from); removed > 0 {
+				s.logger.Warn("模型服务不收这次请求：去掉工具结果再试一次", "results", removed, "this_turn_only", from > 0, "err", LogModelError(ctx, err))
+				request.Messages, accepted = slimmed, false
+				if err = receive(request); accepted {
+					messages = slimmed
+					s.withholdToolResults(record, from == 0)
 				}
 			}
-			calls = append(calls, delta.ToolCalls...)
-			if delta.Usage != nil {
-				roundUsage = delta.Usage
-			}
-			if delta.Replay != nil {
-				roundReplay = delta.Replay
-			}
-			stop = delta.Stop
+		}
+		if err != nil {
+			recordSpanError(span, err)
+			return usage.add(roundUsage), err
 		}
 		usage = usage.add(roundUsage)
 		if roundUsage.InputKnown() {
@@ -573,6 +596,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 				continue
 			}
 			ctx, agent, handedOver, firstRound = delegated, next, true, round+1
+			accepted = false
 			span.AddEvent("handoff", trace.WithAttributes(semconv.GenAIAgentName(agent.Name)))
 			offered, steps, forceFinal = agent.offer(specs), newToolSteps(agent), false
 			messages = WithoutReplay(messages) // 换了模型和工具清单：前台的思考块不带给接手的代理

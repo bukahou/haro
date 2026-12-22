@@ -2,14 +2,16 @@ package llm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/openai/openai-go/v3"
@@ -18,36 +20,105 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 )
 
-// markUnavailable 把「连不上模型服务」的错误标成 brain.ErrModelUnavailable、「不收这次请求」的标成 brain.ErrRequestRejected
-// （errors.Is 判断），别的原样返回。
-// 调用方自己取消（主人打断、调查到了总时限）不算：那不是服务的问题。
+// markUnavailable 把「连不上模型服务」的错误标成 brain.ErrModelUnavailable、「不收这次请求」的标成 brain.ErrRequestRejected、
+// 「这个账户、这套设置用不了」的标成 brain.ErrModelRefused（errors.Is 判断）；别的不标是哪类。都带上能写进任何日志的摘要（LogSafe）。
+// 调用方自己取消（主人打断、调查到了总时限）不算：那不是服务的问题，原样返回。
 func markUnavailable(callerCtx context.Context, err error) error {
 	if err == nil || callerCtx.Err() != nil {
 		return err
 	}
-	if rejected(err) {
-		return fmt.Errorf("%w: %w", brain.ErrRequestRejected, err)
+	failure := &serviceFailure{err: err}
+	switch status, errorType := apiErrorOf(err); {
+	case rejected(status, errorType):
+		failure.kind = brain.ErrRequestRejected
+	case refused(status, errorType):
+		failure.kind = brain.ErrModelRefused
+	case unavailable(err):
+		failure.kind = brain.ErrModelUnavailable
 	}
-	if !unavailable(err) {
-		return err
-	}
-	return fmt.Errorf("%w: %w", brain.ErrModelUnavailable, err)
+	return failure
 }
 
-// rejected 判断是不是服务收到了请求、不收它的内容：格式不对或上下文太长（400）、请求体太大（413）、内容处理不了（422）。
-func rejected(err error) bool {
-	status := 0
+// serviceFailure 是模型服务出的错：是哪一类（kind，认不出时为 nil）+ 原来的错误。
+type serviceFailure struct{ kind, err error }
+
+func (f *serviceFailure) Error() string {
+	text := f.err.Error()
+	var openaiErr *openai.Error
+	if errors.As(f.err, &openaiErr) && openaiErr.Message != "" { // 这个 SDK 的错误只写状态码，不写接口给的说明
+		text += ": " + openaiErr.Message
+	}
+	if f.kind == nil {
+		return text
+	}
+	return f.kind.Error() + ": " + text
+}
+
+func (f *serviceFailure) Unwrap() []error {
+	if f.kind == nil {
+		return []error{f.err}
+	}
+	return []error{f.kind, f.err}
+}
+
+// LogSafe 见 brain.LogModelError：接口回的错误只写状态码、错误类型、错误码、请求编号，不写它的说明文字；
+// 连接、超时这些不是接口回的，不带请求的内容，照写。
+func (f *serviceFailure) LogSafe() string {
+	if !fromAPI(f.err) {
+		return f.Error()
+	}
+	status, errorType := apiErrorOf(f.err)
+	parts := []string{errorType}
+	if status != 0 {
+		parts = []string{strconv.Itoa(status), errorType}
+	}
 	var anthropicErr *anthropic.Error
 	var openaiErr *openai.Error
 	switch {
-	case errors.As(err, &anthropicErr) && anthropicErr.StatusCode == http.StatusOK: // 流开始之后来的 error 事件
-		return anthropicErr.Type() == anthropic.ErrorTypeInvalidRequestError
+	case errors.As(f.err, &anthropicErr):
+		parts = append(parts, string(anthropicErr.ErrorCode()), anthropicErr.RequestID)
+	case errors.As(f.err, &openaiErr):
+		parts = append(parts, openaiErr.Code)
+	}
+	detail := cmp.Or(strings.Join(slices.DeleteFunc(parts, func(part string) bool { return part == "" }), " "), "没有给错误码")
+	if f.kind == nil {
+		return "模型服务出错：" + detail
+	}
+	return f.kind.Error() + "：" + detail
+}
+
+// apiErrorOf 取接口回的错误的状态码和错误类型（错误体里的 error.type）；没有的（不是接口回的、流里的错误没写）为零值。
+func apiErrorOf(err error) (status int, errorType string) {
+	var anthropicErr *anthropic.Error
+	var openaiErr *openai.Error
+	var streamErr *ssestream.StreamError
+	switch {
 	case errors.As(err, &anthropicErr):
-		status = anthropicErr.StatusCode
+		return anthropicErr.StatusCode, string(anthropicErr.Type())
 	case errors.As(err, &openaiErr):
-		status = openaiErr.StatusCode
+		return openaiErr.StatusCode, openaiErr.Type
+	case errors.As(err, &streamErr):
+		status, _ = streamErrorStatus(streamErr)
+	}
+	return status, ""
+}
+
+// rejected 判断是不是服务收到了请求、不收它：格式不对或上下文太长（400）、请求体太大（413）、内容处理不了（422）。
+// 有的账户、设置问题 Claude 也回 400 invalid_request_error（接口文档没有另外的类型），这里分不出来。
+// 流开始之后来的 error 事件（SDK 给的状态码是流的 200）按错误类型认。
+func rejected(status int, errorType string) bool {
+	if status == http.StatusOK {
+		return errorType == string(anthropic.ErrorTypeInvalidRequestError)
 	}
 	return slices.Contains([]int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity}, status)
+}
+
+// refused 判断是不是服务明说这个账户、这套设置用不了：付款有问题（402 billing_error）、没有这个模型（404 not_found_error）。
+func refused(status int, errorType string) bool {
+	if status == http.StatusOK {
+		return errorType == string(anthropic.ErrorTypeBillingError) || errorType == string(anthropic.ErrorTypeNotFoundError)
+	}
+	return status == http.StatusPaymentRequired || status == http.StatusNotFound
 }
 
 // fromAPI 判断这个错误是不是接口正常回应的（带状态码、错误体），而不是连接、读取出的错。

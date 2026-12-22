@@ -3,6 +3,7 @@
 package llmtest
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -71,6 +72,7 @@ func (s *Server) record(r *http.Request) map[string]any {
 // Script 是一次回答要推送的内容。
 type Script struct {
 	Status   int      // 不是 200 时只回这个状态码和一段错误 JSON
+	Message  string   // Status 不是 200 时错误 JSON 里的说明文字；空 = 随便一句
 	Events   []string // 依次推送的事件（JSON）
 	CutAfter int      // 大于 0 时，推送这么多个事件后直接断开连接（模拟流中途断开）
 	Hang     bool     // 推完 Events 后不结束，一直等到客户端断开（模拟还在生成）
@@ -103,7 +105,7 @@ func NewClaudeServer(t testing.TB, scripts ...Script) *Server {
 		if script.Status != 0 && script.Status != http.StatusOK {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(script.Status)
-			fmt.Fprint(w, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`)
+			fmt.Fprintf(w, `{"type":"error","error":{"type":"overloaded_error","message":%q}}`, cmp.Or(script.Message, "Overloaded"))
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -135,7 +137,9 @@ func NewOpenAIServer(t testing.TB, scripts ...Script) *Server {
 		server.record(r)
 		script := pick(scripts, server.Count()-1)
 		if script.Status != 0 && script.Status != http.StatusOK {
-			http.Error(w, `{"message":"error"}`, script.Status)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(script.Status)
+			fmt.Fprintf(w, `{"error":{"type":"error","message":%q}}`, cmp.Or(script.Message, "error"))
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")

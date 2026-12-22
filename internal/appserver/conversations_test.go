@@ -28,6 +28,7 @@ import (
 	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/chat"
 	"github.com/bukahou/haro/internal/conversationstore"
+	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/speech"
 )
 
@@ -434,5 +435,27 @@ func TestTurnsTellWhereTheyCameFrom(t *testing.T) {
 	}
 	if old := shown(conversationstore.RecordedTurn{}); old.Via != nil || old.Terminal != nil {
 		t.Errorf("开始记之前的应为空：%+v %+v", old.Via, old.Terminal)
+	}
+}
+
+// 答不成时 App 看得到原因：错误码不变（契约里现成的），说明按原因写 —— 模型不收请求时说清楚要看账户、设置，别的让主人再说一次。
+func TestFailedAnswerTellsWhy(t *testing.T) {
+	loadedTexts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{texts: loadedTexts, logger: quietLogger}
+	messages := map[string]bool{}
+	for reason, code := range map[realtimeproto.ResponseReason]appapi.ErrorCode{realtimeproto.ReasonGenerationFailed: appapi.ErrorCodeGenerationFailed,
+		realtimeproto.ReasonModelRefused: appapi.ErrorCodeGenerationFailed, "": appapi.ErrorCodeInternal} {
+		event := server.chatEventOf(t.Context(), chat.Event{Type: chat.EventFailed, Reason: reason})
+		if event.Code == nil || *event.Code != code || event.Message == nil || *event.Message == "" {
+			t.Errorf("%q：%+v", reason, event)
+			continue
+		}
+		messages[*event.Message] = true
+	}
+	if len(messages) != 3 {
+		t.Errorf("三种原因的说明应各不相同：%v", messages)
 	}
 }

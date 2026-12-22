@@ -70,7 +70,7 @@ func (f *FallbackChatModel) StreamReply(ctx context.Context, request brain.ChatR
 				}
 				unavailable := errors.Is(err, brain.ErrModelUnavailable)
 				f.logger.Warn("主模型失败，这一次改用备用模型", "primary", f.primaryName, "secondary", f.secondaryName,
-					"unavailable", unavailable, "cooldown", f.cooldown, "err", err)
+					"unavailable", unavailable, "cooldown", f.cooldown, "err", brain.LogModelError(ctx, err))
 				f.streamSecondary(ctx, request, yield)
 				return
 			}

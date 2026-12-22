@@ -449,7 +449,11 @@ func (s *Server) chatEventOf(ctx context.Context, event chat.Event) appapi.ChatE
 		if event.Reason == "" {
 			code = appapi.ErrorCodeInternal
 		}
-		message := s.texts.say(languageFrom(ctx), "problem."+string(code), nil)
+		text := "problem." + string(code)
+		if event.Reason == realtimeproto.ReasonModelRefused { // 再说一次也没用：说清楚要看账户、设置（错误码还是 generation_failed）
+			text = "problem.model_refused"
+		}
+		message := s.texts.say(languageFrom(ctx), text, nil)
 		out.Code, out.Message = &code, &message
 	}
 	return out

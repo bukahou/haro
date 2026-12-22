@@ -51,6 +51,8 @@ type turnRecord struct {
 	// transcript：这一步请求模型时带的对话（工具核对用，见 WithTranscript）；resultRunes：这一轮的工具结果一共多少字
 	transcript  []ChatMessage
 	resultRunes int
+	// resultsWithheld：带着这一轮的工具结果的请求被模型服务拒收过，去掉就收了：之后不再带给模型（记录里照样留着）
+	resultsWithheld bool
 	// summary：这一轮系统提示词里带的滚动摘要
 	summary string
 	// extraNotes：这一轮情况说明里额外的附注（例如叫醒后的第一句）
@@ -110,17 +112,6 @@ func (r *turnRecord) rememberAs(round int, call ToolCall, text string) {
 	r.rounds[round].remembered[call.ID] = text
 }
 
-// dropResults 让这一轮的工具结果在历史里只留一句说明：模型服务没收下带着它们的请求，留着的话以后每一句都会被拒。
-func (r *turnRecord) dropResults() {
-	for round := range r.rounds {
-		for _, call := range r.rounds[round].calls {
-			if _, done := r.rounds[round].results[call.ID]; done {
-				r.rememberAs(round, call, toolResultDropped)
-			}
-		}
-	}
-}
-
 // executedTools 是这一轮做完了几个工具调用。
 func (r *turnRecord) executedTools() int {
 	n := 0
@@ -138,7 +129,6 @@ const (
 	stoppedBeforeAnswering = "（还没开始回答就停止了）"
 	failedBeforeSpeaking   = "（这一轮出错了，没有说出回答）"
 	restartedUnfinished    = "（服务端在这一轮中途重启了，没有说完）"
-	toolResultDropped      = "（这次的结果没有留下：模型服务没收下带着它的请求，多半是太长）"
 	nothingSaid            = "（这一轮没有说话）"
 	answerTruncated        = "（回答到了输出上限，后面的没有说出来）"
 )
@@ -223,7 +213,8 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 		dropped := s.currentConversation().dropPendingActionsFrom(record.turn)
 		s.logger.Info("问确认时被打断：撤掉这一轮存下的待确认操作", "dropped", dropped)
 	}
-	s.rememberTurn(record.turn, record.startedAt, record.messages(ending, answer), record.contextTokens, record.contextUnknown)
+	s.rememberTurn(record.turn, ConversationTurn{At: record.startedAt, Messages: record.messages(ending, answer),
+		ResultsWithheld: record.resultsWithheld}, record.contextTokens, record.contextUnknown)
 	cut := ending == turnInterrupted
 	if ending == turnCompleted && s.parts.TextOnly { // 打字：文字发出去就是告诉了（没有播放可等；打字会话答完这一句就关，留到下一轮会丢）
 		for _, delivered := range record.delivered {

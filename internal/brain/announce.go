@@ -106,10 +106,10 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	s.answerRound = 0
 	s.mu.Unlock()
 	if spokeAny {
-		s.rememberTurn(noOpenTurn, time.Now(), []ChatMessage{
+		s.rememberTurn(noOpenTurn, ConversationTurn{At: time.Now(), Messages: []ChatMessage{
 			{Role: RoleUser, Text: situationHeading + announcement.Note, Synthetic: true},
 			{Role: RoleAssistant, Text: heard},
-		}, 0, false) // 主动开口不请求模型：没有用量，也不算没报
+		}}, 0, false) // 主动开口不请求模型：没有用量，也不算没报
 	}
 
 	s.emit(done)

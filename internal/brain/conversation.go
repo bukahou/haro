@@ -49,6 +49,9 @@ type ConversationTurn struct {
 	// Via 是从哪来的（ViaTerminal、ViaApp；空 = 不知道，开始记之前的旧记录）；TerminalID 是哪台终端（没配对的没有编号）
 	Via        string `json:"via,omitempty"`
 	TerminalID string `json:"terminal_id,omitempty"`
+	// ResultsWithheld：这一轮的工具结果不再带给模型（带着它们的请求被模型服务拒收过，去掉就收了）。Messages 里照样留着全文；
+	// 只在内存里记：重启后第一次请求再试一次，还是不收就再记上
+	ResultsWithheld bool `json:"-"`
 }
 
 // 一轮从哪来（ConversationTurn.Via）。
@@ -292,7 +295,11 @@ func (c *Conversation) snapshot() (summary string, messages []ChatMessage) {
 	for _, turns := range [][]ConversationTurn{c.unsummarized, c.history} { // 还没压进摘要的，先照常带着
 		for _, turn := range turns {
 			messages = append(messages, ChatMessage{Role: RoleUser, Text: turnTimeLabel(turn.At), Synthetic: true})
-			messages = append(messages, turn.Messages...)
+			carried := turn.Messages
+			if turn.ResultsWithheld {
+				carried, _ = withoutToolResults(carried, 0)
+			}
+			messages = append(messages, carried...)
 		}
 	}
 	return c.summary, messages
@@ -508,25 +515,22 @@ func (c *Conversation) replaceAnswer(seq int, text string) bool {
 	return false
 }
 
-// dropToolResults 把历史里（含还没压进摘要的）工具的结果换成一句说明，返回换了几条：带着历史的请求被模型服务拒收时用。
-func (c *Conversation) dropToolResults() int {
+// withholdToolResults 从现在起不再把历史里（含还没压进摘要的）的工具结果带给模型，返回涉及几轮。
+// 只改带给模型的（见 ConversationTurn.ResultsWithheld）：存着的历史和完整的对话记录都不动。
+func (c *Conversation) withholdToolResults() int {
 	c.mu.Lock()
-	dropped := 0
+	defer c.mu.Unlock()
+	withheld := 0
 	for _, turns := range [][]ConversationTurn{c.history, c.unsummarized} {
-		for _, turn := range turns {
-			for i := range turn.Messages {
-				if message := &turn.Messages[i]; message.Role == RoleTool && message.Text != toolResultDropped {
-					message.Text = toolResultDropped
-					dropped++
-				}
+		for i := range turns {
+			hasResults := slices.ContainsFunc(turns[i].Messages, func(message ChatMessage) bool { return message.Role == RoleTool })
+			if hasResults && !turns[i].ResultsWithheld {
+				turns[i].ResultsWithheld = true
+				withheld++
 			}
 		}
 	}
-	c.mu.Unlock()
-	if dropped > 0 {
-		c.book.save(c)
-	}
-	return dropped
+	return withheld
 }
 
 // persist 把这份对话写盘（见 ConversationBook.save）。

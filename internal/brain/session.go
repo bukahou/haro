@@ -413,17 +413,18 @@ func (s *Session) useConversationOf(person string) {
 	}
 }
 
-// rememberTurn 把整理好的一轮（closeTurn 的结果：主人的话、工具往来、最终回答）写进这个人的历史；
+// rememberTurn 把整理好的一轮（closeTurn 的结果：主人的话、工具往来、最终回答）写进这个人的历史，补上从哪来的、哪台终端；
 // contextTokens、contextUnknown 是这一轮请求模型时带的上下文、用量报没报（见 Conversation.appendTurn）。
 //
 // 为什么要保留工具往来：只保留最终回答时，历史里全是「记下了」「网络正常」，小模型照着学，
 // 就不再调用工具、直接说办好了（实测：同一段历史，只留回答时 4 次里 0 次调用 save_note，
 // 保留工具往来时 4 次都调用）。
-func (s *Session) rememberTurn(open int64, at time.Time, messages []ChatMessage, contextTokens int, contextUnknown bool) {
+func (s *Session) rememberTurn(open int64, turn ConversationTurn, contextTokens int, contextUnknown bool) {
+	turn.Via, turn.TerminalID = s.via(), s.parts.TerminalID
 	s.mu.Lock()
 	conversation := s.conversation
 	s.mu.Unlock()
-	seq := conversation.appendTurn(open, ConversationTurn{At: at, Messages: messages, Via: s.via(), TerminalID: s.parts.TerminalID}, contextTokens, contextUnknown)
+	seq := conversation.appendTurn(open, turn, contextTokens, contextUnknown)
 	s.mu.Lock()
 	s.answeredSeq = seq
 	s.mu.Unlock()
