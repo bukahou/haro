@@ -32,15 +32,30 @@ export const useSession = create<SessionState>()(
   ),
 );
 
-// 别的标签页登录 / 刷新 / 登出时，这边跟着换（persist 不会自己同步）。登出了、或者换了一次登录（可能是另一个人）时整页重来：
-// 前一个人的对话、日程还在内存里，只换令牌的话，按「后退」还看得到。
+// 某一刻的登录（发请求时、收到别的标签页的变化时）
+export type Login = Pick<SessionState, "tokens" | "loginId">;
+
+// rereadSession 重新读一次浏览器里存着的登录（别的标签页可能换过；persist 不会自己同步），返回是不是还是 before 那一次。
+// 登出了、换了一次登录（可能是另一个人）时整页重来：前一个人的对话、日程还在内存里，只换令牌的话，按「后退」还看得到，
+// 发的话会进后一个人的账号。
+// ⛔ 别处不直接调 persist.rehydrate：不比一遍就读进来，晚到的 storage 事件再比就看不出变化了。
+export async function rereadSession(before: Login): Promise<boolean> {
+  await useSession.persist.rehydrate();
+  const after = useSession.getState();
+  if (before.tokens && !after.tokens) {
+    window.location.replace("/login");
+    return false;
+  }
+  if (before.loginId !== after.loginId) {
+    window.location.replace("/");
+    return false;
+  }
+  return true;
+}
+
+// 别的标签页登录 / 刷新 / 登出时，这边跟着换。
 if (typeof window !== "undefined") {
-  window.addEventListener("storage", async (event) => {
-    if (event.key !== "haro-session") return;
-    const before = useSession.getState();
-    await useSession.persist.rehydrate();
-    const after = useSession.getState();
-    if (before.tokens && !after.tokens) window.location.replace("/login");
-    else if (before.loginId !== after.loginId) window.location.replace("/");
+  window.addEventListener("storage", (event) => {
+    if (event.key === "haro-session") void rereadSession(useSession.getState());
   });
 }

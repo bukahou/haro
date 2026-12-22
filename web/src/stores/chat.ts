@@ -13,7 +13,8 @@ import { useConversations } from "./conversations";
 
 export type LiveFailure =
   | { kind: "problem"; message: string } // 服务端写好的说明（额度用完、出错……）
-  | { kind: "cut" }; // 流没收尾就断了（服务端照样会答完，重新读这条对话就能看到）
+  | { kind: "cut" } // 服务端收下以后断了（照样会答完，重新读这条对话就能看到）
+  | { kind: "unsure" }; // 还没说收下就断了：不知道收到没有，查过没有（notSent）才给重发，免得说两遍、记两笔
 
 // 正在答的这一轮里，按发生的顺序：文字、工具（在做 / 做完）、卡片
 export type LiveBlock =
@@ -33,7 +34,7 @@ export interface LiveTurn {
   answering: boolean;
   ending: "incomplete" | "cancelled" | null; // 不是正常答完时怎么结束的
   failure: LiveFailure | null;
-  notSent: boolean; // 服务端没收下（上传失败、额度用完、上一句还在答……）：可以重发
+  notSent: boolean; // 服务端没收下（上传失败、额度用完、上一句还在答……），或者断了以后查过、记录里没有：可以重发
   settled: boolean; // 已经读回服务端存的记录：只剩出错 / 没说完的说明
   sinceSeq: number; // 说这句之前手上最后一轮的编号：读回来的记录里比它新的才可能是这一轮
   stopping: boolean; // 按了停止：还在上传、还没拿到编号的，等能停时马上停
@@ -54,6 +55,8 @@ const emptyThread: ThreadState = { turns: [], nextBefore: null, loaded: false, m
 // 连接断了以后，隔多久看一次这一轮存好了没有、最多看多久（服务端照样会答完）
 const recoverEveryMillis = 5000;
 const recoverForMillis = 10 * 60_000;
+// 不知道收到没有的，查到几次都没有才说没发出去（刚收到的可能还在答，答完才有记录；这时重发服务端会说上一句还在答，也不会答两遍）
+const absentChecks = 2;
 
 // 起标题是后台做的，第一轮答完后过一会儿才有：答完时读一次列表，过一会儿再读一次
 const titleRecheckMillis = 8000;
@@ -122,18 +125,23 @@ export const useChat = create<ChatState>((set, get) => {
     return true;
   };
 
-  // recover 在连接断了以后隔一会儿看一次，直到这一轮存好
+  // recover 在连接断了以后隔一会儿看一次，直到这一轮存好；不知道收到没有的，查过几次都没有就让主人能重发（接着看，存好了照样换上）
   const recover = async (conversationId: string, request: LiveRequest) => {
+    let absent = 0;
     for (let waited = 0; waited < recoverForMillis; waited += recoverEveryMillis) {
       await new Promise((resolve) => setTimeout(resolve, recoverEveryMillis));
       const live = thread(conversationId).live;
       if (!live || live.request !== request || live.answering) return; // 收起来了、重发了、又说了别的
       if (await settle(conversationId, request)) return;
+      if (!thread(conversationId).error) absent++; // 读到了记录、里面没有（没网时读不到，不算查过）
+      if (live.failure?.kind === "unsure" && absent >= absentChecks) patchLive(conversationId, { notSent: true });
     }
+    const live = thread(conversationId).live;
+    if (live?.request === request && live.failure?.kind === "unsure") patchLive(conversationId, { notSent: true }); // 一直没查成（没网）
   };
 
-  // run 开一轮（说一句或点卡片），收事件流，答完以服务端存的记录为准
-  const run = async (conversationId: string, request: LiveRequest) => {
+  // run 开一轮（说一句或点卡片），收事件流，答完以服务端存的记录为准。wasUnsure：上次断了、不知道收到没有的那句，再发一次
+  const run = async (conversationId: string, request: LiveRequest, wasUnsure = false) => {
     const previous = thread(conversationId).live;
     const image = request.kind === "message" ? request.image : null;
     const reuse = previous?.request.kind === "message" && previous.request.image === image && previous.imageURL;
@@ -174,15 +182,19 @@ export const useChat = create<ChatState>((set, get) => {
         await decideStream(conversationId, request.actionId, { decision: request.confirm ? "confirm" : "cancel" }, onEvent);
       }
     } catch (failure) {
+      // 再发时服务端说上一句还在答：多半就是上次那句，它收到了
+      const lost = failure instanceof StreamCutError || (wasUnsure && problemOf(failure)?.code === "conflict");
       patchLive(conversationId, {
-        failure: failure instanceof StreamCutError ? { kind: "cut" } : { kind: "problem", message: problemMessage(failure) },
-        notSent: !accepted,
+        failure: lost ? { kind: accepted ? "cut" : "unsure" } : { kind: "problem", message: problemMessage(failure) },
+        notSent: !accepted && !lost,
       });
     }
     patchLive(conversationId, { answering: false });
-    // 收下了的这一轮以服务端存的为准（含工具和卡片）：接着读新的几轮；没收下的那句留着，可以重发
+    // 收下了的这一轮以服务端存的为准（含工具和卡片）：接着读新的几轮，不知道收到没有的也去查；没收下的那句留着，可以重发
     if (accepted || !thread(conversationId).live?.notSent) {
-      if (!(await settle(conversationId, request)) && thread(conversationId).live?.failure?.kind === "cut") void recover(conversationId, request);
+      const settled = await settle(conversationId, request);
+      const kind = thread(conversationId).live?.failure?.kind;
+      if (!settled && (kind === "cut" || kind === "unsure")) void recover(conversationId, request);
     }
     void useConversations.getState().load();
     setTimeout(() => void useConversations.getState().load(), titleRecheckMillis);
@@ -253,7 +265,10 @@ export const useChat = create<ChatState>((set, get) => {
 
     retry: async (conversationId) => {
       const live = thread(conversationId).live;
-      if (live) await run(conversationId, live.request);
+      if (!live) return;
+      const unsure = live.failure?.kind === "unsure";
+      if (unsure && (await settle(conversationId, live.request))) return; // 再查一遍：其实收到了，不重发
+      await run(conversationId, { ...live.request }, unsure); // 换一份：还在等上一次的（recover）看到不是同一次就停
     },
 
     stop: async (conversationId) => {

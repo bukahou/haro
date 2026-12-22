@@ -13,27 +13,33 @@ import type { ChatEvent, ConfirmationDecision, MessageSend, Problem } from "./ge
 import { ProblemError } from "./problem";
 import { interfaceLanguage, refreshTokens } from "./request";
 
+// StreamCutError 是连接断在半路：说的话服务端可能已经收到了（收到过 started 就是收到了），也可能没有。
 export class StreamCutError extends Error {}
 
 async function post(path: string, body: MessageSend | ConfirmationDecision, accessToken: string | undefined, signal: AbortSignal | undefined) {
-  return fetch(`${apiBaseURL}${path}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-      "Accept-Language": interfaceLanguage,
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
+  try {
+    return await fetch(`${apiBaseURL}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        "Accept-Language": interfaceLanguage,
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (failure) {
+    throw new StreamCutError("no response", { cause: failure });
+  }
 }
 
-async function problemFrom(response: Response): Promise<ProblemError> {
+async function problemFrom(response: Response): Promise<ProblemError | StreamCutError> {
   try {
     return new ProblemError((await response.json()) as Problem);
   } catch {
     // 不是 problem 的回应（网关回的页面之类）：没有说明可给，用状态码
+    if (response.status >= 502) return new StreamCutError(`gateway ${response.status}`); // 网关没等到服务端的回答，不等于服务端没收到
     return new ProblemError({ type: "about:blank", code: "internal", title: response.statusText || String(response.status), status: response.status });
   }
 }
@@ -41,7 +47,7 @@ async function problemFrom(response: Response): Promise<ProblemError> {
 const conversationPath = (conversationId: string) => `/api/v1/conversations/${encodeURIComponent(conversationId)}`;
 
 // sendMessageStream 发一句；decideStream 是在确认卡片上点了确认 / 取消。每收到一个事件调一次 onEvent；
-// 以 done / failed 收尾时正常返回，否则抛 StreamCutError。
+// 以 done / failed 收尾时正常返回；服务端说不行抛 ProblemError，连接断了（请求发出去了没有回答也算）抛 StreamCutError。
 export function sendMessageStream(conversationId: string, body: MessageSend, onEvent: (event: ChatEvent) => void, signal?: AbortSignal) {
   return readStream(`${conversationPath(conversationId)}/messages`, body, onEvent, signal);
 }
@@ -56,10 +62,10 @@ async function readStream(
   onEvent: (event: ChatEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const tokens = useSession.getState().tokens;
-  let response = await post(path, body, tokens?.accessToken, signal);
-  if (response.status === 401 && tokens) {
-    const renewed = await refreshTokens(tokens.accessToken);
+  const login = useSession.getState();
+  let response = await post(path, body, login.tokens?.accessToken, signal);
+  if (response.status === 401 && login.tokens) {
+    const renewed = await refreshTokens(login);
     if (renewed) {
       response = await post(path, body, renewed.accessToken, signal);
     }
