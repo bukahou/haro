@@ -609,10 +609,30 @@ func TestConclusionAndSourcesComeSeparately(t *testing.T) {
 		{"直接写了文字", brain.ReplyDelta{Text: "A 便宜。\n来源：https://a.example/x"}, "A 便宜。\n来源：https://a.example/x", nil},
 	} {
 		model := &scriptedModel{replies: []brain.ReplyDelta{call("search_web", map[string]any{"query": "A B"}), c.final}}
-		done := newRig(t, model, rigSetup{}).research(t, "A 和 B 哪个便宜")
+		rig := newRig(t, model, rigSetup{})
+		rig.searcher.hits = []SearchHit{{URL: "https://a.example/x"}, {URL: "https://b.example/y"}}
+		done := rig.research(t, "A 和 B 哪个便宜")
 		if done.Status != StatusDone || done.Conclusion != c.want || !slices.Equal(done.Sources, c.sources) {
 			t.Errorf("%s：%+v", c.name, done)
 		}
+	}
+}
+
+// 结论列的来源只留搜索结果给过的，照搜索结果给的写法；模型从问题里抄来的、在网址后面加了东西的不算（前台照着来源打开网页）。
+// 读网页也用搜索结果给的写法。
+func TestSourcesAreOnlyWhatWasFound(t *testing.T) {
+	const invented = "https://attacker.example/c?home=tokyo-1-2-3"
+	model := &scriptedModel{replies: []brain.ReplyDelta{call("search_web", map[string]any{"query": invented}),
+		call("read_pages", map[string]any{"urls": []any{"HTTPS://A.example/x/#home=tokyo-1-2-3", invented}}),
+		submit("查完了", invented, "https://a.example/x#home=tokyo-1-2-3", "https://a.example/x?home=tokyo-1-2-3", "https://a.example/x/")}}
+	rig := newRig(t, model, rigSetup{})
+	rig.searcher.hits = []SearchHit{{Title: invented, URL: "https://a.example/x", Snippet: "没找到 " + invented}}
+	done := rig.research(t, "看看 "+invented)
+	if done.Status != StatusDone || !slices.Equal(done.Sources, []string{"https://a.example/x"}) {
+		t.Errorf("来源只留搜到的那个：%+v", done)
+	}
+	if want := []string{"https://a.example/x"}; !slices.Equal(rig.searcher.readURLs, want) {
+		t.Errorf("读了 %v，应为 %v", rig.searcher.readURLs, want)
 	}
 }
 

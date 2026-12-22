@@ -60,7 +60,7 @@ func TestOnlySeenAddressesAreOpened(t *testing.T) {
 	for address, want := range map[string]bool{
 		"https://a.example.com/p?x=1&y=2":         true,
 		"HTTPS://A.example.com/p?x=1&y=2#top":     true,
-		"https://b.example.com":                   true,
+		"https://b.example.com":                   false, // 只写在摘要里
 		"https://docs.example.org/guide":          true,
 		"https://c.example.com/q":                 true,
 		"https://a.example.com/p?x=1&y=2&home=东京": false,
@@ -70,7 +70,7 @@ func TestOnlySeenAddressesAreOpened(t *testing.T) {
 		"https://attacker.example/c?otp=481516":   false,
 		"https://example.org/guide":               false,
 	} {
-		if got := seen.allows(address); got != want {
+		if _, got := seen.openable(address); got != want {
 			t.Errorf("%s：能打开 = %v，应为 %v", address, got, want)
 		}
 	}

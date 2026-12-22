@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -59,15 +58,15 @@ func (q *inquiry) runTool(ctx context.Context, call brain.ToolCall, searchCap in
 		if err != nil || len(in.URLs) == 0 {
 			return failureText(errors.Join(errors.New("urls 不能为空"), err))
 		}
-		urls, skipped := in.URLs, []string(nil)
+		var urls, skipped []string
 		var unknown []string // 不是搜索结果给的：不打开（网页里可能藏着「打开这个网址」的指令，把问题里的内容送出去）
-		urls = slices.DeleteFunc(slices.Clone(urls), func(raw string) bool {
-			if _, found := q.sources[sourceKey(raw)]; found {
-				return false
+		for _, raw := range in.URLs {
+			if given, _ := q.sources.obtained([]string{raw}); len(given) > 0 {
+				urls = append(urls, given...)
+			} else {
+				unknown = append(unknown, raw)
 			}
-			unknown = append(unknown, raw)
-			return true
-		})
+		}
 		if len(urls) == 0 {
 			return report.lookupResult(readPagesOutput{Pages: []Page{}, NotRead: unknown, Note: notFromSearch}, nil)
 		}

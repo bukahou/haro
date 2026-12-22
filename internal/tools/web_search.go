@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -294,13 +295,40 @@ func quickSearchWith(ctx context.Context, searcher WebSearcher, meter SearchMete
 		logger.Info("联网搜索", "query", brain.LogText(ctx, query), "err", brain.LogError(ctx, err))
 		return "", err
 	}
-	data, err := json.Marshal(quickSearchOutput{Results: results})
+	text, err := quickSearchText(results, limits.ResultRunes)
 	if err != nil {
 		return "", err
 	}
-	text := string(data)
 	logger.Info("联网搜索", "query", brain.LogText(ctx, query), "results", len(results), "chars", utf8.RuneCountInString(text))
-	return truncateRunes(text, limits.ResultRunes), nil
+	return text, nil
+}
+
+// quickSearchText 把搜索结果编成给模型的 JSON，最多 limit 个字：太长时从最后一条起截短摘要，标题和网址都留着（读网页要照着网址核对）；
+// 摘要全去掉还超，再去掉最后几条（至少留一条）。
+func quickSearchText(results []SearchResult, limit int) (string, error) {
+	results = slices.Clone(results)
+	for last := len(results) - 1; ; {
+		data, err := json.Marshal(quickSearchOutput{Results: results})
+		if err != nil {
+			return "", err
+		}
+		text := string(data)
+		over := utf8.RuneCountInString(text) - limit
+		switch {
+		case over <= 0 || len(results) <= 1 && last < 0:
+			return text, nil
+		case last < 0:
+			results = results[:len(results)-1]
+		default:
+			snippet := strings.TrimSuffix(results[last].Snippet, cutMark)
+			if keep := utf8.RuneCountInString(snippet) - over - utf8.RuneCountInString(cutMark); keep > 0 {
+				results[last].Snippet = truncateRunes(snippet, keep) // 有要转义的字时一次截不够，下一圈再截
+			} else {
+				results[last].Snippet = ""
+				last--
+			}
+		}
+	}
 }
 
 // quickSearchOutput 是快查交给模型的结果。
@@ -314,5 +342,8 @@ func truncateRunes(text string, limit int) string {
 		return text
 	}
 	runes := []rune(text)
-	return string(runes[:limit]) + "…（后面省略）"
+	return string(runes[:limit]) + cutMark
 }
+
+// cutMark 接在截短了的文字后面。
+const cutMark = "…（后面省略）"
