@@ -56,6 +56,8 @@ type Event struct {
 	CalendarName, ExternalID  string
 	Origin                    string // reminder = 语音定提醒时建的
 	Language                  string
+	SplitFrom                 string // 「只改这一次」「这一次和以后」拆出来的：原来那条的编号；空 = 不是
+	AlertsDefaulted           bool   // 提醒是 haro 按默认补的，不是主人定的
 	CreatedAt, UpdatedAt      time.Time
 	DeletedAt                 *time.Time
 }

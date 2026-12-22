@@ -30,14 +30,19 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture { return newFixtureIn(t, time.UTC) }
 
 func newFixtureIn(t *testing.T, location *time.Location) *fixture {
+	return newFixtureAt(t, location, "")
+}
+
+// newFixtureAt 的日程和提醒存在 path（和线上一样是同一个文件，两个句柄）；空 = 各自在内存里。
+func newFixtureAt(t *testing.T, location *time.Location, path string) *fixture {
 	t.Helper()
 	ctx := context.Background()
-	reminderStore, err := reminders.OpenSQLite(ctx, "")
+	reminderStore, err := reminders.OpenSQLite(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reminderStore.Close() })
-	store, err := OpenStore(ctx, "")
+	store, err := OpenStore(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}

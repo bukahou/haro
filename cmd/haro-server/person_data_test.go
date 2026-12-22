@@ -24,6 +24,7 @@ func TestPersonDataCoverage(t *testing.T) {
 	kept := map[string]string{
 		"accounts": "账号库自己：资料、家、终端、令牌随账号删（外键）",
 		"spending": "花费账本：费用记录（谁确认过提高上限），不是个人内容",
+		"changes":  "改动记录在记忆、日程、账目各自的库里，跟着那一处一起删（各模块有测试）",
 	}
 	files, err := filepath.Glob("../../internal/*/migrations/*.sql")
 	if err != nil || len(files) == 0 {

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -53,7 +54,7 @@ type Scheduler struct {
 
 	mu       sync.Mutex
 	inFlight map[int64]time.Time // 已经交出去、还没有结果的提醒 → 交出去的是哪一次到点
-	unasked  map[string]bool     // 说完（或错过）以后没问到下一次到点的日程：之后重新挂，免得从此不响
+	unasked  map[string]bool     // 说完（或错过）以后没问到下一次到点、或者改了没挂成的日程：之后重新挂，免得从此不响
 	waiting  map[int64]bool      // 到点了、交不出去（没有在线的终端）的提醒：之后说出来算补说；日志只记第一次
 	// unrecorded：说出来了、「说过了」还没写进库的（盘满、库只读）：之后只补写，不再开口
 	unrecorded map[int64]spokenRecord
@@ -107,17 +108,16 @@ type EventAlert struct {
 	Next time.Time
 }
 
-// ArmEvent 换掉一条日程在终端响的提醒（日程新建、改了时）：原来的去掉，按 alerts 重新加（text 给出到点要说的话）。
+// ArmEvent 换掉一条日程在终端响的提醒（日程新建、改了、恢复了时）：原来的去掉，按 alerts 重新挂（text 给出到点要说的话）；
+// 同一个提前量以前取消过的，又挂上就不算取消了。
 func (s *Scheduler) ArmEvent(ctx context.Context, person, eventID string, alerts []EventAlert, text func(lead time.Duration) string) error {
-	if err := s.store.DropForEvent(ctx, eventID); err != nil {
-		return err
-	}
+	armed := make([]Reminder, 0, len(alerts))
 	for _, alert := range alerts {
 		next := alert.Next.UTC().Truncate(time.Second)
-		if _, err := s.store.Add(ctx, Reminder{Person: person, Text: text(alert.Lead), StartsAt: next, NextAt: next, EventID: eventID,
-			Lead: alert.Lead}); err != nil {
-			return err
-		}
+		armed = append(armed, Reminder{Person: person, Text: text(alert.Lead), StartsAt: next, NextAt: next, Lead: alert.Lead})
+	}
+	if err := s.store.ReplaceForEvent(ctx, eventID, armed); err != nil {
+		return err
 	}
 	s.Poke()
 	return nil
@@ -125,11 +125,19 @@ func (s *Scheduler) ArmEvent(ctx context.Context, person, eventID string, alerts
 
 // DisarmEvent 去掉一条日程在终端响的提醒（日程删了）。
 func (s *Scheduler) DisarmEvent(ctx context.Context, eventID string) error {
-	if err := s.store.DropForEvent(ctx, eventID); err != nil {
+	if err := s.store.ReplaceForEvent(ctx, eventID, nil); err != nil {
 		return err
 	}
 	s.Poke()
 	return nil
+}
+
+// RearmLater：这条日程的提醒这次没挂成，过一会儿由调度按现在的日程再挂（EventAlerts.Rearm），直到挂上。
+func (s *Scheduler) RearmLater(eventID string) {
+	s.mu.Lock()
+	s.unasked[eventID] = true
+	s.mu.Unlock()
+	s.Poke()
 }
 
 // EventReminders 是一条日程在用的提醒。
@@ -164,14 +172,15 @@ type Request struct {
 	Rule  string        // RFC 5545 RRULE；空 = 一次性
 }
 
-// Set 给 person 定一条提醒。校验：要说的话不空、不太长；时间二选一、在将来、不超过 MaxAhead；重复规则合法；
-// 在用的不超过 MaxActivePerPerson。请求本身不对的（前几项）标成 brain.ErrInvalidArguments：改了参数再定就行。
-func (s *Scheduler) Set(ctx context.Context, person string, request Request) (Reminder, error) {
+// Prepare 校验一条要定的提醒、算出第一次到点，还不存：要说的话不空、不太长；时间二选一、在将来、不超过 MaxAhead；重复规则合法。
+// 不对的都标成 brain.ErrInvalidArguments：改了参数再定就行。
+func (s *Scheduler) Prepare(request Request) (Reminder, error) {
 	now := s.now()
-	if request.Text == "" {
+	text := strings.TrimSpace(request.Text)
+	if text == "" {
 		return Reminder{}, brain.InvalidArguments(errors.New("text 不能为空：写到点时要说的那句话"))
 	}
-	if runes := utf8.RuneCountInString(request.Text); runes > MaxTextRunes {
+	if runes := utf8.RuneCountInString(text); runes > MaxTextRunes {
 		return Reminder{}, brain.InvalidArguments(fmt.Errorf("text 太长（%d 字），到点要说的话最多 %d 字", runes, MaxTextRunes))
 	}
 	var first time.Time
@@ -195,13 +204,30 @@ func (s *Scheduler) Set(ctx context.Context, person string, request Request) (Re
 			return Reminder{}, brain.InvalidArguments(err)
 		}
 	}
+	return Reminder{Text: text, Rule: request.Rule, StartsAt: first, NextAt: first}, nil
+}
+
+// RoomFor 判断已经有 inUse 条在用的提醒时还能不能再定一条（最多 MaxActivePerPerson 条）。
+func RoomFor(inUse int) error {
+	if inUse >= MaxActivePerPerson {
+		return fmt.Errorf("在用的提醒已经有 %d 条（最多 %d 条）：先取消用不着的", inUse, MaxActivePerPerson)
+	}
+	return nil
+}
+
+// Set 给 person 定一条不挂在日程上的提醒（接着日历时由 calendar.ReminderDesk 定，会同时建日程）。
+func (s *Scheduler) Set(ctx context.Context, person string, request Request) (Reminder, error) {
+	reminder, err := s.Prepare(request)
+	if err != nil {
+		return Reminder{}, err
+	}
 	if count, err := s.store.CountActive(ctx, person); err != nil {
 		return Reminder{}, err
-	} else if count >= MaxActivePerPerson {
-		return Reminder{}, fmt.Errorf("在用的提醒已经有 %d 条（最多 %d 条）：先取消用不着的", count, MaxActivePerPerson)
+	} else if err := RoomFor(count); err != nil {
+		return Reminder{}, err
 	}
-	reminder, err := s.store.Add(ctx, Reminder{Person: person, Text: request.Text, Rule: request.Rule, StartsAt: first, NextAt: first})
-	if err != nil {
+	reminder.Person = person
+	if reminder, err = s.store.Add(ctx, reminder); err != nil {
 		return Reminder{}, err
 	}
 	s.logger.Info("定了提醒", "id", reminder.ID, "person", person, "next", reminder.NextAt.In(s.location), "rule", reminder.Rule)
@@ -269,8 +295,8 @@ func (s *Scheduler) Restore(ctx context.Context, person string, id int64) (Remin
 	}
 	if count, err := s.store.CountActive(ctx, person); err != nil {
 		return Reminder{}, err
-	} else if count >= MaxActivePerPerson {
-		return Reminder{}, fmt.Errorf("在用的提醒已经有 %d 条（最多 %d 条）：先取消用不着的", count, MaxActivePerPerson)
+	} else if err := RoomFor(count); err != nil {
+		return Reminder{}, err
 	}
 	reminder, err = s.store.Restore(ctx, person, id, next)
 	if err == nil {

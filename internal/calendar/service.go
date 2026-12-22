@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/fieldissue"
 	"github.com/bukahou/haro/internal/reminders"
 )
@@ -28,6 +29,7 @@ type Scheduler interface {
 	Adopt(ctx context.Context, id int64, eventID string) error
 	EventReminders(ctx context.Context, eventID string) ([]reminders.Reminder, error)
 	Armed(ctx context.Context) ([]reminders.Reminder, error)
+	RearmLater(eventID string)
 }
 
 // Phrases 给出到点说的固定的话（brain.Phrases.Say）。
@@ -42,6 +44,7 @@ type Service struct {
 	location  *time.Location
 	now       func() time.Time
 	logger    *slog.Logger
+	log       *changes.Log // 改动记录，和日程在同一个库
 
 	// changing：改、删都是先读、改好再整条写回，一个接一个来，免得同时改的盖掉对方
 	changing sync.Mutex
@@ -63,8 +66,10 @@ func NewService(store *Store, opts Options) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{store: store, scheduler: opts.Scheduler, say: opts.Phrases, alertKey: opts.AlertKey,
+	s := &Service{store: store, scheduler: opts.Scheduler, say: opts.Phrases, alertKey: opts.AlertKey,
 		location: cmp.Or(opts.Location, time.Local), now: now, logger: opts.Logger.With("component", "calendar")}
+	s.log = changes.NewLog(store.db, now, changeKinds, changes.Register(eventItem, changes.Subject[eventState](eventSubject{s})))
+	return s
 }
 
 // Input 是新建、改一条日程时给的内容。
@@ -153,7 +158,7 @@ func (s *Service) Create(ctx context.Context, person string, input Input) (Event
 	if err != nil {
 		return Event{}, err
 	}
-	if err := s.store.put(ctx, event); err != nil {
+	if _, err := s.save(ctx, person, changes.ActionCreated, event, Scope{}, event); err != nil {
 		return Event{}, err
 	}
 	s.arm(ctx, event)
@@ -185,7 +190,7 @@ const (
 	ScopeFuture = "future"
 )
 
-// Update 改一条 haro 自己的日程。
+// Update 改一条 haro 自己的日程。「只改这一次」「这一次和以后」要动原来的系列、另建一条：两条在一个事务里存，返回另建的那条。
 func (s *Service) Update(ctx context.Context, person, id string, input Input, scope Scope) (Event, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
@@ -206,13 +211,15 @@ func (s *Service) Update(ctx context.Context, person, id string, input Input, sc
 	if err := s.validate(&input); err != nil {
 		return Event{}, err
 	}
+	if kind == ScopeAll {
+		return s.updateSeries(ctx, person, original, input)
+	}
+	series := original
+	series.UpdatedAt = s.now().UTC().Truncate(time.Second)
 	var exdates []time.Time // 新拆出来的那条要排除的
-	now := s.now().UTC().Truncate(time.Second)
-	switch kind {
-	case ScopeThis: // 原来的系列里排除这一次，另建一条单次的
-		original.Exdates = append(original.Exdates, scope.At.UTC())
-		original.UpdatedAt = now
-	case ScopeFuture: // 原来的截到这一次之前，从这一次起另建一条
+	if kind == ScopeThis {  // 原来的系列里排除这一次，另建一条单次的
+		series.Exdates = append(slices.Clone(original.Exdates), scope.At.UTC())
+	} else { // 原来的截到这一次之前，从这一次起另建一条
 		if exdates, err = s.carryExdates(original, scope.At, Event{Start: input.Start, End: input.End, AllDay: input.AllDay, Rule: input.Rule}); err != nil {
 			return Event{}, err
 		}
@@ -221,38 +228,40 @@ func (s *Service) Update(ctx context.Context, person, id string, input Input, sc
 				return Event{}, err
 			}
 		}
-		if original.Rule, err = untilBefore(original.Rule, scope.At, s.ruleLocation(original)); err != nil {
+		if series.Rule, err = untilBefore(original.Rule, scope.At, s.ruleLocation(original)); err != nil {
 			return Event{}, err
 		}
-		original.UpdatedAt = now
-	default:
-		updated := original
-		updated.Title, updated.Location, updated.Notes = input.Title, input.Location, input.Notes
-		updated.Start, updated.End, updated.AllDay, updated.Rule = input.Start, input.End, input.AllDay, input.Rule
-		updated.Alerts, updated.AlertTerminal, updated.AlertPhone, updated.UpdatedAt = input.Alerts, input.AlertTerminal, input.AlertPhone, now
-		if updated.Exdates, err = s.carryExdates(original, original.Start, updated); err != nil {
-			return Event{}, err
-		}
-		if err := s.store.put(ctx, updated); err != nil {
-			return Event{}, err
-		}
-		s.arm(ctx, updated)
-		return updated, nil
 	}
-	if err := s.store.put(ctx, original); err != nil {
-		return Event{}, err
-	}
-	s.arm(ctx, original)
 	split, err := s.newEvent(person, input)
 	if err != nil {
 		return Event{}, err
 	}
-	split.Exdates = exdates
-	if err := s.store.put(ctx, split); err != nil {
+	split.Exdates, split.SplitFrom = exdates, original.ID
+	if _, err := s.save(ctx, person, changes.ActionUpdated, original, Scope{Kind: kind, At: scope.At}, split, series); err != nil {
 		return Event{}, err
 	}
+	s.arm(ctx, series)
 	s.arm(ctx, split)
 	return split, nil
+}
+
+// updateSeries 改整条日程（重复的就是整个系列）。
+func (s *Service) updateSeries(ctx context.Context, person string, original Event, input Input) (Event, error) {
+	updated := original
+	updated.Title, updated.Location, updated.Notes = input.Title, input.Location, input.Notes
+	updated.Start, updated.End, updated.AllDay, updated.Rule = input.Start, input.End, input.AllDay, input.Rule
+	updated.Alerts, updated.AlertTerminal, updated.AlertPhone = input.Alerts, input.AlertTerminal, input.AlertPhone
+	updated.AlertsDefaulted = original.AlertsDefaulted && slices.Equal(updated.Alerts, original.Alerts) // 主人改过提醒，就是他自己定的了
+	updated.UpdatedAt = s.now().UTC().Truncate(time.Second)
+	var err error
+	if updated.Exdates, err = s.carryExdates(original, original.Start, updated); err != nil {
+		return Event{}, err
+	}
+	if _, err := s.save(ctx, person, changes.ActionUpdated, original, Scope{Kind: ScopeAll}, updated); err != nil {
+		return Event{}, err
+	}
+	s.arm(ctx, updated)
+	return updated, nil
 }
 
 // carryExdates 是把 from 那一次起的日程改成 updated 以后还要排除的那几次（以前单独改过、删过的）：钟点、日期整体挪了就跟着
@@ -302,7 +311,7 @@ func (s *Service) Delete(ctx context.Context, person, id string, scope Scope) er
 	if err != nil {
 		return err
 	}
-	now := s.now().UTC().Truncate(time.Second)
+	now, original := s.now().UTC().Truncate(time.Second), event
 	switch kind {
 	case ScopeThis:
 		event.Exdates = append(event.Exdates, scope.At.UTC())
@@ -314,7 +323,7 @@ func (s *Service) Delete(ctx context.Context, person, id string, scope Scope) er
 		event.DeletedAt = &now
 	}
 	event.UpdatedAt = now
-	if err := s.store.put(ctx, event); err != nil {
+	if _, err := s.save(ctx, person, changes.ActionDeleted, original, Scope{Kind: kind, At: scope.At}, event); err != nil {
 		return err
 	}
 	s.arm(ctx, event)
@@ -515,15 +524,25 @@ func (s *Service) nextAlert(event Event, lead time.Duration, after time.Time) (t
 	return time.Time{}, false, nil
 }
 
-// arm 按日程重新挂终端那边的提醒。出错只记日志：日程照样存下了，提醒那边启动时会核对（Reconcile）。
+// arm 按日程重新挂终端那边的提醒。出错只记日志：日程照样存下了，提醒由调度过一会儿再挂，启动时也会核对（Reconcile）。
 func (s *Service) arm(ctx context.Context, event Event) {
 	if err := s.rearm(ctx, event); err != nil {
-		s.logger.Error("挂终端那边的提醒出错：重启核对之前，这条日程到点可能不会在终端响", "event", event.ID, "err", err)
+		s.logger.Error("挂终端那边的提醒出错：挂上之前，这条日程到点可能不会在终端响", "event", event.ID, "err", err)
+		s.rearmLater(event.ID)
 	}
 }
 
-// Rearm 实现 reminders.EventAlerts：按现在的日程把它在终端的提醒重新挂一遍（上次没问到下一次到点时）。
+// rearmLater 让调度过一会儿再挂这条日程的提醒。
+func (s *Service) rearmLater(eventID string) {
+	if s.scheduler != nil {
+		s.scheduler.RearmLater(eventID)
+	}
+}
+
+// Rearm 实现 reminders.EventAlerts：按现在的日程把它在终端的提醒重新挂一遍（上次没问到下一次到点、没挂成时）。
 func (s *Service) Rearm(ctx context.Context, eventID string) error {
+	s.changing.Lock() // 读到的要是最新的：不能把正在改的那条按旧的样子挂回去
+	defer s.changing.Unlock()
 	event, err := s.store.get(ctx, eventID)
 	if errors.Is(err, ErrNotFound) {
 		return nil
