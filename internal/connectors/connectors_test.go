@@ -52,6 +52,10 @@ type fakeService struct {
 	tokenStatus   int               // 不是 0 时换令牌一律回这个状态码（带着一段不该进日志的正文）
 	refreshes     int               // 刷新成功过几次
 	tokenForms    []url.Values      // 换令牌的请求
+	refuseAll     bool              // 服务什么令牌都不认
+	onRefused     func()            // 服务要回 401 之前（带着令牌来的）
+	onRefresh     func()            // 换刷新令牌的请求到了、还没回之前
+	garbled       string            // /garbled 回的正文
 	tools         *mcp.Server       // 服务的工具（测试里可以再加）
 	secretsSeen   []string          // 换令牌时带的客户端密钥
 }
@@ -75,9 +79,13 @@ func newFakeService(t *testing.T) *fakeService {
 	base := f.server.URL
 	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		ok := f.access != "" && r.Header.Get("Authorization") == "Bearer "+f.access
+		ok := !f.refuseAll && f.access != "" && r.Header.Get("Authorization") == "Bearer "+f.access
+		onRefused := f.onRefused
 		f.mu.Unlock()
 		if !ok {
+			if onRefused != nil && r.Header.Get("Authorization") != "" {
+				onRefused()
+			}
 			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp", scope="mail.read"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -107,6 +115,9 @@ func newFakeService(t *testing.T) *fakeService {
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		if f.onRefresh != nil && r.Form.Get("grant_type") == "refresh_token" {
+			f.onRefresh()
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.resources = append(f.resources, r.Form.Get("resource"))
@@ -158,6 +169,7 @@ func newFakeService(t *testing.T) *fakeService {
 		}
 		_ = json.NewEncoder(w).Encode(answer)
 	})
+	mux.HandleFunc("/garbled", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, f.garbled) })
 	mux.HandleFunc("/revoke", func(_ http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		f.mu.Lock()

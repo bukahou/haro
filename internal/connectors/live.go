@@ -149,7 +149,7 @@ func (s *Service) refreshTools(ctx context.Context, connector Connector) error {
 		if current, readErr := s.store.connector(ctx, "", connector.ID); readErr == nil && current.Status != StatusExpired {
 			_ = s.store.setStatus(ctx, connector.ID, StatusUnreachable, s.now())
 		}
-		return fmt.Errorf("%w: %v", ErrUnreachable, err)
+		return withoutAddress(fmt.Errorf("%w: %w", ErrUnreachable, err), connector.URL)
 	}
 	return s.adoptTools(ctx, connector, server)
 }

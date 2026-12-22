@@ -241,9 +241,15 @@ func (s *Service) Add(ctx context.Context, person string, input AddInput) (Conne
 	return connector, authorizeURL, nil
 }
 
-// discover 找这个服务要不要授权、去哪里授权、客户端怎么来。常用服务的授权服务器写在代码里、客户端来自配置；
-// 填地址的按 MCP 规范去找，客户端按 registerClient 的顺序定。
+// discover 找这个服务要不要授权、去哪里授权、客户端怎么来。出错时遮掉地址里可能带着的密钥（错误要写日志）。
 func (s *Service) discover(ctx context.Context, connector Connector, preset Preset) (authorization, error) {
+	auth, err := s.findAuthorization(ctx, connector, preset)
+	return auth, withoutAddress(err, connector.URL)
+}
+
+// findAuthorization：常用服务的授权服务器写在代码里、客户端来自配置；
+// 填地址的按 MCP 规范去找，客户端按 registerClient 的顺序定。
+func (s *Service) findAuthorization(ctx context.Context, connector Connector, preset Preset) (authorization, error) {
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
 	client := s.clientFor(connector)

@@ -10,8 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
+	"golang.org/x/oauth2"
 
 	"github.com/bukahou/haro/internal/brain"
 )
@@ -80,9 +84,23 @@ func TestConcurrentCallsRefreshOnce(t *testing.T) {
 	fake.rotate = true
 	service := openTestService(t, fake, nil)
 	connector := connectFake(t, service, fake)
-	fake.set(func() { fake.access = "restarted" })
+	const together = 6
+	var arrived atomic.Int32
+	all := make(chan struct{})
+	fake.set(func() {
+		fake.access = "restarted"
+		fake.onRefused = func() { // 等几处都撞上了再回 401
+			if arrived.Add(1) == together {
+				close(all)
+			}
+			select {
+			case <-all:
+			case <-time.After(2 * time.Second):
+			}
+		}
+	})
 	var wg sync.WaitGroup
-	for range 12 {
+	for range together {
 		wg.Go(func() {
 			if _, err := service.CallFor(verified(t.Context()), caller, searchCall); err != nil {
 				t.Error(err)
@@ -90,7 +108,7 @@ func TestConcurrentCallsRefreshOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if fake.refreshes != 1 || statusOf(t, service, connector.ID) != StatusConnected {
+	if arrived.Load() < together || fake.refreshes != 1 || statusOf(t, service, connector.ID) != StatusConnected {
 		t.Errorf("刷新了 %d 次，状态 %s", fake.refreshes, statusOf(t, service, connector.ID))
 	}
 }
@@ -279,5 +297,59 @@ func TestLateRefreshDoesNotReplaceANewAuthorization(t *testing.T) {
 	}
 	if token, err := service.token(t.Context(), connector.ID); err != nil || token.RefreshToken != "refresh-new" {
 		t.Errorf("新的授权不能被盖掉：%+v %v", token, err)
+	}
+}
+
+// 地址里带密钥的服务：接不上、读不出工具时，错误和日志里没有它；动态登记时对方回了读不懂的一段，里面的密钥也不写出来。
+func TestSecretsStayOutOfErrorsAndLogs(t *testing.T) {
+	fake := newFakeService(t)
+	service := openTestService(t, fake, nil)
+	var logged bytes.Buffer
+	service.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	if _, _, err := service.Add(t.Context(), caller, AddInput{AnyAddress: true, URL: "https://127.0.0.1:1/PATH-KEY/mcp?key=QUERY-KEY", Client: ClientWeb}); !errors.Is(err, ErrUnreachable) ||
+		strings.Contains(err.Error()+logged.String(), "-KEY") {
+		t.Errorf("接不上：%v %s", err, logged.String())
+	}
+	metadata := &oauthex.AuthServerMeta{Issuer: "https://as.example", RegistrationEndpoint: fake.server.URL + "/garbled"}
+	fake.garbled = `{"client_secret":"BODY-KEY",`
+	if err := service.registerClient(t.Context(), fake.server.Client(), metadata, &authorization{}); !errors.Is(err, ErrUnreachable) ||
+		strings.Contains(err.Error()+logged.String(), "-KEY") {
+		t.Errorf("登记的回答读不懂：%v %s", err, logged.String())
+	}
+}
+
+// 换来的新令牌服务也不认：换过一次就标成授权过期，不来回换。
+func TestRefusedAgainAfterRefreshNeedsReauthorization(t *testing.T) {
+	fake := newFakeService(t)
+	service := openTestService(t, fake, nil)
+	connector := connectFake(t, service, fake)
+	fake.set(func() { fake.refuseAll = true })
+	for range 2 {
+		_, err := service.CallFor(verified(t.Context()), caller, searchCall)
+		var reauthorize *ReauthorizeError
+		if !errors.As(err, &reauthorize) || statusOf(t, service, connector.ID) != StatusExpired || fake.refreshes != 1 {
+			t.Errorf("%v，状态 %s，刷新了 %d 次", err, statusOf(t, service, connector.ID), fake.refreshes)
+		}
+	}
+}
+
+// 正在换刷新令牌时主人重新接入完了：换来的（旧的那份授权的）不写进库，用新的授权。
+func TestRefreshInFlightDoesNotOverwriteANewAuthorization(t *testing.T) {
+	fake := newFakeService(t)
+	service := openTestService(t, fake, nil)
+	connector := connectFake(t, service, fake)
+	fake.onRefresh = func() {
+		sealed, err := service.sealToken(connector.ID, &oauth2.Token{AccessToken: "access-new", RefreshToken: "refresh-new"})
+		if err == nil {
+			err = service.store.authorized(context.Background(), connector.ID, connector.auth, sealed, StatusConnected, service.now())
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	fake.set(func() { fake.access = "restarted" })
+	_, _ = service.CallFor(verified(t.Context()), caller, searchCall)
+	if token, err := service.token(t.Context(), connector.ID); err != nil || token.RefreshToken != "refresh-new" {
+		t.Errorf("新的授权被盖掉了：%+v %v", token, err)
 	}
 }
