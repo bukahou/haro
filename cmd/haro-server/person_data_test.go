@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/realtimeproto"
 )
 
@@ -65,6 +67,42 @@ func TestPersonDataCoverage(t *testing.T) {
 		if !strings.Contains(wiring.String(), "accounts.NamedData{Name: "+name) {
 			t.Errorf("%s（%s）没在组装时登记", pkg, name)
 		}
+	}
+}
+
+// 库里带着改动记录（里面有内容）的存储，彻底删一个人的数据时都要跟着删它：用了 changes.Schema 的包，删的时候也用了 changes.EraseStatements。
+func TestChangeRecordsAreErasedWithTheirStore(t *testing.T) {
+	files, err := filepath.Glob("../../internal/*/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, erased := map[string]bool{}, map[string]bool{}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		pkg := filepath.Base(filepath.Dir(file))
+		opened[pkg] = opened[pkg] || strings.Contains(string(data), "changes.Schema")
+		erased[pkg] = erased[pkg] || strings.Contains(string(data), "changes.EraseStatements")
+	}
+	if !opened["notes"] || !opened["calendar"] || !opened["expenses"] { // 阳性对照
+		t.Fatalf("没认出带改动记录的存储：%v", opened)
+	}
+	for pkg := range opened {
+		if opened[pkg] && !erased[pkg] {
+			t.Errorf("%s 的库里有改动记录，彻底删一个人的数据时没删它", pkg)
+		}
+	}
+}
+
+// 「留几天」配置里的类别和改动记录里的是同一个写法。
+func TestKeptKindsMatchChangeKinds(t *testing.T) {
+	if config.KeptExpenses != string(changes.KindExpense) {
+		t.Errorf("配置里写 %q，改动记录里写 %q", config.KeptExpenses, changes.KindExpense)
 	}
 }
 

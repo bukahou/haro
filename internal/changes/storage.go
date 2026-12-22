@@ -30,14 +30,15 @@ var EraseStatements = []string{
 	`UPDATE changes SET actor = '' WHERE actor = ?`,
 }
 
-// Clear 在一样东西彻底删掉时，把提到它的每一条改动里的内容清掉（记的、改的、删的都清）；改动本身（什么时候、做了什么）留着。
-// 和删数据在同一个事务里。
-func Clear(ctx context.Context, tx *sql.Tx, itemType, id string) error {
+// ClearGone 把已经彻底没有了的东西，在提到它的每一条改动里的内容都清掉（记的、改的、删的）；改动本身（什么时候、做了什么）留着。
+// table 是存这种东西的表（编号列叫 id）：行没了就算彻底没有了，旧版程序删的也算。彻底删的那个事务里、删完行再调用。
+func ClearGone(ctx context.Context, tx *sql.Tx, itemType, table string) error {
+	gone := `item_type = ? AND cleared = 0 AND item_id NOT IN (SELECT CAST(id AS TEXT) FROM ` + table + `)`
 	for _, statement := range []string{
-		`UPDATE changes SET extra = '' WHERE id IN (SELECT change_id FROM change_items WHERE item_type = ? AND item_id = ?)`,
-		`UPDATE change_items SET before_state = NULL, after_state = NULL, cleared = 1 WHERE item_type = ? AND item_id = ?`,
+		`UPDATE changes SET extra = '' WHERE id IN (SELECT change_id FROM change_items WHERE ` + gone + `)`,
+		`UPDATE change_items SET before_state = NULL, after_state = NULL, cleared = 1 WHERE ` + gone,
 	} {
-		if _, err := tx.ExecContext(ctx, statement, itemType, id); err != nil {
+		if _, err := tx.ExecContext(ctx, statement, itemType); err != nil {
 			return fmt.Errorf("清掉改动记录里的内容: %w", err)
 		}
 	}

@@ -77,7 +77,7 @@ func waitParsed(t *testing.T, service *Service, person, id string) Receipt {
 	return Receipt{}
 }
 
-// 交小票 → 后台解析成草稿 → 主人改了再确认 → 入账（带原图）；同一张不能确认两次；别人看不到；删账目时原图跟着删。
+// 交小票 → 后台解析成草稿 → 主人改了再确认 → 入账（带原图）；同一张不能确认两次；别人看不到；删掉以后取不到，图的文件先留着。
 func TestReceiptToExpense(t *testing.T) {
 	service, files := newService(t, fakeParser{})
 	ctx := context.Background()
@@ -107,8 +107,14 @@ func TestReceiptToExpense(t *testing.T) {
 	if err := service.Delete(ctx, "主人", expense.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := files.Read(expense.Images[0]); err == nil {
-		t.Error("删账目时原图跟着删")
+	if _, err := service.Expense(ctx, "主人", expense.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("删掉的账取不到：%v", err)
+	}
+	if _, err := service.ExpenseImage(ctx, "主人", expense.ID, ""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("删掉的账，图也取不到：%v", err)
+	}
+	if _, err := files.Read(expense.Images[0]); err != nil {
+		t.Errorf("文件先留着（能撤销）：%v", err)
 	}
 }
 

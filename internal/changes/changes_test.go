@@ -401,14 +401,16 @@ func TestSubjectDecidesWhetherItCanBeWrittenBack(t *testing.T) {
 	}
 }
 
-// 彻底删一样东西：提到它的每一条改动，内容都清掉（记的、改的、删的），之后撤不了；改动本身还列得出来，别的东西的不动。
-func TestClearRemovesContentEverywhere(t *testing.T) {
+// 彻底删一样东西：提到它的每一条改动，内容都清掉（记的、改的、删的），之后撤不了；改动本身还列得出来，还在的（只打了删除标记的
+// 也算）不动。
+func TestClearGoneRemovesContentEverywhere(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.db")
 	s := openShelf(t, path)
 	created := s.put(t, ActionCreated, [2]string{"a", "只有这里有的秘密"})
 	updated := s.put(t, ActionUpdated, [2]string{"a", "只有这里有的秘密二"})
 	deleted := s.put(t, ActionDeleted, [2]string{"a", ""})
-	other := s.put(t, ActionCreated, [2]string{"b", "碗"})
+	s.put(t, ActionCreated, [2]string{"b", "碗"})
+	other := s.put(t, ActionDeleted, [2]string{"b", ""})
 	tx, err := s.db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -416,7 +418,7 @@ func TestClearRemovesContentEverywhere(t *testing.T) {
 	if _, err := tx.Exec(`DELETE FROM shelf WHERE id = 'a'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Clear(t.Context(), tx, thing, "a"); err != nil {
+	if err := ClearGone(t.Context(), tx, thing, "shelf"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

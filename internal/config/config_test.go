@@ -330,6 +330,9 @@ func TestValidateBrainTable(t *testing.T) {
 		}, "HARO_DEFAULT_CURRENCY"},
 		{"开着记事却没有记事库", func(s *ServerSettings) { s.ToolGroups, s.NotesDB = nil, "" }, "HARO_NOTES_DB"},
 		{"记事候选上限为零", func(s *ServerSettings) { s.ToolGroups, s.NotesDB, s.NotesListLimit = nil, "/tmp/notes.db", 0 }, "HARO_NOTES_LIST_LIMIT"},
+		{"删掉的账目留 0 天", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 0} }, "HARO_DELETED_KEEP_DAYS"},
+		{"没写删掉的账目留几天", func(s *ServerSettings) { s.DeletedKeepDays = nil }, "HARO_DELETED_KEEP_DAYS"},
+		{"留几天写了不认得的类别", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 30, "event": 30} }, "HARO_DELETED_KEEP_DAYS"},
 		{"记账没有存原图的目录", func(s *ServerSettings) { s.ExpensesDB, s.AttachmentsDir = "/tmp/expenses.db", "" }, "HARO_ATTACHMENTS_DIR"},
 		{"公网的入口和局域网同一个地址", func(s *ServerSettings) { s.PublicListen, s.AccountsDB = s.ServerListen, "/tmp/a.db" }, "HARO_PUBLIC_LISTEN"},
 		{"公网的入口没有账号库", func(s *ServerSettings) { s.PublicListen, s.AccountsDB = ":59131", "" }, "HARO_ACCOUNTS_DB"},
@@ -637,5 +640,17 @@ func TestValidateConnectors(t *testing.T) {
 	}
 	if err := (ServerSettings{ConnectorsDB: "/data/connectors.db"}).validateConnectors(); err != nil {
 		t.Errorf("没开（镜像里定了库的路径）：%v", err)
+	}
+}
+
+// 删掉的账目默认留 30 天；没写的类别一直留着（0）。
+func TestKeepDeleted(t *testing.T) {
+	settings := serverSettingsFrom(t, nil)
+	if got := settings.KeepDeleted(KeptExpenses); got != 30*24*time.Hour {
+		t.Errorf("默认留 %v", got)
+	}
+	settings = serverSettingsFrom(t, map[string]string{"HARO_DELETED_KEEP_DAYS": "expense:7"})
+	if expense, event := settings.KeepDeleted(KeptExpenses), settings.KeepDeleted("event"); expense != 7*24*time.Hour || event != 0 {
+		t.Errorf("账目留 %v，日程留 %v", expense, event)
 	}
 }

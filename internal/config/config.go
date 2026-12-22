@@ -227,10 +227,13 @@ type ServerSettings struct {
 
 	// App 的接口（/api/v1/...，契约 api/openapi.yaml）：设了 HARO_APP_PUBLIC_URL 才开。登录经 haro 后端代理 akasha（OIDC，机密客户端），
 	// App 不直接调 akasha。下面的地址、凭证都跟部署有关，没有默认值；凭证只来自环境变量（K8s Secret）
-	AppPublicURL      string `env:"HARO_APP_PUBLIC_URL"`                     // 公网上 App 连的根地址（例如 https://haro.example.com），登录回调 = 它 + /api/v1/auth/oidc/callback
-	AccountsDB        string `env:"HARO_ACCOUNTS_DB"`                        // 账号库（SQLite 文件）
-	AttachmentsDir    string `env:"HARO_ATTACHMENTS_DIR"`                    // App 里发的图片、小票的原图存在哪（目录）；空 = 不收图片
-	ExpensesDB        string `env:"HARO_EXPENSES_DB"`                        // 记账（主人自己的账目、小票）：SQLite 文件路径；空 = 没有记账。要 HARO_ATTACHMENTS_DIR 存小票的原图
+	AppPublicURL   string `env:"HARO_APP_PUBLIC_URL"`  // 公网上 App 连的根地址（例如 https://haro.example.com），登录回调 = 它 + /api/v1/auth/oidc/callback
+	AccountsDB     string `env:"HARO_ACCOUNTS_DB"`     // 账号库（SQLite 文件）
+	AttachmentsDir string `env:"HARO_ATTACHMENTS_DIR"` // App 里发的图片、小票的原图存在哪（目录）；空 = 不收图片
+	ExpensesDB     string `env:"HARO_EXPENSES_DB"`     // 记账（主人自己的账目、小票）：SQLite 文件路径；空 = 没有记账。要 HARO_ATTACHMENTS_DIR 存小票的原图
+	// 删掉的东西留多少天再彻底删（这期间能找回）：哪一类:几天，几类用逗号隔开。现在只有账目（expense）会彻底删，连原图；没写在这里的类别一直留着
+	DeletedKeepDays map[string]int `env:"HARO_DELETED_KEEP_DAYS" envDefault:"expense:30"`
+
 	OIDCIssuer        string `env:"HARO_OIDC_ISSUER"`                        // akasha 的 issuer
 	OIDCClientID      string `env:"HARO_OIDC_CLIENT_ID"`                     // 在 akasha 注册的 haro 客户端
 	OIDCClientSecret  string `env:"HARO_OIDC_CLIENT_SECRET"`                 // 凭证
@@ -557,6 +560,17 @@ func (settings ServerSettings) validateSpending() error {
 
 // validateStorage 检查记事库、主人资料的目录。
 func (settings ServerSettings) validateStorage() error {
+	for kind, days := range settings.DeletedKeepDays {
+		if kind != KeptExpenses {
+			return fmt.Errorf("HARO_DELETED_KEEP_DAYS 里的 %q 不认得：现在只有 %s 会到期彻底删", kind, KeptExpenses)
+		}
+		if days < 1 {
+			return fmt.Errorf("HARO_DELETED_KEEP_DAYS 里 %s 要至少 1 天，现在是 %d", kind, days)
+		}
+	}
+	if settings.KeepDeleted(KeptExpenses) == 0 {
+		return fmt.Errorf("HARO_DELETED_KEEP_DAYS 要写明删掉的账目留几天（例如 %s:30）", KeptExpenses)
+	}
 	if settings.ExpensesDB != "" && settings.AttachmentsDir == "" {
 		return errors.New("设了 HARO_EXPENSES_DB（记账）就必须设 HARO_ATTACHMENTS_DIR（存小票的原图）")
 	}
@@ -601,6 +615,14 @@ func (settings ServerSettings) validateResearch() error {
 		notNegative("HARO_RESEARCH_RECHECK_TIMEOUT", settings.ResearchRecheckTimeout),
 		notNegative("HARO_RESEARCH_REVIEW_TIMEOUT", settings.ResearchReviewTimeout),
 		notNegative("HARO_RESEARCH_MAX_OUTPUT_TOKENS", settings.ResearchMaxOutputTokens), reviewer)
+}
+
+// KeptExpenses 是 HARO_DELETED_KEEP_DAYS 里账目那一类的名字（和改动记录里的类别 changes.KindExpense 同一个写法）。
+const KeptExpenses = "expense"
+
+// KeepDeleted 是 kind 这一类删掉以后留多久再彻底删；没写的是 0（一直留着）。
+func (settings ServerSettings) KeepDeleted(kind string) time.Duration {
+	return time.Duration(settings.DeletedKeepDays[kind]) * 24 * time.Hour
 }
 
 // validateListen 检查服务端的监听地址。

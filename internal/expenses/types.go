@@ -150,6 +150,7 @@ type Expense struct {
 	Category, Note       string
 	Items                []Item
 	Images               []string // 原图的编号（按顺序）；手记的可以没有
+	ReceiptID            string   // 来自哪张小票；空 = 手记的（或者不知道）
 	CreatedAt, UpdatedAt time.Time
 }
 

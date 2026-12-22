@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/fieldissue"
 	"github.com/bukahou/haro/internal/money"
@@ -34,6 +36,7 @@ type Images interface {
 type Service struct {
 	// changing：改账、改图都是先读、改好再整个写回，一个接一个来，免得同时改的盖掉对方
 	changing sync.Mutex
+	log      *changes.Log // 改动记录，和账目在同一个库
 
 	lifetime context.Context // 后台解析跟着它停
 	work     sync.WaitGroup  // 正在跑的后台解析、补向量（Wait 等它们）
@@ -42,10 +45,11 @@ type Service struct {
 	parser   Parser
 	location *time.Location // 按月汇总的「月」按哪个时区
 	now      func() time.Time
-	// pruneAfter 见 Options.PruneAfter
-	pruneAfter time.Duration
-	logger     *slog.Logger
-	slots      chan struct{} // 同时解析几张
+	// pruneAfter、keepDeleted 见 Options
+	pruneAfter  time.Duration
+	keepDeleted time.Duration
+	logger      *slog.Logger
+	slots       chan struct{} // 同时解析几张
 	// 在后台解析的小票：编号 → 那一次的 revision 和取消。改了图要重新读时先取消上一次（只按最后一次的图读）
 	parseMu sync.Mutex
 	parses  map[string]parseRun
@@ -66,8 +70,10 @@ type Options struct {
 	Now      func() time.Time
 	Logger   *slog.Logger
 	Embedder Embedder // nil = 没配嵌入服务：搜账目只按文字找
-	// PruneAfter：Run 之后隔多久才第一次清过期的小票（系统时间看着不对时先等一等）；零值 = 马上
+	// PruneAfter：Run 之后隔多久才第一次清到期的（小票、删掉的账目；系统时间看着不对时先等一等）；零值 = 马上
 	PruneAfter time.Duration
+	// KeepDeleted：删掉的账目、从账目里去掉的图留多久再彻底删，这期间能找回；零值 = 一直留着
+	KeepDeleted time.Duration
 }
 
 // NewService 建记账；后台解析随 lifetime 停。
@@ -76,7 +82,9 @@ func NewService(lifetime context.Context, opts Options) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{lifetime: lifetime, store: opts.Store, images: opts.Images, parser: opts.Parser, location: cmp.Or(opts.Location, time.Local),
+	subject := changes.Subject[expenseState](expenseSubject{keepDeleted: opts.KeepDeleted, now: now})
+	return &Service{log: changes.NewLog(opts.Store.db, now, []changes.Kind{changes.KindExpense}, changes.Register(expenseItem, subject)),
+		keepDeleted: opts.KeepDeleted, lifetime: lifetime, store: opts.Store, images: opts.Images, parser: opts.Parser, location: cmp.Or(opts.Location, time.Local),
 		now: now, pruneAfter: opts.PruneAfter, logger: opts.Logger.With("component", "expenses"), slots: make(chan struct{}, parseConcurrency),
 		embedder: opts.Embedder, index: newVectorIndex(), wake: make(chan struct{}, 1), parses: map[string]parseRun{}}
 }
@@ -87,7 +95,7 @@ func (s *Service) Wait() { s.work.Wait() }
 // SearchesByMeaning 表示搜账目时也按意思找（配了嵌入服务）。
 func (s *Service) SearchesByMeaning() bool { return s.embedder != nil }
 
-// Run 先把服务端重启时还没解析完的小票接着解析，之后每天清一次过期的小票；配了嵌入服务时后台补账目的向量。ctx 结束时返回。
+// Run 先把服务端重启时还没解析完的小票接着解析，之后每天清一次到期的（见 Prune）；配了嵌入服务时后台补账目的向量。ctx 结束时返回。
 func (s *Service) Run(ctx context.Context) {
 	if s.embedder != nil {
 		s.work.Go(func() { s.runIndex(ctx) })
@@ -113,7 +121,7 @@ func (s *Service) Run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := s.Prune(ctx); err != nil {
-			s.logger.Error("清过期的小票出错", "err", err)
+			s.logger.Error("清到期的小票、账目出错（明天再试）", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -123,22 +131,54 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// Prune 清过期的小票：交上来 ReceiptRetention 以后还没确认的连原图一起删；确认过的只删记录（原图跟着账目）。
+// Prune 清到期的，一处出错不耽误另一处：
+// 小票 —— 交上来 ReceiptRetention 以后还没确认的连原图一起删；确认过的只删记录（原图跟着账目）。
+// 账目 —— 删掉满 keepDeleted 的连原图、改动记录里的内容一起彻底删；从账目里去掉满 keepDeleted 的图删文件。
 func (s *Service) Prune(ctx context.Context) error {
-	stale, err := s.store.staleReceipts(ctx, s.now().Add(-ReceiptRetention))
+	return errors.Join(s.pruneReceipts(ctx), s.pruneDeleted(ctx))
+}
+
+func (s *Service) pruneReceipts(ctx context.Context) error {
+	dropped, images, err := s.store.dropStaleReceipts(ctx, s.now().Add(-ReceiptRetention))
 	if err != nil {
 		return err
 	}
-	for _, receipt := range stale {
-		if err := s.store.dropReceipt(ctx, receipt.ID); err != nil {
-			return err
-		}
-		s.removeImages(receipt.Images, "过期的小票", receipt.ID) // 入账了的小票，图已经跟着账目走了（这里是空的）
-	}
-	if len(stale) > 0 {
-		s.logger.Info("清掉过期的小票", "receipts", len(stale))
+	s.removeImages(images, "过期的小票", "")
+	if dropped > 0 {
+		s.logger.Info("清掉过期的小票", "receipts", dropped, "images", len(images))
 	}
 	return nil
+}
+
+func (s *Service) pruneDeleted(ctx context.Context) error {
+	if s.keepDeleted <= 0 {
+		return nil
+	}
+	s.changing.Lock() // 和撤销、改图排开：正在放回去的图不能在这时候删掉文件
+	defer s.changing.Unlock()
+	before := s.now().Add(-s.keepDeleted)
+	purged, err := s.store.purgeDeleted(ctx, before)
+	if err != nil {
+		return err
+	}
+	images, err := s.store.expiredImages(ctx, before)
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for _, id := range images {
+		err := s.images.Remove(id)
+		if err == nil { // 文件删了才去掉记录：没删成的下次再删
+			err = s.store.forgetImage(ctx, id)
+		}
+		if err != nil {
+			failed = append(failed, fmt.Errorf("删图 %s: %w", id, err))
+		}
+	}
+	if purged > 0 || len(images) > 0 {
+		s.logger.Info("彻底删掉到期的账目、去掉的图", "expenses", purged, "images", len(images)-len(failed), "failed_images", len(failed))
+	}
+	return errors.Join(failed...)
 }
 
 // Upload 交一笔：1–MaxImages 张图（JPEG / PNG / WebP，按顺序：一张长小票分几段拍、小票加刷卡单……），存成 JPEG、
@@ -281,8 +321,10 @@ func (s *Service) Confirm(ctx context.Context, person, id string, draft Draft) (
 	if err != nil {
 		return Expense{}, err
 	}
-	expense.Images = receipt.Images
-	if err := s.store.confirm(ctx, receipt.ID, receipt.Revision, draft, expense); err != nil {
+	expense.Images, expense.ReceiptID = receipt.Images, receipt.ID
+	if err := s.record(ctx, person, changes.ActionCreated, expense.ID, func(tx *sql.Tx) error {
+		return confirmReceipt(ctx, tx, receipt.ID, receipt.Revision, draft, expense)
+	}); err != nil {
 		return Expense{}, err
 	}
 	s.poke()
@@ -308,7 +350,7 @@ func (s *Service) Create(ctx context.Context, person string, draft Draft) (Expen
 	if err != nil {
 		return Expense{}, err
 	}
-	if err := s.store.putExpense(ctx, expense); err != nil {
+	if err := s.record(ctx, person, changes.ActionCreated, expense.ID, func(tx *sql.Tx) error { return putExpense(ctx, tx, expense) }); err != nil {
 		return Expense{}, err
 	}
 	s.poke()
@@ -504,8 +546,8 @@ func (s *Service) Update(ctx context.Context, person, id string, draft Draft) (E
 	if err != nil {
 		return Expense{}, err
 	}
-	updated.ID, updated.Images, updated.CreatedAt = original.ID, original.Images, original.CreatedAt
-	if err := s.store.putExpense(ctx, updated); err != nil {
+	updated.ID, updated.Images, updated.ReceiptID, updated.CreatedAt = original.ID, original.Images, original.ReceiptID, original.CreatedAt
+	if err := s.record(ctx, person, changes.ActionUpdated, id, func(tx *sql.Tx) error { return putExpense(ctx, tx, updated) }); err != nil {
 		return Expense{}, err
 	}
 	s.index.Remove(vectorKey{person, id}) // 改账时库里的向量删掉了：按新的内容重算，旧的不再拿来比
@@ -513,19 +555,18 @@ func (s *Service) Update(ctx context.Context, person, id string, draft Draft) (E
 	return updated, nil
 }
 
-// Delete 删一笔账，原图跟着删。
+// Delete 删一笔账：哪里都不再算它，图和内容先留着、能撤销，满 keepDeleted 由 Prune 彻底删。
 func (s *Service) Delete(ctx context.Context, person, id string) error {
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	expense, err := s.Expense(ctx, person, id)
-	if err != nil {
+	if _, err := s.Expense(ctx, person, id); err != nil {
 		return err
 	}
-	if err := s.store.deleteExpense(ctx, id); err != nil {
+	now := s.now().UTC().Truncate(time.Second)
+	if err := s.record(ctx, person, changes.ActionDeleted, id, func(tx *sql.Tx) error { return markExpenseDeleted(ctx, tx, id, now) }); err != nil {
 		return err
 	}
-	s.index.Remove(vectorKey{expense.Person, id})
-	s.removeImages(expense.Images, "删掉的账目", id)
+	s.index.Remove(vectorKey{person, id})
 	return nil
 }
 
@@ -696,7 +737,7 @@ func randomID() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-// ErasePerson 删掉这个人的全部账目、小票（连原图）、自己加的分类（彻底删账号时用）。
+// ErasePerson 删掉这个人的全部账目（删掉了还没到期的也算）、小票（连原图）、自己加的分类、改动记录（彻底删账号时用）。
 func (s *Service) ErasePerson(ctx context.Context, person string) error {
 	images, err := s.store.erasePerson(ctx, person)
 	if err != nil {

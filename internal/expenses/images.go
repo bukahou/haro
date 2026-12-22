@@ -2,6 +2,7 @@ package expenses
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/attachments"
+	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/fieldissue"
 )
 
@@ -68,7 +70,7 @@ func (s *Service) storeImages(images [][]byte) ([]string, error) {
 // ImageIDs 是所有人的小票、账目记着的图片编号（核对哪些图片文件没有记录时用）。
 func (s *Service) ImageIDs(ctx context.Context) ([]string, error) { return s.store.imageIDs(ctx) }
 
-// removeImages 删掉这些图的文件（记录已经删了；删不掉的记一条警告，不挡主人的操作）。
+// removeImages 当场删掉这些图的文件（小票的、没存成的；记录已经删了，删不掉的记一条警告，不挡主人的操作）。
 func (s *Service) removeImages(images []string, what, owner string) {
 	for _, id := range images {
 		if err := s.images.Remove(id); err != nil {
@@ -208,7 +210,7 @@ func (s *Service) AddExpenseImage(ctx context.Context, person, id string, data [
 	return changed, err
 }
 
-// RemoveExpenseImage 从一笔账里去掉一张图（文件跟着删；一张都不剩也行）。
+// RemoveExpenseImage 从一笔账里去掉一张图（一张都不剩也行）：文件先留着、能撤销，满 keepDeleted 由 Prune 删。
 func (s *Service) RemoveExpenseImage(ctx context.Context, person, id, imageID string) (Expense, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
@@ -219,11 +221,7 @@ func (s *Service) RemoveExpenseImage(ctx context.Context, person, id, imageID st
 	if !slices.Contains(expense.Images, imageID) {
 		return Expense{}, ErrNotFound
 	}
-	changed, err := s.setExpenseImages(ctx, expense, slices.DeleteFunc(slices.Clone(expense.Images), func(image string) bool { return image == imageID }))
-	if err == nil {
-		s.removeImages([]string{imageID}, "去掉的图", id)
-	}
-	return changed, err
+	return s.setExpenseImages(ctx, expense, slices.DeleteFunc(slices.Clone(expense.Images), func(image string) bool { return image == imageID }))
 }
 
 // ReorderExpenseImages 给一笔账的图调顺序。
@@ -243,7 +241,9 @@ func (s *Service) ReorderExpenseImages(ctx context.Context, person, id string, o
 
 func (s *Service) setExpenseImages(ctx context.Context, expense Expense, images []string) (Expense, error) {
 	now := s.now().UTC().Truncate(time.Second)
-	if err := s.store.setExpenseImages(ctx, expense.ID, images, now); err != nil {
+	if err := s.record(ctx, expense.Person, changes.ActionUpdated, expense.ID, func(tx *sql.Tx) error {
+		return setExpenseImages(ctx, tx, expense.ID, images, now)
+	}); err != nil {
 		return Expense{}, err
 	}
 	expense.Images, expense.UpdatedAt = images, now

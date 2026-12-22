@@ -83,6 +83,8 @@ func (s *Service) runIndex(ctx context.Context) {
 
 // loadVectors 把库里这个模型的向量载入索引；读不出来时记警告、返回 false（下一次再载）。
 func (s *Service) loadVectors(ctx context.Context) bool {
+	s.changing.Lock() // 和改账、删账排开：旧内容的向量不能在它们之后又放回索引
+	defer s.changing.Unlock()
 	vectors, err := s.store.vectors(ctx, s.embedder.Model())
 	if err != nil {
 		s.logger.Warn("载入账目的向量失败：过一会儿再试", "err", err)
@@ -126,13 +128,23 @@ func (s *Service) indexPending(ctx context.Context) {
 				s.logger.Warn("这笔账算不了向量：按意思找不到它，按文字照样找得到", "expense", expense.ID, "chars", len([]rune(texts[i])), "err", failed[i])
 				vectors[i] = embedding.Placeholder()
 			}
-			if err := s.store.saveVector(ctx, expense.ID, model, vectors[i]); err != nil {
+			if err := s.keepVector(ctx, expense, model, vectors[i]); err != nil {
 				s.logger.Warn("存账目的向量失败", "expense", expense.ID, "err", err)
 				return
 			}
-			s.index.Put(vectorKey{expense.Person, expense.ID}, vectors[i])
 		}
 	}
+}
+
+// keepVector 存下一笔账的向量、放进索引；算的这段时间里主人改了、删了这笔账的不存，下一批按新的内容重算。
+func (s *Service) keepVector(ctx context.Context, indexed Expense, model string, vector []float32) error {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	saved, err := s.store.saveVector(ctx, indexed, model, vector)
+	if err == nil && saved {
+		s.index.Put(vectorKey{indexed.Person, indexed.ID}, vector)
+	}
+	return err
 }
 
 // byMeaning 是这个人意思上和 text 最像的几笔账的编号（最像的在前）。没配嵌入服务、或者等不到问句的向量时为空（只按文字找）。
