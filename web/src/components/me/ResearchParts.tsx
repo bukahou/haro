@@ -112,8 +112,8 @@ export function ResearchActions({ task, follow }: { task: ResearchTask; follow: 
           </Button>
         </div>
       )}
-      {/* 服务端说不行的原因，查完以后就不用再说了：看它现在的样子 */}
-      <StepNote trouble={isRunning(task) || trouble?.trouble.kind !== "problem" ? trouble?.trouble : undefined} said={[adding ? task.add_condition?.reason : null]} onRecheck={() => void read(task.task_id)} />
+      {/* 查完以后不用再说刚才那一步没做成：看它现在的样子 */}
+      <StepNote trouble={isRunning(task) || trouble?.trouble.kind === "unsure" ? trouble?.trouble : undefined} said={[adding ? task.add_condition?.reason : null]} onRecheck={() => void read(task.task_id)} />
     </>
   );
 }
