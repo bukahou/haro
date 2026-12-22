@@ -179,10 +179,13 @@ func TestRegenerateReplacesTheLastAnswer(t *testing.T) {
 	if err := c.store.SaveTurnVector(t.Context(), "主人", 2, "m", "旧", []float32{1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.store.ReplaceGenerated(t.Context(), "主人", nil, 2, time.Now(), nil, time.Now()); err != nil {
+	merged, err := c.store.TurnsToMerge(t.Context(), "主人", 0, 10)
+	if err != nil || len(merged) != 2 {
+		t.Fatal(merged, err)
+	}
+	if err := c.store.ReplaceGenerated(t.Context(), "主人", nil, merged, nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	started := time.Now()
 	text, done, outcome := c.revise(brain.Regenerate, 2)
 	if text != "新的回答：橘子。" || done.Status != realtimeproto.StatusCompleted || outcome != (brain.RevisionOutcome{Changed: true}) {
 		t.Fatalf("%q %+v %+v", text, done, outcome)
@@ -217,14 +220,30 @@ func TestRegenerateReplacesTheLastAnswer(t *testing.T) {
 	if vectors, _ := c.store.TurnVectors(t.Context(), "m"); len(vectors) != 0 {
 		t.Errorf("旧的向量要重算：%v", vectors)
 	}
-	if pool, _ := c.store.BackstoryOf(t.Context(), "主人"); pool.MergedSeq != 1 {
-		t.Errorf("已经并进背景记录的，下次照新的再并：%d", pool.MergedSeq)
+	remerged := func() []conversationstore.FoundTurn {
+		t.Helper()
+		pool, _ := c.store.BackstoryOf(t.Context(), "主人")
+		again, err := c.store.TurnsToMerge(t.Context(), "主人", pool.MergedSeq, 10)
+		if err != nil || pool.MergedSeq != 2 {
+			t.Fatal(pool, err)
+		}
+		return again
 	}
-	if err := c.store.ReplaceGenerated(t.Context(), "主人", nil, 2, started, nil, time.Now()); err != nil { // 换之前读的那几轮，这时才写回
+	if again := remerged(); len(again) != 1 || again[0].Seq != 2 || lastText(again[0].Messages) != "新的回答：橘子。" {
+		t.Errorf("已经并进背景记录的，只把这一轮照新的再并：%+v", again)
+	}
+	if err := c.store.ReplaceGenerated(t.Context(), "主人", nil, merged, nil, time.Now()); err != nil { // 换之前读的那几轮，这时才写回
 		t.Fatal(err)
 	}
-	if pool, _ := c.store.BackstoryOf(t.Context(), "主人"); pool.MergedSeq != 1 {
-		t.Errorf("并进去的是换掉的那份，不算并过：%d", pool.MergedSeq)
+	again := remerged()
+	if len(again) != 1 || again[0].Seq != 2 {
+		t.Fatalf("并进去的是换掉的那份，不算并过：%+v", again)
+	}
+	if err := c.store.ReplaceGenerated(t.Context(), "主人", nil, again, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if again := remerged(); len(again) != 0 {
+		t.Errorf("照新的并过了，不再并：%+v", again)
 	}
 	c.say("第三句")
 	if texts := userTexts(c.model.LastRequest()); !slices.Equal(texts, []string{"第一句", "第二句", "第三句"}) {

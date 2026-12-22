@@ -42,7 +42,7 @@ func (c answerColumns) values() (at time.Time, cost *money.Amount) {
 // previous 是换掉的那份（nil = 不留旧版本，例如接着写）。
 //   - 完整记录里这个编号已经是另一轮、或者没有这一轮：什么都不改，返回错误；
 //   - 换掉的那份存成旧版本，最多留 brain.MaxAnswerVersions 份，多了去掉最旧的；
-//   - 算好的向量删掉（马上会按新的重算）；已经并进背景记录的，退回到这一轮之前，下次照新的再并一次。
+//   - 算好的向量删掉（马上会按新的重算）；已经并进背景记录的，记下要照新的再并这一轮（后面并过的不重来，见 ReplaceGenerated）。
 func (s *SQLiteStore) ReviseTurn(record brain.ConversationRecord, seq int, previous *brain.ConversationTurn) error {
 	revised := record.Turn(seq)
 	if revised == nil {
@@ -78,7 +78,8 @@ func (s *SQLiteStore) ReviseTurn(record brain.ConversationRecord, seq int, previ
 	if _, err := tx.ExecContext(ctx, `DELETE FROM transcript_vectors WHERE person = ? AND seq = ?`, record.Person, seq); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE backstory_state SET merged_seq = ? WHERE person = ? AND merged_seq >= ?`, seq-1, record.Person, seq); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE transcript SET remerge = 1 WHERE person = ? AND seq = ? AND remerge = 0
+		AND seq <= (SELECT merged_seq FROM backstory_state b WHERE b.person = transcript.person)`, record.Person, seq); err != nil {
 		return err
 	}
 	return tx.Commit()
