@@ -180,7 +180,7 @@ type ServerSettings struct {
 	StrongLLMVisionMode string `env:"HARO_STRONG_LLM_VISION_MODE" envDefault:"expert"`
 
 	// 费用：用量账本与上限。每笔按原始币种记（服务商按美元收费），上限和念给主人的金额用默认货币，换算用每天的参考汇率；
-	// 云端模型的单价来自公共的模型价格目录（启动时拉取，见 pricecatalog）。
+	// 云端模型的单价来自公共的模型价格目录（启动时拉取、每天重拉，见 pricecatalog）。
 	// 用量账本（SQLite 文件）：上限按账本合计，空 = 只在内存里、重启清零 ⇒ 设了月度上限（用到云端模型时必须设）就必须设它
 	UsageDB string `env:"HARO_USAGE_DB"`
 	// 花费、账号的库文件不见了（或是空的）、别的库里却有数据时不启动（多半是换错了卷、没拷全、还原到一半）；
