@@ -197,6 +197,12 @@ type SpeechSynthesizer interface {
 	Synthesize(ctx context.Context, utterance Utterance) iter.Seq2[realtimeproto.PCMAudio, error]
 }
 
+// SynthesisAvailable 是能提前说「现在合成不了」的语音合成（可选的能力）：刚才用不了、还没到再试的时候返回原因，别的时候返回 nil。
+// 会话据此不白问一次模型 —— 回答念不出来，主人听不到，还照样花钱。
+type SynthesisAvailable interface {
+	Unavailable() error
+}
+
 // Utterance 是要合成的一句话：文字（情绪标记已取出）+ 情绪。用什么语言念由语音合成自己从文字判断。
 // 情绪怎么体现由各语音合成实现决定（GPT-SoVITS 选参考录音；不支持情绪的实现忽略它）。
 type Utterance struct {

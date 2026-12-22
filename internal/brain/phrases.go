@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// 不经模型、直接念给主人的话：模型用不了时的说明（连不上、额度用完、账本读不出、模型拒答）。每种语言一份，
+// 不经模型、直接念给主人的话：模型用不了时的说明（连不上、不收请求、出错、额度用完、账本读不出、模型拒答）。每种语言一份，
 // 按主人最近一句话识别出的语种选；程序里带一份（phrases.json），部署时可以用文件换掉。
 
 // 话的键（SpokenError.Phrase 交的就是它们）。话里的 {名字} 换成交过来的值。
@@ -22,6 +22,8 @@ const (
 	PhraseNoAnswer          = "no_answer"           // 模型一个字都没说就结束了
 	PhraseNoAnswerDone      = "no_answer_done"      // 同上，但这一轮调用过工具
 	PhraseModelUnavailable  = "model_unavailable"   // {time}：连不上云端的模型（最低能力：说明状态，顺带报时）
+	PhraseModelRefused      = "model_refused"       // 模型服务不收请求：再说一次也没用，要看账户、设置
+	PhraseAnswerFailed      = "answer_failed"       // 模型出了别的错：没能答完（可能已经说了一半）
 	// {spent} {limit} {raise}：每月总费用到上限，可以口头临时提高 {raise} 日元
 	PhraseOverMonthlyBudgetRaisable = "over_monthly_budget_raisable"
 	PhraseConfirmCapRaise           = "confirm_cap_raise"  // {raise}：问主人要不要临时提高上限
@@ -38,7 +40,8 @@ const (
 )
 
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily,
-	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerDone, PhraseModelUnavailable, PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
+	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerDone, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
+	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback}
 
 // Phrases 是每种语言的固定的话：语种（识别给的，例如 zh、ja、en）→ 键 → 话。Default 是没有这种语言时用的。

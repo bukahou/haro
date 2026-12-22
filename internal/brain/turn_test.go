@@ -133,18 +133,16 @@ func TestInterruptedDuringToolsLeavesNoDanglingCall(t *testing.T) {
 	}
 }
 
-// 工具做完后模型出错：这一轮照样记下工具往来，回答记成出错没说出来；response.done 是失败。
+// 工具做完后模型出错：这一轮照样记下工具往来，回答记成念给主人的那句说明。
 func TestToolDoneThenModelFailsIsRemembered(t *testing.T) {
 	model := braintest.NewModel(t, searchCarSpot, braintest.Reply{Err: errors.New("503")}, braintest.Say("在C3。"))
 	k := newToolTalker(t, model, &fakeToolbox{})
 
-	if done := braintest.Done(t, k.ask("我的车停在哪了？")); done.Status != realtimeproto.StatusFailed {
-		t.Fatalf("应是失败：%+v", done)
-	}
+	told := k.say("我的车停在哪了？")
 	k.say("再说一遍")
 	history := withoutSynthetic(model.LastRequest().Messages)
-	if got := roles(history); len(got) != 5 || history[2].Text != "车停在C3的7号位" || history[3].Text != brain.FailedBeforeSpeaking {
-		t.Errorf("出错的那一轮应留下工具往来，回答记成出错：%v %+v", got, history)
+	if got := roles(history); len(got) != 5 || history[2].Text != "车停在C3的7号位" || history[3].Text != told || told == "" {
+		t.Errorf("出错的那一轮应留下工具往来和说出来的那句：%v %+v", got, history)
 	}
 }
 

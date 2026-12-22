@@ -147,9 +147,11 @@ func connectServices(ctx context.Context, settings config.ServerSettings, logger
 	if _, err := llm.ParseToolCallIDStyle(settings.CloudLLMToolCallIDs); err != nil {
 		return deps, fmt.Errorf("HARO_CLOUD_LLM_TOOL_CALL_IDS: %w", err)
 	}
-	if deps.synthesis, err = buildSynthesizer(settings, deps.httpClient, logger); err != nil {
+	synthesizer, err := buildSynthesizer(settings, deps.httpClient, logger)
+	if err != nil {
 		return deps, err
 	}
+	deps.synthesis = speech.NewGuardedSynthesizer(synthesizer, speech.DefaultGuardTiming, logger)
 	deps.streaming = speech.NewRealtimeTranscriptionClient(settings.ASRURL)
 	logger.Info("语音识别：haro-asr", "url", settings.ASRURL)
 

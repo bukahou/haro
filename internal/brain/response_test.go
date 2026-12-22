@@ -3,6 +3,7 @@ package brain_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -12,13 +13,12 @@ import (
 	"github.com/bukahou/haro/internal/realtimeproto"
 )
 
-// 模型的流结束了却没说为什么停（StopUnknown）：不当成说完，这一轮按生成失败收尾；下一轮照常回答。
+// 模型的流结束了却没说为什么停（StopUnknown）：不当成说完，念一句出错了；下一轮照常回答。
 func TestAnswerWithoutStopReasonIsAFailure(t *testing.T) {
 	model := braintest.NewModel(t, braintest.Reply{Chunks: []string{"从前有座山，"}, NoStop: true}, braintest.Say("好的。"))
 	k := newTestTalker(t, model, fakeSynthesizer{})
-	if done := braintest.Done(t, k.ask("讲个故事")); done.Status != realtimeproto.StatusFailed ||
-		done.Reason != realtimeproto.ReasonGenerationFailed {
-		t.Errorf("没说为什么停应按生成失败收尾：%+v", done)
+	if spoken := k.say("讲个故事"); !strings.HasSuffix(spoken, "刚才出错了，没能答完。你再说一次好吗？") {
+		t.Errorf("没说为什么停不能当成说完：%q", spoken)
 	}
 	if spoken := k.say("然后呢"); spoken != "好的。" {
 		t.Errorf("下一轮应照常回答：%q", spoken)

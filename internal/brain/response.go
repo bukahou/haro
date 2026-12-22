@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -144,6 +145,10 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	if !hasSpokenText(job.text) && !s.parts.TextOnly { // 听到的只有标点 = 没听清；打字时「？」「👍」是主人真的发的
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonEmptyTranscript}
 	}
+	if err := s.synthesisUnavailable(); err != nil { // 念不出来：不白问一次模型，终端马上响一声
+		s.logger.Warn("语音合成现在用不了：这句不问模型，由终端响一声", "item", job.item, "err", err)
+		return s.failed(realtimeproto.ReasonSynthesisFailed, "语音合成", err)
+	}
 	// 画面不直接附在这句话上：模型需要看时调用 look_at_camera，闲聊时手里就没有画面
 	record := newTurnRecord(job.text)
 	record.voiceVerified = job.speakerChecked && s.parts.Residents.verified(job.speaker)
@@ -178,33 +183,11 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 	case ctx.Err() != nil:
 		s.closeTurn(record, turnInterrupted)
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusCancelled}
-	case err != nil && errors.Is(err, ErrModelUnavailable) && answer == "" && record.executedTools() == 0:
-		// 最低能力（第 7 段）：连不上就不调用任何模型，念一句固定的话：连不上 + 现在的时间（报时是顺带给的，不用判断主人问的是什么）
-		s.logger.Warn("连不上模型服务：告诉主人，顺带报时", "err", LogModelError(ctx, err))
-		s.mu.Lock()
-		language := s.language
-		s.mu.Unlock()
-		return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, PhraseModelUnavailable,
-			map[string]string{"time": time.Now().Format("15:04")}))
-	case err != nil && errors.Is(err, ErrMonthlyCapReached) && answer == "" && record.executedTools() == 0 && s.canRaiseMonthlyCap():
-		return s.answerOverBudget(ctx, record, err) // 上限到了：不回答，但主人可以口头临时提高（第 7 段）
-	case err != nil:
-		var spoken SpokenError
-		if errors.As(err, &spoken) && answer == "" && record.executedTools() == 0 { // 例如额度用完了：直接告诉主人
-			s.logger.Warn("模型不可用，告诉主人原因", "err", LogModelError(ctx, err))
-			key, values := spoken.Phrase()
-			s.mu.Lock()
-			language := s.language
-			s.mu.Unlock()
-			return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, key, values))
-		}
-		s.logger.Warn("模型没答成", "tools_done", record.executedTools(), "err", LogModelError(ctx, err))
-		reason := realtimeproto.ReasonGenerationFailed
-		if refusedByService(err) {
-			reason = realtimeproto.ReasonModelRefused
-		}
+	case errors.Is(err, errSynthesisFailed): // 念不出话：终端响一声（原因 speakUtterance 已经写进日志）
 		s.closeTurn(record, turnFailed)
-		return s.failed(reason, "生成回答", err)
+		return s.failed(realtimeproto.ReasonSynthesisFailed, "生成回答", err)
+	case err != nil:
+		return s.modelFailed(ctx, record, answer == "", err)
 	}
 	if answer == "" && !record.endConversation { // 思考把输出上限用完了，或者模型给了空的回答：不能让主人干等一场什么都听不到
 		s.logger.Warn("模型一个字都没说就结束了：告诉主人没答上来", "truncated", record.truncated, "tools_done", record.executedTools())
@@ -255,7 +238,7 @@ func (s *Session) speakFixedReply(ctx context.Context, round int, text string) r
 		if ctx.Err() != nil {
 			return realtimeproto.ResponseDone{Status: realtimeproto.StatusCancelled}
 		}
-		return s.failed(realtimeproto.ReasonSynthesisFailed, "语音合成", err)
+		return s.failed(realtimeproto.ReasonSynthesisFailed, "念固定的话", err)
 	}
 	return realtimeproto.ResponseDone{Status: realtimeproto.StatusCompleted}
 }
@@ -300,12 +283,12 @@ func (s *Session) speakAnswer(ctx context.Context, history []ChatMessage, input 
 	sentences := make(chan sentence, 4)
 	var answer strings.Builder
 	var usage *ReplyUsage
+	var generation error // 模型出的错不取消合成：已经切好的几句先念完，再说明出了什么事
 
 	group.Go(func() error {
 		defer close(sentences)
-		var err error
-		usage, err = s.generateSentences(groupCtx, history, input, view, sentences, &answer, record)
-		return err
+		usage, generation = s.generateSentences(groupCtx, history, input, view, sentences, &answer, record)
+		return nil
 	})
 	group.Go(func() error {
 		index := 0
@@ -323,8 +306,8 @@ func (s *Session) speakAnswer(ctx context.Context, history []ChatMessage, input 
 		}
 		return nil
 	})
-	err := group.Wait()
-	return strings.TrimSpace(answer.String()), usage, err
+	err := group.Wait() // 只有合成会让它出错；合成出错时生成随之取消，generation 是那次取消
+	return strings.TrimSpace(answer.String()), usage, cmp.Or(err, generation)
 }
 
 // generateSentences 拉取模型的流式输出，切好的句子（带段号）写进 sentences。
@@ -682,7 +665,7 @@ func (s *Session) speakUtterance(ctx context.Context, index, round int, utteranc
 	recordSpanError(span, err)
 	if err != nil && ctx.Err() == nil {
 		s.logger.Error("语音合成失败", "index", index, "text", logText(s.privateLog(), utterance.Text), "err", err)
-		return err
+		return fmt.Errorf("%w: %w", errSynthesisFailed, err)
 	}
 	s.logger.Info("合成一句", "index", index, "emotion", emotionLabel(utterance.Emotion),
 		"first_chunk", firstChunk.Round(time.Millisecond), "elapsed", since(started), "audio", total)
