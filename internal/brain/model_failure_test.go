@@ -73,6 +73,32 @@ func spokenPhrase(t *testing.T, phrases brain.Phrases, err brain.SpokenError) st
 	return phrases.Say("zh", key, values)
 }
 
+// 打字：查完再问时到了额度，照样把那句说给主人（只说「出错了」的话，再说一次还是不行）；别的出错交给 App 显示原因。
+func TestTextTurnTellsSpeakableFailures(t *testing.T) {
+	phrases, err := brain.LoadPhrases("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		err    error
+		text   string
+		status realtimeproto.ResponseStatus
+		reason realtimeproto.ResponseReason
+	}{
+		"到额度": {capReached{}, spokenPhrase(t, phrases, capReached{}), realtimeproto.StatusCompleted, ""},
+		"出错":  {errors.New("坏了"), "", realtimeproto.StatusFailed, realtimeproto.ReasonGenerationFailed},
+		"账户":  {brain.ErrModelRefused, "", realtimeproto.StatusFailed, realtimeproto.ReasonModelRefused},
+	} {
+		session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: braintest.NewModel(t, searchCarSpot, braintest.Reply{Err: c.err})}),
+			Tools: &fakeToolbox{}, TextOnly: true}, brain.Options{}, quiet)
+		events := textTurn(t, session, "车停哪了", "主人")
+		if done := braintest.Done(t, events); done.Status != c.status || done.Reason != c.reason || braintest.Transcript(events) != c.text {
+			t.Errorf("%s：%+v %q", name, done, braintest.Transcript(events))
+		}
+		_ = session.Close()
+	}
+}
+
 // 合成坏了（连同念说明的那句）：以「合成出错」结束，由终端响一声；模型出的错和合成出的错分得开。
 func TestSynthesisFailureReason(t *testing.T) {
 	for name, reply := range map[string]braintest.Reply{"模型是好的": braintest.Say("好的。"), "模型也出错": {Err: errors.New("503")},

@@ -76,7 +76,7 @@ func (p *PiperHTTPSynthesizer) synthesizeWhole(ctx context.Context, sentence str
 		return realtimeproto.PCMAudio{}, fmt.Errorf("piper 的回答超过 %d 字节（一句话的 WAV 到不了这么大）", maxPiperResponseBytes)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return realtimeproto.PCMAudio{}, &statusError{service: "piper", code: resp.StatusCode, detail: string(body[:min(len(body), 200)])}
+		return realtimeproto.PCMAudio{}, fmt.Errorf("piper 返回 %d: %.200s", resp.StatusCode, body)
 	}
 	return pcmwav.Decode(body)
 }

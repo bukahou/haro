@@ -197,7 +197,7 @@ type SpeechSynthesizer interface {
 	Synthesize(ctx context.Context, utterance Utterance) iter.Seq2[realtimeproto.PCMAudio, error]
 }
 
-// SynthesisAvailable 是能提前说「现在合成不了」的语音合成（可选的能力）：刚才用不了、还没到再试的时候返回原因，别的时候返回 nil。
+// SynthesisAvailable 是能提前说「现在合成不了」的语音合成（可选的能力）：刚才不回答、还没到再试的时候返回原因，别的时候返回 nil。
 // 会话据此不白问一次模型 —— 回答念不出来，主人听不到，还照样花钱。
 type SynthesisAvailable interface {
 	Unavailable() error

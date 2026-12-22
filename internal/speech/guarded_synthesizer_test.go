@@ -3,11 +3,11 @@ package speech
 import (
 	"context"
 	"errors"
+	"io"
 	"iter"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,30 +82,26 @@ func TestSilentSynthesisIsNotWaitedFor(t *testing.T) {
 	}
 }
 
-// 哪些算合成服务用不了（歇一会儿再试）：连不上、服务自己报错；这一句的问题（4xx、空句）、主人打断不算。
+// 只有白等了一场才歇：连不上、服务报错都是马上就知道的，下一句照样去试（服务一好就好）；主人打断也不算。
 func TestWhatPausesSynthesis(t *testing.T) {
 	refused := httptest.NewServer(http.NotFoundHandler())
 	refused.Close()
-	answering := func(status int) string {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			http.Error(w, strings.Repeat("这不是声音。", 20), status)
-		}))
-		t.Cleanup(server.Close)
-		return server.URL
-	}
+	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "模型没加载", http.StatusServiceUnavailable)
+	}))
+	defer failing.Close()
+	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer silent.Close()
 	for name, c := range map[string]struct {
-		url, text string
-		pauses    bool
-	}{
-		"连不上":  {refused.URL, "你好。", true},
-		"服务报错": {answering(503), "你好。", true},
-		"这句不收": {answering(400), "你好。", false},
-		"空句":   {answering(200), " ", false},
-		"不是声音": {answering(200), "你好。", false},
-	} {
+		url    string
+		pauses bool
+	}{"连不上": {refused.URL, false}, "服务报错": {failing.URL, false}, "不回答": {silent.URL, true}} {
 		for _, backend := range synthesisBackends {
-			guarded := guard(backend.build(c.url, time.Second, http.DefaultClient), GuardTiming{FirstAudio: time.Second, RetryAfter: time.Minute})
-			if _, err := synthesize(guarded, c.text); err == nil {
+			guarded := guard(backend.build(c.url, time.Minute, http.DefaultClient), GuardTiming{FirstAudio: 100 * time.Millisecond, RetryAfter: time.Minute})
+			if _, err := synthesize(guarded, "你好。"); err == nil {
 				t.Errorf("%s（%s）：应报错", name, backend.name)
 			}
 			if paused := guarded.Unavailable() != nil; paused != c.pauses {

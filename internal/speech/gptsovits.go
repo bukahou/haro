@@ -182,7 +182,7 @@ func (g *GPTSoVITSSynthesizer) post(ctx context.Context, utterance brain.Utteran
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, &statusError{service: "gpt-sovits", code: resp.StatusCode, detail: string(detail)}
+		return nil, fmt.Errorf("gpt-sovits 返回 %d: %s", resp.StatusCode, detail)
 	}
 	return resp, nil
 }

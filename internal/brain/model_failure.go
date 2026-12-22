@@ -18,7 +18,7 @@ import (
 // errSynthesisFailed 标出这一轮是语音合成出的错（和模型出的错分开）。
 var errSynthesisFailed = errors.New("语音合成出错")
 
-// synthesisUnavailable 是现在念不出话的原因（合成刚才用不了、还没到再试的时候）；念得出来、这台终端不用念（没有音箱、打字）时为 nil。
+// synthesisUnavailable 是现在念不出话的原因（合成刚才不回答、还没到再试的时候）；念得出来、这台终端不用念（没有音箱、打字）时为 nil。
 func (s *Session) synthesisUnavailable() error {
 	s.mu.Lock()
 	noSpeaker := s.noSpeaker
