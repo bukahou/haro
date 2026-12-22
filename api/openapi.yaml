@@ -3681,6 +3681,9 @@ components:
         todo_notes_max_chars:
           type: integer
           description: 要办的备注最多几个字
+        research_condition_max_chars:
+          type: integer
+          description: 给调查补的一句条件最多几个字（addResearchCondition，0.29.0）
         expense_keep_deleted_days:
           type: integer
           nullable: true

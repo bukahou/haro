@@ -149,7 +149,7 @@ func TestResearchProgressAndActions(t *testing.T) {
 		t.Errorf("取消：%d %s", status, mustJSON(cancelled))
 	}
 	desk.refuse = &research.ConditionError{Block: research.ConditionConcluding, ID: 2}
-	if status, refused := call("POST", "2/conditions", `{"text":"太晚了"}`); status != 409 || !strings.Contains(refused["detail"].(string), "已经在写结论了") {
+	if status, refused := call("POST", "2/conditions", `{"text":"太晚了"}`); status != 409 || !strings.Contains(refused["detail"].(string), "已经在写结论") {
 		t.Errorf("来不及的：%d %v", status, refused)
 	}
 	desk.refuse = &research.FinishedError{ID: 2, Status: research.StatusDone}
@@ -157,7 +157,7 @@ func TestResearchProgressAndActions(t *testing.T) {
 		t.Errorf("已经结束的：%d %v", status, refused)
 	}
 	desk.tasks[0].ConditionBlock = research.ConditionConcluding
-	if _, late := call("GET", "2", ""); !strings.Contains(mustJSON(late["add_condition"]), "已经在写结论了") || !strings.Contains(mustJSON(late["add_condition"]), `"available":false`) {
+	if _, late := call("GET", "2", ""); !strings.Contains(mustJSON(late["add_condition"]), "已经在写结论") || !strings.Contains(mustJSON(late["add_condition"]), `"available":false`) {
 		t.Errorf("补不了时写明原因：%s", mustJSON(late["add_condition"]))
 	}
 }

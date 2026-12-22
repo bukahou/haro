@@ -252,7 +252,7 @@ func (r *Runner) AddCondition(ctx context.Context, person string, id int64, cond
 		return Task{}, &ConditionError{Block: ConditionFinished, ID: id}
 	}
 	live.pending = append(live.pending, condition)
-	r.logger.Info("调查补了条件", "id", id, "condition", brain.LogText(ctx, condition), "step", live.progress.Step)
+	r.logger.Info("调查补了条件", "id", id, "chars", utf8.RuneCountInString(condition), "step", live.progress.Step)
 	task.Conditions = append(task.Conditions, condition)
 	task.Progress = new(live.progress)
 	return task, nil
@@ -331,6 +331,9 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 		r.mu.Unlock()
 	}()
 	live := r.liveOf(id)
+	if live == nil { // 不是 Start 派的（现在没有）：照样查，只是没人补得了条件
+		live = newLiveTask()
+	}
 	live.mu.Lock() // 排队时补的条件都在账本里了：和读任务连在一起，不会再交一遍
 	task, err := r.store.Get(ctx, id)
 	live.pending = nil

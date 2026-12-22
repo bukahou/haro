@@ -32,6 +32,8 @@ export interface Limits {
   todo_title_max_chars: number;
   /** 要办的备注最多几个字 */
   todo_notes_max_chars: number;
+  /** 给调查补的一句条件最多几个字（addResearchCondition，0.29.0） */
+  research_condition_max_chars?: number;
   /**
      * 删掉的账目（和从账目里去掉的图）这么多天内能找回，之后彻底删掉；null = 一直留着，或者没开记账
      * @nullable

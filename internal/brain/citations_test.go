@@ -128,3 +128,26 @@ func TestCitationsAreNotSpoken(t *testing.T) {
 		t.Errorf("出处 %+v，分段 %+v", sources, passages)
 	}
 }
+
+// 前台查到一半交给强模型接手：两边引用到的都记在这一轮里，用一套编号。
+func TestCitedSourcesAcrossHandoff(t *testing.T) {
+	front := citing("我查过。", "甲说便宜。", pageA)
+	front.ToolCalls = askStronger.ToolCalls
+	store, err := conversationstore.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "conversations.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	k := newTalker(t, brain.Components{Front: brain.Agent{Model: braintest.NewModel(t, front)}, Synthesizer: fakeSynthesizer{}, Tools: &fakeToolbox{},
+		Conversations: brain.NewConversationBook(store, brain.Options{}, quiet),
+		Handoff:       brain.Handoff{Agent: strongAgent(braintest.NewModel(t, citing("再想想，", "乙更便宜。", pageB, pageA)), 4), OnCorrection: true}}, brain.Options{})
+	k.say("不对")
+	record, _, err := store.LoadConversation(brain.SharedPerson, brain.VoiceThread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages := record.History[0].Messages
+	if got := citedTexts(messages); !reflect.DeepEqual(got, []string{"甲说便宜。", "乙更便宜。"}) || !reflect.DeepEqual(brain.CitedSources(messages), []brain.Source{pageA, pageB}) {
+		t.Errorf("引用的文字 %q，出处 %+v", got, brain.CitedSources(messages))
+	}
+}
