@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -34,15 +33,16 @@ func webReadTool(server *mcp.Server, searcher WebSearcher, meter SearchMeter, pa
 			var urls []string
 			seen := seenIn(ctx, nil)
 			for _, raw := range in.URLs {
+				address, allowed := seen.openable(raw)
 				switch {
 				case !isWebAddress(raw):
 					out.NotRead = append(out.NotRead, notReadPage{URL: raw, Reason: "不是 http / https 的网址"})
-				case !seen.allows(raw):
+				case !allowed:
 					out.NotRead = append(out.NotRead, notReadPage{URL: raw, Reason: "搜索结果里没有、主人也没写过这个网址：不打开。先搜索，再读结果里的网址"})
 				case len(urls) >= webReadMaxPages:
 					out.NotRead = append(out.NotRead, notReadPage{URL: raw, Reason: fmt.Sprintf("一次最多读 %d 页：要的话再读一次", webReadMaxPages)})
 				default:
-					urls = append(urls, raw)
+					urls = append(urls, address)
 				}
 			}
 			if len(urls) == 0 {
@@ -61,7 +61,7 @@ func webReadTool(server *mcp.Server, searcher WebSearcher, meter SearchMeter, pa
 			}
 			missing := slices.Clone(urls) // 要读的里，搜索服务一个字没提的
 			for _, page := range pages {
-				missing = slices.DeleteFunc(missing, func(raw string) bool { return addressKey(raw) == addressKey(page.URL) })
+				missing = slices.DeleteFunc(missing, func(raw string) bool { return sameAddress(raw, page.URL) })
 				if page.Error != "" {
 					out.NotRead = append(out.NotRead, notReadPage{URL: page.URL, Reason: page.Error})
 					continue
@@ -78,8 +78,17 @@ func webReadTool(server *mcp.Server, searcher WebSearcher, meter SearchMeter, pa
 
 // isWebAddress：解析得出、是 http / https、有主机名的网址。
 func isWebAddress(raw string) bool {
-	address, err := url.Parse(strings.TrimSpace(raw))
-	return err == nil && (address.Scheme == "http" || address.Scheme == "https") && address.Host != ""
+	_, _, ok := addressKey(raw)
+	return ok
+}
+
+// sameAddress 判断两个写法是不是同一个网址（# 后面的不看）。
+func sameAddress(a, b string) bool {
+	a, _, _ = strings.Cut(a, "#")
+	b, _, _ = strings.Cut(b, "#")
+	keyA, _, okA := addressKey(a)
+	keyB, _, okB := addressKey(b)
+	return okA && okB && keyA == keyB
 }
 
 type readWebPagesInput struct {

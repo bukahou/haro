@@ -36,6 +36,7 @@ type Calendar interface {
 	Update(ctx context.Context, person, id string, input calendar.Input, scope calendar.Scope) (calendar.Event, error)
 	Delete(ctx context.Context, person, id string, scope calendar.Scope) error
 	Occurrences(ctx context.Context, person string, from, to time.Time) ([]calendar.Occurrence, error)
+	Location() *time.Location
 	PhoneAlerts(ctx context.Context, person string, until time.Time) ([]calendar.PhoneAlert, error)
 	Sync(ctx context.Context, person, calendarID, name string, events []calendar.SyncedEvent) (calendar.SyncResult, error)
 	Unsync(ctx context.Context, person, calendarID string) error
@@ -110,9 +111,24 @@ func (s *Server) ListOccurrences(ctx context.Context, request appapi.ListOccurre
 	out := appapi.ListOccurrences200JSONResponse{}
 	for _, occurrence := range occurrences {
 		out = append(out, appapi.Occurrence{Event: eventOf(occurrence.Event), Start: occurrence.Start, End: occurrence.End,
-			Recurring: occurrence.Event.Rule != ""})
+			Recurring: occurrence.Event.Rule != "", TruncationNote: s.truncationNote(ctx, occurrence)})
 	}
 	return out, nil
+}
+
+// truncationNote 是「某某次数太多，只列到哪天」：只有后面的没给的那条日程、列出来的最后一次上有。
+func (s *Server) truncationNote(ctx context.Context, occurrence calendar.Occurrence) *string {
+	if !occurrence.RestOmitted {
+		return nil
+	}
+	start := occurrence.Start.In(s.opts.Calendar.Location())
+	if occurrence.Event.AllDay { // 全天的只有日期（存成那天的 0 点 UTC）
+		start = occurrence.Start.UTC()
+	}
+	language := s.languageOf(ctx)
+	note := s.texts.say(language, "calendar.listed_until", map[string]string{"title": occurrence.Event.Title,
+		"date": start.Format(s.texts.say(language, "calendar.date_layout", nil))})
+	return &note
 }
 
 // ListHolidays 实现 appapi.StrictServerInterface。按账号设的节假日国家（和告诉 haro 的是同一个）；不要日历开着。

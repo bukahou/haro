@@ -245,7 +245,7 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 // 万一服务端在这一轮中途重启，下次读到它照实接进历史（做过的工具不会丢）。
 func (s *Session) keepOpenTurn(record *turnRecord) {
 	s.currentConversation().keepOpenTurn(record.turn, ConversationTurn{At: record.startedAt, Via: s.via(), TerminalID: s.parts.TerminalID,
-		Messages: record.messages(turnRestarted, restartedUnfinished)})
+		Messages: record.messages(turnRestarted, restartedUnfinished), ResultsWithheld: record.resultsWithheld})
 }
 
 func endingLabel(ending turnEnding) string {

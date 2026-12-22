@@ -3,6 +3,7 @@ package brain_test
 import (
 	"context"
 	"errors"
+	"iter"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -136,6 +137,54 @@ func TestVoiceTurnCutByShutdownIsKept(t *testing.T) {
 	turns, _ := store.ThreadTurns(t.Context(), "主人", "", 0, 10)
 	if len(turns) != 1 || turns[0].Messages[len(turns[0].Messages)-1].Text != "从前有座山。" {
 		t.Errorf("存下的：%+v", turns)
+	}
+}
+
+// 答完了、声音全发出去了，终端还在放的时候断线：历史只留按时间最多放到的那几句，和答到一半断线一样；重新读出来也是。
+// 终端报了播完、或者时间早就够放完的，整段都算听到了。
+func TestVoiceTurnCutWhileStillPlayingIsKept(t *testing.T) {
+	const story = "从前有座山。山里有座庙。庙里有个和尚。"
+	for name, c := range map[string]struct {
+		sentence time.Duration // 一句放多久
+		events   []realtimeproto.ClientEvent
+		wait     time.Duration // 断线前等多久
+		want     string
+	}{
+		"刚开始放":  {time.Minute, []realtimeproto.ClientEvent{realtimeproto.HaroPlaybackStarted{}}, 0, "从前有座山。"},
+		"放到第二句": {200 * time.Millisecond, []realtimeproto.ClientEvent{realtimeproto.HaroPlaybackStarted{}}, 250 * time.Millisecond, "从前有座山。山里有座庙。"},
+		"还没开始放": {time.Minute, nil, 0, "从前有座山。"},
+		"报了播完":  {time.Minute, []realtimeproto.ClientEvent{realtimeproto.HaroPlaybackStarted{}, realtimeproto.HaroPlaybackStopped{}}, 0, story},
+		"早该放完了": {time.Millisecond, []realtimeproto.ClientEvent{realtimeproto.HaroPlaybackStarted{}}, 20 * time.Millisecond, story},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := openTestConversations(t)
+			k := newTalker(t, brain.Components{Front: brain.Agent{Model: braintest.NewModel(t, braintest.Say(story))}, Synthesizer: evenSynth(c.sentence),
+				Conversations: brain.NewConversationBook(store, brain.Options{}, quiet),
+				NewSegmenter:  func() brain.TextSegmenter { return speech.NewSentenceSegmenter(0, 40) }}, brain.Options{})
+			k.owner("讲个故事")
+			for _, event := range c.events {
+				k.send(event)
+			}
+			time.Sleep(c.wait)
+			_ = k.session.Close()
+			turns, err := store.ThreadTurns(t.Context(), "主人", "", 0, 10)
+			if err != nil || len(turns) != 1 {
+				t.Fatalf("应记下一轮：%+v %v", turns, err)
+			}
+			if got := turns[0].Messages[len(turns[0].Messages)-1].Text; got != c.want {
+				t.Errorf("历史里记的是 %q，应为 %q", got, c.want)
+			}
+		})
+	}
+}
+
+// evenSynth 每句的声音一样长，一下子就合成完。
+type evenSynth time.Duration
+
+func (e evenSynth) Synthesize(context.Context, brain.Utterance) iter.Seq2[realtimeproto.PCMAudio, error] {
+	format := realtimeproto.AudioFormat{SampleRate: 1000, Channels: 1}
+	return func(yield func(realtimeproto.PCMAudio, error) bool) {
+		yield(realtimeproto.PCMAudio{Format: format, Data: make([]byte, 2*time.Duration(e).Milliseconds())}, nil)
 	}
 }
 

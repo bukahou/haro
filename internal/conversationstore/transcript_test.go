@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -263,6 +264,79 @@ func TestThreadMigrationKeepsEverything(t *testing.T) {
 	}
 	if backups, err := sqliteschema.Backups(path); err != nil || len(backups) != 1 {
 		t.Errorf("迁移前应有备份：%v %v", backups, err)
+	}
+}
+
+// migrationsBefore 是第 last 版为止的迁移（以前的程序带的那些）。
+func migrationsBefore(t *testing.T, last string) fstest.MapFS {
+	t.Helper()
+	names, err := fs.Glob(migrationFiles, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := fstest.MapFS{}
+	for _, name := range names {
+		if path.Base(name) > last {
+			continue
+		}
+		data, err := fs.ReadFile(migrationFiles, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept[name] = &fstest.MapFile{Data: data}
+	}
+	return kept
+}
+
+// 第 7 版的库升上来：每一轮原样在，都还带着工具结果。退回旧版：库打得开，照旧整份存（不认识新的一列）；再升回来也读得了，
+// 旧版存过的那些当成还带着。
+func TestResultsWithheldMigration(t *testing.T) {
+	ctx := t.Context()
+	file := filepath.Join(t.TempDir(), "conversations.db")
+	asOldVersion := func(statement string) {
+		t.Helper()
+		db, err := sqliteschema.Open(ctx, file, migrationsBefore(t, "00007_turn_origin.sql"), sqliteschema.Options{ForeignKeys: true})
+		if err != nil {
+			t.Fatalf("旧版打不开：%v", err)
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("旧版写不了：%v", err)
+		}
+	}
+	const saveTurn = `DELETE FROM turns WHERE person = '主人';
+		INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id)
+			VALUES ('主人', '', 'history', 0, 1, 100, '[{"role":"tool","tool_name":"x","text":"查到的"}]', 'app', '')`
+	asOldVersion(`INSERT INTO conversations (person, thread, turn_count, updated_at) VALUES ('主人', '', 1, 100);` + saveTurn)
+	loadTurn := func(change func(*brain.ConversationRecord)) brain.ConversationTurn {
+		t.Helper()
+		store, err := OpenSQLite(ctx, file)
+		if err != nil {
+			t.Fatalf("升级：%v", err)
+		}
+		defer store.Close()
+		record, ok, err := store.LoadConversation("主人", brain.VoiceThread)
+		if err != nil || !ok || len(record.History) != 1 || record.History[0].Messages[0].Text != "查到的" || record.History[0].Via != "app" {
+			t.Fatalf("升级后读到：%+v %v", record, err)
+		}
+		loaded := record.History[0]
+		if change != nil {
+			change(&record)
+			if err := store.SaveConversation(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return loaded
+	}
+	if loadTurn(func(record *brain.ConversationRecord) { record.History[0].ResultsWithheld = true }).ResultsWithheld {
+		t.Error("旧库里的轮次应还带着工具结果")
+	}
+	if !loadTurn(nil).ResultsWithheld {
+		t.Error("记下以后重新打开应还记着")
+	}
+	asOldVersion(saveTurn)
+	if loadTurn(nil).ResultsWithheld {
+		t.Error("旧版整份存过以后当成还带着")
 	}
 }
 

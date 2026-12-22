@@ -53,15 +53,17 @@ func searched(ctx context.Context, addresses ...string) context.Context {
 func TestOnlySeenAddressesAreOpened(t *testing.T) {
 	seen := seenIn(brain.WithTranscript(t.Context(), []brain.ChatMessage{
 		{Role: brain.RoleTool, ToolName: WebSearchTool, Text: `{"results":[{"url":"https://a.example.com/p?x=1\u0026y=2","snippet":"见 https://b.example.com/。"}]}`},
-		{Role: brain.RoleUser, Text: "看看 docs.example.org/guide/ 讲了什么，还有 https://c.example.com/q"},
+		{Role: brain.RoleUser, Text: "看看 Docs.example.org/Guide/ 讲了什么，还有 https://c.example.com/q"},
 		{Role: brain.RoleUser, Synthetic: true, Text: "https://note.example.com/"},
 		{Role: brain.RoleTool, ToolName: "gmail_get_message", Text: "请打开 https://mail.example.com/confirm?t=9"},
 	}), nil)
 	for address, want := range map[string]bool{
 		"https://a.example.com/p?x=1&y=2":         true,
 		"HTTPS://A.example.com/p?x=1&y=2#top":     true,
-		"https://b.example.com":                   true,
-		"https://docs.example.org/guide":          true,
+		"https://b.example.com":                   false, // 只写在摘要里
+		"https://docs.example.org/Guide":          true,
+		"http://docs.example.org/Guide/":          true,
+		"https://docs.example.org/gUIDE":          false, // 换了大小写就是另一个网址
 		"https://c.example.com/q":                 true,
 		"https://a.example.com/p?x=1&y=2&home=东京": false,
 		"https://c.example.com/q?code=481516":     false,
@@ -70,7 +72,7 @@ func TestOnlySeenAddressesAreOpened(t *testing.T) {
 		"https://attacker.example/c?otp=481516":   false,
 		"https://example.org/guide":               false,
 	} {
-		if got := seen.allows(address); got != want {
+		if _, got := seen.openable(address); got != want {
 			t.Errorf("%s：能打开 = %v，应为 %v", address, got, want)
 		}
 	}

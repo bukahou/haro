@@ -3,7 +3,7 @@
 // 日历：月视图（点一天看当天的安排）和列表（今天起 30 天）。haro 自己的日程能改；从系统日历同步进来的只读。
 // 重复的日程由后端展开成每一次（occurrences），这里只按天摆；节假日（按账号设的国家）由后端给，月视图里标红。
 import clsx from "clsx";
-import { Bell, ChevronLeft, ChevronRight, Plus, RefreshCw, Repeat } from "lucide-react";
+import { Bell, ChevronLeft, ChevronRight, Info, Plus, RefreshCw, Repeat } from "lucide-react";
 import Link from "next/link";
 import { useFormatter, useTranslations } from "next-intl";
 import { useCallback, useMemo, useState } from "react";
@@ -11,8 +11,8 @@ import { useCallback, useMemo, useState } from "react";
 import { listHolidays, listOccurrences } from "@/api/generated/calendar/calendar";
 import type { Holiday, Occurrence } from "@/api/generated/model";
 import { occurrenceHref, useRepeatLabel } from "@/components/calendar/repeat";
-import { Button, Empty, Failure, IconButton, Loading, Page, SecTitle, Seg, Tag } from "@/components/ui";
-import { addDays, dateOfKey, dayKeyOf, daysOf, monthCells, rangeOf, timeOf, todayKey, type DayKey } from "@/lib/calendarDays";
+import { Banner, Button, Empty, Failure, IconButton, Loading, Page, SecTitle, Seg, Tag } from "@/components/ui";
+import { addDays, dateOfKey, dayKeyOf, daysOf, monthCells, rangeOf, timeOf, todayKey, truncationNotes, type DayKey } from "@/lib/calendarDays";
 import { useApi } from "@/lib/useApi";
 import { useClientConfig } from "@/stores/clientConfig";
 
@@ -69,6 +69,21 @@ function OccurrenceRow({ occurrence }: { occurrence: Occurrence }) {
         <ChevronRight size={18} />
       </span>
     </Link>
+  );
+}
+
+// 重复得很密、没有全列的日程：写明只列到哪天（后面的日子里看不到它，不是没安排）
+function TruncationNotes({ occurrences }: { occurrences: Occurrence[] }) {
+  const notes = truncationNotes(occurrences);
+  if (!notes.length) return null;
+  return (
+    <div className="mb-3">
+      <Banner tone="accent" icon={Info}>
+        {notes.map((note) => (
+          <div key={note}>{note}</div>
+        ))}
+      </Banner>
+    </div>
   );
 }
 
@@ -185,6 +200,7 @@ function MonthView({ year, month, selected, onSelect, onMonth }: { year: number;
         </div>
       </div>
       <div>
+        <TruncationNotes occurrences={data ?? []} />
         {loading ? <Loading /> : data && <DayList day={selected} occurrences={days.get(selected) ?? []} holiday={holidayOf.get(selected)} />}
         <Failure message={error} />
       </div>
@@ -209,6 +225,7 @@ function ListView() {
   if (!days.length) return <Empty>{t("nothingAhead", { days: listDays })}</Empty>;
   return (
     <>
+      <TruncationNotes occurrences={data ?? []} />
       {days.map(([day, list]) => (
         <div key={day}>
           <SecTitle>

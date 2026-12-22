@@ -189,6 +189,38 @@ func TestAnnouncementFallsBackToChime(t *testing.T) {
 	}
 }
 
+// restingSynth 是刚才不回答、正歇着的合成：只有非说不可的才真的去合成。
+type restingSynth struct{ textSynth }
+
+func (restingSynth) Unavailable() error { return errors.New("正歇着") }
+func (s restingSynth) Synthesize(ctx context.Context, utterance Utterance) iter.Seq2[realtimeproto.PCMAudio, error] {
+	return textSynth{fail: s.fail || !utterance.Insistent}.Synthesize(ctx, utterance)
+}
+
+// 语音合成正歇着时到点的提醒：真的去合成一次，成了就照常说出来；真合成不了才改放提示音。
+func TestReminderIsTriedWhileSynthesisRests(t *testing.T) {
+	for name, c := range map[string]struct {
+		broken bool
+		want   AnnouncementOutcome
+	}{"已经好了": {false, AnnouncementSpoken}, "还是坏的": {true, AnnouncementChimed}} {
+		t.Run(name, func(t *testing.T) {
+			hub := NewNoticeHub()
+			s := newAnnounceSession(t, hub, restingSynth{textSynth{fail: c.broken}})
+			results := make(outcomes, 1)
+			hub.Announce(Announcement{Reason: realtimeproto.UnpromptedReminder, Person: "主人", Text: "该吃药了。", Done: results.done})
+			for done := false; !done; {
+				_, done = nextEvent(t, s).(realtimeproto.ResponseDone)
+			}
+			if !c.broken {
+				reportPlayed(t, s)
+			}
+			if outcome := results.wait(t); outcome != c.want {
+				t.Errorf("结果是「%s」，应为「%s」", outcomeLabel(outcome), outcomeLabel(c.want))
+			}
+		})
+	}
+}
+
 // 会话关了：排着没说的算没能说（调度之后再试）；没有在线的终端时交不出去。
 func TestAnnouncementDroppedOnClose(t *testing.T) {
 	hub := NewNoticeHub()

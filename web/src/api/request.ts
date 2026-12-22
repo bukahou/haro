@@ -4,9 +4,10 @@
 // ⚠️ 刷新令牌用一次就作废，再用旧的会被服务端当成被盗、整串作废（所有登录都掉）。所以刷新必须「整个浏览器同时只有一次」：
 //   - 同一个页面里并发的 401 共用同一次刷新（refreshing）；
 //   - 几个标签页之间用 Web Locks 排队，拿到锁后重新读一次令牌：等锁期间别的标签页可能已经换过了，⛔ 不能拿旧的刷新令牌再去换。
+// 别的标签页换了一次登录（可能是另一个人）时不重发：这个请求是前一次登录的，整页重来（rereadSession）。
 import axios, { AxiosError, type AxiosRequestConfig } from "axios";
 
-import { useSession, type Tokens } from "@/auth/session";
+import { rereadSession, useSession, type Login, type Tokens } from "@/auth/session";
 
 import { apiBaseURL } from "./config";
 
@@ -35,20 +36,25 @@ async function withBrowserLock<T>(work: () => Promise<T>): Promise<T> {
   return locks.request("haro-token-refresh", work);
 }
 
-// refreshTokens 换一对新令牌；used 是这次失败的请求用的访问令牌（已经被别人换过了就直接用新的）。
-// 事件流（stream.ts）不走 axios，401 时也调它，所以导出。
-export async function refreshTokens(used: string): Promise<Tokens | null> {
-  const current = useSession.getState().tokens;
-  if (current && current.accessToken !== used) {
-    return current;
+// refreshTokens 换一对新令牌；used 是发这次失败的请求那一刻的登录（令牌已经被别人换过了就直接用新的）。换不成、已经不是那次登录时
+// 返回 null。事件流（stream.ts）不走 axios，401 时也调它，所以导出。
+export async function refreshTokens(used: Login): Promise<Tokens | null> {
+  const current = useSession.getState();
+  if (current.loginId !== used.loginId) {
+    return null;
+  }
+  if (current.tokens && current.tokens.accessToken !== used.tokens?.accessToken) {
+    return current.tokens;
   }
   refreshing ??= withBrowserLock(async () => {
-    await useSession.persist.rehydrate(); // 拿到锁后重新读：别的标签页可能刚换过
+    if (!(await rereadSession(used))) { // 拿到锁后重新读：别的标签页可能刚换过
+      return null;
+    }
     const latest = useSession.getState().tokens;
     if (!latest) {
       return null;
     }
-    if (latest.accessToken !== used) {
+    if (latest.accessToken !== used.tokens?.accessToken) {
       return latest;
     }
     try {
@@ -81,14 +87,14 @@ export async function apiRequest<T>(config: AxiosRequestConfig): Promise<T> {
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       },
     });
-  const tokens = useSession.getState().tokens;
+  const login = useSession.getState();
   try {
-    return (await send(tokens?.accessToken)).data;
+    return (await send(login.tokens?.accessToken)).data;
   } catch (error) {
-    if (!(error instanceof AxiosError) || error.response?.status !== 401 || !tokens) {
+    if (!(error instanceof AxiosError) || error.response?.status !== 401 || !login.tokens) {
       throw error;
     }
-    const renewed = await refreshTokens(tokens.accessToken);
+    const renewed = await refreshTokens(login);
     if (!renewed) {
       throw error;
     }

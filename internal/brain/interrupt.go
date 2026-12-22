@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -12,7 +13,8 @@ import (
 // 终端被打断时报告「播了多少毫秒」，开始时间早于这个点的句子算听到了（听到一半的句子也算）。
 // 历史里最后一条回答只放最后一段听到的（调用工具前说的话在那条工具调用的消息里）。两种时机：
 //   - 回答还在生成时被打断：收尾时按截断点整理这一轮（closeTurn）；
-//   - 回答已生成完、声音还在终端播放时被打断：回头改历史里这次回答的最后一条（truncateLastAnswerLocked）。
+//   - 回答已生成完、声音还在终端播放时被打断：回头改历史里这次回答的最后一条（truncateLastAnswerLocked）；这时断线、关停的
+//     没有截断点，按时间最多放到的算（cutUnheardAnswer）。
 
 // spokenSegment 是一句已经发给终端的话在播放时间轴上的位置。
 type spokenSegment struct {
@@ -74,23 +76,38 @@ func (s *Session) playbackCutLocked() bool {
 			interrupted()
 		}
 	}
-	return s.truncateLastAnswerLocked()
+	return s.truncateLastAnswerLocked(s.truncateAtMs)
 }
 
-// truncateLastAnswerLocked 把这次回答记进历史的最后一条（回答文字）改成用户听到的部分；已经是这样就不动。
+// cutUnheardAnswer 会话关闭（断线、关停）时：答完了、声音还没放完的那次回答，历史改成按时间最多放到的部分，和答到一半断线同一个
+// 算法。playedMs 是关闭那一刻最多放了多少。附上的情况照旧（没放完就不算告诉了，之后再附上）。
+func (s *Session) cutUnheardAnswer(playedMs int64) {
+	s.mu.Lock()
+	unheard := s.audioUnplayed && s.truncateAtMs < 0 && slices.ContainsFunc(s.spoken, func(segment spokenSegment) bool {
+		return segment.round == s.answerRound && segment.startMs >= playedMs
+	})
+	changed := unheard && s.truncateLastAnswerLocked(playedMs)
+	conversation := s.conversation
+	s.mu.Unlock()
+	if changed {
+		conversation.persist()
+	}
+}
+
+// truncateLastAnswerLocked 把这次回答记进历史的最后一条（回答文字）改成用户听到的部分（放了前 atMs 毫秒）；已经是这样就不动。
 // 调用方持有 s.mu；返回改没改（改了要在放开锁后写盘）。
-func (s *Session) truncateLastAnswerLocked() bool {
-	if s.answeredSeq == 0 || s.truncateAtMs < 0 {
+func (s *Session) truncateLastAnswerLocked(atMs int64) bool {
+	if s.answeredSeq == 0 {
 		return false
 	}
-	heard := heardText(s.spoken, s.truncateAtMs, s.answerRound)
+	heard := heardText(s.spoken, atMs, s.answerRound)
 	if heard == "" {
 		heard = interruptedBeforeSpeaking
 	}
 	if !s.conversation.replaceAnswer(s.answeredSeq, heard) {
 		return false
 	}
-	s.logger.Info("被打断：历史改为只记听到的部分", "item", s.responseItem, "played_ms", s.truncateAtMs, "heard", logText(s.privateLog(), heard))
+	s.logger.Info("没放完：历史改为只记听到的部分", "item", s.responseItem, "played_ms", atMs, "heard", logText(s.privateLog(), heard))
 	return true
 }
 

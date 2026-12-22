@@ -6,8 +6,10 @@ import type { Problem } from "./generated/model";
 
 // ProblemError 是不经 axios 的请求（事件流）拿到的 problem。
 export class ProblemError extends Error {
-  constructor(readonly problem: Problem) {
+  readonly problem: Problem;
+  constructor(problem: Problem) {
     super(problem.detail ?? problem.title);
+    this.problem = problem;
   }
 }
 

@@ -3,7 +3,9 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -19,12 +21,17 @@ const (
 	DeleteCalendarEventTool = "delete_calendar_event"
 )
 
-// maxCalendarSpan：查日程一次最多查多长一段（太长的结果模型也念不完）。定值
-const maxCalendarSpan = 62 * 24 * time.Hour
+const (
+	// maxCalendarSpan：查日程一次最多查多长一段（太长的结果模型也念不完）。定值
+	maxCalendarSpan = 62 * 24 * time.Hour
+	// maxCalendarEntries：一次一共给模型几次。一次约一百来字，再多就超过一次工具结果的上限、后面的日程整段被截掉；重复得很密的
+	// 只列前面的（写在 note 里），别的都给。定值
+	maxCalendarEntries = 120
+)
 
 // Calendar 是日程的工具用到的（calendar.Service 实现）。
 type Calendar interface {
-	Occurrences(ctx context.Context, person string, from, to time.Time) ([]calendar.Occurrence, error)
+	OccurrencesWithin(ctx context.Context, person string, from, to time.Time, total int) ([]calendar.Occurrence, error)
 	Create(ctx context.Context, person string, input calendar.Input) (calendar.Event, error)
 	Delete(ctx context.Context, person, id string, scope calendar.Scope) error
 }
@@ -72,16 +79,17 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				case to.Sub(from) > maxCalendarSpan:
 					return listCalendarOutput{}, brain.InvalidArguments(errors.New("一次最多查两个月：分几段查"))
 				}
-				occurrences, err := events.Occurrences(ctx, brain.SpeakerFrom(ctx), from, to)
+				occurrences, err := events.OccurrencesWithin(ctx, brain.SpeakerFrom(ctx), from, to, maxCalendarEntries)
 				logger.Info("查日程", "from", from, "to", to, "found", len(occurrences), "err", err)
 				if err != nil {
 					return listCalendarOutput{}, err
 				}
 				out := listCalendarOutput{Entries: []calendarEntry{}}
-				if len(occurrences) >= calendar.MaxOccurrences {
-					out.Note = "这段时间太多，只给了最早的这些：要看后面的，缩短时间段再查。"
-				}
+				var cut []string
 				for _, occurrence := range occurrences {
+					if occurrence.RestOmitted {
+						cut = append(cut, fmt.Sprintf("「%s」只列到 %s", occurrence.Event.Title, listedAt(occurrence, location)))
+					}
 					event := occurrence.Event
 					entry := calendarEntry{Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes,
 						Calendar: event.CalendarName}
@@ -100,6 +108,10 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 						}
 					}
 					out.Entries = append(out.Entries, entry)
+				}
+				if len(cut) > 0 {
+					out.Note = "次数太多，没有全列：" + strings.Join(cut, "，") + "，之后照样有；别的安排都列全了。说到它时照实告诉主人只列到哪天；" +
+						"要看后面的，缩短时间段再查。"
 				}
 				return out, nil
 			})
@@ -150,6 +162,14 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				return deleteCalendarEventOutput{Deleted: true}, nil
 			})
 	}
+}
+
+// listedAt 是一次的日期和钟点（全天的只有日期），当地时间。
+func listedAt(occurrence calendar.Occurrence, location *time.Location) string {
+	if occurrence.Event.AllDay {
+		return occurrence.Start.Format(time.DateOnly)
+	}
+	return occurrence.Start.In(location).Format("2006-01-02 15:04")
 }
 
 // errCalendarNotVerified：记日程和定提醒一样，只认声纹认出的本人（App 里打字的是登录的本人）。

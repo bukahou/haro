@@ -199,8 +199,8 @@ function LiveView({ live, conversationId, onResend, onDismiss }: { live: LiveTur
       {live.failure && !live.answering && (
         <div className="max-w-[520px]">
           <Banner tone="danger" icon={AlertTriangle}>
-            <div className="b">{live.notSent ? t("notSent") : t("failed")}</div>
-            <div>{live.failure.kind === "cut" ? t("cut") : live.failure.message}</div>
+            <div className="b">{live.failure.kind === "unsure" ? t(live.notSent ? "notFound" : "unsure") : live.notSent ? t("notSent") : t("failed")}</div>
+            <div>{live.failure.kind === "problem" ? live.failure.message : live.failure.kind === "cut" ? t("cut") : t(live.notSent ? "notFoundHint" : "unsureHint")}</div>
             <div className="mt-2 flex gap-2">
               {live.notSent && (
                 <Button small onClick={onResend}>

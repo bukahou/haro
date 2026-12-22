@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -352,34 +353,77 @@ func (s *Service) ruleLocation(event Event) *time.Location {
 	return s.location
 }
 
-// Occurrences 是这个人和 [from, to) 有交集的每一次（haro 自己的和同步进来的，开始的先后），最多 MaxOccurrences 次：
-// 多了只给最早的（先都展开、排好再截：一条很密的不会把别的日程挤掉）。
+// Occurrences 是这个人和 [from, to) 有交集的每一次（haro 自己的和同步进来的，开始的先后）。平常的日程（一天一次以内的）总是
+// 全给；太多时只截次数多的那几条，截到哪一次标在那一次上（RestOmitted）。
 func (s *Service) Occurrences(ctx context.Context, person string, from, to time.Time) ([]Occurrence, error) {
-	out, err := s.expand(ctx, person, from, to)
-	if len(out) > MaxOccurrences {
-		s.logger.Warn("这段时间的日程太多：只给最早的", "person", person, "count", len(out), "limit", MaxOccurrences)
-	}
-	return out[:min(len(out), MaxOccurrences)], err
+	return s.occurrences(ctx, person, from, to, maxListed, daysIn(from, to))
 }
 
-// expand 是和 [from, to) 有交集的每一次，开始的先后；每条日程最多展开 maxOccurrences 次。
-func (s *Service) expand(ctx context.Context, person string, from, to time.Time) ([]Occurrence, error) {
-	events, err := s.store.live(ctx, person, from, to)
+// OccurrencesWithin 同 Occurrences，一共最多给 total 次（给模型看的要短）：次数多的几条平分，次数少的照样全给。
+func (s *Service) OccurrencesWithin(ctx context.Context, person string, from, to time.Time, total int) ([]Occurrence, error) {
+	return s.occurrences(ctx, person, from, to, total, 1)
+}
+
+func (s *Service) occurrences(ctx context.Context, person string, from, to time.Time, total, atLeast int) ([]Occurrence, error) {
+	events, err := s.expand(ctx, person, from, to)
 	if err != nil {
 		return nil, err
 	}
 	var out []Occurrence
+	share := evenShare(events, total, atLeast)
+	for _, occurrences := range events {
+		if len(occurrences) > share {
+			s.logger.Info("这条日程重复得很密：只列前面的", "event", occurrences[0].Event.ID, "count", len(occurrences), "listed", share)
+			occurrences = occurrences[:share]
+			occurrences[share-1].RestOmitted = true
+		}
+		out = append(out, occurrences...)
+	}
+	slices.SortStableFunc(out, func(a, b Occurrence) int { return a.Start.Compare(b.Start) })
+	return out, nil
+}
+
+// expand 是每条日程和 [from, to) 有交集的每一次（一条日程一组，各按开始的先后）。
+func (s *Service) expand(ctx context.Context, person string, from, to time.Time) ([][]Occurrence, error) {
+	events, err := s.store.live(ctx, person, from, to)
+	if err != nil {
+		return nil, err
+	}
+	var out [][]Occurrence
 	for _, event := range events {
 		ex, err := newExpander(event, s.location)
 		if err != nil {
 			s.logger.Warn("日程的重复规则解不开：先不展开", "event", event.ID, "err", err)
 			continue
 		}
-		out = append(out, ex.between(from, to)...)
+		if occurrences := ex.between(from, to); len(occurrences) > 0 {
+			out = append(out, occurrences)
+		}
 	}
-	slices.SortFunc(out, func(a, b Occurrence) int { return a.Start.Compare(b.Start) })
 	return out, nil
 }
+
+// evenShare 是一共只给 total 个时每组最多给几个：放得下就不截；放不下时少的组全给，多的几组平分剩下的（每组至少 atLeast 个）。
+func evenShare[T any](groups [][]T, total, atLeast int) int {
+	counts := make([]int, len(groups))
+	for i, group := range groups {
+		counts[i] = len(group)
+	}
+	slices.Sort(counts)
+	for i, count := range counts {
+		if share := total / (len(counts) - i); count > share {
+			return max(share, atLeast, 1)
+		}
+		total -= count
+	}
+	return math.MaxInt
+}
+
+// daysIn 是一段时间碰到几天（两头不满一天的也算）。
+func daysIn(from, to time.Time) int { return int(to.Sub(from)/(24*time.Hour)) + 2 }
+
+// Location 是日程按哪个时区算（家里的）。
+func (s *Service) Location() *time.Location { return s.location }
 
 // alertBase 是提醒「提前多久」从哪个时刻往前算：定时的是开始；全天的是那一天在本地时区的 0 点。
 func (s *Service) alertBase(event Event, start time.Time) time.Time {
@@ -397,27 +441,43 @@ type PhoneAlert struct {
 	At         time.Time
 }
 
-// PhoneAlerts 是这个人从现在到 until 要在手机上响的提醒（时间先后）。
+// PhoneAlerts 是这个人从现在到 until 要在手机上响的提醒（时间先后）。太多时和 Occurrences 一样，只截提醒得很密的那几条（App 过一阵
+// 再来要，后面的就有了）。
 func (s *Service) PhoneAlerts(ctx context.Context, person string, until time.Time) ([]PhoneAlert, error) {
 	now := s.now()
-	occurrences, err := s.expand(ctx, person, now, until.Add(MaxAlertLead+24*time.Hour))
+	events, err := s.expand(ctx, person, now, until.Add(MaxAlertLead+24*time.Hour))
 	if err != nil {
 		return nil, err
 	}
+	byTime := func(a, b PhoneAlert) int { return a.At.Compare(b.At) }
+	var perEvent [][]PhoneAlert
+	for _, occurrences := range events {
+		if event := occurrences[0].Event; event.AlertPhone && event.Editable() {
+			perEvent = append(perEvent, s.alertsOf(event, occurrences, now, until))
+		}
+	}
+	share := evenShare(perEvent, maxListed, daysIn(now, until))
+	var alerts []PhoneAlert
+	for _, group := range perEvent {
+		slices.SortFunc(group, byTime) // 同一条日程可以有几个提前量，先后要重排
+		alerts = append(alerts, group[:min(len(group), share)]...)
+	}
+	slices.SortStableFunc(alerts, byTime)
+	return alerts, nil
+}
+
+// alertsOf 是一条日程从 now 到 until 的每一次提醒。
+func (s *Service) alertsOf(event Event, occurrences []Occurrence, now, until time.Time) []PhoneAlert {
 	var alerts []PhoneAlert
 	for _, occurrence := range occurrences {
-		if !occurrence.Event.AlertPhone || !occurrence.Event.Editable() {
-			continue
-		}
-		for _, lead := range occurrence.Event.Alerts {
-			at := s.alertBase(occurrence.Event, occurrence.Start).Add(-lead)
+		for _, lead := range event.Alerts {
+			at := s.alertBase(event, occurrence.Start).Add(-lead)
 			if !at.Before(now) && !at.After(until) {
 				alerts = append(alerts, PhoneAlert{Occurrence: occurrence, Lead: lead, At: at})
 			}
 		}
 	}
-	slices.SortFunc(alerts, func(a, b PhoneAlert) int { return a.At.Compare(b.At) })
-	return alerts[:min(len(alerts), MaxOccurrences)], nil // 到点早的在前：多了只给最早的
+	return alerts
 }
 
 // NextAlert 实现 reminders.EventAlerts：这条日程、提前 lead 的提醒在 after 之后的下一次到点（终端那边）。
@@ -442,7 +502,7 @@ func (s *Service) nextAlert(event Event, lead time.Duration, after time.Time) (t
 	}
 	// 往后找第一次「提醒时刻在 after 之后」的：提醒时刻 = 那一次的基准 - lead
 	cursor := after.Add(lead).Add(-25 * time.Hour) // 全天的基准是本地 0 点，和 UTC 的日期差不到一天
-	for range maxOccurrences {
+	for range maxListed {
 		start, ok := ex.after(cursor)
 		if !ok {
 			return time.Time{}, false, nil

@@ -192,7 +192,7 @@ const (
 // 审查没做成时用草稿，原因里写明没审查成；复查没交出新结论时用草稿、记成「部分」，原因里写明审查发现了疑点、没能复查。
 func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Time) {
 	report := &q.report
-	report.conclusion, report.sources = draft.Conclusion, draft.Sources
+	report.conclusion, report.sources = draft.Conclusion, q.sourcesOf(draft)
 	if q.r.agents.Reviewer == nil {
 		return
 	}
@@ -224,9 +224,18 @@ func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Ti
 	}
 	report.review = reviewRechecked
 	report.conclusion = revised.Conclusion
-	if len(revised.Sources) > 0 { // 复查没再列来源：草稿的来源照用
-		report.sources = revised.Sources
+	if sources := q.sourcesOf(revised); len(sources) > 0 { // 复查没再列来源：草稿的来源照用
+		report.sources = sources
 	}
+}
+
+// sourcesOf 是结论列的来源里调查时真的拿到过的。
+func (q *inquiry) sourcesOf(draft conclusionDraft) []string {
+	sources, dropped := q.sources.obtained(draft.Sources)
+	if dropped > 0 {
+		q.r.logger.Info("结论列的来源有的不是查到的：去掉", "listed", len(draft.Sources), "dropped", dropped)
+	}
+	return sources
 }
 
 // draftReceived 是复查前给上一步交草稿的调用回的结果（每个调用后面都要跟着它的结果）。

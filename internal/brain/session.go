@@ -188,6 +188,7 @@ func (s *Session) Events() <-chan realtimeproto.ServerEvent { return s.events }
 func (s *Session) Close() error {
 	s.closeOnce.Do(func() {
 		s.mu.Lock()
+		playedMs, played := s.playedAtMostLocked()
 		if s.cancelResponse != nil {
 			s.cancelResponse()
 		}
@@ -205,8 +206,11 @@ func (s *Session) Close() error {
 		}
 		s.endLifetime()
 		s.dropAnnouncements()
+		s.responses.Wait() // 等进行中的那一轮收尾（被取消后照 3.4 的规则写进历史）：关停时之后才关数据库
+		if played {
+			s.cutUnheardAnswer(playedMs)
+		}
 	})
-	s.responses.Wait() // 等进行中的那一轮收尾（被取消后照 3.4 的规则写进历史）：关停时之后才关数据库
 	return nil
 }
 

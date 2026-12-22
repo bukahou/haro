@@ -31,15 +31,15 @@ func sampleRecord(person string) brain.ConversationRecord {
 				{Role: brain.RoleAssistant, ToolCalls: []brain.ToolCall{{ID: "call_3", Name: "search_notes", Arguments: map[string]any{"query": "车"}}}},
 				{Role: brain.RoleTool, ToolName: "search_notes", ToolCallID: "call_3", Text: "B2"},
 				{Role: brain.RoleUser, Text: "（当时看了画面）", Synthetic: true},
-				{Role: brain.RoleAssistant, Text: "在 B2。"}}},
+				{Role: brain.RoleAssistant, Text: "在 B2。"}}, ResultsWithheld: true},
 			{Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "旧的一轮"}, {Role: brain.RoleAssistant, Text: "好。"}}},
 		},
 		Unsummarized: []brain.ConversationTurn{{At: at.Add(-time.Hour), Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "更早"}}}},
-		OpenTurns:    []brain.ConversationTurn{{At: at.Add(time.Minute), Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "没说完的"}}}},
+		OpenTurns:    []brain.ConversationTurn{{At: at.Add(time.Minute), Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "没说完的"}}, ResultsWithheld: true}},
 		UpdatedAt:    at.Add(2 * time.Minute)}
 }
 
-// 存进去的读出来一模一样（时间、工具往来、系统合成的标记、没收尾的一轮）；整份替换，再存少的不留旧的；文件只有自己能读。
+// 存进去的读出来一模一样（时间、工具往来、系统合成的标记、工具结果还带不带给模型、没收尾的一轮）；整份替换，再存少的不留旧的；文件只有自己能读。
 func TestSQLiteStoreRoundTrip(t *testing.T) {
 	store, path := openTestStore(t)
 	if _, ok, err := store.LoadConversation("主人", ""); ok || err != nil {

@@ -163,13 +163,13 @@ func (s *Service) CallFor(ctx context.Context, person string, call brain.ToolCal
 	if err := tools.CheckArguments(entry.schema, call); err != nil {
 		return "", err
 	}
-	if !entry.spec.RequiresConfirmation { // 不问主人就执行的：参数里的网址要是对话里见过的
+	if !entry.spec.RequiresConfirmation { // 不问主人就执行的：参数里的网址要是给过的
 		sameService := func(tool string) bool {
 			return slices.ContainsFunc(s.offeredFor(person), func(o offeredTool) bool {
 				return o.connectorID == entry.connectorID && o.spec.Name == tool
 			})
 		}
-		if address, found := tools.UnseenAddress(ctx, call.Arguments, sameService); found {
+		if address, found := tools.UnseenAddress(ctx, call.Arguments, entry.schema, sameService); found {
 			return "", brain.InvalidArguments(fmt.Errorf("网址 %s 不是搜索结果给的、主人写的，也不是这个服务自己给的：没有执行", address))
 		}
 	}

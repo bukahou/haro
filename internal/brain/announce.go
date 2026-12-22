@@ -11,7 +11,8 @@ import (
 //
 //   - 只在这台终端没在播、服务端没在答、主人没在说的时候开口：终端的回答事件里没有回答编号，
 //     开口的声音不能和别的回答混在一起；主人说着话时开口会打断他。之前的事一结束就接着看要不要开口。
-//   - 说的话不经模型，直接合成（云端模型连不上照样说）；合成用不了时改让终端播提醒的提示音（D2 c）。
+//   - 说的话不经模型，直接合成（云端模型连不上照样说；合成刚才不回答、正歇着，也真的再去合成一次）；合成用不了时改让终端播
+//     提醒的提示音（D2 c）。
 //   - 说出的话记进这个人的对话历史，前面标上它是什么（Note），主人接着说「再过十分钟提醒我」时模型知道刚才说了什么。
 //     播的时候被打断，照回答的规则只记听到的部分。
 
@@ -93,7 +94,7 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	s.mu.Unlock()
 	s.logger.Info("服务端自己开口", "reason", announcement.Reason, "person", conversation.Person(), "text", logText(s.privateLog(), announcement.Text))
 
-	done := s.speakFixedReply(ctx, 0, announcement.Text)
+	done := s.speakAlone(ctx, 0, Utterance{Text: stripEmotionTags(announcement.Text), Emotion: s.voiceEmotion(EmotionDefault), Insistent: true})
 	s.mu.Lock()
 	spokeAny := len(s.spoken) > 0
 	heard := stripEmotionTags(announcement.Text)

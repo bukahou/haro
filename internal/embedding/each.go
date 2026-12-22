@@ -3,7 +3,6 @@ package embedding
 import (
 	"cmp"
 	"context"
-	"slices"
 	"sync"
 )
 
@@ -18,17 +17,26 @@ func Placeholder() []float32 { return []float32{0} }
 // probeText 是看嵌入服务通不通用的一小段文字。
 const probeText = "ping"
 
-// crashLimit：算到同一段文字时服务断了这么多次，就当是它弄断的，不再算它。定值：一次可能是碰巧
-const crashLimit = 2
+const (
+	// crashLimit：算到同一段文字时服务断了这么多次，就当是它弄断的，不再算它。定值：一次可能是碰巧
+	crashLimit = 2
+	// maxSuspects：最多记着几段；算完的那批会清掉自己的，记到这么多说明是服务自己在反复断，从头数
+	maxSuspects = 100
+)
 
 // Batches 一批批地算向量，记着上一批是怎么断的。零值可用，可以并发使用；一个用途一个（各自的队列各记各的）。
 type Batches struct {
 	mu sync.Mutex
 	// interrupted：上一批算的时候服务断了。下一批先看服务通不通，通了就逐段算：整批送的话，弄断它的那段会再弄断一次
 	interrupted bool
-	suspect     string // 上次服务断的时候正在算的那段
-	crashes     int    // 算到它时断了几次
-	lastErr     error
+	// suspects 是服务断的时候正在算的那几段（可能不止一段会弄断它，每段各记各的）
+	suspects map[string]suspect
+}
+
+// suspect 是算到一段文字时服务断了几次、最近一次的错误。
+type suspect struct {
+	crashes int
+	lastErr error
 }
 
 // Embed 算一批文字的向量。整批没成、服务却是通的（例如其中一段太长被拒），就逐段算：还是算不了的那段给 nil，
@@ -85,8 +93,8 @@ func (b *Batches) wasInterrupted() bool {
 func (b *Batches) givenUp(text string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if text == b.suspect && b.crashes >= crashLimit {
-		return b.lastErr
+	if found := b.suspects[text]; found.crashes >= crashLimit {
+		return found.lastErr
 	}
 	return nil
 }
@@ -99,20 +107,19 @@ func (b *Batches) interruptedAt(text string, err error) {
 	if text == "" {
 		return
 	}
-	if text != b.suspect {
-		b.suspect, b.crashes = text, 0
+	if b.suspects == nil || len(b.suspects) >= maxSuspects {
+		b.suspects = map[string]suspect{}
 	}
-	b.lastErr = err
-	b.crashes++
+	b.suspects[text] = suspect{crashes: b.suspects[text].crashes + 1, lastErr: err}
 }
 
-// finished：这一批逐段算完了；上次弄断服务的那段也在里面的话，它已经有了结果，不用再记着。
+// finished：这一批逐段算完了，每段都有了结果：里面弄断过服务的不用再记着。
 func (b *Batches) finished(texts []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.interrupted = false
-	if slices.Contains(texts, b.suspect) {
-		b.suspect, b.crashes, b.lastErr = "", 0, nil
+	for _, text := range texts {
+		delete(b.suspects, text)
 	}
 }
 

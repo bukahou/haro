@@ -16,8 +16,7 @@ import (
 // 库打不开、被单独关掉的几块：它们的接口回 503 feature_unavailable（没开的照旧是 501），概览说得出是哪几块，别的照常。
 func TestClosedFeaturesSayTheyAreUnavailable(t *testing.T) {
 	f := newFixture(t)
-	closed := []appapi.UnavailableFeature{appapi.UnavailableFeatureConnectors, appapi.UnavailableFeatureResearch,
-		appapi.UnavailableFeatureExpenses}
+	closed := appapi.UnavailableFeatures
 	handler, err := NewHandler(t.Context(), Options{Accounts: f.store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
 		Logger: quietLogger, Unavailable: closed})
 	if err != nil {

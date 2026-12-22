@@ -168,7 +168,7 @@ func TestTavilyQuickSearch(t *testing.T) {
 	}
 	result, err := box.Call(ctx, brain.ToolCall{Name: "web_search", Arguments: map[string]any{"query": "日经平均"}})
 	if err != nil || !strings.Contains(result, `"title":"日经平均"`) || strings.Contains(result, "request_id") ||
-		!strings.HasSuffix(result, "…（后面省略）") {
+		!strings.HasSuffix(result, `…（后面省略）"}]}`) || len([]rune(result)) > 3000 {
 		t.Fatalf("web_search：%.80s… %v", result, err)
 	}
 	if got := lastQuery.Load(); got != "日经平均|3|basic|false" {

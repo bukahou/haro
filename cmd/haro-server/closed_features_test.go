@@ -26,6 +26,18 @@ func brokenDatabase(t *testing.T, dir, name string) string {
 	return path
 }
 
+// 会单独关掉的每一块都有给人看的名字。
+func TestEveryClosableFeatureHasALabel(t *testing.T) {
+	for _, feature := range appapi.UnavailableFeatures {
+		if featureLabels[feature] == "" {
+			t.Errorf("%s 没有名字", feature)
+		}
+	}
+	if len(featureLabels) != len(appapi.UnavailableFeatures) {
+		t.Errorf("有名字的 %d 块，会关掉的 %d 块", len(featureLabels), len(appapi.UnavailableFeatures))
+	}
+}
+
 // 连接器、调查、账目的库坏了：只关掉那一块，别的照常；它的工具不给模型，情况说明里告诉模型用不了；坏文件原样留着；
 // 日志写明是哪个文件、有哪些备份。
 func TestBrokenOptionalDatabasesOnlyCloseTheirFeature(t *testing.T) {

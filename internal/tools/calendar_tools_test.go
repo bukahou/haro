@@ -132,3 +132,28 @@ func TestDeleteCalendarEvent(t *testing.T) {
 		t.Errorf("整个删了：%+v", listed.Entries)
 	}
 }
+
+// 重复得很密的只列前面的，写明列到哪天；月底的安排照样看得到，整份结果不超过一次工具结果的上限（大脑截到 20000 字）。
+func TestDenseReminderLeavesRoomForOthers(t *testing.T) {
+	box := newCalendarBox(t)
+	for _, event := range []map[string]any{
+		{"title": "喝水", "start": "2026-12-01T08:00:00+09:00", "rrule": "FREQ=MINUTELY;INTERVAL=30"},
+		{"title": "看牙医", "start": "2026-12-28T15:00:00+09:00", "end": "2026-12-28T16:00:00+09:00"},
+	} {
+		if _, err := callJSONWith[calendarEventOutput](t, ownerTurn(), box, AddCalendarEventTool, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	december := map[string]any{"from": "2026-12-01T00:00:00+09:00", "to": "2027-01-01T00:00:00+09:00"}
+	text, err := box.Call(ownerTurn(), brain.ToolCall{Name: ListCalendarTool, Arguments: december})
+	if err != nil || len([]rune(text)) > 20000 {
+		t.Fatalf("%d 字，%v", len([]rune(text)), err)
+	}
+	if !strings.Contains(text, "看牙医") || !strings.Contains(text, "「喝水」只列到 2026-12-03 19:00") {
+		t.Errorf("看得到看牙医、说清喝水只列到哪天：%s", text[len(text)-900:])
+	}
+	day, err := callJSONWith[listCalendarOutput](t, ownerTurn(), box, ListCalendarTool, map[string]any{"from": "2026-12-28T00:00:00+09:00", "to": "2026-12-29T00:00:00+09:00"})
+	if err != nil || len(day.Entries) != 49 || day.Note != "" {
+		t.Errorf("只看一天时全给：%d 次 %q %v", len(day.Entries), day.Note, err)
+	}
+}

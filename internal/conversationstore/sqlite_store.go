@@ -68,7 +68,7 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 			return brain.ConversationRecord{}, false, fmt.Errorf("解析 %s 没收尾的一轮: %w", person, err)
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
+	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id, results_withheld FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
 		person, thread)
 	if err != nil {
 		return brain.ConversationRecord{}, false, err
@@ -78,7 +78,7 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 		var part, messages string
 		var seq, at sql.NullInt64
 		var turn brain.ConversationTurn
-		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID); err != nil {
+		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID, &turn.ResultsWithheld); err != nil {
 			return brain.ConversationRecord{}, false, err
 		}
 		turn.Seq = int(seq.Int64) // NULL（迁移之前没编号的）= 0：大脑读出来时补编号
@@ -147,9 +147,9 @@ func (s *SQLiteStore) SaveConversation(record brain.ConversationRecord) error {
 			if turn.Seq > 0 {
 				seq = sql.NullInt64{Int64: int64(turn.Seq), Valid: true}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, results_withheld)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID, turn.ResultsWithheld); err != nil {
 				return err
 			}
 			if !seq.Valid { // 没编号的不进完整记录（大脑读出来时会补编号，下次保存再写）

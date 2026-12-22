@@ -66,24 +66,85 @@ func TestOneOccurrenceMovesOffTheRule(t *testing.T) {
 	}
 }
 
-// 一条很密的提醒不会把后面的日程从日历、手机的提醒清单里挤掉。
+// 一条很密的提醒不会把别的日程从月历、手机的提醒清单里挤掉，再晚的也在；很密的那条只列前面的，列到哪一次标出来。
 func TestDenseSeriesDoesNotHideOthers(t *testing.T) {
+	for name, c := range map[string]struct {
+		rule string
+		cut  bool
+	}{"每 5 分钟": {"FREQ=MINUTELY;INTERVAL=5", true}, "每半小时": {"FREQ=MINUTELY;INTERVAL=30", true}, "每小时": {"FREQ=HOURLY", false}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			now := f.now
+			create := func(title string, start time.Time, length time.Duration, rule string) {
+				if _, err := f.calendar.Create(t.Context(), "主人", Input{Title: title, Start: start, End: start.Add(length), Rule: rule,
+					Alerts: []time.Duration{0}, AlertPhone: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			create("喝水", now.Add(time.Minute), 0, c.rule)
+			create("吃药", now.Add(2*time.Minute), 0, "FREQ=DAILY")
+			create("看牙", now.AddDate(0, 0, 29).Truncate(time.Hour), time.Hour, "")
+			occurrences, err := f.calendar.Occurrences(t.Context(), "主人", now, now.AddDate(0, 0, 30))
+			if err != nil {
+				t.Fatal(err)
+			}
+			counts, last := map[string]int{}, map[string]Occurrence{}
+			for i, occurrence := range occurrences {
+				if i > 0 && occurrence.Start.Before(occurrences[i-1].Start) {
+					t.Fatal("应按开始的先后")
+				}
+				if last[occurrence.Event.Title].RestOmitted {
+					t.Errorf("「%s」标了列到这一次为止，后面却还有", occurrence.Event.Title)
+				}
+				counts[occurrence.Event.Title]++
+				last[occurrence.Event.Title] = occurrence
+			}
+			if counts["吃药"] != 30 || counts["看牙"] != 1 || last["吃药"].RestOmitted || last["看牙"].RestOmitted {
+				t.Errorf("平常的日程应全给：%v", counts)
+			}
+			if last["喝水"].RestOmitted != c.cut || len(occurrences) > maxListed {
+				t.Errorf("一共 %d 次；「喝水」截了 = %v，应为 %v", len(occurrences), last["喝水"].RestOmitted, c.cut)
+			}
+			alerts, err := f.calendar.PhoneAlerts(t.Context(), "主人", now.AddDate(0, 0, 30))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ringing := map[string]int{}
+			for _, alert := range alerts {
+				ringing[alert.Occurrence.Event.Title]++
+			}
+			if ringing["吃药"] != 30 || ringing["看牙"] != 1 || len(alerts) > maxListed {
+				t.Errorf("手机的提醒清单里平常的应全在：%v", ringing)
+			}
+		})
+	}
+}
+
+// 一天一次以内的再多条也全给；给模型的（一共几次写死）放不下时，次数多的几条平分，只有一次的都在。
+func TestEverydayEventsAreAllListed(t *testing.T) {
 	f := newFixture(t)
-	now := f.now
-	if _, err := f.calendar.Create(t.Context(), "主人", Input{Title: "喝水", Start: now.Add(time.Minute), End: now.Add(time.Minute), Rule: "FREQ=MINUTELY;INTERVAL=30",
-		Alerts: []time.Duration{0}, AlertPhone: true}); err != nil {
+	start := f.now.Add(time.Minute)
+	for range 12 {
+		if _, err := f.calendar.Create(t.Context(), "主人", Input{Title: "习惯", Start: start, End: start, Rule: "FREQ=DAILY"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.calendar.Create(t.Context(), "主人", Input{Title: "看牙", Start: start.AddDate(0, 0, 90), End: start.AddDate(0, 0, 90).Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	dentist := now.Add(5 * 24 * time.Hour).Truncate(time.Hour)
-	if _, err := f.calendar.Create(t.Context(), "主人", Input{Title: "看牙", Start: dentist, End: dentist.Add(time.Hour), Alerts: []time.Duration{0}, AlertPhone: true}); err != nil {
-		t.Fatal(err)
+	all, err := f.calendar.Occurrences(t.Context(), "主人", f.now, f.now.AddDate(0, 0, 92))
+	if err != nil || len(all) != 12*92+1 {
+		t.Errorf("12 件每天的事、一次看牙应全给：%d 次 %v", len(all), err)
 	}
-	if !slices.Contains(startsOf(t, f, now, now.AddDate(0, 0, 30)), dentist) {
-		t.Error("30 天的日程里没有看牙")
+	short, err := f.calendar.OccurrencesWithin(t.Context(), "主人", f.now, f.now.AddDate(0, 0, 92), 120)
+	cut := 0
+	for _, occurrence := range short {
+		if occurrence.RestOmitted {
+			cut++
+		}
 	}
-	alerts, err := f.calendar.PhoneAlerts(t.Context(), "主人", now.AddDate(0, 0, 30))
-	if err != nil || !slices.ContainsFunc(alerts, func(alert PhoneAlert) bool { return alert.At.Equal(dentist) }) {
-		t.Errorf("手机的提醒清单里没有看牙（%d 条，%v）", len(alerts), err)
+	if err != nil || len(short) != 12*9+1 || cut != 12 || !slices.ContainsFunc(short, func(o Occurrence) bool { return o.Event.Title == "看牙" }) {
+		t.Errorf("只给 120 次时每件平分、看牙也在：%d 次，截了 %d 条，%v", len(short), cut, err)
 	}
 }
 

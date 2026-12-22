@@ -106,6 +106,7 @@ func TestReviewDoubtsAreRecheckedInTheSameConversation(t *testing.T) {
 	}}
 	reviewer := &reviewerModel{reply: reviewDoubts(doubt("B 更贵", "unsupported", "摘录里只有 A 的价格"))}
 	rig := newRig(t, model, rigSetup{reviewer: reviewer})
+	rig.searcher.hits = []SearchHit{{Title: "A 的价格", URL: "https://example.com/a", Snippet: "A 100 円"}, {Title: "B", URL: "https://example.com/b"}}
 	done := rig.research(t, "A 和 B 哪个便宜")
 	if done.Status != StatusDone || done.Conclusion != revisedConclusion ||
 		!slices.Equal(done.Sources, []string{"https://example.com/a", "https://example.com/b"}) || done.StopReason != "" {

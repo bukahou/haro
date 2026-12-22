@@ -49,9 +49,8 @@ type ConversationTurn struct {
 	// Via 是从哪来的（ViaTerminal、ViaApp；空 = 不知道，开始记之前的旧记录）；TerminalID 是哪台终端（没配对的没有编号）
 	Via        string `json:"via,omitempty"`
 	TerminalID string `json:"terminal_id,omitempty"`
-	// ResultsWithheld：这一轮的工具结果不再带给模型（带着它们的请求被模型服务拒收过，去掉就收了）。Messages 里照样留着全文；
-	// 只在内存里记：重启后第一次请求再试一次，还是不收就再记上
-	ResultsWithheld bool `json:"-"`
+	// ResultsWithheld：这一轮的工具结果不再带给模型（带着它们的请求被模型服务拒收过，去掉就收了）。Messages 里照样留着全文
+	ResultsWithheld bool `json:"results_withheld,omitempty"`
 }
 
 // 一轮从哪来（ConversationTurn.Via）。

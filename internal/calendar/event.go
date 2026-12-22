@@ -27,9 +27,8 @@ const (
 	MaxTextRunes  = 2000 // 地点、备注
 	MaxAlerts     = 5
 	MaxAlertLead  = 7 * 24 * time.Hour
-	// MaxOccurrences 是查一段时间最多给几次；一条日程一次最多展开 maxOccurrences 次（表要有上限）
-	MaxOccurrences   = 1000
-	maxOccurrences   = MaxOccurrences
+	// maxListed 是查一段时间一共大约给几次：放不下时只截次数多的那几条（见 shareOut）。一条日程一次最多也展开这么多次
+	maxListed        = 1000
 	minRecurrenceGap = 5 * time.Minute
 )
 
@@ -68,6 +67,8 @@ func (e Event) Editable() bool { return e.Source == SourceHaro }
 type Occurrence struct {
 	Event      Event
 	Start, End time.Time
+	// RestOmitted：这条日程重复得很密，这段时间里列到这一次为止，后面的没有给
+	RestOmitted bool
 }
 
 // expander 展开一条日程的每一次。
@@ -125,7 +126,7 @@ func parseRule(text string, start time.Time, location *time.Location) (*rrule.RR
 	return rule, nil
 }
 
-// between 是和 [from, to) 有交集的每一次（开始的先后，最多 maxOccurrences 次）。
+// between 是和 [from, to) 有交集的每一次（开始的先后）；最多展开 maxListed 次，展开不完的标在最后一次上。
 func (x expander) between(from, to time.Time) []Occurrence {
 	if x.event.AllDay { // 全天的只有日期（存成那一天的 0 点 UTC）：拿查的这段时间在当地的日期去比
 		from, to = floating(from, x.local), floating(to, x.local)
@@ -146,10 +147,11 @@ func (x expander) between(from, to time.Time) []Occurrence {
 		if !within(start, end) {
 			continue
 		}
-		out = append(out, Occurrence{Event: x.event, Start: start.UTC(), End: end.UTC()})
-		if len(out) >= maxOccurrences {
+		if len(out) >= maxListed {
+			out[len(out)-1].RestOmitted = true
 			break
 		}
+		out = append(out, Occurrence{Event: x.event, Start: start.UTC(), End: end.UTC()})
 	}
 	return out
 }

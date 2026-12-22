@@ -2,6 +2,7 @@ package research
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -31,6 +32,7 @@ const (
 type sourceNotes map[string]sourceNote
 
 type sourceNote struct {
+	url            string // 搜索结果给的写法（第一次的）：要打开、要写进来源的都用它，不用模型写的那份
 	title, snippet string // 搜索结果里的
 	content        string // 读到的正文（已截到每页的上限）
 }
@@ -43,6 +45,9 @@ func (n sourceNotes) addHits(hits []SearchHit) {
 			continue
 		}
 		note := n[key]
+		if note.url == "" {
+			note.url = strings.TrimSpace(hit.URL)
+		}
 		if note.title == "" {
 			note.title = hit.Title
 		}
@@ -61,9 +66,27 @@ func (n sourceNotes) addPages(pages []Page) {
 			continue
 		}
 		note := n[key]
+		if note.url == "" {
+			note.url = strings.TrimSpace(page.URL)
+		}
 		note.content = page.Content
 		n[key] = note
 	}
+}
+
+// obtained 是模型列的网址里调查时真的拿到过的（搜索结果给过、读过），按搜索结果给的写法、模型列的顺序，同一个只留一次；
+// 还返回去掉了几个。来源会给主人看，前台的模型也照着它打开网页：模型自己写的网址（多半是从问题、网页里抄来的）不能当来源。
+func (n sourceNotes) obtained(urls []string) (sources []string, dropped int) {
+	for _, raw := range urls {
+		note, found := n[sourceKey(raw)]
+		switch {
+		case !found || note.url == "":
+			dropped++
+		case !slices.Contains(sources, note.url):
+			sources = append(sources, note.url)
+		}
+	}
+	return sources, dropped
 }
 
 // sourceExcerpt 是草稿列出的一个来源给审查看的摘录。
