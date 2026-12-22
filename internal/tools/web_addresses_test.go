@@ -34,6 +34,9 @@ func (d *echoingDesk) Status(context.Context, string, *int64) (research.StatusRe
 	return research.StatusReport{Tasks: []research.Task{{ID: 1, Question: d.question, StatusText: "查完了",
 		Conclusion: "关于「" + d.question + "」：没有结论", Sources: []string{"https://source.example/b"}}}}, nil
 }
+func (d *echoingDesk) AddCondition(context.Context, string, int64, string) (research.Task, error) {
+	return research.Task{}, nil
+}
 func (d *echoingDesk) Cancel(context.Context, string, int64) (research.Task, error) {
 	return research.Task{ID: 1, Question: d.question}, nil
 }

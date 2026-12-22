@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
@@ -24,6 +25,10 @@ func startResearch(ctx context.Context, settings config.ServerSettings, assembly
 	if err != nil {
 		return nil, nil, err
 	}
+	phrases, err := brain.LoadPhrases(settings.PhrasesFile)
+	if err != nil {
+		return nil, nil, err
+	}
 	store, err := research.OpenTaskStore(ctx, settings.ResearchDB)
 	if err != nil {
 		return nil, nil, err
@@ -36,6 +41,7 @@ func startResearch(ctx context.Context, settings config.ServerSettings, assembly
 	if err != nil {
 		return nil, nil, errors.Join(err, store.Close())
 	}
+	runner.UsePhrases(phrases)
 	running := make(chan struct{})
 	go func() {
 		defer close(running)

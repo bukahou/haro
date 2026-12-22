@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,13 +19,14 @@ type investigationReport struct {
 	status          Status
 	conclusion      string
 	sources         []string
-	reason          string // 为什么没查完 / 为什么失败；没审查成、审查的疑点没能复查时也写在这里
-	rounds          int    // 搜索阶段请求了几轮（轮数的上限按它算）
-	searches, reads int    // 调用了几次（没成功的也算：搜索次数的上限按它算）
-	gathered        int    // 成功拿到的资料份数（搜索成功、读网页成功）：一份都没有就不交出结论
-	lookupFailure   string // 最近一次搜索、读网页为什么没成功（一份资料都没拿到时写进原因）
-	tokens          int    // 调查的模型用的 token（搜索阶段、写结论、复查）
-	lastPrompt      int    // 上一次请求调查的模型时带的输入 token（模型报的；和 Limits.MaxCallTokens 比）
+	titles          []string // sources 各自的标题
+	reason          string   // 为什么没查完 / 为什么失败；没审查成、审查的疑点没能复查时也写在这里
+	rounds          int      // 搜索阶段请求了几轮（轮数的上限按它算）
+	searches, reads int      // 调用了几次（没成功的也算：搜索次数的上限按它算）
+	gathered        int      // 成功拿到的资料份数（搜索成功、读网页成功）：一份都没有就不交出结论
+	lookupFailure   string   // 最近一次搜索、读网页为什么没成功（一份资料都没拿到时写进原因）
+	tokens          int      // 调查的模型用的 token（搜索阶段、写结论、复查）
+	lastPrompt      int      // 上一次请求调查的模型时带的输入 token（模型报的；和 Limits.MaxCallTokens 比）
 	// 审查（日志用）：结果、疑点几处、复查了几轮、审查用的 token
 	review        reviewOutcome
 	doubts        int
@@ -34,24 +36,29 @@ type investigationReport struct {
 
 // inquiry 是一个调查任务的对话与经过：调查的模型看到的消息、请求了几次、按网址记下的资料、结果。
 type inquiry struct {
-	r        *Runner
-	question string
-	messages []brain.ChatMessage
-	steps    int // 请求了调查的模型几次（给没编号的工具调用编号）
-	sources  sourceNotes
-	report   investigationReport
+	r          *Runner
+	live       *liveTask
+	question   string
+	conditions []string // 主人补的条件（已经交给模型的）
+	pages      int      // 读过几页
+	rechecking bool     // 在复查：查资料时照样显示在复查
+	messages   []brain.ChatMessage
+	steps      int // 请求了调查的模型几次（给没编号的工具调用编号）
+	sources    sourceNotes
+	report     investigationReport
 }
 
 // investigate 查一个问题：先查资料、交草稿（gather）；有审查时草稿交给审查，有疑点就退回复查一次（settle）。
-func (r *Runner) investigate(ctx context.Context, question string) investigationReport {
+func (r *Runner) investigate(ctx context.Context, task Task, live *liveTask) investigationReport {
 	now := r.now()
-	q := &inquiry{r: r, question: question, sources: sourceNotes{}, report: investigationReport{review: reviewNone},
+	q := &inquiry{r: r, live: live, question: task.Question, conditions: task.Conditions, sources: sourceNotes{}, report: investigationReport{review: reviewNone},
 		messages: []brain.ChatMessage{
 			{Role: brain.RoleSystem, Text: r.agents.Investigator.Instructions},
-			{Role: brain.RoleUser, Text: taskMessage(now, question)},
+			{Role: brain.RoleUser, Text: taskMessage(now, task.FullQuestion())},
 		}}
 	if draft, ok := q.gather(ctx); ok {
 		q.settle(ctx, draft, now)
+		q.report.titles = q.sources.titlesOf(q.report.sources)
 	}
 	return q.report
 }
@@ -61,6 +68,26 @@ func (r *Runner) investigate(ctx context.Context, question string) investigation
 func taskMessage(now time.Time, question string) string {
 	return "现在是 " + brain.DateText(now) + "。\n要调查的问题：" + question
 }
+
+// at 记下走到哪一步。复查时照样查资料：一直显示在复查。
+func (q *inquiry) at(step Step, reading int) {
+	if q.rechecking {
+		step, reading = StepRechecking, 0
+	}
+	q.live.at(Progress{Step: step, Searches: q.report.searches, Pages: q.pages, Reading: reading})
+}
+
+// addConditions 把主人新补的条件交给模型（接在上一步的结果后面），之后读网页、核对也照它。
+func (q *inquiry) addConditions(conditions []string) {
+	if len(conditions) == 0 {
+		return
+	}
+	q.conditions = append(slices.Clone(q.conditions), conditions...)
+	q.messages = append(q.messages, brain.ChatMessage{Role: brain.RoleUser, Text: conditionsMessage(conditions)})
+}
+
+// conditionCame 是交结论的同时主人补了条件时，给那次 submit_conclusion 的结果。
+var conditionCame = "结论没收下：主人刚补了条件。照补的条件看还缺什么，需要的话再查，再用 " + submitConclusionTool + " 交结论。"
 
 // noMaterialYet 是一份资料都没拿到就想交结论时退回给模型的话。
 var noMaterialYet = "还没有拿到任何资料（搜索、读网页都还没成功过）。这是调查任务，结论必须以查到的资料为准：先用 " +
@@ -99,6 +126,7 @@ search:
 			break
 		}
 		report.rounds++
+		q.addConditions(q.live.take())
 		draft, concluded, err := q.step(searchCtx, q.r.investigationSpecs, limits.MaxSearches)
 		switch {
 		case err != nil && ctx.Err() != nil:
@@ -127,6 +155,11 @@ search:
 			report.status, report.reason = StatusFailed, "模型没有给出结论"
 			return conclusionDraft{}, false
 		}
+		if late := q.live.close(false); len(late) > 0 { // 交结论的同时补的：照它再查一步，再交
+			q.reply(conditionCame)
+			q.addConditions(late)
+			continue
+		}
 		report.status = StatusDone // 模型认为查够了，交出了结论
 		return draft, true
 	}
@@ -154,6 +187,11 @@ search:
 // 模型这一步说的话（和调用）接在消息后面；交出结论的那次调用还没回结果，由调用方回（reply、answerCalls）。
 func (q *inquiry) step(ctx context.Context, offer []brain.ToolSpec, searchCap int) (draft conclusionDraft, concluded bool, err error) {
 	q.steps++
+	if q.report.searches+q.report.reads > 0 {
+		q.at(StepThinking, 0)
+	} else {
+		q.at(StepPlanning, 0)
+	}
 	reply, tokens, err := askModel(ctx, q.r.agents.Investigator.Model, q.messages, offer)
 	q.report.tokens += tokens
 	if reply.Usage.PromptTokens > 0 {
@@ -195,7 +233,10 @@ func (q *inquiry) step(ctx context.Context, offer []brain.ToolSpec, searchCap in
 
 // writeUp 到上限后让调查的模型用已有的资料写结论：不再给搜索工具，只给 submit_conclusion；写结论的时间单算（Limits.WriteUpTimeout）。
 // 没用工具、直接写了文字的整段当结论。
+// 从这时起不再收条件；还没交给模型的条件照样照着写。
 func (q *inquiry) writeUp(ctx context.Context, stop string) (conclusionDraft, error) {
+	q.addConditions(q.live.close(true))
+	q.at(StepWriting, 0)
 	q.messages = append(q.messages, brain.ChatMessage{Role: brain.RoleUser,
 		Text: "调查到此为止（" + stop + "）。不要再搜索，根据上面已经查到的资料写结论，用 " + submitConclusionTool +
 			" 交出来；没查清的地方明确说没查完。"})

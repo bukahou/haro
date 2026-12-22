@@ -11,11 +11,12 @@ import (
 
 // 任务板与状态：每轮告诉主对话的模型调查的情况（Brief），以及主对话的 research_status 查到的内容（Status）。
 
-// 主对话里三个调查工具的名字（工具注册在 internal/tools；任务板、说明里提到它们时引用这里）。
+// 主对话里四个调查工具的名字（工具注册在 internal/tools；任务板、说明里提到它们时引用这里）。
 const (
-	StartTool  = "start_research"
-	StatusTool = "research_status"
-	CancelTool = "cancel_research"
+	StartTool     = "start_research"
+	StatusTool    = "research_status"
+	ConditionTool = "add_research_condition"
+	CancelTool    = "cancel_research"
 )
 
 // statusRecent 是 research_status 不给编号时列出最近几个调查。不开放成配置：是给模型挑的，盖得住同时进行的上限
@@ -60,7 +61,7 @@ func (r *Runner) Status(ctx context.Context, person string, id *int64) (StatusRe
 	if tasks == nil {
 		return StatusReport{Tasks: []Task{}, Note: "没有调查记录"}, nil
 	}
-	return StatusReport{Tasks: tasks}, nil
+	return StatusReport{Tasks: r.withProgress(brain.LanguageFrom(ctx), tasks...)}, nil
 }
 
 // markReported 把这些调查标成已告诉主人（之后不再附在任务板上）。在那一轮结束之后调用，用自己的期限。
@@ -92,10 +93,14 @@ func (r *Runner) Brief(person string) brain.Briefing {
 	}
 	var lines []string
 	var told, givenUp []int64
-	for _, task := range board {
+	for _, task := range r.withProgress("", board...) {
 		if !task.Status.Finished() {
-			lines = append(lines, fmt.Sprintf("后台调查 #%d「%s」%s（派出 %s 了），不用主动提。",
-				task.ID, task.Question, task.Status.Label(), since(task.CreatedAt)))
+			step := task.Status.Label()
+			if task.ProgressText != "" { // 和 App 里显示的是同一句
+				step = task.ProgressText
+			}
+			lines = append(lines, fmt.Sprintf("后台调查 #%d「%s」还没查完（%s；派出 %s 了），不用主动提。",
+				task.ID, task.FullQuestion(), step, since(task.CreatedAt)))
 			continue
 		}
 		if r.cuts.Exhausted(task.ID) { // 附上的那几轮都被打断了：当告诉过了，不再附上（结论随时能问）
@@ -143,7 +148,8 @@ func since(t time.Time) string {
 
 // Tasks 是某人最近的调查（新的在前，最多 limit 个）：只读（App 里查看），不标「已告诉」。
 func (r *Runner) Tasks(ctx context.Context, person string, limit int) ([]Task, error) {
-	return r.store.Recent(ctx, person, limit)
+	tasks, err := r.store.Recent(ctx, person, limit)
+	return r.withProgress(brain.LanguageFrom(ctx), tasks...), err
 }
 
 // Task 是某人的一个调查：只读；不是这个人的当成没有（ErrTaskNotFound）。
@@ -152,5 +158,8 @@ func (r *Runner) Task(ctx context.Context, person string, id int64) (Task, error
 	if err == nil && task.Person != person {
 		return Task{}, ErrTaskNotFound
 	}
-	return task, err
+	if err != nil {
+		return Task{}, err
+	}
+	return r.withProgress(brain.LanguageFrom(ctx), task)[0], nil
 }

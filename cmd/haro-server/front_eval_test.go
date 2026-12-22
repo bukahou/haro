@@ -610,6 +610,10 @@ func (d *recordedDesk) Status(context.Context, string, *int64) (research.StatusR
 	return research.StatusReport{}, nil
 }
 
+func (d *recordedDesk) AddCondition(context.Context, string, int64, string) (research.Task, error) {
+	return research.Task{}, errors.New("没有这个调查")
+}
+
 func (d *recordedDesk) Cancel(context.Context, string, int64) (research.Task, error) {
 	return research.Task{}, errors.New("没有这个调查")
 }
