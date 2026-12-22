@@ -1,11 +1,29 @@
 "use client";
 
-// 改动卡片和确认卡片共用的两块：改了哪几项（旧的 → 新的）、点了按钮没顺利做完的说明。
+// 改动卡片和确认卡片共用的几块：很长的字、改了哪几项（旧的 → 新的）、点了按钮没顺利做完的说明。
 import { ArrowRight } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { useState } from "react";
 
 import { Button } from "@/components/ui";
 import type { StepTrouble } from "@/stores/changes";
+
+// 多长以后先只给前几行（记住的一条、备注可以有几百字，几张卡片叠着看不过来）
+const longTextChars = 90;
+
+export function LongText({ text }: { text: string }) {
+  const t = useTranslations("changes");
+  const [open, setOpen] = useState(false);
+  if ([...text].length <= longTextChars) return text;
+  return (
+    <>
+      <span className={open ? undefined : "long-text"}>{text}</span>
+      <button type="button" className="more" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {t(open ? "less" : "more")}
+      </button>
+    </>
+  );
+}
 
 export function FieldChanges({ fields }: { fields: { label: string; before?: string | null; after?: string | null }[] }) {
   const t = useTranslations("changes");
@@ -16,9 +34,9 @@ export function FieldChanges({ fields }: { fields: { label: string; before?: str
         <div key={index}>
           <dt>{field.label}</dt>
           <dd>
-            <span className={field.before == null ? "mut" : "was"}>{field.before ?? t("fieldEmpty")}</span>
+            <span className={field.before == null ? "mut" : "was"}>{field.before == null ? t("fieldEmpty") : <LongText text={field.before} />}</span>
             <ArrowRight size={14} aria-label={t("changedTo")} />
-            <span>{field.after ?? t("fieldRemoved")}</span>
+            <span>{field.after == null ? t("fieldRemoved") : <LongText text={field.after} />}</span>
           </dd>
         </div>
       ))}

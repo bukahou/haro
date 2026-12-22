@@ -214,7 +214,7 @@ function LiveView({ live, conversationId, onResend, onDismiss }: { live: LiveTur
             <div className="mt-2 flex gap-2">
               {live.notSent && (
                 <Button small onClick={onResend}>
-                  {t("resend")}
+                  {t(live.request.kind === "decision" ? "resendDecision" : "resend")}
                 </Button>
               )}
               <Button small kind="plain" onClick={onDismiss}>

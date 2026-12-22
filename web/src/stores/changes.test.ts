@@ -114,6 +114,9 @@ test("最近的改动：筛选、翻页按契约的写法带；重复的不列�
   first = ["c99", "c98"]; // 中间隔着没读到的：只留这一页，接着能往前翻
   await store().open(filter);
   assert.deepEqual([store().list?.ids, store().list?.nextBefore], [["c99", "c98"], "c4"]);
+  answer = (_url, response) => void response.destroy();
+  await store().open(filter);
+  assert.deepEqual([store().list?.ids, store().list?.error], [["c99", "c98"], "连接断了，没收到回答"]); // 读不到：已经列出来的留着
 });
 
 test("换了筛选：前一个筛选晚回来的不要", async () => {

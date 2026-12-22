@@ -9,7 +9,7 @@ import { openBrowser } from "../testing/browser.ts";
 const browser = await openBrowser();
 const { useSession } = await import("../auth/session.ts");
 const { useChanges } = await import("./changes.ts");
-const { mergeTurns, useChat } = await import("./chat.ts");
+const { cardKey, mergeTurns, useChat } = await import("./chat.ts");
 after(() => browser.close());
 
 const said = "记一笔 500";
@@ -224,6 +224,7 @@ test("点了确认：那张卡片在往前翻出来的一页里，也重新取",
     stream(response, [{ type: "done", status: "completed" }]);
   };
   await useChat.getState().decide(conversationId, "act_1", true);
+  assert.deepEqual(Object.keys(useChat.getState().decided).filter((key) => key.startsWith(conversationId)), [cardKey(conversationId, "act_1")]);
   assert.equal(shownCard()?.state, "confirmed");
   assert.equal(live(), null);
   assert.deepEqual(turns().map((turn) => turn.seq), [1, 2, 3, 4]);
@@ -242,17 +243,18 @@ test("点确认被拒绝：写服务端的原因，卡片重新取一次", async
 
 test("再来一次：同一张卡片重新能点；连点两下只问一次", async () => {
   await open(turnOf(1, "删", [cardBlock("expired")]));
-  useChat.setState({ decided: { act_1: true } });
+  const elsewhere = cardKey("别的对话", "act_1"); // 编号只在一条对话里不重复：别的对话里的 act_1 不受影响
+  useChat.setState({ decided: { [cardKey(conversationId, "act_1")]: true, [elsewhere]: true } });
   onMessage = (response, path) => json(response, path.endsWith("/confirmations/act_1/retry") ? cardOf("open") : null);
   await Promise.all([useChat.getState().reopen(conversationId, "act_1"), useChat.getState().reopen(conversationId, "act_1")]);
   assert.equal(posted, 1);
   assert.equal(shownCard()?.open, true);
-  assert.deepEqual([useChat.getState().decided, useChat.getState().cardTroubles, useChat.getState().reopening], [{}, {}, {}]);
+  assert.deepEqual([useChat.getState().decided, useChat.getState().cardTroubles, useChat.getState().reopening], [{ [elsewhere]: true }, {}, {}]);
 });
 
 test("再来一次没成：409 写原因；没收到回答时，重新取到了才说做成没有", async () => {
   await open(turnOf(1, "删", [cardBlock("expired")]));
-  const trouble = () => useChat.getState().cardTroubles.act_1;
+  const trouble = () => useChat.getState().cardTroubles[cardKey(conversationId, "act_1")];
   onMessage = busy;
   await useChat.getState().reopen(conversationId, "act_1");
   assert.deepEqual(trouble(), { kind: "problem", message: "上一句还在答" });

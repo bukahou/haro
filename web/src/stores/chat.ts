@@ -110,6 +110,9 @@ export function mergeTurns(held: Turn[], read: Turn[]): Turn[] {
 
 const changesIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap((block) => (block.type === "change" && block.change ? [block.change] : [])));
 
+// 要确认的操作在一条对话里才不重复（act_1、act_2……）：几条对话记在一起的表用这个当键
+export const cardKey = (conversationId: string, actionId: string) => `${conversationId}/${actionId}`;
+
 const cardIn = (block: ReplyBlock | LiveBlock, actionId: string) => block.type === "confirmation" && block.confirmation?.action_id === actionId;
 
 // 读回来的记录里有没有这一轮：说了话的按原话认，点卡片的按新的一轮认（同一条对话里别处也可能在说）
@@ -120,6 +123,7 @@ function storedTurn(turns: Turn[], live: LiveTurn): Turn | undefined {
 
 interface ChatState {
   threads: Record<string, ThreadState>;
+  // 下面三张表的键是 cardKey
   decided: Record<string, true>; // 点过确认 / 取消、服务端收下了的操作：卡片不再能点
   reopening: Record<string, true>; // 点了「再来一次」、还没有回答的操作
   cardTroubles: Record<string, StepTrouble>; // 「再来一次」没顺利做完的说明
@@ -211,7 +215,7 @@ export const useChat = create<ChatState>((set, get) => {
       switch (event.type) {
         case "started":
           accepted = true;
-          if (request.kind === "decision") set((state) => ({ decided: { ...state.decided, [request.actionId]: true } }));
+          if (request.kind === "decision") set((state) => ({ decided: { ...state.decided, [cardKey(conversationId, request.actionId)]: true } }));
           patchLive(conversationId, { turnId: event.turn_id ?? null });
           if (thread(conversationId).live?.stopping) void get().stop(conversationId); // 还没拿到编号时就按了停止
           return;
@@ -339,9 +343,10 @@ export const useChat = create<ChatState>((set, get) => {
 
     // reopen 是过期的卡片上点了「再来一次」：同一张卡片重新等确认，什么都还没做
     reopen: async (conversationId, actionId) => {
-      if (get().reopening[actionId]) return; // 连点两下
-      set((state) => ({ reopening: { ...state.reopening, [actionId]: true }, cardTroubles: without(state.cardTroubles, actionId) }));
-      const trouble = (found: StepTrouble) => set((state) => ({ cardTroubles: { ...state.cardTroubles, [actionId]: found } }));
+      const key = cardKey(conversationId, actionId);
+      if (get().reopening[key]) return; // 连点两下
+      set((state) => ({ reopening: { ...state.reopening, [key]: true }, cardTroubles: without(state.cardTroubles, key) }));
+      const trouble = (found: StepTrouble) => set((state) => ({ cardTroubles: { ...state.cardTroubles, [key]: found } }));
       try {
         const card = await retryConfirmation(conversationId, actionId);
         const renew = <T extends ReplyBlock | LiveBlock>(block: T): T => (cardIn(block, actionId) ? { ...block, confirmation: card } : block);
@@ -350,21 +355,22 @@ export const useChat = create<ChatState>((set, get) => {
           turns: turns.map((turn) => (turn.reply.some((block) => cardIn(block, actionId)) ? { ...turn, reply: turn.reply.map(renew) } : turn)),
           live: live && { ...live, blocks: live.blocks.map(renew) },
         });
-        set((state) => ({ decided: without(state.decided, actionId) }));
+        set((state) => ({ decided: without(state.decided, key) }));
       } catch (failure) {
         trouble(problemOf(failure) ? { kind: "problem", message: problemMessage(failure) } : { kind: "unsure" });
         await get().recheckCard(conversationId, actionId);
       } finally {
-        set((state) => ({ reopening: without(state.reopening, actionId) }));
+        set((state) => ({ reopening: without(state.reopening, key) }));
       }
     },
 
     // recheckCard 重新取那张卡片。「再来一次」没收到回答的，取到了就知道做成没有；取不到就留着原来的说明
     recheckCard: async (conversationId, actionId) => {
+      const key = cardKey(conversationId, actionId);
       await get().rereadCard(conversationId, actionId);
-      if (thread(conversationId).error || get().cardTroubles[actionId]?.kind !== "unsure") return;
+      if (thread(conversationId).error || get().cardTroubles[key]?.kind !== "unsure") return;
       const card = thread(conversationId).turns.flatMap((turn) => turn.reply).find((block) => cardIn(block, actionId))?.confirmation;
-      set((state) => ({ cardTroubles: card?.can_retry ? { ...state.cardTroubles, [actionId]: { kind: "notDone" } } : without(state.cardTroubles, actionId) }));
+      set((state) => ({ cardTroubles: card?.can_retry ? { ...state.cardTroubles, [key]: { kind: "notDone" } } : without(state.cardTroubles, key) }));
     },
 
     start: async (incognito) => {

@@ -49,6 +49,13 @@ test("没见过的种类、动作、状态，和少了的字段，都照样显�
   assert.equal(wordsOf(render(createElement(ChangeCard, { change: { change_id, title } as Change }))), "改了日程");
 });
 
+test("很长的字先给几行，能点开看全部；短的照写", () => {
+  const long = "出门前要检查门窗和煤气。".repeat(20);
+  const words = shown({ action: "deleted", item: { label: long, detail: null }, fields: [{ label: "内容", before: long, after: "短的" }] });
+  assert.equal(words.split("看全部").length - 1, 2);
+  assert.ok(!shown({ action: "deleted" }).includes("看全部"));
+});
+
 test("还在的能点进去；删掉的、撤销了的不能", () => {
   const item = { ...base.item!, note: { note_id: 1, content: "x", resident: false, essential: false, created_at: "", updated_at: "", forgotten_at: null } };
   const linked = (change: Partial<Change>) => render(createElement(ChangeCard, { change: { ...base, item, ...change } })).includes('href="/me/memory"');

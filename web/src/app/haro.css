@@ -311,6 +311,8 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.6; }
 .field-changes dd { margin: 0; flex: 1; min-width: 0; }
 .field-changes dd svg { display: inline; margin: 0 6px; color: var(--muted); vertical-align: -2px; }
 .field-changes .was { color: var(--muted); text-decoration: line-through; }
+.long-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.more { border: 0; background: none; padding: 4px 0; font-size: 13px; color: var(--accent-ink); cursor: pointer; }
 .conflicts { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--warn); }
 .confirm-items { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--fill); }
 .card-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

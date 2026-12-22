@@ -12,7 +12,7 @@ import { occurrenceHref } from "@/components/calendar/repeat";
 import { Button, Ico, Spinner, Tag, type TagTone } from "@/components/ui";
 import { useChanges, type ChangeStep } from "@/stores/changes";
 
-import { FieldChanges, StepNote } from "./parts";
+import { FieldChanges, LongText, StepNote } from "./parts";
 
 // 种类、状态以后会加新的值：没见过的用一般的样子
 const kindIcons: Record<string, LucideIcon> = { event: CalendarDays, reminder: Bell, expense: Receipt, memory: Sparkles };
@@ -56,7 +56,13 @@ export function ChangeCard({ change: given, time }: { change: Change; time?: str
           </div>
           {item && (
             <div className={clsx("item", change.state !== "current" && change.state !== "changed" && "gone")}>
-              {href ? <Link href={href}>{item.label}</Link> : <span>{item.label}</span>}
+              {href ? (
+                <Link href={href} className="long-text">
+                  {item.label}
+                </Link>
+              ) : (
+                <LongText text={item.label} />
+              )}
               {item.detail && <div className="sub">{item.detail}</div>}
               {item.alerts && (
                 <div className="sub hstack" style={{ gap: 4 }}>

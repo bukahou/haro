@@ -44,8 +44,8 @@ function ChangeHistory() {
     format.dateTime(dateOfKey(day), { ...(day.slice(0, 4) === todayKey().slice(0, 4) ? {} : { year: "numeric" }), month: "long", day: "numeric", weekday: "short" });
   const show = (next: { deleted?: boolean; kind?: string | null }) => {
     const wanted = { deleted, kind, ...next };
-    const params = new URLSearchParams({ ...(wanted.deleted ? { show: "deleted" } : {}), ...(wanted.kind ? { kind: wanted.kind } : {}) });
-    router.replace(`/me/changes?${params.toString()}`);
+    const params = new URLSearchParams({ ...(wanted.deleted ? { show: "deleted" } : {}), ...(wanted.kind ? { kind: wanted.kind } : {}) }).toString();
+    router.replace(`/me/changes${params && `?${params}`}`);
   };
   const current = list?.filter === filter ? list : null; // 刚换了筛选：旧的不显示
   const shown = (current?.ids ?? []).flatMap((id) => known[id]?.change ?? []);

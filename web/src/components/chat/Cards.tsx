@@ -8,12 +8,12 @@ import { useEffect, useState } from "react";
 
 import { getResearchTask } from "@/api/generated/memory/memory";
 import type { ConfirmationCard as Confirmation, ResearchCard as Research, ResearchTask } from "@/api/generated/model";
-import { FieldChanges, StepNote } from "@/components/changes/parts";
+import { FieldChanges, LongText, StepNote } from "@/components/changes/parts";
 import { Markdown } from "@/components/chat/Markdown";
 import { researchTone } from "@/components/me/researchTone";
 import { Button, Ico, Spinner, Tag, type IcoTone } from "@/components/ui";
 import { timeOf } from "@/lib/calendarDays";
-import { useChat } from "@/stores/chat";
+import { cardKey, useChat } from "@/stores/chat";
 
 // 调查还在查时，多久再读一次进度
 const researchPollMillis = 15_000;
@@ -90,9 +90,10 @@ const expirySlackMillis = 1000;
 export function ConfirmationCardView({ confirmation, conversationId, busy }: { confirmation: Confirmation; conversationId: string; busy: boolean }) {
   const t = useTranslations("chat.confirmation");
   const { action_id: id, expires_at: expiresAt } = confirmation;
-  const decided = useChat((state) => state.decided[id] ?? false); // 刚在这里点过、服务端收下了
-  const reopening = useChat((state) => state.reopening[id] ?? false);
-  const trouble = useChat((state) => state.cardTroubles[id]);
+  const key = cardKey(conversationId, id);
+  const decided = useChat((state) => state.decided[key] ?? false); // 刚在这里点过、服务端收下了
+  const reopening = useChat((state) => state.reopening[key] ?? false);
+  const trouble = useChat((state) => state.cardTroubles[key]);
   const { decide, reopen, rereadCard, recheckCard } = useChat.getState();
   const open = confirmation.open && !decided;
   useEffect(() => {
@@ -122,7 +123,7 @@ export function ConfirmationCardView({ confirmation, conversationId, busy }: { c
               <FieldChanges key={index} fields={[item]} />
             ) : (
               <div key={index}>
-                {item.label}
+                <LongText text={item.label} />
                 {item.detail && <div className="sub">{item.detail}</div>}
               </div>
             ),

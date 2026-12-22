@@ -2,6 +2,8 @@
 // 给人看 detail（没有时才用 title），程序要判断时看 code。
 import { AxiosError } from "axios";
 
+import messages from "../../messages/zh.json";
+
 import type { Problem } from "./generated/model";
 
 // ProblemError 是不经 axios 的请求（事件流）拿到的 problem。
@@ -23,11 +25,14 @@ export function problemOf(error: unknown): Problem | null {
   return null;
 }
 
-// problemMessage 是给人看的一句：服务端给的说明；连不上之类没有 problem 时用错误本身的说明。
+// problemMessage 是给人看的一句：服务端给的说明；没收到回答（断网、超时）时写明（axios 自己的说明是英文）；别的用错误本身的说明。
 export function problemMessage(error: unknown): string {
   const problem = problemOf(error);
   if (problem) {
     return problem.detail ?? problem.title;
+  }
+  if (error instanceof AxiosError && !error.response) {
+    return messages.common.noAnswer;
   }
   return error instanceof Error ? error.message : String(error);
 }
