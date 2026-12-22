@@ -233,8 +233,12 @@ func (s *Session) answerFixed(ctx context.Context, record *turnRecord, text stri
 
 // speakFixedReply 不经过大模型，直接合成一句固定的话；round 是它属于这一轮的第几段。
 func (s *Session) speakFixedReply(ctx context.Context, round int, text string) realtimeproto.ResponseDone {
-	text = stripEmotionTags(text)
-	if err := s.speakUtterance(ctx, 0, round, Utterance{Text: text, Emotion: s.voiceEmotion(EmotionDefault)}); err != nil {
+	return s.speakAlone(ctx, round, Utterance{Text: stripEmotionTags(text), Emotion: s.voiceEmotion(EmotionDefault)})
+}
+
+// speakAlone 只说这一句，说完（或没说成）就是一次回答的结果。
+func (s *Session) speakAlone(ctx context.Context, round int, utterance Utterance) realtimeproto.ResponseDone {
+	if err := s.speakUtterance(ctx, 0, round, utterance); err != nil {
 		if ctx.Err() != nil {
 			return realtimeproto.ResponseDone{Status: realtimeproto.StatusCancelled}
 		}

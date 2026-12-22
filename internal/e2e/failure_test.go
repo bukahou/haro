@@ -73,7 +73,7 @@ func TestTerminalSoundsWhenSynthesisIsBroken(t *testing.T) {
 	}{"连不上": {gone.URL, stubModel{}}, "报错": {failing.URL, stubModel{}}, "不回答": {silent.URL, stubModel{}}, "模型也坏了": {gone.URL, refusing}} {
 		t.Run(name, func(t *testing.T) {
 			synthesizer := speech.NewGuardedSynthesizer(speech.NewPiperHTTPSynthesizer(c.url, 30*time.Second, &http.Client{}),
-				speech.GuardTiming{FirstAudio: 200 * time.Millisecond, RetryAfter: time.Minute}, slog.New(slog.DiscardHandler))
+				speech.GuardTiming{FirstAudio: 200 * time.Millisecond, FirstPause: time.Minute, LongestPause: time.Minute}, slog.New(slog.DiscardHandler))
 			speaker, _ := startTerminal(t, c.model, synthesizer, false)
 			waitForPlayed(t, speaker, failureTone+sleepTone, time.Now().Add(3*time.Second), "合成坏了应响一声，之后照常休眠")
 		})

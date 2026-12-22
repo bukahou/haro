@@ -208,6 +208,8 @@ type SynthesisAvailable interface {
 type Utterance struct {
 	Text    string
 	Emotion Emotion
+	// Insistent：语音合成刚才不回答、正歇着，这句也真的去合成一次（到点的提醒：不说出来就错过了）
+	Insistent bool
 }
 
 // Emotion 是一句话的情绪（与语音合成引擎无关的一层）。空值 = 平常。
