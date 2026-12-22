@@ -255,7 +255,7 @@ func prepareFrontShared(t *testing.T, ctx context.Context, settings config.Serve
 	if shared.api, err = llm.NewClaudeAPI(key, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	prices, _, err := pricecatalog.Load(ctx, &http.Client{Timeout: 30 * time.Second}, settings.ModelPricesURL, settings.ModelPricesProvider, "")
+	prices, _, err := pricecatalog.Load(ctx, &http.Client{Timeout: 30 * time.Second}, settings.ModelPricesURL, settings.ModelPricesProvider, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -328,7 +328,7 @@ func prepareSearchEnv(t *testing.T, ctx context.Context, settings config.ServerS
 		}
 		environment.briefers = append(environment.briefers, brain.BriefLines(weather.LocationNote{Home: home}.Brief))
 	}
-	prices, _, err := pricecatalog.Load(ctx, httpClient, settings.ModelPricesURL, settings.ModelPricesProvider, "")
+	prices, _, err := pricecatalog.Load(ctx, httpClient, settings.ModelPricesURL, settings.ModelPricesProvider, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -908,7 +908,7 @@ func TestSearchEvalJudge(t *testing.T) {
 	}
 	ctx := context.Background()
 	judgeModel := cmp.Or(os.Getenv("HARO_EVAL_JUDGE_MODEL"), "claude-sonnet-5-5")
-	prices, _, err := pricecatalog.Load(ctx, &http.Client{Timeout: 30 * time.Second}, settings.ModelPricesURL, settings.ModelPricesProvider, "")
+	prices, _, err := pricecatalog.Load(ctx, &http.Client{Timeout: 30 * time.Second}, settings.ModelPricesURL, settings.ModelPricesProvider, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

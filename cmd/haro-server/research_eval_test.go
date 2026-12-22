@@ -230,7 +230,7 @@ func newResearchShared(t *testing.T, base config.ServerSettings, key string) res
 		t.Fatal(err)
 	}
 	prices, _, err := pricecatalog.Load(context.Background(), &http.Client{Timeout: 30 * time.Second}, base.ModelPricesURL,
-		base.ModelPricesProvider, "")
+		base.ModelPricesProvider, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
