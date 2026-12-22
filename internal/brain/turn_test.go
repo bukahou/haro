@@ -204,6 +204,10 @@ func (s *latestStore) LastSeq(person string) (int, error) {
 	return last, nil
 }
 
+func (l *latestStore) ReviseTurn(record brain.ConversationRecord, _ int, _ *brain.ConversationTurn) error {
+	return l.SaveConversation(record)
+}
+
 func (s *latestStore) SaveConversation(record brain.ConversationRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

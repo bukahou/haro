@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/bukahou/haro/internal/money"
 )
 
 // 对话跟着人走：历史、当前性格、等确认的操作属于「人」，不属于某一条终端连接。
@@ -56,6 +58,14 @@ type ConversationTurn struct {
 	OutsideSeen OutsideSeen `json:"outside_seen,omitempty"`
 	// Ending：这一轮怎么结束的；空 = 不知道（开始记之前的、旧版写的）
 	Ending TurnEnding `json:"ending,omitempty"`
+	// AnsweredAt：回答换过（重新回答、接着写）时，现在这份是什么时候定下的；零值 = 没换过。At 始终是主人说这句话的时间
+	AnsweredAt time.Time `json:"answered_at,omitzero"`
+	// Cost：现在这份回答花了多少；nil = 不知道（开始记之前的、旧版写的）
+	Cost *money.Amount `json:"cost,omitempty"`
+	// Continued：接着写过几次
+	Continued int `json:"continued,omitempty"`
+	// Revises：只有没收尾的那份（OpenTurns）才有：这是在重新回答第几轮。编号留空，旧版读到时当成单独的一轮，不会和原来的撞上
+	Revises int `json:"revises,omitempty"`
 }
 
 // 一轮从哪来（ConversationTurn.Via）。
@@ -73,6 +83,9 @@ type ConversationStore interface {
 	// SaveConversation 整份存下一个人的对话，并把编了号的轮次写进完整的对话记录（只增不删）：
 	// 记录里同一编号已经是另一轮时不覆盖它，照样存下这份对话，返回说明哪几轮没写进记录的错误。
 	SaveConversation(record ConversationRecord) error
+	// ReviseTurn 换掉一轮的回答：record 是换好以后的对话（编号 seq 的那一轮已经是新的），previous 是换掉的那份，存成旧版本
+	// （nil = 不留）。都在一个事务里；出错时库里的还是原来的样子，包括记录里同一编号已经是另一轮时。
+	ReviseTurn(record ConversationRecord, seq int, previous *ConversationTurn) error
 }
 
 // ConversationBook 管所有人的对话：第一次用到时从存储读出来，之后留在内存里；每轮结束写盘。
@@ -88,6 +101,7 @@ type ConversationBook struct {
 	confirmations ConfirmationStore // 等主人确认的操作；默认只在内存里，见 KeepConfirmationsIn
 
 	summaryAgent *Agent // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
+	typedSummary *Agent // 写打字对话的摘要的代理（SummarizeTypedWith）；nil = 用上面那个
 	// summaries 是正在写的摘要；关停（Close）时停下、等它们记完账
 	summaries      sync.WaitGroup
 	lifetime       context.Context
@@ -201,7 +215,7 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 		b.mu.Unlock()
 		return conversation
 	}
-	conversation := &Conversation{person: person, thread: thread, book: b, confirmations: b.confirmations}
+	conversation := &Conversation{person: person, thread: thread, book: b, confirmations: b.confirmations, lastUsed: time.Now()}
 	recovered := false // 接上了上次中途重启没收尾的一轮：要写盘清掉那条记录
 	if b.store != nil {
 		record, ok, err := b.store.LoadConversation(person, thread)
@@ -220,7 +234,12 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 			b.logger.Info("接上之前的对话", "person", person, "turns", len(record.History),
 				"since", record.UpdatedAt.Format(time.DateTime))
 			for _, open := range record.OpenTurns { // 上次在这一轮中途重启：做过的工具照实接进历史（模型才知道自己做过）
+				if open.Revises > 0 && conversation.recoverRevision(open) {
+					b.logger.Warn("上次服务端在重新回答的中途重启：它已经办了事，换上它，原来的存成旧版本", "person", person, "seq", open.Revises)
+					continue
+				}
 				b.logger.Warn("上次服务端在一轮中途重启：这一轮照实接进历史", "person", person, "at", open.At)
+				open.Revises = 0
 				conversation.history = append(conversation.history, open)
 				recovered = true
 			}
@@ -268,9 +287,11 @@ func (b *ConversationBook) save(conversation *Conversation) {
 	}
 	conversation.saveMu.Lock()
 	defer conversation.saveMu.Unlock()
-	if err := b.store.SaveConversation(conversation.record()); err != nil {
+	err := b.store.SaveConversation(conversation.record())
+	if err != nil {
 		b.logger.Warn("保存对话出错", "person", conversation.person, "err", err)
 	}
+	conversation.saveFailed.Store(err != nil)
 }
 
 // Conversation 是一个人的一条对话。方法都自己加锁，也从不反过来锁 Session（锁顺序只有 Session.mu → Conversation.mu）。
@@ -292,6 +313,11 @@ type Conversation struct {
 	answering atomic.Int32
 
 	saveMu sync.Mutex // 同一个人的保存一个接一个（见 ConversationBook.save）
+	// saveFailed：最近一次没存进去，内存里的比库里的新（不能从内存里拿掉）
+	saveFailed atomic.Bool
+
+	users    int       // 有几处正在用（会话、正在写的摘要）；ConversationBook.mu 管着，见 enter、leave
+	lastUsed time.Time // 最近一次用完的时间；ConversationBook.mu 管着
 
 	mu            sync.Mutex
 	history       []ConversationTurn         // 每一轮：说话的时间 + 用户的话、工具往来、最终回答（不含图片）
@@ -306,6 +332,7 @@ type Conversation struct {
 	compacted     bool                       // 上下文太长、提前移出了窗口：不等攒够一批就压缩
 	summaryFailed int                        // 摘要连着几次没写成（写成一次就清零）
 	openTurns     map[int64]ConversationTurn // 还没收尾的几轮（几个会话可以同时在答同一条对话，按 turnRecord 的编号各记各的）
+	revising      bool                       // 正在换最后一轮的回答（重新回答、接着写）
 }
 
 // Person 是这份对话属于谁。
@@ -347,19 +374,26 @@ func cloneTurns(turns []ConversationTurn) []ConversationTurn {
 // messages 返回历史消息的副本（不含系统提示词）。每一轮前面加一条时间标记（系统合成）：
 // 模型分得清哪句是什么时候说的（隔天的「明天」、几十分钟前说的「现在几点」）；标记由存下的时间算出，每次都一样，不影响提示词缓存。
 func (c *Conversation) messages() []ChatMessage {
-	_, messages, _ := c.snapshot()
+	_, messages, _ := c.snapshot(nil)
 	return messages
 }
 
 // snapshot 一次取出滚动摘要和窗口里的历史：分两次取的话，后台的摘要恰好在中间写完，那几轮两边都没有。
-// outside 是这些历史里有没有哪一轮看过别人写的内容。
-func (c *Conversation) snapshot() (summary string, messages []ChatMessage, outside bool) {
+// outside 是这些历史里有没有哪一轮看过别人写的内容。revising 是正在换的那一轮（nil = 没有）：重新回答时不带它，
+// 接着写时带到断开的地方（不带系统补的那句说明）。
+func (c *Conversation) snapshot(revising *revision) (summary string, messages []ChatMessage, outside bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, turns := range [][]ConversationTurn{c.unsummarized, c.history} { // 还没压进摘要的，先照常带着
 		for _, turn := range turns {
-			messages = append(messages, ChatMessage{Role: RoleUser, Text: turnTimeLabel(turn.At), Synthetic: true})
 			carried := turn.Messages
+			if revising != nil && turn.Seq == revising.Seq {
+				if revising.Kind == Regenerate {
+					continue
+				}
+				carried = withoutSystemTail(carried)
+			}
+			messages = append(messages, ChatMessage{Role: RoleUser, Text: turnTimeLabel(turn.At), Synthetic: true})
 			if turn.ResultsWithheld {
 				carried, _ = withoutToolResults(carried, 0)
 			}
@@ -368,6 +402,15 @@ func (c *Conversation) snapshot() (summary string, messages []ChatMessage, outsi
 		}
 	}
 	return c.summary, messages, outside
+}
+
+// withoutSystemTail 是去掉了最后一条回答末尾系统补的说明的一份消息（原来的不动）。
+func withoutSystemTail(messages []ChatMessage) []ChatMessage {
+	messages = slices.Clone(messages)
+	if last := len(messages) - 1; last >= 0 {
+		messages[last].Text, messages[last].SystemTail = messages[last].Text[:len(messages[last].Text)-messages[last].SystemTail], 0
+	}
+	return messages
 }
 
 // turnTimeLabel 是一轮前面的时间标记（本地时间，和每轮告诉模型的「现在是……」同一种写法、同一个时区：年份和星期都带上，
@@ -406,6 +449,33 @@ func (c *Conversation) appendTurn(open int64, turn ConversationTurn, contextToke
 	turn.Seq = c.turnCount
 	c.history = append(c.history, turn)
 	delete(c.openTurns, open)
+	c.compactLocked(contextTokens, contextUnknown, summarizing)
+	c.mu.Unlock()
+	c.book.save(c)
+	c.book.maybeSummarize(c)
+	return turn.Seq
+}
+
+// compactAfterTurn 在换了一轮的回答以后照样看要不要压缩（换回答也带着整段上下文）。
+func (c *Conversation) compactAfterTurn(contextTokens int, contextUnknown bool) {
+	summarizing := c.book.summarizer() != nil
+	c.mu.Lock()
+	before := len(c.history)
+	c.compactLocked(contextTokens, contextUnknown, summarizing)
+	moved := len(c.history) != before
+	c.mu.Unlock()
+	if moved {
+		c.book.save(c)
+	}
+	c.book.maybeSummarize(c)
+}
+
+// compactLocked 在一轮之后把放不下的较早几轮移出窗口（打字的对话见 typed_context.go）。调用方持有 c.mu。
+func (c *Conversation) compactLocked(contextTokens int, contextUnknown, summarizing bool) {
+	if c.typed() {
+		c.makeRoomLocked(contextTokens, contextUnknown, summarizing)
+		return
+	}
 	c.trimLocked(c.book.opts.MaxHistoryTurn, summarizing) // 窗口轮数只由对话簿持有（和重启时接上用的是同一个数）
 	if c.book.opts.MaxHistoryTurn == 0 && contextUnknown && len(c.history) > unknownUsageTurns {
 		c.book.logger.Info("模型服务没报用量：按 token 压缩不起作用，这一轮改按轮数截", "person", c.person, "keep_turns", unknownUsageTurns)
@@ -417,10 +487,6 @@ func (c *Conversation) appendTurn(open int64, turn ConversationTurn, contextToke
 		c.trimLocked(compactKeepTurns, summarizing)
 		c.compacted = summarizing
 	}
-	c.mu.Unlock()
-	c.book.save(c)
-	c.book.maybeSummarize(c)
-	return turn.Seq
 }
 
 // idleCheckEvery 是多久看一次有没有闲着的对话（RunIdleCompaction）：比闲置的门槛短得多就行，看一遍只是遍历内存里的几份对话。
@@ -463,11 +529,11 @@ func (b *ConversationBook) compactIdle(now time.Time) {
 }
 
 // compactIfIdle 在最后一轮之后闲了 idle 以上时，把最近 compactKeepTurns 轮之前的移出窗口（和上下文太长时一样），返回移没移。
-// 正在进行的一轮（有没收尾的记录）、不知道时间的旧记录、本来就没几轮的不动。
+// 正在进行的一轮（有没收尾的记录、正在换回答）、不知道时间的旧记录、本来就没几轮的不动；打字的对话不因为闲着压缩。
 func (c *Conversation) compactIfIdle(now time.Time, idle time.Duration, summarizing bool) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.detached || len(c.openTurns) > 0 || len(c.history) <= compactKeepTurns {
+	if c.typed() || c.detached || c.revising || len(c.openTurns) > 0 || len(c.history) <= compactKeepTurns {
 		return false
 	}
 	last := c.history[len(c.history)-1].At
@@ -575,7 +641,7 @@ func (c *Conversation) replaceAnswer(seq int, text string) bool {
 			}
 			messages := turns[i].Messages
 			if last := len(messages) - 1; last >= 0 && messages[last].Role == RoleAssistant && messages[last].Text != text {
-				messages[last].Text, messages[last].StandIn = text, unheard
+				messages[last].Text, messages[last].StandIn, messages[last].SystemTail = text, unheard, 0
 				turns[i].Ending = EndingStopped
 				return true
 			}

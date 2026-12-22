@@ -28,8 +28,26 @@ func LogText(ctx context.Context, text string) string {
 	return logText(PrivateLogFrom(ctx), text)
 }
 
+// maxLoggedRunes 是一段文字写进日志最多几个字（一句话最多几万字，整段写进去日志没法看）。定值
+const maxLoggedRunes = 2000
+
+// HeadRunes 是 text 的前 limit 个字。
+func HeadRunes(text string, limit int) string {
+	count := 0
+	for i := range text {
+		if count == limit {
+			return text[:i]
+		}
+		count++
+	}
+	return text
+}
+
 func logText(private bool, text string) string {
 	if !private || text == "" {
+		if length := utf8.RuneCountInString(text); length > maxLoggedRunes {
+			return fmt.Sprintf("%s……（一共 %d 字）", HeadRunes(text, maxLoggedRunes), length)
+		}
 		return text
 	}
 	return fmt.Sprintf("（%d 字，不写内容）", utf8.RuneCountInString(text))

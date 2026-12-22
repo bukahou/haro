@@ -35,6 +35,10 @@ func (m *memoryStore) LastSeq(person string) (int, error) {
 	return last, nil
 }
 
+func (m *memoryStore) ReviseTurn(record ConversationRecord, _ int, _ *ConversationTurn) error {
+	return m.SaveConversation(record)
+}
+
 func (m *memoryStore) SaveConversation(record ConversationRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

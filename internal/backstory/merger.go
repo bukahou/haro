@@ -104,13 +104,25 @@ func describe(kept, current []Entry, turns []conversationstore.FoundTurn) string
 		for _, message := range turn.Messages {
 			switch {
 			case message.Role == brain.RoleUser && !message.Synthetic && message.Text != "":
-				text.WriteString("主人：" + message.Text + "\n")
+				text.WriteString("主人：" + shortened(message.Text) + "\n")
 			case message.Role == brain.RoleAssistant && message.Text != "":
-				text.WriteString("haro：" + message.Text + "\n")
+				text.WriteString("haro：" + shortened(message.Text) + "\n")
 			}
 		}
 	}
 	return text.String()
+}
+
+// maxMessageRunes：一段话最多交给代理这么多字。一次并几十轮，一句最多几万字：全带上会超过模型的上限，这批轮次就一直并不进去；
+// 贴进来的长文多半也不是主人自己的事。定值
+const maxMessageRunes = 4000
+
+func shortened(text string) string {
+	head := brain.HeadRunes(text, maxMessageRunes)
+	if head == text {
+		return text
+	}
+	return head + "……（后面还有，没有带上）"
 }
 
 func total(entries []Entry) int {

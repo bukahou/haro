@@ -267,6 +267,8 @@ type ChatMessage struct {
 	Changed bool `json:"changed,omitempty"`
 	// StandIn：assistant：这段字不是模型说的，是系统补的说明（停下、出错、没说话的一轮）
 	StandIn bool `json:"stand_in,omitempty"`
+	// SystemTail：assistant：Text 末尾有几个字节是系统补的说明（到了输出上限那句），不是模型写的。接着写时从它前面接
+	SystemTail int `json:"system_tail,omitempty"`
 }
 
 // ReplyDelta 是模型流式输出的一段。

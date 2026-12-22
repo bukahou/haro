@@ -15,7 +15,7 @@ import (
 
 const (
 	summaryBatch = 3 // 掉出窗口的对话攒够几轮压一次
-	// summaryChars 是摘要的字数上限：经 SummaryPromptValues 写进代理「摘要」的提示词（{{.SummaryChars}}）。
+	// summaryChars 是语音那条对话的摘要的字数上限（打字的见 typedSummaryChars）：经 SummaryPromptValues 写进代理「摘要」的提示词（{{.SummaryChars}}）。
 	// 写到它的 summaryHardFactor 倍以上时不截断（会截在句子中间），请它压短一次；还超就不用，留着旧摘要下次再压，免得越滚越长
 	summaryChars      = 300
 	summaryHardFactor = 2
@@ -37,6 +37,23 @@ func (b *ConversationBook) SummarizeWith(agent Agent) {
 	b.summaryAgent = &agent
 }
 
+// SummarizeTypedWith 另定写打字对话的摘要的代理（留得更多、写得更长，见 typed_context.go）；不调用 = 和语音的用同一个。
+func (b *ConversationBook) SummarizeTypedWith(agent Agent) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.typedSummary = &agent
+}
+
+// summarizerOf 是写这条对话的摘要的代理；没开摘要时为 nil。
+func (b *ConversationBook) summarizerOf(c *Conversation) *Agent {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if c.typed() && b.summaryAgent != nil && b.typedSummary != nil {
+		return b.typedSummary
+	}
+	return b.summaryAgent
+}
+
 func (b *ConversationBook) summarizer() *Agent {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -45,7 +62,7 @@ func (b *ConversationBook) summarizer() *Agent {
 
 // maybeSummarize 在掉出窗口的对话攒够一批、且这份对话没有正在压缩时，在后台压一次（不写盘的对话不压）。
 func (b *ConversationBook) maybeSummarize(c *Conversation) {
-	agent := b.summarizer()
+	agent := b.summarizerOf(c)
 	if agent == nil || c.detached {
 		return
 	}
@@ -62,6 +79,7 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 	stopped := b.lifetime.Err() != nil
 	if !stopped {
 		b.summaries.Add(1)
+		c.users++ // 写好、存好之前不能从内存里拿掉
 	}
 	b.mu.Unlock()
 	if stopped {
@@ -69,12 +87,13 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 	}
 	go func() {
 		defer b.summaries.Done()
+		defer b.leave(c)
 		ctx, cancel := context.WithCancel(b.lifetime)
 		if agent.Timeout > 0 { // 一次压缩最多等多久（定义里的 timeout）
 			ctx, cancel = context.WithTimeout(b.lifetime, agent.Timeout)
 		}
 		defer cancel()
-		summary, err := summarizeTurns(WithBillingPerson(ctx, c.person), b.logger, *agent, previous, batch) // 花费算这条对话的人
+		summary, err := summarizeTurns(WithBillingPerson(ctx, c.person), b.logger, *agent, previous, batch, c.summaryLimit()) // 花费算这条对话的人
 		c.mu.Lock()
 		c.summarizing = false
 		if err != nil || summary == "" {
@@ -96,7 +115,8 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 }
 
 // summarizeTurns 把旧摘要和掉出窗口的几轮交给代理「摘要」压成新摘要（只看用户与助手的话，不看工具往来；每轮带上时间）。
-func summarizeTurns(ctx context.Context, logger *slog.Logger, agent Agent, previous string, turns []ConversationTurn) (string, error) {
+// limit 是最多几个字。
+func summarizeTurns(ctx context.Context, logger *slog.Logger, agent Agent, previous string, turns []ConversationTurn, limit int) (string, error) {
 	ctx, err := EnterAgent(ctx, logger, agent.Name, Subtask)
 	if err != nil {
 		return "", err
@@ -125,17 +145,17 @@ func summarizeTurns(ctx context.Context, logger *slog.Logger, agent Agent, previ
 		return "", err
 	}
 	text := strings.TrimSpace(reply.Text)
-	if utf8.RuneCountInString(text) <= summaryChars*summaryHardFactor {
+	if utf8.RuneCountInString(text) <= limit*summaryHardFactor {
 		return text, nil
 	}
 	messages = append(messages, ChatMessage{Role: RoleAssistant, Text: text},
-		ChatMessage{Role: RoleUser, Text: fmt.Sprintf("太长了：压到 %d 字以内，只输出摘要本身。", summaryChars)})
+		ChatMessage{Role: RoleUser, Text: fmt.Sprintf("太长了：压到 %d 字以内，只输出摘要本身。", limit)})
 	if reply, err = CollectReply(ctx, agent.Model, ChatRequest{Messages: messages}); err != nil {
 		return "", err
 	}
 	text = strings.TrimSpace(reply.Text)
-	if n := utf8.RuneCountInString(text); n > summaryChars*summaryHardFactor {
-		return "", fmt.Errorf("摘要压短后还有 %d 字，超过上限 %d 字的 %d 倍", n, summaryChars, summaryHardFactor)
+	if n := utf8.RuneCountInString(text); n > limit*summaryHardFactor {
+		return "", fmt.Errorf("摘要压短后还有 %d 字，超过上限 %d 字的 %d 倍", n, limit, summaryHardFactor)
 	}
 	return text, nil
 }

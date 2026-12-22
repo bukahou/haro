@@ -40,7 +40,7 @@ const (
 type Store interface {
 	BackstoryOf(ctx context.Context, person string) (conversationstore.Backstory, error)
 	BackstoryPeople(ctx context.Context) ([]string, error)
-	ReplaceGenerated(ctx context.Context, person string, generated []conversationstore.BackstoryItem, mergedSeq int64,
+	ReplaceGenerated(ctx context.Context, person string, generated []conversationstore.BackstoryItem, mergedSeq int64, readAt time.Time,
 		consolidated *time.Time, now time.Time) error
 	EditBackstoryItem(ctx context.Context, person, id, text string, now time.Time) error
 	DeleteBackstoryItem(ctx context.Context, person, id string) error
@@ -230,6 +230,7 @@ func (s *Service) mergeNew(ctx context.Context, person string, lastSeq int64) er
 	if after == 0 && len(backstory.Items) == 0 {
 		after = max(0, lastSeq-firstBackfill)
 	}
+	readAt := s.now()
 	turns, err := s.store.TurnsAfter(ctx, person, after, mergeBatch)
 	if err != nil || len(turns) == 0 {
 		return err
@@ -243,7 +244,7 @@ func (s *Service) mergeNew(ctx context.Context, person string, lastSeq int64) er
 	for _, turn := range turns {
 		threads[turn.Seq] = turn.Thread
 	}
-	if saved, err := s.save(ctx, person, entries, threads, turns[len(turns)-1].Seq, nil, edits); err != nil || !saved {
+	if saved, err := s.save(ctx, person, entries, threads, turns[len(turns)-1].Seq, readAt, nil, edits); err != nil || !saved {
 		return err
 	}
 	s.logger.Info("背景记录池并入了新的对话", "person", person, "turns", len(turns), "items", len(entries))
@@ -275,7 +276,7 @@ func (s *Service) consolidateIfDue(ctx context.Context, person string) error {
 	for _, item := range backstory.Items {
 		threads[item.SourceSeq] = item.SourceThread
 	}
-	if saved, err := s.save(ctx, person, entries, threads, backstory.MergedSeq, &now, edits); err != nil || !saved {
+	if saved, err := s.save(ctx, person, entries, threads, backstory.MergedSeq, now, &now, edits); err != nil || !saved {
 		return err
 	}
 	s.logger.Info("背景记录池整理了", "person", person, "before", len(current), "after", len(entries))
@@ -292,7 +293,7 @@ func (s *Service) editsOf(person string) int64 {
 // save 存下后台生成的新清单（主人改过的不动），重新算提示词那一段。edits 是读清单时主人动过几次：等模型的这段时间里
 // 主人又改了、删了、关了，这份清单就不对了，不写回（返回 false，下一轮再并）。
 func (s *Service) save(ctx context.Context, person string, entries []Entry, threads map[int64]string, mergedSeq int64,
-	consolidated *time.Time, edits int64) (bool, error) {
+	readAt time.Time, consolidated *time.Time, edits int64) (bool, error) {
 	items := make([]conversationstore.BackstoryItem, 0, len(entries))
 	for _, entry := range entries {
 		text := strings.TrimSpace(entry.Text)
@@ -315,7 +316,7 @@ func (s *Service) save(ctx context.Context, person string, entries []Entry, thre
 		s.logger.Info("整理期间主人动过背景记录：这次的结果不要，下一轮再并", "person", person)
 		return false, nil
 	}
-	if err := s.store.ReplaceGenerated(ctx, person, items, mergedSeq, consolidated, s.now()); err != nil {
+	if err := s.store.ReplaceGenerated(ctx, person, items, mergedSeq, readAt, consolidated, s.now()); err != nil {
 		return false, err
 	}
 	return true, s.refresh(ctx, person)

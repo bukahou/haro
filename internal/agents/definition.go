@@ -48,6 +48,7 @@ const (
 	Strong         = "strong"          // 强模型：主人纠正时（或看画面接手时）接手这一轮
 	Vision         = "vision"          // 看画面：幕后专家
 	Summary        = "summary"         // 摘要：滚动摘要
+	SummaryTyped   = "summary_typed"   // 打字对话的摘要：App 里的话题放不下时压缩
 	OverBudget     = "over_budget"     // 额度判断：月度上限到了以后判断主人要不要临时提高
 	Research       = "research"        // 调查：后台调查查资料、交结论草稿
 	ResearchReview = "research_review" // 调查审查：核对调查的结论草稿，交回通过或疑点
@@ -57,7 +58,7 @@ const (
 )
 
 // known 是程序认识的代理，以及每个该用的调用方式（程序按这个方式调用它）。
-var known = map[string]Mode{Front: ModePrimary, Strong: ModeHandoff, Vision: ModeSubtask, Summary: ModeSubtask,
+var known = map[string]Mode{Front: ModePrimary, Strong: ModeHandoff, Vision: ModeSubtask, Summary: ModeSubtask, SummaryTyped: ModeSubtask,
 	OverBudget: ModeSubtask, Research: ModeSubtask, ResearchReview: ModeSubtask, Title: ModeSubtask,
 	Backstory: ModeSubtask, Receipt: ModeSubtask}
 
@@ -66,6 +67,7 @@ var known = map[string]Mode{Front: ModePrimary, Strong: ModeHandoff, Vision: Mod
 var agentFields = map[string]map[string]bool{
 	Vision:         {"timeout": true, "max_searches": true},
 	Summary:        {"timeout": true},
+	SummaryTyped:   {"timeout": true},
 	ResearchReview: {"timeout": true},
 }
 

@@ -155,6 +155,10 @@ type RecordedTurn struct {
 	// Via、TerminalID：从哪来、哪台终端（见 brain.ConversationTurn）
 	Via, TerminalID string
 	Ending          brain.TurnEnding // 怎么结束的；空 = 不知道
+	// AnsweredAt：回答换过（重新回答、接着写）时，现在这份是什么时候定下的；零值 = 没换过
+	AnsweredAt time.Time
+	Continued  int // 接着写过几次
+	Versions   int // 留着几份换掉的回答（只有翻对话时有）
 }
 
 // ThreadTurns 往前翻一条对话的完整记录：编号小于 before 的最近 limit 轮（before 为 0 = 从最新的开始），旧的在前。
@@ -177,7 +181,8 @@ func (s *SQLiteStore) ThreadTurnsAfter(ctx context.Context, person, thread strin
 }
 
 // recordedTurnsQuery 是 recordedTurns 要的那几列。
-const recordedTurnsQuery = `SELECT seq, at, messages, via, terminal_id, ending FROM transcript`
+const recordedTurnsQuery = `SELECT seq, at, messages, via, terminal_id, ending, answered_at, continued,
+	(SELECT COUNT(*) FROM turn_versions v WHERE v.person = transcript.person AND v.seq = transcript.seq) FROM transcript`
 
 // recordedTurns 读 query 查出的几轮（用 recordedTurnsQuery 开头），照查出的顺序。
 func (s *SQLiteStore) recordedTurns(ctx context.Context, person, query string, args ...any) ([]RecordedTurn, error) {
@@ -191,9 +196,11 @@ func (s *SQLiteStore) recordedTurns(ctx context.Context, person, query string, a
 		var turn RecordedTurn
 		var at sql.NullInt64
 		var data string
-		if err := rows.Scan(&turn.Seq, &at, &data, &turn.Via, &turn.TerminalID, &turn.Ending); err != nil {
+		var answer answerColumns
+		if err := rows.Scan(&turn.Seq, &at, &data, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Versions); err != nil {
 			return nil, fmt.Errorf("读对话记录: %w", err)
 		}
+		turn.AnsweredAt, _ = answer.values()
 		if at.Valid {
 			turn.At = time.Unix(at.Int64, 0).UTC()
 		}

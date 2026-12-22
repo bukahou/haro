@@ -96,6 +96,12 @@ type turnRecord struct {
 	interrupted []func()
 	// decision：主人在确认卡片上点的（打字会话）：这一轮先按它确认或取消，再请模型说结果
 	decision *Decision
+	// cost：这一轮花了多少（记账的那一层加进来）
+	cost *TurnSpending
+	// revision：正在换哪一轮的回答（重新回答、接着写）；nil = 平常的一轮
+	revision *revision
+	// noTools：这一轮不许调用工具（接着写）：定义照给，提示词缓存不失效
+	noTools bool
 }
 
 // toolRound 是模型一次要求调用工具：调用前说的话、要求的调用、各自的结果。
@@ -110,7 +116,7 @@ type toolRound struct {
 }
 
 func newTurnRecord(question string) *turnRecord {
-	return &turnRecord{turn: turnCounter.Add(1), startedAt: time.Now(), question: question, guard: NewTurnGuard(false)}
+	return &turnRecord{turn: turnCounter.Add(1), startedAt: time.Now(), question: question, guard: NewTurnGuard(false), cost: &TurnSpending{}}
 }
 
 // finalRound 是最后一段的段号（之前每段工具往来各占一个段号）。
@@ -213,7 +219,11 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 			turn = append(turn, ChatMessage{Role: RoleUser, Text: frameRecalledNote, Synthetic: true})
 		}
 	}
-	return append(turn, ChatMessage{Role: RoleAssistant, Text: answer, StandIn: standIn})
+	last := ChatMessage{Role: RoleAssistant, Text: answer, StandIn: standIn}
+	if ending == turnTruncated {
+		last.SystemTail = len(answerTruncated)
+	}
+	return append(turn, last)
 }
 
 // closeTurn 收尾：按这一轮怎么结束整理出最后的回答，连同工具往来一起写进历史。
@@ -267,7 +277,8 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 		s.logger.Info("问确认时被打断：撤掉这一轮存下的待确认操作", "dropped", dropped, "err", err)
 	}
 	s.rememberTurn(record.turn, ConversationTurn{At: record.startedAt, Messages: record.messages(ending, answer, standIn != ""),
-		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(), Ending: ending.stored()}, record.contextTokens, record.contextUnknown)
+		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(), Ending: ending.stored(), Cost: record.cost.total()},
+		record.contextTokens, record.contextUnknown)
 	cut := ending == turnInterrupted
 	if ending == turnCompleted && s.parts.TextOnly { // 打字：文字发出去就是告诉了（没有播放可等；打字会话答完这一句就关，留到下一轮会丢）
 		for _, delivered := range record.delivered {
@@ -296,10 +307,18 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 
 // keepOpenTurn 这一轮做完了一个工具（打字的一开始就）：先按「服务端重启、没说完」的样子存一份。之后正常收尾时被替换掉；
 // 万一服务端在这一轮中途重启，下次读到它照实接进历史（做过的工具不会丢）。
+// 重新回答时原来的那份还在，只有新的这次已经改了东西才存（见 recoverRevision）。
 func (s *Session) keepOpenTurn(record *turnRecord) {
+	revises := 0
+	if record.revision != nil {
+		if len(record.changed) == 0 {
+			return
+		}
+		revises = record.revision.Seq
+	}
 	s.currentConversation().keepOpenTurn(record.turn, ConversationTurn{At: record.startedAt, Via: s.via(), TerminalID: s.parts.TerminalID,
 		Messages: record.messages(turnRestarted, restartedUnfinished, true), ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(),
-		Ending: turnRestarted.stored()})
+		Ending: turnRestarted.stored(), Cost: record.cost.total(), Revises: revises})
 }
 
 func endingLabel(ending turnEnding) string {

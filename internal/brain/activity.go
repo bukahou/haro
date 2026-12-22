@@ -20,6 +20,8 @@ type ActivityObserver interface {
 	ToolStarted(callID, label string) // 开始执行一个工具；label 是给人看的说明（按这一轮的语言）
 	ToolFinished(callID string)       // 那个工具做完了（成没成由模型在回答里说）
 	CardShown(card Card)              // 聊天里要出一张卡片
+	// RevisionSettled 在换一轮的回答（重新回答、接着写）有结果时调用，在这一轮结束之前
+	RevisionSettled(outcome RevisionOutcome)
 }
 
 // CardKind 是卡片的种类。

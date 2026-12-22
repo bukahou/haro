@@ -86,8 +86,9 @@ func (s *SQLiteStore) BackstoryPeople(ctx context.Context) ([]string, error) {
 }
 
 // ReplaceGenerated 换掉这个人后台生成的条目（主人改过的原样留着、排在前面），记下并到第几轮、整理的时间（consolidated 为 nil 时不改）。
+// readAt 是读那几轮的时间：之后又换了回答的（重新回答、接着写），并进去的是旧的 —— 只记到它前面，下次照新的再并。
 func (s *SQLiteStore) ReplaceGenerated(ctx context.Context, person string, generated []BackstoryItem, mergedSeq int64,
-	consolidated *time.Time, now time.Time) error {
+	readAt time.Time, consolidated *time.Time, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -110,6 +111,14 @@ func (s *SQLiteStore) ReplaceGenerated(ctx context.Context, person string, gener
 			VALUES (?, ?, ?, ?, ?, 0, ?, ?)`, item.ID, person, item.Text, thread, seq, position+i, now.Unix()); err != nil {
 			return fmt.Errorf("换背景记录池: %w", err)
 		}
+	}
+	var revised sql.NullInt64 // 换回答的那次先定时间、再等着写库：最多早这么久
+	if err := tx.QueryRowContext(ctx, `SELECT MIN(seq) FROM transcript WHERE person = ? AND seq <= ? AND answered_at >= ?`,
+		person, mergedSeq, readAt.Add(-operationTimeout).UnixMilli()).Scan(&revised); err != nil {
+		return fmt.Errorf("找换了回答的几轮: %w", err)
+	}
+	if revised.Valid {
+		mergedSeq = revised.Int64 - 1
 	}
 	var consolidatedAt any
 	if consolidated != nil {

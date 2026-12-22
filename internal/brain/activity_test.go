@@ -20,9 +20,10 @@ import (
 
 // activityRecorder 记下打字会话报告的事（工具开始、做完、卡片）。
 type activityRecorder struct {
-	mu     sync.Mutex
-	events []string
-	cards  []brain.Card
+	mu        sync.Mutex
+	events    []string
+	cards     []brain.Card
+	revisions []brain.RevisionOutcome
 }
 
 func (a *activityRecorder) ToolStarted(callID, label string) {
@@ -35,6 +36,12 @@ func (a *activityRecorder) ToolFinished(callID string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.events = append(a.events, "finish "+callID)
+}
+
+func (a *activityRecorder) RevisionSettled(outcome brain.RevisionOutcome) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.revisions = append(a.revisions, outcome)
 }
 
 func (a *activityRecorder) CardShown(card brain.Card) {

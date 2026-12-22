@@ -162,13 +162,13 @@ type ServerSettings struct {
 	ProfileDir string `env:"HARO_PROFILE_DIR"`
 	// 带上最近几轮对话（一问一答算一轮）；更早的压成摘要或丢掉（HARO_CONVERSATION_SUMMARY）。0 = 不按轮数截，
 	// 只在上下文到了 HARO_CONTEXT_COMPACT_TOKENS 时压缩（每轮前面带着那一轮的日期和时间，隔天的话模型分得清）；
-	// 模型服务不报用量的那几轮改按 6 轮截
+	// 模型服务不报用量的那几轮改按 6 轮截。只管语音那条对话；App 里打字的只在放不下时压缩（internal/brain/typed_context.go）
 	MaxHistoryTurn int `env:"HARO_MAX_HISTORY_TURN" envDefault:"0"`
 	// 一轮里请求模型带的上下文（最大的那次请求的输入 token，模型报的）到了这么多，就提前把较早的几轮移出窗口、压缩（0 = 不看）。
 	// 守的是每次请求的输入低于 10 万（超过后 Claude Haiku 的单价翻五倍）：到 8 万就压，留出下一轮工具结果的余量。
-	// 系统提示词、工具定义、主人资料约一万；不按轮数截时，聊上几十轮才会碰到它
+	// 系统提示词、工具定义、主人资料约一万；不按轮数截时，聊上几十轮才会碰到它。App 里打字的对话也看它
 	CompactContextTokens int `env:"HARO_CONTEXT_COMPACT_TOKENS" envDefault:"80000"`
-	// 一份对话闲了这么久（最后一轮之后没人说话），就在后台同样提前压缩（0 = 不按闲置压缩）：和对话的提示词缓存
+	// 语音那条对话闲了这么久（最后一轮之后没人说话），就在后台同样提前压缩（0 = 不按闲置压缩；App 里打字的不因为闲着压缩）：和对话的提示词缓存
 	// （HARO_CLOUD_LLM_CACHE_TTL）一样长——缓存过期后再开口，第一次请求不必带着整段旧对话按全价重新处理
 	IdleCompactAfter time.Duration `env:"HARO_CONTEXT_IDLE_COMPACT" envDefault:"1h"`
 	// 安静时段（按服务端的时区）：调查查完的提示音不响，等主人下次说话时告诉他；要办的到期那天的催推到它结束；提醒、日程照响。off = 没有

@@ -198,7 +198,7 @@ func TestFailuresBackOff(t *testing.T) {
 	saveTurns(t, store, "主人", "", 1, 2, 3)
 	now := turnAt(3).Add(2 * time.Hour)
 	service.now = func() time.Time { return now }
-	if err := store.ReplaceGenerated(t.Context(), "主人", []conversationstore.BackstoryItem{{ID: "a", Text: "在学游泳"}}, 1, nil, now); err != nil {
+	if err := store.ReplaceGenerated(t.Context(), "主人", []conversationstore.BackstoryItem{{ID: "a", Text: "在学游泳"}}, 1, now, nil, now); err != nil {
 		t.Fatal(err)
 	}
 	day := func() int {
@@ -246,7 +246,7 @@ func TestOwnerChangesDuringMergeWin(t *testing.T) {
 	now := turnAt(1).Add(2 * time.Hour)
 	service.now = func() time.Time { return now }
 	items := []conversationstore.BackstoryItem{{ID: "a", Text: "在 A 公司上班"}, {ID: "b", Text: "正在看牙医"}}
-	if err := store.ReplaceGenerated(t.Context(), "主人", items, 0, &now, now); err != nil {
+	if err := store.ReplaceGenerated(t.Context(), "主人", items, 0, now, &now, now); err != nil {
 		t.Fatal(err)
 	}
 	merger.during = func() {

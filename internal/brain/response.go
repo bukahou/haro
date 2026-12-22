@@ -39,6 +39,7 @@ type transcriptionJob struct {
 	image      []byte    // 打字会话：这句带的图片（JPEG）；只交给这一轮的模型
 	attachment string    // 打字会话：图片的附件编号（记进历史）
 	decision   *Decision // 打字会话：主人在确认卡片上点的
+	revision   *revision // 打字会话：主人要换哪一轮的回答
 }
 
 // speakerFor 决定这句接谁的对话：认出是谁就接这个人的（对话跟人走），并记作这次醒着期间最近认出的人；
@@ -108,6 +109,13 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	if job == nil {
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonNoInputAudio}
 	}
+	if job.revision != nil {
+		defer func() { // 没走到收尾就停下的（刚点就停）：放开那一轮
+			if !job.revision.settled {
+				s.currentConversation().endRevision(noOpenTurn)
+			}
+		}()
+	}
 	ctx = WithBillingPerson(ctx, s.parts.Residents.Owner) // 认出说话的人之前（受限回答）：算这台终端所在的账号（管理员的终端为空）
 	if s.privateLog() {
 		ctx = WithPrivateLog(ctx)
@@ -153,10 +161,11 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	record := newTurnRecord(job.text)
 	record.voiceVerified = job.speakerChecked && s.parts.Residents.verified(job.speaker)
 	s.useConnectorsOf(speaker, record.voiceVerified) // 连接器的工具只给声纹认出的本人（系统提示词里的工具介绍跟着这一轮的清单）
-	record.decision = job.decision
+	record.decision, record.revision = job.decision, job.revision
 	record.extraNotes = s.wakeNotes(job)
-	situation, input := s.userTurn(job.text, record) // 现在的情况单独成一条、不进历史；历史里只存原话
-	if len(job.image) > 0 {                          // 打字时发的图片：只交给这一轮，历史里记附件编号
+	ctx = WithTurnSpending(ctx, record.cost)
+	situation, input := s.turnInput(job.text, record)
+	if len(job.image) > 0 { // 打字时发的图片：只交给这一轮，历史里记附件编号
 		input.Image, input.Attachment, record.attachment = job.image, job.attachment, job.attachment
 	}
 	defer func() {
@@ -166,7 +175,7 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 			}
 		}
 	}()
-	history, summary, outside := s.historyWithInstructions()
+	history, summary, outside := s.historyWithInstructions(record.revision)
 	record.summary, record.guard = summary, NewTurnGuard(outside || s.hasOutsideDescriptions())
 	if len(job.image) > 0 { // 图片里的字可能是别人写的（截图、海报）
 		record.guard.noteOutside()
@@ -182,9 +191,20 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	return s.finishAnswer(ctx, record, answer, usage, err)
 }
 
+// turnInput 是这一轮交给模型的：现在的情况单独成一条、不进历史；历史里只存原话。换一轮的回答时见 revisionInput。
+func (s *Session) turnInput(text string, record *turnRecord) (situation []ChatMessage, input ChatMessage) {
+	if record.revision != nil {
+		return s.revisionInput(record)
+	}
+	return s.userTurn(text, record)
+}
+
 // finishAnswer 按这一轮怎么结束收尾（写进历史），给出 response.done。
 func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer string, usage *ReplyUsage,
 	err error) realtimeproto.ResponseDone {
+	if record.revision != nil {
+		return s.finishRevision(ctx, record, answer, usage, err)
+	}
 	switch {
 	case ctx.Err() != nil:
 		s.closeTurn(record, turnInterrupted)
@@ -394,7 +414,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 	span.SetAttributes(semconv.GenAIOperationNameInvokeAgent, semconv.GenAIAgentName(agent.Name))
 	defer func() { span.SetAttributes(semconv.GenAIAgentName(agent.Name)) }() // 交给了接手的代理时，记最后回答的那个
 	offered := agent.offer(specs)
-	steps, forceFinal := newToolSteps(agent), false
+	steps, forceFinal := newToolSteps(agent), record.noTools
 	for round := 0; ; round++ {
 		segment = baseRound + round
 		// 最后一步（或刚停下一个死循环）：工具定义照给（提示词缓存不失效）、但不许调用，逼模型直接回答
@@ -514,8 +534,11 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 			var result string
 			switch call.Name {
 			case switchPersonaTool:
-				result = s.switchPersona(call.Arguments)
-				switched = true
+				var done bool
+				if result, done = s.switchPersona(call.Arguments); done {
+					switched = true
+					record.markChanged(call)
+				}
 			case askStrongerTool:
 				var escalated bool
 				result, escalated = s.escalate(handedOver)

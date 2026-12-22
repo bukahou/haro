@@ -139,7 +139,7 @@ func (k *Keeper) indexTurns(ctx context.Context, turns []conversationstore.Trans
 	var texts []string
 	var withText []conversationstore.TranscriptTurn
 	for _, turn := range turns {
-		if text := turn.Text(); text != "" {
+		if text := turn.IndexedText(); text != "" {
 			texts = append(texts, text)
 			withText = append(withText, turn)
 		}

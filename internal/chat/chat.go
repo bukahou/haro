@@ -47,6 +47,7 @@ type Store interface {
 	AttachmentOf(ctx context.Context, person, id string) (conversationstore.Attachment, error)
 	SearchTurns(ctx context.Context, person, query string, limit int) ([]conversationstore.FoundTurn, error)
 	TurnsBySeq(ctx context.Context, person string, seqs []int64) ([]conversationstore.FoundTurn, error)
+	TurnVersions(ctx context.Context, person, thread string, seq int64) ([]conversationstore.TurnVersion, bool, error)
 }
 
 // Images 存、取 App 里发的图片（attachments.Files 实现）。
@@ -151,6 +152,8 @@ type Event struct {
 	Card   *brain.Card                  // card
 	Status realtimeproto.ResponseStatus // done：completed / incomplete / cancelled
 	Reason realtimeproto.ResponseReason // failed、incomplete 的原因
+	// Revision：done、failed：换一轮的回答（重新回答、接着写）时的结果；平常的一轮是 nil
+	Revision *brain.RevisionOutcome
 }
 
 // Turn 是正在答的一句。Events 在这一轮结束后关闭；Detach 之后（App 断开）事件丢掉，但这一轮照样答完、存好。
@@ -162,6 +165,8 @@ type Turn struct {
 	detach   sync.Once
 	session  TextSession
 	ended    bool // 答完了、存好了，只剩关会话（Service.mu 管着）
+	// revision 是换一轮的回答的结果：回答的那个 goroutine 在结束的事件之前写好，pump 收到结束的事件以后才读
+	revision *brain.RevisionOutcome
 }
 
 // Events 是这一轮的事件。
@@ -180,6 +185,9 @@ func (t *Turn) ToolFinished(callID string) { t.emit(Event{Type: EventToolFinishe
 
 // CardShown 实现 brain.ActivityObserver。
 func (t *Turn) CardShown(card brain.Card) { t.emit(Event{Type: EventCard, Card: &card}) }
+
+// RevisionSettled 实现 brain.ActivityObserver。
+func (t *Turn) RevisionSettled(outcome brain.RevisionOutcome) { t.revision = &outcome }
 
 // CheckThread 核对这条对话是这个人的、没删（语音那条总是有）。
 func (s *Service) CheckThread(ctx context.Context, person, thread string) error {
@@ -236,6 +244,76 @@ func (s *Service) Decide(ctx context.Context, speaker Speaker, thread, actionID 
 	}
 	input := brain.TextInput{Person: speaker.Owner, Language: language, Decision: &brain.Decision{ActionID: actionID, Confirm: confirm}}
 	return s.start(speaker, found, input, "")
+}
+
+// Revise 换掉这条对话最后一轮的回答（重新回答、接着写）：回答的事件和说一句时一样，不加新的一轮。
+// 不能换时返回 *brain.RevisionError（还没开始、什么都没动）；没有这条对话、这一轮时 ErrNotFound；正在答时 ErrBusy。
+func (s *Service) Revise(ctx context.Context, speaker Speaker, thread string, request brain.RevisionRequest, language string) (*Turn, error) {
+	found, err := s.threadOf(ctx, speaker.Owner, thread)
+	if err != nil {
+		return nil, err
+	}
+	turns, err := s.store.ThreadTurns(ctx, speaker.Owner, thread, int64(request.Seq)+1, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(turns) == 0 || turns[0].Seq != int64(request.Seq) {
+		return nil, ErrNotFound
+	}
+	input := brain.TextInput{Person: speaker.Owner, Language: language, Revision: &request}
+	said := ""
+	if request.Kind == brain.Regenerate {
+		for _, message := range turns[0].Messages {
+			if message.Role != brain.RoleUser || message.Synthetic {
+				continue
+			}
+			said = message.Text
+			if message.Attachment == "" {
+				continue
+			}
+			image, err := s.imageIn(ctx, speaker.Owner, thread, message.Attachment)
+			switch {
+			case errors.Is(err, ErrAttachmentNotFound), errors.Is(err, ErrNoImages):
+				return nil, &brain.RevisionError{Block: brain.BlockImageGone}
+			case err != nil:
+				return nil, err
+			}
+			input.Image = image
+		}
+	}
+	return s.start(speaker, found, input, said)
+}
+
+// RevisionBlocks 是这条对话最后的一轮现在能不能重新回答、接着写（给画面看的；真的点了以后 Revise 再核对一遍）。
+func (s *Service) RevisionBlocks(person, thread string, turn conversationstore.RecordedTurn) (regenerate, continueAnswer brain.RevisionBlock) {
+	recorded := brain.ConversationTurn{Messages: turn.Messages, Via: turn.Via, Ending: turn.Ending, Continued: turn.Continued}
+	awaiting := func(actionID string) bool {
+		action, ok := s.Confirmation(person, thread, actionID)
+		return ok && action.StateAt(time.Now()) == brain.ConfirmationOpen
+	}
+	regenerate = brain.RevisionBlockOf(brain.Regenerate, thread, recorded, awaiting)
+	continueAnswer = brain.RevisionBlockOf(brain.ContinueAnswer, thread, recorded, awaiting)
+	if s.Answering(person, thread) {
+		if regenerate == "" {
+			regenerate = brain.BlockAnswering
+		}
+		if continueAnswer == "" {
+			continueAnswer = brain.BlockAnswering
+		}
+	}
+	return regenerate, continueAnswer
+}
+
+// Versions 是这一轮换掉了的回答，旧的在前。
+func (s *Service) Versions(ctx context.Context, person, thread string, seq int64) ([]conversationstore.TurnVersion, error) {
+	if err := s.CheckThread(ctx, person, thread); err != nil {
+		return nil, err
+	}
+	versions, found, err := s.store.TurnVersions(ctx, person, thread, seq)
+	if err == nil && !found {
+		return nil, ErrNotFound
+	}
+	return versions, err
 }
 
 // Retry 把过期了的一次操作重新提出来（卡片上的「再来一次」）：什么都不执行，返回重新等确认的那次，仍要主人再点一次确认。
@@ -348,9 +426,9 @@ func (s *Service) pump(key turnKey, turn *Turn) {
 			turn.ended = true // 先记下再告诉 App：它收到结束就来读记录，不能还说正在答
 			s.mu.Unlock()
 			if e.Status == realtimeproto.StatusFailed {
-				turn.emit(Event{Type: EventFailed, Reason: e.Reason})
+				turn.emit(Event{Type: EventFailed, Reason: e.Reason, Revision: turn.revision})
 			} else {
-				turn.emit(Event{Type: EventDone, Status: e.Status, Reason: e.Reason})
+				turn.emit(Event{Type: EventDone, Status: e.Status, Reason: e.Reason, Revision: turn.revision})
 			}
 			if e.Status == realtimeproto.StatusCompleted && key.thread != brain.VoiceThread && s.titler != nil && turn.said != "" {
 				s.work.Go(func() { s.titleThread(key, turn.said, answer.String()) })
