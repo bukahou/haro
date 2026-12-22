@@ -238,9 +238,9 @@ func openMemory(t *testing.T) (*memory.Keeper, notes.Repository) {
 	return memory.NewKeeper(store, nil, nil, 2, quietLogger), store
 }
 
-// owner 是主人（声纹认出）在说话的一轮。
+// owner 是主人（声纹认出）在说话的一轮，模型没看过别人写的内容。
 func owner(ctx context.Context) context.Context {
-	return brain.WithVoiceVerified(brain.WithSpeaker(ctx, "主人"), true)
+	return brain.WithTurnGuard(brain.WithVoiceVerified(brain.WithSpeaker(ctx, "主人"), true), brain.NewTurnGuard(false))
 }
 
 // 会破坏的工具（forget）由工具箱自己守门：绕过会话直接调用、带着别的工具的确认、确认的人没认出来，都不执行
@@ -259,10 +259,11 @@ func TestDestructiveToolNeedsConfirmation(t *testing.T) {
 	}
 	forget := map[string]any{"ids": []any{saved.Memory.ID}}
 	for label, call := range map[string]context.Context{
-		"绕过会话直接调用":  owner(ctx),
+		"绕过会话直接调用":  brain.WithTurnGuard(owner(ctx), nil),
 		"带着别的工具的确认": brain.WithSpeaker(confirmedFor("raise_monthly_cap"), "主人"),
 		"确认的人没认出来":  brain.WithConfirmation(owner(ctx), brain.Confirmation{ActionID: "act_1", Tool: ForgetTool, Person: brain.SharedPerson}),
 	} {
+		call = brain.WithTurnGuard(call, nil) // 不在一轮回答里
 		if _, err := box.Call(call, brain.ToolCall{Name: ForgetTool, Arguments: forget}); !errors.Is(err, brain.ErrNotConfirmed) {
 			t.Errorf("%s：应拒绝执行：%v", label, err)
 		}
@@ -286,7 +287,7 @@ func TestMemoryTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer box.Close()
-	want := map[string]bool{RememberTool: false, RecallTool: false, ListMemoriesTool: false, UpdateMemoryTool: false, ForgetTool: true, RestoreMemoryTool: false}
+	want := map[string]bool{RememberTool: true, RecallTool: false, ListMemoriesTool: false, UpdateMemoryTool: true, ForgetTool: true, RestoreMemoryTool: false}
 	if got := confirmations(box); len(got) != len(want) {
 		t.Fatalf("工具清单：%v", got)
 	} else {

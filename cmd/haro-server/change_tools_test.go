@@ -16,7 +16,7 @@ import (
 
 // speaking 是 person（声纹认出的本人）在说话的一轮。
 func speaking(t *testing.T, person string) context.Context {
-	return brain.WithVoiceVerified(brain.WithSpeaker(t.Context(), person), true)
+	return brain.WithTurnGuard(brain.WithVoiceVerified(brain.WithSpeaker(t.Context(), person), true), brain.NewTurnGuard(false))
 }
 
 // callTool 调一个工具，结果解成 JSON。

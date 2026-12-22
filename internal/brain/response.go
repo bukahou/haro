@@ -172,6 +172,9 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 		record.guard.noteOutside()
 	}
 	history = append(history, situation...)
+	conversation := s.currentConversation()
+	conversation.answering.Add(1)
+	defer conversation.answering.Add(-1)
 	if s.parts.TextOnly { // 主人打的话先存下：答到一半服务端重启也不丢
 		s.keepOpenTurn(record)
 	}

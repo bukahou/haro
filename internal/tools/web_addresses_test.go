@@ -55,7 +55,7 @@ func (c *conversation) call(name string, arguments map[string]any) string {
 	if index < 0 {
 		c.t.Fatalf("没有叫 %s 的工具", name)
 	}
-	ctx := brain.WithConfirmation(owner(c.t.Context()), brain.Confirmation{ActionID: "act_1", Tool: name, Person: "主人"})
+	ctx := owner(c.t.Context())
 	text, err := c.boxes[index].Call(brain.WithTranscript(ctx, c.messages), brain.ToolCall{ID: name, Name: name, Arguments: arguments})
 	if err != nil {
 		text = failedCall + err.Error()

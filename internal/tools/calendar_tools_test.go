@@ -222,7 +222,7 @@ func TestDeleteCalendarEvent(t *testing.T) {
 	}
 	whole := map[string]any{"id": gym.Event.ID, "scope": "all"}
 	once := map[string]any{"id": gym.Event.ID, "scope": "this", "at": "2026-12-08T19:00:00+09:00"}
-	if _, err := callJSONWith[deleteCalendarEventOutput](t, ownerTurn(), box, DeleteCalendarEventTool, once); !errors.Is(err, brain.ErrNotConfirmed) {
+	if _, err := callJSONWith[deleteCalendarEventOutput](t, brain.WithTurnGuard(ownerTurn(), nil), box, DeleteCalendarEventTool, once); !errors.Is(err, brain.ErrNotConfirmed) {
 		t.Fatalf("删要主人确认：%v", err)
 	}
 	if out, err := callJSONWith[deleteCalendarEventOutput](t, agreed(t, box, DeleteCalendarEventTool, once), box, DeleteCalendarEventTool, once); err != nil || !out.Deleted {

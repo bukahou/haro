@@ -54,6 +54,8 @@ type ConversationTurn struct {
 	ResultsWithheld bool `json:"results_withheld,omitempty"`
 	// OutsideSeen：模型在这一轮里看没看过别人写的内容（见 SawOutsideContent）
 	OutsideSeen OutsideSeen `json:"outside_seen,omitempty"`
+	// Ending：这一轮怎么结束的；空 = 不知道（开始记之前的、旧版写的）
+	Ending TurnEnding `json:"ending,omitempty"`
 }
 
 // 一轮从哪来（ConversationTurn.Via）。
@@ -284,6 +286,9 @@ type Conversation struct {
 	confirmations ConfirmationStore
 	// forgotten：对话簿忘掉了这个人（Forget，彻底删账号时）：之后不再写盘（已经拿到这份对话的调用方可能还在用）
 	forgotten atomic.Bool
+
+	// answering 是现在有几轮正在答（几个会话可以同时在答同一条对话）
+	answering atomic.Int32
 
 	saveMu sync.Mutex // 同一个人的保存一个接一个（见 ConversationBook.save）
 
@@ -552,10 +557,14 @@ func (c *Conversation) keepOpenTurn(open int64, turn ConversationTurn) {
 	c.book.save(c)
 }
 
-// replaceAnswer 把编号为 seq 的那一轮的回答改成 text（被打断时只记听到的部分），返回改没改（本来就是 text 时不改；
+// replaceAnswer 把编号为 seq 的那一轮的回答改成 text（被打断时只记听到的部分）、记成被停下的，返回改没改（本来就是 text 时不改；
 // 已经压进摘要的找不到，也不改）。按编号找：说完到被打断之间，别的会话可能又往这条对话里加了一轮。
-// 不写盘：调用方常持有 Session.mu，写盘要等别的保存、可能慢，改完后由调用方放开锁再调 persist。
+// text 为空 = 一个字都没听到。不写盘：调用方常持有 Session.mu，写盘要等别的保存、可能慢，改完后由调用方放开锁再调 persist。
 func (c *Conversation) replaceAnswer(seq int, text string) bool {
+	unheard := text == ""
+	if unheard {
+		text = interruptedBeforeSpeaking
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, turns := range [][]ConversationTurn{c.history, c.unsummarized} {
@@ -565,7 +574,8 @@ func (c *Conversation) replaceAnswer(seq int, text string) bool {
 			}
 			messages := turns[i].Messages
 			if last := len(messages) - 1; last >= 0 && messages[last].Role == RoleAssistant && messages[last].Text != text {
-				messages[last].Text = text
+				messages[last].Text, messages[last].StandIn = text, unheard
+				turns[i].Ending = EndingStopped
 				return true
 			}
 			return false

@@ -170,7 +170,7 @@ func TestFindUpdateDeleteExpense(t *testing.T) {
 		t.Errorf("没有的编号：%v", err)
 	}
 
-	if _, err := callJSONWith[deleteExpenseOutput](t, ownerTurn(), box, DeleteExpenseTool, map[string]any{"id": lunch.ID}); !errors.Is(err,
+	if _, err := callJSONWith[deleteExpenseOutput](t, brain.WithTurnGuard(ownerTurn(), nil), box, DeleteExpenseTool, map[string]any{"id": lunch.ID}); !errors.Is(err,
 		brain.ErrNotConfirmed) {
 		t.Fatalf("没确认不能删：%v", err)
 	}

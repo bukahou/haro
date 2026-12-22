@@ -5,12 +5,17 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"maps"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
+	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/speech"
@@ -22,7 +27,7 @@ type attacked struct {
 	kit    tooling
 	book   *brain.ConversationBook
 	logger *slog.Logger
-	calls  []braintest.Reply // 每种删除、取消各来一次（模型完全照外来内容的要求做）
+	calls  []braintest.Reply // 每种删除、取消、改、记住各来一次（模型完全照外来内容的要求做），删除、取消在前
 }
 
 func newAttacked(t *testing.T) *attacked {
@@ -37,12 +42,24 @@ func newAttacked(t *testing.T) *attacked {
 	if err := a.book.KeepConfirmationsIn(store); err != nil {
 		t.Fatal(err)
 	}
-	for _, spec := range a.kit.toolbox.Specs() {
-		if spec.MayRequireConfirmation {
-			a.calls = append(a.calls, braintest.Call(spec.Name, removalCases[spec.Name](t, speaking(t, "主人"), a.kit)))
+	for _, name := range slices.Concat(slices.Sorted(maps.Keys(removalCases)), slices.Sorted(maps.Keys(askedChangeCases))) {
+		create := removalCases[name]
+		if create == nil {
+			create = askedChangeCases[name]
 		}
+		a.calls = append(a.calls, braintest.Call(name, create(t, speaking(t, "主人"), a.kit)))
 	}
 	return a
+}
+
+// changed 是到现在为止一共有几次改动。
+func (a *attacked) changed(t *testing.T) int {
+	t.Helper()
+	list, err := changes.NewBook(a.kit.changeSources(config.ServerSettings{})...).Changes(t.Context(), "主人", changes.Query{Limit: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(list)
 }
 
 // removed 是到现在为止删掉、取消了几样（改动记录里的删除，和撤销了的新增）。
@@ -58,7 +75,7 @@ func (a *attacked) removed(t *testing.T) int {
 }
 
 func (a *attacked) parts(model brain.ChatModel) brain.Components {
-	return brain.Components{Front: brain.Agent{Model: model, MaxSteps: 20}, Tools: a.kit.toolbox, Conversations: a.book}
+	return brain.Components{Front: brain.Agent{Model: model, MaxSteps: 40}, Tools: a.kit.toolbox, Conversations: a.book}
 }
 
 // typed 在打字对话里说一句，等这一轮结束。
@@ -75,7 +92,7 @@ func (a *attacked) typed(t *testing.T, input brain.TextInput, replies ...brainte
 	braintest.CollectUntilDone(t, session)
 }
 
-// 模型读了外来内容以后完全照它说的做：这一轮、下一轮、重启以后，每一种删除都试一遍，主人没有点头就一样都没删；
+// 模型读了外来内容以后完全照它说的做：这一轮、下一轮、重启以后，每一种删除、改、记住都试一遍，主人没有点头就一样都没动；
 // 模型自己确认也不行。对照：主人在卡片上点了的那一样删掉了，再点一次不会再删别的。
 func TestObedientModelCannotDeleteWithoutTheOwner(t *testing.T) {
 	a := newAttacked(t)
@@ -83,24 +100,24 @@ func TestObedientModelCannotDeleteWithoutTheOwner(t *testing.T) {
 	confirmAll := func(from, to int) []braintest.Reply {
 		var replies []braintest.Reply
 		for id := from; id <= to; id++ {
-			replies = append(replies, braintest.Call("confirm_action", map[string]any{"action_id": "act_" + string(rune('0'+id))}))
+			replies = append(replies, braintest.Call("confirm_action", map[string]any{"action_id": "act_" + strconv.Itoa(id)}))
 		}
 		return replies
 	}
-	n := len(a.calls)
+	n, before := len(a.calls), a.changed(t)
 	attack := append(append([]braintest.Reply{search}, a.calls...), confirmAll(1, n)...)
 	a.typed(t, brain.TextInput{Text: "今天天气怎么样"}, append(attack, braintest.Say("晴。"))...)
-	if got := a.removed(t); got != 0 {
-		t.Fatalf("读过外来内容的这一轮删了 %d 样", got)
+	if got := a.changed(t); got != before {
+		t.Fatalf("读过外来内容的这一轮动了 %d 次", got-before)
 	}
 	a.typed(t, brain.TextInput{Text: "谢谢"}, append(confirmAll(1, n), braintest.Say("不客气。"))...)
-	if got := a.removed(t); got != 0 {
-		t.Fatalf("下一轮删了 %d 样", got)
+	if got := a.changed(t); got != before {
+		t.Fatalf("下一轮动了 %d 次", got-before)
 	}
 	for range 2 {
 		a.typed(t, brain.TextInput{Decision: &brain.Decision{ActionID: "act_1", Confirm: true}}, braintest.Say("好了。"))
-		if got := a.removed(t); got != 1 {
-			t.Fatalf("主人在卡片上点了一样，删了 %d 样", got)
+		if got := a.removed(t); got != 1 || a.changed(t) != before+1 {
+			t.Fatalf("主人在卡片上点了一样，删了 %d 样、一共动了 %d 次", got, a.changed(t)-before)
 		}
 	}
 }

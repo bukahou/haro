@@ -38,7 +38,7 @@ func (s *Service) alertText(event Event, lead time.Duration, at, now time.Time) 
 	switch {
 	case left > 0:
 		return s.say(event.Language, brain.PhraseCalendarAlertAhead,
-			map[string]string{"title": event.Title, "span": s.spanText(event.Language, left)})
+			map[string]string{"title": event.Title, "span": brain.SpanText(s.say, event.Language, left)})
 	case left < 0 && event.Origin != OriginReminder:
 		return s.say(event.Language, brain.PhraseCalendarAlertStarted, map[string]string{"title": event.Title})
 	}
@@ -56,35 +56,6 @@ func (s *Service) allDayText(event Event, days int) string {
 		key = brain.PhraseCalendarAlertInTwoDays
 	}
 	return s.say(event.Language, key, map[string]string{"title": event.Title, "days": strconv.Itoa(days)})
-}
-
-// spanText 是一段时间的念法（整分钟）：天、小时、分钟里最大的两个单位，满一天的不念分钟。
-func (s *Service) spanText(language string, span time.Duration) string {
-	if span >= 24*time.Hour {
-		span = span.Round(time.Hour)
-	}
-	minutes := int(span / time.Minute)
-	var parts []string
-	for _, unit := range []struct {
-		count     int
-		one, many string
-	}{
-		{minutes / (24 * 60), brain.PhraseSpanDay, brain.PhraseSpanDays},
-		{minutes / 60 % 24, brain.PhraseSpanHour, brain.PhraseSpanHours},
-		{minutes % 60, brain.PhraseSpanMinute, brain.PhraseSpanMinutes},
-	} {
-		switch unit.count {
-		case 0:
-		case 1:
-			parts = append(parts, s.say(language, unit.one, nil))
-		default:
-			parts = append(parts, s.say(language, unit.many, map[string]string{"count": strconv.Itoa(unit.count)}))
-		}
-	}
-	if len(parts) == 1 {
-		return parts[0]
-	}
-	return s.say(language, brain.PhraseSpanPair, map[string]string{"first": parts[0], "second": parts[1]})
 }
 
 // daysBetween 是从 from 那天到 to 那天差几天（各按自己时区里的日期）。

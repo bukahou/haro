@@ -105,9 +105,6 @@ func (s *Session) truncateLastAnswerLocked(atMs int64) bool {
 		return false
 	}
 	heard := heardText(s.spoken, atMs, s.answerRound)
-	if heard == "" {
-		heard = interruptedBeforeSpeaking
-	}
 	if !s.conversation.replaceAnswer(s.answeredSeq, heard) {
 		return false
 	}

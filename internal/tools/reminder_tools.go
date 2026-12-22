@@ -17,6 +17,7 @@ import (
 type ReminderDesk interface {
 	Set(ctx context.Context, person string, request reminders.Request) (reminders.Reminder, error)
 	Update(ctx context.Context, person string, id int64, edit reminders.Edit, scope string) (reminders.Reminder, error)
+	Preview(ctx context.Context, person string, id int64, edit reminders.Edit, scope string) (before, after calendar.Event, applied calendar.Scope, err error)
 	List(ctx context.Context, person string, withCancelled bool) (reminders.Listing, error)
 	Cancel(ctx context.Context, person string, id int64) (reminders.Reminder, error)
 	Restore(ctx context.Context, person string, id int64) (reminders.Reminder, error)
@@ -83,31 +84,24 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				}
 				return out, nil
 			})
-		AddTool(server, &mcp.Tool{Name: UpdateReminderTool, Annotations: Changes,
+		AddAskedChangeTool(server, &mcp.Tool{Name: UpdateReminderTool,
 			Description: "改一个在用的提醒：时间、到点说的话、重复规则，只填要改的。id 用 " + ListRemindersTool + "、定提醒结果里的；时间的写法和定提醒一样，" +
 				"是下一次改到什么时候。重复的必须填 scope；主人没说清是只改下一次还是以后都改，先问他。改好后告诉主人什么时候提醒，之后用结果里的 id。"},
+			func(ctx context.Context, in updateReminderInput) ([]brain.ActionItem, error) {
+				edit, err := in.edit(desk.Now())
+				if err != nil {
+					return nil, brain.InvalidArguments(err)
+				}
+				before, after, scope, err := desk.Preview(ctx, brain.SpeakerFrom(ctx), in.ID, edit, in.Scope)
+				if err != nil {
+					return nil, updateReminderFailure(err)
+				}
+				return eventEditItems(before, after, scope, desk.Location()), nil
+			},
 			func(ctx context.Context, in updateReminderInput) (reminderOutput, error) {
-				edit := reminders.Edit{Rule: in.RRule}
-				if in.Text != "" {
-					edit.Text = &in.Text
-				}
-				var err error
-				if edit.At, err = reminderTime(in.At); err != nil {
-					return reminderOutput{}, err
-				}
-				if in.AfterSeconds != nil {
-					if in.At != "" {
-						return reminderOutput{}, brain.InvalidArguments(errors.New("after_seconds 和 at 只能填一个"))
-					}
-					edit.At = desk.Now().Add(time.Duration(*in.AfterSeconds) * time.Second)
-				}
-				if edit == (reminders.Edit{}) {
-					return reminderOutput{}, brain.InvalidArguments(errors.New("要改什么没有填"))
-				}
-				switch in.Scope {
-				case "", calendar.ScopeThis, calendar.ScopeAll:
-				default:
-					return reminderOutput{}, brain.InvalidArguments(errors.New("scope 只能是 this（只改下一次）、all（以后都改）"))
+				edit, err := in.edit(desk.Now())
+				if err != nil {
+					return reminderOutput{}, brain.InvalidArguments(err)
 				}
 				reminder, err := desk.Update(ctx, brain.SpeakerFrom(ctx), in.ID, edit, in.Scope)
 				logger.Info("改提醒", "id", in.ID, "scope", in.Scope, "now", reminder.ID, "err", err)
@@ -186,6 +180,32 @@ func reminderTime(text string) (time.Time, error) {
 		return time.Time{}, brain.InvalidArguments(errors.New("at 要是 RFC 3339 的时间、带时区偏移（例如 2026-11-27T07:00:00+09:00）"))
 	}
 	return at, nil
+}
+
+// edit 把参数换成要改的几项；now 是 after_seconds 从什么时候起算。
+func (in updateReminderInput) edit(now time.Time) (reminders.Edit, error) {
+	edit := reminders.Edit{Rule: in.RRule}
+	if in.Text != "" {
+		edit.Text = &in.Text
+	}
+	var err error
+	if edit.At, err = reminderTime(in.At); err != nil {
+		return edit, err
+	}
+	if in.AfterSeconds != nil {
+		if in.At != "" {
+			return edit, errors.New("after_seconds 和 at 只能填一个")
+		}
+		edit.At = now.Add(time.Duration(*in.AfterSeconds) * time.Second)
+	}
+	if edit == (reminders.Edit{}) {
+		return edit, errors.New("要改什么没有填")
+	}
+	switch in.Scope {
+	case "", calendar.ScopeThis, calendar.ScopeAll:
+		return edit, nil
+	}
+	return edit, errors.New("scope 只能是 this（只改下一次）、all（以后都改）")
 }
 
 // updateReminderFailure 把改提醒的错误换成交给模型的：说清该改哪个参数、该用哪个工具。

@@ -303,7 +303,7 @@ func (s *Server) cardBlock(language, person, thread string, card brain.Card) app
 
 // confirmationCard 是给 App 的确认卡片：要做什么由代码写清（工具说明、动哪几条），不看模型怎么说。
 func (s *Server) confirmationCard(language string, card brain.Card, open bool) appapi.ConfirmationCard {
-	return appapi.ConfirmationCard{ActionId: card.ActionID, Label: s.opts.Phrases.ConfirmationLabel(language, card.Tool, card.Items),
+	return appapi.ConfirmationCard{ActionId: card.ActionID, Label: s.opts.Phrases.ToolLabel(language, brain.ToolCall{Name: card.Tool}, ""),
 		ExpiresAt: card.ExpiresAt, Open: open}
 }
 

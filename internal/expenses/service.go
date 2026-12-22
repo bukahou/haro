@@ -543,23 +543,40 @@ func (s *Service) Update(ctx context.Context, person, id string, draft Draft) (E
 func (s *Service) Amend(ctx context.Context, person, id string, change func(current *Draft)) (Expense, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	original, err := s.Expense(ctx, person, id)
+	_, updated, err := s.amended(ctx, person, id, change)
 	if err != nil {
 		return Expense{}, err
 	}
-	draft := DraftOf(original)
-	change(&draft)
-	updated, err := s.expenseWith(ctx, person, draft, original.Category)
-	if err != nil {
-		return Expense{}, err
-	}
-	updated.ID, updated.Images, updated.ReceiptID, updated.CreatedAt = original.ID, original.Images, original.ReceiptID, original.CreatedAt
 	if err := s.record(ctx, person, changes.ActionUpdated, id, func(tx *sql.Tx) error { return putExpense(ctx, tx, updated) }); err != nil {
 		return Expense{}, err
 	}
 	s.index.Remove(vectorKey{person, id}) // 改账时库里的向量删掉了：按新的内容重算，旧的不再拿来比
 	s.poke()
 	return updated, nil
+}
+
+// KeepDeleted 是删掉的账目留多久再彻底删；零值 = 一直留着。
+func (s *Service) KeepDeleted() time.Duration { return s.keepDeleted }
+
+// Preview 是照 Amend 改会变成什么样（什么都不动，核对也一样）：要主人先点头的，拿它写清改的是什么。
+func (s *Service) Preview(ctx context.Context, person, id string, change func(current *Draft)) (before, after Expense, err error) {
+	return s.amended(ctx, person, id, change)
+}
+
+// amended 取 person 的一笔账，和照 change 改了以后的样子。
+func (s *Service) amended(ctx context.Context, person, id string, change func(current *Draft)) (before, after Expense, err error) {
+	before, err = s.Expense(ctx, person, id)
+	if err != nil {
+		return Expense{}, Expense{}, err
+	}
+	draft := DraftOf(before)
+	change(&draft)
+	after, err = s.expenseWith(ctx, person, draft, before.Category)
+	if err != nil {
+		return Expense{}, Expense{}, err
+	}
+	after.ID, after.Images, after.ReceiptID, after.CreatedAt = before.ID, before.Images, before.ReceiptID, before.CreatedAt
+	return before, after, nil
 }
 
 // Delete 删一笔账：哪里都不再算它，图和内容先留着、能撤销，满 keepDeleted 由 Prune 彻底删。

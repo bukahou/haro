@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -54,7 +55,6 @@ const (
 	// 要主人确认的操作念给他听：{action}（工具说明）、{items}（动哪几条）；几条一起时还有 {count}
 	PhraseConfirmAction  = "confirm_action"
 	PhraseConfirmActions = "confirm_actions"
-	PhraseConfirmLabel   = "confirm_label" // 卡片上的一行：{action} {items}
 	// 要确认的一条怎么写（App 的卡片、念给主人听共用）：日期（{year} {month} {day}）、金额、重复的动到哪、外部服务的名字和工具、
 	// 参数的名字、太长的截短（{text} {total}）、一条里几项之间、几条之间的分隔
 	PhraseItemDate        = "item_date"
@@ -69,10 +69,38 @@ const (
 	PhraseItemCut         = "item_cut"
 	PhraseItemComma       = "item_comma"
 	PhraseItemSeparator   = "item_separator"
+	// 一项改成了什么（念的）：{field} {value}；去掉了：{field}；几样东西：{count}；几个并列的之间
+	PhraseItemBecomes = "item_becomes"
+	PhraseItemCleared = "item_cleared"
+	PhraseItemCount   = "item_count"
+	PhraseItemEdited  = "item_edited" // 一组东西改过了（还是那么多项）
+	PhraseListComma   = "list_comma"
+	// 重复：不重复、每周的哪几天（{days}）、一共几次（{count}）、到哪天为止（{date}）
+	PhraseRepeatNever    = phraseRepeat + "never"
+	PhraseRepeatWeeklyOn = phraseRepeat + "weekly_on"
+	PhraseRepeatCount    = phraseRepeat + "count"
+	PhraseRepeatUntil    = phraseRepeat + "until"
+	// 提醒：不提醒、到点时、提前多久（{span}）；全天的当天、前一天、前几天（{days}）的几点（{time}）
+	PhraseNoAlert         = "alert_none"
+	PhraseAlertAtStart    = "alert_at_start"
+	PhraseAlertBefore     = "alert_before"
+	PhraseAlertSameDay    = "alert_same_day"
+	PhraseAlertDayBefore  = "alert_day_before"
+	PhraseAlertDaysBefore = "alert_days_before"
+	// 记住的事要不要每次都带着
+	PhraseCarryEssential = "carry_essential"
+	PhraseCarryUsual     = "carry_usual"
+	PhraseCarryNone      = "carry_none"
+	// PhraseExpenseCategory 后面接账目固定分类的键；已删的分类、没分类的也在这里
+	PhraseExpenseCategory = "expense_category."
 )
 
-// phraseItemScope 后面接 ActionItem.Scope 就是那句的键。
-const phraseItemScope = "item_scope_"
+const (
+	phraseItemScope = "item_scope_" // 后面接 ActionItem.Scope
+	phraseItemField = "item_field_" // 后面接 itemFields 里的一个
+	phraseRepeat    = "repeat_"     // 后面接 RepeatUnit
+	phraseWeekday   = "weekday_"    // 后面接 time.Weekday（0 = 周日）
+)
 
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerDone, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
@@ -80,8 +108,26 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
 	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback,
-	PhraseConfirmAction, PhraseConfirmActions, PhraseConfirmLabel, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
-	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator}
+	PhraseConfirmAction, PhraseConfirmActions, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
+	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
+	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
+	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
+	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone}
+
+// numberedPhraseKeys 是名字由别的清单决定的那些：每一项的名字、重复的单位、星期。
+func numberedPhraseKeys() []string {
+	var keys []string
+	for _, field := range itemFields {
+		keys = append(keys, phraseItemField+field)
+	}
+	for _, unit := range []RepeatUnit{RepeatDaily, RepeatWeekly, RepeatMonthly, RepeatYearly, RepeatCustom} {
+		keys = append(keys, phraseRepeat+string(unit))
+	}
+	for day := range 7 {
+		keys = append(keys, phraseWeekday+strconv.Itoa(day))
+	}
+	return keys
+}
 
 // Phrases 是每种语言的固定的话：语种（识别给的，例如 zh、ja、en）→ 键 → 话。Default 是没有这种语言时用的。
 type Phrases struct {
@@ -118,7 +164,7 @@ func LoadPhrases(path string) (Phrases, error) {
 		return Phrases{}, fmt.Errorf("固定的话 %s：默认语言 %q 不在 languages 里", path, phrases.Default)
 	}
 	for language, texts := range phrases.Languages {
-		for _, key := range phraseKeys {
+		for _, key := range slices.Concat(phraseKeys, numberedPhraseKeys()) {
 			if strings.TrimSpace(texts[key]) == "" {
 				return Phrases{}, fmt.Errorf("固定的话 %s：%s 缺少 %s", path, language, key)
 			}

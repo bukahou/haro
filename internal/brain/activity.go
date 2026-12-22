@@ -10,9 +10,10 @@ import (
 	"time"
 )
 
-// 一轮里发生的事，给 App 的打字对话显示：工具在做什么、派了后台调查、要主人确认的操作。
-// 终端协议里没有这些（终端不显示），只有打字会话设了 Components.Activity 时才发；语音会话不受影响。
-// 卡片（调查、确认）还记在历史里那次工具结果上（ChatMessage.Card），重新打开对话时照样显示。
+// 一轮里发生的事，给 App 的打字对话显示：工具在做什么、派了后台调查、要主人确认的操作、改了什么。
+// 终端协议里没有这些（终端不显示），只有打字会话设了 Components.Activity 时才发。
+// 「记下卡片」和「主人看得到卡片」是两回事：家里说的、App 里打的都记在历史里那次工具结果上（ChatMessage.Card、Changes），在 App 里
+// 打开那条对话都看得到；说的时候看得到的只有打字会话，怎么跟主人说只看这个（OwnerSeesCards）。
 
 // ActivityObserver 收一轮里发生的事。在回答的那个 goroutine 里调用：不要做慢的事。
 type ActivityObserver interface {
@@ -27,7 +28,16 @@ type CardKind string
 const (
 	CardResearch     CardKind = "research"     // 派了一个后台调查
 	CardConfirmation CardKind = "confirmation" // 一次要主人确认的操作（会删掉或改掉东西）
+	CardChange       CardKind = "change"       // 新增、改、删、恢复了一样东西
 )
+
+// ChangeRef 是历史里记下的一次改动：只记编号，内容用的时候按编号取（所以旧对话里的卡片显示的是现在的样子）。
+// 是哪一类、做了什么一起记：存它的库打不开时，卡片还说得出改的是什么。
+type ChangeRef struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`   // changes.Kind
+	Action string `json:"action"` // changes.Action
+}
 
 // Card 是聊天里的一张卡片。
 type Card struct {
@@ -39,26 +49,39 @@ type Card struct {
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 	// Items：confirmation：要动哪几条，只在刚出卡片时带着。不跟着对话存：内容只留在那次操作的记录里（ConfirmationRecord），按编号取
 	Items []ActionItem `json:"-"`
+	// Change：change：哪一次改动。不记在 ChatMessage.Card 里，记在 ChatMessage.Changes（一次调用可以有几次改动；旧版程序不认得这种卡片）
+	Change ChangeRef `json:"-"`
 }
 
 type cardSinkKey struct{}
 
-// withCardSink 让这次工具调用里报告的卡片交给 show（记进这一轮、发给 App）。
-func withCardSink(ctx context.Context, show func(Card)) context.Context {
-	return context.WithValue(ctx, cardSinkKey{}, show)
+// cardSink 收一次工具调用报告的卡片；visible = 主人这时看得到（打字会话）。
+type cardSink struct {
+	show    func(Card)
+	visible bool
 }
 
-// ShowCard 由工具在执行时调用：聊天里出一张卡片（例如派了调查）。只有打字会话收；别处调用时什么都不做。
+// withCardSink 让这次工具调用里报告的卡片交给 sink（记进这一轮、发给 App）。
+func withCardSink(ctx context.Context, sink cardSink) context.Context {
+	return context.WithValue(ctx, cardSinkKey{}, sink)
+}
+
+// ShowCard 由工具在执行时调用：聊天里出一张卡片（例如派了调查）。不在一轮回答里时什么都不做。
 func ShowCard(ctx context.Context, card Card) {
-	if show, ok := ctx.Value(cardSinkKey{}).(func(Card)); ok {
-		show(card)
+	if sink, ok := ctx.Value(cardSinkKey{}).(cardSink); ok {
+		sink.show(card)
 	}
 }
 
-// ShowsCards 判断这次工具调用的结果会不会在聊天里显示成卡片（打字会话）：工具据此决定怎么告诉模型跟主人说。
-func ShowsCards(ctx context.Context) bool {
-	_, ok := ctx.Value(cardSinkKey{}).(func(Card))
-	return ok
+// CollectCards 让 ctx 里报告的卡片交给 collect（不在会话里调用工具时用，例如测试）；主人看不到它们。
+func CollectCards(ctx context.Context, collect func(Card)) context.Context {
+	return withCardSink(ctx, cardSink{show: collect})
+}
+
+// OwnerSeesCards 判断主人这时看不看得到卡片（打字会话）：工具据此决定怎么告诉模型跟主人说。家里说的只是记下，不能提卡片。
+func OwnerSeesCards(ctx context.Context) bool {
+	sink, _ := ctx.Value(cardSinkKey{}).(cardSink)
+	return sink.visible
 }
 
 // ToolLabelKey 是固定的话里工具说明的键（tool.<工具名>）；toolLabelFallback 是没配说明的工具用的。
@@ -121,19 +144,31 @@ func (b *ConversationBook) Confirmation(person, thread, actionID string) (action
 	return b.confirmations.LoadConfirmation(person, thread, actionID)
 }
 
-// toolStarted 在执行一次调用前：打字会话里告诉 App 在做什么，并让这次调用报告的卡片记进这一轮、发给 App。
-// 返回执行这次调用用的 ctx（不是打字会话时原样返回）。
+// Answering 判断这个人的这条对话现在有没有一轮正在答（家里说的、App 里打的都算）。
+func (b *ConversationBook) Answering(person, thread string) bool {
+	b.mu.Lock()
+	conversation := b.byKey[conversationKey{person: person, thread: thread}]
+	b.mu.Unlock()
+	return conversation != nil && conversation.answering.Load() > 0
+}
+
+// toolStarted 在执行一次调用前：打字会话里告诉 App 在做什么。返回执行这次调用用的 ctx（见 withCards）。
 func (s *Session) toolStarted(ctx context.Context, record *turnRecord, round int, call ToolCall) context.Context {
-	activity := s.parts.Activity
-	if activity == nil {
-		return ctx
+	if s.parts.Activity != nil {
+		spec, _ := s.specOf(call.Name)
+		s.parts.Activity.ToolStarted(call.ID, s.opts.Phrases.ToolLabel(s.currentLanguage(), call, spec.Title))
 	}
-	spec, _ := s.specOf(call.Name)
-	activity.ToolStarted(call.ID, s.opts.Phrases.ToolLabel(s.currentLanguage(), call, spec.Title))
-	return withCardSink(ctx, func(card Card) {
+	return s.withCards(ctx, record, round, call)
+}
+
+// withCards 让这次调用报告的卡片记进这一轮；打字会话的同时发给 App。
+func (s *Session) withCards(ctx context.Context, record *turnRecord, round int, call ToolCall) context.Context {
+	return withCardSink(ctx, cardSink{visible: s.parts.TextOnly, show: func(card Card) {
 		record.attachCard(round, call, card)
-		activity.CardShown(card)
-	})
+		if s.parts.Activity != nil {
+			s.parts.Activity.CardShown(card)
+		}
+	}})
 }
 
 // currentLanguage 是主人最近一句话的语种（固定的话、给人看的说明按它选语言）。

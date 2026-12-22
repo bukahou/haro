@@ -38,8 +38,8 @@ func ResearchTools(desk ResearchDesk, quiet quiethours.Hours) Builtin {
 				// 打字的对话里聊天中出一张调查卡片，查完卡片上就有结论
 				out := startResearchOutput{ID: task.ID, Ahead: ahead,
 					HowToTell: howToTellResearch(quiet, time.Now(), desk.LongestWait())}
-				if brain.ShowsCards(ctx) {
-					brain.ShowCard(ctx, brain.Card{Kind: brain.CardResearch, TaskID: task.ID, Question: task.Question})
+				brain.ShowCard(ctx, brain.Card{Kind: brain.CardResearch, TaskID: task.ID, Question: task.Question})
+				if brain.OwnerSeesCards(ctx) {
 					out.HowToTell = "聊天里已经出了一张调查卡片：照实告诉主人查好了卡片上会显示结论，也可以问你；不要说会盯着、守着。"
 				}
 				if ahead > 0 {

@@ -22,9 +22,7 @@ func newReminderBox(t *testing.T) *Toolbox {
 }
 
 // 主人（声纹认出）在说话的一轮。
-func ownerTurn() context.Context {
-	return brain.WithVoiceVerified(brain.WithSpeaker(context.Background(), "主人"), true)
-}
+func ownerTurn() context.Context { return owner(context.Background()) }
 
 // 定、查：只有声纹认出的这句能定；时间按服务端的时区写给模型，带上离到点还有多少秒；只看得到自己的。
 func TestReminderToolsSetAndList(t *testing.T) {
@@ -68,7 +66,7 @@ func TestReminderToolsCancelAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancel := map[string]any{"ids": []any{created.Reminder.ID, 99}}
-	if _, err := box.Call(ownerTurn(), brain.ToolCall{Name: CancelReminderTool, Arguments: cancel}); !errors.Is(err, brain.ErrNotConfirmed) {
+	if _, err := box.Call(brain.WithTurnGuard(ownerTurn(), nil), brain.ToolCall{Name: CancelReminderTool, Arguments: cancel}); !errors.Is(err, brain.ErrNotConfirmed) {
 		t.Fatalf("没确认不该取消：%v", err)
 	}
 	cancelled, err := callJSONWith[cancelRemindersOutput](t, agreed(t, box, CancelReminderTool, cancel), box, CancelReminderTool, cancel)
@@ -152,11 +150,11 @@ func TestUpdateReminder(t *testing.T) {
 	}
 }
 
-// 取消标成会破坏（过确认闸），定、恢复不用确认，查是只读。
+// 取消、改标成有时要先问主人，定、恢复不用确认，查是只读。
 func TestReminderToolAnnotations(t *testing.T) {
 	needs := confirmations(newReminderBox(t))
 	for name, want := range map[string]bool{SetReminderTool: false, ListRemindersTool: false, CancelReminderTool: true,
-		RestoreReminderTool: false, UpdateReminderTool: false, UpdateCalendarEventTool: false} {
+		RestoreReminderTool: false, UpdateReminderTool: true, UpdateCalendarEventTool: true} {
 		if got, ok := needs[name]; !ok || got != want {
 			t.Errorf("%s 要不要确认：%v（有没有这个工具：%v），应为 %v", name, got, ok, want)
 		}

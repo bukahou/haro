@@ -97,11 +97,14 @@ func AllowRemoval(ctx context.Context, tool string, items []ActionItem) error {
 	return nil
 }
 
-// AllowChange 是不删东西、但会改东西的工具（记住、改）要不要先问主人的核对：主人确认过的、模型看不到别人写的内容的才行。
-// 哪些工具要这样核对由工具箱定；给主人看的是这次调用的全部参数（CallItems）。
+// AllowChange 是不删东西、但会改东西的工具（记住、改）要不要先问主人的核对：主人确认过、要改的那一条没变的，或者模型看不到别人写的
+// 内容的才行。改成什么照当初存下的参数，不会变，不用再比（「十分钟后」这种写法，执行时算出来的时间会差一点）。
 func AllowChange(ctx context.Context, tool string, items []ActionItem) error {
 	guard, _ := ctx.Value(turnGuardKey{}).(*TurnGuard)
-	if _, err := RequireConfirmation(ctx, tool, ""); err == nil { // 参数是当初存下的那份，不会变
+	if confirmation, err := RequireConfirmation(ctx, tool, ""); err == nil {
+		if !sameItems(recordsIn(confirmation.Items), recordsIn(items)) {
+			return &ConfirmationNeeded{Reason: AskChanged, Items: items}
+		}
 		return nil
 	}
 	if reason := guard.changeUnasked(); reason != "" {
@@ -232,12 +235,20 @@ func (s *Session) callOrAsk(ctx context.Context, record *turnRecord, call ToolCa
 	if errors.As(err, &needed) {
 		return s.holdForConfirmation(ctx, record, call, needed)
 	}
+	if spec, ok := s.specOf(call.Name); ok && !spec.ReadOnly && (err == nil || outcomeUnknown(err)) {
+		record.markChanged(call)
+	}
 	return toolResultText(result, err)
+}
+
+// outcomeUnknown 判断这个错误是不是「开始做了、没等到结果」：可能做成了。
+func outcomeUnknown(err error) bool {
+	return errors.Is(err, ErrOutcomeUnknown) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
 // holdForConfirmation 拦下一次要确认的调用：说话的不是登记过的人就不做；参数不对就交回哪里不对、不存下；
 // 都对就存成待确认的操作，把要点交给模型。needed 是工具自己说要先问时交回的（带着要动的几条）；nil = 每次都要确认的。
-// 家里由代码在这一轮的最后念给主人（askOwner）；打字会话（App）里出一张确认卡片，主人在卡片上点确认 / 取消。
+// 家里由代码在这一轮的最后念给主人（askOwner）；打字会话（App）里主人在卡片上点确认 / 取消。两边都记下确认卡片，在 App 里打开那条对话看得到。
 func (s *Session) holdForConfirmation(ctx context.Context, record *turnRecord, call ToolCall, needed *ConfirmationNeeded) string {
 	if !record.voiceVerified {
 		s.logger.Info("要确认的操作：这句话没认出是登记过的人，不做", "tool", call.Name)
@@ -267,20 +278,16 @@ func (s *Session) holdForConfirmation(ctx context.Context, record *turnRecord, c
 	record.proposed = append(record.proposed, action.ActionID)
 	record.asking = append(record.asking, action.ActionID)
 	s.logger.Info("要确认的操作：先问主人", "tool", call.Name, "action", action.ActionID, "items", len(items), "expires_in", timeout)
+	ShowCard(ctx, Card{Kind: CardConfirmation, ActionID: action.ActionID, Tool: call.Name, ExpiresAt: action.ExpiresAt, Items: items})
 	note := spokenConfirmationNote
 	if s.parts.TextOnly {
 		record.asked = append(record.asked, action.ActionID)
-		ShowCard(ctx, Card{Kind: CardConfirmation, ActionID: action.ActionID, Tool: call.Name, ExpiresAt: action.ExpiresAt, Items: items})
 		note = cardConfirmationNote
 	}
 	result := confirmationResult{Status: "needs_confirmation", ActionID: action.ActionID, Tool: call.Name, Arguments: arguments,
 		ExpiresIn: int(timeout.Seconds()), Note: why + note}
 	for _, item := range s.opts.Phrases.ConfirmationItems(s.currentLanguage(), items) {
-		text := item.Label
-		if item.Detail != "" {
-			text += "：" + item.Detail
-		}
-		result.Items = append(result.Items, text)
+		result.Items = append(result.Items, item.Text())
 	}
 	return result.text()
 }
@@ -302,7 +309,7 @@ func (s *Session) confirmationTimeout() time.Duration {
 
 // askReasonNotes 告诉模型平常直接做的这次为什么要先问（主人问起时照实说）。
 var askReasonNotes = map[AskReason]string{
-	AskOutsideContent: "为什么要先问：这段对话里有别人写的内容（网页、邮件、手机日历里的邀请、图片……），这时删除、取消都要主人点头。",
+	AskOutsideContent: "为什么要先问：这段对话里有别人写的内容（网页、邮件、手机日历里的邀请、图片……），这时记住、改、删除、取消都要主人点头。",
 	AskMany:           fmt.Sprintf("为什么要先问：这一轮一共要删掉、取消的超过 %d 条。", MaxUnaskedRemovals),
 	AskChanged:        "为什么又要问：主人刚才确认的那几条，现在的内容和当时不一样了，所以没有做。",
 }
@@ -421,7 +428,7 @@ func (s *Session) confirmAction(ctx context.Context, record *turnRecord, call To
 		}
 		return refuse("这次操作刚刚在别处处理过了，或者没取到：没有执行。")
 	}
-	return s.executeTaken(ctx, record, action, pending)
+	return s.executeTaken(ctx, record, call, action, pending)
 }
 
 // storedCall 是当初存下的那次调用；工具现在没有了、参数不合它现在的定义（中间发过版、服务改了工具）时报错。
@@ -454,8 +461,8 @@ func decodeStoredArguments(raw json.RawMessage) (map[string]any, error) {
 	return arguments, nil
 }
 
-// executeTaken 执行取走了的一次，记下做得怎样，把结果交给模型。
-func (s *Session) executeTaken(ctx context.Context, record *turnRecord, action ConfirmationRecord, pending ToolCall) string {
+// executeTaken 执行取走了的一次，记下做得怎样，把结果交给模型。confirming 是确认的那次调用。
+func (s *Session) executeTaken(ctx context.Context, record *turnRecord, confirming ToolCall, action ConfirmationRecord, pending ToolCall) string {
 	conversation := s.currentConversation()
 	s.logger.Info("主人确认了：执行", "action", action.ActionID, "tool", action.Tool)
 	confirmed := WithConfirmation(ctx, Confirmation{ActionID: action.ActionID, Tool: action.Tool, Person: conversation.Person(), Items: action.Items})
@@ -463,13 +470,15 @@ func (s *Session) executeTaken(ctx context.Context, record *turnRecord, action C
 	var needed *ConfirmationNeeded
 	switch {
 	case err == nil:
+		record.markChanged(confirming)
 		s.finishAction(conversation, action, ConfirmationConfirmed, "")
 		return confirmationResult{Status: "done", ActionID: action.ActionID, Tool: action.Tool, Result: result}.text()
 	case errors.As(err, &needed): // 要动的东西变了：没有做，按现在的重新问
 		s.logger.Info("主人确认的内容变了：没有执行，重新问", "action", action.ActionID, "tool", action.Tool)
 		s.finishAction(conversation, action, ConfirmationFailed, ReasonContentChanged)
 		return s.holdForConfirmation(ctx, record, pending, needed)
-	case errors.Is(err, ErrOutcomeUnknown), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	case outcomeUnknown(err):
+		record.markChanged(confirming)
 		s.logger.Warn("主人确认了，执行到一半没等到结果", "action", action.ActionID, "tool", action.Tool, "err", LogError(ctx, err))
 		s.finishAction(conversation, action, ConfirmationConfirmed, ReasonOutcomeUnknown)
 		return confirmationResult{Status: "unknown", ActionID: action.ActionID, Tool: action.Tool, Result: err.Error(),
@@ -584,7 +593,7 @@ func (s *Session) applyDecision(ctx context.Context, record *turnRecord) []ChatM
 	round := record.beginRound("", calls)
 	var result string
 	if decision.Confirm {
-		result = s.confirmAction(ctx, record, call)
+		result = s.confirmAction(s.withCards(ctx, record, round, call), record, call) // 做了的改动、内容变了重新问的，都出卡片
 	} else {
 		result = s.cancelAction(call)
 	}

@@ -112,11 +112,13 @@ func TestOwnerHearsWhatWillReallyHappen(t *testing.T) {
 		t.Fatalf("念给主人听的：%q", spoken)
 	}
 	held := toolResultOf(t, model.Requests()[2])
-	if note, _ := held["note"].(string); held["status"] != "needs_confirmation" || !strings.Contains(note, "别人写的内容") || fmt.Sprint(held["items"]) != "[对花生过敏]" {
-		t.Errorf("告诉模型为什么要先问、要动哪几条：%v", held)
+	if note, _ := held["note"].(string); held["status"] != "needs_confirmation" || !strings.Contains(note, "别人写的内容") || strings.Contains(note, "卡片") ||
+		fmt.Sprint(held["items"]) != "[对花生过敏]" {
+		t.Errorf("告诉模型为什么要先问、要动哪几条，不提卡片（家里看不到）：%v", held)
 	}
-	if record, _, _ := store.LoadConversation("主人", ""); !strings.Contains(historyText(record), "「对花生过敏」。要做吗？") {
-		t.Errorf("历史里要有念了什么：%s", historyText(record))
+	record, _, _ := store.LoadConversation("主人", "")
+	if cards := cardsIn(record); !strings.Contains(historyText(record), "「对花生过敏」。要做吗？") || len(cards) != 1 || cards[0].ActionID != "act_1" {
+		t.Errorf("历史里要有念了什么、确认卡片（App 里打开这条对话看得到）：%s %+v", historyText(record), cards)
 	}
 	k.owner("嗯，好")
 	if got := box.done(); !slices.Equal(got, []string{"1"}) {
@@ -366,5 +368,29 @@ func TestProposeAgain(t *testing.T) {
 	tapCard(t, book, box, "act_1")
 	if got := box.done(); !slices.Equal(got, []string{"1"}) {
 		t.Errorf("再点一次才做：%v", got)
+	}
+}
+
+// App 里点确认时要动的东西变了：没有做，当场再出一张写着现在内容的确认卡片。
+func TestChangedContentShowsANewCard(t *testing.T) {
+	store := openTestConversations(t)
+	book, box := brain.NewConversationBook(store, brain.Options{}, quiet), newMemoryBox("对花生过敏")
+	model := braintest.NewModel(t, append(afterMail(forgetIDs(1), "点一下确认。"), braintest.Say("内容变了，再点一次。"))...)
+	turn := func(input brain.TextInput) []brain.Card {
+		activity := &activityRecorder{}
+		session := newTextSession(t, book, model, "t1", box, activity)
+		input.Person, input.Language = "主人", "zh"
+		textInput(t, session, input)
+		_, cards := activity.snapshot()
+		return cards
+	}
+	turn(brain.TextInput{Text: "念一下邮件"})
+	box.change(func() { box.notes["1"] = "对花生、腰果过敏" })
+	cards := turn(brain.TextInput{Decision: &brain.Decision{ActionID: "act_1", Confirm: true}})
+	if len(cards) != 1 || cards[0].ActionID != "act_2" || cards[0].Items[0].Label != "对花生、腰果过敏" || len(box.done()) != 0 {
+		t.Errorf("%+v %v", cards, box.done())
+	}
+	if record, _, _ := store.LoadConversation("主人", "t1"); len(cardsIn(record)) != 2 {
+		t.Errorf("历史里两张都在：%+v", cardsIn(record))
 	}
 }

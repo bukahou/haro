@@ -135,34 +135,62 @@ var (
 func (d ReminderDesk) Update(ctx context.Context, person string, id int64, edit reminders.Edit, kind string) (reminders.Reminder, error) {
 	d.Calendar.changing.Lock()
 	defer d.Calendar.changing.Unlock()
-	reminder, err := d.Scheduler.Get(ctx, person, id)
+	target, err := d.editing(ctx, person, id, edit, kind)
 	if err != nil {
 		return reminders.Reminder{}, err
+	}
+	saved, err := d.Calendar.edit(ctx, person, target.event, target.patch, target.scope)
+	if err != nil {
+		return reminders.Reminder{}, err
+	}
+	return d.armedAt(ctx, saved.Event, target.lead)
+}
+
+// Preview 是照 Update 改会变成什么样（什么都不动），见 Service.Preview。
+func (d ReminderDesk) Preview(ctx context.Context, person string, id int64, edit reminders.Edit, kind string) (before, after Event, applied Scope, err error) {
+	d.Calendar.changing.Lock()
+	defer d.Calendar.changing.Unlock()
+	target, err := d.editing(ctx, person, id, edit, kind)
+	if err != nil {
+		return Event{}, Event{}, Scope{}, err
+	}
+	return d.Calendar.preview(ctx, target.event, target.patch, target.scope)
+}
+
+// reminderEdit 是改一条提醒换成改它的日程：哪一条、改哪几项、管到哪、提前多久响。
+type reminderEdit struct {
+	event Event
+	patch Patch
+	scope Scope
+	lead  time.Duration
+}
+
+// editing 核对要改的提醒，换成改它的日程。调用方拿着 changing。
+func (d ReminderDesk) editing(ctx context.Context, person string, id int64, edit reminders.Edit, kind string) (reminderEdit, error) {
+	reminder, err := d.Scheduler.Get(ctx, person, id)
+	if err != nil {
+		return reminderEdit{}, err
 	}
 	event, err := d.Calendar.Get(ctx, person, reminder.EventID)
 	switch {
 	case errors.Is(err, ErrNotFound) || (err == nil && !reminder.CancelledAt.IsZero()):
-		return reminders.Reminder{}, reminders.ErrNotFound
+		return reminderEdit{}, reminders.ErrNotFound
 	case err != nil:
-		return reminders.Reminder{}, err
+		return reminderEdit{}, err
 	case event.Origin != OriginReminder:
-		return reminders.Reminder{}, ErrOfEvent
+		return reminderEdit{}, ErrOfEvent
 	case !reminder.Active():
-		return reminders.Reminder{}, ErrReminderEnded
+		return reminderEdit{}, ErrReminderEnded
 	}
 	patch := Patch{Title: edit.Text, Rule: edit.Rule}
 	if !edit.At.IsZero() {
 		planned, err := d.Scheduler.Prepare(reminders.Request{Text: event.Title, At: edit.At}) // 在将来、不太远
 		if err != nil {
-			return reminders.Reminder{}, err
+			return reminderEdit{}, err
 		}
 		patch.When = &When{Start: planned.StartsAt}
 	}
-	saved, err := d.Calendar.edit(ctx, person, event, patch, Scope{Kind: kind, At: reminder.NextAt.Add(reminder.Lead)})
-	if err != nil {
-		return reminders.Reminder{}, err
-	}
-	return d.armedAt(ctx, saved.Event, reminder.Lead)
+	return reminderEdit{event: event, patch: patch, scope: Scope{Kind: kind, At: reminder.NextAt.Add(reminder.Lead)}, lead: reminder.Lead}, nil
 }
 
 // Cancel 取消一条提醒。语音定提醒时建的日程就跟着删（它在 App 里另加的提醒也不再响）；挂在别的日程上的，只从那条日程里

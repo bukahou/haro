@@ -153,22 +153,41 @@ func (k *Keeper) Update(ctx context.Context, person string, id int64, content *s
 	return outcome, nil
 }
 
+// Preview 是照 Update 改会变成什么样（什么都不动；放不放得下要到改的时候才知道）：要主人先点头的，拿它写清改的是什么。
+func (k *Keeper) Preview(ctx context.Context, person string, id int64, content *string, carry *Carry) (before, after notes.Note, err error) {
+	if content != nil {
+		if err := checkLength(*content); err != nil {
+			return notes.Note{}, notes.Note{}, err
+		}
+	}
+	return k.edited(ctx, person, id, content, carry)
+}
+
+// edited 取 person 的一条，和改了 content、carry（nil = 不动）以后的样子；看不到、已经忘了是 notes.ErrNotFound。
+func (k *Keeper) edited(ctx context.Context, person string, id int64, content *string, carry *Carry) (before, after notes.Note, err error) {
+	found, err := k.notes.Get(ctx, person, []int64{id})
+	if err != nil {
+		return notes.Note{}, notes.Note{}, err
+	}
+	if len(found) == 0 || !found[0].DeletedAt.IsZero() {
+		return notes.Note{}, notes.Note{}, notes.ErrNotFound
+	}
+	before, after = found[0], found[0]
+	if content != nil {
+		after.Content = strings.TrimSpace(*content)
+	}
+	if carry != nil {
+		carry.mark(&after)
+	}
+	return before, after, nil
+}
+
 func (k *Keeper) update(ctx context.Context, person string, id int64, content *string, carry *Carry) (Outcome, error) {
 	k.changing.Lock()
 	defer k.changing.Unlock()
-	found, err := k.notes.Get(ctx, person, []int64{id})
+	_, note, err := k.edited(ctx, person, id, content, carry)
 	if err != nil {
 		return Outcome{}, err
-	}
-	if len(found) == 0 || !found[0].DeletedAt.IsZero() {
-		return Outcome{}, notes.ErrNotFound
-	}
-	note := found[0]
-	if content != nil {
-		note.Content = *content
-	}
-	if carry != nil {
-		carry.mark(&note)
 	}
 	demoted, notCarried, err := k.place(ctx, person, &note)
 	if err != nil {

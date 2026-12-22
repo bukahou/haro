@@ -236,6 +236,51 @@ func parseOption(text string, location *time.Location) (*rrule.ROption, error) {
 	return option, nil
 }
 
+// Repetition 是一条重复规则给人看的几件事。Freq 是 daily / weekly / monthly / yearly，写不成一句短话的（隔几周、一天几次、每月第几个
+// 星期几……）是 custom；Days 是每周的哪几天。
+type Repetition struct {
+	Freq  string
+	Days  []time.Weekday
+	Count int
+	Until time.Time
+}
+
+// RepetitionOf 读出 event 怎么重复（有钟点的按 location 的日子算）；不重复的 Freq 为空。
+func RepetitionOf(event Event, location *time.Location) Repetition {
+	if event.Rule == "" {
+		return Repetition{}
+	}
+	if event.AllDay {
+		location = time.UTC
+	}
+	option, err := parseOption(event.Rule, location)
+	if err != nil {
+		return Repetition{Freq: "custom"}
+	}
+	repeats := Repetition{Freq: "custom", Count: option.Count}
+	if !option.Until.IsZero() {
+		repeats.Until = dateOnly(option.Until.In(location))
+	}
+	plain := option.Interval <= 1 && len(option.Bysetpos)+len(option.Bymonth)+len(option.Bymonthday)+len(option.Byyearday)+len(option.Byweekno)+
+		len(option.Byhour)+len(option.Byminute)+len(option.Bysecond)+len(option.Byeaster) == 0
+	switch {
+	case !plain:
+	case option.Freq == rrule.WEEKLY:
+		repeats.Freq = "weekly"
+		for _, day := range option.Byweekday {
+			repeats.Days = append(repeats.Days, time.Weekday((day.Day()+1)%7)) // 库里 0 是周一
+		}
+	case len(option.Byweekday) > 0:
+	case option.Freq == rrule.DAILY:
+		repeats.Freq = "daily"
+	case option.Freq == rrule.MONTHLY:
+		repeats.Freq = "monthly"
+	case option.Freq == rrule.YEARLY:
+		repeats.Freq = "yearly"
+	}
+	return repeats
+}
+
 // floating 是 t 在 location 里的日期和钟点，写成 UTC（只用来和全天的日程比日期）。
 func floating(t time.Time, location *time.Location) time.Time {
 	year, month, day := t.In(location).Date()

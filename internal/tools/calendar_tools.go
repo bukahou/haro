@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/changeview"
 )
 
 // 日程的工具名（只在这里定义一处）。
@@ -36,6 +36,7 @@ type Calendar interface {
 	OccurrencesWithin(ctx context.Context, person string, from, to time.Time, total int) ([]calendar.Occurrence, error)
 	Add(ctx context.Context, person string, input calendar.Input) (calendar.Saved, error)
 	Edit(ctx context.Context, person, id string, patch calendar.Patch, scope calendar.Scope) (calendar.Saved, error)
+	Preview(ctx context.Context, person, id string, patch calendar.Patch, scope calendar.Scope) (before, after calendar.Event, applied calendar.Scope, err error)
 	Removing(ctx context.Context, person, id string, scope calendar.Scope) (calendar.Event, calendar.Scope, error)
 	Delete(ctx context.Context, person, id string, scope calendar.Scope) error
 }
@@ -140,10 +141,21 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				}
 				return savedView(ctx, saved, location), nil
 			})
-		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: UpdateCalendarEventTool, Annotations: Changes,
+		AddAskedChangeTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: UpdateCalendarEventTool,
 			Description: "改 haro 记的一个安排：id 用 " + ListCalendarTool + "、记日程结果里的，只填要改的几项（改开始、没填结束的，时长不变）。" +
 				"手机日历同步进来的没有 id，改不了：请主人在手机日历里改。重复的安排必须填 scope 和 at；主人没说清是只改这一次还是以后都改，先问他，不要自己定。" +
 				"挪到别的星期几、以后都改的，rrule 也一起给。结果和记日程的一样说；只改了几次的会另建一条，之后用结果里的新 id。"}),
+			func(ctx context.Context, in updateCalendarEventInput) ([]brain.ActionItem, error) {
+				patch, scope, err := in.patch()
+				if err != nil {
+					return nil, brain.InvalidArguments(err)
+				}
+				before, after, scope, err := events.Preview(ctx, brain.SpeakerFrom(ctx), in.ID, patch, scope)
+				if err != nil {
+					return nil, calendarFailure(err)
+				}
+				return eventEditItems(before, after, scope, location), nil
+			},
 			func(ctx context.Context, in updateCalendarEventInput) (calendarEventOutput, error) {
 				patch, scope, err := in.patch()
 				if err != nil {
@@ -169,7 +181,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				if err != nil {
 					return nil, calendarFailure(err)
 				}
-				return []brain.ActionItem{eventItem(event, scope)}, nil
+				return []brain.ActionItem{changeview.EventItem(event, scope)}, nil
 			},
 			func(ctx context.Context, in deleteCalendarEventInput) (deleteCalendarEventOutput, error) {
 				scope, err := scopeOf(in.Scope, in.At)
@@ -186,17 +198,9 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 	}
 }
 
-// eventItem 是给主人看的一条日程：重复的写明动到哪，只动某一次、某一次和以后的写那一次的时间。
-func eventItem(event calendar.Event, scope calendar.Scope) brain.ActionItem {
-	item := brain.ActionItem{Label: event.Title, At: event.Start, AllDay: event.AllDay}
-	if event.Rule == "" {
-		return item
-	}
-	item.Scope = cmp.Or(scope.Kind, calendar.ScopeAll)
-	if item.Scope != calendar.ScopeAll && !scope.At.IsZero() {
-		item.At = scope.At
-	}
-	return item
+// eventEditItems 是给主人看的一次修改：动的是哪一条，每一项改成什么。
+func eventEditItems(before, after calendar.Event, scope calendar.Scope, location *time.Location) []brain.ActionItem {
+	return append([]brain.ActionItem{changeview.EventItem(before, scope)}, changeview.EventFields(before, after, scope, location)...)
 }
 
 // calendarResultNote 是记、改日程的结果怎么跟主人说。

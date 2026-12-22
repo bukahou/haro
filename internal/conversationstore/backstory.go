@@ -186,6 +186,6 @@ func (s *SQLiteStore) PeopleToMerge(ctx context.Context, idleBefore time.Time) (
 
 // TurnsAfter 是这个人编号大于 after 的轮次（旧的在前，最多 limit 轮）；无痕、删了的对话里的不算。
 func (s *SQLiteStore) TurnsAfter(ctx context.Context, person string, after int64, limit int) ([]FoundTurn, error) {
-	return s.foundTurns(ctx, `SELECT t.thread, t.seq, t.at, t.messages, t.via, t.terminal_id FROM transcript t
+	return s.foundTurns(ctx, foundTurnsQuery+`
 		WHERE t.person = ? AND t.seq > ? AND `+notIncognito+` AND `+notDeletedThread+` ORDER BY t.seq LIMIT ?`, person, after, limit)
 }

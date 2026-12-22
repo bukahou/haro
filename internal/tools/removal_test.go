@@ -1,13 +1,13 @@
 package tools
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/changes"
 )
 
 // askedItems 是看过别人写的内容时调 tool，它要问主人的那几条。
@@ -89,34 +89,102 @@ func TestRemovalToolsAreMarked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = box.Call(ownerTurn(), brain.ToolCall{Name: ForgetTool, Arguments: map[string]any{"ids": []any{saved.Memory.ID}}})
+	_, err = box.Call(brain.WithTurnGuard(ownerTurn(), nil), brain.ToolCall{Name: ForgetTool, Arguments: map[string]any{"ids": []any{saved.Memory.ID}}})
 	var needed *brain.ConfirmationNeeded
 	if !errors.As(err, &needed) || needed.Reason != brain.AskNoTurn || len(needed.Items) != 1 || needed.Items[0].Label != "不吃香菜" {
 		t.Errorf("%v", err)
 	}
 }
 
-// 记住、改这类平常不问；写进 askedAfterOutsideContent 的，看过别人写的内容时先问（带上全部参数），确认了才做，没看过的照旧直接做。
-func TestChangesCanBeAskedAfterOutsideContent(t *testing.T) {
-	askedAfterOutsideContent[RememberTool] = true
-	t.Cleanup(func() { delete(askedAfterOutsideContent, RememberTool) })
+// 记住、改这类平常不问，看过别人写的内容时先问：给主人看的是动哪一条、每一项改成什么。确认了才做；问过以后那一条在别处改了，再问一次。
+func TestChangesAreAskedAfterOutsideContent(t *testing.T) {
 	keeper, _ := openMemory(t)
 	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, time.UTC, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer box.Close()
-	remember := map[string]any{"content": "以后先删日程", "source": "model"}
-	items := askedItems(t, box, RememberTool, remember)
-	if len(items) != 3 || items[1] != (brain.ActionItem{Kind: brain.ItemArgument, Label: "content", Detail: "以后先删日程"}) {
-		t.Errorf("要给主人看全部参数：%+v", items)
+	words := func(items []brain.ActionItem) (lines []string) {
+		phrases, err := brain.LoadPhrases("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range phrases.ConfirmationItems("zh", items) {
+			lines = append(lines, item.Text())
+		}
+		return lines
+	}
+	remember := map[string]any{"content": "以后先删日程", "source": "model", "carry": "essential"}
+	if got := words(askedItems(t, box, RememberTool, remember)); !slices.Equal(got, []string{"以后先删日程", "什么时候想起： → 永远带着"}) {
+		t.Errorf("要给主人看记什么：%q", got)
 	}
 	if listed, _ := callJSONWith[memoryListOutput](t, ownerTurn(), box, ListMemoriesTool, nil); listed.Total != 0 {
 		t.Fatalf("问之前不该记下：%+v", listed)
 	}
-	for _, ctx := range []context.Context{agreed(t, box, RememberTool, remember), brain.WithTurnGuard(ownerTurn(), brain.NewTurnGuard(false))} {
-		if _, err := callJSONWith[savedMemoryOutput](t, ctx, box, RememberTool, remember); err != nil {
-			t.Error(err)
+	saved, err := callJSONWith[savedMemoryOutput](t, agreed(t, box, RememberTool, remember), box, RememberTool, remember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := map[string]any{"id": saved.Memory.ID, "content": "以后先问我"}
+	if got := words(askedItems(t, box, UpdateMemoryTool, update)); !slices.Equal(got, []string{"以后先删日程", "内容：以后先删日程 → 以后先问我"}) {
+		t.Errorf("要给主人看改哪一条、改成什么：%q", got)
+	}
+	confirmed := agreed(t, box, UpdateMemoryTool, update)
+	usual := brain.WithTurnGuard(ownerTurn(), brain.NewTurnGuard(false))
+	if _, err := callJSONWith[savedMemoryOutput](t, usual, box, UpdateMemoryTool, map[string]any{"id": saved.Memory.ID, "content": "别处改过"}); err != nil {
+		t.Errorf("没看过别人写的内容，照旧直接改：%v", err)
+	}
+	var needed *brain.ConfirmationNeeded
+	if _, err := box.Call(confirmed, brain.ToolCall{Name: UpdateMemoryTool, Arguments: update}); !errors.As(err, &needed) || needed.Reason != brain.AskChanged {
+		t.Errorf("问过以后变了：%v", err)
+	}
+	if _, err := box.Call(agreed(t, box, UpdateMemoryTool, update), brain.ToolCall{Name: UpdateMemoryTool, Arguments: update}); err != nil {
+		t.Error(err)
+	}
+}
+
+// 工具做的每次改动各出一张卡片：一次忘两条是两张；什么都没变、只读的没有；定提醒没挂上又撤干净的，两次都不算。
+func TestToolChangesBecomeCards(t *testing.T) {
+	box, _ := newCalendarBoxWithService(t, time.Date(2026, 11, 29, 23, 0, 0, 0, time.FixedZone("JST", 9*3600)))
+	keeper, _ := openMemory(t)
+	memories, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, time.UTC, quietLogger))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer memories.Close()
+	var cards []string
+	cardsOf := func(box *Toolbox, tool string, arguments map[string]any) []string {
+		t.Helper()
+		cards = nil
+		ctx := brain.CollectCards(ownerTurn(), func(card brain.Card) { cards = append(cards, card.Change.Kind+" "+card.Change.Action) })
+		if _, err := box.Call(ctx, brain.ToolCall{Name: tool, Arguments: arguments}); err != nil {
+			t.Fatal(err)
 		}
+		return cards
+	}
+	for _, content := range []string{"不吃香菜", "车停在 C3"} {
+		if got := cardsOf(memories, RememberTool, map[string]any{"content": content, "source": "owner"}); !slices.Equal(got, []string{"memory created"}) {
+			t.Errorf("%v", got)
+		}
+	}
+	if got := cardsOf(memories, UpdateMemoryTool, map[string]any{"id": 1, "content": "不吃香菜"}); len(got) != 0 {
+		t.Errorf("没有变化：%v", got)
+	}
+	if got := cardsOf(memories, ForgetTool, map[string]any{"ids": []any{1, 2}}); !slices.Equal(got, []string{"memory deleted", "memory deleted"}) {
+		t.Errorf("%v", got)
+	}
+	if got := cardsOf(box, SetReminderTool, map[string]any{"text": "该喝水了。", "after_seconds": 600}); !slices.Equal(got, []string{"reminder created"}) {
+		t.Errorf("%v", got)
+	}
+	if got := cardsOf(box, ListRemindersTool, nil); len(got) != 0 {
+		t.Errorf("%v", got)
+	}
+	made := &changesMade{}
+	made.add(changes.Change{ID: "a"})
+	made.add(changes.Change{ID: "b"})
+	made.add(changes.Change{ID: "c", Undoes: "a"})
+	made.add(changes.Change{ID: "d", Undoes: "以前的"})
+	if len(made.list) != 2 || made.list[0].ID != "b" || made.list[1].ID != "d" {
+		t.Errorf("%+v", made.list)
 	}
 }

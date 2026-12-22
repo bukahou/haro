@@ -39,7 +39,11 @@ func (s *Service) Update(ctx context.Context, person, id string, input Input, sc
 	if err != nil {
 		return Event{}, err
 	}
-	saved, err := s.update(ctx, person, original, input, scope)
+	plan, err := s.plan(ctx, original, input, scope)
+	if err != nil {
+		return Event{}, err
+	}
+	saved, err := s.commit(ctx, person, original, plan)
 	return saved.Event, err
 }
 
@@ -64,29 +68,66 @@ func (s *Service) editable(ctx context.Context, person, id string) (Event, error
 	return event, err
 }
 
+// Preview 是照 Edit 改会变成什么样（什么都不动，核对也一样）：要主人先点头的，拿它写清改哪一条、每一项改成什么。
+// before 是要改的那条（只动某一次、某一次和以后的是那一次），applied 是核对过的范围。
+func (s *Service) Preview(ctx context.Context, person, id string, patch Patch, scope Scope) (before, after Event, applied Scope, err error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	original, err := s.editable(ctx, person, id)
+	if err != nil {
+		return Event{}, Event{}, scope, err
+	}
+	return s.preview(ctx, original, patch, scope)
+}
+
+func (s *Service) preview(ctx context.Context, original Event, patch Patch, scope Scope) (before, after Event, applied Scope, err error) {
+	plan, err := s.planEdit(ctx, original, patch, scope)
+	if err != nil {
+		return Event{}, Event{}, scope, err
+	}
+	return occurrenceOf(original, plan.scope), plan.events[0], plan.scope, nil
+}
+
+// occurrenceOf 是 scope 说的那一次：开始、结束换成那一次的；整个系列的照原样。
+func occurrenceOf(event Event, scope Scope) Event {
+	if scope.Kind != ScopeAll && !scope.At.IsZero() {
+		event.Start, event.End = scope.At, scope.At.Add(event.End.Sub(event.Start))
+	}
+	return event
+}
+
 // edit 同 Edit，调用方拿着 changing。
 func (s *Service) edit(ctx context.Context, person string, original Event, patch Patch, scope Scope) (Saved, error) {
+	plan, err := s.planEdit(ctx, original, patch, scope)
+	if err != nil {
+		return Saved{}, err
+	}
+	return s.commit(ctx, person, original, plan)
+}
+
+// planEdit 算好 original 照 patch 改（管到 scope）要存什么，什么都不动。调用方拿着 changing。
+func (s *Service) planEdit(ctx context.Context, original Event, patch Patch, scope Scope) (editPlan, error) {
 	from := original.Start // 要改的那一次
 	if original.Rule != "" {
 		switch {
 		case scope.Kind == "":
-			return Saved{}, ErrScopeNeeded
+			return editPlan{}, ErrScopeNeeded
 		case !scope.At.IsZero():
 			from = scope.At
 		case patch.When != nil:
-			return Saved{}, fieldissue.InQuery(ErrInvalid, "occurrence", "required", nil, "重复的日程改时间，要说清新的时间说的是哪一次（那一次原来的开始时间）")
+			return editPlan{}, fieldissue.InQuery(ErrInvalid, "occurrence", "required", nil, "重复的日程改时间，要说清新的时间说的是哪一次（那一次原来的开始时间）")
 		}
 	}
 	input, err := patch.appliedTo(original, from)
 	if err != nil {
-		return Saved{}, err
+		return editPlan{}, err
 	}
-	saved, err := s.update(ctx, person, original, input, scope)
+	plan, err := s.plan(ctx, original, input, scope)
 	if errors.Is(err, errStartOffRule) && patch.Rule == nil {
 		err = fieldissue.InBody(ErrInvalid, "rrule_start", nil,
 			fmt.Sprintf("新的时间不在原来的重复规则（%s）里：把新的重复规则一起给", original.Rule), "start")
 	}
-	return saved, err
+	return plan, err
 }
 
 // appliedTo 是 original 在 from 那一次按 patch 改完的样子。
@@ -131,11 +172,19 @@ func (p Patch) appliedTo(original Event, from time.Time) (Input, error) {
 	return input, nil
 }
 
-// update 把 original 改成 input（管到 scope 的那几次），调用方拿着 changing。input.DefaultAlerts：提醒里有按默认补的，时间变了要重新算。
-func (s *Service) update(ctx context.Context, person string, original Event, input Input, scope Scope) (Saved, error) {
+// editPlan 是一次改动算好了、还没存的样子：要存的几条（第一条是改好的那条）、核对过的范围、和哪些撞了。
+type editPlan struct {
+	events    []Event
+	scope     Scope
+	conflicts []Conflict
+}
+
+// plan 算好把 original 改成 input（管到 scope 的那几次）要存什么，什么都不动。调用方拿着 changing。input.DefaultAlerts：提醒里有按
+// 默认补的，时间变了要重新算。
+func (s *Service) plan(ctx context.Context, original Event, input Input, scope Scope) (editPlan, error) {
 	kind, err := s.scopeKind(original, scope)
 	if err != nil {
-		return Saved{}, err
+		return editPlan{}, err
 	}
 	if kind == ScopeThis { // 单独的一次没有重复规则：先去掉再核对，才能挪到规则以外的日子（每周二的挪到周三）
 		input.Rule = ""
@@ -144,7 +193,7 @@ func (s *Service) update(ctx context.Context, person string, original Event, inp
 		input = s.forSeries(original, scope.At, input)
 	}
 	if err := s.validate(&input); err != nil {
-		return Saved{}, err
+		return editPlan{}, err
 	}
 	from := original.Start
 	if kind != ScopeAll {
@@ -155,32 +204,36 @@ func (s *Service) update(ctx context.Context, person string, original Event, inp
 	if input.DefaultAlerts && retimed {
 		input = s.refreshDefaults(original, input)
 		if err := s.validate(&input); err != nil {
-			return Saved{}, err
+			return editPlan{}, err
 		}
 	}
-	var events []Event // 第一条是改好的那条
+	plan := editPlan{scope: Scope{Kind: kind, At: scope.At}}
 	if kind == ScopeAll {
 		updated, err := s.updatedSeries(original, input)
 		if err != nil {
-			return Saved{}, err
+			return editPlan{}, err
 		}
-		events = []Event{updated}
-	} else if events, err = s.split(original, input, Scope{Kind: kind, At: scope.At}); err != nil {
-		return Saved{}, err
+		plan.events = []Event{updated}
+	} else if plan.events, err = s.split(original, input, plan.scope); err != nil {
+		return editPlan{}, err
 	}
-	var conflicts []Conflict
 	if retimed { // 只改了标题、备注这些的不再提
-		if conflicts, err = s.conflicts(ctx, events[0]); err != nil {
-			return Saved{}, err
+		if plan.conflicts, err = s.conflicts(ctx, plan.events[0]); err != nil {
+			return editPlan{}, err
 		}
 	}
-	if _, err := s.save(ctx, person, changes.ActionUpdated, original, Scope{Kind: kind, At: scope.At}, conflicts, events...); err != nil {
+	return plan, nil
+}
+
+// commit 存下算好的一次改动，重新挂终端的提醒。调用方拿着 changing。
+func (s *Service) commit(ctx context.Context, person string, original Event, plan editPlan) (Saved, error) {
+	if _, err := s.save(ctx, person, changes.ActionUpdated, original, plan.scope, plan.conflicts, plan.events...); err != nil {
 		return Saved{}, err
 	}
-	for _, event := range slices.Backward(events) {
+	for _, event := range slices.Backward(plan.events) {
 		s.arm(ctx, event)
 	}
-	return s.saved(events[0], conflicts), nil
+	return s.saved(plan.events[0], plan.conflicts), nil
 }
 
 // split 把 scope 说的那几次从原来的系列里拆出来、改成 input：交回另建的那条和去掉了这几次的原来那条。

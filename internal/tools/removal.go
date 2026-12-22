@@ -25,9 +25,39 @@ const confirmsSometimes = "sometimes"
 // removalNote 接在这些工具的说明后面。
 const removalNote = "主人要删、要取消就直接做，不用先问他（这次要先问的话，结果里会说）；做完说清动的是哪一条。"
 
-// askedAfterOutsideContent 是看过别人写的内容以后也要先问主人的、不删东西的工具（记住、改……）。现在一个都没有：它们改得回来，照旧直接做。
-// 要加就在这里写上工具名：问主人的路和删除的是同一条，给主人看的是这次调用的全部参数。
-var askedAfterOutsideContent = map[string]bool{}
+// changeNote 接在看过别人写的内容以后要先问主人的修改工具（AddAskedChangeTool）的说明后面。
+const changeNote = "主人要的就直接做，不用先问他（这次要先问的话，结果里会说）。"
+
+// AddAskedChangeTool 注册一个不删东西、改得回来的工具（记住、改）：平常直接做，模型看得到别人写的内容时先问主人。
+// 不问的话，一封邮件能让 haro 记住、改掉什么，等对话里没有别人写的内容了再起作用。describe 按参数写出给主人看的：
+// 动的是哪一条、每一项改成什么；参数不对、没有那一条时由它退回。
+func AddAskedChangeTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe func(context.Context, In) ([]brain.ActionItem, error),
+	run func(context.Context, In) (Out, error)) {
+	tool.Annotations = Changes
+	tool.Description += changeNote
+	markAskedSometimes(tool)
+	AddTool(server, tool, func(ctx context.Context, in In) (Out, error) {
+		var nothing Out
+		items, err := describe(ctx, in)
+		if err != nil {
+			return nothing, err
+		}
+		if err := brain.AllowChange(ctx, tool.Name, items); err != nil {
+			return nothing, err
+		}
+		return run(ctx, in)
+	})
+}
+
+// markAskedSometimes 在工具定义上标明：有时要先问主人，要不要问在动手之前判断。
+func markAskedSometimes(tool *mcp.Tool) {
+	meta := maps.Clone(tool.Meta)
+	if meta == nil {
+		meta = mcp.Meta{}
+	}
+	meta[metaConfirms] = confirmsSometimes
+	tool.Meta = meta
+}
 
 // AddRemovalTool 注册一个能找回的删除、取消工具。describe 按参数取出要动的几条（给主人看的就是它）：编号没有的不算；一条都没有时
 // 照样执行 run（由它说明没找到，或者这次其实不删东西）。
@@ -35,12 +65,7 @@ func AddRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe fu
 	run func(context.Context, In) (Out, error)) {
 	tool.Annotations = Destructive
 	tool.Description += removalNote
-	meta := maps.Clone(tool.Meta)
-	if meta == nil {
-		meta = mcp.Meta{}
-	}
-	meta[metaConfirms] = confirmsSometimes
-	tool.Meta = meta
+	markAskedSometimes(tool)
 	AddTool(server, tool, func(ctx context.Context, in In) (Out, error) {
 		var nothing Out
 		items, err := describe(ctx, in)

@@ -261,6 +261,12 @@ type ChatMessage struct {
 	Replay *ProviderReplay `json:"-"`
 	// Card：tool：这次调用在聊天里出的卡片（派了调查、要主人确认）；App 重新打开对话时照样显示。不交给模型
 	Card *Card `json:"card,omitempty"`
+	// Changes：tool：这次调用做的改动（见 ChangeRef），一次一张卡片。不交给模型；旧版程序不认得，重写历史时会丢掉
+	Changes []ChangeRef `json:"changes,omitempty"`
+	// Changed：tool：这次调用改过东西（不是只读的工具，做成了；没等到结果的也算）。办过事的一轮不能当成没办过重新回答
+	Changed bool `json:"changed,omitempty"`
+	// StandIn：assistant：这段字不是模型说的，是系统补的说明（停下、出错、没说话的一轮）
+	StandIn bool `json:"stand_in,omitempty"`
 }
 
 // ReplyDelta 是模型流式输出的一段。

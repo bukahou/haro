@@ -97,19 +97,24 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	done := s.speakAlone(ctx, 0, Utterance{Text: stripEmotionTags(announcement.Text), Emotion: s.voiceEmotion(EmotionDefault), Insistent: true})
 	s.mu.Lock()
 	spokeAny := len(s.spoken) > 0
-	heard := stripEmotionTags(announcement.Text)
-	if done.Status == realtimeproto.StatusCancelled && s.truncateAtMs >= 0 { // 说到一半被打断：只记听到的部分
-		heard = heardText(s.spoken, s.truncateAtMs, 0)
-		if heard == "" {
+	heard, ending, unheard := stripEmotionTags(announcement.Text), EndingCompleted, false
+	switch {
+	case done.Status == realtimeproto.StatusCancelled && s.truncateAtMs >= 0: // 说到一半被打断：只记听到的部分
+		heard, ending = heardText(s.spoken, s.truncateAtMs, 0), EndingStopped
+		if unheard = heard == ""; unheard {
 			heard = interruptedBeforeSpeaking
 		}
+	case done.Status == realtimeproto.StatusCancelled:
+		ending = EndingStopped
+	case done.Status == realtimeproto.StatusFailed:
+		ending = EndingFailed
 	}
 	s.answerRound = 0
 	s.mu.Unlock()
 	if spokeAny {
-		s.rememberTurn(noOpenTurn, ConversationTurn{At: time.Now(), Messages: []ChatMessage{
+		s.rememberTurn(noOpenTurn, ConversationTurn{At: time.Now(), Ending: ending, Messages: []ChatMessage{
 			{Role: RoleUser, Text: situationHeading + announcement.Note, Synthetic: true},
-			{Role: RoleAssistant, Text: heard},
+			{Role: RoleAssistant, Text: heard, StandIn: unheard},
 		}}, 0, false) // 主动开口不请求模型：没有用量，也不算没报
 	}
 

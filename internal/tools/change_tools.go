@@ -12,6 +12,7 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/changeview"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/notes"
 )
@@ -128,13 +129,13 @@ func changedItem(change changes.Change) (brain.ActionItem, error) {
 	switch change.Kind {
 	case changes.KindMemory:
 		note, err := notes.NoteInChange(change, main, state)
-		return memoryItem(note), err
+		return changeview.NoteItem(note), err
 	case changes.KindExpense:
 		expense, err := expenses.ExpenseInChange(change, main, state)
-		return expenseItem(expense), err
+		return changeview.ExpenseItem(expense), err
 	}
 	event, err := calendar.EventInChange(change, main, state)
-	return eventItem(event, calendar.Scope{Kind: change.Scope, At: change.Occurrence}), err
+	return changeview.EventItem(event, calendar.Scope{Kind: change.Scope, At: change.Occurrence}), err
 }
 
 type listChangesInput struct {
@@ -209,30 +210,17 @@ func itemView(change changes.Change, item changes.Item, state json.RawMessage, l
 	return expenseDesk{location: location}.viewNamed(expense, nil), err
 }
 
-// eventSides 是一条日程改前、改后的样子。只动了某一次、某一次和以后的：改前是原来的系列里的那一次，删掉的没有改后。
+// eventSides 是一条日程改前、改后的样子（见 calendar.SidesOfChange）。
 func eventSides(change changes.Change, location *time.Location) (before, after any, err error) {
-	main := change.Items[0]
-	series := main
-	if main.Before == nil && len(change.Items) > 1 { // 另建了一条：改前的在原来的系列上
-		series = change.Items[1]
+	sides, err := calendar.SidesOfChange(change)
+	if err != nil {
+		return nil, nil, err
 	}
-	if series.Before != nil {
-		event, err := calendar.EventInChange(change, series, series.Before)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !change.Occurrence.IsZero() {
-			event.Start, event.End = change.Occurrence, change.Occurrence.Add(event.End.Sub(event.Start))
-		}
-		before = eventView(event, location)
+	if sides.Before != nil {
+		before = eventView(*sides.Before, location)
 	}
-	partlyDeleted := change.Action == changes.ActionDeleted && !change.Occurrence.IsZero() // 系列还在，说的那几次没了
-	if main.After != nil && !partlyDeleted {
-		event, err := calendar.EventInChange(change, main, main.After)
-		if err != nil {
-			return nil, nil, err
-		}
-		after = eventView(event, location)
+	if sides.After != nil {
+		after = eventView(*sides.After, location)
 	}
 	return before, after, nil
 }

@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
@@ -24,6 +25,32 @@ const (
 	turnTruncated                     // 回答到了模型的输出上限，没说完
 )
 
+// TurnEnding 是一轮怎么结束的，跟着对话存、交给 App（契约 Turn.ending）。
+type TurnEnding string
+
+// 一轮怎么结束的。
+const (
+	EndingCompleted  TurnEnding = "completed"  // 说完了
+	EndingStopped    TurnEnding = "stopped"    // 被打断、主人停下的
+	EndingFailed     TurnEnding = "failed"     // 出错了（服务端在这一轮中途重启的也算）
+	EndingIncomplete TurnEnding = "incomplete" // 到了输出上限，没说完
+)
+
+// TurnEndings 是全部（顺序和契约一样）。
+var TurnEndings = []TurnEnding{EndingCompleted, EndingStopped, EndingFailed, EndingIncomplete}
+
+func (e turnEnding) stored() TurnEnding {
+	switch e {
+	case turnCompleted:
+		return EndingCompleted
+	case turnInterrupted:
+		return EndingStopped
+	case turnTruncated:
+		return EndingIncomplete
+	}
+	return EndingFailed
+}
+
 // turnRecord 是这一轮到目前为止的进展。只在回答的那个 goroutine 里写，收尾时读。
 type turnRecord struct {
 	turn      int64     // 这一轮的编号（确认闸：确认必须在发起之后的一轮）
@@ -45,6 +72,8 @@ type turnRecord struct {
 	truncated bool
 	// capRaisedTo：这一轮主人确认后把月度上限提高到了多少（默认货币）；零值 = 没提高
 	capRaisedTo money.Amount
+	// changed：哪几次调用改过东西（按调用编号，见 ChatMessage.Changed）
+	changed map[string]bool
 	// contextTokens：这一轮请求模型时带的上下文——最大的那次请求的输入 token（模型报的；不知道时为 0）
 	contextTokens int
 	// contextUnknown：这一轮有说完了的请求没报输入用量（模型服务不报）：按 token 压缩对这一轮不起作用
@@ -77,6 +106,7 @@ type toolRound struct {
 	remembered map[string]string // 历史里换一种说法的结果（只对这一轮有用的要求不存进历史，换成中性的记录）
 	frameShown bool              // 这一段把摄像头画面直接交给了模型（历史里只留一句「当时看了画面」）
 	cards      map[string]Card   // 按调用编号：这次调用在聊天里出的卡片（记在历史里那次结果上）
+	changes    map[string][]ChangeRef
 }
 
 func newTurnRecord(question string) *turnRecord {
@@ -98,10 +128,25 @@ func (r *turnRecord) recordResult(round int, call ToolCall, result string) {
 
 // attachCard 记下这次调用在聊天里出的卡片。
 func (r *turnRecord) attachCard(round int, call ToolCall, card Card) {
+	if card.Kind == CardChange {
+		if r.rounds[round].changes == nil {
+			r.rounds[round].changes = map[string][]ChangeRef{}
+		}
+		r.rounds[round].changes[call.ID] = append(r.rounds[round].changes[call.ID], card.Change)
+		return
+	}
 	if r.rounds[round].cards == nil {
 		r.rounds[round].cards = map[string]Card{}
 	}
 	r.rounds[round].cards[call.ID] = card
+}
+
+// markChanged 记下这次调用改过东西。
+func (r *turnRecord) markChanged(call ToolCall) {
+	if r.changed == nil {
+		r.changed = map[string]bool{}
+	}
+	r.changed[call.ID] = true
 }
 
 // Add 实现 Deliveries：工具登记的「主人听完才算数」的事，和附上的情况一起在主人听完这一轮之后调用。
@@ -137,7 +182,8 @@ const (
 )
 
 // messages 把这一轮整理成写进历史的一组消息：主人的话 → 每段工具往来（每个调用都有结果）→ 最后的回答。
-func (r *turnRecord) messages(ending turnEnding, answer string) []ChatMessage {
+// standIn：answer 不是模型说的，是系统补的说明（ChatMessage.StandIn）。
+func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []ChatMessage {
 	notRun := toolNotRunInterrupted
 	switch ending {
 	case turnFailed:
@@ -156,7 +202,8 @@ func (r *turnRecord) messages(ending turnEnding, answer string) []ChatMessage {
 			case replaced:
 				result = remembered
 			}
-			message := ChatMessage{Role: RoleTool, ToolName: call.Name, ToolCallID: call.ID, Text: result}
+			message := ChatMessage{Role: RoleTool, ToolName: call.Name, ToolCallID: call.ID, Text: result, Changes: round.changes[call.ID],
+				Changed: r.changed[call.ID]}
 			if card, ok := round.cards[call.ID]; ok {
 				message.Card = &card
 			}
@@ -166,7 +213,7 @@ func (r *turnRecord) messages(ending turnEnding, answer string) []ChatMessage {
 			turn = append(turn, ChatMessage{Role: RoleUser, Text: frameRecalledNote, Synthetic: true})
 		}
 	}
-	return append(turn, ChatMessage{Role: RoleAssistant, Text: answer})
+	return append(turn, ChatMessage{Role: RoleAssistant, Text: answer, StandIn: standIn})
 }
 
 // closeTurn 收尾：按这一轮怎么结束整理出最后的回答，连同工具往来一起写进历史。
@@ -174,20 +221,18 @@ func (r *turnRecord) messages(ending turnEnding, answer string) []ChatMessage {
 // 对话里了，重新打开时不能没有。返回记没记。
 func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 	s.mu.Lock()
-	var answer string
+	var answer, standIn string // standIn：没有回答时系统补的说明
 	switch ending {
 	case turnCompleted:
-		answer = strings.TrimSpace(record.final.String())
-		if answer == "" {
-			answer = nothingSaid
+		if answer = strings.TrimSpace(record.final.String()); answer == "" {
+			standIn = nothingSaid
 		}
 	case turnTruncated:
 		answer = strings.TrimSpace(strings.TrimSpace(record.final.String()) + answerTruncated)
 	case turnInterrupted:
 		if s.truncateAtMs >= 0 { // 终端报了播到哪：一句没听到也记（模型要知道自己被打断了）
-			answer = heardText(s.spoken, s.truncateAtMs, record.finalRound())
-			if answer == "" {
-				answer = interruptedBeforeSpeaking
+			if answer = heardText(s.spoken, s.truncateAtMs, record.finalRound()); answer == "" {
+				standIn = interruptedBeforeSpeaking
 			}
 		} else if played, ok := s.playedAtMostLocked(); ok { // 语音没报播到哪（断线、服务端关停）：按时间最多放到哪，之后才报来的再改
 			answer = heardText(s.spoken, played, record.finalRound())
@@ -201,17 +246,18 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 	item := s.responseItem
 	s.mu.Unlock()
 
-	if ending != turnCompleted && answer == "" && record.executedTools() == 0 && !s.parts.TextOnly { // 什么都没发生（例如没播就取消了）
+	if ending != turnCompleted && answer == "" && standIn == "" && record.executedTools() == 0 && !s.parts.TextOnly { // 什么都没发生（例如没播就取消了）
 		return false
 	}
 	switch {
 	case ending == turnInterrupted && answer == "" && s.parts.TextOnly:
-		answer = stoppedBeforeAnswering
+		standIn = stoppedBeforeAnswering
 	case ending == turnInterrupted && answer == "":
-		answer = interruptedBeforeSpeaking
+		standIn = interruptedBeforeSpeaking
 	case ending == turnFailed && answer == "":
-		answer = failedBeforeSpeaking
+		standIn = failedBeforeSpeaking
 	}
+	answer = cmp.Or(answer, standIn)
 	switch {
 	case ending == turnCompleted, ending == turnTruncated: // 问话（或卡片）都交出去了
 		s.markAsked(record)
@@ -220,8 +266,8 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 		dropped, err := conversation.confirmations.CancelConfirmations(conversation.Person(), conversation.Thread(), record.proposed, ReasonNotAsked, time.Now())
 		s.logger.Info("问确认时被打断：撤掉这一轮存下的待确认操作", "dropped", dropped, "err", err)
 	}
-	s.rememberTurn(record.turn, ConversationTurn{At: record.startedAt, Messages: record.messages(ending, answer),
-		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen()}, record.contextTokens, record.contextUnknown)
+	s.rememberTurn(record.turn, ConversationTurn{At: record.startedAt, Messages: record.messages(ending, answer, standIn != ""),
+		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(), Ending: ending.stored()}, record.contextTokens, record.contextUnknown)
 	cut := ending == turnInterrupted
 	if ending == turnCompleted && s.parts.TextOnly { // 打字：文字发出去就是告诉了（没有播放可等；打字会话答完这一句就关，留到下一轮会丢）
 		for _, delivered := range record.delivered {
@@ -252,7 +298,8 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 // 万一服务端在这一轮中途重启，下次读到它照实接进历史（做过的工具不会丢）。
 func (s *Session) keepOpenTurn(record *turnRecord) {
 	s.currentConversation().keepOpenTurn(record.turn, ConversationTurn{At: record.startedAt, Via: s.via(), TerminalID: s.parts.TerminalID,
-		Messages: record.messages(turnRestarted, restartedUnfinished), ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen()})
+		Messages: record.messages(turnRestarted, restartedUnfinished, true), ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(),
+		Ending: turnRestarted.stored()})
 }
 
 func endingLabel(ending turnEnding) string {

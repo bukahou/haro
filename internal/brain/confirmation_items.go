@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,7 +26,32 @@ const (
 	ItemRecord   ActionItemKind = ""         // 主人自己的一条：日程、提醒、记忆、账目
 	ItemService  ActionItemKind = "service"  // 用哪个外部服务（Label）的哪个工具（Detail）
 	ItemArgument ActionItemKind = "argument" // 交给外部服务的一个参数：名字（Label）和值（Detail）
+	ItemField    ActionItemKind = "field"    // 要改的一项：哪一项（Label，见 Field*）、改之前（Was）、改之后（Now）
 )
+
+// 要改的是哪一项（ItemField 的 Label；给主人看的名字在固定的话里，键是 item_field_ 加上它）。
+const (
+	FieldTitle    = "title"
+	FieldSays     = "says" // 提醒到点说的话
+	FieldTime     = "time"
+	FieldLocation = "location"
+	FieldNotes    = "notes"
+	FieldRepeat   = "repeat"
+	FieldAlerts   = "alerts"
+	FieldContent  = "content" // 记住的内容
+	FieldCarry    = "carry"   // 要不要每次都带着
+	FieldMerchant = "merchant"
+	FieldTotal    = "total"
+	FieldTax      = "tax"
+	FieldCategory = "category"
+	FieldPayment  = "payment"
+	FieldItems    = "items" // 明细
+	FieldImages   = "images"
+)
+
+// itemFields 是全部（启动时核对每种语言都有名字）。
+var itemFields = []string{FieldTitle, FieldSays, FieldTime, FieldLocation, FieldNotes, FieldRepeat, FieldAlerts, FieldContent, FieldCarry,
+	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages}
 
 // ActionItem 是一次要确认的操作要动的一条。
 type ActionItem struct {
@@ -36,6 +62,9 @@ type ActionItem struct {
 	Scope  string         `json:"scope,omitempty"` // 重复的动到哪：this / future / all；不重复的为空
 	Amount money.Amount   `json:"amount,omitzero"`
 	Detail string         `json:"detail,omitempty"`
+	// Was、Now 是 ItemField 的改之前、改之后
+	Was ItemValue `json:"was,omitzero"`
+	Now ItemValue `json:"now,omitzero"`
 }
 
 // sameItems 判断两次取出来的是不是同样的内容（时间按同一刻比，和时区的写法无关）。
@@ -45,12 +74,28 @@ func sameItems(a, b []ActionItem) bool {
 			return false
 		}
 		x.At, y.At = time.Time{}, time.Time{}
-		return x == y
+		return reflect.DeepEqual(x, y)
 	})
 }
 
-// ConfirmationItem 是给主人看的一条（写成字的）。
-type ConfirmationItem struct{ Label, Detail string }
+// recordsIn 是要动的几样东西（不含一次调用的参数、要改成什么）。
+func recordsIn(items []ActionItem) []ActionItem {
+	return slices.DeleteFunc(slices.Clone(items), func(item ActionItem) bool { return item.Kind != ItemRecord })
+}
+
+// ConfirmationItem 是给主人看的一条（写成字的）。Before、After 只有要改的一项（ItemField）才有，空 = 没有。
+type ConfirmationItem struct{ Label, Detail, Before, After string }
+
+// Text 把一条写成一行（交给模型的）。
+func (i ConfirmationItem) Text() string {
+	switch {
+	case i.Before != "" || i.After != "":
+		return i.Label + "：" + i.Before + " → " + i.After
+	case i.Detail != "":
+		return i.Label + "：" + i.Detail
+	}
+	return i.Label
+}
 
 // 一段文字最多给主人看、念多少字：卡片上看得完大半页，念出来的要短。定值
 const (
@@ -75,6 +120,9 @@ func (p Phrases) confirmationItem(language string, item ActionItem, limit int) C
 			Detail: p.Say(language, PhraseItemServiceTool, map[string]string{"tool": detail})}
 	case ItemArgument:
 		return ConfirmationItem{Label: p.Say(language, PhraseItemArgument, map[string]string{"name": label}), Detail: detail}
+	case ItemField:
+		return ConfirmationItem{Label: p.Say(language, phraseItemField+item.Label, nil), Before: p.valueText(language, item.Was, limit),
+			After: p.valueText(language, item.Now, limit)}
 	}
 	var details []string
 	if !item.At.IsZero() {
@@ -108,7 +156,7 @@ func (p Phrases) itemTime(language string, at time.Time, allDay bool) string {
 	if allDay {
 		return text
 	}
-	return text + " " + at.Format("15:04")
+	return text + " " + at.Format(clockLayout)
 }
 
 // plainLine 让一段可能是别人写的文字只占一行：换行、控制字、看不见的字（改变显示方向的也是）换成空格或去掉，
@@ -149,15 +197,6 @@ func (p Phrases) confirmationQuestion(language, tool string, items []ActionItem)
 		"count": strconv.Itoa(len(items)), "items": p.itemsLine(language, items)})
 }
 
-// ConfirmationLabel 是确认卡片上一行写清的「要做什么」：工具说明和动哪几条；内容清掉了的只有工具说明。
-func (p Phrases) ConfirmationLabel(language, tool string, items []ActionItem) string {
-	action := p.ToolLabel(language, ToolCall{Name: tool}, "")
-	if len(items) == 0 {
-		return action
-	}
-	return p.Say(language, PhraseConfirmLabel, map[string]string{"action": action, "items": p.itemsLine(language, items)})
-}
-
 // itemsLine 把几条连成一行（短的写法）。
 func (p Phrases) itemsLine(language string, items []ActionItem) string {
 	comma := p.Say(language, PhraseItemComma, nil)
@@ -166,6 +205,10 @@ func (p Phrases) itemsLine(language string, items []ActionItem) string {
 		written := p.confirmationItem(language, item, spokenItemRunes)
 		text := written.Label
 		switch {
+		case item.Kind == ItemField && written.After == "":
+			text = p.Say(language, PhraseItemCleared, map[string]string{"field": text})
+		case item.Kind == ItemField:
+			text = p.Say(language, PhraseItemBecomes, map[string]string{"field": text, "value": "「" + written.After + "」"})
 		case item.Kind == ItemRecord:
 			text = "「" + text + "」"
 		case item.Kind == ItemArgument:

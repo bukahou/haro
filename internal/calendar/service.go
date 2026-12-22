@@ -407,6 +407,13 @@ func (s *Service) alertBase(event Event, start time.Time) time.Time {
 	return time.Date(year, month, day, 0, 0, 0, 0, s.location).UTC()
 }
 
+// AllDayAlertAt 是全天的日程提前 lead 的提醒落在哪：前几天的几点（从 0 点起多久）。和 alertBase 一起改。
+func AllDayAlertAt(lead time.Duration) (daysBefore int, clock time.Duration) {
+	const day = 24 * time.Hour
+	daysBefore = int((lead + day - 1) / day)
+	return daysBefore, time.Duration(daysBefore)*day - lead
+}
+
 // PhoneAlert 是一次要在手机上响的提醒。
 type PhoneAlert struct {
 	Occurrence Occurrence

@@ -90,6 +90,70 @@ func EventInChange(change changes.Change, item changes.Item, state json.RawMessa
 		SplitFrom: stored.SplitFrom, CreatedAt: time.Unix(stored.CreatedAt, 0).UTC(), UpdatedAt: change.At}), nil
 }
 
+// Sides 是一次改动前后那条日程的样子；nil = 那时没有。只动某一次、某一次和以后的：改前是原来的系列里的那一次，删掉的没有改后。
+type Sides struct{ Before, After *Event }
+
+// SidesOfChange 还原一次改动前后的样子；内容已经清掉的两边都是 nil。
+func SidesOfChange(change changes.Change) (Sides, error) {
+	main, sides := change.Items[0], Sides{}
+	series := main
+	if main.Before == nil && len(change.Items) > 1 { // 另建了一条：改前的在原来的系列上
+		series = change.Items[1]
+	}
+	scope := Scope{Kind: change.Scope, At: change.Occurrence}
+	if series.Before != nil {
+		event, err := EventInChange(change, series, series.Before)
+		if err != nil {
+			return Sides{}, err
+		}
+		event = occurrenceOf(event, scope)
+		sides.Before = &event
+	}
+	partlyDeleted := change.Action == changes.ActionDeleted && !change.Occurrence.IsZero() // 系列还在，说的那几次没了
+	if main.After != nil && !partlyDeleted {
+		event, err := EventInChange(change, main, main.After)
+		if err != nil {
+			return Sides{}, err
+		}
+		sides.After = &event
+	}
+	return sides, nil
+}
+
+// OccurrenceOfChange 是一次改动动到的那条日程给主人看的样子：现在的；删掉的是删之前的，后来没有了的是这次改完的。重复的是 now 以后的
+// 下一次（只删了某一次的就是那一次；以后没有了的是第一次）。内容已经清掉时 ErrNotFound。
+func OccurrenceOfChange(change changes.Change, location *time.Location, now time.Time) (Occurrence, error) {
+	sides, err := SidesOfChange(change)
+	if err != nil {
+		return Occurrence{}, err
+	}
+	event := sides.After
+	if change.Action == changes.ActionDeleted {
+		event = sides.Before
+	} else if current := change.Items[0].Current; current != nil {
+		latest, err := EventInChange(change, change.Items[0], current)
+		if err != nil {
+			return Occurrence{}, err
+		}
+		event = &latest
+	}
+	if event == nil {
+		return Occurrence{}, ErrNotFound
+	}
+	occurrence := Occurrence{Event: *event, Start: event.Start, End: event.End}
+	if event.Rule == "" || (change.Action == changes.ActionDeleted && !change.Occurrence.IsZero()) {
+		return occurrence, nil
+	}
+	ex, err := newExpander(*event, location)
+	if err != nil {
+		return Occurrence{}, err
+	}
+	if next, ok := ex.after(now); ok {
+		occurrence.Start, occurrence.End = next, next.Add(event.End.Sub(event.Start))
+	}
+	return occurrence, nil
+}
+
 // eventSubject 是日程这一种东西：现在什么样、写得回去吗、写回去（changes.Subject）。
 type eventSubject struct{ service *Service }
 

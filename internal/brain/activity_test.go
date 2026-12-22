@@ -3,6 +3,9 @@ package brain_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -217,7 +220,7 @@ func TestToolLabel(t *testing.T) {
 	}
 }
 
-// researchToolbox 的 start_research 像派调查的工具一样报告一张卡片（打字会话里才收得到）。
+// researchToolbox 的 start_research 像派调查的工具一样报告一张卡片，记下主人看不看得到。
 type researchToolbox struct{ sawCards bool }
 
 func (r *researchToolbox) Specs() []brain.ToolSpec {
@@ -225,12 +228,13 @@ func (r *researchToolbox) Specs() []brain.ToolSpec {
 }
 
 func (r *researchToolbox) Call(ctx context.Context, _ brain.ToolCall) (string, error) {
-	r.sawCards = brain.ShowsCards(ctx)
+	r.sawCards = brain.OwnerSeesCards(ctx)
 	brain.ShowCard(ctx, brain.Card{Kind: brain.CardResearch, TaskID: 7, Question: "A 和 B 哪个好"})
 	return `{"id":7}`, nil
 }
 
-// 工具执行时报告的卡片：发给 App，也记进历史里那次结果上（重新打开对话还在）。语音会话里工具知道没有卡片可出。
+// 工具执行时报告的卡片：发给 App，也记进历史里那次结果上（重新打开对话还在）。语音会话里照样记进历史（App 里打开看得到），但工具知道
+// 主人这时看不到，不跟他说卡片。
 func TestToolReportedCard(t *testing.T) {
 	store, err := conversationstore.OpenSQLite(t.Context(), "")
 	if err != nil {
@@ -258,9 +262,128 @@ func TestToolReportedCard(t *testing.T) {
 	}
 
 	voice := &researchToolbox{}
-	k := newToolTalker(t, braintest.NewModel(t, braintest.Call("start_research", map[string]any{}), braintest.Say("好。")), voice)
-	k.say("帮我查查")
-	if voice.sawCards {
-		t.Error("语音会话里不该有卡片")
+	k, _ := homeTalker(t, book, voice, braintest.Call("start_research", map[string]any{}), braintest.Say("好。"))
+	k.owner("帮我查查")
+	home, _, _ := store.LoadConversation("主人", brain.VoiceThread)
+	if cards := cardsIn(home); voice.sawCards || len(cards) != 1 || cards[0].TaskID != 7 {
+		t.Errorf("家里说的：主人看得到 %v，记下的卡片 %+v", voice.sawCards, cards)
+	}
+}
+
+// cardsIn 是一份对话里记下的调查、确认卡片。
+func cardsIn(record brain.ConversationRecord) []brain.Card {
+	var cards []brain.Card
+	for _, turn := range record.History {
+		for _, message := range turn.Messages {
+			if message.Card != nil {
+				cards = append(cards, *message.Card)
+			}
+		}
+	}
+	return cards
+}
+
+// changingToolbox 的 tidy 做两次改动、各报一张卡片，look 只读，broken 做不成，lost 没等到结果，delete 每次都要确认。
+type changingToolbox struct{}
+
+func (changingToolbox) Specs() []brain.ToolSpec {
+	return []brain.ToolSpec{{Name: "tidy"}, {Name: "look", ReadOnly: true}, {Name: "broken"}, {Name: "lost"}, {Name: "delete", RequiresConfirmation: true}}
+}
+
+func (changingToolbox) Call(ctx context.Context, call brain.ToolCall) (string, error) {
+	change := func(id string) {
+		brain.ShowCard(ctx, brain.Card{Kind: brain.CardChange, Change: brain.ChangeRef{ID: id, Kind: "memory", Action: "deleted"}})
+	}
+	switch call.Name {
+	case "tidy":
+		change("c1")
+		change("c2")
+	case "broken":
+		return "", errors.New("没做成")
+	case "lost":
+		return "", fmt.Errorf("没等到：%w", brain.ErrOutcomeUnknown)
+	case "delete":
+		change("c3")
+	}
+	return `{}`, nil
+}
+
+// 一次调用做的几次改动各出一张卡片，历史里只记编号；改过东西的调用另外标出来（没等到结果的也算，只读的、没做成的不算）。
+// 点了确认才做的，改动记在确认那次调用上。
+func TestChangesAreKeptWithTheCall(t *testing.T) {
+	store := openTestConversations(t)
+	book := brain.NewConversationBook(store, brain.Options{}, quiet)
+	model := braintest.NewModel(t, braintest.Reply{ToolCalls: []brain.ToolCall{{Name: "tidy"}, {Name: "look"}, {Name: "broken"}, {Name: "lost"}}}, braintest.Say("好了。"),
+		braintest.Call("delete", nil), braintest.Say("点一下确认。"), braintest.Say("删了。"))
+	turn := func(input brain.TextInput) []brain.Card {
+		activity := &activityRecorder{}
+		session := newTextSession(t, book, model, "t1", changingToolbox{}, activity)
+		input.Person, input.Language = "主人", "zh"
+		textInput(t, session, input)
+		_, cards := activity.snapshot()
+		return cards
+	}
+	if cards := turn(brain.TextInput{Text: "收拾一下"}); len(cards) != 2 || cards[0].Change.ID != "c1" || cards[1].Change.ID != "c2" {
+		t.Errorf("一次调用两次改动，两张卡片：%+v", cards)
+	}
+	turn(brain.TextInput{Text: "删了吧"})
+	if cards := turn(brain.TextInput{Decision: &brain.Decision{ActionID: "act_1", Confirm: true}}); len(cards) != 1 || cards[0].Change.ID != "c3" {
+		t.Errorf("确认以后做的改动：%+v", cards)
+	}
+	record, _, _ := store.LoadConversation("主人", "t1")
+	got := map[string]string{}
+	for _, turn := range record.History {
+		for _, message := range turn.Messages {
+			if message.Role == brain.RoleTool {
+				got[message.ToolName] = fmt.Sprintf("%v %v", message.Changed, message.Changes)
+			}
+		}
+	}
+	want := map[string]string{"tidy": "true [{c1 memory deleted} {c2 memory deleted}]", "look": "false []", "broken": "false []", "lost": "true []",
+		"delete": "false []", "confirm_action": "true [{c3 memory deleted}]"}
+	if !maps.Equal(got, want) {
+		t.Errorf("历史里记的：%v\n应为 %v", got, want)
+	}
+}
+
+// 每一轮记下怎么结束的；没有回答时系统补的说明标出来（不是 haro 说的）。没收尾就重启的算出错。
+func TestTurnsRecordHowTheyEnded(t *testing.T) {
+	store := openTestConversations(t)
+	book := brain.NewConversationBook(store, brain.Options{}, quiet)
+	model := braintest.NewModel(t, braintest.Say("晴。"), braintest.Reply{Chunks: []string{"很长很长"}, Truncated: true}, braintest.Reply{Err: errors.New("坏了")},
+		braintest.Reply{Hang: true})
+	for _, text := range []string{"天气", "讲个长的", "坏的"} {
+		textInput(t, newTextSession(t, book, model, "t1", &fakeToolbox{}, nil), brain.TextInput{Text: text, Person: "主人", Language: "zh"})
+	}
+	stopped := newTextSession(t, book, model, "t1", &fakeToolbox{}, nil)
+	if err := stopped.SubmitText(brain.TextInput{Text: "停", Person: "主人", Language: "zh"}); err != nil {
+		t.Fatal(err)
+	}
+	for len(model.Requests()) < 4 {
+		time.Sleep(time.Millisecond)
+	}
+	if !book.Answering("主人", "t1") || book.Answering("主人", brain.VoiceThread) {
+		t.Error("正在答的是 t1 这条")
+	}
+	if record, _, _ := store.LoadConversation("主人", "t1"); len(record.OpenTurns) != 1 || record.OpenTurns[0].Ending != brain.EndingFailed {
+		t.Errorf("还没收尾的先按中途重启存着：%+v", record.OpenTurns)
+	}
+	if err := stopped.Send(t.Context(), realtimeproto.ResponseCancel{}); err != nil {
+		t.Fatal(err)
+	}
+	braintest.CollectUntilDone(t, stopped)
+	if book.Answering("主人", "t1") {
+		t.Error("答完了")
+	}
+	turns, err := store.ThreadTurns(t.Context(), "主人", "t1", 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, turn := range turns {
+		got = append(got, fmt.Sprint(turn.Ending, " ", turn.Messages[len(turn.Messages)-1].StandIn))
+	}
+	if want := []string{"completed false", "incomplete false", "failed true", "stopped true"}; !slices.Equal(got, want) {
+		t.Errorf("得到 %v，应为 %v", got, want)
 	}
 }
