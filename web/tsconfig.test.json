@@ -1,0 +1,7 @@
+{
+  // 测试用 Node 直接跑，import 要写 .ts 后缀；这个选项只给测试开：生成接口代码的工具读 tsconfig.json，开在那里会改掉生成的代码
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "allowImportingTsExtensions": true },
+  "include": ["next-env.d.ts", "src/**/*.test.ts"],
+  "exclude": ["node_modules"]
+}
