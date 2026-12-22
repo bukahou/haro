@@ -101,6 +101,11 @@ func (s *SQLiteStore) ForEvent(ctx context.Context, eventID string) ([]Reminder,
 	return s.query(ctx, `SELECT `+columns+` FROM reminders WHERE event_id = ? AND cancelled_at IS NULL ORDER BY lead_seconds DESC, id`, eventID)
 }
 
+// Armed 是所有人挂在日程上、还会到点（或到了点还没说）的提醒。
+func (s *SQLiteStore) Armed(ctx context.Context) ([]Reminder, error) {
+	return s.query(ctx, `SELECT `+columns+` FROM reminders WHERE event_id IS NOT NULL AND cancelled_at IS NULL AND next_at IS NOT NULL ORDER BY id`)
+}
+
 // DropForEvent 去掉一条日程在用的提醒（日程改了、删了）。
 func (s *SQLiteStore) DropForEvent(ctx context.Context, eventID string) error {
 	tx, err := s.db.BeginTx(ctx, nil)

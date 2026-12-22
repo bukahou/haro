@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -107,6 +108,13 @@ func (s *Store) live(ctx context.Context, person string, from, to time.Time) ([]
 func (s *Store) armed(ctx context.Context) ([]Event, error) {
 	return s.query(ctx, `SELECT `+eventColumns+` FROM events WHERE deleted_at IS NULL AND source = ? AND alert_terminal = 1 AND alerts != '[]'`,
 		SourceHaro)
+}
+
+// fromReminder 是语音定提醒时建的、和 reminder 同一个人、同一句话、同一个开始和重复规则的日程（没删的）。
+func (s *Store) fromReminder(ctx context.Context, reminder reminders.Reminder) ([]Event, error) {
+	return s.query(ctx, `SELECT `+eventColumns+` FROM events WHERE person = ? AND origin = ? AND deleted_at IS NULL
+		AND title = ? AND starts_at = ? AND COALESCE(rrule, '') = ? ORDER BY created_at`,
+		reminder.Person, OriginReminder, reminder.Text, reminder.StartsAt.Unix(), reminder.Rule)
 }
 
 // synced 是这个人从一个系统日历同步进来、还在用的日程。

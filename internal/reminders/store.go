@@ -37,6 +37,8 @@ type Store interface {
 	// 留着告诉他，只是不会再到点。
 	ForEvent(ctx context.Context, eventID string) ([]Reminder, error)
 	DropForEvent(ctx context.Context, eventID string) error
+	// Armed 是所有人挂在日程上、还会到点（或到了点还没说）的提醒。
+	Armed(ctx context.Context) ([]Reminder, error)
 	// Unadopted 是还没挂到日程上的在用提醒；Adopt 把一条挂到日程上（规则清掉，之后下一次到点问日历）。
 	Unadopted(ctx context.Context) ([]Reminder, error)
 	// ErasePerson 删掉这个人的全部提醒（含取消了的），彻底删账号时用。

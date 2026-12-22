@@ -137,6 +137,9 @@ func (s *Scheduler) EventReminders(ctx context.Context, eventID string) ([]Remin
 	return s.store.ForEvent(ctx, eventID)
 }
 
+// Armed 是所有人挂在日程上、还会到点（或到了点还没说）的提醒。日历启动时核对用。
+func (s *Scheduler) Armed(ctx context.Context) ([]Reminder, error) { return s.store.Armed(ctx) }
+
 // Unadopted 是还没挂到日程上的在用提醒（旧的）。日历启动时收编用。
 func (s *Scheduler) Unadopted(ctx context.Context) ([]Reminder, error) { return s.store.Unadopted(ctx) }
 

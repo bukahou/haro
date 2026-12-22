@@ -26,6 +26,7 @@ type Scheduler interface {
 	Unadopted(ctx context.Context) ([]reminders.Reminder, error)
 	Adopt(ctx context.Context, id int64, eventID string) error
 	EventReminders(ctx context.Context, eventID string) ([]reminders.Reminder, error)
+	Armed(ctx context.Context) ([]reminders.Reminder, error)
 }
 
 // Phrases 给出到点说的固定的话（brain.Phrases.Say）。
@@ -473,44 +474,86 @@ func (s *Service) Rearm(ctx context.Context, eventID string) error {
 	return s.rearm(ctx, event)
 }
 
-// Reconcile 在启动时核对：该在终端响的日程，提醒那边没有挂着的（上次没挂成、说完后没问到下一次）重新挂上。
+// Reconcile 在启动时核对：终端那边挂着的提醒和现在的日程逐条比（提前多久、下一次到点、要说的话），对不上的（上次没挂成、
+// 改了日程还没重新挂就断了、换了时区、系统时间跳过）按日程重新挂；日程删了、不在终端响了的，挂着的去掉。
+// 有一条核对不了不耽误别的，最后一起返回错误。
 func (s *Service) Reconcile(ctx context.Context) error {
 	if s.scheduler == nil {
 		return nil
+	}
+	armed, err := s.scheduler.Armed(ctx)
+	if err != nil {
+		return err
 	}
 	events, err := s.store.armed(ctx)
 	if err != nil {
 		return err
 	}
-	restored := 0
+	hung := map[string][]reminders.Reminder{} // 日程 → 挂着的提醒
+	for _, reminder := range armed {
+		hung[reminder.EventID] = append(hung[reminder.EventID], reminder)
+	}
+	var problems []error
+	for eventID, stale := range hung { // 挂着提醒、却不在「要在终端响」的里面的也要核对
+		if slices.ContainsFunc(events, func(event Event) bool { return event.ID == eventID }) {
+			continue
+		}
+		event, err := s.store.get(ctx, eventID)
+		switch {
+		case errors.Is(err, ErrNotFound): // 说不清是怎么回事：照旧响，比悄悄不响好
+			s.logger.Warn("有提醒挂在一条找不到的日程上：先留着", "event", eventID, "count", len(stale))
+		case err != nil:
+			problems = append(problems, err)
+		default:
+			events = append(events, event)
+		}
+	}
+	mended := 0
 	for _, event := range events {
-		armed, err := s.scheduler.EventReminders(ctx, event.ID)
+		changed, err := s.mend(ctx, event, hung[event.ID])
 		if err != nil {
-			return err
-		}
-		pending := map[time.Duration]bool{} // 还会到点的，和到了点还没说的
-		for _, reminder := range armed {
-			if !reminder.NextAt.IsZero() {
-				pending[reminder.Lead] = true
-			}
-		}
-		missing := false
-		for _, lead := range event.Alerts {
-			if _, ok, err := s.nextAlert(event, lead, s.now()); err == nil && ok && !pending[lead] {
-				missing = true
-			}
-		}
-		if missing {
-			if err := s.rearm(ctx, event); err != nil {
-				return err
-			}
-			restored++
+			problems = append(problems, fmt.Errorf("日程 %s: %w", event.ID, err))
+		} else if changed {
+			mended++
 		}
 	}
-	if restored > 0 {
-		s.logger.Warn("有日程的提醒没挂着：重新挂上了", "count", restored)
+	if mended > 0 {
+		s.logger.Warn("有日程在终端的提醒和日程对不上：按日程重新挂了", "count", mended)
 	}
-	return nil
+	return errors.Join(problems...)
+}
+
+// mend 核对一条日程在终端挂着的提醒（hung），对不上就按日程重新挂；动过返回 true。
+func (s *Service) mend(ctx context.Context, event Event, hung []reminders.Reminder) (bool, error) {
+	now := s.now()
+	hungAt := map[time.Duration]reminders.Reminder{}
+	for _, reminder := range hung {
+		hungAt[reminder.Lead] = reminder
+	}
+	wanted, err := s.terminalAlerts(event, func(lead time.Duration) time.Time {
+		reminder, ok := hungAt[lead]
+		if !ok || reminder.NextAt.After(now) {
+			return now
+		}
+		// 到了点、还没说的：真是这条日程的一次就留着它（补说还是算错过，由调度定）
+		justBefore := reminder.NextAt.Add(-time.Second)
+		if at, ok, err := s.nextAlert(event, lead, justBefore); err == nil && ok && at.Equal(reminder.NextAt) {
+			return justBefore
+		}
+		return now
+	})
+	if err != nil {
+		return false, err
+	}
+	same := len(hung) == len(wanted)
+	for _, alert := range wanted {
+		reminder, ok := hungAt[alert.Lead]
+		same = same && ok && reminder.NextAt.Equal(alert.Next) && reminder.Text == strings.TrimSpace(s.alertText(event, alert.Lead))
+	}
+	if same {
+		return false, nil
+	}
+	return true, s.hang(ctx, event, wanted)
 }
 
 // rearm 取消这条日程在终端的提醒，按现在的内容重新挂（删了的、不在终端响的、没有提醒的、同步进来的：只取消）。
@@ -518,19 +561,34 @@ func (s *Service) rearm(ctx context.Context, event Event) error {
 	if s.scheduler == nil {
 		return nil
 	}
+	now := s.now()
+	alerts, err := s.terminalAlerts(event, func(time.Duration) time.Time { return now })
+	if err != nil {
+		return err
+	}
+	return s.hang(ctx, event, alerts)
+}
+
+// terminalAlerts 是这条日程该在终端响的提醒，每个提前量一条、在 after(提前量) 之后的下一次（删了的、不在终端响的、同步进来的没有）。
+func (s *Service) terminalAlerts(event Event, after func(lead time.Duration) time.Time) ([]reminders.EventAlert, error) {
+	if event.DeletedAt != nil || !event.AlertTerminal || !event.Editable() {
+		return nil, nil
+	}
 	var alerts []reminders.EventAlert
-	if event.DeletedAt == nil && event.AlertTerminal && event.Editable() {
-		now := s.now()
-		for _, lead := range event.Alerts {
-			next, ok, err := s.nextAlert(event, lead, now)
-			if err != nil {
-				return fmt.Errorf("算下一次提醒: %w", err)
-			}
-			if ok {
-				alerts = append(alerts, reminders.EventAlert{Lead: lead, Next: next})
-			}
+	for _, lead := range event.Alerts {
+		next, ok, err := s.nextAlert(event, lead, after(lead))
+		if err != nil {
+			return nil, fmt.Errorf("算下一次提醒: %w", err)
+		}
+		if ok {
+			alerts = append(alerts, reminders.EventAlert{Lead: lead, Next: next})
 		}
 	}
+	return alerts, nil
+}
+
+// hang 把这条日程在终端的提醒换成 alerts（空 = 只去掉）。
+func (s *Service) hang(ctx context.Context, event Event, alerts []reminders.EventAlert) error {
 	if len(alerts) == 0 {
 		return s.scheduler.DisarmEvent(ctx, event.ID)
 	}
@@ -651,14 +709,21 @@ func (s *Service) Adopt(ctx context.Context) error {
 		return err
 	}
 	for _, reminder := range old {
-		event, err := s.eventForReminder(reminder.Person, reminder.Text, reminder.StartsAt, reminder.Rule)
+		eventID, err := s.eventAwaiting(ctx, reminder)
 		if err != nil {
 			return err
 		}
-		if err := s.store.put(ctx, event); err != nil {
-			return err
+		if eventID == "" {
+			event, err := s.eventForReminder(reminder.Person, reminder.Text, reminder.StartsAt, reminder.Rule)
+			if err != nil {
+				return err
+			}
+			if err := s.store.put(ctx, event); err != nil {
+				return err
+			}
+			eventID = event.ID
 		}
-		if err := s.scheduler.Adopt(ctx, reminder.ID, event.ID); err != nil {
+		if err := s.scheduler.Adopt(ctx, reminder.ID, eventID); err != nil {
 			return err
 		}
 	}
@@ -666,6 +731,24 @@ func (s *Service) Adopt(ctx context.Context) error {
 		s.logger.Info("原来的提醒收编成了日程", "count", len(old))
 	}
 	return nil
+}
+
+// eventAwaiting 是给这条提醒建好了、还没把提醒挂上去的日程（定提醒做到一半断了）；没有返回空。
+func (s *Service) eventAwaiting(ctx context.Context, reminder reminders.Reminder) (string, error) {
+	events, err := s.store.fromReminder(ctx, reminder)
+	if err != nil {
+		return "", err
+	}
+	for _, event := range events {
+		hung, err := s.scheduler.EventReminders(ctx, event.ID)
+		if err != nil {
+			return "", err
+		}
+		if len(hung) == 0 { // 挂过的（说过了的也留着一行）是以前定的另一条
+			return event.ID, nil
+		}
+	}
+	return "", nil
 }
 
 // eventForReminder 是语音定的一条提醒对应的日程：标题是到点要说的话，开始就是到点，终端、手机都响（提前 0）。
