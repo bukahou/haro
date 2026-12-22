@@ -44,6 +44,9 @@ type Options struct {
 	NoticeTone realtimeproto.PCMAudio
 	// NoticeTones 是有专门提示音的提示种类（例如语音识别断开 / 恢复，和服务端断开 / 回来用同样的两声）
 	NoticeTones map[string]realtimeproto.PCMAudio
+	// FailureTone 是这一轮没答成时播的一声（服务端说 failed：语音合成坏了念不出话、没听成……）；空 = 只写日志。
+	// 服务端说得出原因时会念出来，那一轮算正常结束，不播这声
+	FailureTone realtimeproto.PCMAudio
 	// Timing 是固定的几个时长；零值的字段用 DefaultTiming 的
 	Timing Timing
 }
