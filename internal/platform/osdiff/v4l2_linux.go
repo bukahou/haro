@@ -38,7 +38,10 @@ func (p *v4l2Probe) node(path string) v4l2Node {
 	if ok && inode != 0 && cached.inode == inode {
 		return cached.node
 	}
-	node := probeV4L2Node(path)
+	node, opened := probeV4L2Node(path)
+	if !opened { // 刚插上时系统可能还没设好权限：不记，下次再查
+		return node
+	}
 	p.mu.Lock()
 	if p.nodes == nil {
 		p.nodes = map[string]probedNode{}
@@ -51,14 +54,14 @@ func (p *v4l2Probe) node(path string) v4l2Node {
 // probeV4L2Node 查一个设备节点：能当视频采集设备打开（VIDIOC_QUERYCAP 报能采集、能流式读），并且列得出视频采集格式
 // （VIDIOC_ENUM_FMT）才算摄像头 —— UVC 摄像头的元数据节点也报「能采集」（QUERYCAP 报的是整个设备的能力），
 // 但列不出视频格式。只查询，不开始采集。
-func probeV4L2Node(path string) v4l2Node {
+func probeV4L2Node(path string) (node v4l2Node, opened bool) {
 	device, err := webcam.OpenWithCloseOnExec(path)
 	if err != nil {
-		return v4l2Node{path: path}
+		return v4l2Node{path: path}, false
 	}
 	defer device.Close()
 	name, _ := device.GetName()
-	return v4l2Node{path: path, name: strings.TrimSpace(name), capture: len(device.GetSupportedFormats()) > 0}
+	return v4l2Node{path: path, name: strings.TrimSpace(name), capture: len(device.GetSupportedFormats()) > 0}, true
 }
 
 // listV4L2Formats 按 V4L2 列出摄像头支持的格式、分辨率和每个分辨率最高的帧率（只列 ffmpeg 认得的格式）。

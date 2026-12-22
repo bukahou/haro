@@ -29,7 +29,26 @@ func newAnnounceSession(t *testing.T, hub *NoticeHub, synth SpeechSynthesizer) *
 	t.Helper()
 	s := NewSession(Components{Notices: hub, Synthesizer: synth}, Options{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(func() { _ = s.Close() })
+	reportDevices(t, s, "音箱")
 	return s
+}
+
+// reportDevices 是终端报了设备（speaker 为空 = 没有音箱）。
+func reportDevices(t *testing.T, s *Session, speaker string) {
+	t.Helper()
+	if err := s.Send(t.Context(), realtimeproto.HaroTerminalDevices{Microphone: "麦克风", Speaker: speaker}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reportPlayed 是终端把刚收到的声音播了一遍。
+func reportPlayed(t *testing.T, s *Session) {
+	t.Helper()
+	for _, event := range []realtimeproto.ClientEvent{realtimeproto.HaroPlaybackStarted{}, realtimeproto.HaroPlaybackStopped{}} {
+		if err := s.Send(t.Context(), event); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // outcomes 收集 Done 的结果。
@@ -90,6 +109,7 @@ func TestAnnouncementSpeaksWhenIdle(t *testing.T) {
 	if done, ok := nextEvent(t, s).(realtimeproto.ResponseDone); !ok || done.Status != realtimeproto.StatusCompleted {
 		t.Errorf("应以 completed 的 response.done 结束：%+v", done)
 	}
+	reportPlayed(t, s)
 	if outcome := results.wait(t); outcome != AnnouncementSpoken {
 		t.Errorf("结果：%s", outcomeLabel(outcome))
 	}
@@ -114,6 +134,12 @@ func TestAnnouncementWaitsForPlaybackToStop(t *testing.T) {
 	if _, ok := nextEvent(t, s).(realtimeproto.ResponseCreated); !ok {
 		t.Fatal("终端播完后应开口")
 	}
+	for {
+		if _, done := nextEvent(t, s).(realtimeproto.ResponseDone); done {
+			break
+		}
+	}
+	reportPlayed(t, s)
 	if outcome := results.wait(t); outcome != AnnouncementSpoken {
 		t.Errorf("结果：%s", outcomeLabel(outcome))
 	}
@@ -253,6 +279,8 @@ func TestLeftoverUtteranceIsAnsweredAfterASilentResponse(t *testing.T) {
 			switch event.(type) {
 			case realtimeproto.ResponseCreated:
 				created <- struct{}{}
+			case realtimeproto.ResponseOutputAudioDelta: // 终端播了
+				_ = s.Send(context.Background(), realtimeproto.HaroPlaybackStopped{})
 			case realtimeproto.Error:
 			}
 		}
@@ -279,5 +307,60 @@ func TestLeftoverUtteranceIsAnsweredAfterASilentResponse(t *testing.T) {
 	case <-results:
 	case <-time.After(2 * time.Second):
 		t.Error("提醒一直没说出来")
+	}
+}
+
+// 没人听得到的不算说过：没有音箱的、没报过设备的（在等麦克风，不读事件）终端不参与挑选，有音箱了再交过来；
+// 声音发出去了、终端还没播完就断开，结果是没能说；播完了才算说过。
+func TestAnnouncementNeedsAnAudibleTerminal(t *testing.T) {
+	hub := NewNoticeHub()
+	poked := make(chan struct{}, 8)
+	hub.OnTerminalJoined(func() { poked <- struct{}{} })
+	silent := NewSession(Components{Notices: hub, Synthesizer: textSynth{}}, Options{}, slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { _ = silent.Close() })
+	<-poked // 刚连上
+	pills := Announcement{Reason: realtimeproto.UnpromptedReminder, Person: "主人", Text: "该吃药了。"}
+	if hub.Announce(pills) {
+		t.Error("没报过设备的终端：应交不出去")
+	}
+	reportDevices(t, silent, "")
+	if hub.Announce(pills) {
+		t.Error("没有音箱的终端：应交不出去")
+	}
+	reportDevices(t, silent, "音箱")
+	select {
+	case <-poked:
+	case <-time.After(time.Second):
+		t.Error("有音箱了应通知等着的提醒")
+	}
+
+	say := func(finish func(*Session)) AnnouncementOutcome {
+		t.Helper()
+		hub := NewNoticeHub()
+		s := newAnnounceSession(t, hub, textSynth{})
+		results := make(outcomes, 1)
+		announcement := pills
+		announcement.Done = results.done
+		if !hub.Announce(announcement) {
+			t.Fatal("应交得出去")
+		}
+		for {
+			if _, done := nextEvent(t, s).(realtimeproto.ResponseDone); done {
+				break
+			}
+		}
+		select {
+		case outcome := <-results:
+			t.Fatalf("终端还没播完就有结果了：%s", outcomeLabel(outcome))
+		case <-time.After(3 * playedOutPoll):
+		}
+		finish(s)
+		return results.wait(t)
+	}
+	if outcome := say(func(s *Session) { reportPlayed(t, s) }); outcome != AnnouncementSpoken {
+		t.Errorf("播完了：%s", outcomeLabel(outcome))
+	}
+	if outcome := say(func(s *Session) { _ = s.Close() }); outcome != AnnouncementDropped {
+		t.Errorf("没播完就断开：%s", outcomeLabel(outcome))
 	}
 }

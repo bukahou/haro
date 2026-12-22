@@ -35,6 +35,9 @@ func TestReminderIsSpokenThroughTerminal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	go func() { _ = haro.Run(ctx) }()
+	if err := session.Send(ctx, realtimeproto.HaroTerminalDevices{Microphone: "麦克风", Speaker: "音箱"}); err != nil { // 看守连上后报的
+		t.Fatal(err)
+	}
 
 	store, err := reminders.OpenSQLite(ctx, "")
 	if err != nil {

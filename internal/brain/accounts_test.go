@@ -53,6 +53,7 @@ func TestRemindersStayInTheirAccount(t *testing.T) {
 	admin := newTalker(t, brain.Components{Front: brain.Agent{Model: braintest.NewModel(t, braintest.Say("在。"))}, Synthesizer: fakeSynthesizer{},
 		Notices: hub, Conversations: book}, brain.Options{}) // 管理员家里的终端：Residents 是零值
 	admin.owner("在吗") // 管理员自己刚在这台说过话
+	admin.hasSpeaker()
 
 	if _, err := service.Create(t.Context(), "account:b", calendar.Input{Title: "B 的私事：下午三点去复查", Start: now.Add(time.Hour), End: now.Add(2 * time.Hour),
 		Alerts: []time.Duration{0}, AlertTerminal: true, AlertPhone: true, Language: "zh"}); err != nil {
@@ -81,9 +82,10 @@ func TestAnnouncementWaitsForAnOwnTerminal(t *testing.T) {
 	hub.UseAccounts(accountOf)
 	parts := brain.Components{Front: brain.Agent{Model: braintest.NewModel(t)}, Synthesizer: fakeSynthesizer{}, Notices: hub}
 	home := newTalker(t, parts, brain.Options{})
+	home.hasSpeaker()
 	time.Sleep(2 * time.Millisecond)
 	parts.Residents = brain.Residents{Owner: "account:b", Guest: "account:b/guest"}
-	newTalker(t, parts, brain.Options{}) // 别的账号的终端后连上
+	newTalker(t, parts, brain.Options{}).hasSpeaker() // 别的账号的终端后连上
 	reminder := brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: "主人", Text: "该去医院复查了"}
 	if !hub.Announce(reminder) {
 		t.Fatal("管理员家的终端在线，应交得出去")
@@ -158,4 +160,9 @@ func TestOtherAccountIsAVisitorAtHome(t *testing.T) {
 			t.Errorf("%q 名下有没有对话：%v（%v），应为 %v", person, found, err, want)
 		}
 	}
+}
+
+// hasSpeaker 是终端报了设备、有音箱：主动开口只交给放得出声的终端。
+func (k *talker) hasSpeaker() {
+	k.send(realtimeproto.HaroTerminalDevices{Microphone: "麦克风", Speaker: "音箱"})
 }

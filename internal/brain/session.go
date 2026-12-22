@@ -123,6 +123,7 @@ type Session struct {
 	connectorPerson string
 	spoken          []spokenSegment // 最近一次回答已经发给终端的句子（打断时按「听到多少」截断历史）
 	audioUnplayed   bool            // 这次回答发过声音，终端还没报播完
+	firstAudioAt    time.Time       // 这次回答的第一段声音什么时候发出的；零值 = 还没有
 	reportsPlayback bool            // 这个客户端会报播放情况（haro 终端）
 	answerRound     int             // 记进历史的最终回答是这次回答的第几段（之后才收到的截断只改这一段）
 	truncateAtMs    int64           // 终端说用户只听到了前这么多毫秒；-1 = 没有截断
@@ -134,6 +135,7 @@ type Session struct {
 	// pendingInterrupted：同一轮附上的情况在播放中被打断时要通知的（Briefing.Interrupted），和 pendingDelivered 一起清
 	pendingInterrupted []func()
 	noSpeaker          bool // 终端说现在没有音箱：不合成语音，只发文字
+	hasSpeaker         bool // 终端报过设备、有音箱：说的话有人听得到（没报过的可能在等麦克风，不读事件）
 	// announcements：排着等服务端自己开口的话（到点的提醒）；只在没在答、没在播、主人没在说时开口（announce.go）
 	announcements []Announcement
 	announcing    bool // 正在自己开口（这时判定说完的那句先留着，开口结束、终端播完再回答）
@@ -235,9 +237,12 @@ func (s *Session) Send(ctx context.Context, event realtimeproto.ClientEvent) err
 		return nil
 	case realtimeproto.HaroTerminalDevices:
 		s.mu.Lock()
-		s.noSpeaker, s.reportsPlayback = e.Speaker == "", true
+		s.noSpeaker, s.reportsPlayback, s.hasSpeaker = e.Speaker == "", true, e.Speaker != ""
 		s.mu.Unlock()
 		s.logger.Info("终端设备", "microphone", deviceLabel(e.Microphone), "speaker", deviceLabel(e.Speaker))
+		if s.parts.Notices != nil && e.Speaker != "" {
+			s.parts.Notices.becameAudible() // 等着有终端说的提醒，现在可以交过来了
+		}
 		return nil
 	case realtimeproto.HaroWakeWordSleep, realtimeproto.HaroWakeWordWake:
 		_, awake := event.(realtimeproto.HaroWakeWordWake)

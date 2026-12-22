@@ -116,7 +116,8 @@ func TestFailedTextTurnIsKept(t *testing.T) {
 	}
 }
 
-// 语音答到一半服务端关停、终端断线（没有报播到哪）：已经发给终端的几句和主人的话记下来。
+// 语音答到一半服务端关停、终端断线（没有报播到哪）：主人的话和按时间最多放到的那几句记下来；合成得快、刚发出去还没轮到放的
+// 不算听到。
 func TestVoiceTurnCutByShutdownIsKept(t *testing.T) {
 	store := openTestConversations(t)
 	model := braintest.NewModel(t, braintest.Reply{Chunks: []string{"从前有座山。", "山里有座庙。", "庙里"}, Hang: true})
@@ -133,7 +134,7 @@ func TestVoiceTurnCutByShutdownIsKept(t *testing.T) {
 	}
 	_ = k.session.Close()
 	turns, _ := store.ThreadTurns(t.Context(), "主人", "", 0, 10)
-	if len(turns) != 1 || !strings.Contains(turns[0].Messages[len(turns[0].Messages)-1].Text, "山里有座庙") {
+	if len(turns) != 1 || turns[0].Messages[len(turns[0].Messages)-1].Text != "从前有座山。" {
 		t.Errorf("存下的：%+v", turns)
 	}
 }

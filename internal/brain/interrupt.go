@@ -1,6 +1,9 @@
 package brain
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // 打断后的历史（与 Realtime 的 conversation.item.truncate 一致）：用户只听到了回答的前一部分，
 // 历史里就只记这一部分——否则模型会以为用户听完了整段回答。
@@ -34,6 +37,9 @@ func (s *Session) extendSpoken(durationMs int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.audioUnplayed = true
+	if s.firstAudioAt.IsZero() {
+		s.firstAudioAt = time.Now()
+	}
 	if n := len(s.spoken); n > 0 {
 		s.spoken[n-1].endMs += durationMs
 	}
@@ -100,6 +106,15 @@ func heardText(spoken []spokenSegment, atMs int64, round int) string {
 		}
 	}
 	return heard.String()
+}
+
+// playedAtMostLocked 是到现在为止终端最多放了多少毫秒：从第一段声音发出算起。合成比播放快得多，一段长回答几秒就发完了，
+// 断线、关停时发出去的不等于听到的。一段声音都没发过（没有音箱、打字）时 ok = false。调用方持有 s.mu。
+func (s *Session) playedAtMostLocked() (ms int64, ok bool) {
+	if s.firstAudioAt.IsZero() {
+		return 0, false
+	}
+	return time.Since(s.firstAudioAt).Milliseconds() + 1, true // +1：刚发出的那一句算听到了开头
 }
 
 // spokenText 返回第 round 段里已经发给终端的句子（出错时这些是主人听到了的）；一句也没有时为空。

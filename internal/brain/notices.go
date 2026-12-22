@@ -57,6 +57,16 @@ func (h *NoticeHub) join(s *Session) {
 	}
 }
 
+// becameAudible 在一台终端报了有音箱之后调用：等着有终端说的提醒可以交出去了（刚连上时还没报设备，那时交不了）。
+func (h *NoticeHub) becameAudible() {
+	h.mu.Lock()
+	joined := h.joined
+	h.mu.Unlock()
+	if joined != nil {
+		joined()
+	}
+}
+
 func (h *NoticeHub) leave(s *Session) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -73,12 +83,13 @@ func (h *NoticeHub) spoke(s *Session, person string) {
 }
 
 // latestFor 在 person 所在账号的终端里找：他最近说话的那台（哪台都没说过话时为 nil）、最近连上的那台（一台都没有时为 nil）、全部。
-func (h *NoticeHub) latestFor(person string) (spokeLast, joinedLast *Session, all []*Session) {
+// usable 不为 nil 时只看它认可的。
+func (h *NoticeHub) latestFor(person string, usable func(*Session) bool) (spokeLast, joinedLast *Session, all []*Session) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var spokeAt, joinedAt time.Time
 	for s, terminal := range h.sessions {
-		if !h.servesLocked(s, person) {
+		if !h.servesLocked(s, person) || (usable != nil && !usable(s)) {
 			continue
 		}
 		all = append(all, s)
@@ -95,7 +106,7 @@ func (h *NoticeHub) latestFor(person string) (spokeLast, joinedLast *Session, al
 // Notify 把提示送到 person 最近说话的那台终端；他在哪台都没说过话（例如那台终端断线重连过）就送到他所在账号的所有终端。
 // 返回送到了几台。不阻塞：终端那边积压太多事件时丢掉这次提示（下次叫醒时任务板照样会说）。
 func (h *NoticeHub) Notify(person string, notice realtimeproto.HaroNotice) int {
-	latest, _, targets := h.latestFor(person)
+	latest, _, targets := h.latestFor(person, nil)
 	if latest != nil {
 		targets = []*Session{latest}
 	}
@@ -110,9 +121,10 @@ func (h *NoticeHub) Notify(person string, notice realtimeproto.HaroNotice) int {
 
 // Announce 让 announcement.Person 最近说话的那台终端说出这句话（v9 D5）；他在哪台都没说过话（例如服务端刚重启）时
 // 交给他所在账号最近连上的那一台（只说一遍：几台一起说，同一句会在几个房间响、历史里也记几遍）。
-// 交出去了返回 true：之后恰好调用一次 announcement.Done。没有在线的终端、或那台排队满了返回 false（不调用 Done）。
+// 没有音箱的、还没报过设备的（在等麦克风，不读服务端发来的）不算：说了没人听得到。
+// 交出去了返回 true：之后恰好调用一次 announcement.Done。没有这样的终端、或那台排队满了返回 false（不调用 Done）。
 func (h *NoticeHub) Announce(announcement Announcement) bool {
-	latest, joinedLast, _ := h.latestFor(announcement.Person)
+	latest, joinedLast, _ := h.latestFor(announcement.Person, (*Session).audible)
 	target := latest
 	if target == nil {
 		target = joinedLast

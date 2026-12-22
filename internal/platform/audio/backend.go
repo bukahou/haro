@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 	"sync"
 	"unsafe"
@@ -25,9 +26,12 @@ import (
 
 // Backend 持有一个 miniaudio 上下文（整个终端进程一个），所有设备都从它打开。
 type Backend struct {
+	logger *slog.Logger
+	mu     sync.Mutex // 打开 / 关闭设备、换上下文时串行（miniaudio 的上下文不保证并发安全）
+	// context 是现在用的上下文；nil = 上一个作废了、新的还没建成（声音服务没起来）
 	context *malgo.AllocatedContext
-	logger  *slog.Logger
-	mu      sync.Mutex // 打开 / 关闭设备时串行（miniaudio 的上下文不保证并发安全）
+	kinds   []malgo.Backend // 建上下文时用哪种系统接口；nil = 按平台默认的顺序
+	open    int             // 开着几个设备：有设备开着时不能换上下文
 }
 
 // Device 是列出来的一个设备。
@@ -40,19 +44,47 @@ type Device struct {
 
 // NewMiniaudioBackend 初始化 miniaudio（按平台默认顺序选后端：Linux 先 PulseAudio，macOS 用 CoreAudio）。
 func NewMiniaudioBackend(logger *slog.Logger) (*Backend, error) {
-	context, err := malgo.InitContext(nil, malgo.ContextConfig{}, func(message string) {
-		logger.Debug("miniaudio", "message", strings.TrimSpace(message))
+	b := &Backend{logger: logger}
+	if runtime.GOOS == "linux" { // 能用 PulseAudio（PipeWire 的兼容层）就认定它：之后重建时不会因为它正好没起来，换成别的接口回不来
+		b.kinds = []malgo.Backend{malgo.BackendPulseaudio}
+		if b.initContext() == nil {
+			return b, nil
+		}
+		b.kinds = nil
+	}
+	if err := b.initContext(); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// initContext 建一个新的上下文。
+func (b *Backend) initContext() error {
+	context, err := malgo.InitContext(b.kinds, malgo.ContextConfig{}, func(message string) {
+		b.logger.Debug("miniaudio", "message", strings.TrimSpace(message))
 	})
 	if err != nil {
-		return nil, fmt.Errorf("初始化 miniaudio: %w", err)
+		return fmt.Errorf("初始化 miniaudio: %w", err)
 	}
-	return &Backend{context: context, logger: logger}, nil
+	b.context = context
+	return nil
+}
+
+// dropContext 放掉现在的上下文。调用方持有 b.mu，而且没有设备开着。
+func (b *Backend) dropContext() {
+	if b.context == nil {
+		return
+	}
+	_ = b.context.Uninit()
+	b.context.Free()
+	b.context = nil
 }
 
 // Close 释放上下文（所有设备都已关闭之后调用）。
 func (b *Backend) Close() {
-	_ = b.context.Uninit()
-	b.context.Free()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.dropContext()
 }
 
 // Microphones 列出麦克风（照实列出，含回录源；回录源由平台层按系统报的属性去掉）。
@@ -62,9 +94,7 @@ func (b *Backend) Microphones() ([]Device, error) { return b.devices(malgo.Captu
 func (b *Backend) Speakers() ([]Device, error) { return b.devices(malgo.Playback) }
 
 func (b *Backend) devices(kind malgo.DeviceType) ([]Device, error) {
-	b.mu.Lock()
-	infos, err := b.context.Devices(kind)
-	b.mu.Unlock()
+	infos, err := b.listDevices(kind)
 	if err != nil {
 		return nil, fmt.Errorf("列出音频设备: %w", err)
 	}
@@ -74,6 +104,25 @@ func (b *Backend) devices(kind malgo.DeviceType) ([]Device, error) {
 		devices = append(devices, Device{Key: deviceKey(info.ID), Name: info.Name(), Default: info.IsDefault != 0, id: info.ID})
 	}
 	return devices, nil
+}
+
+// listDevices 列一次设备。列不出来多半是声音服务（PipeWire）重启过：上下文和它的连接已经断了，不会自己好，
+// 要换一个新的。有设备开着时先不换（它们马上会报停、被关掉，下一次再换）。
+func (b *Backend) listDevices(kind malgo.DeviceType) ([]malgo.DeviceInfo, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.context != nil {
+		infos, err := b.context.Devices(kind)
+		if err == nil || b.open > 0 {
+			return infos, err
+		}
+		b.logger.Warn("列不出音频设备：声音服务多半重启过，重新连接", "err", err)
+		b.dropContext()
+	}
+	if err := b.initContext(); err != nil {
+		return nil, err
+	}
+	return b.context.Devices(kind)
 }
 
 // deviceKey 取设备 ID 里的字符串（到第一个 0 字节为止）；不是可打印文字时用十六进制。
@@ -115,6 +164,11 @@ func (b *Backend) findDevice(kind malgo.DeviceType, key string) (*malgo.DeviceID
 func (b *Backend) openDevice(config malgo.DeviceConfig, callbacks malgo.DeviceCallbacks) (*malgo.Device, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.context == nil { // 上一次重建没成：再试一次
+		if err := b.initContext(); err != nil {
+			return nil, err
+		}
+	}
 	device, err := malgo.InitDevice(b.context.Context, config, callbacks)
 	if err != nil {
 		return nil, err
@@ -123,6 +177,7 @@ func (b *Backend) openDevice(config malgo.DeviceConfig, callbacks malgo.DeviceCa
 		device.Uninit()
 		return nil, err
 	}
+	b.open++
 	return device, nil
 }
 
@@ -132,6 +187,7 @@ func (b *Backend) closeDevice(device *malgo.Device) {
 	defer b.mu.Unlock()
 	_ = device.Stop()
 	device.Uninit()
+	b.open--
 }
 
 // cDeviceID 把设备 ID 复制到 C 内存交给 malgo（Go 指针不能放进传给 C 的结构体）；nil = 系统默认。

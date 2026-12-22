@@ -6,6 +6,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -137,8 +138,9 @@ func run(logger *slog.Logger) error {
 			return assistant.NewAssistant(assistant.Dependencies{
 				Manual:     keyboard,
 				Microphone: local.OpenMicrophone(devices.Microphone.ID),
-				Speaker:    local.OpenSpeaker(devices.Speaker.ID),
-				Brain:      conn,
+				// 配置指定了音箱就一直用它：对话开始时它可能还没开，选出来的是空的（系统默认），之后开了也放错地方
+				Speaker: local.OpenSpeaker(cmp.Or(settings.AudioSink, devices.Speaker.ID)),
+				Brain:   conn,
 			}, options, logger)
 		},
 		ToneSink: local.OpenSpeaker(settings.AudioSink),

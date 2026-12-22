@@ -16,15 +16,20 @@ type Timing struct {
 	// WakeConfirm：请求休眠 / 手动唤醒后等语音前端的回复（haro.wake_word.state）最多这么久，等不到就当没切成
 	// （醒着的话重新计时，过一个对话窗口再试）。定值：语音前端和服务端在同一个 Pod 里，收到就回，这个上限只防它一直不回
 	WakeConfirm time.Duration
+	// LongestUtterance：听到「开始说话」以后最多等这么久的「说完」，等不到就当这句没了、请语音前端休眠：对话窗口不能一直不到期
+	// （那样之后谁开口都算叫醒时认出的那个人）。语音前端把一句话最多并到 60 秒，这个值比它长
+	LongestUtterance time.Duration
 }
 
 // DefaultTiming 是现在在用的值（来历见 Timing 的各字段）。
-var DefaultTiming = Timing{CancelConfirm: 3 * time.Second, ToneSlack: 5 * time.Second, WakeConfirm: 3 * time.Second}
+var DefaultTiming = Timing{CancelConfirm: 3 * time.Second, ToneSlack: 5 * time.Second, WakeConfirm: 3 * time.Second,
+	LongestUtterance: 90 * time.Second}
 
 // orDefault 把没设（零值）的字段换成 DefaultTiming 的。
 func (t Timing) orDefault() Timing {
 	t.CancelConfirm = cmp.Or(t.CancelConfirm, DefaultTiming.CancelConfirm)
 	t.ToneSlack = cmp.Or(t.ToneSlack, DefaultTiming.ToneSlack)
 	t.WakeConfirm = cmp.Or(t.WakeConfirm, DefaultTiming.WakeConfirm)
+	t.LongestUtterance = cmp.Or(t.LongestUtterance, DefaultTiming.LongestUtterance)
 	return t
 }

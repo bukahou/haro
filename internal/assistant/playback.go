@@ -48,8 +48,9 @@ func (a *Assistant) playResponse(ctx context.Context, turnSpan trace.Span, item 
 			return *done, a.finishResponse(turnSpan, *done, err, answer.String(), committedAt)
 		case event := <-a.deps.Brain.Events():
 			switch e := event.(type) {
-			case realtimeproto.HaroNotice, realtimeproto.HaroWakeWordState, realtimeproto.SessionUpdated:
-				// 提示留到这一轮播完再响；醒 / 睡的回复、服务端告诉的唤醒词留给主循环
+			case realtimeproto.HaroNotice:
+				a.holdNotice(e) // 留到这一轮播完、主人也没在说的时候再响
+			case realtimeproto.HaroWakeWordState, realtimeproto.SessionUpdated: // 醒 / 睡的回复、服务端告诉的唤醒词留给主循环
 				a.replayLater(e)
 			case realtimeproto.HaroWakeWordDetected:
 				if a.opts.BargeIn {
@@ -164,9 +165,11 @@ func (a *Assistant) waitCancelled(ctx context.Context) {
 			a.logger.Warn("等服务端确认取消超时")
 			return
 		case event := <-a.deps.Brain.Events():
-			switch event.(type) {
+			switch e := event.(type) {
 			case realtimeproto.ResponseDone:
 				return
+			case realtimeproto.HaroNotice:
+				a.holdNotice(e)
 			case realtimeproto.ResponseOutputAudioDelta, realtimeproto.ResponseOutputAudioTranscriptDelta:
 			default:
 				a.replayLater(event)

@@ -43,6 +43,12 @@ func (a *Assistant) runWakeWord(ctx context.Context) error {
 	a.logger.Info("💤 休眠中：" + a.wakeHint() + "（或按回车）")
 
 	for {
+		select { // 打断后等取消确认期间收到的先处理完：它们比服务端新来的早
+		case event := <-a.replay:
+			a.handleWakeEvent(ctx, window, event)
+			continue
+		default:
+		}
 		a.playHeldNotices(ctx, window)
 		select {
 		case <-ctx.Done():
@@ -72,8 +78,6 @@ func (a *Assistant) runWakeWord(ctx context.Context) error {
 			if window.awake {
 				window.restart() // 还醒着：过一个对话窗口再试休眠，不能停在「醒着且永不到期」
 			}
-		case event := <-a.replay: // 打断后等取消确认期间收到的事件
-			a.handleWakeEvent(ctx, window, event)
 		case event := <-a.deps.Brain.Events():
 			a.handleWakeEvent(ctx, window, event)
 		}
@@ -93,18 +97,17 @@ func (a *Assistant) handleWakeEvent(ctx context.Context, window *conversationWin
 	case realtimeproto.InputAudioBufferSpeechStarted:
 		if window.awake {
 			a.hearing.Store(true)
-			window.hold() // 用户在说话，对话窗口不倒计时
+			window.holdAtMost(a.opts.Timing.LongestUtterance) // 用户在说话，对话窗口不倒计时
 		}
 	case realtimeproto.InputAudioBufferSpeechStopped:
 		if window.awake {
 			window.hold()
 			interrupted := a.respondHandsFree(ctx, e.ItemID, a.uplink.wallClockAt(e.AudioEndMs))
-			a.hearing.Store(false) // 这一轮答完才放开：说完到开始回答之间也不算空闲
 			if interrupted {
-				window.wake() // 被打断：已经醒了，等用户接着说
-				a.logger.Info("👂 打断了，请说")
+				a.interrupted(window)
 				return
 			}
+			a.hearing.Store(false) // 这一轮答完才放开：说完到开始回答之间也不算空闲
 			if a.endConversation { // 主人要结束这次对话（模型判断的）：播完就休眠，不等对话窗口
 				a.endConversation = false
 				a.requestWakeState(ctx, window, false, "主人说先到这里")
@@ -128,6 +131,15 @@ func (a *Assistant) handleWakeEvent(ctx context.Context, window *conversationWin
 	case realtimeproto.Error:
 		a.logger.Error("服务端出错", "message", e.Message)
 	}
+}
+
+// interrupted 在回答、开口被主人打断之后调用：已经醒了，等他接着说。他多半正说着（一开口就打断，或者喊完唤醒词接着说），
+// 所以算在说话：攒着的提示音这时响会把他这句话冲掉。他的「开始说话」「说完」马上就到；万一不来，到期照样休眠。
+func (a *Assistant) interrupted(window *conversationWindow) {
+	window.wake()
+	a.hearing.Store(true)
+	window.holdAtMost(a.opts.Timing.LongestUtterance)
+	a.logger.Info("👂 打断了，请说")
 }
 
 // requestWakeState 请语音前端醒（awake）或睡。发出去不等于切成了：终端记的醒 / 睡等回复（applyWakeState）才改，
@@ -200,12 +212,8 @@ func (a *Assistant) wakeHint() string {
 // 这句就丢了、也不会再报说完）。睡着时语音前端只认唤醒词，直接播。
 func (a *Assistant) playNotice(ctx context.Context, window *conversationWindow, notice realtimeproto.HaroNotice) {
 	if a.hearing.Load() {
-		if len(a.heldNotices) < eventBacklog {
-			a.logger.Info("🔔 服务端提示：主人正在说话，这一轮答完再响", "kind", notice.Kind)
-			a.heldNotices = append(a.heldNotices, notice)
-		} else {
-			a.logger.Warn("事件太多，丢掉一个", "event", notice.Type(), "kind", notice.Kind)
-		}
+		a.logger.Info("🔔 服务端提示：主人正在说话，这一轮答完再响", "kind", notice.Kind)
+		a.holdNotice(notice)
 		return
 	}
 	a.logger.Info("🔔 服务端提示", "kind", notice.Kind)
@@ -218,6 +226,15 @@ func (a *Assistant) playNotice(ctx context.Context, window *conversationWindow, 
 		defer resume(true)
 	}
 	a.playClip(ctx, tone, "提示音")
+}
+
+// holdNotice 先留着一条提示，之后由 playHeldNotices 响。只在主循环里调用（播回答也在主循环里）。
+func (a *Assistant) holdNotice(notice realtimeproto.HaroNotice) {
+	if len(a.heldNotices) >= eventBacklog {
+		a.logger.Warn("事件太多，丢掉一个", "event", notice.Type(), "kind", notice.Kind)
+		return
+	}
+	a.heldNotices = append(a.heldNotices, notice)
 }
 
 // playHeldNotices 主人说完、这一轮答完以后，响留着的提示（只在主循环里调用）。
@@ -281,9 +298,16 @@ type wakeRequest struct {
 	timer  *time.Timer // 等回复的期限
 }
 
-func (w *conversationWindow) wake()    { w.awake = true; w.restart() }
-func (w *conversationWindow) sleep()   { w.awake = false; w.stop() }
-func (w *conversationWindow) hold()    { w.stop() }
+func (w *conversationWindow) wake()  { w.awake = true; w.restart() }
+func (w *conversationWindow) sleep() { w.awake = false; w.stop() }
+func (w *conversationWindow) hold()  { w.stop() }
+
+// holdAtMost 是主人在说话：不按对话窗口倒计时，但最多这么久（到了按窗口到期处理）。
+func (w *conversationWindow) holdAtMost(limit time.Duration) {
+	w.stop()
+	w.timer = time.NewTimer(limit)
+}
+
 func (w *conversationWindow) restart() { w.stop(); w.timer = time.NewTimer(w.idle) }
 
 func (w *conversationWindow) stop() {

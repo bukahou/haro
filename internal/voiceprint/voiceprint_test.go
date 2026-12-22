@@ -143,3 +143,18 @@ func TestLoadOne(t *testing.T) {
 		t.Errorf("读回 %+v %v", v, err)
 	}
 }
+
+// 目录里坏了一份：只有那个人用不上，别人照样认得出（haro-asr 不能因此起不来）。
+func TestBrokenVoiceprintDoesNotAffectOthers(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Save(dir, Voiceprint{Name: "主人", Model: "m", Embeddings: [][]float32{{1, 0}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "坏的.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	usable, skipped, err := LoadAll(dir, "m")
+	if err != nil || len(usable) != 1 || len(skipped) != 1 || !errors.Is(skipped[0].Err, ErrBroken) || skipped[0].Name != "坏的" {
+		t.Errorf("用得上 %d 份，跳过 %+v，%v", len(usable), skipped, err)
+	}
+}

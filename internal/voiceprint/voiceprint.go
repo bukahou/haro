@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -118,15 +119,18 @@ var ErrOtherModel = errors.New("声纹是用别的说话人识别模型算的，
 // ErrNoEmbeddings：这份声纹里没有向量。
 var ErrNoEmbeddings = errors.New("声纹里没有向量")
 
+// ErrBroken：这份声纹的文件坏了，解不开。
+var ErrBroken = errors.New("声纹文件坏了")
+
 // Skipped 是读到了、但用不上的一份声纹：调用方逐个记下来（不然这个人一直被当成陌生人，看不出原因）。
 type Skipped struct {
 	File  string // 声纹文件
 	Name  string
 	Model string // 算这份声纹用的模型
-	Err   error  // 为什么用不上：满足 errors.Is(err, ErrOtherModel) 或 errors.Is(err, ErrNoEmbeddings)
+	Err   error  // 为什么用不上：满足 errors.Is(err, ErrOtherModel)、errors.Is(err, ErrNoEmbeddings) 或 errors.Is(err, ErrBroken)
 }
 
-// LoadAll 读取 dir 下所有声纹，只留用 model 算的；用不上的（换了模型的旧声纹、没有向量的）列在 skipped 里。
+// LoadAll 读取 dir 下所有声纹，只留用 model 算的；用不上的（换了模型的旧声纹、没有向量的、坏了的）列在 skipped 里。
 // 目录不存在、读不了（没权限）时报错，不当成「还没人登记」：配了目录却读不到，多半是路径、挂载或权限不对。
 // 目录要在第一次登记之前就有，由调用方建（还没人登记时它本来就是空的）。
 func LoadAll(dir, model string) (voiceprints []Voiceprint, skipped []Skipped, err error) {
@@ -144,8 +148,9 @@ func LoadAll(dir, model string) (voiceprints []Voiceprint, skipped []Skipped, er
 			return nil, nil, err
 		}
 		var voiceprint Voiceprint
-		if err := json.Unmarshal(data, &voiceprint); err != nil {
-			return nil, nil, fmt.Errorf("解析声纹 %s: %w", path, err)
+		if err := json.Unmarshal(data, &voiceprint); err != nil { // 坏了一份：只有这个人要重新登记，别人照样认得出
+			skipped = append(skipped, Skipped{File: path, Name: strings.TrimSuffix(entry.Name(), ".json"), Err: fmt.Errorf("%w: %w", ErrBroken, err)})
+			continue
 		}
 		switch {
 		case voiceprint.Model != model:
