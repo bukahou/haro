@@ -166,12 +166,12 @@ func TestRefusalUnrelatedToHistoryLeavesItAlone(t *testing.T) {
 	}
 }
 
-// 历史真的太长：去掉以前的工具结果再问一次就答了；之后不再带它们，也不再被拒。存着的历史、完整记录里都还在。
+// 历史真的太长：去掉以前的工具结果再问一次就答了；之后不再带它们，也不再被拒，服务端重启以后也一样。存着的历史、完整记录里都还在。
 func TestOversizedHistoryIsWithheldNotErased(t *testing.T) {
 	store := openTestConversations(t)
 	book := brain.NewConversationBook(store, brain.Options{}, quiet)
 	model := &limitedModel{limit: 100_000, Model: braintest.NewModel(t, braintest.Call("search_notes", nil), braintest.Say("查到了。"),
-		braintest.Say("在。"), braintest.Say("还在。"))}
+		braintest.Say("在。"), braintest.Say("还在。"), braintest.Say("又在了。"))}
 	ask := func(text string) {
 		t.Helper()
 		session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Tools: &hugeResult{}, Conversations: book,
@@ -186,6 +186,8 @@ func TestOversizedHistoryIsWithheldNotErased(t *testing.T) {
 	model.limit = 4000 // 之后带着那次结果就太长
 	ask("你好")
 	ask("在吗")
+	book = brain.NewConversationBook(store, brain.Options{}, quiet) // 重启：从库里读回来
+	ask("回来了吗")
 	if model.rejected != 1 {
 		t.Errorf("只该被拒一次（之后不再带着那次结果）：%d 次", model.rejected)
 	}
