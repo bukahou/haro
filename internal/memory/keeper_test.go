@@ -392,3 +392,17 @@ func containsNote(list []notes.Note, id int64) bool {
 	}
 	return false
 }
+
+// 一条很长的常驻记忆放不下：跳过它，短的（过敏、忌口）照样带上。
+func TestLongResidentNoteDoesNotHideOthers(t *testing.T) {
+	store := openNotes(t)
+	keeper := NewKeeper(store, nil, nil, 20, quiet)
+	for _, content := range []string{"对花生过敏", strings.Repeat("长", residentMaxRunes)} {
+		if _, err := keeper.Remember(t.Context(), "主人", content, notes.SourceOwner, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if lines := strings.Join(keeper.Brief("主人").Lines, "\n"); !strings.Contains(lines, "对花生过敏") {
+		t.Errorf("过敏没带上：%q", lines)
+	}
+}

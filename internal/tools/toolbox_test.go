@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/buildinfo"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/notes"
@@ -378,5 +379,62 @@ func TestInvalidArgumentsAreMarked(t *testing.T) {
 	if out, err := box.Call(ctx, brain.ToolCall{Name: "strict_echo", Arguments: map[string]any{"text": "嗨"}}); err != nil ||
 		!strings.Contains(out, "嗨") {
 		t.Errorf("参数对时照常执行：%q %v", out, err)
+	}
+}
+
+// shownCards 收 App 该看到的卡片。
+type shownCards struct{ cards []brain.Card }
+
+func (*shownCards) ToolStarted(string, string)  {}
+func (*shownCards) ToolFinished(string)         {}
+func (s *shownCards) CardShown(card brain.Card) { s.cards = append(s.cards, card) }
+
+// 内置工具在自己的服务里执行，照样能出卡片（App 的打字对话），也看得到这一轮的对话。
+func TestBuiltinToolsCanShowCards(t *testing.T) {
+	var asked string
+	box, err := NewToolbox(t.Context(), quietLogger, func(server *mcp.Server) {
+		AddTool(server, &mcp.Tool{Name: "start", Annotations: Changes, Description: "派一个"}, func(ctx context.Context, _ struct{}) (struct{}, error) {
+			brain.ShowCard(ctx, brain.Card{Kind: brain.CardResearch, TaskID: 7})
+			if transcript := brain.TranscriptFrom(ctx); len(transcript) > 0 {
+				asked = transcript[len(transcript)-1].Text
+			}
+			return struct{}{}, nil
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(box.Close)
+	shown := &shownCards{}
+	session := brain.NewSession(brain.Components{Front: brain.Agent{Model: braintest.NewModel(t, braintest.Call("start", nil), braintest.Say("开始查了。")),
+		MaxSteps: 4, RepeatLimit: 3, RepeatWindow: 4}, TextOnly: true, Tools: box, Activity: shown}, brain.Options{}, quietLogger)
+	t.Cleanup(func() { _ = session.Close() })
+	if err := session.SubmitText(brain.TextInput{Person: "主人", Text: "查一下"}); err != nil {
+		t.Fatal(err)
+	}
+	braintest.CollectUntilDone(t, session)
+	if len(shown.cards) != 1 || shown.cards[0].TaskID != 7 {
+		t.Errorf("App 收到的卡片：%+v", shown.cards)
+	}
+	if !strings.Contains(asked, "查一下") {
+		t.Errorf("工具看到的主人这句：%q", asked)
+	}
+}
+
+// 一处在连、对方不回话：另一处按自己的期限等，不跟着等。
+func TestConnectingDoesNotHoldOthers(t *testing.T) {
+	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body); <-r.Context().Done() }))
+	defer hang.Close()
+	defer hang.CloseClientConnections()
+	searcher := NewTavilySearcher(hang.URL, "k", &http.Client{Timeout: 10 * time.Second}, quietLogger)
+	background, stop := context.WithTimeout(t.Context(), 2*time.Second)
+	defer stop()
+	go func() { _, _ = searcher.Search(background, "调查", 5, &countingMeter{}) }()
+	time.Sleep(50 * time.Millisecond)
+	foreground, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if _, err := searcher.Search(foreground, "天气", 3, &countingMeter{}); err == nil || time.Since(started) > time.Second {
+		t.Errorf("期限 100ms，等了 %v（%v）", time.Since(started), err)
 	}
 }

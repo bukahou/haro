@@ -11,7 +11,7 @@ import (
 // 只核对小票上本来就该成立的几条加法，不按税率算税（每家店进位的规矩不同）；对不上只标出来，照样能入账（服务费、小费这类票本来就对不上）。
 
 // reconcile 核对草稿里的数：
-//   - 明细加起来（折扣是负数行，一起加）要等于小计或合计：明细不含税时看小计，含税时看合计，不知道时哪个对上都算；
+//   - 明细加起来（折扣是负数行，一起加）要等于小计或合计；和小计对上、合计却不一样又没有税能解释时，标合计：明细不含税时看小计，含税时看合计，不知道时哪个对上都算；
 //   - 明细不含税、小计和税都有时，小计 + 税要等于合计（含税的票税是「其中」，不加）；不知道含不含税时，小计 = 合计也算对上。
 //
 // 返回对不上的地方，并把相应的字段（items、total）加进 Uncertain。数读不了（币种不对、写的不是数）的那条不核对。
@@ -46,7 +46,11 @@ func reconcile(draft Draft) Draft {
 			if !matches(subtotal) {
 				check, want = MismatchItemsSubtotal, subtotal
 			}
-		case excluded: // 不含税却没写小计：没有能比的
+		case excluded && hasTax: // 不含税、没写小计：明细加上税要等于合计
+			if withTax := sum.Micros + tax.Micros; withTax != total.Micros {
+				draft = flag(draft, Mismatch{Check: MismatchSubtotalTax, Got: money.Amount{Micros: withTax, Currency: code}.Decimal(), Want: total.Decimal()}, "total")
+			}
+		case excluded: // 不含税，小计和税都没写：没有能比的
 		case included:
 			if !matches(total) && !(hasSubtotal && matches(subtotal)) {
 				check, want = MismatchItemsTotal, total
@@ -61,6 +65,12 @@ func reconcile(draft Draft) Draft {
 		}
 		if check != "" {
 			draft = flag(draft, Mismatch{Check: check, Got: sum.Decimal(), Want: want.Decimal()}, "items")
+		}
+	}
+	// 明细和小计对上了、合计却不一样，又没有税能解释（含税的票税是「其中」）：多半是合计读错了
+	if hasSubtotal && subtotal.Micros != total.Micros && !excluded && (included || !hasTax) {
+		if sum, ok := itemsSum(draft.Items, code); ok && sum.Micros == subtotal.Micros {
+			draft = flag(draft, Mismatch{Check: MismatchItemsTotal, Got: sum.Decimal(), Want: total.Decimal()}, "total")
 		}
 	}
 	if hasSubtotal && hasTax && !included {

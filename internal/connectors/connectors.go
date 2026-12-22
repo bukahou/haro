@@ -60,6 +60,10 @@ type Tool struct {
 	Parameters           json.RawMessage
 }
 
+// NeedsConfirmation 判断用这个工具之前要不要主人确认：只有服务标了只读的不用。「不会破坏」的也要 —— 发信、发帖、建日程
+// 按 MCP 的规范都标成不会破坏，但主人要先点头。
+func (t Tool) NeedsConfirmation() bool { return !t.ReadOnly || t.RequiresConfirmation }
+
 // Client 是谁发起的授权（决定授权完跳回哪里；和契约的 ConnectorClient 一致）。
 type Client string
 

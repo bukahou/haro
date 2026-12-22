@@ -97,10 +97,18 @@ func (s *Store) get(ctx context.Context, id string) (Event, error) {
 }
 
 // live 是这个人在用的日程（没删的），可能和 [from, to) 有交集的：一次的看时间，重复的都给（展开时再筛）。
+// 前后各放宽一天：全天的存成 UTC 的 0 点，和当地的日期最多差十几个小时；刚好在边上的由展开时细看。
 func (s *Store) live(ctx context.Context, person string, from, to time.Time) ([]Event, error) {
+	from, to = from.AddDate(0, 0, -1), to.AddDate(0, 0, 1)
 	return s.query(ctx, `SELECT `+eventColumns+` FROM events WHERE person = ? AND deleted_at IS NULL
 		AND (rrule IS NOT NULL OR (starts_at < ? AND ends_at > ?)) AND starts_at < ? ORDER BY starts_at`,
 		person, to.Unix(), from.Unix(), to.Unix())
+}
+
+// armed 是所有人在用的、设了要在终端响的 haro 日程（启动核对用）。
+func (s *Store) armed(ctx context.Context) ([]Event, error) {
+	return s.query(ctx, `SELECT `+eventColumns+` FROM events WHERE deleted_at IS NULL AND source = ? AND alert_terminal = 1 AND alerts != '[]'`,
+		SourceHaro)
 }
 
 // synced 是这个人从一个系统日历同步进来、还在用的日程。

@@ -194,6 +194,9 @@ func TestToolLabel(t *testing.T) {
 		{"zh", brain.ToolCall{Name: "get_weather"}, "", "查天气"},
 		{"ja", brain.ToolCall{Name: "web_search", Arguments: map[string]any{"query": "横浜"}}, "", "検索：横浜"},
 		{"ko", brain.ToolCall{Name: "list_calendar"}, "", "查日程"}, // 没有这种语言：用默认语言
+		{"zh", brain.ToolCall{Name: "read_web_pages", Arguments: map[string]any{"focus": "营业时间",
+			"urls": []any{"https://a.example.com/x?q=1", "https://a.example.com/y", "https://b.example.com/"}}}, "", "读网页：a.example.com、b.example.com：营业时间"},
+		{"zh", brain.ToolCall{Name: "read_web_pages", Arguments: map[string]any{"urls": []any{"不是网址"}}}, "", "读网页"},
 		{"zh", brain.ToolCall{Name: "cluster_status"}, "集群状态", "集群状态"},
 		{"en", brain.ToolCall{Name: "cluster_status"}, "", "Using a tool"},
 	}

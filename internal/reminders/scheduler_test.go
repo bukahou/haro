@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -365,5 +366,72 @@ func TestNoRepeatWhileRecordingSpoken(t *testing.T) {
 	s.handleDue(ctx)
 	if again := announcer.taken(); len(again) != 0 {
 		t.Errorf("记下之后又交了一次：%d", len(again))
+	}
+}
+
+// flakyEvents 是一条每天的日程：fail 时问不到下一次。
+type flakyEvents struct {
+	fail    bool
+	rearmed []string
+	rearm   func()
+}
+
+func (e *flakyEvents) NextAlert(_ context.Context, _ string, _ time.Duration, after time.Time) (time.Time, bool, error) {
+	if e.fail {
+		return time.Time{}, false, errors.New("database is locked")
+	}
+	return after.Add(24 * time.Hour), true, nil
+}
+
+func (e *flakyEvents) Rearm(_ context.Context, eventID string) error {
+	if e.fail {
+		return errors.New("database is locked")
+	}
+	e.rearmed = append(e.rearmed, eventID)
+	if e.rearm != nil {
+		e.rearm()
+	}
+	return nil
+}
+
+// 说完以后没问到日历下一次到点：过一会儿重新挂这条日程的提醒，不会从此不响。
+func TestUnansweredCalendarIsAskedAgain(t *testing.T) {
+	s, announcer, now := newScheduler(t)
+	events := &flakyEvents{fail: true}
+	s.UseEvents(events)
+	if err := s.ArmEvent(t.Context(), "主人", "e1", []EventAlert{{Next: now.Now().Add(time.Minute)}}, func(time.Duration) string { return "该吃药了" }); err != nil {
+		t.Fatal(err)
+	}
+	now.advance(time.Minute)
+	s.handleDue(t.Context())
+	for _, announcement := range announcer.taken() {
+		announcement.Done(brain.AnnouncementSpoken)
+	}
+	if sleep := s.handleDue(t.Context()); sleep > s.retry || len(events.rearmed) != 0 {
+		t.Errorf("还问不到：应过 %v 再试，打算睡 %v", s.retry, sleep)
+	}
+	events.fail = false
+	s.handleDue(t.Context())
+	if !slices.Equal(events.rearmed, []string{"e1"}) {
+		t.Errorf("问得到了应重新挂上：%v", events.rearmed)
+	}
+	s.handleDue(t.Context())
+	if len(events.rearmed) != 1 {
+		t.Errorf("挂上以后不再重复挂：%v", events.rearmed)
+	}
+}
+
+// 一条交出去还没有结果时，下一条照样准点：睡到它到点，不会一直睡过去。
+func TestPendingAnnouncementDoesNotDelayOthers(t *testing.T) {
+	s, _, now := newScheduler(t)
+	for person, after := range map[string]time.Duration{"甲": time.Minute, "乙": 6 * time.Minute} {
+		if _, err := s.Set(t.Context(), person, Request{Text: "到点了", After: after}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now.advance(time.Minute)
+	s.handleDue(t.Context()) // 甲的交出去了，一直没有结果
+	if sleep := s.handleDue(t.Context()); sleep > 5*time.Minute {
+		t.Errorf("乙的 5 分钟后到点，却打算睡 %v", sleep)
 	}
 }

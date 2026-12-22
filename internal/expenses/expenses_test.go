@@ -584,3 +584,94 @@ func TestSearchByMeaning(t *testing.T) {
 		t.Errorf("索引里也去掉：%d", service.index.Len())
 	}
 }
+
+// 意思相近的不混进文字上找到的（合计按后者算）。
+func TestFindSeparatesRelated(t *testing.T) {
+	service, _ := newService(t, fakeParser{})
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	ids := map[string]string{}
+	for _, merchant := range []string{"咖啡", "房租"} {
+		expense, err := service.Create(t.Context(), "主人", Draft{Merchant: merchant, Currency: "JPY", Total: "100", SpentAt: &at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[merchant] = expense.ID
+	}
+	service.embedder = sameVector{}
+	for _, id := range ids {
+		service.index.Put(vectorKey{"主人", id}, []float32{1, 1})
+	}
+	matched, related, err := service.Find(t.Context(), "主人", "咖啡", Filter{})
+	if err != nil || len(matched) != 1 || matched[0].ID != ids["咖啡"] || len(related) != 1 || related[0].ID != ids["房租"] {
+		t.Errorf("找到 %+v，相近 %+v，%v", matched, related, err)
+	}
+	if _, related, _ := service.Find(t.Context(), "主人", "咖啡", Filter{To: at}); len(related) != 0 {
+		t.Errorf("相近的也要合条件：%+v", related)
+	}
+}
+
+// sameVector 是把什么都算成同一个向量的嵌入服务。
+type sameVector struct{}
+
+func (sameVector) EmbedQuery(context.Context, string) ([]float32, error) { return []float32{1, 1}, nil }
+func (sameVector) EmbedDocuments(_ context.Context, texts []string) ([][]float32, error) {
+	vectors := make([][]float32, len(texts))
+	for i := range vectors {
+		vectors[i] = []float32{1, 1}
+	}
+	return vectors, nil
+}
+func (sameVector) Model() string { return "same" }
+
+// 分类删掉以后：用过它的账照样改得了金额，换成别的不认识的分类仍然不行；不再拿它给那家店补分类。
+func TestEditAfterCategoryIsDeleted(t *testing.T) {
+	service, _ := newService(t, fakeParser{})
+	ctx := t.Context()
+	pets, err := service.AddCategory(ctx, "主人", "宠物")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	draft := Draft{Merchant: "宠物店", Currency: "JPY", Total: "3000", SpentAt: &at, Category: pets.Key}
+	expense, err := service.Create(ctx, "主人", draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.DeleteCategory(ctx, "主人", pets.Key); err != nil {
+		t.Fatal(err)
+	}
+	draft.Total = "3200"
+	if updated, err := service.Update(ctx, "主人", expense.ID, draft); err != nil || updated.Category != pets.Key {
+		t.Errorf("只改金额：%+v %v", updated, err)
+	}
+	draft.Category = "没有这个"
+	if _, err := service.Update(ctx, "主人", expense.ID, draft); !errors.Is(err, ErrInvalid) {
+		t.Errorf("换成不认识的分类：%v", err)
+	}
+	if category, err := service.CategoryOfMerchant(ctx, "主人", "宠物店"); err != nil || category != "" {
+		t.Errorf("删掉的分类不该拿来补：%q %v", category, err)
+	}
+}
+
+// 两张图同时加到一笔账上：都在。
+func TestConcurrentImagesAreAllKept(t *testing.T) {
+	service, _ := newService(t, fakeParser{})
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	expense, err := service.Create(t.Context(), "主人", Draft{Merchant: "店", Currency: "JPY", Total: "1", SpentAt: &at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	picture := pngBytes(t)
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			if _, err := service.AddExpenseImage(t.Context(), "主人", expense.ID, picture); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if saved, err := service.Expense(t.Context(), "主人", expense.ID); err != nil || len(saved.Images) != 3 {
+		t.Errorf("加了 3 张，存着 %d 张（%v）", len(saved.Images), err)
+	}
+}

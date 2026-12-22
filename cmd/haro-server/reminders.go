@@ -38,6 +38,9 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 	if err := calendarService.Adopt(ctx); err != nil {
 		return nil, nil, nil, fmt.Errorf("把原来的提醒收编成日程: %w", err)
 	}
+	if err := calendarService.Reconcile(ctx); err != nil { // 核对不了不耽误启动：已经挂着的照样响
+		logger.Error("核对日程的提醒出错", "err", err)
+	}
 	notices.OnTerminalJoined(scheduler.Poke)
 	running := make(chan struct{})
 	go func() {

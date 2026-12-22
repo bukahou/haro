@@ -48,6 +48,9 @@ type turnRecord struct {
 	contextTokens int
 	// contextUnknown：这一轮有说完了的请求没报输入用量（模型服务不报）：按 token 压缩对这一轮不起作用
 	contextUnknown bool
+	// transcript：这一步请求模型时带的对话（工具核对用，见 WithTranscript）；resultRunes：这一轮的工具结果一共多少字
+	transcript  []ChatMessage
+	resultRunes int
 	// extraNotes：这一轮情况说明里额外的附注（例如叫醒后的第一句）
 	extraNotes []string
 	// delivered：要「主人听完这一轮才算告诉了」的事——附上的情况的确认（任务板、额度提醒）和工具登记的（OnDelivered）；
@@ -105,6 +108,17 @@ func (r *turnRecord) rememberAs(round int, call ToolCall, text string) {
 	r.rounds[round].remembered[call.ID] = text
 }
 
+// dropResults 让这一轮的工具结果在历史里只留一句说明：模型服务没收下带着它们的请求，留着的话以后每一句都会被拒。
+func (r *turnRecord) dropResults() {
+	for round := range r.rounds {
+		for _, call := range r.rounds[round].calls {
+			if _, done := r.rounds[round].results[call.ID]; done {
+				r.rememberAs(round, call, toolResultDropped)
+			}
+		}
+	}
+}
+
 // executedTools 是这一轮做完了几个工具调用。
 func (r *turnRecord) executedTools() int {
 	n := 0
@@ -121,6 +135,7 @@ const (
 	toolNotRunRestarted   = "（服务端在这一轮中途重启了，这个调用没有执行）"
 	failedBeforeSpeaking  = "（这一轮出错了，没有说出回答）"
 	restartedUnfinished   = "（服务端在这一轮中途重启了，没有说完）"
+	toolResultDropped     = "（这次的结果没有留下：模型服务没收下带着它的请求，多半是太长）"
 	nothingSaid           = "（这一轮没有说话）"
 	answerTruncated       = "（回答到了输出上限，后面的没有说出来）"
 )

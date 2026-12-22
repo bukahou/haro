@@ -103,10 +103,22 @@ func (s *SQLiteStore) ForEvent(ctx context.Context, eventID string) ([]Reminder,
 	return s.query(ctx, `SELECT `+columns+` FROM reminders WHERE event_id = ? AND cancelled_at IS NULL ORDER BY lead_seconds DESC, id`, eventID)
 }
 
-// CancelForEvent 取消一条日程在用的提醒（日程改了、删了）。
-func (s *SQLiteStore) CancelForEvent(ctx context.Context, eventID string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE reminders SET cancelled_at = ? WHERE event_id = ? AND cancelled_at IS NULL`, at.Unix(), eventID)
-	return err
+// DropForEvent 去掉一条日程在用的提醒（日程改了、删了）。
+func (s *SQLiteStore) DropForEvent(ctx context.Context, eventID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, statement := range []string{
+		`UPDATE reminders SET next_at = NULL WHERE event_id = ? AND cancelled_at IS NULL AND missed_at IS NOT NULL`,
+		`DELETE FROM reminders WHERE event_id = ? AND cancelled_at IS NULL AND missed_at IS NULL`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement, eventID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Unadopted 是还没挂到日程上的在用提醒（旧的；日历启动时收编）。
@@ -137,9 +149,9 @@ func (s *SQLiteStore) Due(ctx context.Context, at time.Time) ([]Reminder, error)
 		ORDER BY next_at, id`, at.Unix())
 }
 
-func (s *SQLiteStore) NextDue(ctx context.Context) (time.Time, bool, error) {
+func (s *SQLiteStore) NextDue(ctx context.Context, after time.Time) (time.Time, bool, error) {
 	var next sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MIN(next_at) FROM reminders WHERE cancelled_at IS NULL`).Scan(&next); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT MIN(next_at) FROM reminders WHERE cancelled_at IS NULL AND next_at > ?`, after.Unix()).Scan(&next); err != nil {
 		return time.Time{}, false, err
 	}
 	if !next.Valid {

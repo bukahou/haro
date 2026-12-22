@@ -23,11 +23,13 @@ const (
 
 // 上限（定值）。
 const (
-	MaxTitleRunes    = 200
-	MaxTextRunes     = 2000 // 地点、备注
-	MaxAlerts        = 5
-	MaxAlertLead     = 7 * 24 * time.Hour
-	maxOccurrences   = 1000 // 一次最多展开几次（表要有上限）
+	MaxTitleRunes = 200
+	MaxTextRunes  = 2000 // 地点、备注
+	MaxAlerts     = 5
+	MaxAlertLead  = 7 * 24 * time.Hour
+	// MaxOccurrences 是查一段时间最多给几次；一条日程一次最多展开 maxOccurrences 次（表要有上限）
+	MaxOccurrences   = 1000
+	maxOccurrences   = MaxOccurrences
 	minRecurrenceGap = 5 * time.Minute
 )
 
@@ -73,11 +75,12 @@ type expander struct {
 	event    Event
 	set      *rrule.Set // nil = 一次
 	duration time.Duration
+	local    *time.Location // 全天的日程按哪个时区的日期算
 }
 
 // newExpander 按日程的重复规则准备展开；location 是重复规则里钟点的时区（全天的按 UTC 的日期算）。
 func newExpander(event Event, location *time.Location) (expander, error) {
-	ex := expander{event: event, duration: event.End.Sub(event.Start)}
+	ex := expander{event: event, duration: event.End.Sub(event.Start), local: location}
 	if event.Rule == "" {
 		return ex, nil
 	}
@@ -103,7 +106,7 @@ func parseRule(text string, start time.Time, location *time.Location) (*rrule.RR
 	if strings.Contains(text, "\n") || strings.Contains(strings.ToUpper(text), "DTSTART") {
 		return nil, fieldissue.InBody(ErrInvalid, "rrule", nil, "rrule 只写一行重复规则，不带 DTSTART", "rrule")
 	}
-	option, err := rrule.StrToROptionInLocation(text, location)
+	option, err := parseOption(text, location)
 	if err != nil {
 		return nil, fieldissue.InBody(ErrInvalid, "rrule", nil, fmt.Sprintf("rrule 不是合法的 RFC 5545 重复规则：%v", err), "rrule")
 	}
@@ -124,8 +127,15 @@ func parseRule(text string, start time.Time, location *time.Location) (*rrule.RR
 
 // between 是和 [from, to) 有交集的每一次（开始的先后，最多 maxOccurrences 次）。
 func (x expander) between(from, to time.Time) []Occurrence {
+	if x.event.AllDay { // 全天的只有日期（存成那一天的 0 点 UTC）：拿查的这段时间在当地的日期去比
+		from, to = floating(from, x.local), floating(to, x.local)
+	}
+	// 开始在这段之前、结束在里面的也算；没有时长的（到点提醒）看开始在不在里面
+	within := func(start, end time.Time) bool {
+		return start.Before(to) && (end.After(from) || (end.Equal(start) && !start.Before(from)))
+	}
 	if x.set == nil {
-		if x.event.Start.Before(to) && x.event.End.After(from) && !excluded(x.event, x.event.Start) {
+		if within(x.event.Start, x.event.End) && !excluded(x.event, x.event.Start) {
 			return []Occurrence{{Event: x.event, Start: x.event.Start, End: x.event.End}}
 		}
 		return nil
@@ -133,7 +143,7 @@ func (x expander) between(from, to time.Time) []Occurrence {
 	var out []Occurrence
 	for _, start := range x.set.Between(from.Add(-x.duration), to, true) {
 		end := start.Add(x.duration)
-		if !end.After(from) || !start.Before(to) {
+		if !within(start, end) {
 			continue
 		}
 		out = append(out, Occurrence{Event: x.event, Start: start.UTC(), End: end.UTC()})
@@ -167,7 +177,7 @@ func excluded(event Event, start time.Time) bool {
 
 // untilBefore 把重复规则截到 at 之前（「以后都改」时原来那条到这一次之前为止）。
 func untilBefore(rule string, at time.Time, location *time.Location) (string, error) {
-	option, err := rrule.StrToROptionInLocation(rule, location)
+	option, err := parseOption(rule, location)
 	if err != nil {
 		return "", err
 	}
@@ -177,9 +187,30 @@ func untilBefore(rule string, at time.Time, location *time.Location) (string, er
 	return text, nil
 }
 
+// parseOption 解析一行重复规则。截止只写日期的（UNTIL=20261205）算到那天结束：解析库当成那天 0 点，当天那一次就没了。
+func parseOption(text string, location *time.Location) (*rrule.ROption, error) {
+	option, err := rrule.StrToROptionInLocation(text, location)
+	if err != nil {
+		return nil, err
+	}
+	for part := range strings.SplitSeq(text, ";") {
+		if name, value, _ := strings.Cut(part, "="); strings.EqualFold(name, "UNTIL") && len(value) == len("20060102") {
+			option.Until = option.Until.AddDate(0, 0, 1).Add(-time.Second)
+		}
+	}
+	return option, nil
+}
+
+// floating 是 t 在 location 里的日期和钟点，写成 UTC（只用来和全天的日程比日期）。
+func floating(t time.Time, location *time.Location) time.Time {
+	year, month, day := t.In(location).Date()
+	hour, minute, second := t.In(location).Clock()
+	return time.Date(year, month, day, hour, minute, second, 0, time.UTC)
+}
+
 // remainingFrom 是从 at 那一次起接着用的规则：写明次数的（COUNT）去掉 at 之前的几次，别的照原样。
 func remainingFrom(event Event, at time.Time, location *time.Location) (string, error) {
-	option, err := rrule.StrToROptionInLocation(event.Rule, location)
+	option, err := parseOption(event.Rule, location)
 	if err != nil {
 		return "", err
 	}

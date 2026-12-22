@@ -201,12 +201,26 @@ func resultText(result *mcp.CallToolResult) string {
 	return contentText(result)
 }
 
-// contentText 拼接结果里的文本内容（出错时的说明在这里）。
+// contentText 拼接结果里的文本内容（出错时的说明在这里）：内嵌的文件取出里面的文字；图片这类交不了的写明有什么，
+// 不让模型以为什么都没有。
 func contentText(result *mcp.CallToolResult) string {
 	var parts []string
 	for _, content := range result.Content {
-		if text, ok := content.(*mcp.TextContent); ok {
-			parts = append(parts, text.Text)
+		switch content := content.(type) {
+		case *mcp.TextContent:
+			parts = append(parts, content.Text)
+		case *mcp.EmbeddedResource:
+			if content.Resource != nil && content.Resource.Text != "" {
+				parts = append(parts, content.Resource.Text)
+			} else {
+				parts = append(parts, "（有一个附带的文件，不是文字，看不了）")
+			}
+		case *mcp.ResourceLink:
+			parts = append(parts, "（有一个文件链接："+content.Name+"）")
+		case *mcp.ImageContent:
+			parts = append(parts, "（有一张图片，看不了）")
+		case *mcp.AudioContent:
+			parts = append(parts, "（有一段声音，听不了）")
 		}
 	}
 	return strings.Join(parts, "\n")

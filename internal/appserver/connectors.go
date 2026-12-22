@@ -82,7 +82,7 @@ func (s *Server) connectorOf(ctx context.Context, connector connectors.Connector
 	}
 	for _, tool := range connector.Tools {
 		item := appapi.ConnectorTool{Name: tool.Name, Description: tool.Description, ReadOnly: tool.ReadOnly,
-			RequiresConfirmation: tool.RequiresConfirmation, Enabled: tool.Enabled}
+			RequiresConfirmation: tool.NeedsConfirmation(), Enabled: tool.Enabled}
 		if tool.Title != "" {
 			item.Title = &tool.Title
 		}

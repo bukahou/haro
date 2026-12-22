@@ -71,7 +71,7 @@ func Open(ctx context.Context, opts Options) (*Service, error) {
 		return nil, err
 	}
 	service := &Service{store: store, sealer: sealer, credentials: map[string]Credentials{}, callbackURL: opts.CallbackURL,
-		clientURI: opts.ClientURI, presetClient: opts.Client, publicClient: publicOnlyClient(), reserved: map[string]bool{},
+		clientURI: opts.ClientURI, presetClient: opts.Client, publicClient: limitResponses(publicOnlyClient()), reserved: map[string]bool{},
 		logger: opts.Logger, now: opts.Now, live: &livePool{byID: map[string]*liveConnection{}}, offered: map[string][]offeredTool{}}
 	if strings.HasPrefix(opts.ClientMetadataURL, "https://") {
 		service.metadataURL = opts.ClientMetadataURL
@@ -87,6 +87,7 @@ func Open(ctx context.Context, opts Options) (*Service, error) {
 	if service.presetClient == nil {
 		service.presetClient = http.DefaultClient
 	}
+	service.presetClient = limitResponses(service.presetClient)
 	if service.logger == nil {
 		service.logger = slog.Default()
 	}

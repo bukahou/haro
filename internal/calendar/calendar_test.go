@@ -22,10 +22,13 @@ func (silentAnnouncer) Announce(brain.Announcement) bool { return false }
 type fixture struct {
 	calendar  *Service
 	scheduler *reminders.Scheduler
+	desk      ReminderDesk
 	now       time.Time
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T) *fixture { return newFixtureIn(t, time.UTC) }
+
+func newFixtureIn(t *testing.T, location *time.Location) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	reminderStore, err := reminders.OpenSQLite(ctx, "")
@@ -40,12 +43,13 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { _ = store.Close() })
 	f := &fixture{now: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	clock := func() time.Time { return f.now }
-	f.scheduler = reminders.NewScheduler(reminderStore, silentAnnouncer{}, reminders.SchedulerOptions{Location: time.UTC, Now: clock}, quiet)
-	f.calendar = NewService(store, Options{Scheduler: f.scheduler, Location: time.UTC, Now: clock, Logger: quiet, AlertKey: "ahead",
+	f.scheduler = reminders.NewScheduler(reminderStore, silentAnnouncer{}, reminders.SchedulerOptions{Location: location, Now: clock}, quiet)
+	f.calendar = NewService(store, Options{Scheduler: f.scheduler, Location: location, Now: clock, Logger: quiet, AlertKey: "ahead",
 		Phrases: func(_, _ string, values map[string]string) string {
 			return values["title"] + " 还有 " + values["minutes"] + " 分钟"
 		}})
 	f.scheduler.UseEvents(f.calendar)
+	f.desk = ReminderDesk{Calendar: f.calendar, Scheduler: f.scheduler}
 	return f
 }
 

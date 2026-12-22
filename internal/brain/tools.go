@@ -274,6 +274,7 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 		timeout = spec.Timeout
 	}
 	person := s.currentConversation().Person()
+	ctx = WithTranscript(ctx, record.transcript)
 	ctx, cancel := context.WithTimeout(WithDeliveries(WithVoiceVerified(WithSpeaker(ctx, person), record.voiceVerified), record), timeout)
 	defer cancel()
 	started := time.Now()
@@ -308,6 +309,35 @@ func (s *Session) callTool(ctx context.Context, record *turnRecord, call ToolCal
 		return toolFailedPrefix + err.Error() + transientFailureHint
 	}
 	return result
+}
+
+// 交给模型的工具结果的上限（字）：一次的、一轮合计的。太长的结果每一步都要重新带着，又贵又慢，超过模型的上限整个请求会被拒。
+// 平常的结果几百到几千字；定值。
+const (
+	maxToolResultRunes     = 20_000
+	maxTurnToolResultRunes = 60_000
+)
+
+const (
+	emptyToolResult     = "（工具没有返回内容）"
+	toolResultCut       = "\n（结果太长，后面的没有给：要的话缩小范围再查）"
+	toolResultOverLimit = "（这一轮查到的内容已经太多，这次的结果没有给：先用已有的回答主人）"
+)
+
+// limitResult 让交给模型的结果不空、不过长（见上面的上限）。
+func (r *turnRecord) limitResult(result string) string {
+	if strings.TrimSpace(result) == "" {
+		return emptyToolResult
+	}
+	length, allowed := utf8.RuneCountInString(result), min(maxToolResultRunes, maxTurnToolResultRunes-r.resultRunes)
+	r.resultRunes += min(length, max(allowed, 0))
+	switch {
+	case length <= allowed:
+		return result
+	case allowed <= 0:
+		return toolResultOverLimit
+	}
+	return string([]rune(result)[:allowed]) + toolResultCut
 }
 
 // assignToolCallIDs 给没有 ID 的调用补上会话内唯一的 ID（ollama 不一定给 ID）。

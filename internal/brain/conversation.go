@@ -481,6 +481,27 @@ func (c *Conversation) replaceAnswer(seq int, text string) bool {
 	return false
 }
 
+// dropToolResults 把历史里（含还没压进摘要的）工具的结果换成一句说明，返回换了几条：带着历史的请求被模型服务拒收时用。
+func (c *Conversation) dropToolResults() int {
+	c.mu.Lock()
+	dropped := 0
+	for _, turns := range [][]ConversationTurn{c.history, c.unsummarized} {
+		for _, turn := range turns {
+			for i := range turn.Messages {
+				if message := &turn.Messages[i]; message.Role == RoleTool && message.Text != toolResultDropped {
+					message.Text = toolResultDropped
+					dropped++
+				}
+			}
+		}
+	}
+	c.mu.Unlock()
+	if dropped > 0 {
+		c.book.save(c)
+	}
+	return dropped
+}
+
 // persist 把这份对话写盘（见 ConversationBook.save）。
 func (c *Conversation) persist() { c.book.save(c) }
 

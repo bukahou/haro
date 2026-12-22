@@ -107,7 +107,7 @@ func (s *Service) buildOffered(connectors []Connector) []offeredTool {
 			}
 			offered = append(offered, offeredTool{connectorID: connector.ID, tool: tool.Name, schema: schema,
 				spec: brain.ToolSpec{Name: name, Title: tool.Title, Description: description + fmt.Sprintf(untrustedNote, connector.Title()),
-					Parameters: tool.Parameters, RequiresConfirmation: tool.RequiresConfirmation, Timeout: callTimeout}})
+					Parameters: tool.Parameters, RequiresConfirmation: tool.NeedsConfirmation(), Timeout: callTimeout}})
 		}
 	}
 	return offered
@@ -164,12 +164,12 @@ func (s *Service) CallFor(ctx context.Context, person string, call brain.ToolCal
 	if connector.Status == StatusExpired {
 		return "", &ReauthorizeError{Service: connector.Title()}
 	}
-	text, err := s.connectionFor(connector).Call(ctx, entry.tool, call.Arguments, nil)
+	text, err := s.connectionFor(connector).Call(ctx, entry.tool, call.Arguments, !entry.spec.RequiresConfirmation, nil)
 	if err != nil {
 		if current, readErr := s.store.connector(ctx, person, connector.ID); readErr == nil && current.Status == StatusExpired {
 			return "", &ReauthorizeError{Service: connector.Title()}
 		}
-		return "", err
+		return "", withoutAddress(err, connector.URL)
 	}
 	if connector.Status != StatusConnected { // 之前一时连不上，现在好了
 		if err := s.store.setStatus(ctx, connector.ID, StatusConnected, s.now()); err == nil {
@@ -177,6 +177,24 @@ func (s *Service) CallFor(ctx context.Context, person string, call brain.ToolCal
 		}
 	}
 	return clip(text), nil
+}
+
+// addressedError 是去掉了服务地址里的查询参数的错误：有的服务把密钥写在地址里，错误会进日志、交给模型。
+type addressedError struct {
+	text string
+	err  error
+}
+
+func (e *addressedError) Error() string { return e.text }
+func (e *addressedError) Unwrap() error { return e.err }
+
+// withoutAddress 把错误说明里 address 的查询参数遮掉（没有查询参数时原样返回）。
+func withoutAddress(err error, address string) error {
+	_, query, found := strings.Cut(address, "?")
+	if !found || query == "" || !strings.Contains(err.Error(), query) {
+		return err
+	}
+	return &addressedError{text: strings.ReplaceAll(err.Error(), query, "…"), err: err}
 }
 
 // clip 把结果截到 resultMaxChars 个字以内，截了的说明一声。

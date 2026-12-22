@@ -119,7 +119,7 @@ var (
 // builtinServer 是大脑进程里的 MCP 服务，经内存连接接到 Toolbox 的客户端。
 type builtinServer struct {
 	*MCPServer
-	calls  sync.Map // 调用编号 → 这次调用的 brain.Deliveries
+	calls  sync.Map // 调用编号 → 这次调用的 context
 	nextID atomic.Int64
 }
 
@@ -146,20 +146,27 @@ func startBuiltinServer(ctx context.Context, builtins []Builtin, logger *slog.Lo
 	return b, nil
 }
 
-// restoreContext 在服务这一侧把元数据还原成工具要的 context：说话人、声纹认没认出、这一轮的收集处。
+// callerValues 是工具执行用的 context：取消、期限跟着服务这一侧的，放在调用方 context 里的东西（说话人、声纹认没认出、
+// 这一轮的收集处、卡片、主人的确认、对话）都取得到。
+type callerValues struct {
+	context.Context
+	caller context.Context
+}
+
+func (c callerValues) Value(key any) any {
+	if value := c.Context.Value(key); value != nil {
+		return value
+	}
+	return c.caller.Value(key)
+}
+
+// restoreContext 在服务这一侧按调用编号取回调用方的 context（内存连接不带 context，元数据只带编号）。
 func (b *builtinServer) restoreContext(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
 		if call, ok := request.(*mcp.CallToolRequest); ok && call.Params != nil {
-			meta := call.Params.GetMeta()
-			if speaker, ok := meta[metaSpeaker].(string); ok {
-				ctx = brain.WithSpeaker(ctx, speaker)
-			}
-			if verified, ok := meta[metaVerified].(bool); ok {
-				ctx = brain.WithVoiceVerified(ctx, verified)
-			}
-			if id, ok := meta[metaCall].(string); ok {
-				if deliveries, ok := b.calls.Load(id); ok {
-					ctx = brain.WithDeliveries(ctx, deliveries.(brain.Deliveries))
+			if id, ok := call.Params.GetMeta()[metaCall].(string); ok {
+				if caller, ok := b.calls.Load(id); ok {
+					ctx = callerValues{Context: ctx, caller: caller.(context.Context)}
 				}
 			}
 		}
@@ -167,14 +174,10 @@ func (b *builtinServer) restoreContext(next mcp.MethodHandler) mcp.MethodHandler
 	}
 }
 
-// call 调用一个内置工具：把 ctx 里的说话人、声纹认没认出和收集处经元数据带过去。
+// call 调用一个内置工具：这次调用的 context 按编号留着，工具那一侧取回来用。
 func (b *builtinServer) call(ctx context.Context, name string, arguments map[string]any) (string, error) {
-	meta := mcp.Meta{metaSpeaker: brain.SpeakerFrom(ctx), metaVerified: brain.VoiceVerifiedFrom(ctx)}
-	if deliveries := brain.DeliveriesFrom(ctx); deliveries != nil {
-		id := strconv.FormatInt(b.nextID.Add(1), 10)
-		b.calls.Store(id, deliveries)
-		defer b.calls.Delete(id)
-		meta[metaCall] = id
-	}
-	return b.callWithMeta(ctx, name, arguments, meta)
+	id := strconv.FormatInt(b.nextID.Add(1), 10)
+	b.calls.Store(id, ctx)
+	defer b.calls.Delete(id)
+	return b.callWithMeta(ctx, name, arguments, mcp.Meta{metaCall: id})
 }

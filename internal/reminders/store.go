@@ -23,8 +23,8 @@ type Store interface {
 	Restore(ctx context.Context, person string, id int64, next time.Time) (Reminder, error)
 	// Due 是所有人在用、到了 at（含）还没说的提醒，按到点排。
 	Due(ctx context.Context, at time.Time) ([]Reminder, error)
-	// NextDue 是所有在用的提醒里最早的下一次到点；没有在用的返回 false。
-	NextDue(ctx context.Context) (time.Time, bool, error)
+	// NextDue 是所有在用的提醒里、after 之后（不含）最早的下一次到点；没有返回 false。
+	NextDue(ctx context.Context, after time.Time) (time.Time, bool, error)
 	// Spoken 记下这次到点说出来了：说的时间，下一次到点（零值 = 不会再到点）。已取消的不改。
 	Spoken(ctx context.Context, id int64, at, next time.Time) error
 	// Missed 记下这次到点错过了（missedAt 是那一次到点），下一次到点改成 next（零值 = 不会再到点）。已取消的不改。
@@ -33,9 +33,10 @@ type Store interface {
 	Unannounced(ctx context.Context, person string) ([]Reminder, error)
 	// MissTold 记下错过的这几条已经告诉主人了。
 	MissTold(ctx context.Context, ids ...int64) error
-	// ForEvent 是一条日程在用的提醒；CancelForEvent 取消它们（日程改了、删了）。
+	// ForEvent 是一条日程在用的提醒；DropForEvent 去掉它们（日程改了、删了，不算主人取消的）：错过了、还没告诉主人的那几条
+	// 留着告诉他，只是不会再到点。
 	ForEvent(ctx context.Context, eventID string) ([]Reminder, error)
-	CancelForEvent(ctx context.Context, eventID string, at time.Time) error
+	DropForEvent(ctx context.Context, eventID string) error
 	// Unadopted 是还没挂到日程上的在用提醒；Adopt 把一条挂到日程上（规则清掉，之后下一次到点问日历）。
 	Unadopted(ctx context.Context) ([]Reminder, error)
 	// ErasePerson 删掉这个人的全部提醒（含取消了的），彻底删账号时用。

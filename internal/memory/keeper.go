@@ -291,13 +291,19 @@ func (k *Keeper) Brief(person string) brain.Briefing {
 		return brain.Briefing{}
 	}
 	var items []string
-	runes := 0
+	runes, left := 0, 0
 	for _, note := range resident {
 		item := fmt.Sprintf("%s（#%d）", note.Content, note.ID)
-		if runes += utf8.RuneCountInString(item); runes > residentMaxRunes {
-			break
+		length := utf8.RuneCountInString(item)
+		if runes+length > residentMaxRunes { // 放不下的跳过，后面短的照样放：一条长的不能把别的都挤掉
+			left++
+			continue
 		}
+		runes += length
 		items = append(items, item)
+	}
+	if left > 0 {
+		k.logger.Warn("常驻记忆太长：有几条这一轮没带上", "person", person, "left_out", left, "max_runes", residentMaxRunes)
 	}
 	if len(items) == 0 {
 		return brain.Briefing{}
