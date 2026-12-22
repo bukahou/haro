@@ -47,6 +47,7 @@ type Dependencies struct {
 	Timing      Timing             // 时长与门槛；零值 = DefaultTiming
 	Limits      Limits             // 转写会话的数量和等待上限；零值的字段 = DefaultLimits 的
 	Settings    CapabilitySettings // 打开各项能力要设的配置项（拒绝时写进说明）；可以为空
+	LogText     bool               // 识别出来的话写不写进日志（排查识别用）；不写时只写有多少字
 	Logger      *slog.Logger
 }
 

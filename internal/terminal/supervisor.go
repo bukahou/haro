@@ -136,12 +136,20 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		Build()
 	offline := offlineState{since: time.Now()}
 	for {
+		started := time.Now()
 		reason := failsafe.With(runFailures).WithContext(ctx).Run(func() error { return s.runOnce(ctx, &offline) })
 		switch {
 		case ctx.Err() != nil || errors.Is(reason, errShutdown):
 			return nil
 		case errors.Is(reason, errBrainLost):
 			s.logger.Warn("和服务端的连接断了：重连")
+			if time.Since(started) < s.timing.BackoffMax { // 刚连上就断（对方接下又马上断）：隔一下再连；断了多久接着算
+				select {
+				case <-ctx.Done():
+				case <-time.After(s.timing.BackoffMin):
+				}
+				continue
+			}
 			offline = offlineState{since: time.Now()}
 		}
 	}

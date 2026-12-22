@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"golang.org/x/sync/semaphore"
@@ -402,14 +403,31 @@ func (s *transcriptionSession) bargeInByVoice(ctx context.Context, speaking bool
 }
 
 // startPlayback：终端开始播放回答。只听唤醒词（打断；会话要了一开口就打断时也听人声），记下播放前醒没醒，播完恢复。
-func (s *transcriptionSession) startPlayback() {
+func (s *transcriptionSession) startPlayback(ctx context.Context) error {
 	s.wake.pauseForPlayback(s.echo.start())
-	s.current = nil
+	err := s.abandonUtterance(ctx)
 	if s.turnDetection.Interrupts() {
 		s.deps.Logger.Info("播放中：听唤醒词和开口（打断）")
-		return
+		return err
 	}
 	s.deps.Logger.Info("播放中：只听唤醒词（打断）")
+	return err
+}
+
+// abandonUtterance 丢掉进行中的句子（没有时什么都不做）：报一个「说完」和空的识别结果。只丢掉不报的话，服务端和终端会一直以为
+// 主人还在说：对话窗口不再到期（之后谁开口都算叫醒时认出的那个人），到点的提醒也开不了口。
+func (s *transcriptionSession) abandonUtterance(ctx context.Context) error {
+	if s.current == nil {
+		return nil
+	}
+	item := s.current.itemID
+	s.current = nil
+	s.deps.Logger.Info("这句不要了：按说完报，结果是空的", "item", item)
+	if err := writeEvent(ctx, s.conn, realtimeproto.InputAudioBufferSpeechStopped{
+		AudioEndMs: int64(s.timeline.now() / samplesPerMs), ItemID: item}); err != nil {
+		return err
+	}
+	return writeEvent(ctx, s.conn, realtimeproto.InputAudioTranscriptionCompleted{ItemID: item})
 }
 
 // stopPlayback：终端播完了，恢复播放前的状态。被打断时已经醒了（wakeUp 里已经不算在播放），这里不用动。
@@ -422,11 +440,11 @@ func (s *transcriptionSession) stopPlayback() {
 }
 
 // sleep 进入休眠：丢掉进行中的句子，重置唤醒词识别。
-func (s *transcriptionSession) sleep() {
+func (s *transcriptionSession) sleep(ctx context.Context) error {
 	s.wake.sleep()
-	s.current = nil
 	s.awakeSpeaker = ""
 	s.deps.Logger.Info("进入休眠")
+	return s.abandonUtterance(ctx)
 }
 
 func (s *transcriptionSession) beginUtterance(ctx context.Context, atSample int) error {
@@ -444,7 +462,15 @@ func (s *transcriptionSession) handleSegment(ctx context.Context, segment Speech
 	case ignore:
 		s.deps.Logger.Info("忽略：haro 自己的声音（播放时开始的语音段）", "start_ms", segment.StartSample/samplesPerMs,
 			"end_ms", end/samplesPerMs, "echo_until_ms", s.echo.until/samplesPerMs)
-		return nil
+		switch {
+		case s.current == nil || s.current.waiting || s.current.startSample >= end: // 没有因为这一段报过「开始说话」
+			return nil
+		case s.current.wake || s.current.bargeIn: // 刚被叫醒、刚打断：等他接着说，等不到就把到这里为止的交出去
+			s.current.endSample = max(s.current.endSample, end)
+			s.current.waiting, s.current.awaitingSpeech = true, true
+			return nil
+		}
+		return s.abandonUtterance(ctx)
 	case cut:
 		s.deps.Logger.Info("语音段开头是 haro 的回声，剪掉", "start_ms", segment.StartSample/samplesPerMs,
 			"echo_until_ms", s.echo.until/samplesPerMs)
@@ -514,13 +540,22 @@ func (s *transcriptionSession) finishUtterance(ctx context.Context) error {
 		"end_ms", current.endSample/samplesPerMs, "after_wake_ms", s.wake.sinceWakeMs(current.startSample), "wake", current.wake)
 	// 唤醒词、打断时混进的回声都不在这里去掉：整句交给服务端，标上「叫醒后的第一句」「打断」，由模型自己分
 	s.deps.Logger.Info("识别完成", "item", current.itemID, "audio", audio.Duration().Round(time.Millisecond),
-		"elapsed", time.Since(started).Round(time.Millisecond), "text", transcript.Text, "language", transcript.Language,
+		"elapsed", time.Since(started).Round(time.Millisecond), "text", s.loggedText(transcript.Text), "language", transcript.Language,
 		"wake", current.wake, "barge_in", current.bargeIn)
 	speaker, checked, failed := s.speakerOf(current.itemID, audio.Data)
 	return writeEvent(ctx, s.conn, realtimeproto.InputAudioTranscriptionCompleted{ItemID: current.itemID,
 		Transcript: transcript.Text, Speaker: speaker, SpeakerChecked: checked, SpeakerCheckFailed: failed,
 		Language: transcript.Language, Wake: current.wake, BargeIn: current.bargeIn,
 		AudioMs: audio.Duration().Milliseconds()})
+}
+
+// loggedText 是识别出来的话写进日志的样子：默认只写有多少字 —— 别的账号的终端、访客说的话也从这里过，看得到日志的人不该看到；
+// 要排查识别时打开（Dependencies.LogText）。
+func (s *transcriptionSession) loggedText(text string) string {
+	if s.deps.LogText {
+		return text
+	}
+	return fmt.Sprintf("（%d 字）", utf8.RuneCountInString(text))
 }
 
 // speakerOf 是这句话是谁说的：这次醒着已经认出了谁就算他（不再比对）；还没认出时比对这句，
@@ -559,13 +594,14 @@ func (s *transcriptionSession) identifySpeaker(itemID string, pcm []byte) (name 
 func (s *transcriptionSession) applyWakeEvent(ctx context.Context, event realtimeproto.ClientEvent) error {
 	switch event.(type) {
 	case realtimeproto.HaroWakeWordSleep:
-		s.sleep()
+		if err := s.sleep(ctx); err != nil {
+			return err
+		}
 	case realtimeproto.HaroWakeWordWake:
 		s.wake.wakeManually()
 		s.deps.Logger.Info("手动唤醒")
 	case realtimeproto.HaroPlaybackStarted:
-		s.startPlayback()
-		return nil
+		return s.startPlayback(ctx)
 	case realtimeproto.HaroPlaybackStopped:
 		s.stopPlayback()
 		return nil

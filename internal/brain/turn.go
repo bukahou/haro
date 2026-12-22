@@ -196,7 +196,9 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 			if answer == "" {
 				answer = interruptedBeforeSpeaking
 			}
-		} else { // 打字：发出去的文字就是看到了；语音没报播到哪（断线、服务端关停）：发给终端的都算听到了，之后才报来的再改
+		} else if played, ok := s.playedAtMostLocked(); ok { // 语音没报播到哪（断线、服务端关停）：按时间最多放到哪，之后才报来的再改
+			answer = heardText(s.spoken, played, record.finalRound())
+		} else { // 打字、没有音箱：发出去的文字就是看到了
 			answer = spokenText(s.spoken, record.finalRound())
 		}
 	case turnFailed:

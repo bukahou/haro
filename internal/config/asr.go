@@ -13,6 +13,8 @@ import (
 // （开发机上的模型目录里都有）。服务端镜像不靠这些默认值：用哪个文件由镜像自己的 ENV 写明，和拷哪个文件写在一起
 // （deploy/server/Dockerfile）。
 type ASRSettings struct {
+	// LogText：识别出来的话写进日志（排查识别用）。平时关着：别的账号、访客说的话也会写进去
+	LogText  bool   `env:"HARO_ASR_LOG_TEXT" envDefault:"false"`
 	Listen   string `env:"HARO_ASR_LISTEN,required,notEmpty"`    // 监听地址，例如 127.0.0.1:59126（只对本机开放）
 	ModelDir string `env:"HARO_ASR_MODEL_DIR,required,notEmpty"` // SenseVoice 模型目录（词表 tokens.txt 也在这里）
 	// SenseVoice 用目录里的哪个模型文件：默认 int8 量化版

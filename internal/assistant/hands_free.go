@@ -95,8 +95,7 @@ func (a *Assistant) playUnprompted(ctx context.Context, window *conversationWind
 	a.busy.Store(false)
 	switch {
 	case interrupted:
-		window.wake()
-		a.logger.Info("👂 打断了，请说")
+		a.interrupted(window)
 	case window.awake:
 		window.restart() // 本来就醒着：从播完开始重新计时
 	default:

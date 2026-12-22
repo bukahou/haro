@@ -149,7 +149,7 @@ func run(settings config.ASRSettings, logger *slog.Logger) error {
 
 	handler := asrserver.NewHandler(asrserver.Dependencies{Transcriber: recognizer,
 		NewVoiceDetector: newDetector, TurnDetector: turnDetector, NewKeywordSpotter: newKeywordSpotter,
-		WakePhrases: wakePhrases, Speakers: speakers, Settings: capabilitySettings(), Logger: logger})
+		WakePhrases: wakePhrases, Speakers: speakers, Settings: capabilitySettings(), LogText: settings.LogText, Logger: logger})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	listener, err := net.Listen("tcp", settings.Listen)

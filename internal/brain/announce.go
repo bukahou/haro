@@ -133,7 +133,13 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	}
 	s.logger.Info("开口结束", "reason", announcement.Reason, "status", done.Status, "outcome", outcomeLabel(outcome))
 	if announcement.Done != nil {
-		announcement.Done(outcome)
+		s.responses.Go(func() { // 声音发出去了不等于听到了：等终端报播完（不挡着接下来的回答）
+			if outcome == AnnouncementSpoken && !s.playedOut() {
+				outcome = AnnouncementDropped
+				s.logger.Warn("终端没播完就断开了：这次开口不算说过", "reason", announcement.Reason)
+			}
+			announcement.Done(outcome)
+		})
 	}
 	s.mu.Lock()
 	var pendingErr error
@@ -145,6 +151,47 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	if pendingErr != nil {
 		s.logger.Warn("开口结束后没能开始回答留着的那句", "err", pendingErr)
 		s.emit(realtimeproto.ErrorEventFor("", pendingErr))
+	}
+}
+
+// audible 判断这台终端现在放不放得出声。
+func (s *Session) audible() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hasSpeaker
+}
+
+// 等终端报播完：隔多久看一次；声音放完之后最多再等多久（到了还没报就当播完了，不反复说同一句）。
+const (
+	playedOutPoll  = 50 * time.Millisecond
+	playedOutSlack = 10 * time.Second
+)
+
+// playedOut 等刚发出去的声音在终端播完（或被主人打断：他听到了开头），返回 true；没播完终端就断开了返回 false。
+func (s *Session) playedOut() bool {
+	s.mu.Lock()
+	var length time.Duration
+	if n := len(s.spoken); n > 0 {
+		length = time.Duration(s.spoken[n-1].endMs) * time.Millisecond
+	}
+	item := s.firstAudioAt
+	s.mu.Unlock()
+	deadline := time.After(length + playedOutSlack)
+	for {
+		s.mu.Lock()
+		finished := !s.audioUnplayed || s.truncateAtMs >= 0 || !s.firstAudioAt.Equal(item) // 播完了、被打断了、已经在说别的了
+		s.mu.Unlock()
+		if finished {
+			return true
+		}
+		select {
+		case <-s.closed:
+			return false
+		case <-deadline:
+			s.logger.Warn("终端一直没报播完：当作播完了")
+			return true
+		case <-time.After(playedOutPoll):
+		}
 	}
 }
 
