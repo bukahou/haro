@@ -47,11 +47,13 @@ const (
 	FieldPayment  = "payment"
 	FieldItems    = "items" // 明细
 	FieldImages   = "images"
+	FieldDue      = "due"  // 要办的期限
+	FieldDone     = "done" // 办没办
 )
 
 // itemFields 是全部（启动时核对每种语言都有名字）。
 var itemFields = []string{FieldTitle, FieldSays, FieldTime, FieldLocation, FieldNotes, FieldRepeat, FieldAlerts, FieldContent, FieldCarry,
-	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages}
+	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages, FieldDue, FieldDone}
 
 // ActionItem 是一次要确认的操作要动的一条。
 type ActionItem struct {

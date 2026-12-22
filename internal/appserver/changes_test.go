@@ -27,6 +27,7 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/reminders"
+	"github.com/bukahou/haro/internal/todos"
 	"github.com/bukahou/haro/internal/tools"
 )
 
@@ -37,6 +38,7 @@ type changesFixture struct {
 	calendar *calendar.Service
 	memory   *memory.Keeper
 	expenses *expenses.Service
+	todos    *todos.Service
 	guest    string // 另一个账号的令牌
 }
 
@@ -75,7 +77,12 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 	images, err := attachments.OpenFiles(t.TempDir())
 	must(err)
 	f.expenses = expenses.NewService(ctx, expenses.Options{Store: books, Images: images, Location: time.Local, Logger: quietLogger, KeepDeleted: 30 * 24 * time.Hour})
+	kept, err := todos.OpenStore(ctx, path)
+	must(err)
+	t.Cleanup(func() { _ = kept.Close() })
+	f.todos = todos.NewService(kept, todos.Options{Location: time.Local, Logger: quietLogger, Phrases: phrases.Say})
 	box, err := tools.NewToolbox(ctx, quietLogger, tools.CalendarTools(f.calendar, time.Local, quietLogger), tools.MemoryTools(f.memory, time.Local, quietLogger),
+		tools.TodoTools(f.todos, true, quietLogger),
 		tools.ReminderTools(calendar.ReminderDesk{Calendar: f.calendar, Scheduler: scheduler}, quietLogger))
 	must(err)
 	t.Cleanup(box.Close)
@@ -582,7 +589,10 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := []string{string(changes.KindEvent), string(changes.KindReminder), string(changes.KindExpense), string(changes.KindMemory)}
+	var kinds []string
+	for _, kind := range contractKinds {
+		kinds = append(kinds, string(kind))
+	}
 	actions := []string{string(changes.ActionCreated), string(changes.ActionUpdated), string(changes.ActionDeleted), string(changes.ActionRestored)}
 	var endings []string
 	for _, ending := range brain.TurnEndings {
@@ -771,5 +781,35 @@ func goldenTurns() map[string][]brain.ConversationTurn {
 			{Seq: 1, Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "你好"}, say("〔开心〕你好呀。")}},
 			turn(2, 0, "terminal", "派个调查", append(tool("c4", "start_research", "{}", nil), say("开始查了。"))...),
 		},
+	}
+}
+
+// 要办的还没写进契约：对话里记了一件，流里、历史里都不给改动卡片（App 不认得这一类），别的卡片照给；最近的改动里没有，按编号也找不到。
+func TestTodoChangesStayOutOfTheContract(t *testing.T) {
+	f := newChangesFixture(t, false,
+		braintest.Call(tools.AddTodoTool, map[string]any{"title": "交电费"}), braintest.Call(tools.RememberTool, map[string]any{"content": "不吃香菜", "source": "owner"}),
+		braintest.Say("记下了。"))
+	_, events := f.stream(t, "voice", f.adminKey.AccessToken, `{"text":"记一下交电费，还有我不吃香菜"}`)
+	streamed := 0
+	for _, event := range events {
+		if event["type"] == "change" {
+			streamed++
+			if kind := event["change"].(map[string]any)["kind"]; kind != "memory" {
+				t.Errorf("流里给了 %v", kind)
+			}
+		}
+	}
+	if cards := f.cards(t, "change", "?blocks=change"); streamed != 1 || len(cards) != 1 || cards[0]["kind"] != "memory" {
+		t.Errorf("流里 %d 张，历史里 %v", streamed, cards)
+	}
+	made, err := f.todos.Changes(t.Context(), "主人", changes.Query{Limit: 5})
+	if err != nil || len(made) != 1 {
+		t.Fatalf("对照：真的记下了：%v %v", made, err)
+	}
+	if status, _ := f.owner(t, "POST", "/api/v1/changes/"+made[0].ID+"/undo", ""); status != 404 {
+		t.Errorf("按编号撤销：%d", status)
+	}
+	if _, page := f.owner(t, "GET", "/api/v1/changes", ""); len(page["changes"].([]any)) != 1 {
+		t.Errorf("最近的改动：%v", page)
 	}
 }

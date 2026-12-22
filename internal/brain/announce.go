@@ -23,8 +23,17 @@ type Announcement struct {
 	Text   string // 要说的话（情绪标记会去掉）
 	// Note 是记进历史时放在前面的一句说明（系统附注，不是主人说的话），例如「到点提醒 #3」
 	Note string
-	// Done 在这句说完、被打断、改成提示音或没能说之后调用一次（在会话的 goroutine 里，不能阻塞）。可以为 nil
+	// Latest 在真的要开口的那一刻调用一次，交回这时该说的话（代替 Text）：排着等主人说完的那会儿，事情可能已经办完了。话是空的就不开口了
+	// （AnnouncementMoot），出错的当没能说。nil = 照 Text 说
+	Latest func() (AnnouncementLine, error)
+	// Done 在这句说完、被打断、改成提示音、没能说或不用说了之后调用一次（在会话的 goroutine 里，不能阻塞）。可以为 nil
 	Done func(AnnouncementOutcome)
+}
+
+// AnnouncementLine 是要说的话。FromOutside：里面有字是模型看得到别人写的内容时写下的，记进历史后那一轮算看过别人写的内容。
+type AnnouncementLine struct {
+	Text        string
+	FromOutside bool
 }
 
 // AnnouncementOutcome 是一次开口的结果。
@@ -37,6 +46,8 @@ const (
 	AnnouncementChimed
 	// AnnouncementDropped：没能说：会话在开口之前关了，或者合成失败、提示音也没发出去。可以之后再试
 	AnnouncementDropped
+	// AnnouncementMoot：轮到开口时已经不用说了（见 Announcement.Latest）
+	AnnouncementMoot
 )
 
 // maxQueuedAnnouncements：一台终端最多排着几句等开口（同一时刻几条提醒到点）。再多的交不出去，由调度那边按没送到处理。
@@ -86,6 +97,19 @@ func (s *Session) startAnnouncementLocked() {
 
 // runAnnouncement 开口说一句：和回答一样恰好一个 response.created（带上为什么开口）和一个 response.done。
 func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement) {
+	defer s.afterAnnouncement()
+	outside := OutsideUnknown
+	if announcement.Latest != nil {
+		line, err := announcement.Latest()
+		if err != nil || line.Text == "" {
+			s.skipAnnouncement(announcement, err)
+			return
+		}
+		announcement.Text = line.Text
+		if line.FromOutside {
+			outside = OutsideWasSeen
+		}
+	}
 	s.emit(realtimeproto.ResponseCreated{Unprompted: announcement.Reason})
 	s.beginResponse("")
 	conversation := s.parts.Conversations.Conversation(announcement.Person)
@@ -112,7 +136,7 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	s.answerRound = 0
 	s.mu.Unlock()
 	if spokeAny {
-		s.rememberTurn(noOpenTurn, ConversationTurn{At: time.Now(), Ending: ending, Messages: []ChatMessage{
+		s.rememberTurn(noOpenTurn, ConversationTurn{At: time.Now(), Ending: ending, OutsideSeen: outside, Messages: []ChatMessage{
 			{Role: RoleUser, Text: situationHeading + announcement.Note, Synthetic: true},
 			{Role: RoleAssistant, Text: heard, StandIn: unheard},
 		}}, 0, false) // 主动开口不请求模型：没有用量，也不算没报
@@ -147,6 +171,26 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 			announcement.Done(outcome)
 		})
 	}
+}
+
+// skipAnnouncement：轮到开口时不用说了，或者没问到该说什么（err）。什么都没发给终端。
+func (s *Session) skipAnnouncement(announcement Announcement, err error) {
+	outcome := AnnouncementMoot
+	if err != nil {
+		outcome = AnnouncementDropped
+		s.logger.Warn("没问到这会儿该说什么：这次不开口", "reason", announcement.Reason, "err", err)
+	}
+	s.mu.Lock()
+	s.cancelResponse()
+	s.cancelResponse, s.announcing = nil, false
+	s.mu.Unlock()
+	if announcement.Done != nil {
+		announcement.Done(outcome)
+	}
+}
+
+// afterAnnouncement 在一次开口结束以后，接着做等着的事。
+func (s *Session) afterAnnouncement() {
 	s.mu.Lock()
 	var pendingErr error
 	if s.autoRespond {
@@ -220,6 +264,8 @@ func outcomeLabel(outcome AnnouncementOutcome) string {
 		return "说出来了"
 	case AnnouncementChimed:
 		return "合成用不了，播了提示音"
+	case AnnouncementMoot:
+		return "不用说了"
 	default:
 		return "没能说"
 	}

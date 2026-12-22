@@ -12,7 +12,7 @@ import (
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
-// 连接器、后台调查、记账的库打不开时只关掉那一块，别的照常；对话、记事（日程、提醒）、账号、花费的库打不开照旧不启动。
+// 连接器、后台调查、记账的库打不开时只关掉那一块，别的照常；对话、记事（日程、提醒、要办的）、账号、花费的库打不开照旧不启动。
 
 // featureLabels 是单独关掉的几块给人（和模型）看的名字。
 var featureLabels = map[appapi.UnavailableFeature]string{

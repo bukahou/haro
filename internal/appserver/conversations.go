@@ -252,6 +252,9 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 			}
 			if w.cards {
 				for _, ref := range message.Changes {
+					if !inContract(ref) {
+						continue
+					}
 					change := w.changes.card(ctx, ref)
 					reply.Reply = append(reply.Reply, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeChange, Change: &change})
 				}
@@ -453,6 +456,9 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.T
 		case event, open := <-turn.Events():
 			if !open {
 				return
+			}
+			if event.Type == chat.EventCard && event.Card.Kind == brain.CardChange && !inContract(event.Card.Change) {
+				continue
 			}
 			data, err := json.Marshal(writer.event(r.Context(), event))
 			if err != nil {

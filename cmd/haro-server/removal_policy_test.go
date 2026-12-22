@@ -29,6 +29,10 @@ var removalCases = map[string]func(t *testing.T, owner context.Context, kit tool
 		expense := mustCall(t, owner, kit, tools.AddExpenseTool, map[string]any{"amount": "300", "currency": "JPY", "what": "咖啡"})
 		return map[string]any{"id": dig(expense, "expense", "id")}
 	},
+	tools.DeleteTodosTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		todo := mustCall(t, owner, kit, tools.AddTodoTool, map[string]any{"title": "交电费", "due": "2099-01-01"})
+		return map[string]any{"ids": []any{dig(todo, "todo", "id")}}
+	},
 	tools.UndoChangeTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any { // 撤销一次新增 = 删掉它
 		mustCall(t, owner, kit, tools.RememberTool, map[string]any{"content": "车停在 C3", "source": "model"})
 		latest := mustCall(t, owner, kit, tools.ListChangesTool, nil)["changes"].([]any)[0]
@@ -49,6 +53,9 @@ var askedChangeCases = map[string]func(t *testing.T, owner context.Context, kit 
 	},
 	tools.UpdateReminderTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
 		return map[string]any{"id": removalCases[tools.CancelReminderTool](t, owner, kit)["ids"].([]any)[0], "text": "不用喝水了。"}
+	},
+	tools.UpdateTodoTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		return map[string]any{"id": removalCases[tools.DeleteTodosTool](t, owner, kit)["ids"].([]any)[0], "due": "2099-01-02"}
 	},
 	tools.UpdateExpenseTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
 		return map[string]any{"id": removalCases[tools.DeleteExpenseTool](t, owner, kit)["id"], "amount": "3000"}
@@ -100,7 +107,7 @@ func TestRemovalToolsAskOnlyWhenNeeded(t *testing.T) {
 }
 
 // 不删东西的这几个（记住、改）：平常直接做，删得多不多都不影响；看过别人写的内容的先问（写明动哪一条、改成什么），什么都没做；
-// 没认出本人的不做。记日程、定提醒、记账、恢复看过了也不问：清单里别的会改东西的工具都不问。
+// 没认出本人的不做。记日程、定提醒、记账、记要办的、打勾、恢复看过了也不问：清单里别的会改东西的工具都不问。
 func TestChangesAskOnlyAfterOutsideContent(t *testing.T) {
 	kit := fullTooling(t)
 	owner := speaking(t, "主人")
@@ -133,7 +140,8 @@ func TestChangesAskOnlyAfterOutsideContent(t *testing.T) {
 			t.Errorf("%s：没看过别人写的内容，直接做：%v", name, err)
 		}
 	}
-	for _, name := range []string{tools.AddCalendarEventTool, tools.SetReminderTool, tools.AddExpenseTool, tools.RestoreMemoryTool, tools.RestoreReminderTool} {
+	for _, name := range []string{tools.AddCalendarEventTool, tools.SetReminderTool, tools.AddExpenseTool, tools.RestoreMemoryTool, tools.RestoreReminderTool,
+		tools.AddTodoTool, tools.CompleteTodosTool} {
 		if marked[name] {
 			t.Errorf("%s 不用问", name)
 		}

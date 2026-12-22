@@ -11,35 +11,48 @@ import (
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/reminders"
+	"github.com/bukahou/haro/internal/todos"
 )
 
-// startReminders 打开提醒的存储（和记事本同一个库文件：HARO_NOTES_DB）、日历（同一个库文件），把原来的提醒收编成日程，
-// 再起调度循环（挂在日程上的提醒下一次到点问日历：先接上日历再跑）。到点的提醒交给 notices
+// timekeeping 是到点会说话的几样：提醒、日历、要办的，都在 HARO_NOTES_DB 这个库文件里，共用一个调度。
+type timekeeping struct {
+	scheduler *reminders.Scheduler
+	calendar  *calendar.Service
+	todos     *todos.Service
+	stop      func() error // 先等调度循环退出，再关库
+}
+
+// startReminders 打开提醒的存储（和记事本同一个库文件：HARO_NOTES_DB）、日历、要办的（同一个库文件），把原来的提醒收编成日程，
+// 再起调度循环（挂在日程上的提醒下一次到点问日历、到期没办的问要办的：先接上再跑）。到点的提醒交给 notices
 // （这个人最近说话的那台终端）说出来；有终端连上时叫醒调度（等着终端的提醒可以补说了）。
-// 返回的 stop 先等调度循环退出，再关库。
-func startReminders(ctx context.Context, settings config.ServerSettings, notices *brain.NoticeHub,
-	logger *slog.Logger) (*reminders.Scheduler, *calendar.Service, func() error, error) {
+func startReminders(ctx context.Context, settings config.ServerSettings, notices *brain.NoticeHub, logger *slog.Logger) (timekeeping, error) {
 	store, err := reminders.OpenSQLite(ctx, settings.NotesDB)
 	if err != nil {
-		return nil, nil, nil, err
+		return timekeeping{}, err
 	}
 	scheduler := reminders.NewScheduler(store, notices, reminders.SchedulerOptions{}, logger)
 	phrases, err := brain.LoadPhrases(settings.PhrasesFile)
 	if err != nil {
-		return nil, nil, nil, err
+		return timekeeping{}, err
 	}
 	events, err := calendar.OpenStore(ctx, settings.NotesDB)
 	if err != nil {
-		return nil, nil, nil, err
+		return timekeeping{}, err
 	}
 	calendarService := calendar.NewService(events, calendarOptions(settings, scheduler, phrases.Say, logger))
 	scheduler.UseEvents(calendarService)
 	if err := calendarService.Adopt(ctx); err != nil {
-		return nil, nil, nil, fmt.Errorf("把原来的提醒收编成日程: %w", err)
+		return timekeeping{}, fmt.Errorf("把原来的提醒收编成日程: %w", err)
 	}
 	if err := calendarService.Reconcile(ctx); err != nil { // 核对不了不耽误启动：已经挂着的照样响
 		logger.Error("核对日程的提醒出错", "err", err)
 	}
+	todoStore, err := todos.OpenStore(ctx, settings.NotesDB)
+	if err != nil {
+		return timekeeping{}, err
+	}
+	todoService := todos.NewService(todoStore, todoOptions(settings, scheduler.Location(), phrases.Say, logger))
+	scheduler.UseNags(todoService)
 	notices.OnTerminalJoined(scheduler.Poke)
 	running := make(chan struct{})
 	go func() {
@@ -47,16 +60,25 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 		scheduler.Run(ctx) // ctx 随退出信号结束
 	}()
 	logger.Info("提醒已开启", "catch_up_window", reminders.CatchUpWindow, "max_active_per_person", reminders.MaxActivePerPerson,
-		"zone", scheduler.Location().String())
+		"zone", scheduler.Location().String(), "todo_nags_per_day", len(settings.TodoNagTimes))
 	stop := func() error {
 		select {
 		case <-running:
 		case <-time.After(shutdownReminders):
 			logger.Warn("提醒的调度没在期限内停下：照样关库", "timeout", shutdownReminders)
 		}
-		return errors.Join(store.Close(), events.Close())
+		return errors.Join(store.Close(), events.Close(), todoStore.Close())
 	}
-	return scheduler, calendarService, stop, nil
+	return timekeeping{scheduler: scheduler, calendar: calendarService, todos: todoService, stop: stop}, nil
+}
+
+// todoOptions 是要办的部件和部署的配置（到期那天几点催、安静时段）。
+func todoOptions(settings config.ServerSettings, location *time.Location, phrases todos.Phrases, logger *slog.Logger) todos.Options {
+	options := todos.Options{Phrases: phrases, Quiet: quietHours(settings), Location: location, Logger: logger}
+	for _, at := range settings.TodoNagTimes {
+		options.NagTimes = append(options.NagTimes, time.Duration(at))
+	}
+	return options
 }
 
 // calendarOptions 是日历的部件和部署的配置（默认提醒、找撞车的范围）。

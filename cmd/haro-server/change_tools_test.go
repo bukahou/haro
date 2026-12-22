@@ -178,7 +178,7 @@ func TestOnlyTheOwnerChangesThings(t *testing.T) {
 // 错标成只读，这里会失败）；对照：本人调同一个工具不会因为「没认出本人」被拒。
 func TestEveryChangingToolListensOnlyToTheOwner(t *testing.T) {
 	kit := fullTooling(t)
-	readOnlyTools := []string{tools.ListCalendarTool, tools.ListRemindersTool, tools.RecallTool, tools.ListMemoriesTool, tools.FindExpensesTool,
+	readOnlyTools := []string{tools.ListCalendarTool, tools.ListRemindersTool, tools.ListTodosTool, tools.RecallTool, tools.ListMemoriesTool, tools.FindExpensesTool,
 		tools.ListChangesTool, tools.WeatherTool, tools.WebSearchTool, tools.ReadWebPagesTool, research.StatusTool}
 	for label, ctx := range map[string]context.Context{
 		"算不出声纹，沿用上一句的人": brain.WithSpeaker(t.Context(), "主人"),

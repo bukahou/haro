@@ -42,6 +42,7 @@ import (
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/telemetry"
 	"github.com/bukahou/haro/internal/terminaltools"
+	"github.com/bukahou/haro/internal/todos"
 	"github.com/bukahou/haro/internal/tools"
 	"github.com/bukahou/haro/internal/vision"
 	"github.com/bukahou/haro/internal/weather"
@@ -214,6 +215,7 @@ type tooling struct {
 	household    *household.Service       // 每个账号的主人资料、家的位置、节假日（大脑、天气、App 都从这里取）
 	places       *weather.OpenMeteoClient // 搜地名（App 设家的位置用）；天气那组工具关着时为 nil
 	calendar     *calendar.Service        // 日历；提醒那组工具关着时为 nil
+	todos        *todos.Service           // 要办的；提醒那组工具关着时为 nil
 	connectors   *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
 	expenses     *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
 	// closed 是库打不开、单独关掉的几块（上面对应的那个字段是 nil）
@@ -265,18 +267,19 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		kit.briefers = append(kit.briefers, keeper) // 常驻记忆：每轮附在情况说明里
 	}
 	if settings.ToolGroupOn(config.ToolGroupReminders) {
-		scheduler, calendarService, stopReminders, err := startReminders(ctx, settings, kit.notices, logger)
+		kept, err := startReminders(ctx, settings, kit.notices, logger)
 		if err != nil {
 			return kit, err
 		}
-		shutdown.add("提醒", stopReminders)
-		kit.calendar = calendarService
-		kit.personData = append(kit.personData, accounts.NamedData{Name: dataReminders, Data: scheduler},
-			accounts.NamedData{Name: dataCalendar, Data: calendarService})
+		shutdown.add("提醒", kept.stop)
+		kit.calendar, kit.todos = kept.calendar, kept.todos
+		kit.personData = append(kit.personData, accounts.NamedData{Name: dataReminders, Data: kept.scheduler},
+			accounts.NamedData{Name: dataCalendar, Data: kept.calendar}, accounts.NamedData{Name: dataTodos, Data: kept.todos})
 		// 语音的提醒工具接在日历上：定提醒同时建日程（App 里看得到）；「查日程」给模型
-		builtins = append(builtins, tools.ReminderTools(calendar.ReminderDesk{Calendar: calendarService, Scheduler: scheduler}, logger),
-			tools.CalendarTools(calendarService, scheduler.Location(), logger))
-		kit.briefers = append(kit.briefers, scheduler) // 错过的提醒：主人下次开口时告诉他
+		builtins = append(builtins, tools.ReminderTools(calendar.ReminderDesk{Calendar: kept.calendar, Scheduler: kept.scheduler}, logger),
+			tools.CalendarTools(kept.calendar, kept.scheduler.Location(), logger),
+			tools.TodoTools(kept.todos, len(settings.TodoNagTimes) > 0, logger))
+		kit.briefers = append(kit.briefers, kept.scheduler, kept.todos) // 错过的提醒（主人下次开口时告诉他）；今天到期、过期没办的
 	}
 	if settings.ToolGroupOn(config.ToolGroupWeather) { // 天气：Open-Meteo 为主（备用按 HARO_WEATHER_BACKUP）；都不用密钥
 		openMeteo := weather.NewOpenMeteoClient(settings.WeatherForecastURL, settings.WeatherGeocodingURL, weatherHTTP)
@@ -385,10 +388,14 @@ func (kit tooling) changeSources(settings config.ServerSettings) []changes.Sourc
 	if !settings.ToolGroupOn(config.ToolGroupExpenses) { // 记账给 App 用时，这组工具可以关着
 		kit.expenses = nil
 	}
-	return kit.appChangeSources()
+	sources := kit.appChangeSources()
+	if kit.todos != nil {
+		sources = append(sources, kit.todos)
+	}
+	return sources
 }
 
-// appChangeSources 是 App 的接口看得到、撤得了的几块（库打不开单独关掉的不在里面）。
+// appChangeSources 是 App 的接口看得到、撤得了的几块（库打不开单独关掉的不在里面）。要办的还没写进契约，不在里面。
 func (kit tooling) appChangeSources() []changes.Source {
 	var sources []changes.Source
 	if kit.calendar != nil {

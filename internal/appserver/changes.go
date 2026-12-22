@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +26,14 @@ type Changes interface {
 	Change(ctx context.Context, person, id string) (changes.Change, error)
 	UndoChange(ctx context.Context, person, id string) (changes.Change, error)
 	RedoChange(ctx context.Context, person, id string) (changes.Change, error)
+}
+
+// contractKinds 是契约里有的几类改动。别的（要办的）写进契约之前不给 App：它不认得的话整页打不开。
+var contractKinds = []changes.Kind{changes.KindEvent, changes.KindReminder, changes.KindExpense, changes.KindMemory}
+
+// inContract 判断对话里记着的一次改动能不能给 App。
+func inContract(ref brain.ChangeRef) bool {
+	return slices.Contains(contractKinds, changes.Kind(ref.Kind))
 }
 
 // changeWriter 把 person 的改动写成给 App 的样子；一次请求建一个（分类的名字只查一次）。

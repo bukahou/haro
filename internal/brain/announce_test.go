@@ -396,3 +396,74 @@ func TestAnnouncementNeedsAnAudibleTerminal(t *testing.T) {
 		t.Errorf("没播完就断开：%s", outcomeLabel(outcome))
 	}
 }
+
+// 话到真的开口那一刻才定（Latest）：排着的时候不问；问到的是空的就不开口，也不记进历史，后面排着的照样说；没问到的当没能说。
+func TestAnnouncementIsDecidedWhenSpeaking(t *testing.T) {
+	hub := NewNoticeHub()
+	s := newAnnounceSession(t, hub, textSynth{})
+	_ = s.Send(t.Context(), realtimeproto.HaroPlaybackStarted{}) // 在播：都排着
+	line, asked := AnnouncementLine{Text: "今天要办的有 2 件。"}, make(chan struct{}, 3)
+	moot, failed, spoken := make(outcomes, 1), make(outcomes, 1), make(outcomes, 1)
+	hub.Announce(Announcement{Person: "主人", Done: moot.done, Latest: func() (AnnouncementLine, error) { asked <- struct{}{}; return AnnouncementLine{}, nil }})
+	hub.Announce(Announcement{Person: "主人", Done: failed.done, Latest: func() (AnnouncementLine, error) {
+		asked <- struct{}{}
+		return line, errors.New("database is locked")
+	}})
+	hub.Announce(Announcement{Person: "主人", Note: "到点的催办", Text: "排着的时候的话", Done: spoken.done,
+		Latest: func() (AnnouncementLine, error) { asked <- struct{}{}; return line, nil }})
+	noEvent(t, s, "终端在播")
+	if len(asked) != 0 {
+		t.Fatal("还没开口就问了")
+	}
+	line = AnnouncementLine{Text: "今天要办一件事：还书。", FromOutside: true} // 排着的这会儿办完了一件
+	_ = s.Send(t.Context(), realtimeproto.HaroPlaybackStopped{})
+	if outcome := moot.wait(t); outcome != AnnouncementMoot {
+		t.Errorf("不用说了的：%s", outcomeLabel(outcome))
+	}
+	if outcome := failed.wait(t); outcome != AnnouncementDropped {
+		t.Errorf("没问到的：%s", outcomeLabel(outcome))
+	}
+	if _, ok := nextEvent(t, s).(realtimeproto.ResponseCreated); !ok {
+		t.Fatal("第三句应开口（前两句什么都不发）")
+	}
+	if delta, ok := nextEvent(t, s).(realtimeproto.ResponseOutputAudioTranscriptDelta); !ok || delta.Delta != "今天要办一件事：还书。" {
+		t.Errorf("说的应是这时的话：%+v", delta)
+	}
+	for {
+		if _, done := nextEvent(t, s).(realtimeproto.ResponseDone); done {
+			break
+		}
+	}
+	reportPlayed(t, s)
+	if outcome := spoken.wait(t); outcome != AnnouncementSpoken {
+		t.Errorf("结果：%s", outcomeLabel(outcome))
+	}
+	turns := s.parts.Conversations.Conversation("主人").history
+	if len(turns) != 1 || !turns[0].SawOutsideContent() {
+		t.Errorf("只记说出来的那句，标着看过别人写的内容：%+v", turns)
+	}
+}
+
+// 说到一半被主人打断：算说过了（他听到了开头），不再说一遍。
+func TestInterruptedAnnouncementCountsAsSpoken(t *testing.T) {
+	hub := NewNoticeHub()
+	s := newAnnounceSession(t, hub, textSynth{})
+	results := make(outcomes, 1)
+	hub.Announce(Announcement{Person: "主人", Note: "到点的催办", Done: results.done,
+		Latest: func() (AnnouncementLine, error) {
+			return AnnouncementLine{Text: "今天要办的有 2 件：交电费、还书。"}, nil
+		}})
+	for {
+		if _, done := nextEvent(t, s).(realtimeproto.ResponseDone); done {
+			break
+		}
+	}
+	for _, event := range []realtimeproto.ClientEvent{realtimeproto.HaroPlaybackStarted{}, realtimeproto.ConversationItemTruncate{AudioEndMs: 1}} {
+		if err := s.Send(t.Context(), event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if outcome := results.wait(t); outcome != AnnouncementSpoken {
+		t.Errorf("结果：%s", outcomeLabel(outcome))
+	}
+}

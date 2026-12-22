@@ -181,8 +181,8 @@ func (l *Log) checkTargets(ctx context.Context, tx *sql.Tx, change *Change, redo
 	return nil
 }
 
-// goneItem：这次改动留着的东西，现在都没了时返回其中一条，不然返回 nil。这次新建了的只看新建的几条（只改这一次时另建的那条
-// 删掉了就算，原来的系列还在），没有新建的看改过的。
+// goneItem：这次改动留着的东西，现在都没了时返回其中一条，不然返回 nil。主要的那条是这次新建的，只看新建的几条（只改这一次时另建的
+// 那条删掉了就算，原来的系列还在）；不是的都看（打勾时跟着出来的下一次删掉了，打勾的那条还在，不算没了）。
 func goneItem(items []Item) *Item {
 	var kept, created []*Item
 	for i := range items {
@@ -193,7 +193,7 @@ func goneItem(items []Item) *Item {
 			}
 		}
 	}
-	if len(created) > 0 {
+	if len(created) > 0 && items[0].Before == nil {
 		kept = created
 	}
 	if len(kept) == 0 || slices.ContainsFunc(kept, func(item *Item) bool { return item.Current != nil }) {

@@ -20,13 +20,13 @@ import (
 // （名字是 person_data.go 的常量，组装时以 accounts.NamedData{Name: <常量> 登记），要么写明为什么不删。
 func TestPersonDataCoverage(t *testing.T) {
 	registered := map[string]string{ // 包 → 登记用的常量
-		"notes": "dataMemory", "reminders": "dataReminders", "calendar": "dataCalendar", "research": "dataResearch",
+		"notes": "dataMemory", "reminders": "dataReminders", "calendar": "dataCalendar", "todos": "dataTodos", "research": "dataResearch",
 		"conversationstore": "dataConversations", "expenses": "dataExpenses", "connectors": "dataConnectors",
 	}
 	kept := map[string]string{
 		"accounts": "账号库自己：资料、家、终端、令牌随账号删（外键）",
 		"spending": "花费账本：费用记录（谁确认过提高上限），不是个人内容",
-		"changes":  "改动记录在记忆、日程、账目各自的库里，跟着那一处一起删（各模块有测试）",
+		"changes":  "改动记录在记忆、日程、要办的、账目各自的库里，跟着那一处一起删（各模块有测试）",
 	}
 	files, err := filepath.Glob("../../internal/*/migrations/*.sql")
 	if err != nil || len(files) == 0 {
@@ -89,7 +89,7 @@ func TestChangeRecordsAreErasedWithTheirStore(t *testing.T) {
 		opened[pkg] = opened[pkg] || strings.Contains(string(data), "changes.Schema")
 		erased[pkg] = erased[pkg] || strings.Contains(string(data), "changes.EraseStatements")
 	}
-	if !opened["notes"] || !opened["calendar"] || !opened["expenses"] { // 阳性对照
+	if !opened["notes"] || !opened["calendar"] || !opened["expenses"] || !opened["todos"] { // 阳性对照
 		t.Fatalf("没认出带改动记录的存储：%v", opened)
 	}
 	for pkg := range opened {

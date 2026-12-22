@@ -61,6 +61,8 @@ type Scheduler struct {
 	// unrecorded：说出来了、「说过了」还没写进库的（盘满、库只读）：之后只补写，不再开口
 	unrecorded map[int64]spokenRecord
 
+	nags nagDesk // 要办的到期那天催（UseNags 之后才有）
+
 	cuts brain.BriefingCuts // 附上「错过了」的那一轮被主人打断了几次：被打断后最多再附上一次
 }
 
@@ -325,7 +327,7 @@ func (s *Scheduler) Now() time.Time { return s.now() }
 // Run 到点开口，直到 ctx 结束。服务端重启后先把到了点的处理掉（CatchUpWindow 以内的补说，更早的记成错过）。
 func (s *Scheduler) Run(ctx context.Context) {
 	for {
-		sleep := s.handleDue(ctx)
+		sleep := min(s.handleDue(ctx), s.handleNags(ctx))
 		timer := time.NewTimer(sleep)
 		select {
 		case <-ctx.Done():

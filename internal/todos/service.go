@@ -1,0 +1,315 @@
+package todos
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/quiethours"
+)
+
+// Phrases 给出到点说的固定的话（brain.Phrases.Say）。
+type Phrases func(language, key string, values map[string]string) string
+
+// Service 是要办的。每次改动都在一个事务里先读再写，可以并发使用。
+type Service struct {
+	store    *Store
+	log      *changes.Log
+	phrases  Phrases
+	nagTimes []time.Duration
+	quiet    quiethours.Hours
+	location *time.Location
+	now      func() time.Time
+	logger   *slog.Logger
+}
+
+// Options 是要办的部件。
+type Options struct {
+	Phrases  Phrases
+	NagTimes []time.Duration  // 到期那天几点催（从 0 点起多久）；空 = 不催
+	Quiet    quiethours.Hours // 安静时段：落在里面的推到它结束
+	Location *time.Location   // 「今天」按哪个时区；nil = time.Local
+	Now      func() time.Time
+	Logger   *slog.Logger
+}
+
+// NewService 建要办的。
+func NewService(store *Store, opts Options) *Service {
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Service{store: store, phrases: opts.Phrases, nagTimes: slices.Sorted(slices.Values(opts.NagTimes)), quiet: opts.Quiet,
+		location: cmp.Or(opts.Location, time.Local), now: now, logger: opts.Logger.With("component", "todos"),
+		log: changes.NewLog(store.db, now, []changes.Kind{changes.KindTodo}, changes.Register(todoItem, changes.Subject[todoState](todoSubject{now})))}
+}
+
+// Location 是「今天」按哪个时区算。
+func (s *Service) Location() *time.Location { return s.location }
+
+// StandingOf 是一件现在算哪一种（今天、过期……）。
+func (s *Service) StandingOf(t Todo) Standing { return t.StandingAt(s.now(), s.location) }
+
+func (s *Service) moment() time.Time { return s.now().UTC().Truncate(time.Second) }
+
+// Input 是记一件要办的。
+type Input struct {
+	Title, Notes string
+	Due          Deadline // 零值 = 没有期限
+	Rule         string   // 重复的：RRULE 一行，从 Due 这一次起；空 = 不重复
+	Source       string
+	Language     string
+	FromOutside  bool // 见 Todo.FromOutside
+}
+
+// Add 记一件。
+func (s *Service) Add(ctx context.Context, person string, input Input) (Todo, error) {
+	now := s.moment()
+	todo := Todo{Person: person, Title: input.Title, Notes: input.Notes, Due: input.Due, Repeat: Repeat{Rule: input.Rule}, Source: input.Source,
+		Language: input.Language, FromOutside: input.FromOutside, CreatedAt: now, UpdatedAt: now}
+	if err := todo.normalize(); err != nil {
+		return Todo{}, err
+	}
+	var err error
+	if todo.Repeat, err = repeatFrom(input.Rule, todo.Due, s.location, now); err != nil {
+		return Todo{}, err
+	}
+	err = s.change(ctx, person, changes.ActionCreated, func(tx *sql.Tx, recorder *changes.Recorder) error {
+		open, err := countOpen(ctx, tx, person)
+		if err != nil {
+			return err
+		}
+		if open >= MaxOpenPerPerson {
+			return ErrFull
+		}
+		todo.ID, err = create(ctx, tx, recorder, todo)
+		return err
+	})
+	if err != nil {
+		return Todo{}, err
+	}
+	return todo, nil
+}
+
+// create 存一件新的，记进这次改动。
+func create(ctx context.Context, tx *sql.Tx, recorder *changes.Recorder, todo Todo) (int64, error) {
+	id, err := insertTodo(ctx, tx, todo)
+	if err == nil {
+		recorder.WatchNew(todoItem, strconv.FormatInt(id, 10))
+	}
+	return id, err
+}
+
+// change 做一次改动（person 改自己的），连同改动记录一个事务。
+func (s *Service) change(ctx context.Context, person string, action changes.Action, run func(tx *sql.Tx, recorder *changes.Recorder) error) error {
+	_, err := s.log.Do(ctx, func(tx *sql.Tx, recorder *changes.Recorder) (changes.About, error) {
+		return changes.About{Person: person, Actor: person, Kind: changes.KindTodo, Action: action}, run(tx, recorder)
+	})
+	return err
+}
+
+// watched 取 person 的一件、说一声要动它。
+func watched(ctx context.Context, tx *sql.Tx, recorder *changes.Recorder, person string, id int64) (Todo, error) {
+	todo, err := getTodo(ctx, tx, person, id)
+	if err != nil {
+		return Todo{}, err
+	}
+	return todo, recorder.Watch(ctx, todoItem, strconv.FormatInt(id, 10))
+}
+
+// Get 是 person 的一件（删了的当成没有）。
+func (s *Service) Get(ctx context.Context, person string, id int64) (Todo, error) {
+	return getTodo(ctx, s.store.db, person, id)
+}
+
+// Open 是 person 没办的，先到期的在前，没有期限的在最后。
+func (s *Service) Open(ctx context.Context, person string) ([]Todo, error) {
+	list, err := s.store.open(ctx, person)
+	slices.SortFunc(list, byDue(s.location))
+	return list, err
+}
+
+// Done 是 person 办完的，最近办完的在前，最多 limit 件；before 是上一页最后一件的编号（0 = 从最近的开始）。
+func (s *Service) Done(ctx context.Context, person string, before int64, limit int) ([]Todo, error) {
+	return s.store.done(ctx, person, before, limit)
+}
+
+// Patch 是只改其中几项：nil = 不动。
+type Patch struct {
+	Title, Notes *string
+	// Due：零值 = 去掉期限。重复的只给它、不给 Rule = 只挪这一次，下一次照原来的规则；和 Rule 一起给 = 以后都从这一次起
+	Due         *Deadline
+	Rule        *string // 空串 = 不再重复
+	FromOutside bool    // 这次给的字可能来自别人写的内容（见 Todo.FromOutside）
+	ByOwner     bool    // 主人自己在 App 里打的字：改过以后就是他自己的了
+}
+
+// Edit 改 person 的一件，返回改完的样子。办完了的只能改标题、备注（ErrDone）。
+func (s *Service) Edit(ctx context.Context, person string, id int64, patch Patch) (Todo, error) {
+	var updated Todo
+	err := s.change(ctx, person, changes.ActionUpdated, func(tx *sql.Tx, recorder *changes.Recorder) error {
+		original, err := watched(ctx, tx, recorder, person, id)
+		if err != nil {
+			return err
+		}
+		if updated, err = s.patched(original, patch); err != nil {
+			return err
+		}
+		return updateTodo(ctx, tx, updated)
+	})
+	if err != nil {
+		return Todo{}, err
+	}
+	return updated, nil
+}
+
+// Preview 是照 Edit 改会变成什么样（什么都不动）。
+func (s *Service) Preview(ctx context.Context, person string, id int64, patch Patch) (before, after Todo, err error) {
+	if before, err = s.Get(ctx, person, id); err != nil {
+		return Todo{}, Todo{}, err
+	}
+	after, err = s.patched(before, patch)
+	return before, after, err
+}
+
+func (s *Service) patched(original Todo, patch Patch) (Todo, error) {
+	if original.Done() && (patch.Due != nil || patch.Rule != nil) {
+		return Todo{}, ErrDone
+	}
+	updated := original
+	if patch.Title != nil {
+		updated.Title = *patch.Title
+	}
+	if patch.Notes != nil {
+		updated.Notes = *patch.Notes
+	}
+	if patch.Due != nil {
+		updated.Due = *patch.Due
+	}
+	rule := patch.Rule
+	if rule != nil && *rule == original.Repeat.Rule && updated.Due.Equal(original.Due) { // 原样又交了一遍：不从头数
+		rule = nil
+	}
+	if rule != nil {
+		updated.Repeat = Repeat{Rule: *rule}
+	}
+	if err := updated.normalize(); err != nil {
+		return Todo{}, err
+	}
+	if rule != nil {
+		var err error
+		if updated.Repeat, err = repeatFrom(*rule, updated.Due, s.location, s.now()); err != nil {
+			return Todo{}, err
+		}
+	}
+	if updated.Title != original.Title || updated.Notes != original.Notes {
+		updated.FromOutside = !patch.ByOwner && (original.FromOutside || patch.FromOutside)
+	}
+	updated.UpdatedAt = s.moment()
+	return updated, nil
+}
+
+// Completion 是打了勾的一件；Next 是跟着出来的下一次（不重复的、到头了的为 nil）。
+type Completion struct {
+	Todo Todo
+	Next *Todo
+}
+
+// Complete 打勾。重复的按规则出下一次（过期了好几次的，直接是还没过去的那一次），两条是一次改动。已经办完的 ErrDone。
+func (s *Service) Complete(ctx context.Context, person string, id int64) (Completion, error) {
+	var out Completion
+	err := s.change(ctx, person, changes.ActionUpdated, func(tx *sql.Tx, recorder *changes.Recorder) error {
+		todo, err := watched(ctx, tx, recorder, person, id)
+		if err != nil {
+			return err
+		}
+		if todo.Done() {
+			return ErrDone
+		}
+		now := s.moment()
+		todo.DoneAt, todo.UpdatedAt = now, now
+		if err := updateTodo(ctx, tx, todo); err != nil {
+			return err
+		}
+		out.Todo = todo
+		next, ok, err := todo.next(now, s.location)
+		if err != nil || !ok {
+			return err
+		}
+		if _, err := nextOf(ctx, tx, id); !errors.Is(err, ErrNotFound) { // 下一次已经在了（删掉的又找回来）：不再出一条
+			return err
+		}
+		if next.ID, err = create(ctx, tx, recorder, next); err != nil {
+			return err
+		}
+		out.Next = &next
+		return nil
+	})
+	if err != nil {
+		return Completion{}, err
+	}
+	return out, nil
+}
+
+// Reopen 取消打勾。重复的把打勾时出来的下一次收回去；下一次已经改过、办完了的取消不了（ErrNextMoved），免得把那些丢掉。没办完的 ErrNotDone。
+func (s *Service) Reopen(ctx context.Context, person string, id int64) (Todo, error) {
+	var todo Todo
+	err := s.change(ctx, person, changes.ActionUpdated, func(tx *sql.Tx, recorder *changes.Recorder) error {
+		var err error
+		if todo, err = watched(ctx, tx, recorder, person, id); err != nil {
+			return err
+		}
+		if !todo.Done() {
+			return ErrNotDone
+		}
+		now := s.moment()
+		next, err := nextOf(ctx, tx, id)
+		switch {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			return err
+		case !next.untouchedSince(todo):
+			return ErrNextMoved
+		default:
+			if err := recorder.Watch(ctx, todoItem, strconv.FormatInt(next.ID, 10)); err != nil {
+				return err
+			}
+			if err := deleteTodo(ctx, tx, next.ID, now); err != nil {
+				return err
+			}
+		}
+		todo.DoneAt, todo.UpdatedAt = time.Time{}, now
+		return updateTodo(ctx, tx, todo)
+	})
+	if err != nil {
+		return Todo{}, err
+	}
+	return todo, nil
+}
+
+// Delete 删 person 的一件（能找回），返回删掉的样子；重复的以后也不再出。
+func (s *Service) Delete(ctx context.Context, person string, id int64) (Todo, error) {
+	var todo Todo
+	err := s.change(ctx, person, changes.ActionDeleted, func(tx *sql.Tx, recorder *changes.Recorder) error {
+		var err error
+		if todo, err = watched(ctx, tx, recorder, person, id); err != nil {
+			return err
+		}
+		return deleteTodo(ctx, tx, id, s.moment())
+	})
+	if err != nil {
+		return Todo{}, err
+	}
+	return todo, nil
+}
+
+// ErasePerson 删掉这个人的全部要办的（彻底删账号时用）。
+func (s *Service) ErasePerson(ctx context.Context, person string) error {
+	return s.store.ErasePerson(ctx, person)
+}

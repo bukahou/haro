@@ -333,6 +333,7 @@ func TestValidateBrainTable(t *testing.T) {
 		{"删掉的账目留 0 天", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 0} }, "HARO_DELETED_KEEP_DAYS"},
 		{"没写删掉的账目留几天", func(s *ServerSettings) { s.DeletedKeepDays = nil }, "HARO_DELETED_KEEP_DAYS"},
 		{"留几天写了不认得的类别", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 30, "event": 30} }, "HARO_DELETED_KEEP_DAYS"},
+		{"留几天写了要办的：它不会到期彻底删", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 30, "todo": 30} }, "HARO_DELETED_KEEP_DAYS"},
 		{"默认提前多久是负数", func(s *ServerSettings) { s.DefaultAlertLead = -time.Hour }, "HARO_DEFAULT_ALERT_LEAD"},
 		{"全天的默认提醒写成当天", func(s *ServerSettings) { s.DefaultAllDayAlertDays = 0 }, "HARO_DEFAULT_ALL_DAY_ALERT_DAYS"},
 		{"撞车往后看 0 天", func(s *ServerSettings) { s.CalendarConflictDays = 0 }, "HARO_CALENDAR_CONFLICT_DAYS"},
@@ -691,6 +692,25 @@ func TestClockTime(t *testing.T) {
 		err := clock.UnmarshalText([]byte(text))
 		if (err != nil) != (want < 0) || (err == nil && time.Duration(clock) != want) {
 			t.Errorf("%q：%v %v", text, time.Duration(clock), err)
+		}
+	}
+}
+
+// 要办的到期那天几点催：「时:分」用逗号隔开，默认 9:00、20:00，off = 不催；写错、重复的启动失败。
+func TestTodoNagTimes(t *testing.T) {
+	if got := serverSettingsFrom(t, nil).TodoNagTimes; !slices.Equal(got, ClockTimes{ClockTime(9 * time.Hour), ClockTime(20 * time.Hour)}) {
+		t.Errorf("默认 %v", got)
+	}
+	if got := serverSettingsFrom(t, map[string]string{"HARO_TODO_NAG_TIMES": "off"}).TodoNagTimes; len(got) != 0 {
+		t.Errorf("off：%v", got)
+	}
+	if got := serverSettingsFrom(t, map[string]string{"HARO_TODO_NAG_TIMES": "12:30, 08:00"}).TodoNagTimes; len(got) != 2 {
+		t.Errorf("两个：%v", got)
+	}
+	for _, text := range []string{"", "9点", "09:00,", "09:00,09:00", "09:00;20:00"} {
+		var got ClockTimes
+		if err := got.UnmarshalText([]byte(text)); err == nil {
+			t.Errorf("%q 应报错：%v", text, got)
 		}
 	}
 }

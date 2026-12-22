@@ -1,0 +1,355 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/changeview"
+	"github.com/bukahou/haro/internal/todos"
+)
+
+// TodoDesk 是要办的工具要用的（todos.Service 实现）。
+type TodoDesk interface {
+	Add(ctx context.Context, person string, input todos.Input) (todos.Todo, error)
+	Get(ctx context.Context, person string, id int64) (todos.Todo, error)
+	Open(ctx context.Context, person string) ([]todos.Todo, error)
+	Done(ctx context.Context, person string, before int64, limit int) ([]todos.Todo, error)
+	Preview(ctx context.Context, person string, id int64, patch todos.Patch) (before, after todos.Todo, err error)
+	Edit(ctx context.Context, person string, id int64, patch todos.Patch) (todos.Todo, error)
+	Complete(ctx context.Context, person string, id int64) (todos.Completion, error)
+	Reopen(ctx context.Context, person string, id int64) (todos.Todo, error)
+	Delete(ctx context.Context, person string, id int64) (todos.Todo, error)
+	StandingOf(todo todos.Todo) todos.Standing
+	Location() *time.Location
+}
+
+// 要办的工具名（只在这里定义一处）。
+const (
+	ListTodosTool     = "list_todos"
+	AddTodoTool       = "add_todo"
+	UpdateTodoTool    = "update_todo"
+	CompleteTodosTool = "complete_todos"
+	DeleteTodosTool   = "delete_todos"
+)
+
+// 一次最多给模型几件：没办的、最近办完的。再多的写在结果里（more）。定值
+const (
+	listedOpenTodos = 60
+	listedDoneTodos = 20
+)
+
+// 查哪一种。
+const (
+	showOpenTodos    = "open"
+	showOverdueTodos = "overdue"
+	showDoneTodos    = "done"
+)
+
+// TodoTools 是要办的五个工具：查、加、改（看过别人写的内容时先问）、打勾和取消打勾（不问，改得回来）、删（能找回，有时要先问主人，见
+// AddRemovalTool）。日程、提醒、要办的、记住的怎么分写在加的说明里，由模型判断。nags：到期那天没办的会自己说一声。
+func TodoTools(desk TodoDesk, nags bool, logger *slog.Logger) Builtin {
+	logger = logger.With("tool", "todos")
+	nagNote := ""
+	if nags {
+		nagNote = "到期那天没办完你会自己提醒他，不用再定提醒。"
+	}
+	return func(server *mcp.Server) {
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ListTodosTool, Annotations: ReadOnly,
+			Description: "查主人要办的（先到期的在前）。主人问还有什么没办，或者要打勾、改、删某一件而情况说明里没有它的编号时用。"}),
+			func(ctx context.Context, in listTodosInput) (listTodosOutput, error) {
+				return in.list(ctx, desk)
+			})
+		AddTool(server, &mcp.Tool{Name: AddTodoTool, Annotations: Changes,
+			Description: "记一件要办的：做完要打勾的事（「周五前交电费」「买牛奶」），没说日子也能记。哪天几点有什么事用 " + AddCalendarEventTool +
+				"；到点说一句话用 " + SetReminderTool + "；不用办、只要记住的用记住的工具。" + nagNote + "记好后简短说一声。"},
+			func(ctx context.Context, in addTodoInput) (todoOutput, error) {
+				due, err := deadlineOf(in.Due)
+				if err != nil {
+					return todoOutput{}, err
+				}
+				todo, err := desk.Add(ctx, brain.SpeakerFrom(ctx), todos.Input{Title: in.Title, Notes: in.Notes, Due: due, Rule: in.RRule,
+					Source: todos.SourceChat, Language: brain.LanguageFrom(ctx), FromOutside: brain.SeesOutsideContent(ctx)})
+				logger.Info("记要办的", "id", todo.ID, "due", in.Due != "", "repeats", in.RRule != "", "err", err)
+				if err != nil {
+					return todoOutput{}, todoFailure(err)
+				}
+				return todoOutput{Todo: todoView(ctx, desk, todo)}, nil
+			})
+		AddAskedChangeTool(server, &mcp.Tool{Name: UpdateTodoTool,
+			Description: "改一件要办的，只填要改的。重复的：只填 due 是只挪这一次；以后都改的，due 和 rrule 一起填。"},
+			func(ctx context.Context, in updateTodoInput) ([]brain.ActionItem, error) {
+				patch, err := in.patch(ctx)
+				if err != nil {
+					return nil, err
+				}
+				before, after, err := desk.Preview(ctx, brain.SpeakerFrom(ctx), in.ID, patch)
+				if err != nil {
+					return nil, todoFailure(err)
+				}
+				return append([]brain.ActionItem{changeview.TodoItem(before)}, changeview.TodoFields(before, after, desk.Location())...), nil
+			},
+			func(ctx context.Context, in updateTodoInput) (todoOutput, error) {
+				patch, err := in.patch(ctx)
+				if err != nil {
+					return todoOutput{}, err
+				}
+				todo, err := desk.Edit(ctx, brain.SpeakerFrom(ctx), in.ID, patch)
+				logger.Info("改要办的", "id", in.ID, "err", err)
+				if err != nil {
+					return todoOutput{}, todoFailure(err)
+				}
+				return todoOutput{Todo: todoView(ctx, desk, todo)}, nil
+			})
+		AddTool(server, &mcp.Tool{Name: CompleteTodosTool, Annotations: Changes,
+			Description: "主人说办完了，就给那几件打勾，不用先问；打错了 undo 填 true 取消。重复的会自己出下一次（next_due），告诉他下一次是什么时候。"},
+			func(ctx context.Context, in completeTodosInput) (completeTodosOutput, error) {
+				return in.tick(ctx, desk, logger)
+			})
+		AddRemovalTool(server, &mcp.Tool{Name: DeleteTodosTool,
+			Description: "按编号删要办的（能找回）：不办了的才删，办完了的用打勾。重复的删了以后也不再出；只是这一次不办，打勾就行。"},
+			func(ctx context.Context, in deleteTodosInput) ([]brain.ActionItem, error) {
+				if len(in.IDs) == 0 {
+					return nil, errNoTodoIDs
+				}
+				var items []brain.ActionItem
+				for _, id := range uniqueIDs(in.IDs) {
+					todo, err := desk.Get(ctx, brain.SpeakerFrom(ctx), id)
+					if errors.Is(err, todos.ErrNotFound) {
+						continue
+					}
+					if err != nil {
+						return nil, err
+					}
+					items = append(items, changeview.TodoItem(todo))
+				}
+				return items, nil
+			},
+			func(ctx context.Context, in deleteTodosInput) (deleteTodosOutput, error) {
+				out := deleteTodosOutput{Deleted: []todoJSON{}}
+				for _, id := range uniqueIDs(in.IDs) {
+					todo, err := desk.Delete(ctx, brain.SpeakerFrom(ctx), id)
+					logger.Info("删要办的", "id", id, "err", err)
+					switch {
+					case errors.Is(err, todos.ErrNotFound):
+						out.NotFound = append(out.NotFound, id)
+					case err != nil:
+						return out, err
+					default:
+						out.Deleted = append(out.Deleted, todoView(ctx, desk, todo))
+					}
+				}
+				return out, nil
+			})
+	}
+}
+
+var errNoTodoIDs = brain.InvalidArguments(errors.New("ids 不能为空：要说清楚是哪几件"))
+
+type listTodosInput struct {
+	Show string `json:"show,omitempty" jsonschema:"open 没办的（不填就是它）、overdue 只看过期的、done 最近办完的"`
+}
+
+func (in listTodosInput) list(ctx context.Context, desk TodoDesk) (listTodosOutput, error) {
+	var list []todos.Todo
+	var err error
+	limit := listedOpenTodos
+	switch in.Show {
+	case "", showOpenTodos, showOverdueTodos:
+		list, err = desk.Open(ctx, brain.SpeakerFrom(ctx))
+	case showDoneTodos:
+		limit = listedDoneTodos
+		list, err = desk.Done(ctx, brain.SpeakerFrom(ctx), 0, limit+1)
+	default:
+		return listTodosOutput{}, brain.InvalidArguments(errors.New("show 只能是 open、overdue、done"))
+	}
+	if err != nil {
+		return listTodosOutput{}, err
+	}
+	out := listTodosOutput{Todos: []todoJSON{}}
+	for _, todo := range list {
+		if in.Show == showOverdueTodos && desk.StandingOf(todo) != todos.StandingOverdue {
+			continue
+		}
+		if out.More = len(out.Todos) == limit; out.More {
+			break
+		}
+		out.Todos = append(out.Todos, todoView(ctx, desk, todo))
+	}
+	return out, nil
+}
+
+type listTodosOutput struct {
+	Todos []todoJSON `json:"todos"`
+	More  bool       `json:"more,omitempty"` // 还有，没列完
+}
+
+// todoJSON 是交给模型的一件要办的。
+type todoJSON struct {
+	ID     int64  `json:"id"`
+	Title  string `json:"title"`
+	Notes  string `json:"notes,omitempty"`
+	Due    string `json:"due,omitempty"` // 只有日期的写日期，有钟点的写当地时间
+	RRule  string `json:"rrule,omitempty"`
+	State  string `json:"state,omitempty"` // overdue 过期、today 今天到期、later 以后、undated 没有期限、done 办完了
+	DoneAt string `json:"done_at,omitempty"`
+}
+
+// todoView 是交给模型的一件要办的；字是别人写的，这一轮就算看过。
+func todoView(ctx context.Context, desk TodoDesk, todo todos.Todo) todoJSON {
+	noteFromOutside(ctx, todo.FromOutside)
+	view := todoSnapshot(todo, desk.Location())
+	view.State = string(desk.StandingOf(todo))
+	return view
+}
+
+// todoSnapshot 是一件要办的那时的样子（改动记录里的），不写现在算哪一种。
+func todoSnapshot(todo todos.Todo, location *time.Location) todoJSON {
+	view := todoJSON{ID: todo.ID, Title: todo.Title, Notes: todo.Notes, Due: dueText(todo.Due, location), RRule: todo.Repeat.Rule}
+	if todo.Done() {
+		view.DoneAt = todo.DoneAt.In(location).Format(time.RFC3339)
+	}
+	return view
+}
+
+func dueText(due todos.Deadline, location *time.Location) string {
+	switch {
+	case due.IsZero():
+		return ""
+	case due.DateOnly:
+		return due.At.Format(time.DateOnly)
+	}
+	return due.At.In(location).Format(time.RFC3339)
+}
+
+// deadlineOf 解析期限：只有日期，或者带时区偏移的时间；空的是没有。
+func deadlineOf(text string) (todos.Deadline, error) {
+	if text == "" {
+		return todos.Deadline{}, nil
+	}
+	if day, err := time.Parse(time.DateOnly, text); err == nil {
+		return todos.OnDate(day), nil
+	}
+	at, err := time.Parse(time.RFC3339, text)
+	if err != nil {
+		return todos.Deadline{}, brain.InvalidArguments(errors.New("due 要写成日期（YYYY-MM-DD），或者 RFC 3339 的时间、带时区偏移"))
+	}
+	return todos.At(at), nil
+}
+
+type addTodoInput struct {
+	Title string `json:"title" jsonschema:"要办什么：简短，用主人说话的语言"`
+	Notes string `json:"notes,omitempty" jsonschema:"备注（主人说了要记的细节）"`
+	Due   string `json:"due,omitempty" jsonschema:"期限（主人说了才填）：日期 YYYY-MM-DD，说了几点前的用 RFC 3339、带时区偏移"`
+	RRule string `json:"rrule,omitempty" jsonschema:"重复的：RFC 5545 一行（例如 FREQ=WEEKLY;BYDAY=MO；每月最后一天用 BYMONTHDAY=-1），due 填这一次"`
+}
+
+type todoOutput struct {
+	Todo todoJSON `json:"todo"`
+}
+
+type updateTodoInput struct {
+	ID    int64   `json:"id" jsonschema:"要办的编号"`
+	Title string  `json:"title,omitempty"`
+	Notes *string `json:"notes,omitempty" jsonschema:"整段换掉；空串 = 去掉"`
+	Due   *string `json:"due,omitempty" jsonschema:"写法同记的时候；空串 = 去掉期限"`
+	RRule *string `json:"rrule,omitempty" jsonschema:"空串 = 不再重复"`
+}
+
+// patch 把参数换成要改的几项；一项都没给时报错。
+func (in updateTodoInput) patch(ctx context.Context) (todos.Patch, error) {
+	patch := todos.Patch{Notes: in.Notes, Rule: in.RRule}
+	if in.Title != "" {
+		patch.Title = &in.Title
+	}
+	if in.Due != nil {
+		due, err := deadlineOf(*in.Due)
+		if err != nil {
+			return patch, err
+		}
+		patch.Due = &due
+	}
+	if patch == (todos.Patch{}) {
+		return patch, brain.InvalidArguments(errors.New("要改什么没有填"))
+	}
+	patch.FromOutside = brain.SeesOutsideContent(ctx)
+	return patch, nil
+}
+
+type completeTodosInput struct {
+	IDs  []int64 `json:"ids" jsonschema:"哪几件的编号"`
+	Undo bool    `json:"undo,omitempty" jsonschema:"取消打勾"`
+}
+
+// tickedTodo 是打了勾、取消了打勾的一件。
+type tickedTodo struct {
+	todoJSON
+	NextDue string `json:"next_due,omitempty"` // 重复的：下一次的期限
+}
+
+type completeTodosOutput struct {
+	Changed []tickedTodo `json:"changed"`
+	Skipped []skipped    `json:"skipped,omitempty"` // 没做的和为什么
+}
+
+type skipped struct {
+	ID     int64  `json:"id"`
+	Reason string `json:"reason"`
+}
+
+// tick 逐件打勾、取消打勾；做不了的那几件写明为什么，别的照做。
+func (in completeTodosInput) tick(ctx context.Context, desk TodoDesk, logger *slog.Logger) (completeTodosOutput, error) {
+	out := completeTodosOutput{Changed: []tickedTodo{}}
+	if len(in.IDs) == 0 {
+		return out, errNoTodoIDs
+	}
+	for _, id := range uniqueIDs(in.IDs) {
+		var done todos.Completion
+		var err error
+		if in.Undo {
+			done.Todo, err = desk.Reopen(ctx, brain.SpeakerFrom(ctx), id)
+		} else {
+			done, err = desk.Complete(ctx, brain.SpeakerFrom(ctx), id)
+		}
+		logger.Info("给要办的打勾", "id", id, "undo", in.Undo, "next", done.Next != nil, "err", err)
+		switch {
+		case errors.Is(err, todos.ErrNotFound), errors.Is(err, todos.ErrDone), errors.Is(err, todos.ErrNotDone), errors.Is(err, todos.ErrNextMoved):
+			out.Skipped = append(out.Skipped, skipped{ID: id, Reason: err.Error()})
+			continue
+		case err != nil:
+			return out, err
+		}
+		ticked := tickedTodo{todoJSON: todoView(ctx, desk, done.Todo)}
+		if done.Next != nil {
+			ticked.NextDue = dueText(done.Next.Due, desk.Location())
+		}
+		out.Changed = append(out.Changed, ticked)
+	}
+	return out, nil
+}
+
+type deleteTodosInput struct {
+	IDs []int64 `json:"ids" jsonschema:"哪几件的编号"`
+}
+
+type deleteTodosOutput struct {
+	Deleted  []todoJSON `json:"deleted"`
+	NotFound []int64    `json:"not_found,omitempty"`
+}
+
+// todoFailure 把要办的错误换成交给模型的：编号不对、参数不合规的叫它改正再调。
+func todoFailure(err error) error {
+	switch {
+	case errors.Is(err, todos.ErrNotFound):
+		return brain.InvalidArguments(errors.New("没有这个编号的要办的：先用 " + ListTodosTool + " 找到 id"))
+	case errors.Is(err, todos.ErrDone):
+		return brain.InvalidArguments(errors.New("这一件已经办完了，期限和重复改不了：要改的是重复的下一次的话，改下一次那一件；打错了勾的先取消"))
+	case errors.Is(err, todos.ErrInvalid), errors.Is(err, todos.ErrFull):
+		return brain.InvalidArguments(err)
+	}
+	return err
+}
