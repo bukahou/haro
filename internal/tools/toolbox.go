@@ -93,7 +93,8 @@ func (b *Toolbox) add(server *MCPServer, caller toolCaller) error {
 		}
 		schemas[tool.Name] = resolved
 		specs = append(specs, brain.ToolSpec{Name: tool.Name, Title: ToolTitle(tool), Description: tool.Description, Parameters: parameters,
-			ReadOnly: MarkedReadOnly(tool.Annotations), RequiresConfirmation: RequiresConfirmation(tool.Annotations)})
+			ReadOnly: MarkedReadOnly(tool.Annotations), RequiresConfirmation: RequiresConfirmation(tool.Annotations),
+			Outside: outsideContentOf(tool)})
 	}
 	for _, spec := range specs { // 全部校验过才加：不留下加了一半的服务
 		b.specs = append(b.specs, spec)

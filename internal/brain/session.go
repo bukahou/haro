@@ -373,13 +373,14 @@ func (s *Session) tryEmit(event realtimeproto.ServerEvent) bool {
 	}
 }
 
-// historyWithInstructions 返回「系统提示词 + 当前说话人的历史」的副本，和提示词里带的摘要（这一轮途中重写提示词时照用）。
-func (s *Session) historyWithInstructions() (messages []ChatMessage, summary string) {
-	summary, history := s.currentConversation().snapshot()
+// historyWithInstructions 返回「系统提示词 + 当前说话人的历史」的副本，和提示词里带的摘要（这一轮途中重写提示词时照用）、
+// 历史里有没有别人写的内容。
+func (s *Session) historyWithInstructions() (messages []ChatMessage, summary string, outside bool) {
+	summary, history, outside := s.currentConversation().snapshot()
 	if prompt := s.systemPrompt(summary); prompt != "" {
 		messages = append(messages, ChatMessage{Role: RoleSystem, Text: prompt})
 	}
-	return append(messages, history...), summary
+	return append(messages, history...), summary, outside
 }
 
 // currentConversation 返回这一轮说话人的对话。

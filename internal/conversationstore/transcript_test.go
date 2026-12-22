@@ -335,8 +335,12 @@ func TestResultsWithheldMigration(t *testing.T) {
 		t.Error("记下以后重新打开应还记着")
 	}
 	asOldVersion(saveTurn)
-	if loadTurn(nil).ResultsWithheld {
+	turn := loadTurn(nil)
+	if turn.ResultsWithheld {
 		t.Error("旧版整份存过以后当成还带着")
+	}
+	if turn.OutsideSeen != brain.OutsideUnknown || !turn.SawOutsideContent() {
+		t.Errorf("旧版写的那一轮不知道看没看过别人写的内容：有工具结果的从严，%q", turn.OutsideSeen)
 	}
 }
 

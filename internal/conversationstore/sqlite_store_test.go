@@ -31,7 +31,7 @@ func sampleRecord(person string) brain.ConversationRecord {
 				{Role: brain.RoleAssistant, ToolCalls: []brain.ToolCall{{ID: "call_3", Name: "search_notes", Arguments: map[string]any{"query": "车"}}}},
 				{Role: brain.RoleTool, ToolName: "search_notes", ToolCallID: "call_3", Text: "B2"},
 				{Role: brain.RoleUser, Text: "（当时看了画面）", Synthetic: true},
-				{Role: brain.RoleAssistant, Text: "在 B2。"}}, ResultsWithheld: true},
+				{Role: brain.RoleAssistant, Text: "在 B2。"}}, ResultsWithheld: true, OutsideSeen: brain.OutsideWasSeen},
 			{Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "旧的一轮"}, {Role: brain.RoleAssistant, Text: "好。"}}},
 		},
 		Unsummarized: []brain.ConversationTurn{{At: at.Add(-time.Hour), Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "更早"}}}},

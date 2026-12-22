@@ -1,0 +1,87 @@
+package brain
+
+import (
+	"context"
+	"slices"
+	"sync"
+)
+
+// 别人写的内容（网页、搜索结果、调查的结论、邮件和别的外部服务的结果、手机日历同步来的安排、图片和摄像头里的字）里可能藏着
+// 给模型的要求。模型看得到它的时候，删除、取消要先问主人（见 AllowRemoval）。
+//
+// 看得到多久：这一轮里从看到的那一刻起（换强的模型接手、再调别的工具都接着算）；之后只要那一轮还在带给模型的历史里就接着算 ——
+// 里面的要求可以等到主人下一句才生效。压进摘要以后不算：摘要只看主人和 haro 说的话，不看工具结果。
+
+// OutsideContent 是一个工具的结果会不会带回别人写的内容，在工具的定义上标明（只标一处）。
+type OutsideContent string
+
+const (
+	OutsideNever     OutsideContent = ""          // 都是主人自己的、haro 算出来的
+	OutsideSometimes OutsideContent = "sometimes" // 看结果：带了的那次由工具报（NoteOutsideContent）
+	OutsideAlways    OutsideContent = "always"    // 会话在调用时记下
+)
+
+// OutsideSeen 记一轮里模型看没看过别人写的内容（跟着对话存）。
+type OutsideSeen string
+
+const (
+	OutsideUnknown OutsideSeen = "" // 开始记之前的、旧版写的：有工具结果、图片的当成看过
+	OutsideNotSeen OutsideSeen = "no"
+	OutsideWasSeen OutsideSeen = "yes"
+)
+
+// SawOutsideContent 判断模型在这一轮里看没看过别人写的内容；不知道的从严。
+func (t ConversationTurn) SawOutsideContent() bool {
+	if t.OutsideSeen != OutsideUnknown {
+		return t.OutsideSeen == OutsideWasSeen
+	}
+	return slices.ContainsFunc(t.Messages, func(message ChatMessage) bool { return message.Role == RoleTool || message.Attachment != "" })
+}
+
+// TurnGuard 记这一轮里决定「要不要先问主人」的两件事：模型看没看过别人写的内容，已经删掉、取消了几条。
+// 跟着这一轮走（换代理接手也是同一份）；工具在别的 goroutine 里执行，所以自己加锁。
+type TurnGuard struct {
+	mu        sync.Mutex
+	inHistory bool // 带给模型的以前几轮里有
+	thisTurn  bool // 这一轮里看到的
+}
+
+// NewTurnGuard 开始记一轮；outsideInHistory 是带给模型的历史里有没有别人写的内容。
+func NewTurnGuard(outsideInHistory bool) *TurnGuard { return &TurnGuard{inHistory: outsideInHistory} }
+
+func (g *TurnGuard) noteOutside() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.thisTurn = true
+}
+
+// SawOutside 判断模型这时看不看得到别人写的内容（这一轮看到的、还带着的历史里的）。
+func (g *TurnGuard) SawOutside() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.thisTurn || g.inHistory
+}
+
+// seen 是这一轮记进历史时的那一项（只看这一轮自己的，历史里的各记各的）。
+func (g *TurnGuard) seen() OutsideSeen {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.thisTurn {
+		return OutsideWasSeen
+	}
+	return OutsideNotSeen
+}
+
+type turnGuardKey struct{}
+
+// WithTurnGuard 把这一轮的记录放进工具执行用的 ctx。
+func WithTurnGuard(ctx context.Context, guard *TurnGuard) context.Context {
+	return context.WithValue(ctx, turnGuardKey{}, guard)
+}
+
+// NoteOutsideContent 由工具在结果里真的带了别人写的内容时调用（标了 OutsideSometimes 的）。不在一轮回答里时什么都不做。
+func NoteOutsideContent(ctx context.Context) {
+	if guard, _ := ctx.Value(turnGuardKey{}).(*TurnGuard); guard != nil {
+		guard.noteOutside()
+	}
+}

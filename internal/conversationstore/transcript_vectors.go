@@ -24,6 +24,7 @@ type TranscriptTurn struct {
 	At       time.Time // 零值 = 不知道
 	Said     string    // 主人说的（这一轮没有主人的话时为空，例如 haro 到点自己开口的提醒）
 	Answered string    // haro 最后说的
+	Outside  bool      // 那一轮里模型看过别人写的内容：haro 说的可能是转述（见 brain.ConversationTurn.SawOutsideContent）
 }
 
 // Text 是拿去算向量的文字：主人说的 + haro 答的（各一行）。
@@ -61,13 +62,13 @@ const notIncognito = `NOT EXISTS (SELECT 1 FROM threads h WHERE h.person = t.per
 // UnindexedTurns 返回要算向量的轮次（旧的在前），最多 limit 轮：还没有这个模型的向量的，加上最近几轮里文字已经变了的。
 // 无痕线程的不算。
 func (s *SQLiteStore) UnindexedTurns(ctx context.Context, model string, limit int) ([]TranscriptTurn, error) {
-	missing, err := s.turns(ctx, `SELECT t.person, t.seq, t.at, t.messages FROM transcript t
+	missing, err := s.turns(ctx, `SELECT t.person, t.seq, t.at, t.messages, t.outside_seen FROM transcript t
 		LEFT JOIN transcript_vectors v ON v.person = t.person AND v.seq = t.seq AND v.model = ?
 		WHERE v.seq IS NULL AND `+notIncognito+` ORDER BY t.at, t.person, t.seq LIMIT ?`, model, limit)
 	if err != nil || len(missing) >= limit {
 		return missing, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT t.person, t.seq, t.at, t.messages, v.digest FROM transcript t
+	rows, err := s.db.QueryContext(ctx, `SELECT t.person, t.seq, t.at, t.messages, t.outside_seen, v.digest FROM transcript t
 		JOIN transcript_vectors v ON v.person = t.person AND v.seq = t.seq AND v.model = ?
 		ORDER BY t.at DESC, t.seq DESC LIMIT ?`, model, recheckRecentTurns)
 	if err != nil {
@@ -76,12 +77,13 @@ func (s *SQLiteStore) UnindexedTurns(ctx context.Context, model string, limit in
 	defer rows.Close()
 	for rows.Next() && len(missing) < limit {
 		var person, messages, digest string
+		var outside brain.OutsideSeen
 		var seq int64
 		var at sql.NullInt64
-		if err := rows.Scan(&person, &seq, &at, &messages, &digest); err != nil {
+		if err := rows.Scan(&person, &seq, &at, &messages, &outside, &digest); err != nil {
 			return nil, err
 		}
-		turn, err := transcriptTurn(person, seq, at, messages)
+		turn, err := transcriptTurn(person, seq, at, messages, outside)
 		if err != nil {
 			return nil, err
 		}
@@ -126,7 +128,7 @@ func (s *SQLiteStore) TurnVectors(ctx context.Context, model string) ([]TurnVect
 func (s *SQLiteStore) TranscriptTurns(ctx context.Context, person string, seqs []int64) ([]TranscriptTurn, error) {
 	var turns []TranscriptTurn
 	for _, seq := range seqs {
-		found, err := s.turns(ctx, `SELECT person, seq, at, messages FROM transcript WHERE person = ? AND seq = ?`, person, seq)
+		found, err := s.turns(ctx, `SELECT person, seq, at, messages, outside_seen FROM transcript WHERE person = ? AND seq = ?`, person, seq)
 		if err != nil {
 			return nil, err
 		}
@@ -144,12 +146,13 @@ func (s *SQLiteStore) turns(ctx context.Context, query string, args ...any) ([]T
 	var turns []TranscriptTurn
 	for rows.Next() {
 		var person, messages string
+		var outside brain.OutsideSeen
 		var seq int64
 		var at sql.NullInt64
-		if err := rows.Scan(&person, &seq, &at, &messages); err != nil {
+		if err := rows.Scan(&person, &seq, &at, &messages, &outside); err != nil {
 			return nil, err
 		}
-		turn, err := transcriptTurn(person, seq, at, messages)
+		turn, err := transcriptTurn(person, seq, at, messages, outside)
 		if err != nil {
 			return nil, err
 		}
@@ -159,12 +162,12 @@ func (s *SQLiteStore) turns(ctx context.Context, query string, args ...any) ([]T
 }
 
 // transcriptTurn 从存下的消息里取出主人说的话（不是系统附注的那几条用户消息）和 haro 最后的回答。
-func transcriptTurn(person string, seq int64, at sql.NullInt64, data string) (TranscriptTurn, error) {
+func transcriptTurn(person string, seq int64, at sql.NullInt64, data string, outside brain.OutsideSeen) (TranscriptTurn, error) {
 	var messages []brain.ChatMessage
 	if err := json.Unmarshal([]byte(data), &messages); err != nil {
 		return TranscriptTurn{}, fmt.Errorf("对话 %s #%d 的消息解不开: %w", person, seq, err)
 	}
-	turn := TranscriptTurn{Person: person, Seq: seq}
+	turn := TranscriptTurn{Person: person, Seq: seq, Outside: brain.ConversationTurn{Messages: messages, OutsideSeen: outside}.SawOutsideContent()}
 	if at.Valid {
 		turn.At = time.Unix(at.Int64, 0).UTC()
 	}

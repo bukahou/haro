@@ -47,10 +47,10 @@ func ResearchTools(desk ResearchDesk) Builtin {
 				}
 				return out, nil
 			})
-		AddTool(server, &mcp.Tool{Name: research.StatusTool, Annotations: ReadOnly,
+		AddTool(server, bringsOutsideContent(brain.OutsideAlways, &mcp.Tool{Name: research.StatusTool, Annotations: ReadOnly,
 			Description: "看后台调查的进度和结论：给 id 看那一个；不给就列出最近的几个（带编号）。" +
 				"主人问「查得怎么样了」「上次让你查的那个结果是什么」、或者说要听查完的调查的结论时用。" +
-				"讲结论先说一两句要点，主人要细节再展开，不要一口气把整段念完。"},
+				"讲结论先说一两句要点，主人要细节再展开，不要一口气把整段念完。"}),
 			func(ctx context.Context, in researchStatusInput) (research.StatusReport, error) {
 				return desk.Status(ctx, brain.SpeakerFrom(ctx), in.ID)
 			})

@@ -117,7 +117,8 @@ func (s *Service) buildOffered(connectors []Connector) []offeredTool {
 			}
 			offered = append(offered, offeredTool{connectorID: connector.ID, tool: tool.Name, schema: schema,
 				spec: brain.ToolSpec{Name: name, Title: tool.Title, Description: description + fmt.Sprintf(untrustedNote, connector.Title()),
-					Parameters: tool.Parameters, RequiresConfirmation: tool.NeedsConfirmation(), Timeout: callTimeout}})
+					Parameters: tool.Parameters, RequiresConfirmation: tool.NeedsConfirmation(), Timeout: callTimeout,
+					ReadOnly: !tool.NeedsConfirmation(), Outside: brain.OutsideAlways}})
 		}
 	}
 	return offered

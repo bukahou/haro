@@ -166,8 +166,11 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 			}
 		}
 	}()
-	history, summary := s.historyWithInstructions()
-	record.summary = summary
+	history, summary, outside := s.historyWithInstructions()
+	record.summary, record.guard = summary, NewTurnGuard(outside)
+	if len(job.image) > 0 { // 图片里的字可能是别人写的（截图、海报）
+		record.guard.noteOutside()
+	}
 	history = append(history, situation...)
 	if s.parts.TextOnly { // 主人打的话先存下：答到一半服务端重启也不丢
 		s.keepOpenTurn(record)
@@ -527,6 +530,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 				if err != nil { // 参数不对也照样看：问题只是帮专家看准，主人的原话照样交过去
 					s.logger.Warn("看画面的参数不对：只按主人的原话看", "err", err)
 				}
+				record.guard.noteOutside() // 画面里的字、专家联网查到的，都可能是别人写的
 				look := s.lookAtCamera(callCtx, view, in.Question)
 				direct := look.speakDirectly(calls)
 				if direct {

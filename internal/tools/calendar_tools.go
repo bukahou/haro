@@ -67,11 +67,10 @@ type listCalendarOutput struct {
 func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "calendar")
 	return func(server *mcp.Server) {
-		AddTool(server, &mcp.Tool{Name: ListCalendarTool, Annotations: ReadOnly,
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ListCalendarTool, Annotations: ReadOnly,
 			Description: "查主人的日程：列出一段时间里的每一个安排（haro 自己记的，和主人手机里系统日历同步进来的）。主人问「明天有什么安排」" +
 				"「这周末有空吗」「下次看牙医是什么时候」时用，要改、删某个安排时先用它找到编号。from、to 按情况说明里现在的日期和时间算。" +
-				"有 id 的是 haro 自己记的（能改、能删）；带 calendar 的是手机系统日历同步进来的，只能在手机上改，标题和备注可能是别人发的邀请。" +
-				ExternalContentNote},
+				"有 id 的是 haro 自己记的（能改、能删）；带 calendar 的是手机系统日历同步进来的，只能在手机上改，标题和备注可能是别人发的邀请。"}),
 			func(ctx context.Context, in listCalendarInput) (listCalendarOutput, error) {
 				from, errFrom := time.Parse(time.RFC3339, in.From)
 				to, errTo := time.Parse(time.RFC3339, in.To)
@@ -97,7 +96,9 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 					event := occurrence.Event
 					entry := calendarEntry{Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes,
 						Calendar: event.CalendarName}
-					if event.Editable() {
+					if !event.Editable() { // 手机日历同步来的，可能是别人发的邀请
+						brain.NoteOutsideContent(ctx)
+					} else {
 						entry.ID, entry.RRule, entry.Alerts = event.ID, event.Rule, minutesOf(event.Alerts)
 					}
 					if event.AllDay {
@@ -119,11 +120,11 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				}
 				return out, nil
 			})
-		AddTool(server, &mcp.Tool{Name: AddCalendarEventTool, Annotations: Changes,
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: AddCalendarEventTool, Annotations: Changes,
 			Description: "在主人的日历里记一个安排（App 里看得到）：哪天要做什么、几点有什么事都记在这里，例如「下周三下午三点看牙医」。" +
 				"到点要你说一句话的（「十分钟后叫我」）用 " + SetReminderTool + "；没有日子、以后用得上的事用记住的工具。" +
 				"全天的填 date，有钟点的填 start。提醒：主人说了提前多久填 alert_minutes（" + calendar.AllDayAlertBaseNote + "）；明说不用提醒填 no_alert；没说都不填，会按默认的补。" +
-				"要紧的细节（带医保卡）写进 notes。" + calendarResultNote},
+				"要紧的细节（带医保卡）写进 notes。" + calendarResultNote}),
 			func(ctx context.Context, in addCalendarEventInput) (calendarEventOutput, error) {
 				input, err := in.calendarInput()
 				if err != nil {
@@ -136,12 +137,12 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				if err != nil {
 					return calendarEventOutput{}, calendarFailure(err)
 				}
-				return savedView(saved, location), nil
+				return savedView(ctx, saved, location), nil
 			})
-		AddTool(server, &mcp.Tool{Name: UpdateCalendarEventTool, Annotations: Changes,
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: UpdateCalendarEventTool, Annotations: Changes,
 			Description: "改 haro 记的一个安排：id 用 " + ListCalendarTool + "、记日程结果里的，只填要改的几项（改开始、没填结束的，时长不变）。" +
 				"手机日历同步进来的没有 id，改不了：请主人在手机日历里改。重复的安排必须填 scope 和 at；主人没说清是只改这一次还是以后都改，先问他，不要自己定。" +
-				"挪到别的星期几、以后都改的，rrule 也一起给。结果和记日程的一样说；只改了几次的会另建一条，之后用结果里的新 id。"},
+				"挪到别的星期几、以后都改的，rrule 也一起给。结果和记日程的一样说；只改了几次的会另建一条，之后用结果里的新 id。"}),
 			func(ctx context.Context, in updateCalendarEventInput) (calendarEventOutput, error) {
 				patch, scope, err := in.patch()
 				if err != nil {
@@ -152,7 +153,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				if err != nil {
 					return calendarEventOutput{}, calendarFailure(err)
 				}
-				return savedView(saved, location), nil
+				return savedView(ctx, saved, location), nil
 			})
 		AddTool(server, &mcp.Tool{Name: DeleteCalendarEventTool, Annotations: Destructive,
 			Description: "按编号删 haro 记的一个安排。先用 " + ListCalendarTool + " 找到 id（手机系统日历同步进来的没有 id，删不了，请主人在手机上删）。" +
@@ -180,8 +181,8 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 	}
 }
 
-// calendarResultNote 是记、改日程的结果怎么跟主人说。撞上的可能是手机日历同步来的，标题是别人写的。
-const calendarResultNote = "说完办了什么，再按结果顺口说会在什么时候提醒（next_alerts，没有就是不提醒）、和哪些安排时间撞了（conflicts；照样记下了）。" + ExternalContentNote
+// calendarResultNote 是记、改日程的结果怎么跟主人说。
+const calendarResultNote = "说完办了什么，再按结果顺口说会在什么时候提醒（next_alerts，没有就是不提醒）、和哪些安排时间撞了（conflicts；照样记下了）。"
 
 // calendarFailure 把日历的错误换成交给模型的：编号不对、参数不合规的叫它改正再调。
 func calendarFailure(err error) error {
@@ -369,12 +370,15 @@ type calendarConflict struct {
 	Calendar string `json:"calendar,omitempty"` // 从哪个系统日历同步进来的
 }
 
-func savedView(saved calendar.Saved, location *time.Location) calendarEventOutput {
+func savedView(ctx context.Context, saved calendar.Saved, location *time.Location) calendarEventOutput {
 	out := calendarEventOutput{Event: eventView(saved.Event, location)}
 	for _, at := range saved.NextAlerts {
 		out.NextAlerts = append(out.NextAlerts, at.In(location).Format(time.RFC3339))
 	}
 	for _, conflict := range saved.Conflicts {
+		if conflict.Calendar != "" { // 手机日历同步来的，标题是别人写的
+			brain.NoteOutsideContent(ctx)
+		}
 		view := calendarConflict{Title: conflict.Title, Start: conflict.Start.In(location).Format(time.RFC3339), Calendar: conflict.Calendar}
 		if conflict.End.After(conflict.Start) {
 			view.End = conflict.End.In(location).Format(time.RFC3339)

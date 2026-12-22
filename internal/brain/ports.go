@@ -280,6 +280,7 @@ type ToolSpec struct {
 	Parameters           json.RawMessage // 参数的 JSON Schema
 	RequiresConfirmation bool            // 会删除或修改数据（MCP destructiveHint）：执行前要用户口头确认
 	ReadOnly             bool            // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
+	Outside              OutsideContent  // 结果会不会带回别人写的内容
 	// Timeout 是这个工具单次执行最多多久（例如连接器连的外部服务比自带的工具慢）；0 = 会话的 ToolTimeout
 	Timeout time.Duration
 }

@@ -21,6 +21,13 @@ func newCalendarBox(t *testing.T) *Toolbox {
 // newCalendarBoxAt 是日程、提醒的工具，和线上一样接在一起；现在是 now（时区也按它）。
 func newCalendarBoxAt(t *testing.T, now time.Time) *Toolbox {
 	t.Helper()
+	box, _ := newCalendarBoxWithService(t, now)
+	return box
+}
+
+// newCalendarBoxWithService 同 newCalendarBoxAt，另外交出背后的日历（测试直接往里放手机日历同步来的）。
+func newCalendarBoxWithService(t *testing.T, now time.Time) (*Toolbox, *calendar.Service) {
+	t.Helper()
 	ctx, location := context.Background(), now.Location()
 	reminderStore, err := reminders.OpenSQLite(ctx, "")
 	if err != nil {
@@ -47,7 +54,7 @@ func newCalendarBoxAt(t *testing.T, now time.Time) *Toolbox {
 		t.Fatal(err)
 	}
 	t.Cleanup(box.Close)
-	return box
+	return box, service
 }
 
 // 记日程：全天的（连着几天）、有钟点的、重复的；只认本人；记进去查得到、带编号；参数不对叫模型改。

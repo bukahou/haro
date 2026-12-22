@@ -51,6 +51,8 @@ type turnRecord struct {
 	// transcript：这一步请求模型时带的对话（工具核对用，见 WithTranscript）；resultRunes：这一轮的工具结果一共多少字
 	transcript  []ChatMessage
 	resultRunes int
+	// guard：这一轮模型看没看过别人写的内容（要不要先问主人据此判断）
+	guard *TurnGuard
 	// resultsWithheld：带着这一轮的工具结果的请求被模型服务拒收过，去掉就收了：之后不再带给模型（记录里照样留着）
 	resultsWithheld bool
 	// summary：这一轮系统提示词里带的滚动摘要
@@ -77,7 +79,7 @@ type toolRound struct {
 }
 
 func newTurnRecord(question string) *turnRecord {
-	return &turnRecord{turn: turnCounter.Add(1), startedAt: time.Now(), question: question}
+	return &turnRecord{turn: turnCounter.Add(1), startedAt: time.Now(), question: question, guard: NewTurnGuard(false)}
 }
 
 // finalRound 是最后一段的段号（之前每段工具往来各占一个段号）。
@@ -214,7 +216,7 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 		s.logger.Info("问确认时被打断：撤掉这一轮存下的待确认操作", "dropped", dropped)
 	}
 	s.rememberTurn(record.turn, ConversationTurn{At: record.startedAt, Messages: record.messages(ending, answer),
-		ResultsWithheld: record.resultsWithheld}, record.contextTokens, record.contextUnknown)
+		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen()}, record.contextTokens, record.contextUnknown)
 	cut := ending == turnInterrupted
 	if ending == turnCompleted && s.parts.TextOnly { // 打字：文字发出去就是告诉了（没有播放可等；打字会话答完这一句就关，留到下一轮会丢）
 		for _, delivered := range record.delivered {
@@ -245,7 +247,7 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 // 万一服务端在这一轮中途重启，下次读到它照实接进历史（做过的工具不会丢）。
 func (s *Session) keepOpenTurn(record *turnRecord) {
 	s.currentConversation().keepOpenTurn(record.turn, ConversationTurn{At: record.startedAt, Via: s.via(), TerminalID: s.parts.TerminalID,
-		Messages: record.messages(turnRestarted, restartedUnfinished), ResultsWithheld: record.resultsWithheld})
+		Messages: record.messages(turnRestarted, restartedUnfinished), ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen()})
 }
 
 func endingLabel(ending turnEnding) string {

@@ -84,10 +84,10 @@ func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) 
 				outcome, err := desk.Update(ctx, brain.SpeakerFrom(ctx), in.ID, content, carry)
 				return savedMemory(outcome, err, location)
 			})
-		AddTool(server, &mcp.Tool{Name: RecallTool, Annotations: ReadOnly,
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: RecallTool, Annotations: ReadOnly,
 			Description: "按意思找以前记住的事和以前的对话（几天、几周前聊过的也找得到）。主人问以前的事（「我车停哪了」「我上次说的那家店」" +
 				"「我们之前聊过 X 吗」），或者要回答的问题可能和以前记的有关时用，不要凭印象猜。结果里 memories 是记住的事，" +
-				"conversations 是以前的对话（时间、主人说的、你答的）：你自己判断哪些相关，不相关的不要提。"},
+				"conversations 是以前的对话（时间、主人说的、你答的）：你自己判断哪些相关，不相关的不要提。"}),
 			func(ctx context.Context, in recallInput) (recallOutput, error) {
 				if in.Query == "" {
 					return recallOutput{}, brain.InvalidArguments(errors.New("query 不能为空：写要找什么"))
@@ -101,6 +101,9 @@ func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) 
 					out.Memories = append(out.Memories, view(note))
 				}
 				for _, turn := range recollection.Turns {
+					if turn.Outside { // haro 那时说的可能是转述网页、邮件里的话
+						brain.NoteOutsideContent(ctx)
+					}
 					out.Conversations = append(out.Conversations, pastTurnView(turn, location))
 				}
 				logger.Info("按意思找", "memories", len(out.Memories), "conversations", len(out.Conversations), "by_meaning", recollection.ByMeaning)

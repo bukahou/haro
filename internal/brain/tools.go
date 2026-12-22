@@ -280,12 +280,17 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 	ctx, span := tracer.Start(ctx, "brain.tool")
 	defer span.End()
 	timeout := s.toolTimeout()
-	if spec, ok := s.specOf(call.Name); ok && spec.Timeout > 0 {
-		timeout = spec.Timeout
+	if spec, ok := s.specOf(call.Name); ok {
+		if spec.Timeout > 0 {
+			timeout = spec.Timeout
+		}
+		if spec.Outside == OutsideAlways { // 出错时的说明也可能是对方写的：不等结果
+			record.guard.noteOutside()
+		}
 	}
 	person := s.currentConversation().Person()
 	ctx = WithLanguage(WithTranscript(ctx, record.transcript), s.currentLanguage())
-	ctx, cancel := context.WithTimeout(WithDeliveries(WithVoiceVerified(WithSpeaker(ctx, person), record.voiceVerified), record), timeout)
+	ctx, cancel := context.WithTimeout(WithDeliveries(WithTurnGuard(WithVoiceVerified(WithSpeaker(ctx, person), record.voiceVerified), record.guard), record), timeout)
 	defer cancel()
 	started := time.Now()
 	var result string
