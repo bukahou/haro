@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -209,6 +210,30 @@ func TestTavilyQuickSearch(t *testing.T) {
 	if err != nil || len(results) != 1 || results[0].Title != "日经平均" || results[0].URL != "https://example.com/n" ||
 		len([]rune(results[0].Snippet)) != 5000 {
 		t.Errorf("搜索结果按条交出（标题、网址、摘要）：%+v %v", results, err)
+	}
+}
+
+// 太长的搜索词、读网页时太长的「要找什么」：交出去之前取到 Tavily 收的长度（按字数，不切坏中文），不长的原样。
+func TestTavilyQueryIsKeptWithinItsLimit(t *testing.T) {
+	var lastQuery atomic.Value
+	server, _ := fakeTavily(t, "tvly-test", &lastQuery)
+	defer server.Close()
+	searcher := NewTavilySearcher(server.URL, "tvly-test", nil, quietLogger)
+	defer searcher.Close()
+	fits := strings.Repeat("问", maxTavilyQueryRunes)
+	for _, query := range []string{fits, fits + "后面的"} {
+		if _, err := searcher.Search(t.Context(), query, 3, &countingMeter{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := lastQuery.Load(); got != fits+"|3|basic|false" {
+			t.Errorf("搜索词 %d 字，交出去的：%d 字", utf8.RuneCountInString(query), utf8.RuneCountInString(got.(string)))
+		}
+		if _, err := searcher.ReadPages(t.Context(), []string{"https://example.com/a"}, 100, query, &countingMeter{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := lastQuery.Load(); got != "extract:"+fits {
+			t.Errorf("要找什么 %d 字，交出去的：%d 字", utf8.RuneCountInString(query), utf8.RuneCountInString(got.(string)))
+		}
 	}
 }
 
