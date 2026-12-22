@@ -76,6 +76,7 @@ func (s *Session) runResponse(ctx context.Context, job *transcriptionJob) {
 		// 回答已经记进历史之后才收到截断（打断发生在生成刚结束的一瞬间）：回头改
 		changed := s.playbackCutLocked()
 		conversation := s.conversation
+		s.answerLeftoverLocked()
 		s.startAnnouncementLocked() // 答完了：排着要开口的话等终端播完再说（终端还在播时 playing 挡着）
 		s.mu.Unlock()
 		if changed {
@@ -92,7 +93,7 @@ func (s *Session) beginResponse(item string) {
 	s.mu.Lock()
 	heard := s.pendingDelivered
 	s.pendingDelivered, s.pendingInterrupted = nil, nil
-	s.spoken, s.truncateAtMs, s.answeredInResponse, s.responseItem = nil, -1, false, item
+	s.spoken, s.truncateAtMs, s.answeredSeq, s.responseItem, s.audioUnplayed = nil, -1, 0, item, false
 	s.mu.Unlock()
 	for _, delivered := range heard { // 在这一轮附上情况之前：告诉过的不再附上
 		delivered()

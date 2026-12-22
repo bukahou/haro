@@ -67,8 +67,10 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 		summary, err := summarizeTurns(WithBillingPerson(ctx, c.person), b.logger, *agent, previous, batch) // 花费算这条对话的人
 		c.mu.Lock()
 		c.summarizing = false
-		if err == nil && summary != "" {
-			c.summary = summary
+		if err != nil || summary == "" {
+			c.summaryFailed++
+		} else {
+			c.summary, c.summaryFailed = summary, 0
 			// 按编号去掉压进去的：压缩期间又掉出来的留到下一批；攒得太多时最早的几轮已经被丢掉（trimLocked），按位置去会去错
 			last := batch[len(batch)-1].Seq
 			c.unsummarized = slices.DeleteFunc(c.unsummarized, func(turn ConversationTurn) bool { return turn.Seq <= last })

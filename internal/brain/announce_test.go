@@ -240,3 +240,44 @@ func TestUtteranceDuringAnnouncementWaitsForPlayback(t *testing.T) {
 		t.Fatal("终端播完后应开始回答留着的那句")
 	}
 }
+
+// 回答进行中主人又说完一句，前一句没有声音就结束了（识别失败）：第二句接着答，之后排着的提醒也说得出来。
+func TestLeftoverUtteranceIsAnsweredAfterASilentResponse(t *testing.T) {
+	hub := NewNoticeHub()
+	s := newAnnounceSession(t, hub, textSynth{})
+	s.autoRespond, s.reportsPlayback = true, true
+	s.pendingJobs = map[string]*transcriptionJob{}
+	created := make(chan struct{}, 8)
+	go func() {
+		for event := range s.Events() {
+			switch event.(type) {
+			case realtimeproto.ResponseCreated:
+				created <- struct{}{}
+			case realtimeproto.Error:
+			}
+		}
+	}()
+	s.speechStopped(realtimeproto.InputAudioBufferSpeechStopped{ItemID: "one"})
+	s.speechStopped(realtimeproto.InputAudioBufferSpeechStopped{ItemID: "two"}) // 第一句还在答
+	first, second := s.takeJob("one"), s.takeJob("two")
+	second.err = errors.New("识别失败")
+	close(second.done)
+	first.err = errors.New("识别失败")
+	close(first.done)
+	for i := range 2 {
+		select {
+		case <-created:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("只开始回答了 %d 句，应两句都答", i)
+		}
+	}
+	results := make(outcomes, 1)
+	if !hub.Announce(Announcement{Person: "主人", Text: "该吃药了", Done: results.done}) {
+		t.Fatal("应收下")
+	}
+	select {
+	case <-results:
+	case <-time.After(2 * time.Second):
+		t.Error("提醒一直没说出来")
+	}
+}

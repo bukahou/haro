@@ -53,9 +53,9 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 	record := brain.ConversationRecord{Person: person, Thread: thread}
 	var openTurn sql.NullString
 	var updated int64
-	err := s.db.QueryRowContext(ctx, `SELECT persona_id, summary, tool_call_count, turn_count, open_turn, updated_at FROM conversations
+	err := s.db.QueryRowContext(ctx, `SELECT persona_id, summary, tool_call_count, action_count, turn_count, open_turn, updated_at FROM conversations
 		WHERE person = ? AND thread = ?`, person, thread).
-		Scan(&record.PersonaID, &record.Summary, &record.ToolCallCount, &record.TurnCount, &openTurn, &updated)
+		Scan(&record.PersonaID, &record.Summary, &record.ToolCallCount, &record.ActionCount, &record.TurnCount, &openTurn, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return brain.ConversationRecord{}, false, nil
 	}
@@ -64,13 +64,11 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 	}
 	record.UpdatedAt = time.Unix(updated, 0)
 	if openTurn.Valid {
-		var turn brain.ConversationTurn
-		if err := json.Unmarshal([]byte(openTurn.String), &turn); err != nil {
+		if record.OpenTurns, err = decodeOpenTurns(openTurn.String); err != nil {
 			return brain.ConversationRecord{}, false, fmt.Errorf("解析 %s 没收尾的一轮: %w", person, err)
 		}
-		record.OpenTurn = &turn
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
+	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
 		person, thread)
 	if err != nil {
 		return brain.ConversationRecord{}, false, err
@@ -79,10 +77,11 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 	for rows.Next() {
 		var part, messages string
 		var seq, at sql.NullInt64
-		if err := rows.Scan(&part, &seq, &at, &messages); err != nil {
+		var turn brain.ConversationTurn
+		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID); err != nil {
 			return brain.ConversationRecord{}, false, err
 		}
-		turn := brain.ConversationTurn{Seq: int(seq.Int64)} // NULL（迁移之前没编号的）= 0：大脑读出来时补编号
+		turn.Seq = int(seq.Int64) // NULL（迁移之前没编号的）= 0：大脑读出来时补编号
 		if at.Valid {
 			turn.At = time.Unix(at.Int64, 0)
 		}
@@ -106,8 +105,8 @@ func (s *SQLiteStore) SaveConversation(record brain.ConversationRecord) error {
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
 	var openTurn sql.NullString
-	if record.OpenTurn != nil {
-		data, err := json.Marshal(record.OpenTurn)
+	if len(record.OpenTurns) > 0 {
+		data, err := encodeOpenTurns(record.OpenTurns)
 		if err != nil {
 			return err
 		}
@@ -118,12 +117,12 @@ func (s *SQLiteStore) SaveConversation(record brain.ConversationRecord) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO conversations (person, thread, persona_id, summary, tool_call_count, turn_count, open_turn,
-		updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO conversations (person, thread, persona_id, summary, tool_call_count, action_count, turn_count, open_turn,
+		updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (person, thread) DO UPDATE SET persona_id = excluded.persona_id, summary = excluded.summary,
-			tool_call_count = excluded.tool_call_count, turn_count = excluded.turn_count, open_turn = excluded.open_turn,
+			tool_call_count = excluded.tool_call_count, action_count = excluded.action_count, turn_count = excluded.turn_count, open_turn = excluded.open_turn,
 			updated_at = excluded.updated_at`,
-		record.Person, record.Thread, record.PersonaID, record.Summary, record.ToolCallCount, record.TurnCount, openTurn,
+		record.Person, record.Thread, record.PersonaID, record.Summary, record.ToolCallCount, record.ActionCount, record.TurnCount, openTurn,
 		record.UpdatedAt.Unix()); err != nil {
 		return err
 	}
@@ -148,8 +147,9 @@ func (s *SQLiteStore) SaveConversation(record brain.ConversationRecord) error {
 			if turn.Seq > 0 {
 				seq = sql.NullInt64{Int64: int64(turn.Seq), Valid: true}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				record.Person, record.Thread, part.name, position, seq, at, string(messages)); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID); err != nil {
 				return err
 			}
 			if !seq.Valid { // 没编号的不进完整记录（大脑读出来时会补编号，下次保存再写）
@@ -158,10 +158,10 @@ func (s *SQLiteStore) SaveConversation(record brain.ConversationRecord) error {
 			// 完整记录：只增不删；同一轮再写一次（被打断、改成主人听到的部分）时跟着更新。
 			// 同一轮 = 说话的时间相同（IS：旧记录里都不知道时间的也算同一轮）；不同时改 0 行
 			// 同一个人的编号所有线程共用：同一编号、同一时间、同一线程才算同一轮
-			result, err := tx.ExecContext(ctx, `INSERT INTO transcript (person, seq, thread, at, messages) VALUES (?, ?, ?, ?, ?)
+			result, err := tx.ExecContext(ctx, `INSERT INTO transcript (person, seq, thread, at, messages, via, terminal_id) VALUES (?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (person, seq) DO UPDATE SET messages = excluded.messages
 				WHERE transcript.at IS excluded.at AND transcript.thread = excluded.thread`,
-				record.Person, seq, record.Thread, at, string(messages))
+				record.Person, seq, record.Thread, at, string(messages), turn.Via, turn.TerminalID)
 			if err != nil {
 				return err
 			}
@@ -181,6 +181,27 @@ func (s *SQLiteStore) SaveConversation(record brain.ConversationRecord) error {
 		return &TranscriptKeptError{Person: record.Person, Seqs: kept}
 	}
 	return nil
+}
+
+// encodeOpenTurns 编没收尾的几轮：只有一轮时写成对象（以前只能存一轮，这样退回旧版也读得了），几轮时写成数组。
+func encodeOpenTurns(turns []brain.ConversationTurn) ([]byte, error) {
+	if len(turns) == 1 {
+		return json.Marshal(turns[0])
+	}
+	return json.Marshal(turns)
+}
+
+// decodeOpenTurns 读没收尾的几轮（两种写法都认，见 encodeOpenTurns）。
+func decodeOpenTurns(data string) ([]brain.ConversationTurn, error) {
+	var turns []brain.ConversationTurn
+	if err := json.Unmarshal([]byte(data), &turns); err == nil {
+		return turns, nil
+	}
+	var turn brain.ConversationTurn
+	if err := json.Unmarshal([]byte(data), &turn); err != nil {
+		return nil, err
+	}
+	return []brain.ConversationTurn{turn}, nil
 }
 
 // LastSeq 是这个人用过的最大轮次编号（所有线程、完整记录里的都算；没有时为 0）。

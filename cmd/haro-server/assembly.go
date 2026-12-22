@@ -175,6 +175,7 @@ type tooling struct {
 func buildTooling(ctx context.Context, settings config.ServerSettings, catalog agents.Catalog, deps services, logger *slog.Logger,
 	shutdown *shutdownSteps) (tooling, error) {
 	kit := tooling{briefers: []brain.Briefer{brain.ClockBriefer{}, deps.guard}, notices: brain.NewNoticeHub()}
+	kit.notices.UseAccounts(accounts.BillingAccountOf) // 提醒、提示音只送到本人所在账号的终端
 	defaults := household.Defaults{Holidays: settings.Holidays}
 	if settings.ProfileDir != "" { // 主人资料文件：管理员账号没在 App 里改过时用它，改了文件下一轮就生效
 		defaults.Profiles = profile.OpenDir(settings.ProfileDir, logger)
@@ -420,7 +421,10 @@ func serve(ctx context.Context, settings config.ServerSettings, components brain
 	newSession := func(terminal brainserver.Terminal) brainserver.Session {
 		parts := components
 		parts.Residents = residentsOf(terminal) // 别的账号的终端只认它的本人
-		if terminal.DeviceTools != nil {        // haro 终端：它的摄像头经 MCP 用（普通 Realtime 客户端没有）
+		if terminal.Identity != nil {
+			parts.TerminalID = terminal.Identity.TerminalID
+		}
+		if terminal.DeviceTools != nil { // haro 终端：它的摄像头经 MCP 用（普通 Realtime 客户端没有）
 			parts.Camera = terminaltools.ConnectCamera(terminal.DeviceTools, buildinfo.Version, logger)
 		}
 		return brain.NewSession(parts, options, logger)

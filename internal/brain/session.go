@@ -28,6 +28,8 @@ type Components struct {
 	Residents   Residents      // 这台终端所属账号的两个人；零值 = 不分账号（声纹名照用）
 	// Thread 是这条会话接在这个人的哪一条对话；VoiceThread（零值）= 语音那条
 	Thread string
+	// TerminalID 是哪台终端（设备凭证认出的编号；没配对的、打字会话为空）：记进每一轮
+	TerminalID string
 	// TextOnly：打字会话（App 的打字入口）—— 不开识别流、不合成语音、只发文字，说的话由 SubmitText 交进来
 	TextOnly bool
 	// Activity 收这一轮里发生的事（工具在做什么、卡片），App 的打字对话显示用；nil = 不发（语音会话）
@@ -116,12 +118,14 @@ type Session struct {
 
 	conversation *Conversation // 这一轮说话的人的对话（跟人走，不跟连接走）
 	// connectorPerson 是这一轮给谁按人的工具（连接器的工具、按人补的说明）：声纹认出是本人（或 App 里登录的本人）时是他，别的时候为空（不给）
-	connectorPerson    string
-	spoken             []spokenSegment // 最近一次回答已经发给终端的句子（打断时按「听到多少」截断历史）
-	answerRound        int             // 记进历史的最终回答是这次回答的第几段（之后才收到的截断只改这一段）
-	truncateAtMs       int64           // 终端说用户只听到了前这么多毫秒；-1 = 没有截断
-	answeredInResponse bool            // 这次回答已经记进历史（截断时只改这次的，不碰上一轮）
-	responseItem       string          // 这次回答的是哪一句话（编号，打断的日志用）
+	connectorPerson string
+	spoken          []spokenSegment // 最近一次回答已经发给终端的句子（打断时按「听到多少」截断历史）
+	audioUnplayed   bool            // 这次回答发过声音，终端还没报播完
+	reportsPlayback bool            // 这个客户端会报播放情况（haro 终端）
+	answerRound     int             // 记进历史的最终回答是这次回答的第几段（之后才收到的截断只改这一段）
+	truncateAtMs    int64           // 终端说用户只听到了前这么多毫秒；-1 = 没有截断
+	answeredSeq     int             // 这次回答记成了对话里的第几轮（截断时只改这一轮）；0 = 还没记
+	responseItem    string          // 这次回答的是哪一句话（编号，打断的日志用）
 	// pendingDelivered：上一轮说完了，这一轮附上的情况（任务板的结论、额度提醒）等确认主人听完才算告诉了——
 	// 下一轮回答开始时还没收到截断就调用；播放中被打断就丢掉（之后再附上）。声音在终端播完要比服务端发完晚得多
 	pendingDelivered []func()
@@ -205,7 +209,10 @@ func (s *Session) Send(ctx context.Context, event realtimeproto.ClientEvent) err
 	case realtimeproto.HaroPlaybackStarted, realtimeproto.HaroPlaybackStopped:
 		_, playing := event.(realtimeproto.HaroPlaybackStarted)
 		s.mu.Lock()
-		s.playing = playing
+		s.playing, s.reportsPlayback = playing, true
+		if !playing {
+			s.audioUnplayed = false
+		}
 		stream := s.stream
 		var pendingErr error
 		if !playing && s.autoRespond {
@@ -226,7 +233,7 @@ func (s *Session) Send(ctx context.Context, event realtimeproto.ClientEvent) err
 		return nil
 	case realtimeproto.HaroTerminalDevices:
 		s.mu.Lock()
-		s.noSpeaker = e.Speaker == ""
+		s.noSpeaker, s.reportsPlayback = e.Speaker == "", true
 		s.mu.Unlock()
 		s.logger.Info("终端设备", "microphone", deviceLabel(e.Microphone), "speaker", deviceLabel(e.Speaker))
 		return nil
@@ -387,13 +394,26 @@ func (s *Session) useConversationOf(person string) {
 // 为什么要保留工具往来：只保留最终回答时，历史里全是「记下了」「网络正常」，小模型照着学，
 // 就不再调用工具、直接说办好了（实测：同一段历史，只留回答时 4 次里 0 次调用 save_note，
 // 保留工具往来时 4 次都调用）。
-func (s *Session) rememberTurn(at time.Time, messages []ChatMessage, contextTokens int, contextUnknown bool) {
+func (s *Session) rememberTurn(open int64, at time.Time, messages []ChatMessage, contextTokens int, contextUnknown bool) {
 	s.mu.Lock()
-	s.answeredInResponse = true
 	conversation := s.conversation
 	s.mu.Unlock()
-	conversation.appendTurn(ConversationTurn{At: at, Messages: messages}, contextTokens, contextUnknown)
+	seq := conversation.appendTurn(open, ConversationTurn{At: at, Messages: messages, Via: s.via(), TerminalID: s.parts.TerminalID}, contextTokens, contextUnknown)
+	s.mu.Lock()
+	s.answeredSeq = seq
+	s.mu.Unlock()
 }
+
+// via 是这个会话的话从哪来。
+func (s *Session) via() string {
+	if s.parts.TextOnly {
+		return ViaApp
+	}
+	return ViaTerminal
+}
+
+// noOpenTurn 是没有「没收尾」记录的一轮（主动开口）用的编号：turnCounter 从 1 起。
+const noOpenTurn = 0
 
 // deviceLabel 是日志里的设备名：没有时写「没有」。
 func deviceLabel(name string) string {

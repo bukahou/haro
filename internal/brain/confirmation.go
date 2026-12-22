@@ -78,6 +78,7 @@ type pendingAction struct {
 	ID        string
 	Call      ToolCall  // 当初模型要求的调用（执行时用这里的参数）
 	Turn      int64     // 在第几轮发起的（确认必须在之后的一轮）
+	Via       string    // 在哪提出的（ViaTerminal、ViaApp）：家里说的话只管家里提出的，App 里能处理这条对话的全部
 	ExpiresAt time.Time //
 }
 
@@ -185,7 +186,7 @@ func (s *Session) holdForConfirmation(ctx context.Context, record *turnRecord, c
 	if timeout <= 0 {
 		timeout = DefaultConfirmationTimeout
 	}
-	action := pendingAction{ID: s.currentConversation().nextActionID(), Call: call, Turn: record.turn,
+	action := pendingAction{ID: s.currentConversation().nextActionID(), Call: call, Turn: record.turn, Via: s.via(),
 		ExpiresAt: time.Now().Add(timeout)}
 	s.currentConversation().addPendingAction(action)
 	record.askedConfirmation = true
@@ -223,6 +224,8 @@ func (s *Session) confirmAction(ctx context.Context, record *turnRecord, call To
 	case time.Now().After(action.ExpiresAt):
 		conversation.takePendingAction(in.ActionID)
 		return refuse("已经过期了，没有执行。告诉主人已经过期；要做的话重新调用那个工具，再问一次。")
+	case !s.handles(action):
+		return refuse("这件事是在 App 里提出的，要主人在 App 的确认卡片上点，家里说的不算：没有执行。照实告诉主人。")
 	case action.Turn >= record.turn:
 		return refuse("要等主人回答之后（下一句话）才能确认：先问主人，不要自己确认。")
 	case !record.voiceVerified:
@@ -230,7 +233,9 @@ func (s *Session) confirmAction(ctx context.Context, record *turnRecord, call To
 	case s.parts.TextOnly && (record.decision == nil || record.decision.ActionID != in.ActionID):
 		return refuse("打字的对话里，要主人在确认卡片上点「确认」才执行，不能由你确认：没有执行。请主人点卡片。")
 	}
-	conversation.takePendingAction(in.ActionID)
+	if !conversation.takePendingAction(in.ActionID) {
+		return refuse("这次操作刚刚在别处处理过了：没有再执行一次。")
+	}
 	s.logger.Info("主人确认了：执行", "action", action.ID, "tool", action.Call.Name)
 	confirmed := WithConfirmation(ctx, Confirmation{ActionID: action.ID, Tool: action.Call.Name, Person: conversation.Person()})
 	result, err := s.executeConfirmed(confirmed, record, action.Call)
@@ -242,10 +247,16 @@ func (s *Session) confirmAction(ctx context.Context, record *turnRecord, call To
 	return confirmationResult{Status: "done", ActionID: action.ID, Tool: action.Call.Name, Result: result}.text()
 }
 
-// cancelAction 执行 cancel_action：作废这个人所有待确认的操作。
+// handles 判断这个会话能不能确认、取消这次操作：终端上的只管终端上提出的（家里随口一句不会执行、作废 App 里等着的），
+// 打字会话能处理这条对话里的全部。
+func (s *Session) handles(action pendingAction) bool {
+	return s.parts.TextOnly || action.Via == ViaTerminal
+}
+
+// cancelAction 执行 cancel_action：作废这个人在这条对话里待确认的操作（终端上只作废终端上提出的）。
 func (s *Session) cancelAction(call ToolCall) string {
 	in, _ := DecodeArguments[actionInput](call.Arguments) // 编号不对也照样作废全部：主人说了不要
-	dropped := s.currentConversation().dropPendingActions()
+	dropped := s.currentConversation().dropPendingActions(s.handles)
 	s.logger.Info("主人不同意：作废待确认的操作", "action", in.ActionID, "dropped", dropped)
 	return confirmationResult{Status: "cancelled", ActionID: in.ActionID, Note: "已作废，没有执行。"}.text()
 }
@@ -272,5 +283,6 @@ func (s *Session) applyDecision(ctx context.Context, record *turnRecord) []ChatM
 		result = s.cancelAction(call)
 	}
 	record.recordResult(round, call, result)
+	s.keepOpenTurn(record) // 已经执行了：模型还没说结果服务端就重启的话，历史里也要有
 	return []ChatMessage{{Role: RoleAssistant, ToolCalls: calls}, {Role: RoleTool, ToolName: name, ToolCallID: call.ID, Text: result}}
 }

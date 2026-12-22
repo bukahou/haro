@@ -198,7 +198,7 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 		dropped := s.currentConversation().dropPendingActionsFrom(record.turn)
 		s.logger.Info("问确认时被打断：撤掉这一轮存下的待确认操作", "dropped", dropped)
 	}
-	s.rememberTurn(record.startedAt, record.messages(ending, answer), record.contextTokens, record.contextUnknown)
+	s.rememberTurn(record.turn, record.startedAt, record.messages(ending, answer), record.contextTokens, record.contextUnknown)
 	cut := ending == turnInterrupted
 	if ending == turnCompleted && s.parts.TextOnly { // 打字：文字发出去就是告诉了（没有播放可等；打字会话答完这一句就关，留到下一轮会丢）
 		for _, delivered := range record.delivered {
@@ -228,7 +228,7 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 // keepOpenTurn 这一轮做完了一个工具：先按「服务端重启、没说完」的样子存一份。之后正常收尾时被替换掉；
 // 万一服务端在这一轮中途重启，下次读到它照实接进历史（做过的工具不会丢）。
 func (s *Session) keepOpenTurn(record *turnRecord) {
-	s.currentConversation().keepOpenTurn(ConversationTurn{At: record.startedAt,
+	s.currentConversation().keepOpenTurn(record.turn, ConversationTurn{At: record.startedAt, Via: s.via(), TerminalID: s.parts.TerminalID,
 		Messages: record.messages(turnRestarted, restartedUnfinished)})
 }
 

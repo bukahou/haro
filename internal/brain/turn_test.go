@@ -219,7 +219,10 @@ func (s *latestStore) SaveConversation(record brain.ConversationRecord) error {
 func (s *latestStore) openTurn(person string) *brain.ConversationTurn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.records[person+"\x00"+brain.VoiceThread].OpenTurn
+	if open := s.records[person+"\x00"+brain.VoiceThread].OpenTurns; len(open) > 0 {
+		return &open[0]
+	}
+	return nil
 }
 
 // 工具一做完就先存一份这一轮（按「服务端重启、没说完」整理好）：模型还在生成时服务端重启，重启后能接上；这一轮收尾后清掉。

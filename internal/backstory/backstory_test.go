@@ -3,6 +3,7 @@ package backstory
 import (
 	"context"
 	"io"
+	"iter"
 	"log/slog"
 	"strings"
 	"sync"
@@ -168,5 +169,50 @@ func TestFirstBackfillIsBounded(t *testing.T) {
 	view, _, _ := service.View(ctx, "主人")
 	if want := int64(20 + mergeBatch); view.MergedSeq != want { // 从第 21 轮起并一批
 		t.Errorf("第一次只从最近 %d 轮起并：并到了第 %d 轮，应是第 %d 轮", firstBackfill, view.MergedSeq, want)
+	}
+}
+
+// failingModel 每次都到输出上限（例如清单太长、写不完）。
+type failingModel struct{ calls int }
+
+func (m *failingModel) StreamReply(context.Context, brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
+	m.calls++
+	return func(yield func(brain.ReplyDelta, error) bool) {
+		yield(brain.ReplyDelta{Stop: brain.StopMaxTokens}, nil)
+	}
+}
+
+// 并入、整理一直不成：间隔越拉越长，一天只试几次（每试一次都花钱）；过了一天照样再试。
+func TestFailuresBackOff(t *testing.T) {
+	store, err := conversationstore.OpenSQLite(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	model := &failingModel{}
+	service, err := Open(t.Context(), store, AgentMerger{Agent: brain.Agent{Model: model}}, time.Hour, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveTurns(t, store, "主人", "", 1, 2, 3)
+	now := turnAt(3).Add(2 * time.Hour)
+	service.now = func() time.Time { return now }
+	if err := store.ReplaceGenerated(t.Context(), "主人", []conversationstore.BackstoryItem{{ID: "a", Text: "在学游泳"}}, 1, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	day := func() int {
+		before := model.calls
+		for range int(24 * time.Hour / checkEvery) {
+			service.Tick(t.Context())
+			now = now.Add(checkEvery)
+		}
+		return model.calls - before
+	}
+	if first := day(); first < 2 || first > 12 {
+		t.Errorf("第一天试了 %d 次", first)
+	}
+	day()
+	if third := day(); third < 1 || third > 2 {
+		t.Errorf("一直不成时，之后一天试了 %d 次（应一次左右）", third)
 	}
 }
