@@ -37,6 +37,9 @@ func (f *fakeConnectors) Add(_ context.Context, person string, input connectors.
 	if f.addErr != nil {
 		return connectors.Connector{}, "", f.addErr
 	}
+	if input.URL != "" && !input.AnyAddress { // 和真的一样（真的在 internal/connectors 里测）
+		return connectors.Connector{}, "", connectors.ErrAddressNotAllowed
+	}
 	return connectors.Connector{ID: "c2", Name: "a.example", URL: input.URL, Status: connectors.StatusPending, CreatedAt: time.Unix(1, 0).UTC()},
 		"https://auth.example/authorize?state=x", nil
 }
@@ -152,6 +155,39 @@ func TestConnectorCallbackRedirect(t *testing.T) {
 		_ = response.Body.Close()
 		if response.StatusCode != http.StatusFound || response.Header.Get("Location") != check.want {
 			t.Errorf("%+v：%d %s", check.outcome, response.StatusCode, response.Header.Get("Location"))
+		}
+	}
+}
+
+// 不是管理员的账号不能自己填地址接服务（403），列出来的常用服务照样能接；管理员两样都行。
+func TestOnlyAdminsConnectAnyAddress(t *testing.T) {
+	fake := &fakeConnectors{}
+	f, _ := connectorFixture(t, fake)
+	if _, err := f.store.ResolveLogin(t.Context(), "sub-member", "家人", ""); err == nil {
+		t.Fatal("没带邀请码应在等")
+	}
+	member, err := f.store.BySubject(t.Context(), "sub-member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Approve(t.Context(), member.ID); err != nil {
+		t.Fatal(err)
+	}
+	key, err := f.store.IssueTokens(t.Context(), member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		label, token, body string
+		want               int
+	}{
+		{"受邀的人填地址", key.AccessToken, `{"url":"https://a.example/mcp","client":"app"}`, http.StatusForbidden},
+		{"受邀的人接常用服务", key.AccessToken, `{"preset":"gmail","client":"app"}`, http.StatusCreated},
+		{"管理员填地址", f.adminKey.AccessToken, `{"url":"https://a.example/mcp","client":"app"}`, http.StatusCreated},
+	} {
+		status, body := f.call(t, "POST", "/api/v1/connectors", c.token, c.body)
+		if status != c.want || status == http.StatusForbidden && body["code"] != "forbidden" {
+			t.Errorf("%s：%d %v", c.label, status, body)
 		}
 	}
 }

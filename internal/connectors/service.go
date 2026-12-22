@@ -144,6 +144,8 @@ type AddInput struct {
 	Preset string
 	URL    string
 	Client Client
+	// AnyAddress：这个账号能不能自己填地址接服务（管理员）；不能的只能用列出来的常用服务
+	AnyAddress bool
 }
 
 // Add 给这个人加一个连接器：要授权的返回去对方那里同意的地址（连接器是「还没同意完」）；不要授权的直接连上、读出工具。
@@ -151,6 +153,9 @@ func (s *Service) Add(ctx context.Context, person string, input AddInput) (Conne
 	if (input.Preset == "") == (input.URL == "") {
 		return Connector{}, "", fieldissue.InBody(ErrInvalid, "exactly_one", map[string]string{"other": "url"},
 			"preset、url 正好给一个", "preset")
+	}
+	if input.URL != "" && !input.AnyAddress {
+		return Connector{}, "", ErrAddressNotAllowed
 	}
 	connector := Connector{Person: person, Status: StatusPending, CreatedAt: s.now().UTC().Truncate(time.Second)}
 	connector.UpdatedAt = connector.CreatedAt

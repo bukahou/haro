@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/connectors"
 )
@@ -37,21 +38,29 @@ type Connectors interface {
 
 // connectorsFor 是这次请求的账号本人（连接器按他存）；没开连接器时回 501。
 func (s *Server) connectorsFor(ctx context.Context) (string, *problemReply) {
+	account, denied := s.connectorAccount(ctx)
+	return account.OwnerPerson, denied
+}
+
+// connectorAccount 同 connectorsFor，交出整个账号（要看角色时用）。
+func (s *Server) connectorAccount(ctx context.Context) (accounts.Account, *problemReply) {
 	account, denied := s.me(ctx)
 	if denied != nil {
-		return "", denied
+		return accounts.Account{}, denied
 	}
 	if s.opts.Connectors == nil {
 		reply := s.absent(ctx, appapi.UnavailableFeatureConnectors)
-		return "", &reply
+		return accounts.Account{}, &reply
 	}
-	return account.OwnerPerson, nil
+	return account, nil
 }
 
 func (s *Server) connectorsProblem(ctx context.Context, what string, err error) problemReply {
 	switch {
 	case errors.Is(err, connectors.ErrNotFound):
 		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
+	case errors.Is(err, connectors.ErrAddressNotAllowed):
+		return s.fail(ctx, http.StatusForbidden, appapi.ErrorCodeForbidden, nil)
 	case errors.Is(err, connectors.ErrExists):
 		return s.fail(ctx, http.StatusConflict, appapi.ErrorCodeConflict, nil)
 	case errors.Is(err, connectors.ErrInvalid):
@@ -118,14 +127,15 @@ func (s *Server) ListConnectors(ctx context.Context, _ appapi.ListConnectorsRequ
 	return out, nil
 }
 
-// AddConnector 实现 appapi.StrictServerInterface。
+// AddConnector 实现 appapi.StrictServerInterface。自己填地址只有管理员的账号行，别的只能接列出来的常用服务（403）。
 func (s *Server) AddConnector(ctx context.Context, request appapi.AddConnectorRequestObject) (appapi.AddConnectorResponseObject, error) {
-	person, denied := s.connectorsFor(ctx)
+	account, denied := s.connectorAccount(ctx)
 	if denied != nil {
 		return *denied, nil
 	}
-	input := connectors.AddInput{Preset: deref(request.Body.Preset), URL: deref(request.Body.Url), Client: connectors.Client(request.Body.Client)}
-	connector, authorizeURL, err := s.opts.Connectors.Add(ctx, person, input)
+	input := connectors.AddInput{Preset: deref(request.Body.Preset), URL: deref(request.Body.Url), Client: connectors.Client(request.Body.Client),
+		AnyAddress: account.Role == accounts.RoleAdmin}
+	connector, authorizeURL, err := s.opts.Connectors.Add(ctx, account.OwnerPerson, input)
 	if err != nil {
 		return s.connectorsProblem(ctx, "加连接器", err), nil
 	}

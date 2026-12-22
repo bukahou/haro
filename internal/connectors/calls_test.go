@@ -37,7 +37,7 @@ func connectTo(t *testing.T, server *mcp.Server, wrap func(http.Handler) http.Ha
 	}
 	service.publicClient = web.Client()
 	t.Cleanup(func() { _ = service.Close() })
-	connector, _, err := service.Add(t.Context(), caller, AddInput{URL: web.URL + "/mcp", Client: ClientWeb})
+	connector, _, err := service.Add(t.Context(), caller, AddInput{AnyAddress: true, URL: web.URL + "/mcp", Client: ClientWeb})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestResultsAndErrorsForTheModel(t *testing.T) {
 	if text, err := service.CallFor(verified(t.Context()), caller, brain.ToolCall{Name: "mcp_read_file"}); err != nil || !strings.Contains(text, "正文在这里") || !strings.Contains(text, "图片") {
 		t.Errorf("交给模型的：%q %v", text, err)
 	}
-	if _, _, err := service.Add(t.Context(), caller, AddInput{URL: web.URL + "/mcp?key=SECRET-123", Client: ClientWeb}); err != nil {
+	if _, _, err := service.Add(t.Context(), caller, AddInput{AnyAddress: true, URL: web.URL + "/mcp?key=SECRET-123", Client: ClientWeb}); err != nil {
 		t.Fatal(err)
 	}
 	web.CloseClientConnections()

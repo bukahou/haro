@@ -92,9 +92,11 @@ type Outcome struct {
 
 // 出错的种类（errors.Is 判断；接口按它给稳定的错误码）。
 var (
-	ErrNotFound    = errors.New("没有这个连接器")
-	ErrExists      = errors.New("这个服务已经加过了")
-	ErrInvalid     = errors.New("请求不对")
-	ErrUnsupported = errors.New("这个服务接不了")             // 只认事先登记的客户端（haro 没登记），或者授权方式 haro 不支持
-	ErrUnreachable = errors.New("连不上这个服务，或者读不出它的授权信息") // 网络、对方的元数据有问题
+	ErrNotFound = errors.New("没有这个连接器")
+	ErrExists   = errors.New("这个服务已经加过了")
+	ErrInvalid  = errors.New("请求不对")
+	// ErrAddressNotAllowed：这个账号不能自己填地址接服务
+	ErrAddressNotAllowed = errors.New("这个账号只能接列出来的常用服务，不能自己填地址")
+	ErrUnsupported       = errors.New("这个服务接不了")             // 只认事先登记的客户端（haro 没登记），或者授权方式 haro 不支持
+	ErrUnreachable       = errors.New("连不上这个服务，或者读不出它的授权信息") // 网络、对方的元数据有问题
 )
