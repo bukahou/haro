@@ -97,16 +97,13 @@ func (r *RemoteConnection) drop(server *MCPServer) {
 	r.logger.Warn("和工具服务的会话断了，下次用到时重连", "server", r.spec.Name)
 }
 
-// ErrOutcomeUnknown 表示会改东西的调用发出去了、却没收到结果：不知道做没做成（errors.Is 判断）。
-var ErrOutcomeUnknown = errors.New("没收到结果，不知道做没做成：先查一下现在的情况，不要直接再做一次")
-
 // Call 调用一个工具（只带上工具清单里声明过的参数）。连接出问题时丢掉会话；readOnly 的重连再试一次，会改东西的不重试
-// （对方可能已经做了，再发一次就做两遍），交回 ErrOutcomeUnknown。
+// （对方可能已经做了，再发一次就做两遍），交回 brain.ErrOutcomeUnknown。
 // 每真的发出一次请求就调一次 sent（err 是那次的结果；nil = 不用知道）；连都没连上时请求没发出去，不调。
 func (r *RemoteConnection) Call(ctx context.Context, name string, arguments map[string]any, readOnly bool, sent func(err error)) (string, error) {
 	retry := retrypolicy.NewBuilder[string]().WithMaxRetries(1).
 		HandleIf(func(_ string, err error) bool {
-			return connectionFailed(ctx, err) && !errors.Is(err, ErrOutcomeUnknown)
+			return connectionFailed(ctx, err) && !errors.Is(err, brain.ErrOutcomeUnknown)
 		}).Build()
 	return failsafe.With(retry).WithContext(ctx).Get(func() (string, error) {
 		server, err := r.Connected(ctx)
@@ -121,7 +118,7 @@ func (r *RemoteConnection) Call(ctx context.Context, name string, arguments map[
 			r.drop(server)
 		}
 		if err != nil && !readOnly && !answered(err) { // 断线、超时、网关出错：请求可能已经到了
-			return "", fmt.Errorf("%w（%w）", ErrOutcomeUnknown, err)
+			return "", fmt.Errorf("%w（%w）", brain.ErrOutcomeUnknown, err)
 		}
 		return text, err
 	})

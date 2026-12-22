@@ -27,6 +27,7 @@ var (
 	ErrNotFound      = errors.New("没有这条对话")
 	ErrBusy          = errors.New("这条对话上一句还在答")
 	ErrVoiceThread   = errors.New("语音那条对话不能删")
+	errClosing       = errors.New("服务端正在关停，不接新的话")
 	ErrTurnNotFound  = errors.New("这一轮已经答完了或没有")
 	errSessionClosed = errors.New("打字会话没给出这一轮的结果就结束了")
 )
@@ -107,6 +108,8 @@ type Service struct {
 
 	mu      sync.Mutex
 	running map[turnKey]*Turn // 正在答的（每条对话最多一句）
+	closing bool              // 正在关停：不再接新的
+	work    sync.WaitGroup    // 正在答的、正在起标题的
 }
 
 type turnKey struct{ person, thread string }
@@ -234,15 +237,30 @@ func (s *Service) start(speaker Speaker, thread string, input brain.TextInput, s
 	key := turnKey{person: speaker.Owner, thread: thread}
 	turn := &Turn{ID: id, said: text, events: make(chan Event, 64), detached: make(chan struct{})}
 	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return nil, errClosing
+	}
 	if _, busy := s.running[key]; busy {
 		s.mu.Unlock()
 		return nil, ErrBusy
 	}
 	s.running[key] = turn
+	s.work.Add(1)
 	s.mu.Unlock()
-	turn.session = s.newSession(speaker, thread, turn)
-	if err := turn.session.SubmitText(input); err != nil {
+	session := s.newSession(speaker, thread, turn)
+	s.mu.Lock()
+	turn.session = session
+	closing := s.closing // 建会话期间开始关停了：Close 没看到它，自己停
+	s.mu.Unlock()
+	if closing {
 		s.finish(key, turn)
+		s.work.Done()
+		return nil, errClosing
+	}
+	if err := session.SubmitText(input); err != nil {
+		s.finish(key, turn)
+		s.work.Done()
 		return nil, fmt.Errorf("交给打字会话: %w", err)
 	}
 	go s.pump(key, turn)
@@ -251,6 +269,7 @@ func (s *Service) start(speaker Speaker, thread string, input brain.TextInput, s
 
 // pump 把打字会话的事件转成回答的事件，直到这一轮结束；结束后关掉会话（Close 等这一轮写进历史）。
 func (s *Service) pump(key turnKey, turn *Turn) {
+	defer s.work.Done()
 	defer s.finish(key, turn)
 	defer close(turn.events)
 	turn.emit(Event{Type: EventStarted, TurnID: turn.ID})
@@ -267,7 +286,7 @@ func (s *Service) pump(key turnKey, turn *Turn) {
 				turn.emit(Event{Type: EventDone, Status: e.Status, Reason: e.Reason})
 			}
 			if e.Status == realtimeproto.StatusCompleted && key.thread != brain.VoiceThread && s.titler != nil && turn.said != "" {
-				go s.titleThread(key, turn.said, answer.String())
+				s.work.Go(func() { s.titleThread(key, turn.said, answer.String()) })
 			}
 			return
 		}
@@ -297,6 +316,27 @@ func (s *Service) finish(key turnKey, turn *Turn) {
 	}
 }
 
+// Close 关停：不再接新的；正在答的停下来，等它们把说到的写进历史（之后才能关对话库）。
+func (s *Service) Close() error {
+	s.mu.Lock()
+	s.closing = true
+	var sessions []TextSession
+	for _, turn := range s.running {
+		turn.Detach()
+		if turn.session != nil {
+			sessions = append(sessions, turn.session)
+		}
+	}
+	s.mu.Unlock()
+	for _, session := range sessions {
+		if err := session.Send(s.lifetime, realtimeproto.ResponseCancel{}); err != nil {
+			s.logger.Warn("关停时停打字的一轮出错", "err", err)
+		}
+	}
+	s.work.Wait()
+	return nil
+}
+
 // titleThread 给还没有标题的对话起标题（第一轮答完后，后台做）。起不成只记日志：下一轮答完再起。
 func (s *Service) titleThread(key turnKey, said, answer string) {
 	ctx, cancel := context.WithTimeout(s.lifetime, titleTimeout)
@@ -319,11 +359,15 @@ func (s *Service) titleThread(key turnKey, said, answer string) {
 func (s *Service) Stop(ctx context.Context, person, thread, turnID string) error {
 	s.mu.Lock()
 	turn, ok := s.running[turnKey{person: person, thread: thread}]
+	var session TextSession
+	if ok {
+		session = turn.session
+	}
 	s.mu.Unlock()
-	if !ok || turn.ID != turnID || turn.session == nil {
+	if !ok || turn.ID != turnID || session == nil {
 		return ErrTurnNotFound
 	}
-	return turn.session.Send(ctx, realtimeproto.ResponseCancel{})
+	return session.Send(ctx, realtimeproto.ResponseCancel{})
 }
 
 // Threads 是这个人的 App 对话（不含删了的，新的在前）。

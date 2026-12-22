@@ -106,6 +106,22 @@ func TestSendDetachStop(t *testing.T) {
 	}
 }
 
+// 关停：正在答的停下来、等它收尾（会话关掉）再返回；之后不接新的。
+func TestCloseWaitsForRunningTurns(t *testing.T) {
+	service, _, opened := newService(t)
+	speaker := Speaker{Owner: "主人", Admin: true}
+	if _, err := service.Send(t.Context(), speaker, brain.VoiceThread, Message{Text: "你好"}, "zh"); err != nil {
+		t.Fatal(err)
+	}
+	session := <-opened
+	if err := service.Close(); err != nil || !session.closed.Load() {
+		t.Errorf("关停返回时这一轮应已收尾：%v %v", session.closed.Load(), err)
+	}
+	if _, err := service.Send(t.Context(), speaker, brain.VoiceThread, Message{Text: "还在吗"}, "zh"); !errors.Is(err, errClosing) {
+		t.Errorf("关停后不接新的：%v", err)
+	}
+}
+
 // 对话：建、删（语音那条不能删）、删了的不能说、恢复；不是这个人的找不到。
 func TestThreadRules(t *testing.T) {
 	service, _, _ := newService(t)

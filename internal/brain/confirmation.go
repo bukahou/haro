@@ -99,7 +99,7 @@ var (
 
 // confirmationResult 是交给模型的确认闸结果。
 type confirmationResult struct {
-	Status    string          `json:"status"` // needs_confirmation / invalid_arguments / denied / refused / cancelled / done / failed
+	Status    string          `json:"status"` // needs_confirmation / invalid_arguments / denied / refused / cancelled / done / failed / unknown
 	ActionID  string          `json:"action_id,omitempty"`
 	Tool      string          `json:"tool,omitempty"`
 	Arguments json.RawMessage `json:"arguments,omitempty"` // 存下的参数（校验时编好的 JSON）
@@ -239,6 +239,12 @@ func (s *Session) confirmAction(ctx context.Context, record *turnRecord, call To
 	s.logger.Info("主人确认了：执行", "action", action.ID, "tool", action.Call.Name)
 	confirmed := WithConfirmation(ctx, Confirmation{ActionID: action.ID, Tool: action.Call.Name, Person: conversation.Person()})
 	result, err := s.executeConfirmed(confirmed, record, action.Call)
+	if errors.Is(err, ErrOutcomeUnknown) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		s.logger.Warn("主人确认了，执行到一半没等到结果", "action", action.ID, "tool", action.Call.Name, "err", err)
+		return confirmationResult{Status: "unknown", ActionID: action.ID, Tool: action.Call.Name, Result: err.Error(),
+			Note: "主人确认了，也开始做了，但没等到结果：可能做成了，也可能没有。照实告诉主人不确定，请主人先看一眼（能查的话你先查）；" +
+				"不要说没做成，也不要直接再做一次。"}.text()
+	}
 	if err != nil {
 		s.logger.Warn("主人确认了，但执行失败", "action", action.ID, "tool", action.Call.Name, "err", err)
 		return confirmationResult{Status: "failed", ActionID: action.ID, Tool: action.Call.Name, Result: err.Error(),

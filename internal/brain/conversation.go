@@ -35,7 +35,7 @@ type ConversationRecord struct {
 	ToolCallCount int
 	ActionCount   int // 待确认操作的编号编到第几了（见 nextActionID）
 	TurnCount     int // 轮次编到第几了（每一轮按它编号，完整的对话记录按编号存）
-	// OpenTurns 是还没收尾的几轮（做完了工具、还没说完；按说话的先后）：已经整理成「服务端重启、没说完」的样子。
+	// OpenTurns 是还没收尾的几轮（打字的一开始就有，语音的做完了工具才有；按说话的先后）：已经整理成「服务端重启、没说完」的样子。
 	// 正常收尾时清掉自己那轮；读到它说明上次服务端在这一轮中途重启，照实接进历史
 	OpenTurns []ConversationTurn
 	UpdatedAt time.Time

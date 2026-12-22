@@ -149,12 +149,15 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		} else {
 			logger.Info("App 的打字对话：没设 HARO_ATTACHMENTS_DIR，不收图片")
 		}
-		options.Chat = chat.NewService(ctx, chatOptions)
+		conversations := chat.NewService(ctx, chatOptions)
+		shutdown.add("打字对话", conversations.Close)
+		options.Chat = conversations
 	}
 	personData := kit.personData
 	if deps.conversations != nil {
 		personData = append(personData, accounts.NamedData{Name: dataConversations,
-			Data: conversationEraser{book: assembled.components.Conversations, store: deps.conversations, images: images, logger: logger}})
+			Data: conversationEraser{book: assembled.components.Conversations, store: deps.conversations,
+				backstory: assembled.backstory, images: images, logger: logger}})
 	}
 	if kit.memory != nil {
 		options.Memory = kit.memory

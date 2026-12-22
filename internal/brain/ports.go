@@ -31,6 +31,9 @@ type ChatRequest struct {
 	ForbidToolCalls bool
 }
 
+// ErrOutcomeUnknown 表示会改东西的操作发出去了、却没收到结果：不知道做没做成（errors.Is 判断）。
+var ErrOutcomeUnknown = errors.New("没收到结果，不知道做没做成：先查一下现在的情况，不要直接再做一次")
+
 // ErrRequestRejected 表示模型服务收到了请求、但不收它的内容（太长、格式不对……，errors.Is 判断）：原样再发还是被拒。
 var ErrRequestRejected = errors.New("模型服务不收这次请求")
 

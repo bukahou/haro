@@ -8,6 +8,7 @@ import (
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/attachments"
+	"github.com/bukahou/haro/internal/backstory"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/endpoint"
@@ -30,17 +31,28 @@ const (
 // conversationEraser 删一个人的对话：先让对话簿忘掉（内存里的不再写盘），再删对话库里的（各条线程、完整记录、背景记录池），
 // 最后删图片文件（文件删不掉只记日志：记录已经没了，谁也取不到）。
 type conversationEraser struct {
-	book   *brain.ConversationBook
-	store  *conversationstore.SQLiteStore
-	images *attachments.Files // nil = 没有图片
-	logger *slog.Logger
+	book      *brain.ConversationBook
+	store     *conversationstore.SQLiteStore
+	backstory *backstory.Service // nil = 没有背景记录池
+	images    *attachments.Files // nil = 没有图片
+	logger    *slog.Logger
 }
 
 func (e conversationEraser) ErasePerson(ctx context.Context, person string) error {
 	if e.book != nil {
 		e.book.Forget(person)
 	}
-	ids, err := e.store.ErasePerson(ctx, person)
+	var ids []string
+	erase := func() (err error) {
+		ids, err = e.store.ErasePerson(ctx, person)
+		return err
+	}
+	var err error
+	if e.backstory != nil { // 后台正好在并的话，那份结果作废（不会删完又写回来）
+		err = e.backstory.Erase(ctx, person, erase)
+	} else {
+		err = erase()
+	}
 	if err != nil {
 		return err
 	}

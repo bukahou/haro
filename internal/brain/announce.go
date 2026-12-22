@@ -93,7 +93,7 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	s.mu.Unlock()
 	s.logger.Info("服务端自己开口", "reason", announcement.Reason, "person", conversation.Person(), "text", announcement.Text)
 
-	done := s.speakFixedReply(ctx, announcement.Text)
+	done := s.speakFixedReply(ctx, 0, announcement.Text)
 	s.mu.Lock()
 	spokeAny := len(s.spoken) > 0
 	heard := stripEmotionTags(announcement.Text)
