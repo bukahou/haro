@@ -128,11 +128,17 @@ func TestSearchTurns(t *testing.T) {
 	if found, err := store.TurnsBySeq(ctx, "主人", []int64{1, 3}); err != nil || len(found) != 1 || found[0].Thread != brain.VoiceThread {
 		t.Errorf("按编号取回（删了的对话不给）：%+v %v", found, err)
 	}
-	if err := store.AddAttachment(ctx, Attachment{ID: "a1", Person: "主人", Thread: "gone", Width: 10, Height: 5, Bytes: 100,
+	if err := store.AddAttachment(ctx, Attachment{ID: "a2", Person: "主人", Thread: "gone", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AttachmentOf(ctx, "主人", "a2"); !errors.Is(err, ErrAttachmentNotFound) {
+		t.Errorf("删了的对话里的图片不给：%v", err)
+	}
+	if err := store.AddAttachment(ctx, Attachment{ID: "a1", Person: "主人", Thread: brain.VoiceThread, Width: 10, Height: 5, Bytes: 100,
 		CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := store.AttachmentOf(ctx, "主人", "a1"); err != nil || got.Thread != "gone" || got.Width != 10 {
+	if got, err := store.AttachmentOf(ctx, "主人", "a1"); err != nil || got.Thread != brain.VoiceThread || got.Width != 10 {
 		t.Errorf("图片：%+v %v", got, err)
 	}
 	if _, err := store.AttachmentOf(ctx, "别人", "a1"); !errors.Is(err, ErrAttachmentNotFound) {

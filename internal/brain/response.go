@@ -49,6 +49,9 @@ func (s *Session) speakerFor(job *transcriptionJob) string {
 	switch {
 	case job.speakerChecked:
 		s.lastSpeaker = s.parts.Residents.personFor(job.speaker)
+		if s.lastSpeaker == VisitorPerson && s.visitorVoice != job.speaker { // 换了一位访客：前一位说的不带给他
+			s.visitor, s.visitorVoice = nil, job.speaker
+		}
 		return s.lastSpeaker
 	case job.speakerCheckFailed && s.lastSpeaker != "":
 		s.logger.Info("这句的声纹没算出来：沿用这次醒着期间最近认出的人（不算声纹确认）", "item", job.item,

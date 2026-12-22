@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
+import { takeLoginStarted } from "@/api/config";
 import { useSession } from "@/auth/session";
 
 export default function AuthCallback() {
@@ -18,12 +19,13 @@ export default function AuthCallback() {
     const accessToken = fragment.get("access_token");
     const refreshToken = fragment.get("refresh_token");
     window.history.replaceState(null, "", window.location.pathname); // 令牌不留在地址栏和历史记录里
-    if (accessToken && refreshToken) {
+    const mine = takeLoginStarted(); // 是这个标签页自己发起的登录
+    if (accessToken && refreshToken && mine) {
       signIn({ accessToken, refreshToken });
       router.replace("/chat");
       return;
     }
-    const code = new URLSearchParams(window.location.search).get("oidc_error") ?? "missing";
+    const code = new URLSearchParams(window.location.search).get("oidc_error") ?? (accessToken ? "not_started_here" : "missing");
     router.replace(`/login?${new URLSearchParams({ error: code }).toString()}`);
   }, [router, signIn]);
 

@@ -291,7 +291,7 @@ func quickSearchWith(ctx context.Context, searcher WebSearcher, meter SearchMete
 	}
 	results, err := searcher.Search(ctx, query, limits.Results, meter)
 	if err != nil {
-		logger.Info("联网搜索", "query", brain.LogText(ctx, query), "err", err)
+		logger.Info("联网搜索", "query", brain.LogText(ctx, query), "err", brain.LogError(ctx, err))
 		return "", err
 	}
 	data, err := json.Marshal(quickSearchOutput{Results: results})

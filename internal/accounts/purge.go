@@ -71,12 +71,16 @@ func (p Purger) PurgeDue(ctx context.Context) error {
 }
 
 func (p Purger) purge(ctx context.Context, account Account) error {
-	for _, place := range p.Data {
+	var failed []error
+	for _, place := range p.Data { // 一处出错接着删别处：不能因为一处一直坏着，别处的就一直留着
 		for _, person := range []string{account.OwnerPerson, account.GuestPerson} {
 			if err := place.Data.ErasePerson(ctx, person); err != nil {
-				return fmt.Errorf("删%s: %w", place.Name, err)
+				failed = append(failed, fmt.Errorf("删%s: %w", place.Name, err))
 			}
 		}
+	}
+	if len(failed) > 0 { // 账号留着，明天接着删没删掉的
+		return errors.Join(failed...)
 	}
 	return p.Store.Purge(ctx, account.ID)
 }

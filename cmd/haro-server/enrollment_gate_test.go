@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func (gateTerminals) Authenticate(_ context.Context, credential, _, _ string) (b
 }
 
 // 声纹登记的门：管理员的终端照旧用填的名字；别的账号的终端登记成它的本人（account-a1），回给它的「认得哪些人」只有它自己；
-// 局域网没带凭证照旧；公网没带凭证、凭证不对的 401；haro-asr 收不到凭证。
+// 局域网没带凭证照旧；管理员家的登记不成别的账号的人（会盖掉他的声纹），名单里也不列；公网没带凭证、凭证不对的 401；haro-asr 收不到凭证。
 func TestEnrollmentGate(t *testing.T) {
 	var gotPath, gotAuthorization string
 	asr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +57,8 @@ func TestEnrollmentGate(t *testing.T) {
 		_ = json.Unmarshal(recorder.Body.Bytes(), &result)
 		return recorder.Code, result
 	}
-	if status, result := serve(true, "妈妈", "admin"); status != 200 || gotPath != realtimeproto.VoiceprintPath+"妈妈" || len(result.Speakers) != 3 {
+	if status, result := serve(true, "妈妈", "admin"); status != 200 || gotPath != realtimeproto.VoiceprintPath+"妈妈" ||
+		!slices.Equal(result.Speakers, []string{"主人", "妈妈"}) {
 		t.Errorf("管理员的终端：%d %s %+v", status, gotPath, result)
 	}
 	if gotAuthorization != "" {
@@ -68,6 +70,12 @@ func TestEnrollmentGate(t *testing.T) {
 	}
 	if status, _ := serve(false, "主人", ""); status != 200 || gotPath != realtimeproto.VoiceprintPath+"主人" {
 		t.Errorf("局域网没带凭证：%d %s", status, gotPath)
+	}
+	for _, credential := range []string{"", "admin"} { // 局域网没带凭证的、管理员的终端
+		gotPath = ""
+		if status, _ := serve(false, "account-a1", credential); status != http.StatusForbidden || gotPath != "" {
+			t.Errorf("登记成别的账号的人（凭证 %q）：%d（转给了 %q）", credential, status, gotPath)
+		}
 	}
 	for name, credential := range map[string]string{"公网没带凭证": "", "凭证不对": "bad"} {
 		gotPath = ""

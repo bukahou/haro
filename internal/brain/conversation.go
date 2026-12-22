@@ -182,6 +182,11 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 	return conversation
 }
 
+// Unsaved 是一份不存的对话（访客用）：不带之前的、不写盘、不压缩，也不留在对话簿里，用完就没了。
+func (b *ConversationBook) Unsaved(person string) *Conversation {
+	return &Conversation{person: person, thread: VoiceThread, book: b, detached: true, unsaved: true, persona: b.initialPersona()}
+}
+
 // initialPersona 是新对话的性格：上次切换过的（全家共用的记录，P-3）→ 默认 → 第一个。
 func (b *ConversationBook) initialPersona() *Persona {
 	persona, err := initialPersona(b.opts)
@@ -215,6 +220,8 @@ type Conversation struct {
 	// detached：存储读这个人的对话时出错，这一份只在内存里用：不带之前的对话、不写盘、不压缩，也不留在对话簿里
 	// （下一轮重读）。建好后不再改，不用加锁
 	detached bool
+	// unsaved：本来就不存的（见 ConversationBook.Unsaved），不是存储出错。建好后不再改
+	unsaved bool
 	// forgotten：对话簿忘掉了这个人（Forget，彻底删账号时）：之后不再写盘（已经拿到这份对话的调用方可能还在用）
 	forgotten atomic.Bool
 

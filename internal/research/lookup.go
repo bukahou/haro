@@ -49,7 +49,7 @@ func (q *inquiry) runTool(ctx context.Context, call brain.ToolCall, searchCap in
 			return err
 		})
 		report.searches++
-		r.logger.Info("调查：搜索", "query", brain.LogText(ctx, in.Query), "results", len(hits), "err", err)
+		r.logger.Info("调查：搜索", "query", brain.LogText(ctx, in.Query), "results", len(hits), "err", brain.LogError(ctx, err))
 		if err == nil {
 			q.sources.addHits(hits)
 		}
@@ -80,7 +80,7 @@ func (q *inquiry) runTool(ctx context.Context, call brain.ToolCall, searchCap in
 			return err
 		})
 		report.reads++
-		r.logger.Info("调查：读网页", "urls", len(urls), "skipped", len(skipped), "err", err)
+		r.logger.Info("调查：读网页", "urls", len(urls), "skipped", len(skipped), "err", brain.LogError(ctx, err))
 		if err == nil {
 			q.sources.addPages(pages)
 		}

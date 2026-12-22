@@ -622,7 +622,7 @@ func (s *Service) Sync(ctx context.Context, person, calendar, name string, event
 	if err := s.store.recordSync(ctx, person, calendar, name, now); err != nil {
 		return result, err
 	}
-	s.logger.Info("系统日历同步了", "person", person, "calendar", name, "added", result.Added, "updated", result.Updated, "removed", result.Removed)
+	s.logger.Info("系统日历同步了", "person", person, "added", result.Added, "updated", result.Updated, "removed", result.Removed)
 	return result, nil
 }
 
@@ -632,7 +632,7 @@ func (s *Service) Unsync(ctx context.Context, person, calendar string) error {
 	if err != nil {
 		return err
 	}
-	s.logger.Info("不再同步系统日历", "person", person, "calendar", calendar, "removed", removed)
+	s.logger.Info("不再同步系统日历", "person", person, "removed", removed)
 	return nil
 }
 

@@ -28,6 +28,8 @@ type Components struct {
 	Residents   Residents      // 这台终端所属账号的两个人；零值 = 不分账号（声纹名照用）
 	// Thread 是这条会话接在这个人的哪一条对话；VoiceThread（零值）= 语音那条
 	Thread string
+	// VisitorTools 是访客（VisitorPerson）能用的自带工具的名字：只列不碰这家人数据的；空 = 一个都不给
+	VisitorTools []string
 	// Incognito：这条对话是无痕的（内容不写进日志，见 privateLog）
 	Incognito bool
 	// TerminalID 是哪台终端（设备凭证认出的编号；没配对的、打字会话为空）：记进每一轮
@@ -115,6 +117,9 @@ type Session struct {
 	// lastSpeaker 是这次醒着期间（这条连接上）最近一句认出来的人：算不出声纹的那句沿用他的对话（不算声纹确认）；
 	// 识别流回复睡着了（对话窗口结束）时清掉
 	lastSpeaker string
+	// visitor 是现在这位访客的对话（只在内存里）；visitorVoice 是他的声纹名：换了一位、睡着了就丢掉，不能让下一位问出来
+	visitor      *Conversation
+	visitorVoice string
 	// speech 是识别流报了「开始说话」、还没报「说完」的那句；识别流在这时断开，这句就丢了（不会再有「说完」）
 	speech *realtimeproto.InputAudioBufferSpeechStarted
 
@@ -380,9 +385,22 @@ func (s *Session) currentConversation() *Conversation {
 	return s.conversation
 }
 
+// conversationFor 是这个人的对话；访客的是只在内存里的那一份（换了人、睡着以后重新来）。
+func (s *Session) conversationFor(person string) *Conversation {
+	if person != VisitorPerson {
+		return s.parts.Conversations.ConversationIn(person, s.parts.Thread)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.visitor == nil {
+		s.visitor = s.parts.Conversations.Unsaved(VisitorPerson)
+	}
+	return s.visitor
+}
+
 // useConversationOf 换成这个人的对话（每轮认出说话人之后调用；没比对声纹时用全家的）。
 func (s *Session) useConversationOf(person string) {
-	conversation := s.parts.Conversations.ConversationIn(person, s.parts.Thread)
+	conversation := s.conversationFor(person)
 	s.mu.Lock()
 	changed := s.conversation != conversation
 	s.conversation = conversation

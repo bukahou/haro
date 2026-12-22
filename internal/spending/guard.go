@@ -401,7 +401,7 @@ func (g *Guard) RaiseMonthlyCap(ctx context.Context, person string) (money.Amoun
 
 // Brief 实现 brain.Briefer：有还没告诉主人的额度提醒时附上（全局的额度只告诉管理员）；这一轮说完才算告诉了（被打断、出错时下一轮再附上）。
 func (g *Guard) Brief(person string) brain.Briefing {
-	if g.accountOfPerson(person) != "" {
+	if g.accountOfPerson(person) != "" || person == brain.VisitorPerson {
 		return brain.Briefing{}
 	}
 	g.mu.Lock()

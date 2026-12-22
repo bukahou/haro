@@ -19,6 +19,9 @@ type PlaceFinder interface {
 	FindPlaces(ctx context.Context, query weather.PlaceQuery, limit int) ([]weather.Place, error)
 }
 
+// WeatherTool 是查天气的工具的名字。
+const WeatherTool = "get_weather"
+
 // placeCandidates 是按地名找时最多要几个候选。
 const placeCandidates = 5
 
@@ -37,7 +40,7 @@ func WeatherTools(places PlaceFinder, forecaster weather.Forecaster, home weathe
 		description += "必须给出地点（家的位置没有设置）。"
 	}
 	return func(server *mcp.Server) {
-		AddTool(server, &mcp.Tool{Name: "get_weather", Description: description, Annotations: ReadOnly, InputSchema: weatherInputSchema()},
+		AddTool(server, &mcp.Tool{Name: WeatherTool, Description: description, Annotations: ReadOnly, InputSchema: weatherInputSchema()},
 			func(ctx context.Context, in weatherInput) (weatherOutput, error) {
 				var out weatherOutput
 				place, found, err := pickPlace(ctx, places, home, language, in, &out)

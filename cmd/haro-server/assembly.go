@@ -399,7 +399,8 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	components := brain.Components{
 		Streaming: deps.streaming, Front: built.front, TextFront: built.frontText, Handoff: built.handoff, FrameExpert: built.expert,
 		Synthesizer: deps.synthesis, Tools: kit.toolbox, Notices: kit.notices, Connectors: connectorTools(kit.connectors),
-		Briefers: append(kit.briefers, built.breaker), // 连不上之后刚恢复时，告诉模型断过多久
+		VisitorTools: []string{tools.WeatherTool, tools.WebSearchTool, tools.ReadWebPagesTool},
+		Briefers:     append(kit.briefers, built.breaker), // 连不上之后刚恢复时，告诉模型断过多久
 		NewSegmenter: func() brain.TextSegmenter {
 			return speech.NewSentenceSegmenter(settings.FirstSegmentMinRunes, settings.MaxSegmentRunes)
 		},
