@@ -388,7 +388,9 @@ Next.js（standalone）+ React + next-intl（先只有中文，文字在 `web/me
   每天整理一次；代理用 `save_backstory` 交回清单（不从文字里找），主人在 App 里改过的条目只读、后台不改不删；总长度 3000 字，
   接在主人资料后面放进系统提示词（内存里一份，每轮不读库），App 里能关掉。`/memory/backstory`、`/memory/notes`、`/research/tasks` 是查看、改的接口
   （调查只读，不标「已告诉」）。
-  对话库迁移前自动备份到 `<库>.before-migrate`（`sqliteschema`：有待跑的迁移时先 `VACUUM INTO`）。
+  各个库迁移前自动备份到库文件旁边的 `<库>.before-<模块>-v<版本>`（`sqliteschema`：有待跑的迁移时先 `VACUUM INTO`；
+  每个模块最多留 3 份、30 天）。还原：先停下服务端，`haro-server -restore-db <库>` 列出有哪些备份，再加 `-from <备份>` 还原
+  （连 `-wal` 一起换掉；只拷库文件的话，没合并的改动会重新套回来），原来的改名留着。
 - **终端**：`/terminals`（列表、配对、改名、移除）、`/admin/terminals/pending`（管理员批准 / 拒绝新终端）；配对码输错按来源 IP 限流，
   同一个账号 10 分钟内输错 5 次也先停一停（`pairing_attempts_exceeded`）。终端的登记、设备凭证存在账号库（`terminals`、`terminal_registrations`）。
 - **网页版跨域**：网页版在另一个域名，设了 `HARO_APP_WEB_URL` 才放行它这一个来源（`rs/cors`，方法从契约里取）；令牌在 `Authorization` 里，不用 cookie。

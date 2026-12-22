@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -262,8 +261,8 @@ func TestThreadMigrationKeepsEverything(t *testing.T) {
 	if last, err := store.LastSeq("主人"); err != nil || last != 3 {
 		t.Errorf("编号到第几了：%d %v", last, err)
 	}
-	if _, err := os.Stat(sqliteschema.BackupPath(path)); err != nil {
-		t.Errorf("迁移前应有备份：%v", err)
+	if backups, err := sqliteschema.Backups(path); err != nil || len(backups) != 1 {
+		t.Errorf("迁移前应有备份：%v %v", backups, err)
 	}
 }
 

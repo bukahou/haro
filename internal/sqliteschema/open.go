@@ -21,6 +21,8 @@ type Options struct {
 	Private bool
 	// ForeignKeys：检查外键约束（SQLite 默认不检查）
 	ForeignKeys bool
+	// VersionTable 是表结构的版本记在哪张表；空 = goose 默认的那张。几个模块共用一个库文件时各用各的
+	VersionTable string
 	// Migrate 是给 goose 的额外设置（例如用 Go 写的迁移步骤），见 Migrate
 	Migrate []goose.ProviderOption
 }
@@ -31,9 +33,6 @@ const BusyTimeout = 5 * time.Second
 
 // 文件库统一的设置：等写锁最多 BusyTimeout；日志用 WAL（读写互不阻塞）。内存库用不着这两项。
 var filePragmas = []string{fmt.Sprintf("busy_timeout(%d)", BusyTimeout.Milliseconds()), "journal_mode(WAL)"}
-
-// BackupPath 是 path 这个库最近一次迁移之前的备份（见 backupBeforeMigrate）。
-func BackupPath(path string) string { return path + ".before-migrate" }
 
 // Open 打开（没有就建）path 上的 SQLite 库，并把表结构升到最新（migrations 是这个库的迁移文件，见 Migrate）。
 // 目录没有就建；只开一个连接：SQLite 同时只有一个写者，内存库每个连接各是一份库。path 为空 = 只在内存里（进程退出就没了）。
@@ -48,12 +47,12 @@ func Open(ctx context.Context, path string, migrations fs.FS, options Options) (
 	}
 	db.SetMaxOpenConns(1)
 	if path != "" {
-		if err := backupBeforeMigrate(ctx, db, migrations, BackupPath(path), options.Migrate...); err != nil {
+		if err := backupBeforeMigrate(ctx, db, migrations, path, options); err != nil {
 			db.Close()
 			return nil, err
 		}
 	}
-	if err := Migrate(ctx, db, migrations, options.Migrate...); err != nil {
+	if err := Migrate(ctx, db, migrations, options.gooseOptions()...); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("升级表结构: %w", err)
 	}

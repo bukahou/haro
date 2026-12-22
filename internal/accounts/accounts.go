@@ -17,8 +17,6 @@ import (
 
 	"github.com/bukahou/haro/internal/money"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -107,7 +105,7 @@ const versionTable = "goose_db_version_accounts"
 // Open 打开（必要时创建）账号库并升到最新。path 为空 = 只在内存里（测试用）。
 func Open(ctx context.Context, path string) (*Store, error) {
 	db, err := sqliteschema.Open(ctx, path, migrationFiles,
-		sqliteschema.Options{ForeignKeys: true, Migrate: []goose.ProviderOption{goose.WithTableName(versionTable)}})
+		sqliteschema.Options{ForeignKeys: true, VersionTable: versionTable})
 	if err != nil {
 		return nil, fmt.Errorf("打开账号库 %s: %w", path, err)
 	}

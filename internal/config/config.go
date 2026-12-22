@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"net/mail"
 	"net/url"
 	"os"
@@ -388,7 +389,7 @@ func parseSettings[T interface {
 		return err
 	}
 	notes, err := checkRemovedSettings(os.LookupEnv, side)
-	common.RemovedSettingNotes = notes
+	common.RemovedSettingNotes = append(notes, unknownSettingNotes(os.Environ())...)
 	return err
 }
 
@@ -613,7 +614,7 @@ func (settings ServerSettings) validateListen() error {
 	if settings.TerminalMaxOnline < 0 {
 		return fmt.Errorf("HARO_TERMINAL_MAX_ONLINE 不能是负数，现在是 %d", settings.TerminalMaxOnline)
 	}
-	if settings.TerminalMonthlyCap < 0 || settings.AnonymousIdleDays < 0 {
+	if !finite(settings.TerminalMonthlyCap) || settings.TerminalMonthlyCap < 0 || settings.AnonymousIdleDays < 0 {
 		return fmt.Errorf("HARO_TERMINAL_MONTHLY_CAP、HARO_ANONYMOUS_IDLE_DAYS 不能是负数")
 	}
 	return nil
@@ -624,7 +625,7 @@ type number interface{ ~int | ~int64 | ~float64 }
 
 // positive 检查要大于 0 的配置（时长、token、轮数这类，0 没有意义）。
 func positive[T number](name string, value T) error {
-	if value <= 0 {
+	if !finite(value) || value <= 0 {
 		return fmt.Errorf("%s 要大于 0，现在是 %v", name, value)
 	}
 	return nil
@@ -632,10 +633,15 @@ func positive[T number](name string, value T) error {
 
 // notNegative 检查不能是负数的配置（上限、单价这类；0 的意思写在各项的注释里：不限、关掉、用程序里的默认值……）。
 func notNegative[T number](name string, value T) error {
-	if value < 0 {
+	if !finite(value) || value < 0 {
 		return fmt.Errorf("%s 不能是负数，现在是 %v", name, value)
 	}
 	return nil
+}
+
+// finite 判断是不是有限的数：NaN、+Inf 也能从配置里解析出来，当上限用就等于没有上限。
+func finite[T number](value T) bool {
+	return !math.IsNaN(float64(value)) && !math.IsInf(float64(value), 0)
 }
 
 // optionalDir 检查可选的目录：没设时不管；设了就必须是读得到的目录（挂载没成、名字拼错时起不来，不当作「没有」）。

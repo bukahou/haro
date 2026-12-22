@@ -34,5 +34,18 @@ func logText(private bool, text string) string {
 	return fmt.Sprintf("（%d 字，不写内容）", utf8.RuneCountInString(text))
 }
 
+// logError 是 err 写进日志、追踪的样子：标了 WithPrivateLog 时只写是哪种错误，不写文字。errors.Is 照样认得出。
+func logError(ctx context.Context, err error) error {
+	if err == nil || !PrivateLogFrom(ctx) {
+		return err
+	}
+	return &unwrittenError{err: err}
+}
+
+type unwrittenError struct{ err error }
+
+func (e *unwrittenError) Error() string { return logText(true, e.err.Error()) }
+func (e *unwrittenError) Unwrap() error { return e.err }
+
 // privateLog 判断这个会话的内容写不写进日志。
 func (s *Session) privateLog() bool { return s.parts.Incognito || s.parts.Residents.separate() }

@@ -35,6 +35,7 @@ type Service struct {
 	changing sync.Mutex
 
 	lifetime context.Context // 后台解析跟着它停
+	work     sync.WaitGroup  // 正在跑的后台解析、补向量（Wait 等它们）
 	store    *Store
 	images   Images
 	parser   Parser
@@ -74,20 +75,23 @@ func NewService(lifetime context.Context, opts Options) *Service {
 		embedder: opts.Embedder, index: newVectorIndex(), wake: make(chan struct{}, 1), parses: map[string]parseRun{}}
 }
 
+// Wait 等后台的解析、补向量停下（它们随 lifetime 停）：之后才能关账目的库、账本。
+func (s *Service) Wait() { s.work.Wait() }
+
 // SearchesByMeaning 表示搜账目时也按意思找（配了嵌入服务）。
 func (s *Service) SearchesByMeaning() bool { return s.embedder != nil }
 
 // Run 先把服务端重启时还没解析完的小票接着解析，之后每天清一次过期的小票；配了嵌入服务时后台补账目的向量。ctx 结束时返回。
 func (s *Service) Run(ctx context.Context) {
 	if s.embedder != nil {
-		go s.runIndex(ctx)
+		s.work.Go(func() { s.runIndex(ctx) })
 	}
 	pending, err := s.store.parsingReceipts(ctx)
 	if err != nil {
 		s.logger.Error("读没解析完的小票出错", "err", err)
 	}
 	for _, receipt := range pending {
-		go s.parse(receipt)
+		s.work.Go(func() { s.parse(receipt) })
 	}
 	if len(pending) > 0 {
 		s.logger.Info("接着解析服务端重启前没解析完的小票", "receipts", len(pending))
@@ -162,7 +166,7 @@ func (s *Service) Upload(ctx context.Context, person string, images [][]byte, hi
 		s.removeImages(stored, "没存成的小票", id)
 		return Receipt{}, err
 	}
-	go s.parse(receipt)
+	s.work.Go(func() { s.parse(receipt) })
 	return receipt, nil
 }
 

@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -27,7 +25,7 @@ type Store struct{ db *sql.DB }
 // OpenStore 打开（没有就建）库文件，把日历的表升到最新。path 为空 = 只在内存里。
 func OpenStore(ctx context.Context, path string) (*Store, error) {
 	db, err := sqliteschema.Open(ctx, path, migrationFiles,
-		sqliteschema.Options{Migrate: []goose.ProviderOption{goose.WithTableName(versionTable)}})
+		sqliteschema.Options{VersionTable: versionTable})
 	if err != nil {
 		return nil, fmt.Errorf("打开日历的数据库 %s: %w", path, err)
 	}

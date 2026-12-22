@@ -170,7 +170,7 @@ func (s *Service) reparse(ctx context.Context, receipt Receipt, images []string)
 	}
 	receipt.Images, receipt.Revision, receipt.Status, receipt.Draft, receipt.Failure, receipt.UpdatedAt =
 		images, revision, StatusParsing, nil, "", now
-	go s.parse(receipt)
+	s.work.Go(func() { s.parse(receipt) })
 	return receipt, nil
 }
 

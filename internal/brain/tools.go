@@ -289,9 +289,9 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 		err = fmt.Errorf("没有叫 %s 的工具", call.Name)
 	}
 	span.SetAttributes(semconv.GenAIOperationNameExecuteTool, semconv.GenAIToolName(call.Name), semconv.GenAIToolCallID(call.ID))
-	recordSpanError(span, err)
+	recordSpanError(span, logError(ctx, err)) // 报错的文字常把查的东西原样带回来（连接器的是对方写的）
 	arguments, _ := json.Marshal(call.Arguments)
-	s.logger.Info("调用工具", "tool", call.Name, "arguments", LogText(ctx, string(arguments)), "elapsed", since(started), "err", err)
+	s.logger.Info("调用工具", "tool", call.Name, "arguments", LogText(ctx, string(arguments)), "elapsed", since(started), "err", logError(ctx, err))
 	return result, err
 }
 

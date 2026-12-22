@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pressly/goose/v3"
-
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -31,7 +29,7 @@ const versionTable = "goose_db_version_reminders"
 // OpenSQLite 打开（必要时创建）库文件并把提醒表升到最新。path 为空 = 只在内存里。
 func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 	db, err := sqliteschema.Open(ctx, path, migrationFiles,
-		sqliteschema.Options{Migrate: []goose.ProviderOption{goose.WithTableName(versionTable)}})
+		sqliteschema.Options{VersionTable: versionTable})
 	if err != nil {
 		return nil, fmt.Errorf("打开提醒的数据库 %s: %w", path, err)
 	}
