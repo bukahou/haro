@@ -134,20 +134,22 @@ func brainHandler(settings config.ServerSettings, newSession brainserver.Session
 	if err != nil {
 		return nil, fmt.Errorf("HARO_ASR_URL: %w", err)
 	}
-	mux := http.NewServeMux()
+	terminals := http.NewServeMux() // 终端用的入口
 	connections := brainserver.Options{Online: entry.online, RequireCredential: public, MaxOnlinePerAccount: settings.TerminalMaxOnline}
 	if store := entry.accounts; store != nil { // 有账号库：终端可以登记、带设备凭证连进来
 		connections.Terminals = terminalAuthenticator{store: store, logger: logger}
-		brainserver.RegisterRegistrationRoutes(mux, terminalRegistrar{store: store}, logger)
+		brainserver.RegisterRegistrationRoutes(terminals, terminalRegistrar{store: store}, logger)
 	}
-	mux.Handle("/", brainserver.NewHandler(newSession, connections, logger))
+	terminals.Handle("/", brainserver.NewHandler(newSession, connections, logger))
+	toASR := httputil.NewSingleHostReverseProxy(asrURL)
+	terminals.Handle(realtimeproto.VoiceprintRoute, enrollmentGate{asr: toASR, terminals: connections.Terminals, requireCredential: public,
+		logger: logger})
+	terminals.Handle(realtimeproto.EnrollmentScriptRoute, toASR) // 只是要读的句子
+	mux := http.NewServeMux()
+	mux.Handle("/", refuseBrowsers(terminals, logger))
 	if entry.app != nil {
 		mux.Handle(appserver.PathPrefix, entry.app)
 	}
-	toASR := httputil.NewSingleHostReverseProxy(asrURL)
-	mux.Handle(realtimeproto.VoiceprintRoute, enrollmentGate{asr: toASR, terminals: connections.Terminals, requireCredential: public,
-		logger: logger})
-	mux.Handle(realtimeproto.EnrollmentScriptRoute, toASR) // 只是要读的句子
 	mux.HandleFunc("GET /livez", readiness.Alive)
 	mux.Handle("GET /readyz", monitor)
 	return mux, nil

@@ -210,7 +210,7 @@ func (k *Keeper) Recall(ctx context.Context, person, query string) (Recollection
 	}
 	recollection := Recollection{ByMeaning: true}
 	var ids []int64
-	for _, hit := range k.index.Search(vector, KindNote, []string{person, ""}, recallNotes) {
+	for _, hit := range k.index.Search(vector, KindNote, k.notes.Owners(person), recallNotes) {
 		ids = append(ids, hit.ID)
 	}
 	if len(ids) > 0 {
@@ -256,7 +256,7 @@ func (k *Keeper) Search(ctx context.Context, person, query string) ([]notes.Note
 			k.logger.Warn("搜记住的事：问句没算出向量，只给按文字找到的", "err", err)
 		} else {
 			var ids []int64
-			for _, hit := range k.index.Search(vector, KindNote, []string{person, ""}, searchByMeaning) {
+			for _, hit := range k.index.Search(vector, KindNote, k.notes.Owners(person), searchByMeaning) {
 				ids = append(ids, hit.ID)
 			}
 			byMeaning, err := k.notes.Get(ctx, person, ids)

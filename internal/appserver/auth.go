@@ -49,6 +49,9 @@ func (s *Server) authenticate(ctx context.Context, input *openapi3filter.Authent
 	if holder == nil {
 		return errors.New("请求里没有 caller（中间件的顺序不对）")
 	}
+	if holder.checked { // loginGate 已经验过
+		return holder.err
+	}
 	holder.checked = true
 	header := input.RequestValidationInput.Request.Header.Get("Authorization")
 	token, found := strings.CutPrefix(header, "Bearer ")

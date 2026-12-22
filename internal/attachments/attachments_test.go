@@ -2,7 +2,9 @@ package attachments
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -39,6 +41,46 @@ func TestNormalize(t *testing.T) {
 	}
 	if _, _, _, err := Normalize([]byte("不是图片")); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("解不开：%v", err)
+	}
+}
+
+// pngHeader 是只有头的 PNG（真彩色带透明）：尺寸和位深看头就知道，不用真造一张大图。
+func pngHeader(width, height uint32, bitDepth byte) []byte {
+	chunk := append([]byte("IHDR"), binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, width), height)...)
+	chunk = append(chunk, bitDepth, 6, 0, 0, 0)
+	data := binary.BigEndian.AppendUint32([]byte("\x89PNG\r\n\x1a\n"), uint32(len(chunk)-4))
+	return binary.BigEndian.AppendUint32(append(data, chunk...), crc32.ChecksumIEEE(chunk))
+}
+
+// jpegHeader 是只有头的 JPEG：frame 是帧头的种类（0xC0 基线、0xC2 渐进式），前面有 JFIF、EXIF 两段。
+func jpegHeader(width, height uint16, frame byte) []byte {
+	data := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0}
+	data = append(data, 0xFF, 0xE1, 0, 6, 'E', 'x', 'i', 'f', 0xFF, frame, 0, 17, 8)
+	data = binary.BigEndian.AppendUint16(binary.BigEndian.AppendUint16(data, height), width)
+	return append(data, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0)
+}
+
+// 像素数没超、解码要占的内存超了的不解；同样大小、占得少的不在这里拦（只有头，之后解码才报错）。
+func TestNormalizeRefusesCostlyImages(t *testing.T) {
+	for name, tc := range map[string]struct {
+		data    []byte
+		refused bool
+	}{
+		"16 位的大图":       {pngHeader(7000, 7000, 16), true},
+		"8 位的同样大小":      {pngHeader(7000, 7000, 8), false},
+		"渐进式 JPEG 的大图":  {jpegHeader(7000, 7000, 0xC2), true},
+		"基线 JPEG 的同样大小": {jpegHeader(7000, 7000, 0xC0), false},
+	} {
+		if _, _, err := image.DecodeConfig(bytes.NewReader(tc.data)); err != nil {
+			t.Fatalf("%s：头写得不对：%v", name, err)
+		}
+		_, _, _, err := Normalize(tc.data)
+		if !errors.Is(err, ErrUnsupported) {
+			t.Errorf("%s：%v", name, err)
+		}
+		if refused := errors.Is(err, errTooCostly); refused != tc.refused {
+			t.Errorf("%s：因为占内存被拒 = %v，应为 %v（%v）", name, refused, tc.refused, err)
+		}
 	}
 }
 
