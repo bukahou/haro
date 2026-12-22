@@ -87,11 +87,11 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 	must(err)
 	t.Cleanup(box.Close)
 	f.fixture = newChatFixtureWith(t, f.model, box, func(options *Options) {
-		options.Calendar, options.Memory = f.calendar, f.memory
+		options.Calendar, options.Memory, options.Todos, options.TimeZone = f.calendar, f.memory, f.todos, "Asia/Tokyo"
 		if closed {
-			options.Changes, options.Unavailable = changes.NewBook(f.calendar, f.memory), []appapi.UnavailableFeature{appapi.UnavailableFeatureExpenses}
+			options.Changes, options.Unavailable = changes.NewBook(f.calendar, f.todos, f.memory), []appapi.UnavailableFeature{appapi.UnavailableFeatureExpenses}
 		} else {
-			options.Changes, options.Expenses = changes.NewBook(f.calendar, f.memory, f.expenses), f.expenses
+			options.Changes, options.Expenses = changes.NewBook(f.calendar, f.todos, f.memory, f.expenses), f.expenses
 		}
 	})
 	_, err = f.store.ResolveLogin(ctx, "sub-guest", "客人", "")
@@ -590,9 +590,11 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	var kinds []string
-	for _, kind := range contractKinds {
-		kinds = append(kinds, string(kind))
+	for _, known := range contractKinds {
+		kinds = append(kinds, string(known.kind))
 	}
+	standings := []string{string(todos.StandingOverdue), string(todos.StandingToday), string(todos.StandingLater), string(todos.StandingUndated), string(todos.StandingDone)}
+	pendingKinds := []string{pendingConfirmation, pendingTerminal, pendingAccount, pendingReceipt}
 	actions := []string{string(changes.ActionCreated), string(changes.ActionUpdated), string(changes.ActionDeleted), string(changes.ActionRestored)}
 	var endings []string
 	for _, ending := range brain.TurnEndings {
@@ -602,7 +604,9 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 		string(brain.ConfirmationFailed), appapi.ConfirmationStateUnknown}
 	states := []string{string(changes.StateCurrent), string(changes.StateChanged), string(changes.StateDeleted), string(changes.StateUndone), appapi.ChangeStateUnknown}
 	for name, sent := range map[string][]string{"ChangeKind": kinds, "ChangeAction": actions, "ChangeState": states, "TurnEnding": endings, "ConfirmationState": confirmations,
-		"ChangeScope": {calendar.ScopeThis, calendar.ScopeFuture, calendar.ScopeAll}} {
+		"ChangeScope":  {calendar.ScopeThis, calendar.ScopeFuture, calendar.ScopeAll},
+		"TodoStanding": standings, "PhoneAlertKind": phoneAlertKinds, "PendingKind": pendingKinds,
+		"PendingScreen": {screenConversation, screenTerminalApprovals, screenAccounts, screenReceipt}} {
 		schema := spec.Components.Schemas[name].Value
 		listed, _ := json.Marshal(schema.Extensions["x-extensible-enum"])
 		if code, _ := json.Marshal(sent); len(schema.Enum) != 0 || string(listed) != string(code) {
@@ -614,6 +618,16 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 		for _, action := range actions {
 			keys = append(keys, "change.title."+kind+"."+action)
 		}
+	}
+	keys = append(keys, "change.title.todo.done", "change.title.todo.reopened")
+	for _, standing := range standings {
+		keys = append(keys, "todo.group."+standing)
+	}
+	for _, kind := range pendingKinds {
+		keys = append(keys, "pending.unavailable."+kind)
+	}
+	for _, conflict := range todoConflicts {
+		keys = append(keys, conflict.text)
 	}
 	for _, state := range confirmations {
 		keys = append(keys, "confirmation.state."+state)
@@ -784,32 +798,37 @@ func goldenTurns() map[string][]brain.ConversationTurn {
 	}
 }
 
-// 要办的还没写进契约：对话里记了一件，流里、历史里都不给改动卡片（App 不认得这一类），别的卡片照给；最近的改动里没有，按编号也找不到。
-func TestTodoChangesStayOutOfTheContract(t *testing.T) {
-	f := newChangesFixture(t, false,
-		braintest.Call(tools.AddTodoTool, map[string]any{"title": "交电费"}), braintest.Call(tools.RememberTool, map[string]any{"content": "不吃香菜", "source": "owner"}),
-		braintest.Say("记下了。"))
-	_, events := f.stream(t, "voice", f.adminKey.AccessToken, `{"text":"记一下交电费，还有我不吃香菜"}`)
-	streamed := 0
-	for _, event := range events {
-		if event["type"] == "change" {
-			streamed++
-			if kind := event["change"].(map[string]any)["kind"]; kind != "memory" {
-				t.Errorf("流里给了 %v", kind)
+// 要办的改动卡片只给写明认得的：对话里记了一件，流里、历史里没写 blocks=change_todo 的看不到，别的卡片照给；最近的改动要写 kind=todo。
+func TestTodoChangesOnlyForClientsThatKnowThem(t *testing.T) {
+	for _, c := range []struct {
+		blocks          string
+		stream, history []any
+	}{
+		{"", []any{"memory"}, nil},
+		{"?blocks=change", []any{"memory"}, []any{"memory"}},
+		{"?blocks=change_todo", []any{"todo", "memory"}, []any{"todo"}},
+		{"?blocks=change&blocks=change_todo&blocks=以后的", []any{"todo", "memory"}, []any{"todo", "memory"}},
+	} {
+		f := newChangesFixture(t, false,
+			braintest.Call(tools.AddTodoTool, map[string]any{"title": "交电费"}), braintest.Call(tools.RememberTool, map[string]any{"content": "不吃香菜", "source": "owner"}),
+			braintest.Say("记下了。"))
+		_, events := f.events(t, "/api/v1/conversations/voice/messages"+c.blocks, f.adminKey.AccessToken, `{"text":"记一下交电费，还有我不吃香菜"}`)
+		var streamed, kept []any
+		for _, event := range events {
+			if event["type"] == "change" {
+				streamed = append(streamed, event["change"].(map[string]any)["kind"])
 			}
 		}
-	}
-	if cards := f.cards(t, "change", "?blocks=change"); streamed != 1 || len(cards) != 1 || cards[0]["kind"] != "memory" {
-		t.Errorf("流里 %d 张，历史里 %v", streamed, cards)
-	}
-	made, err := f.todos.Changes(t.Context(), "主人", changes.Query{Limit: 5})
-	if err != nil || len(made) != 1 {
-		t.Fatalf("对照：真的记下了：%v %v", made, err)
-	}
-	if status, _ := f.owner(t, "POST", "/api/v1/changes/"+made[0].ID+"/undo", ""); status != 404 {
-		t.Errorf("按编号撤销：%d", status)
-	}
-	if _, page := f.owner(t, "GET", "/api/v1/changes", ""); len(page["changes"].([]any)) != 1 {
-		t.Errorf("最近的改动：%v", page)
+		for _, card := range f.cards(t, "change", c.blocks) {
+			kept = append(kept, card["kind"])
+		}
+		if !slices.Equal(streamed, c.stream) || !slices.Equal(kept, c.history) {
+			t.Errorf("%q：流里 %v，历史里 %v", c.blocks, streamed, kept)
+		}
+		for query, want := range map[string]int{"": 1, "?action=created": 1, "?kind=todo": 1, "?kind=todo&kind=memory": 2} {
+			if _, page := f.owner(t, "GET", "/api/v1/changes"+query, ""); len(page["changes"].([]any)) != want {
+				t.Errorf("最近的改动 %q：应有 %d 条，%v", query, want, page)
+			}
+		}
 	}
 }

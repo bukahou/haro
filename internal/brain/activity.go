@@ -144,6 +144,11 @@ func (b *ConversationBook) Confirmation(person, thread, actionID string) (action
 	return b.confirmations.LoadConfirmation(person, thread, actionID)
 }
 
+// AllOpenConfirmations 是这个人每条对话里还在等确认的操作，先提出的在前（App 的「等你处理」用）。
+func (b *ConversationBook) AllOpenConfirmations(person string, now time.Time) ([]ConfirmationRecord, error) {
+	return b.confirmations.AllOpenConfirmations(person, now)
+}
+
 // Answering 判断这个人的这条对话现在有没有一轮正在答（家里说的、App 里打的都算）。
 func (b *ConversationBook) Answering(person, thread string) bool {
 	b.mu.Lock()

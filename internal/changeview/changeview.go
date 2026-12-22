@@ -225,6 +225,11 @@ func dueValue(due todos.Deadline) brain.ItemValue {
 	return brain.ItemValue{Time: &brain.TimeSpan{Start: due.At}}
 }
 
+// TodoRepeat 是一件要办的怎么重复。
+func TodoRepeat(todo todos.Todo, location *time.Location) brain.ItemValue {
+	return repeatValue(repetitionOf(todo.Repeat, location))
+}
+
 func repetitionOf(repeat todos.Repeat, location *time.Location) recurrence.Repetition {
 	if repeat.DateOnly {
 		location = time.UTC

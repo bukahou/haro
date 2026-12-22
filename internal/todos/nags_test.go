@@ -178,6 +178,52 @@ func TestNagsAfterRestart(t *testing.T) {
 	}
 }
 
+// 接下来几次（手机的通知用）：和家里说的是同样的时刻、同样的话；落在安静时段的挪到它结束，到了第二天的没有；今天过了的、until 之后的、过期的、
+// 别人的不给；语言按要的那种，不按记的时候的。
+func TestUpcomingNagsMatchWhatIsSaid(t *testing.T) {
+	at := time.Date(2026, 12, 23, 10, 0, 0, 0, tokyo)
+	s, hand := newTodos(t, at, func(opts *Options) {
+		opts.NagTimes = []time.Duration{6 * time.Hour, 9 * time.Hour, 23 * time.Hour}
+		opts.Quiet = quiethours.Hours{Start: 22 * time.Hour, End: 7 * time.Hour, Location: tokyo}
+	})
+	if clocks := s.NagClocks(); !slices.Equal(clocks, []time.Duration{7 * time.Hour, 9 * time.Hour}) {
+		t.Errorf("几点催：%v", clocks)
+	}
+	add(t, s, "今天的", OnDate(day(2026, 12, 23)), "")
+	add(t, s, "交电费", OnDate(day(2026, 12, 25)), "")
+	add(t, s, "交表", At(time.Date(2026, 12, 25, 15, 0, 0, 0, tokyo)), "")
+	add(t, s, "过期的", OnDate(day(2026, 12, 20)), "")
+	add(t, s, "以后的", OnDate(day(2026, 12, 28)), "")
+	if _, err := s.Add(t.Context(), "老大", Input{Title: "写作业", Due: OnDate(day(2026, 12, 25)), Language: "zh"}); err != nil {
+		t.Fatal(err)
+	}
+	upcoming := func(until time.Time, language string) []UpcomingNag {
+		t.Helper()
+		nags, err := s.UpcomingNags(t.Context(), owner, until, language)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return nags
+	}
+	morning := time.Date(2026, 12, 25, 7, 0, 0, 0, tokyo)
+	nags := upcoming(time.Date(2026, 12, 25, 9, 0, 0, 0, tokyo), "zh")
+	if len(nags) != 2 || !nags[0].At.Equal(morning) || !nags[1].At.Equal(morning.Add(2*time.Hour)) {
+		t.Fatalf("接下来几次：%+v", nags)
+	}
+	if nags := upcoming(morning.Add(-time.Second), "zh"); len(nags) != 0 {
+		t.Errorf("还没到的不给：%+v", nags)
+	}
+	if nags := upcoming(morning, "ja"); len(nags) != 1 || nags[0].Text != "今日やることは2件です。交表（15:00まで）、交电费。" {
+		t.Errorf("按要的语言：%+v", nags)
+	}
+	for _, nag := range nags {
+		hand.set(nag.At)
+		if line, err := s.NagLine(t.Context(), reminders.Nag{Person: owner, At: nag.At}); err != nil || line.Text != nag.Text {
+			t.Errorf("家里说的是 %q（%v），手机上是 %q", line.Text, err, nag.Text)
+		}
+	}
+}
+
 // 说的那句话：一件、几件、多得念不完，早上和晚上，三种语言；有钟点的带上钟点。
 func TestNagLines(t *testing.T) {
 	morning, evening := time.Date(2026, 12, 23, 9, 0, 0, 0, tokyo), time.Date(2026, 12, 23, 20, 0, 0, 0, tokyo)

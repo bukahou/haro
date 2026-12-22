@@ -388,18 +388,17 @@ func (kit tooling) changeSources(settings config.ServerSettings) []changes.Sourc
 	if !settings.ToolGroupOn(config.ToolGroupExpenses) { // 记账给 App 用时，这组工具可以关着
 		kit.expenses = nil
 	}
-	sources := kit.appChangeSources()
-	if kit.todos != nil {
-		sources = append(sources, kit.todos)
-	}
-	return sources
+	return kit.appChangeSources()
 }
 
-// appChangeSources 是 App 的接口看得到、撤得了的几块（库打不开单独关掉的不在里面）。要办的还没写进契约，不在里面。
+// appChangeSources 是 App 的接口看得到、撤得了的几块（库打不开单独关掉的不在里面）。
 func (kit tooling) appChangeSources() []changes.Source {
 	var sources []changes.Source
 	if kit.calendar != nil {
 		sources = append(sources, kit.calendar)
+	}
+	if kit.todos != nil {
+		sources = append(sources, kit.todos)
 	}
 	if kit.memory != nil {
 		sources = append(sources, kit.memory)

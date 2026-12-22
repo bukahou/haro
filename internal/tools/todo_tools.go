@@ -18,7 +18,7 @@ type TodoDesk interface {
 	Add(ctx context.Context, person string, input todos.Input) (todos.Todo, error)
 	Get(ctx context.Context, person string, id int64) (todos.Todo, error)
 	Open(ctx context.Context, person string) ([]todos.Todo, error)
-	Done(ctx context.Context, person string, before int64, limit int) ([]todos.Todo, error)
+	Done(ctx context.Context, person string, after todos.DonePosition, limit int) ([]todos.Todo, error)
 	Preview(ctx context.Context, person string, id int64, patch todos.Patch) (before, after todos.Todo, err error)
 	Edit(ctx context.Context, person string, id int64, patch todos.Patch) (todos.Todo, error)
 	Complete(ctx context.Context, person string, id int64) (todos.Completion, error)
@@ -163,7 +163,7 @@ func (in listTodosInput) list(ctx context.Context, desk TodoDesk) (listTodosOutp
 		list, err = desk.Open(ctx, brain.SpeakerFrom(ctx))
 	case showDoneTodos:
 		limit = listedDoneTodos
-		list, err = desk.Done(ctx, brain.SpeakerFrom(ctx), 0, limit+1)
+		list, err = desk.Done(ctx, brain.SpeakerFrom(ctx), todos.DonePosition{}, limit+1)
 	default:
 		return listTodosOutput{}, brain.InvalidArguments(errors.New("show 只能是 open、overdue、done"))
 	}

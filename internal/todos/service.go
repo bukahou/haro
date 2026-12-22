@@ -56,6 +56,12 @@ func (s *Service) Location() *time.Location { return s.location }
 // StandingOf 是一件现在算哪一种（今天、过期……）。
 func (s *Service) StandingOf(t Todo) Standing { return t.StandingAt(s.now(), s.location) }
 
+// DaysLeft 是期限那天离今天还有几天；过去了的是负的。没有期限的不能问。
+func (s *Service) DaysLeft(t Todo) int { return t.Due.daysFrom(s.now(), s.location) }
+
+// Today 是今天（写成那一天的 00:00 UTC，只当日期用）。
+func (s *Service) Today() time.Time { return s.today(s.now()) }
+
 func (s *Service) moment() time.Time { return s.now().UTC().Truncate(time.Second) }
 
 // Input 是记一件要办的。
@@ -135,9 +141,23 @@ func (s *Service) Open(ctx context.Context, person string) ([]Todo, error) {
 	return list, err
 }
 
-// Done 是 person 办完的，最近办完的在前，最多 limit 件；before 是上一页最后一件的编号（0 = 从最近的开始）。
-func (s *Service) Done(ctx context.Context, person string, before int64, limit int) ([]Todo, error) {
-	return s.store.done(ctx, person, before, limit)
+// DonePosition 是办完的清单里的一个位置：什么时候办完的、编号。零值 = 最前面。记的是位置，不是哪一件：那一件后来取消打勾了，照样接着往下翻。
+type DonePosition struct {
+	At time.Time
+	ID int64
+}
+
+// PositionOf 是 t 在办完的清单里的位置（翻下一页用）。
+func PositionOf(t Todo) DonePosition { return DonePosition{At: t.DoneAt, ID: t.ID} }
+
+// Done 是 person 办完的，最近办完的在前，最多 limit 件；after 是上一页最后一件的位置。
+func (s *Service) Done(ctx context.Context, person string, after DonePosition, limit int) ([]Todo, error) {
+	return s.store.done(ctx, person, after, limit)
+}
+
+// DoneCount 是 person 办完的一共几件。
+func (s *Service) DoneCount(ctx context.Context, person string) (int, error) {
+	return s.store.doneCount(ctx, person)
 }
 
 // Patch 是只改其中几项：nil = 不动。
@@ -291,6 +311,26 @@ func (s *Service) Reopen(ctx context.Context, person string, id int64) (Todo, er
 		return Todo{}, err
 	}
 	return todo, nil
+}
+
+// CheckReopen 看一件办完了的现在能不能取消打勾；不能时是 Reopen 会报的那个错（ErrNotDone、ErrNextMoved）。
+func (s *Service) CheckReopen(ctx context.Context, todo Todo) error {
+	switch {
+	case !todo.Done():
+		return ErrNotDone
+	case !todo.Repeats():
+		return nil
+	}
+	next, err := nextOf(ctx, s.store.db, todo.ID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	case !next.untouchedSince(todo):
+		return ErrNextMoved
+	}
+	return nil
 }
 
 // Delete 删 person 的一件（能找回），返回删掉的样子；重复的以后也不再出。

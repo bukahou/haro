@@ -525,14 +525,14 @@ func TestStandingAndOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first, err := s.Done(t.Context(), owner, 0, 2)
+	first, err := s.Done(t.Context(), owner, DonePosition{}, 2)
 	if err != nil || len(first) != 2 || first[0].Title != "今天" || first[1].Title != "今天晚上" {
 		t.Fatalf("最近办完的在前：%+v %v", first, err)
 	}
-	if rest, err := s.Done(t.Context(), owner, first[1].ID, 10); err != nil || len(rest) != 3 || rest[0].Title != "今天，钟点过了" {
+	if rest, err := s.Done(t.Context(), owner, PositionOf(first[1]), 10); err != nil || len(rest) != 3 || rest[0].Title != "今天，钟点过了" {
 		t.Errorf("往前翻：%+v %v", rest, err)
 	}
-	if theirs, err := s.Done(t.Context(), "老大", first[1].ID, 10); err != nil || len(theirs) != 0 {
+	if theirs, err := s.Done(t.Context(), "老大", PositionOf(first[1]), 10); err != nil || len(theirs) != 0 {
 		t.Errorf("别人的：%+v %v", theirs, err)
 	}
 }

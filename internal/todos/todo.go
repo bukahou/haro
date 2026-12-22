@@ -124,17 +124,24 @@ const (
 
 // StandingAt 判断 now 时算哪一种（日子按 location）。
 func (t Todo) StandingAt(now time.Time, location *time.Location) Standing {
-	switch today, due := dateOf(now.In(location)), t.Due.Day(location); {
+	switch {
 	case t.Done():
 		return StandingDone
 	case t.Due.IsZero():
 		return StandingUndated
-	case due.Before(today):
+	}
+	switch days := t.Due.daysFrom(now, location); {
+	case days < 0:
 		return StandingOverdue
-	case due.Equal(today):
+	case days == 0:
 		return StandingToday
 	}
 	return StandingLater
+}
+
+// daysFrom 是期限那天离 now 那天还有几天（日子按 location）；过去了的是负的。
+func (d Deadline) daysFrom(now time.Time, location *time.Location) int {
+	return int(d.Day(location).Sub(dateOf(now.In(location))) / (24 * time.Hour)) // 两边都是 00:00 UTC，正好整天
 }
 
 // ruleFields 是要办的重复规则、期限不对时怎么报（核对本身和日程共用）。

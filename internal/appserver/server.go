@@ -116,6 +116,8 @@ type Options struct {
 	Changes         Changes          // 改动记录（每一块开着的）；nil = 一块都没有（改动的接口回 501）
 	QuietHours      *QuietHours      // 安静时段；nil = 没设
 	Backstory       Backstory        // 背景记录池；nil = 没有（那几个接口回 501）
+	Todos           Todos            // 要办的；nil = 没有（那几个接口回 501，client-config 的 todos 没有）
+	TimeZone        string           // 家里的时区（IANA 的名字；和 Calendar、Todos 用的是同一个）
 	Calendar        Calendar         // 日历；nil = 没有（日历的接口回 501）
 	Expenses        Expenses         // 记账；nil = 没有（记账的接口回 501）
 	Connectors      Connectors       // 连接器；nil = 没开（那几个接口回 501，client-config 的 features.connectors 是 false）

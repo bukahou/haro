@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.27.0
+  version: 0.28.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -10,7 +10,8 @@ info:
     - 鉴权：`Authorization: Bearer <访问令牌>`（haro 自己发的令牌，登录见 `/api/v1/auth/oidc/start`）。
     - 出错：RFC 9457（`application/problem+json`），App 按 `code` 判断，`detail` 是给人看的说明（按 `Accept-Language` 的语言）；
       是某几项不对时另有 `errors`（每一项：`pointer` 指到请求体里的那一项、或 `parameter` 是参数名，加上那一项的 `detail`），App 把那几项标出来。
-    - 时间：ISO 8601、UTC；App 按设备时区显示。
+    - 时间：ISO 8601、UTC；App 按设备时区显示。只有日期的（`format: date`）是家里的时区（服务端的，见 `ClientConfig.todos.time_zone`）里的那一天，
+      不按设备的时区算、不换算：照样显示、照样交回。
     - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
     - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
     - 写好的字（`title`、`detail`、`reason`、`*_note`、`*_label` 这些）按 `Accept-Language`，直接显示，不用自己拼；里面的时间按服务端的时区（家里的）写。
@@ -43,6 +44,8 @@ tags:
     description: 最近的改动：日程、提醒、账目、记住的事的新增、修改、删除，撤销和找回
   - name: calendar
     description: 日历：haro 自己的日程和系统日历同步进来的
+  - name: todos
+    description: 要办的：做完打勾的事，可以有期限、可以重复
   - name: expenses
     description: 记账：主人自己的账目（和 haro 自己的花费账本分开）
   - name: connectors
@@ -242,6 +245,29 @@ paths:
                 $ref: '#/components/schemas/Overview'
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/pending:
+    get:
+      tags: [me]
+      operationId: listPending
+      summary: 等你处理：各处等着这个账号处理的事，合在一个清单里（要先处理的在前，标题、说明、点了去哪都写好了）
+      description: |
+        现在有这几类（见 PendingKind）；以后加的类别不用升级也能显示：照 `title`、`detail`、`note` 显示，`target.screen` 不认识的就不能点。
+        - confirmation：每条对话里还在等确认的操作。家里的终端上提出的和 App 里提出的都在里面，都能在 App 里点：去那条对话点卡片，或者直接用
+          `target` 里的 conversation_id、action_id 调 decideConfirmation。家里提出的，对着终端说也算；先到的算数。处理了、过期了的就不在清单里了
+        - terminal、account：等管理员批的新终端、等管理员同意的新账号。只有管理员的清单里有，别的账号的清单、总数里都不算
+        - receipt：读好了等核对的、没读成要重拍的小票（和 Overview.expenses.pending_receipts 是同样的几张）
+        哪一类的数据现在读不出来，只少那一类，写在 `unavailable` 里，别的照常。只要总数时用 Overview.pending，不用取这个清单。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 清单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PendingList'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/v1/me/profile:
@@ -486,6 +512,19 @@ paths:
         不认识的事件类型跳过即可（以后会加）。
         App 断开后这一轮照样做完、存好（重新打开对话时用 `turns` 翻到）；要停止用 `turns/{turnId}/stop`。
         同一条对话同时只答一句：上一句还在答时回 409。
+      parameters:
+        - name: blocks
+          in: query
+          required: false
+          description: |
+            客户端认得哪些后来加的改动卡片（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件。
+            别的几类的 `change` 事件不写也给。不认识的值忽略
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
       requestBody:
         required: true
         content:
@@ -526,6 +565,19 @@ paths:
         在这里也能点。要动的东西在点之前变了的不做，流里另给一张新的 `confirmation` 卡片。做成了的，流里有 `change`。
         等着确认的存在服务端的库里，服务端重启以后还能点。流断了、没收到结果时，重新读这一页看卡片的 `state`，不要直接再点一次。
         同一条对话同时只答一句：上一句还在答时回 409。
+      parameters:
+        - name: blocks
+          in: query
+          required: false
+          description: |
+            客户端认得哪些后来加的改动卡片（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件。
+            别的几类的 `change` 事件不写也给。不认识的值忽略
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
       requestBody:
         required: true
         content:
@@ -927,7 +979,9 @@ paths:
         - name: kind
           in: query
           required: false
-          description: 只看哪几类（可以重复，见 ChangeKind）；不带 = 都看。不认识的值什么都对不上，不回 400
+          description: >-
+            只看哪几类（可以重复，见 ChangeKind）；不带 = event、reminder、expense、memory 这四类（以后加的类别要写明才给：旧版 App 不认得它）；
+            要办的写 `kind=todo`。不认识的值什么都对不上，不回 400
           style: form
           explode: true
           schema:
@@ -1222,6 +1276,22 @@ paths:
           schema:
             type: string
             format: date-time
+        - name: include
+          in: query
+          required: false
+          description: |
+            日程和提醒（kind = event）总是给；别的类别写明才给（可以重复，例如 `include=todo`，值见 PhoneAlertKind）。不认识的值忽略，不回 400。
+            - `todo`：要办的到期那天催的那几次（几点催见 ClientConfig.todos.nag_times）。几件并成一条；那天没有没办的就没有。按现在的情况算：
+              打了勾、改了期限以后要重新取一遍，不然到时候响的是旧的
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 20
+            items:
+              type: string
+              maxLength: 64
+        - $ref: '#/components/parameters/AcceptLanguage'
       responses:
         '200':
           description: 提醒
@@ -1292,6 +1362,174 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/todos:
+    get:
+      tags: [todos]
+      operationId: listTodos
+      summary: 要办的：没办的（分好组，一次给全）或者办完的（最近办完的在前，一页 page_size 件）
+      parameters:
+        - name: state
+          in: query
+          required: false
+          description: open = 没办的（默认）：过期、今天、以后、没有期限四组，空的组不给；done = 办完的，只有一组
+          schema:
+            type: string
+            enum: [open, done]
+        - name: before
+          in: query
+          required: false
+          description: 办完的往前翻（上一页的 next_before）；不带 = 从最近办完的开始。没办的不用翻页，不能带
+          schema:
+            type: string
+            maxLength: 64
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这一页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TodoPage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [todos]
+      operationId: createTodo
+      summary: 记一件要办的（没办的到了上限回 409，detail 写明原因）
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TodoInput'
+      responses:
+        '201':
+          description: 记好的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Todo'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/todos/{todoId}:
+    parameters:
+      - $ref: '#/components/parameters/TodoId'
+    get:
+      tags: [todos]
+      operationId: getTodo
+      summary: 一件要办的
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这一件
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Todo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [todos]
+      operationId: updateTodo
+      summary: 改一件要办的，只填要改的几项（没填的不动；清空的写法见 TodoPatch）
+      description: |
+        重复的：只填 `due` = 只挪这一次，下一次照原来的规则出；`due` 和 `rrule` 一起填 = 以后都从这一次、按新的规则来（只想挪以后的，`rrule` 照原样填回来）。
+        办完了的只能改标题、备注，改期限、重复回 409。能撤销（最近的改动里，`kind=todo`）。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TodoPatch'
+      responses:
+        '200':
+          description: 改好的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Todo'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [todos]
+      operationId: deleteTodo
+      summary: 删一件要办的（重复的以后也不再出）；能找回（最近的改动里，kind=todo、action=deleted，用 undoChange）
+      responses:
+        '204':
+          description: 删了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/todos/{todoId}/complete:
+    parameters:
+      - $ref: '#/components/parameters/TodoId'
+    post:
+      tags: [todos]
+      operationId: completeTodo
+      summary: 打勾：办完了。重复的按规则出下一次，一起交回来
+      description: |
+        和 reopenTodo 是两个接口：双击、网络重发不会「打了勾又取消」。只成功一次：重复点、两处同时点时，先到的打上勾（重复的也只出一次下一次），
+        后到的回 409（`code` 是 conflict，`detail` 写明已经办完了）。收到 409、或者没收到回答时，重新取这一件（getTodo）或者列表看它现在怎样，不要直接再点。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 办完了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TodoCompletion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/todos/{todoId}/reopen:
+    parameters:
+      - $ref: '#/components/parameters/TodoId'
+    post:
+      tags: [todos]
+      operationId: reopenTodo
+      summary: 取消打勾：又变回没办的。重复的，打勾时出来的下一次一起收回去
+      description: |
+        `can_toggle` 是 true 的才行。下一次已经改过、办完了的取消不了（收回去会丢掉那些），回 409，`detail` 写明原因，和 `toggle_note` 一样。
+        重复点、同时点的和 completeTodo 一样：先到的成，后到的 409（本来就没办完）。收回去的那一次从列表里去掉：重新取列表。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 又变回没办的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Todo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/receipts:
     get:
       tags: [expenses]
@@ -2462,6 +2700,7 @@ components:
       description: |
         客户端认得哪些新的块（可以重复，例如 `blocks=change`）。没写的不给：旧版 App 遇到不认识的 `ReplyBlock.type` 会整页读不出来。
         滤掉以后 `reply` 可以是空数组。不认识的值忽略，不回 400（App 可以比服务端新）。text / tool / research / confirmation 总是给。
+        - `change_todo`：要办的改动卡片（`ReplyBlock.type` 也是 change，`Change.kind` 是 todo）。和 `change` 各管各的：两样都要就都写
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
           家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
       style: form
@@ -2481,6 +2720,13 @@ components:
         maxLength: 64
     NoteId:
       name: noteId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    TodoId:
+      name: todoId
       in: path
       required: true
       schema:
@@ -3171,6 +3417,27 @@ components:
           description: 安静时段：查完调查的提示音不响，主人自己的日程和提醒照响；没设时没有
           allOf:
             - $ref: '#/components/schemas/QuietHours'
+        todos:
+          nullable: true
+          description: 要办的：几点催、按哪个时区；服务端没开时没有（App 不显示入口）
+          allOf:
+            - $ref: '#/components/schemas/TodoSettings'
+    TodoSettings:
+      type: object
+      required: [time_zone, nag_times, nag_note]
+      properties:
+        time_zone:
+          type: string
+          description: 家里的时区（IANA 的名字）：只有日期的期限按它算是哪一天，「今天」「过期」也按它
+        nag_times:
+          type: array
+          description: 到期那天还没办的，几点说一声（HH:MM，按 time_zone）；空 = 不催。落在安静时段的已经挪好了
+          items:
+            type: string
+        nag_note:
+          type: string
+          nullable: true
+          description: 写好的一句（例如「到期那天 09:00、20:00 还没办会提醒你」）；不催的是 null
     CalendarDefaults:
       type: object
       required: [timed_alerts, all_day_alerts, short_notice_seconds, short_notice_alerts]
@@ -3212,7 +3479,7 @@ components:
       type: object
       required: [profile_max_chars, display_name_max_chars, terminal_name_max_chars, page_size, attachment_max_bytes,
         calendar_sync_days_back, calendar_sync_days_ahead, calendar_list_days, receipt_keep_days, receipt_max_images,
-        message_max_chars, note_max_chars]
+        message_max_chars, note_max_chars, todo_title_max_chars, todo_notes_max_chars]
       properties:
         message_max_chars:
           type: integer
@@ -3220,6 +3487,12 @@ components:
         note_max_chars:
           type: integer
           description: 记住的一条最多几个字（NoteUpdate.content）
+        todo_title_max_chars:
+          type: integer
+          description: 要办的标题最多几个字
+        todo_notes_max_chars:
+          type: integer
+          description: 要办的备注最多几个字
         expense_keep_deleted_days:
           type: integer
           nullable: true
@@ -3477,6 +3750,95 @@ components:
         connectors:
           type: boolean
           description: 连接器（服务端设了加密授权用的密钥才开；开着但库打不开时照样是 true，接口回 503 feature_unavailable）
+    PendingKind:
+      type: string
+      description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票。以后会加新的值：不认识的照样显示
+      x-extensible-enum: [confirmation, terminal, account, receipt]
+    PendingScreen:
+      type: string
+      description: |
+        点了去哪：conversation 那条对话（卡片在里面）、terminal_approvals 管理员批终端的那一页、accounts 管理员的账号那一页、receipt 那张小票。
+        以后可能加新的值：不认识的就不能点
+      x-extensible-enum: [conversation, terminal_approvals, accounts, receipt]
+    PendingTarget:
+      type: object
+      description: 点了去哪，带着那里要用的编号
+      required: [screen]
+      properties:
+        screen:
+          $ref: '#/components/schemas/PendingScreen'
+        conversation_id:
+          type: string
+          description: screen = conversation：哪条对话（家里的那条是 `voice`）
+        action_id:
+          type: string
+          description: screen = conversation：哪张确认卡片
+        terminal_id:
+          type: string
+          description: screen = terminal_approvals：哪台（PendingTerminal.terminal_id）
+        account_id:
+          type: string
+          description: screen = accounts：哪个账号
+        receipt_id:
+          type: string
+          description: screen = receipt：哪张小票
+    PendingItem:
+      type: object
+      required: [pending_id, kind, title, detail, note, at, expires_at, target]
+      properties:
+        pending_id:
+          type: string
+          description: 这一条的编号，只用来认是不是同一条
+        kind:
+          $ref: '#/components/schemas/PendingKind'
+        title:
+          type: string
+          description: 是什么事（例如「删日程」「小票没读成」「新终端等你批」）
+        detail:
+          type: string
+          nullable: true
+          description: 说的是哪一个（例如「看牙医，12月24日 10:00–11:00」「ロピア，198 日元」）
+        note:
+          type: string
+          nullable: true
+          description: 再补一句（例如「家里提出的，10:42 前有效」）
+        at:
+          type: string
+          format: date-time
+          description: 什么时候提出、交上来的
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 过了这个时间就不用处理了（作废）；没有时效的是 null
+        target:
+          $ref: '#/components/schemas/PendingTarget'
+    PendingUnavailable:
+      type: object
+      description: 现在看不了的一类
+      required: [kind, note]
+      properties:
+        kind:
+          $ref: '#/components/schemas/PendingKind'
+        note:
+          type: string
+          description: 写好的一句（例如「小票现在看不了」）
+    PendingList:
+      type: object
+      required: [total, items, unavailable]
+      properties:
+        total:
+          type: integer
+          description: 一共几件（和 Overview.pending.total 一样）。每一类最多列 50 件，比 items 多的没列出来
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PendingItem'
+        unavailable:
+          type: array
+          description: 现在看不了、没算进来的几类；平常是空的
+          items:
+            $ref: '#/components/schemas/PendingUnavailable'
     Role:
       type: string
       enum: [admin, member]
@@ -3522,7 +3884,7 @@ components:
       x-extensible-enum: [connectors, research, expenses]
     Overview:
       type: object
-      required: [account, terminals, memory, research, spending, unavailable]
+      required: [account, terminals, memory, research, spending, unavailable, pending]
       properties:
         unavailable:
           type: array
@@ -3602,6 +3964,31 @@ components:
             pending_receipts:
               type: integer
               description: 等主人处理的小票：读好了等确认的（ready）和没读成、要重拍或重交的（failed）；还在读的不算
+        pending:
+          type: object
+          description: 「等你处理」一共几件（首页、侧栏的数字用；清单在 listPending）。不是管理员的，管理员才处理的不算在里面
+          required: [total, partial]
+          properties:
+            total:
+              type: integer
+            partial:
+              type: boolean
+              description: true = 有一类现在读不出来，没算进去（是哪一类见 listPending 的 unavailable）
+        todos:
+          type: object
+          nullable: true
+          description: 首页「要办的」那一块；服务端没开时没有
+          required: [open, today, overdue]
+          properties:
+            open:
+              type: integer
+              description: 没办的一共几件
+            today:
+              type: integer
+              description: 今天到期、还没办的几件（今天按家里的时区，不看 time_zone）
+            overdue:
+              type: integer
+              description: 过期没办的几件
     Profile:
       type: object
       description: |
@@ -3912,7 +4299,7 @@ components:
       type: string
       description: |
         text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）；
-        change = 改动的卡片（只给在 `blocks` 里写了 change 的）
+        change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）
       enum: [text, tool, research, confirmation, change]
     ReplyBlock:
       type: object
@@ -4019,8 +4406,10 @@ components:
           description: 要改的一项：改之后；null = 去掉
     ChangeKind:
       type: string
-      description: 改的是哪一类：event 日程、reminder 提醒、expense 账目、memory 记住的事。以后可能加新的值（那时要在 `blocks`、`kind` 里写明才给）
-      x-extensible-enum: [event, reminder, expense, memory]
+      description: |
+        改的是哪一类：event 日程、reminder 提醒、expense 账目、memory 记住的事、todo 要办的（要写 `blocks=change_todo`、`kind=todo` 才给）。
+        以后可能加新的值（同样要写明才给）
+      x-extensible-enum: [event, reminder, expense, memory, todo]
     ChangeAction:
       type: string
       description: 做了什么：created 新增、updated 改、deleted 删、restored 找回。以后可能加新的值
@@ -4060,7 +4449,7 @@ components:
             - $ref: '#/components/schemas/ChangeScope'
         title:
           type: string
-          description: 卡片的标题（例如「改了日程」「记了一笔账」）
+          description: 卡片的标题（例如「改了日程」「记了一笔账」；要办的打勾是「办完了」）
         state:
           $ref: '#/components/schemas/ChangeState'
         state_note:
@@ -4121,6 +4510,10 @@ components:
           $ref: '#/components/schemas/Expense'
         note:
           $ref: '#/components/schemas/Note'
+        todo:
+          description: kind = todo。只用来看：`can_toggle` 总是 false（打勾用 getTodo 取到的那件，撤销用 undo）
+          allOf:
+            - $ref: '#/components/schemas/Todo'
     ChangeField:
       type: object
       required: [label, before, after]
@@ -4567,6 +4960,174 @@ components:
           description: |
             只有重复得很密、这段时间里没有全给的日程才有，写在给出来的最后一次上：给人看的一句话，说清列到哪天
             （例如「喝水」次数太多，只列到 12月19日），按 Accept-Language 的语言。日历上要显示出来：后面那几天没有它，不是没安排
+    TodoStanding:
+      type: string
+      description: |
+        现在算哪一种（按家里的时区的日子）：overdue 过期没办（到期那天已经过去了）、today 今天到期（有钟点的，钟点过了也还算今天）、later 以后到期、
+        undated 没有期限、done 办完了。以后可能加新的值：照组的 label 显示就行
+      x-extensible-enum: [overdue, today, later, undated, done]
+    TodoDue:
+      type: object
+      description: 期限。两项里填一项：两项都填、都不填回 400
+      properties:
+        date:
+          type: string
+          format: date
+          description: 只有日期：家里的时区（ClientConfig.todos.time_zone）里的那一天，和设备的时区无关。交回来时照样填
+        at:
+          type: string
+          format: date-time
+          description: 有钟点的：到什么时刻为止
+    Todo:
+      type: object
+      description: 一件要办的。`*_label`、`*_note` 写好了，直接显示；要按设备的时区显示的用 `due.at`、`done_at`
+      required: [todo_id, title, notes, due, due_label, due_date_label, rrule, repeat_label, standing, done_at, done_label, can_toggle, toggle_note,
+        created_at, updated_at]
+      properties:
+        todo_id:
+          type: integer
+          format: int64
+        title:
+          type: string
+        notes:
+          type: string
+          description: 没有备注的是空字符串
+        due:
+          nullable: true
+          description: 期限；没有的是 null
+          allOf:
+            - $ref: '#/components/schemas/TodoDue'
+        due_label:
+          type: string
+          nullable: true
+          description: 期限离现在多远（例如「今天」「今天 15:00」「明天」「下周三」「1月15日」「过期 3 天」）；没有期限、办完了的是 null。隔了一天就变：过了半夜重新取
+        due_date_label:
+          type: string
+          nullable: true
+          description: 期限是哪天（例如「12月24日」「12月24日 15:00」）；没有期限是 null。详情里、过期的旁边用
+        rrule:
+          type: string
+          nullable: true
+          description: 重复规则（RFC 5545 RRULE 一行）；不重复是 null。改的时候交回这个
+        repeat_label:
+          type: string
+          nullable: true
+          description: 怎么重复（例如「每周三」「每月，共 6 次」）；不重复是 null
+        standing:
+          $ref: '#/components/schemas/TodoStanding'
+        done_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 什么时候办完的；没办的是 null
+        done_label:
+          type: string
+          nullable: true
+          description: 写好的（例如「12月23日 18:02 办完」）；没办的是 null
+        can_toggle:
+          type: boolean
+          description: 那个勾现在能不能点：没办的能打勾（completeTodo），办完的能取消（reopenTodo）
+        toggle_note:
+          type: string
+          nullable: true
+          description: 为什么点不了；能点的是 null
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    TodoGroup:
+      type: object
+      required: [standing, label, count, todos]
+      properties:
+        standing:
+          $ref: '#/components/schemas/TodoStanding'
+        label:
+          type: string
+          description: 组的名字（例如「过期」「今天」）
+        count:
+          type: integer
+          description: 这一组一共几件（办完的只给了一页时，是全部的数）
+        todos:
+          type: array
+          description: 没办的先到期的在前；办完的最近办完的在前
+          items:
+            $ref: '#/components/schemas/Todo'
+    TodoPage:
+      type: object
+      required: [groups, today, next_before]
+      properties:
+        groups:
+          type: array
+          description: 照给的顺序显示；一件都没有时是空的
+          items:
+            $ref: '#/components/schemas/TodoGroup'
+        today:
+          type: string
+          format: date
+          description: 分组时的今天（家里的时区）。新建时选「今天」也用它；过了这一天要重新取
+        next_before:
+          type: string
+          nullable: true
+          description: 办完的再往前翻时带的 before；null = 到头了（没办的总是 null）
+    TodoInput:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        notes:
+          type: string
+          maxLength: 2000
+        due:
+          nullable: true
+          description: 不填、null = 没有期限
+          allOf:
+            - $ref: '#/components/schemas/TodoDue'
+        rrule:
+          type: string
+          nullable: true
+          maxLength: 500
+          description: 重复规则（RFC 5545 RRULE 一行，例如 FREQ=WEEKLY;BYDAY=WE），从 `due` 这一次起，`due` 要是规则里的一次；重复的要有期限。不填、null = 不重复
+    TodoPatch:
+      type: object
+      minProperties: 1
+      description: |
+        只填要改的，没填的不动；写 null 回 400（有的客户端发不出 null，发得出的也不会被当成「没填」）。清空的写法：备注 `notes` 写空字符串，
+        不再重复 `rrule` 写空字符串，去掉期限 `clear_due` 写 true（重复的要一起写 `rrule: ""`）。
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        notes:
+          type: string
+          maxLength: 2000
+        due:
+          $ref: '#/components/schemas/TodoDue'
+        clear_due:
+          type: boolean
+          description: true = 去掉期限；不能和 due 一起填。false 和没填一样
+        rrule:
+          type: string
+          maxLength: 500
+    TodoCompletion:
+      type: object
+      required: [todo, next, message]
+      properties:
+        todo:
+          $ref: '#/components/schemas/Todo'
+        next:
+          nullable: true
+          description: 重复的：跟着出来的下一次（过期了好几次的，直接是还没过去的那一次）；不重复的、到头了的是 null
+          allOf:
+            - $ref: '#/components/schemas/Todo'
+        message:
+          type: string
+          description: 写好的一句（例如「办完了，下一次是下周三」「办完了，这是最后一次」）
     HolidayList:
       type: object
       required: [country, days]
@@ -4592,17 +5153,30 @@ components:
         substitute:
           type: boolean
           description: 是补休（name 那个节日原本的那天落在周日等，挪到这一天休）
+    PhoneAlertKind:
+      type: string
+      description: event = 日程、提醒；todo = 要办的到期那天的催（写了 include=todo 才给）。以后可能加新的值，同样要写明才给
+      x-extensible-enum: [event, todo]
     PhoneAlert:
       type: object
-      required: [event_id, title, occurrence_start, at, lead_seconds]
+      required: [kind, event_id, title, body, occurrence_start, at, lead_seconds]
       properties:
+        kind:
+          $ref: '#/components/schemas/PhoneAlertKind'
         event_id:
           type: string
+          description: 哪条日程；kind = todo 的是空字符串（点了去要办的那一页）
         title:
           type: string
+          description: 通知的标题
+        body:
+          type: string
+          nullable: true
+          description: 通知的正文，写好的（kind = todo 才有，例如「今天要办的有 2 件：交电费、还书。」）
         occurrence_start:
           type: string
           format: date-time
+          description: 那一次什么时候开始；kind = todo 的和 at 一样
         at:
           type: string
           format: date-time

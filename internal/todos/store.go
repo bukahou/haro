@@ -112,14 +112,20 @@ func (s *Store) openDueBefore(ctx context.Context, before time.Time) ([]Todo, er
 	return queryTodos(ctx, s.db, `SELECT `+todoColumns+live+`done_at IS NULL AND due_at < ?`, before.Unix())
 }
 
-// done 是这个人办完的，最近办完的在前；before 是上一页最后一件的编号（0 = 从最近的开始）。
-func (s *Store) done(ctx context.Context, person string, before int64, limit int) ([]Todo, error) {
+// done 是这个人办完的，最近办完的在前；after 是上一页最后一件的位置（零值 = 从最近的开始）。
+func (s *Store) done(ctx context.Context, person string, after DonePosition, limit int) ([]Todo, error) {
 	statement, args := `SELECT `+todoColumns+live+`person = ? AND done_at IS NOT NULL`, []any{person}
-	if before != 0 {
-		statement += ` AND (done_at, id) < (SELECT done_at, id FROM todos WHERE id = ? AND person = ?)`
-		args = append(args, before, person)
+	if after != (DonePosition{}) {
+		statement += ` AND (done_at, id) < (?, ?)`
+		args = append(args, after.At.Unix(), after.ID)
 	}
 	return queryTodos(ctx, s.db, statement+` ORDER BY done_at DESC, id DESC LIMIT ?`, append(args, max(limit, 0))...)
+}
+
+// doneCount 是这个人办完的一共几件。
+func (s *Store) doneCount(ctx context.Context, person string) (count int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*)`+live+`person = ? AND done_at IS NOT NULL`, person).Scan(&count)
+	return count, err
 }
 
 // nagged 是 at 这一次催过的人。

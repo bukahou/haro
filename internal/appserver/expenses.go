@@ -25,6 +25,7 @@ import (
 type Expenses interface {
 	Upload(ctx context.Context, person string, images [][]byte, hint expenses.Hint) (expenses.Receipt, error)
 	OpenReceipts(ctx context.Context, person string) ([]expenses.Receipt, error)
+	AwaitingReceipts(ctx context.Context, person string) (int, error)
 	Receipt(ctx context.Context, person, id string) (expenses.Receipt, error)
 	ReceiptImage(ctx context.Context, person, id, imageID string) ([]byte, error)
 	AddReceiptImage(ctx context.Context, person, id string, data []byte) (expenses.Receipt, error)

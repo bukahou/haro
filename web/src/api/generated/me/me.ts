@@ -9,7 +9,8 @@
  * - 鉴权：`Authorization: Bearer <访问令牌>`（haro 自己发的令牌，登录见 `/api/v1/auth/oidc/start`）。
  * - 出错：RFC 9457（`application/problem+json`），App 按 `code` 判断，`detail` 是给人看的说明（按 `Accept-Language` 的语言）；
  *   是某几项不对时另有 `errors`（每一项：`pointer` 指到请求体里的那一项、或 `parameter` 是参数名，加上那一项的 `detail`），App 把那几项标出来。
- * - 时间：ISO 8601、UTC；App 按设备时区显示。
+ * - 时间：ISO 8601、UTC；App 按设备时区显示。只有日期的（`format: date`）是家里的时区（服务端的，见 `ClientConfig.todos.time_zone`）里的那一天，
+ *   不按设备的时区算、不换算：照样显示、照样交回。
  * - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
  * - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
  * - 写好的字（`title`、`detail`、`reason`、`*_note`、`*_label` 这些）按 `Accept-Language`，直接显示，不用自己拼；里面的时间按服务端的时区（家里的）写。
@@ -19,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.27.0
+ * OpenAPI spec version: 0.28.0
  */
 import type {
   ClientConfig,
@@ -30,6 +31,7 @@ import type {
   Me,
   MeUpdate,
   Overview,
+  PendingList,
   Place,
   Profile,
   ProfileUpdate,
@@ -84,6 +86,23 @@ export const getOverview = (
       return apiRequest<Overview>(
       {url: `/api/v1/me/overview`, method: 'GET',
         params
+    },
+      );
+    }
+  /**
+ * 现在有这几类（见 PendingKind）；以后加的类别不用升级也能显示：照 `title`、`detail`、`note` 显示，`target.screen` 不认识的就不能点。
+ * - confirmation：每条对话里还在等确认的操作。家里的终端上提出的和 App 里提出的都在里面，都能在 App 里点：去那条对话点卡片，或者直接用
+ *   `target` 里的 conversation_id、action_id 调 decideConfirmation。家里提出的，对着终端说也算；先到的算数。处理了、过期了的就不在清单里了
+ * - terminal、account：等管理员批的新终端、等管理员同意的新账号。只有管理员的清单里有，别的账号的清单、总数里都不算
+ * - receipt：读好了等核对的、没读成要重拍的小票（和 Overview.expenses.pending_receipts 是同样的几张）
+ * 哪一类的数据现在读不出来，只少那一类，写在 `unavailable` 里，别的照常。只要总数时用 Overview.pending，不用取这个清单。
+ * @summary 等你处理：各处等着这个账号处理的事，合在一个清单里（要先处理的在前，标题、说明、点了去哪都写好了）
+ */
+export const listPending = (
+
+ ) => {
+      return apiRequest<PendingList>(
+      {url: `/api/v1/pending`, method: 'GET'
     },
       );
     }
@@ -162,6 +181,7 @@ export const listCountries = (
 export type GetMeResult = NonNullable<Awaited<ReturnType<typeof getMe>>>
 export type UpdateMeResult = NonNullable<Awaited<ReturnType<typeof updateMe>>>
 export type GetOverviewResult = NonNullable<Awaited<ReturnType<typeof getOverview>>>
+export type ListPendingResult = NonNullable<Awaited<ReturnType<typeof listPending>>>
 export type GetProfileResult = NonNullable<Awaited<ReturnType<typeof getProfile>>>
 export type ReplaceProfileResult = NonNullable<Awaited<ReturnType<typeof replaceProfile>>>
 export type GetHomeResult = NonNullable<Awaited<ReturnType<typeof getHome>>>

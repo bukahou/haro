@@ -61,6 +61,11 @@ func (s *SQLiteStore) OpenConfirmations(person, thread string, now time.Time) ([
 	return s.confirmations(`WHERE person = ? AND thread = ? AND `+stillOpen+` ORDER BY proposed_at, rowid`, person, thread, now.UnixMilli())
 }
 
+// AllOpenConfirmations 实现 brain.ConfirmationStore。
+func (s *SQLiteStore) AllOpenConfirmations(person string, now time.Time) ([]brain.ConfirmationRecord, error) {
+	return s.confirmations(`WHERE person = ? AND `+stillOpen+` ORDER BY proposed_at, rowid`, person, now.UnixMilli())
+}
+
 func (s *SQLiteStore) confirmations(where string, args ...any) ([]brain.ConfirmationRecord, error) {
 	ctx, cancel := s.confirmationContext()
 	defer cancel()

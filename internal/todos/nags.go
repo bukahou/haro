@@ -3,6 +3,7 @@ package todos
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -113,7 +114,48 @@ func (s *Service) NagLine(ctx context.Context, nag reminders.Nag) (brain.Announc
 		return brain.AnnouncementLine{}, nil
 	}
 	times := s.nagTimesOn(s.today(nag.At))
-	return s.nagLine(pending, len(times) > 0 && nag.At.Equal(times[0])), nil
+	return s.nagLine(latestLanguage(pending), pending, len(times) > 0 && nag.At.Equal(times[0])), nil
+}
+
+// UpcomingNag 是接下来的一次催：什么时候、说的那句话。
+type UpcomingNag struct {
+	At   time.Time
+	Text string
+}
+
+// UpcomingNags 是 person 从现在（不含）到 until（含）的几次催，时间先后；照现在的情况算（之后办完了、改了的要重新问），话用 language 写。
+// 手机上的通知从这里取，和终端那边是同样的几个时刻、同样的话。
+func (s *Service) UpcomingNags(ctx context.Context, person string, until time.Time, language string) ([]UpcomingNag, error) {
+	open, err := s.Open(ctx, person)
+	if err != nil {
+		return nil, err
+	}
+	now, byDay := s.now(), map[time.Time][]Todo{}
+	for _, todo := range open {
+		if !todo.Due.IsZero() {
+			day := todo.Due.Day(s.location)
+			byDay[day] = append(byDay[day], todo)
+		}
+	}
+	var nags []UpcomingNag
+	for _, day := range slices.SortedFunc(maps.Keys(byDay), time.Time.Compare) {
+		for i, at := range s.nagTimesOn(day) {
+			if at.After(now) && !at.After(until) {
+				nags = append(nags, UpcomingNag{At: at, Text: s.nagLine(language, byDay[day], i == 0).Text})
+			}
+		}
+	}
+	return nags, nil
+}
+
+// NagClocks 是平常到期那天几点催（从 0 点起多久，按 Location）：落在安静时段的已经挪好了。
+func (s *Service) NagClocks() []time.Duration {
+	var clocks []time.Duration
+	for _, at := range s.nagTimesOn(s.Today()) {
+		at = at.In(s.location)
+		clocks = append(clocks, time.Duration(at.Hour())*time.Hour+time.Duration(at.Minute())*time.Minute)
+	}
+	return clocks
 }
 
 // NagSpoken 实现 reminders.Nags。
@@ -121,11 +163,15 @@ func (s *Service) NagSpoken(ctx context.Context, nag reminders.Nag, at time.Time
 	return s.store.recordNag(ctx, nag.Person, nag.At, at)
 }
 
-// nagLine 是催的那句话：first = 那天的第一次。语言按最近记的那一件的。
-func (s *Service) nagLine(pending []Todo, first bool) brain.AnnouncementLine {
-	latest := slices.MaxFunc(pending, func(a, b Todo) int { return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID)) })
+// latestLanguage 是最近记的那一件的语言（在终端说的用它）。
+func latestLanguage(pending []Todo) string {
+	return slices.MaxFunc(pending, func(a, b Todo) int { return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID)) }).Language
+}
+
+// nagLine 是催的那句话：first = 那天的第一次。
+func (s *Service) nagLine(language string, pending []Todo, first bool) brain.AnnouncementLine {
 	say := func(key string, values map[string]string) string {
-		return s.phrases(latest.Language, key, values)
+		return s.phrases(language, key, values)
 	}
 	spoken := pending[:min(len(pending), spokenTodos)]
 	var line brain.AnnouncementLine

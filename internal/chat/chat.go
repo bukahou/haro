@@ -63,6 +63,8 @@ type Recaller interface {
 // Actions 给出确认卡片上的那次操作（brain.ConversationBook 实现）。
 type Actions interface {
 	Confirmation(person, thread, actionID string) (brain.ConfirmationRecord, bool, error)
+	// AllOpenConfirmations 是这个人每条对话里还在等确认的，先提出的在前
+	AllOpenConfirmations(person string, now time.Time) ([]brain.ConfirmationRecord, error)
 	// Answering 判断这条对话现在有没有一轮正在答（家里说的也算）
 	Answering(person, thread string) bool
 }
@@ -270,6 +272,14 @@ func (s *Service) Confirmation(person, thread, actionID string) (brain.Confirmat
 		s.logger.Warn("读要确认的操作出错：卡片当成不能点", "action", actionID, "err", err)
 	}
 	return action, ok && err == nil
+}
+
+// AwaitingConfirmations 是这个人每条对话（家里的、App 里的）里还在等确认的操作，先提出的在前。
+func (s *Service) AwaitingConfirmations(person string) ([]brain.ConfirmationRecord, error) {
+	if s.actions == nil {
+		return nil, nil
+	}
+	return s.actions.AllOpenConfirmations(person, time.Now())
 }
 
 // Answering 判断这条对话现在有没有一轮正在答：这里打的（从收下这一句起），和家里说的。
