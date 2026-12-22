@@ -21,6 +21,8 @@ type Announcement struct {
 	Reason string // 为什么开口（realtimeproto.UnpromptedReminder 等）：终端据此知道这不是在回答
 	Person string // 说给谁：记进他的对话
 	Text   string // 要说的话（情绪标记会去掉）
+	// FromOutside：Text 里有字是模型看得到别人写的内容时写下的（见 AnnouncementLine）
+	FromOutside bool
 	// Note 是记进历史时放在前面的一句说明（系统附注，不是主人说的话），例如「到点提醒 #3」
 	Note string
 	// Latest 在真的要开口的那一刻调用一次，交回这时该说的话（代替 Text）：排着等主人说完的那会儿，事情可能已经办完了。话是空的就不开口了
@@ -105,10 +107,10 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 			s.skipAnnouncement(announcement, err)
 			return
 		}
-		announcement.Text = line.Text
-		if line.FromOutside {
-			outside = OutsideWasSeen
-		}
+		announcement.Text, announcement.FromOutside = line.Text, line.FromOutside
+	}
+	if announcement.FromOutside {
+		outside = OutsideWasSeen
 	}
 	s.emit(realtimeproto.ResponseCreated{Unprompted: announcement.Reason})
 	s.beginResponse("")

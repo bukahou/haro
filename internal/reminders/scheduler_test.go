@@ -375,13 +375,14 @@ type flakyEvents struct {
 	rearmed []string
 	rearm   func()
 	text    string // 现在该说的话；空 = 没有这条日程
+	outside bool   // 那句话里有别人写的字
 }
 
-func (e *flakyEvents) AlertText(context.Context, string, time.Duration, time.Time) (string, bool, error) {
+func (e *flakyEvents) AlertText(context.Context, string, time.Duration, time.Time) (brain.AnnouncementLine, bool, error) {
 	if e.fail {
-		return "", false, errors.New("database is locked")
+		return brain.AnnouncementLine{}, false, errors.New("database is locked")
 	}
-	return e.text, e.text != "", nil
+	return brain.AnnouncementLine{Text: e.text, FromOutside: e.outside}, e.text != "", nil
 }
 
 func (e *flakyEvents) NextAlert(_ context.Context, _ string, _ time.Duration, after time.Time) (time.Time, bool, error) {
@@ -429,14 +430,16 @@ func TestUnansweredCalendarIsAskedAgain(t *testing.T) {
 	}
 }
 
-// 终端断过线、晚了补说：说的是现在该说的话；问不到日历时照挂的时候存下的说。
+// 终端断过线、晚了补说：说的是现在该说的话；问不到日历时照挂的时候存下的说。字是看得到别人写的内容时写下的跟着标上，不知道是谁写的也标。
 func TestLateReminderSaysWhatIsTrueNow(t *testing.T) {
 	for name, c := range map[string]struct {
-		events flakyEvents
-		want   string
+		events  flakyEvents
+		want    string
+		outside bool
 	}{
-		"问得到": {flakyEvents{text: "看牙医，还有 40 分钟。"}, "看牙医，还有 40 分钟。"},
-		"问不到": {flakyEvents{fail: true}, "看牙医，还有 1 小时。"},
+		"问得到":    {flakyEvents{text: "看牙医，还有 40 分钟。"}, "看牙医，还有 40 分钟。", false},
+		"字是别人写的": {flakyEvents{text: "看牙医，还有 40 分钟。", outside: true}, "看牙医，还有 40 分钟。", true},
+		"问不到":    {flakyEvents{fail: true}, "看牙医，还有 1 小时。", true},
 	} {
 		s, announcer, now := newScheduler(t)
 		s.UseEvents(&c.events)
@@ -450,7 +453,7 @@ func TestLateReminderSaysWhatIsTrueNow(t *testing.T) {
 		announcer.online = true
 		now.advance(20 * time.Minute)
 		s.handleDue(t.Context())
-		if said := announcer.taken(); len(said) != 1 || said[0].Text != c.want {
+		if said := announcer.taken(); len(said) != 1 || said[0].Text != c.want || said[0].FromOutside != c.outside {
 			t.Errorf("%s：说了 %+v，应为 %q", name, said, c.want)
 		}
 	}

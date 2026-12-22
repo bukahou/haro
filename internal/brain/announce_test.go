@@ -121,6 +121,26 @@ func TestAnnouncementSpeaksWhenIdle(t *testing.T) {
 	}
 }
 
+// 提醒的话是模型看得到别人写的内容时写下的：说出来记进历史的那一轮标着看过别人写的内容（之后删、改要先问主人）；平常的不标。
+func TestAnnouncementFromOutsideIsMarked(t *testing.T) {
+	for _, outside := range []bool{true, false} {
+		hub := NewNoticeHub()
+		s := newAnnounceSession(t, hub, textSynth{})
+		results := make(outcomes, 1)
+		hub.Announce(Announcement{Person: "主人", Text: "该取快递了。", FromOutside: outside, Note: "到点提醒 #1", Done: results.done})
+		for {
+			if _, done := nextEvent(t, s).(realtimeproto.ResponseDone); done {
+				break
+			}
+		}
+		reportPlayed(t, s)
+		results.wait(t)
+		if turns := s.parts.Conversations.Conversation("主人").history; len(turns) != 1 || turns[0].SawOutsideContent() != outside {
+			t.Errorf("字是别人写的 %v：%+v", outside, turns)
+		}
+	}
+}
+
 // 终端还在播（上一轮的回答）时不开口：等它报播完再说，声音不会混在一起。
 func TestAnnouncementWaitsForPlaybackToStop(t *testing.T) {
 	hub := NewNoticeHub()

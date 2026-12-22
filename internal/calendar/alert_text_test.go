@@ -53,6 +53,19 @@ func TestAlertText(t *testing.T) {
 	}
 }
 
+// 看得到别人写的内容时定的提醒，到点说的那句带着标记；主人自己定的不带。
+func TestAlertTextTellsWhoWroteIt(t *testing.T) {
+	f := newFixture(t)
+	for _, outside := range []bool{true, false} {
+		set := must[reminders.Reminder](t)(f.desk.Set(t.Context(), "主人", reminders.Request{Text: "取快递", After: time.Hour, FromOutside: outside}))
+		f.now = set.NextAt
+		line, ok, err := f.calendar.AlertText(t.Context(), set.EventID, set.Lead, set.NextAt)
+		if line.Text != "取快递" || line.FromOutside != outside || !ok || err != nil {
+			t.Errorf("别人写的 %v：%+v %v %v", outside, line, ok, err)
+		}
+	}
+}
+
 // 到点了、正等终端连上补说的提醒：改标题不动时间，照样留着补说、按现在的内容说；改了时间的按新的来；编号一直不变。
 func TestEditKeepsReminderWaitingToBeSaid(t *testing.T) {
 	f := newFixture(t)
@@ -67,8 +80,8 @@ func TestEditKeepsReminderWaitingToBeSaid(t *testing.T) {
 	if len(hung) != 1 || !hung[0].NextAt.Equal(start.Add(-20*time.Minute)) || hung[0].ID != before[0].ID {
 		t.Fatalf("还没说的那次应留着：%+v", hung)
 	}
-	if text, ok, err := f.calendar.AlertText(t.Context(), event.ID, hung[0].Lead, hung[0].NextAt); text != "看牙医（带医保卡），还有 15 分钟。" || !ok || err != nil {
-		t.Errorf("现在说的话：%q %v %v", text, ok, err)
+	if line, ok, err := f.calendar.AlertText(t.Context(), event.ID, hung[0].Lead, hung[0].NextAt); line.Text != "看牙医（带医保卡），还有 15 分钟。" || line.FromOutside || !ok || err != nil {
+		t.Errorf("现在说的话：%+v %v %v", line, ok, err)
 	}
 	input.Start, input.End = start.Add(time.Hour), start.Add(2*time.Hour)
 	must[Event](t)(f.calendar.Update(t.Context(), "主人", event.ID, input, Scope{}))
