@@ -67,7 +67,7 @@ func HasData(ctx context.Context, path string) (bool, error) {
 }
 
 // Strings 跑一条只取一列文字的查询。
-func Strings(ctx context.Context, db *sql.DB, query string, args ...any) ([]string, error) {
+func Strings(ctx context.Context, db Querier, query string, args ...any) ([]string, error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

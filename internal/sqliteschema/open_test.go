@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 var testMigrations = fstest.MapFS{"migrations/00001_items.sql": {Data: []byte(`-- +goose Up
@@ -156,5 +157,81 @@ func TestDeletedContentIsGoneFromTheFile(t *testing.T) {
 		if contains(name) {
 			t.Errorf("文件里还搜得到「%s」", name)
 		}
+	}
+}
+
+// 两个句柄开着同一个库文件（记事、日历、提醒就是这样）：一边的事务先读后写，中途另一边要写就等着，事务写得成、提交得了。
+func TestReadThenWriteTransactionIsNotBeatenByAnotherConnection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.db")
+	open := func() *sql.DB {
+		db, err := Open(t.Context(), path, testMigrations, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		return db
+	}
+	one, other := open(), open()
+	tx, err := one.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var count int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	wrote := make(chan error, 1)
+	go func() {
+		_, err := other.Exec(`INSERT INTO items (name) VALUES ('另一边')`)
+		wrote <- err
+	}()
+	select {
+	case err := <-wrote:
+		t.Errorf("事务开着时另一边应等着，却写完了：%v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := tx.Exec(`INSERT INTO items (name) VALUES ('这一边')`); err != nil {
+		t.Fatalf("先读后写：%v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-wrote:
+		if err != nil {
+			t.Errorf("提交以后另一边应写得成：%v", err)
+		}
+	case <-time.After(BusyTimeout):
+		t.Error("提交以后另一边还没写成")
+	}
+}
+
+// 共用的表结构和自己的一起升，版本各记各的；同一个文件由两个句柄先后打开、内存里各开一份都有；以后升级时也先备份。
+func TestSharedSchema(t *testing.T) {
+	shared := func(files fstest.MapFS) Options {
+		return Options{VersionTable: "goose_db_version_items", Shared: []Schema{{Files: files, VersionTable: "goose_db_version_log"}}}
+	}
+	first := fstest.MapFS{"migrations/00001_log.sql": {Data: []byte("-- +goose Up\nCREATE TABLE log (id INTEGER PRIMARY KEY);")}}
+	path := filepath.Join(t.TempDir(), "x.db")
+	for _, location := range []string{path, path, "", ""} {
+		db, err := Open(t.Context(), location, testMigrations, shared(first))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO log DEFAULT VALUES`); err != nil {
+			t.Errorf("%q 应有共用的表：%v", location, err)
+		}
+		db.Close()
+	}
+	second := fstest.MapFS{"migrations/00001_log.sql": first["migrations/00001_log.sql"],
+		"migrations/00002_more.sql": {Data: []byte("-- +goose Up\nALTER TABLE log ADD COLUMN more TEXT NOT NULL DEFAULT '';")}}
+	db, err := Open(t.Context(), path, testMigrations, shared(second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if backups, err := Backups(path); err != nil || len(backups) != 1 || backups[0].Path != backupPath(path, "log", 1) {
+		t.Errorf("升共用的表之前应先备份：%+v %v", backups, err)
 	}
 }
