@@ -19,10 +19,10 @@ import (
 // addressPattern 从一段文字里找出写明 http / https 的网址（到空白、双引号、尖括号、中日文标点为止）。
 var addressPattern = regexp.MustCompile("(?i)https?://[^\\s\"<>`、，。；：！？）】」』]+")
 
-// seenAddresses 是这条对话里给过的网址（对照的写法，见 addressKey），和主人自己写过的话（主人写网址常常不带 https://）。
+// seenAddresses 是这条对话里给过的网址（对照的写法，见 addressKey），和主人自己写的、没带 https:// 的（去掉协议的对照写法）。
 type seenAddresses struct {
 	addresses map[string]bool
-	owner     []string
+	owner     map[string]bool
 	// written 是模型写进工具参数里的话（小写；那时就能打开的网址去掉了）：外部服务会把参数原样写回结果里（见 wroteAddressOf）
 	written []string
 }
@@ -30,12 +30,12 @@ type seenAddresses struct {
 // seenIn 收集这条对话里给过的网址。sameService 不为 nil 时，它认可的工具（同一个外部服务的）的结果里写的也算 ——
 // 除非那个网站是模型先写给工具的。
 func seenIn(ctx context.Context, sameService func(tool string) bool) *seenAddresses {
-	seen := &seenAddresses{addresses: map[string]bool{}}
+	seen := &seenAddresses{addresses: map[string]bool{}, owner: map[string]bool{}}
 	for _, message := range brain.TranscriptFrom(ctx) {
 		switch {
 		case message.Role == brain.RoleUser && !message.Synthetic:
-			seen.owner = append(seen.owner, strings.ToLower(message.Text))
 			seen.add(addressesIn(message.Text)...)
+			seen.addOwnerWords(message.Text)
 		case message.Role == brain.RoleAssistant && sameService != nil:
 			for _, call := range message.ToolCalls {
 				seen.noteWritten(call.Arguments)
@@ -101,11 +101,16 @@ func (s *seenAddresses) allows(raw string) bool {
 		return true
 	}
 	_, bare, _ := strings.Cut(key, "://")
-	return strings.Contains(bare, ".") && slices.ContainsFunc(s.owner, func(words string) bool {
-		return slices.ContainsFunc(strings.FieldsFunc(words, func(r rune) bool { return r > '~' || r <= ' ' }), func(word string) bool {
-			return strings.TrimSuffix(strings.TrimRight(word, ".,;:!?)"), "/") == strings.ToLower(bare)
-		})
-	})
+	return s.owner[bare]
+}
+
+// addOwnerWords 记下主人写的、没带协议的网址（看看 docs.example.org/guide）：一段连着的英文、中间有点的都记，不是网址的记了也没用。
+func (s *seenAddresses) addOwnerWords(text string) {
+	for word := range strings.FieldsFuncSeq(text, func(r rune) bool { return r > '~' || r <= ' ' }) {
+		if key, _, ok := addressKey("https://" + strings.TrimRight(word, ".,;:!?)")); ok && strings.Contains(word, ".") {
+			s.owner[strings.TrimPrefix(key, "https://")] = true
+		}
+	}
 }
 
 // openable 是这个网址能打开时真正去打开的写法：给过的照原样；只是多了 # 后面一截的，去掉那一截（页面里的脚本读得到它）。
@@ -137,8 +142,8 @@ func (s *seenAddresses) noteWritten(arguments map[string]any) {
 	}
 }
 
-// wroteAddressOf 判断模型之前有没有自己写过这个网站的网址（只提到网站的名字不算）：写过的，
-// 结果里再出现这个网站的网址，分不清是服务给的还是把模型写的（换了参数顺序、截短了）写回来。
+// wroteAddressOf 判断模型之前有没有自己写过这个网站的网址（只提到网站的名字不算）：写过的，结果里再出现这个网站的网址，
+// 分不清是服务给的还是把模型写的（换了参数顺序、截短了）写回来。
 func (s *seenAddresses) wroteAddressOf(address string) bool {
 	_, host, ok := addressKey(address)
 	return !ok || slices.ContainsFunc(s.written, func(text string) bool {
