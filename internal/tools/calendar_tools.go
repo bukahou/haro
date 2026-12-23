@@ -122,7 +122,8 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				return out, nil
 			})
 		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: AddCalendarEventTool, Annotations: Changes,
-			Description: "在主人的日历里记一个安排（App 里看得到）：哪天、几点有什么事，例如「下周三下午三点看牙医」。" +
+			Description: "只记新的安排。主人说的是原来就有的（改到哪天、挪一次、推迟），先用 " + ListCalendarTool + " 找到那一条，用 " + UpdateCalendarEventTool + " 改，不要新记一条。" +
+				"在主人的日历里记一个安排（App 里看得到）：哪天、几点有什么事，例如「下周三下午三点看牙医」。" +
 				"到点要你说一句话的（「十分钟后叫我」）用 " + SetReminderTool + "；要办完打勾的（「周五前交电费」）用 " + AddTodoTool + "；没有日子、以后用得上的事用记住的工具。" +
 				"全天的填 date，有钟点的填 start。提醒：主人说了提前多久填 alert_minutes（" + calendar.AllDayAlertBaseNote + "）；明说不用提醒填 no_alert；没说都不填，会按默认的补。" +
 				"要紧的细节（带医保卡）写进 notes。" + calendarResultNote}),

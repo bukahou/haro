@@ -73,6 +73,9 @@ func TodoTools(desk TodoDesk, nagClocks []time.Duration, logger *slog.Logger) Bu
 				if err != nil {
 					return todoOutput{}, err
 				}
+				if err := in.checkSameTitle(ctx, desk); err != nil {
+					return todoOutput{}, err
+				}
 				todo, err := desk.Add(ctx, brain.SpeakerFrom(ctx), todos.Input{Title: in.Title, Notes: in.Notes, Due: due, Rule: in.RRule,
 					Source: todos.SourceChat, Language: brain.LanguageFrom(ctx), FromOutside: brain.SeesOutsideContent(ctx)})
 				logger.Info("记要办的", "id", todo.ID, "due", in.Due != "", "repeats", in.RRule != "", "err", err)
@@ -262,8 +265,35 @@ func deadlineOf(text string) (todos.Deadline, error) {
 type addTodoInput struct {
 	Title string `json:"title" jsonschema:"要办什么：简短，用主人说话的语言"`
 	Notes string `json:"notes,omitempty" jsonschema:"备注（主人说了要记的细节）"`
-	Due   string `json:"due,omitempty" jsonschema:"期限（主人说了才填）：日期 YYYY-MM-DD，说了几点前的用 RFC 3339、带时区偏移；「今晚 12 点前」这样到一天结束为止的写那天的 23:59，不写第二天 0 点"`
+	Due   string `json:"due,omitempty" jsonschema:"期限（主人说了才填）：只说了哪天的（「周五前」）只写日期 YYYY-MM-DD；说了几点的写 RFC 3339、带时区偏移，「今晚 12 点前」写今天 23:59，不写明天 0 点"`
 	RRule string `json:"rrule,omitempty" jsonschema:"重复的：RFC 5545 一行（例如 FREQ=WEEKLY;BYDAY=MO；每月最后一天用 BYMONTHDAY=-1），due 填这一次"`
+	// Another：没办的里有同名的，还是要另记一件
+	Another bool `json:"another,omitempty" jsonschema:"没办的里已经有同名的、主人确实要另记一件时才填 true"`
+}
+
+// checkSameTitle：没办的里已经有同名的，先不记，把那件交回去：主人多半是在说它（换个日子、加点细节），由模型选改那件还是另记。
+func (in addTodoInput) checkSameTitle(ctx context.Context, desk TodoDesk) error {
+	if in.Another {
+		return nil
+	}
+	open, err := desk.Open(ctx, brain.SpeakerFrom(ctx))
+	if err != nil {
+		return err
+	}
+	title := strings.Join(strings.Fields(in.Title), " ")
+	for _, todo := range open {
+		if todo.Title != title {
+			continue
+		}
+		noteFromOutside(ctx, todo.FromOutside)
+		due := "没有期限"
+		if !todo.Due.IsZero() {
+			due = "期限 " + dueText(todo.Due, desk.Location())
+		}
+		return brain.InvalidArguments(fmt.Errorf("还没记：没办的里已经有「%s」（编号 %d，%s）。主人说的是那件就用 %s 改它；确实是另一件，another 填 true 再记",
+			title, todo.ID, due, UpdateTodoTool))
+	}
+	return nil
 }
 
 type todoOutput struct {
