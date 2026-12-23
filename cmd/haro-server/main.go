@@ -490,7 +490,7 @@ func buildBrainOptions(settings config.ServerSettings) (brain.Options, error) {
 	}
 	options.Personas, options.DefaultPersona = personas, settings.PersonaDefault
 	if settings.PersonaState != "" {
-		options.PersonaState = persona.NewFileState(settings.PersonaState)
+		options.PersonaState = persona.NewFileState(settings.PersonaState, accounts.BillingAccountOf)
 	}
 	return options, nil
 }

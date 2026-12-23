@@ -17,20 +17,25 @@ var testPersonas = []brain.Persona{
 	{ID: "gentle", Name: "温柔陪伴", Aliases: []string{"温柔"}, Prompt: "风格：温柔。", DefaultEmotion: brain.EmotionGentle},
 }
 
+// memoryState 按账号记（accountOf）。
 type memoryState struct {
-	mu sync.Mutex
-	id string
+	mu  sync.Mutex
+	ids map[string]string
 }
 
-func (m *memoryState) LoadPersona() (string, error) {
+func (m *memoryState) LoadPersona(person string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.id, nil
+	return m.ids[accountOf(person)], nil
 }
-func (m *memoryState) SavePersona(id string) error {
+
+func (m *memoryState) SavePersona(person, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.id = id
+	if m.ids == nil {
+		m.ids = map[string]string{}
+	}
+	m.ids[accountOf(person)] = id
 	return nil
 }
 
@@ -66,7 +71,7 @@ func TestSwitchPersona(t *testing.T) {
 	if got := model.LastRequest().System(); !strings.HasSuffix(got, "风格：温柔。") {
 		t.Errorf("切换后同一次回答的下一轮就该用新性格：%q", got)
 	}
-	if id, _ := state.LoadPersona(); id != "gentle" {
+	if id, _ := state.LoadPersona("主人"); id != "gentle" {
 		t.Errorf("应该记住新性格，记的是 %q", id)
 	}
 	if len(seen) == 0 || seen[0].Emotion != brain.EmotionGentle {
@@ -125,5 +130,33 @@ func (m *promptRecorder) StreamReply(_ context.Context, request brain.ChatReques
 	m.system = braintest.Request{Messages: messages}.System()
 	return func(yield func(brain.ReplyDelta, error) bool) {
 		yield(brain.ReplyDelta{Text: "好的。", Stop: brain.StopCompleted}, nil)
+	}
+}
+
+// 上次选的性格按账号记：别的账号换了，管理员家新开的对话不跟着变，反过来也一样；来做客的人换的只管他这次聊的，不记给这家。
+func TestPersonaIsRememberedPerAccount(t *testing.T) {
+	state := &memoryState{}
+	first := func(person string) string { // 这个人新开一条对话，从哪种性格开始
+		t.Helper()
+		model := braintest.NewModel(t, braintest.Say("好的。"))
+		k := newPersonaTalker(t, model, state, nil)
+		braintest.Done(t, braintest.Ask(t, k.session, k.stream, braintest.Utterance{Text: "你好", Speaker: person, SpeakerChecked: true}))
+		system := model.LastRequest().System()
+		return system[strings.LastIndex(system, "风格："):]
+	}
+	change := func(residents brain.Residents, speaker string) {
+		t.Helper()
+		model := braintest.NewModel(t, braintest.Call("switch_persona", map[string]any{"persona": "gentle"}), braintest.Say("好的。"))
+		k := newTalker(t, brain.Components{Front: brain.Agent{Model: model}, Synthesizer: fakeSynthesizer{}, Residents: residents},
+			brain.Options{MaxHistoryTurn: 6, Personas: testPersonas, DefaultPersona: "buddy", PersonaState: state})
+		braintest.Done(t, braintest.Ask(t, k.session, k.stream, braintest.Utterance{Text: "换成温柔模式", Speaker: speaker, SpeakerChecked: true}))
+	}
+	change(brain.Residents{OtherAccount: func(string) bool { return true }}, "来做客的")
+	if len(state.ids) != 0 {
+		t.Errorf("来做客的人换的不记：%v", state.ids)
+	}
+	change(brain.Residents{Owner: "account:a1", Guest: "account:a1/guest", OwnerVoice: "邻居"}, "邻居")
+	if home, neighbour := first("主人"), first("account:a1"); home != "风格：毒舌。" || neighbour != "风格：温柔。" {
+		t.Errorf("别的账号换了以后：家里 %q，他自己 %q", home, neighbour)
 	}
 }

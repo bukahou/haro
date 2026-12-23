@@ -1,8 +1,9 @@
-// Package persona 读取性格档案（assets/personas/*.json），并把当前性格记在一个小文件里（重启后保持，P-3）。
+// Package persona 读取性格档案（assets/personas/*.json），并把每个账号上次选的性格各记在一个小文件里（重启后保持，P-3）。
 // 性格的概念与切换逻辑在 brain 包；这里只负责「从哪读、记在哪」。
 package persona
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,29 +65,67 @@ func LoadCatalog(dir string) ([]brain.Persona, error) {
 	return personas, nil
 }
 
-// FileState 把当前性格的 ID 记在一个文本文件里（实现 brain.PersonaState）。
-type FileState struct{ Path string }
+// FileState 把每个账号上次选的性格各记在一个文本文件里（内容就是性格的 ID；实现 brain.PersonaState）：管理员家的记在 path，别的账号的记在
+// path.accounts/<账号编号>。以前全服务端共用 path 一份：那一份归管理员家，别的账号没自己选过的从默认的开始；退回旧版时旧版照旧读 path。
+type FileState struct {
+	path      string
+	accountOf func(person string) string // 这个人在哪个账号；空 = 管理员家
+}
 
 // NewFileState 创建状态文件存储（目录不存在时，第一次保存会自动创建）。
-func NewFileState(path string) *FileState { return &FileState{Path: path} }
+func NewFileState(path string, accountOf func(person string) string) *FileState {
+	return &FileState{path: path, accountOf: accountOf}
+}
 
-// LoadPersona 读取记住的性格；文件不存在时返回 ""。
-func (s *FileState) LoadPersona() (string, error) {
-	data, err := os.ReadFile(s.Path)
+// fileOf 是这个人的账号记在哪个文件。
+func (s *FileState) fileOf(person string) (string, error) {
+	account := s.accountOf(person)
+	if account == "" {
+		return s.path, nil
+	}
+	if account != filepath.Base(account) || !filepath.IsLocal(account) { // 编号要做文件名
+		return "", fmt.Errorf("账号编号 %q 做不了文件名", account)
+	}
+	return filepath.Join(s.path+".accounts", account), nil
+}
+
+// LoadPersona 读取这个人的账号记住的性格；没记过时返回 ""。
+func (s *FileState) LoadPersona(person string) (string, error) {
+	path, err := s.fileOf(person)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
 	return strings.TrimSpace(string(data)), err
 }
 
-// SavePersona 记住当前性格：写进同一目录下名字不重复的临时文件、落盘（Sync）后改名替换。几台终端同时换性格时
+// ErasePerson 删掉这个人的账号记住的性格（彻底删账号时用）；管理员家的那一份不动。
+func (s *FileState) ErasePerson(_ context.Context, person string) error {
+	path, err := s.fileOf(person)
+	if err != nil || path == s.path {
+		return err
+	}
+	if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// SavePersona 记住这个人的账号当前的性格：写进同一目录下名字不重复的临时文件、落盘（Sync）后改名替换。几台终端同时换性格时
 // 各写各的临时文件，不会互相写坏、改名失败；写到一半断电也不会留下空文件或半个文件。
-func (s *FileState) SavePersona(id string) error {
-	dir := filepath.Dir(s.Path)
+func (s *FileState) SavePersona(person, id string) error {
+	path, err := s.fileOf(person)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, filepath.Base(s.Path)+".*.tmp")
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
 	}
@@ -98,7 +137,7 @@ func (s *FileState) SavePersona(id string) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), s.Path)
+		err = os.Rename(tmp.Name(), path)
 	}
 	if err != nil {
 		return errors.Join(err, os.Remove(tmp.Name()))

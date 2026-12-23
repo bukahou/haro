@@ -399,7 +399,7 @@ type ServerSettings struct {
 	// 性格档案：目录下的 *.json；不设目录 = 不分性格（只用基础提示词）
 	PersonasDir     string        `env:"HARO_PERSONAS_DIR"`
 	PersonaDefault  string        `env:"HARO_PERSONA_DEFAULT" envDefault:"buddy"`  // 没记过当前性格时用哪个（ID；不在性格档案里就起不来）
-	PersonaState    string        `env:"HARO_PERSONA_STATE"`                       // 记住当前性格的文件；空 = 重启回到默认
+	PersonaState    string        `env:"HARO_PERSONA_STATE"`                       // 记住上次选的性格的文件（按账号各一份，见 internal/persona）；空 = 重启回到默认
 	ConversationsDB string        `env:"HARO_CONVERSATIONS_DB"`                    // 对话库（SQLite 文件）：对话跟人走；空 = 只在内存里（服务端重启就没了）
 	WakeArbitration time.Duration `env:"HARO_WAKE_ARBITRATION" envDefault:"300ms"` // 多台终端同时听到唤醒词时等多久再选一台；0 = 不仲裁
 

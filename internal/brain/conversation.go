@@ -235,7 +235,7 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 			b.mu.Unlock()
 			b.logger.Warn("读取对话失败：这一轮不带之前的对话、也不写盘（存着的不会被盖掉），下一轮重读", "person", person, "err", err)
 			conversation.detached, conversation.confirmations = true, NewMemoryConfirmations()
-			conversation.persona = b.initialPersona()
+			conversation.persona = b.initialPersona(person)
 			return conversation
 		case ok:
 			conversation.history = record.History
@@ -262,7 +262,7 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 		}
 	}
 	if conversation.persona == nil {
-		conversation.persona = b.initialPersona()
+		conversation.persona = b.initialPersona(person)
 	}
 	b.byKey[key] = conversation
 	b.mu.Unlock()
@@ -274,18 +274,18 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 
 // Unsaved 是一份不存的对话（访客用）：不带之前的、不写盘、不压缩，也不留在对话簿里，用完就没了。
 func (b *ConversationBook) Unsaved(person string) *Conversation {
-	return &Conversation{person: person, thread: VoiceThread, book: b, detached: true, unsaved: true, persona: b.initialPersona(),
+	return &Conversation{person: person, thread: VoiceThread, book: b, detached: true, unsaved: true, persona: b.initialPersona(person),
 		confirmations: NewMemoryConfirmations()}
 }
 
-// initialPersona 是新对话的性格：上次切换过的（全家共用的记录，P-3）→ 默认 → 第一个。
-func (b *ConversationBook) initialPersona() *Persona {
-	persona, err := initialPersona(b.opts)
+// initialPersona 是 person 的新对话的性格：他的账号上次切换过的 → 默认 → 第一个。
+func (b *ConversationBook) initialPersona(person string) *Persona {
+	persona, err := initialPersona(b.opts, person)
 	if err != nil {
 		b.logger.Warn("读取上次的性格失败，用默认性格", "err", err)
 		fallback := b.opts
 		fallback.PersonaState = nil
-		persona, _ = initialPersona(fallback)
+		persona, _ = initialPersona(fallback, person)
 	}
 	return persona
 }
