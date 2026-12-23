@@ -406,33 +406,6 @@ func TestTouchedNextOccurrenceIsNotLost(t *testing.T) {
 	}
 }
 
-// 删掉的下一次又找回来时，再打勾不会出两条。
-func TestNoSecondNextOccurrence(t *testing.T) {
-	s, _ := newTodos(t, time.Date(2026, 12, 7, 10, 0, 0, 0, tokyo))
-	ctx := t.Context()
-	todo := add(t, s, "倒垃圾", OnDate(day(2026, 12, 7)), "FREQ=WEEKLY")
-	done, err := s.Complete(ctx, owner, todo.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Delete(ctx, owner, done.Next.ID); err != nil {
-		t.Fatal(err)
-	}
-	deleted := latest(t, s)
-	if _, err := s.Reopen(ctx, owner, todo.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.UndoChange(ctx, owner, deleted.ID); err != nil {
-		t.Fatal(err)
-	}
-	if again, err := s.Complete(ctx, owner, todo.ID); err != nil || again.Next != nil {
-		t.Errorf("又出了一条：%+v %v", again.Next, err)
-	}
-	if got := titles(t, s, owner); len(got) != 1 {
-		t.Errorf("没办的：%v", got)
-	}
-}
-
 // 只挪这一次的期限：下一次照原来的规则；期限和规则一起给：以后都从这一次起；去掉规则：打勾以后没有下一次。
 func TestMovingOneOccurrence(t *testing.T) {
 	s, _ := newTodos(t, time.Date(2026, 12, 7, 10, 0, 0, 0, tokyo))

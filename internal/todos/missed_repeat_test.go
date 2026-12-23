@@ -1,6 +1,8 @@
 package todos
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -268,5 +270,137 @@ func TestMissedRepeatIsNaggedWhenItComesRound(t *testing.T) {
 	hand.set(at(tokyo, 2026, 12, 28, 20, 0))
 	if people := due(t, s); len(people) != 0 {
 		t.Errorf("早上打了勾，晚上还催 %v", people)
+	}
+}
+
+// 删掉的下一次：取消打勾、再打勾又出了一条以后，删掉的那条就找不回来了（不然两条一样的各出各的）；先找回来、再打勾的，下一次就是它。
+func TestOnlyOneNextOccurrence(t *testing.T) {
+	open := func(t *testing.T) (*Service, *clock, int64, string) {
+		s, hand := newTodos(t, at(tokyo, 2026, 12, 21, 9, 0))
+		id := add(t, s, "倒垃圾", OnDate(day(2026, 12, 21)), "FREQ=WEEKLY").ID
+		done, err := s.Complete(t.Context(), owner, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Delete(t.Context(), owner, done.Next.ID); err != nil {
+			t.Fatal(err)
+		}
+		deleted := latest(t, s).ID
+		if _, err := s.Reopen(t.Context(), owner, id); err != nil {
+			t.Fatal(err)
+		}
+		return s, hand, id, deleted
+	}
+	t.Run("再打勾以后找不回来", func(t *testing.T) {
+		s, _, id, deleted := open(t)
+		again, err := s.Complete(t.Context(), owner, id)
+		if err != nil || again.Next == nil {
+			t.Fatalf("再打勾：%+v %v", again, err)
+		}
+		if _, err := s.UndoChange(t.Context(), owner, deleted); !errors.Is(err, changes.ErrChanged) {
+			t.Errorf("又找回来了：%v", err)
+		}
+		if change, err := s.Change(t.Context(), owner, deleted); err != nil || change.Status.CanUndo || !errors.Is(change.Status.Reason, changes.ErrChanged) {
+			t.Errorf("卡片上还能点找回：%+v %v", change.Status, err)
+		}
+		if got := titles(t, s, owner); len(got) != 1 {
+			t.Errorf("没办的：%v", got)
+		}
+		if _, err := s.Delete(t.Context(), owner, again.Next.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.UndoChange(t.Context(), owner, deleted); err != nil { // 另一条也没了，又能找回了
+			t.Errorf("另一条删了以后：%v", err)
+		}
+	})
+	t.Run("先找回来再打勾", func(t *testing.T) {
+		s, hand, id, deleted := open(t)
+		if _, err := s.UndoChange(t.Context(), owner, deleted); err != nil {
+			t.Fatal(err)
+		}
+		again, err := s.Complete(t.Context(), owner, id)
+		if err != nil || again.Next == nil || again.Next.ID != id+1 || !again.Next.Due.Equal(OnDate(day(2026, 12, 28))) {
+			t.Fatalf("下一次就是找回来的那条：%+v %v", again.Next, err)
+		}
+		if got := titles(t, s, owner); len(got) != 1 {
+			t.Errorf("没办的：%v", got)
+		}
+		if _, err := s.Reopen(t.Context(), owner, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.UndoChange(t.Context(), owner, latest(t, s).ID); err != nil { // 撤销取消打勾：两条都回来
+			t.Fatal(err)
+		}
+		hand.set(at(tokyo, 2026, 12, 28, 9, 0))
+		if _, err := s.Complete(t.Context(), owner, id+1); err != nil {
+			t.Errorf("找回来的照样能打勾：%v", err)
+		}
+	})
+	t.Run("找回来的已经办完了：下一次是再往后的那条", func(t *testing.T) {
+		s, _, id, deleted := open(t)
+		if _, err := s.UndoChange(t.Context(), owner, deleted); err != nil {
+			t.Fatal(err)
+		}
+		later, err := s.Complete(t.Context(), owner, id+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := s.Complete(t.Context(), owner, id); err != nil || again.Next == nil || again.Next.ID != later.Next.ID {
+			t.Errorf("下一次：%+v %v", again.Next, err)
+		}
+	})
+}
+
+// 下一次没动过的才能取消打勾：办完的那件改了标题、备注不影响；下一次改过又改回去、打勾撤销了又找回来的，和刚出来时一样，也不影响。
+func TestReopenLooksOnlyAtTheNextOccurrence(t *testing.T) {
+	title, original := "倒厨余", "倒垃圾"
+	for _, c := range []struct {
+		name string
+		do   func(s *Service, id, next int64, tick string) error
+		can  bool
+	}{
+		{"办完的那件改了标题", func(s *Service, id, _ int64, _ string) error {
+			_, err := s.Edit(context.Background(), owner, id, Patch{Title: &title, ByOwner: true})
+			return err
+		}, true},
+		{"两件都改成一样的标题", func(s *Service, id, next int64, _ string) error {
+			_, err := s.Edit(context.Background(), owner, id, Patch{Title: &title})
+			_, errNext := s.Edit(context.Background(), owner, next, Patch{Title: &title})
+			return errors.Join(err, errNext)
+		}, false},
+		{"下一次改过又改回去", func(s *Service, _, next int64, _ string) error {
+			_, err := s.Edit(context.Background(), owner, next, Patch{Title: &title})
+			_, errBack := s.Edit(context.Background(), owner, next, Patch{Title: &original})
+			return errors.Join(err, errBack)
+		}, true},
+		{"撤销打勾又找回来", func(s *Service, _, _ int64, tick string) error {
+			_, err := s.UndoChange(context.Background(), owner, tick)
+			_, errRedo := s.RedoChange(context.Background(), owner, tick)
+			return errors.Join(err, errRedo)
+		}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, hand := newTodos(t, at(tokyo, 2026, 12, 21, 9, 0))
+			id := add(t, s, original, OnDate(day(2026, 12, 21)), "FREQ=WEEKLY").ID
+			done, err := s.Complete(t.Context(), owner, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hand.pass(time.Minute)
+			if err := c.do(s, id, done.Next.ID, latest(t, s).ID); err != nil {
+				t.Fatal(err)
+			}
+			hand.set(at(tokyo, 2026, 12, 28, 9, 0)) // 下一次也轮到了：只是到了日子，不算动过
+			todo, err := s.Get(t.Context(), owner, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.CheckReopen(t.Context(), todo); c.can != (err == nil) || !c.can && !errors.Is(err, ErrNextMoved) {
+				t.Errorf("那个勾能不能点：%v", err)
+			}
+			if _, err := s.Reopen(t.Context(), owner, id); c.can != (err == nil) || !c.can && !errors.Is(err, ErrNextMoved) {
+				t.Errorf("取消打勾：%v", err)
+			}
+		})
 	}
 }

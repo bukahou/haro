@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
 // 要办的改动记录（internal/changes）：加、改、打勾、取消打勾、删都记，和数据在同一个事务里。打勾、取消打勾算「改」，动了哪几条、
@@ -114,6 +115,20 @@ func TickOf(change changes.Change, location *time.Location) (Tick, error) {
 	return tick, nil
 }
 
+// untouched 判断打勾以后出来的下一次（库里存的样子）还是不是刚出来时那样：没办完，每一项都没动。只看它自己，不和办完的那一件比：
+// 那一件办完以后还能改标题、备注。
+func untouched(ctx context.Context, db sqliteschema.Querier, next Todo) (bool, error) {
+	created, err := changes.CreatedState(ctx, db, todoItem, strconv.FormatInt(next.ID, 10))
+	if err != nil || created == nil {
+		return false, err
+	}
+	var state todoState
+	if err := json.Unmarshal(created, &state); err != nil {
+		return false, fmt.Errorf("改动记录里要办的解不开: %w", err)
+	}
+	return state == *stateOf(next), nil
+}
+
 // todoSubject 是要办的这一种东西：现在什么样、写回去（changes.Subject）。
 type todoSubject struct{ now func() time.Time }
 
@@ -128,13 +143,23 @@ func (todoSubject) Current(ctx context.Context, tx *sql.Tx, id string) (*todoSta
 	return stateOf(t), nil
 }
 
-func (todoSubject) Check(ctx context.Context, tx *sql.Tx, id string, _ *todoState) (time.Time, error) {
-	var kept bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM todos WHERE id = ?)`, id).Scan(&kept)
-	if err == nil && !kept {
-		err = changes.ErrExpired
+func (todoSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *todoState) (time.Time, error) {
+	var deleted bool
+	err := tx.QueryRowContext(ctx, `SELECT deleted_at IS NOT NULL FROM todos WHERE id = ?`, id).Scan(&deleted)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, changes.ErrExpired
+	case err != nil || !deleted || target == nil || target.Previous == 0:
+		return time.Time{}, err
 	}
-	return time.Time{}, err
+	// 要找回来的是打勾以后出来的下一次：删掉以后又打过一次勾、已经另出了一条的，找回来就有两条一样的，以后各出各的
+	switch _, err := nextOf(ctx, tx, target.Previous); {
+	case err == nil:
+		return time.Time{}, changes.ErrChanged
+	case !errors.Is(err, ErrNotFound):
+		return time.Time{}, err
+	}
+	return time.Time{}, nil
 }
 
 func (s todoSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *todoState) error {

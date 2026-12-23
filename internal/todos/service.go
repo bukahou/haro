@@ -12,6 +12,7 @@ import (
 
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/quiethours"
+	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
 // Phrases 给出到点说的固定的话（brain.Phrases.Say）。
@@ -258,7 +259,7 @@ func (s *Service) patched(stored Todo, patch Patch) (Todo, error) {
 	return updated, nil
 }
 
-// Completion 是打了勾的一件；Next 是跟着出来的下一次（不重复的、到头了的为 nil）。
+// Completion 是打了勾的一件；Next 是下一次：跟着出来的，或者早就在的（删掉以后又找回来的）；不重复的、到头了的为 nil。
 type Completion struct {
 	Todo Todo
 	Next *Todo
@@ -282,11 +283,26 @@ func (s *Service) Complete(ctx context.Context, person string, id int64) (Comple
 			return err
 		}
 		out.Todo = todo
-		next, ok, err := todo.next(now, s.location)
-		if err != nil || !ok {
+		if !todo.Repeats() {
+			return nil
+		}
+		switch _, err := nextOf(ctx, tx, id); {
+		case err == nil: // 出过下一次，还在（删掉以后又找回来的）：不再出一条
+			existing, err := openNextOf(ctx, tx, id)
+			if errors.Is(err, ErrNotFound) { // 都办完了
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			existing = s.Current(existing)
+			out.Next = &existing
+			return nil
+		case !errors.Is(err, ErrNotFound):
 			return err
 		}
-		if _, err := nextOf(ctx, tx, id); !errors.Is(err, ErrNotFound) { // 下一次已经在了（删掉的又找回来）：不再出一条
+		next, ok, err := todo.next(now, s.location)
+		if err != nil || !ok {
 			return err
 		}
 		if next.ID, err = create(ctx, tx, recorder, next); err != nil {
@@ -313,13 +329,11 @@ func (s *Service) Reopen(ctx context.Context, person string, id int64) (Todo, er
 			return ErrNotDone
 		}
 		now := s.moment()
-		next, err := nextOf(ctx, tx, id)
+		next, err := removableNext(ctx, tx, id)
 		switch {
 		case errors.Is(err, ErrNotFound):
 		case err != nil:
 			return err
-		case !next.untouchedSince(todo):
-			return ErrNextMoved
 		default:
 			if err := recorder.Watch(ctx, todoItem, strconv.FormatInt(next.ID, 10)); err != nil {
 				return err
@@ -345,16 +359,23 @@ func (s *Service) CheckReopen(ctx context.Context, todo Todo) error {
 	case !todo.Repeats():
 		return nil
 	}
-	next, err := nextOf(ctx, s.store.db, todo.ID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		return nil
-	case err != nil:
+	if _, err := removableNext(ctx, s.store.db, todo.ID); !errors.Is(err, ErrNotFound) {
 		return err
-	case !next.untouchedSince(todo):
-		return ErrNextMoved
 	}
 	return nil
+}
+
+// removableNext 是取消 id 的打勾时要收回去的下一次：没出过的 ErrNotFound，已经动过、收回去会丢东西的 ErrNextMoved。
+func removableNext(ctx context.Context, db sqliteschema.Querier, id int64) (Todo, error) {
+	next, err := nextOf(ctx, db, id)
+	if err != nil {
+		return Todo{}, err
+	}
+	same, err := untouched(ctx, db, next)
+	if err == nil && !same {
+		err = ErrNextMoved
+	}
+	return next, err
 }
 
 // Delete 删 person 的一件（能找回），返回删掉的样子；重复的以后也不再出。

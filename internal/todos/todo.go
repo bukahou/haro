@@ -278,12 +278,6 @@ func (t Todo) next(now time.Time, home *time.Location) (Todo, bool, error) {
 		Language: t.Language, FromOutside: t.FromOutside, CreatedAt: now, UpdatedAt: now}, true, nil
 }
 
-// untouchedSince 判断这一件（previous 打勾以后出来的）还是不是刚出来的样子：没改过、没办完。
-func (t Todo) untouchedSince(previous Todo) bool {
-	return !t.Done() && t.Title == previous.Title && t.Notes == previous.Notes && t.Due.Equal(t.Repeat.deadline()) &&
-		t.Repeat.Rule == previous.Repeat.Rule && t.Repeat.First.Equal(previous.Repeat.First) && t.Repeat.DateOnly == previous.Repeat.DateOnly
-}
-
 // byDue 把先到期的排在前面，没有期限的在最后（先记的在前）。
 func byDue(location *time.Location) func(a, b Todo) int {
 	return func(a, b Todo) int {
