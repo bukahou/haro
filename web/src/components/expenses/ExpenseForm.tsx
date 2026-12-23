@@ -269,6 +269,7 @@ export function ExpenseForm({
     key: ItemText,
     placeholder: string,
     numeric?: boolean,
+    label = placeholder,
   ) => {
     const row = state.items[index];
     const flagged: ReceiptItemField = key === "plain_name" ? "name" : key;
@@ -284,7 +285,7 @@ export function ExpenseForm({
         )}
         value={row[key]}
         placeholder={placeholder}
-        aria-label={placeholder}
+        aria-label={label}
         aria-invalid={Boolean(problems[`/items/${index}/${key}`])}
         onChange={(event) =>
           setItem(index, {
@@ -411,8 +412,9 @@ export function ExpenseForm({
                   {itemField(
                     index,
                     "amount",
-                    t(item.amount.trim() ? "amount" : "amountMissing"),
+                    item.name.trim() ? t("amountMissing") : t("amount"),
                     true,
+                    t("amount"),
                   )}
                   {item.derived && (
                     <span className="wrn cap block" title={t("derivedHint")}>

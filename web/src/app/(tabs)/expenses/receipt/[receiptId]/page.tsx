@@ -107,9 +107,10 @@ export default function ReceiptPage() {
       router.replace(`/expenses/${expense.expense_id}`);
     } catch (failure) {
       setProblems(fieldProblemsOf(failure));
-      showToast(problemMessage(failure));
       const code = problemOf(failure)?.code;
       if (code === "conflict" || code === "not_found") await useReceipts.getState().read(receiptId); // 在别处变了：看新的那份，写明变了什么
+      const latest = useReceipts.getState().known[receiptId]?.receipt;
+      if (latest?.revision === receipt.revision && latest.status === receipt.status) showToast(problemMessage(failure)); // 换成新的那份了的，页面上写着
       setBusy(false);
     }
   };
@@ -222,6 +223,7 @@ export default function ReceiptPage() {
       </Page>
     );
   }
+  const remarks = receipt.notes.filter((note) => !receipt.matches.some((match) => match.note === note)); // 像先前记过的几笔，下面让主人选，不写两遍
   const stale = replaced && draftDifferences(replaced, receipt, {
     merchant: t("expenses.stale.merchant"),
     spent: t("expenses.stale.spent"),
@@ -246,9 +248,9 @@ export default function ReceiptPage() {
       )}
       <div className="mb-3.5">
         <Banner>
-          {receipt.notes.length > 0 && (
+          {remarks.length > 0 && (
             <ul className="notes mb-1.5">
-              {receipt.notes.map((note, index) => (
+              {remarks.map((note, index) => (
                 <li key={index}>{note}</li>
               ))}
             </ul>

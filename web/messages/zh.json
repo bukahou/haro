@@ -796,7 +796,7 @@
       "derived": "算出来的",
       "derivedHint": "图上读不出，用合计减出来的，请核对",
       "missingAmount": "第 {rows} 行的金额读不出，填上才能入账。",
-      "amountMissing": "金额（要你填）"
+      "amountMissing": "要你填"
     },
     "search": "搜索",
     "searchTitle": "搜账目",
