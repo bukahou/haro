@@ -27,33 +27,6 @@
  * 稳定的错误码（App 按它判断，不看文字）。not_implemented = 这个接口契约里有、服务端还没做（HTTP 501；分批上线时出现）；
  * feature_unavailable = 这一块的库打不开，服务端关掉了它，别的照常（HTTP 503；要管理员在服务端还原，重试没有用。现在关掉了哪几块见 Overview.unavailable）；
  * hard_budget_reached = 难题这个月到它自己的上限了；monthly_budget_reached = 这个月的总花费到上限了；hard_unavailable = 难题现在用不了
- * （这三个 0.31.0 加的，HTTP 409；照样显示 `detail`）
+ * （这三个 0.31.0 加的，HTTP 409；照样显示 `detail`）。以后可能加新的值，不认识的照样显示 `detail`（0.32.0 起写成开放的清单，传的内容没变）
  */
-export type ErrorCode = typeof ErrorCode[keyof typeof ErrorCode];
-
-
-export const ErrorCode = {
-  unauthorized: 'unauthorized',
-  token_expired: 'token_expired',
-  invalid_token: 'invalid_token',
-  forbidden: 'forbidden',
-  not_found: 'not_found',
-  validation_failed: 'validation_failed',
-  conflict: 'conflict',
-  rate_limited: 'rate_limited',
-  pending_approval: 'pending_approval',
-  account_disabled: 'account_disabled',
-  pairing_code_invalid: 'pairing_code_invalid',
-  pairing_code_expired: 'pairing_code_expired',
-  pairing_attempts_exceeded: 'pairing_attempts_exceeded',
-  upgrade_required: 'upgrade_required',
-  not_implemented: 'not_implemented',
-  feature_unavailable: 'feature_unavailable',
-  generation_failed: 'generation_failed',
-  connector_unsupported: 'connector_unsupported',
-  connector_unreachable: 'connector_unreachable',
-  hard_budget_reached: 'hard_budget_reached',
-  monthly_budget_reached: 'monthly_budget_reached',
-  hard_unavailable: 'hard_unavailable',
-  internal: 'internal',
-} as const;
+export type ErrorCode = string;
