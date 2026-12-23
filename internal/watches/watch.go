@@ -48,6 +48,14 @@ func (k Kind) MinEvery() time.Duration {
 	return MinEvery
 }
 
+// DefaultEvery 是主人没说时多久看一次。来信隔一天才说就晚了；邮箱没有新的不问模型，多看几次不花钱。
+func (k Kind) DefaultEvery() time.Duration {
+	if k == KindMail {
+		return 3 * time.Hour
+	}
+	return 24 * time.Hour
+}
+
 // arrivals 判断盯的是不是「来了新的」：每一条都是新的，没有变回去的事。
 func (k Kind) arrivals() bool { return k == KindTopic || k == KindMail }
 
@@ -55,14 +63,13 @@ func (k Kind) arrivals() bool { return k == KindTopic || k == KindMail }
 func (k Kind) Outside() bool   { return k == KindPage || k == KindTopic || k == KindMail }
 func (k Kind) OwnerOnly() bool { return k == KindMail }
 
-// 上限和默认（来历：D44、D45，用户 2026-12-22 定的；默认 30 天、每天一次是方案替用户选的，改得回来）。
+// 上限和默认（多久看一次的默认按种类，见 Kind.DefaultEvery）。
 const (
 	MaxPerPerson = 20 // 同时盯着的；停了的不算
 	MaxDays      = 90
 	DefaultDays  = 30
 	MinEvery     = time.Hour
 	MaxEvery     = 24 * time.Hour
-	DefaultEvery = 24 * time.Hour
 	// MaxFailures：连着这么多次读不到就停
 	MaxFailures = 3
 )
@@ -291,7 +298,7 @@ type Check struct {
 type Input struct {
 	What        string
 	Target      Target
-	Every       time.Duration // 零值 = DefaultEvery
+	Every       time.Duration // 零值 = 这一种的默认（Kind.DefaultEvery）
 	Days        int           // 盯多少天；0 = DefaultDays，天气是盯到那几天过完
 	TellNow     bool
 	Source      string
@@ -381,6 +388,9 @@ func (w *Watch) normalize(today string) error {
 			return errors.Join(ErrInvalid, err)
 		}
 		w.Target.Mail = &conditions
+	}
+	if w.Every == 0 {
+		w.Every = kind.DefaultEvery()
 	}
 	if w.Every > MaxEvery {
 		return invalid("maximum", map[string]string{"limit": strconv.Itoa(int(MaxEvery / time.Hour))}, "最少一天看一次", "every_hours")

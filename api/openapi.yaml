@@ -4894,6 +4894,7 @@ components:
                 type: string
         default_every_hours:
           type: integer
+          description: 不认识的种类先选上它；认识的照 `kinds` 里各自的
         days:
           type: array
           description: 盯多少天（换成 WatchInput.days）
@@ -4910,7 +4911,7 @@ components:
     WatchKindOption:
       type: object
       description: 能盯的一种（0.35.0）
-      required: [kind, label, min_every_hours, available, note]
+      required: [kind, label, min_every_hours, default_every_hours, available, note]
       properties:
         kind:
           $ref: '#/components/schemas/WatchKind'
@@ -4920,6 +4921,9 @@ components:
         min_every_hours:
           type: integer
           description: 最密几小时看一次（话题 6，别的 1）
+        default_every_hours:
+          type: integer
+          description: 不写 `every_hours` 时几小时看一次（邮箱 3，别的 24）；新建时先选上它
         available:
           type: boolean
           description: false = 现在盯不了，`note` 写着为什么、怎么弄好；标灰、点了显示 `note` 就行。true 的建的时候也可能因为别的原因盯不了（没接邮箱……），照 createWatch 的回答显示
@@ -5141,7 +5145,7 @@ components:
           type: integer
           minimum: 1
           maximum: 24
-          description: 几小时看一次（`options.every`）；不写 = 默认。话题最密 6（`options.kinds`）
+          description: 几小时看一次（`options.every`）；不写 = 这一种的默认。最密多少、默认多少都在 `options.kinds`
         days:
           type: integer
           minimum: 1

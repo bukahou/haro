@@ -386,7 +386,7 @@ func TestChangingAWatch(t *testing.T) {
 		t.Errorf("改多久一次：%+v", got)
 	}
 	undo()
-	if got := d.get(w); got.Every != DefaultEvery || got.TellNow || got.Progress.Value != "100円" {
+	if got := d.get(w); got.Every != 24*time.Hour || got.TellNow || got.Progress.Value != "100円" {
 		t.Errorf("撤销：%+v", got)
 	}
 	edit(Patch{Target: &Target{URL: other}})

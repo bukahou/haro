@@ -126,7 +126,7 @@ func listOrNil(items []string) *[]string {
 func (w watchWriter) kinds() []appapi.WatchKindOption {
 	options := make([]appapi.WatchKindOption, 0, len(watches.Kinds))
 	for _, kind := range watches.Kinds {
-		option := appapi.WatchKindOption{Kind: string(kind), Label: w.say("kind."+string(kind), nil), MinEveryHours: int(kind.MinEvery() / time.Hour), Available: true}
+		option := appapi.WatchKindOption{Kind: string(kind), Label: w.say("kind."+string(kind), nil), MinEveryHours: int(kind.MinEvery() / time.Hour), DefaultEveryHours: int(kind.DefaultEvery() / time.Hour), Available: true}
 		if closed := w.server.opts.Watches.Closed(kind); closed != "" {
 			option.Available, option.Note = false, optional(w.words.Reason(w.language, closed))
 			if kind == watches.KindWeather {
@@ -285,7 +285,7 @@ func (s *Server) ListWatches(ctx context.Context, _ appapi.ListWatchesRequestObj
 		return s.watchProblem(ctx, "读盯着的", err), nil
 	}
 	writer := s.watchWriter(ctx, account)
-	out := appapi.WatchList{Watches: make([]appapi.Watch, 0, len(list)), Options: appapi.WatchOptions{Kinds: writer.kinds(), DefaultDays: watches.DefaultDays, DefaultEveryHours: int(watches.DefaultEvery / time.Hour)}}
+	out := appapi.WatchList{Watches: make([]appapi.Watch, 0, len(list)), Options: appapi.WatchOptions{Kinds: writer.kinds(), DefaultDays: watches.DefaultDays, DefaultEveryHours: int(watches.KindPage.DefaultEvery() / time.Hour)}}
 	for _, watch := range list {
 		out.Watches = append(out.Watches, writer.watch(watch))
 	}

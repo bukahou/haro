@@ -223,8 +223,8 @@ func TestWatches(t *testing.T) {
 	status, all := call("GET", "watches", "")
 	if status != 200 || len(asList(all["watches"])) != 2 || mustJSON(all["options"]) != `{"days":[{"days":7,"label":"7 天"},{"days":14,"label":"14 天"},{"days":30,"label":"30 天"},{"days":60,"label":"60 天"},{"days":90,"label":"90 天"}],`+
 		`"default_days":30,"default_every_hours":24,"every":[{"every_hours":1,"label":"每小时"},{"every_hours":3,"label":"每 3 小时"},{"every_hours":6,"label":"每 6 小时"},{"every_hours":12,"label":"每 12 小时"},{"every_hours":24,"label":"每天"}],`+
-		`"kinds":[{"available":true,"kind":"page","label":"网页","min_every_hours":1,"note":null},{"available":false,"kind":"topic","label":"话题","min_every_hours":6,"note":"这个服务端没开联网搜索"},`+
-		`{"available":true,"kind":"weather","label":"天气","min_every_hours":1,"note":null},{"available":false,"kind":"mail","label":"邮箱来信","min_every_hours":1,"note":"这个服务端没开连接器，接不了邮箱"}]}` {
+		`"kinds":[{"available":true,"default_every_hours":24,"kind":"page","label":"网页","min_every_hours":1,"note":null},{"available":false,"default_every_hours":24,"kind":"topic","label":"话题","min_every_hours":6,"note":"这个服务端没开联网搜索"},`+
+		`{"available":true,"default_every_hours":24,"kind":"weather","label":"天气","min_every_hours":1,"note":null},{"available":false,"default_every_hours":3,"kind":"mail","label":"邮箱来信","min_every_hours":1,"note":"这个服务端没开连接器，接不了邮箱"}]}` {
 		t.Errorf("清单：%d %s", status, mustJSON(all))
 	}
 	if _, body := f.call(t, "GET", "/api/v1/watches", guest, ""); len(asList(body["watches"])) != 0 {

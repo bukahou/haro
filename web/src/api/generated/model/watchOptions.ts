@@ -34,6 +34,7 @@ export interface WatchOptions {
   kinds: WatchKindOption[];
   /** 多久看一次。比这一种的 `min_every_hours` 小的不要给他选 */
   every: WatchOptionsEveryItem[];
+  /** 不认识的种类先选上它；认识的照 `kinds` 里各自的 */
   default_every_hours: number;
   /** 盯多少天（换成 WatchInput.days） */
   days: WatchOptionsDaysItem[];

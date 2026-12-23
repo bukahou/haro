@@ -33,6 +33,8 @@ export interface WatchKindOption {
   label: string;
   /** 最密几小时看一次（话题 6，别的 1） */
   min_every_hours: number;
+  /** 不写 `every_hours` 时几小时看一次（邮箱 3，别的 24）；新建时先选上它 */
+  default_every_hours: number;
   /** false = 现在盯不了，`note` 写着为什么、怎么弄好；标灰、点了显示 `note` 就行。true 的建的时候也可能因为别的原因盯不了（没接邮箱……），照 createWatch 的回答显示 */
   available: boolean;
   /** @nullable */

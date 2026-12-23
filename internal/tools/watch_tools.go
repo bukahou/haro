@@ -59,10 +59,12 @@ func WatchTools(service WatchDesk, places PlaceFinder, geocodingLanguage string,
 			Description: fmt.Sprintf("替主人盯着一样会变的东西，变了就告诉他（「这个降价了告诉我」「有没有新的 iPhone 消息」「周末要是不下雨告诉我」「房东来信告诉我」）。能盯四样，正好写一样："+
 				"一个网页（url，页面上的一个值，或者有没有多出新的）；一个话题（topic，隔一阵去网上搜有没有新消息）；天气（weather）；他谷歌邮箱里的来信（mail，只看符合条件的）。"+
 				"说得出是哪一页的用网页，说不出的用话题。现在就想知道的直接查；到点说一句话用 %s。网址只能是主人给的，或者搜索结果里的：没有就先搜到那一页，或者问他要；"+
-				"要登录才看得到的网页盯不了，照实说。没说多久就不填（盯 %d 天、每天看一次），最多同时盯 %d 件。"+
+				"要登录才看得到的网页盯不了，照实说。"+
+				"「……告诉我」说的是以后：先查网址、发件人的地址，查到了就接着盯上，别只把现在查到的念给他；有几个像的、拿不准是哪个，说出最像的问他一句是不是，他点头再盯。"+
+				"没说多久就不填（盯 %d 天；邮箱每 %d 小时看一次，别的每天一次），最多同时盯 %d 件。"+
 				"建的时候会当场看一次：盯上了的，把现在看到的（value）念给他听，让他知道盯对了，再说多久看一次、盯到哪天；没有 value 是现在还没有，不是盯不了，照实说有了会告诉他。"+
 				"盯不了的什么都没建，照原因告诉他怎么弄好。",
-				SetReminderTool, watches.DefaultDays, watches.MaxPerPerson)})),
+				SetReminderTool, watches.DefaultDays, int(watches.KindMail.DefaultEvery()/time.Hour), watches.MaxPerPerson)})),
 			func(ctx context.Context, in watchForInput) (watchOutput, error) {
 				input, note, err := desk.input(ctx, in)
 				if err != nil {

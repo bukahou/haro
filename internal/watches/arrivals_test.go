@@ -289,6 +289,17 @@ func TestMailWatch(t *testing.T) {
 	}
 }
 
+// 没说多久看一次：邮箱 3 小时，别的一天。
+func TestDefaultEveryByKind(t *testing.T) {
+	d := newDesk(t, at(24, 9, 0))
+	for want, input := range map[time.Duration]Input{3 * time.Hour: mailInput(), 24 * time.Hour: topicInput()} {
+		input.Every = 0
+		if made := d.create("主人", input); made.Every != want {
+			t.Errorf("%s：%v", made.Kind, made.Every)
+		}
+	}
+}
+
 // 邮箱盯不了的几种：建不了，说清原因；盯着的时候断开、过期、又不要凭证了：马上停、告诉一次、不算读不到；弄好重开接着盯，这期间来的不漏。
 func TestMailNeedsOwner(t *testing.T) {
 	d := newDesk(t, at(24, 9, 0))

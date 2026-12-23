@@ -42,7 +42,7 @@ export interface WatchInput {
   weather?: WatchWeather;
   mail?: WatchMail;
   /**
-     * 几小时看一次（`options.every`）；不写 = 默认。话题最密 6（`options.kinds`）
+     * 几小时看一次（`options.every`）；不写 = 这一种的默认。最密多少、默认多少都在 `options.kinds`
      * @minimum 1
      * @maximum 24
      */

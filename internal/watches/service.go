@@ -228,7 +228,7 @@ func (s *Service) problemOf(err error) Problem {
 // Create 当场看一次，看得到的才建，返回带着现在的值的那一件。看不了的返回 *UnwatchableError（原因）、ErrBusy、ErrOverBudget，什么都没建。
 func (s *Service) Create(ctx context.Context, person string, input Input) (Watch, error) {
 	now := s.moment()
-	w := Watch{Person: person, What: input.What, Target: input.Target, Every: cmp.Or(input.Every, DefaultEvery), TellNow: input.TellNow, Source: input.Source,
+	w := Watch{Person: person, What: input.What, Target: input.Target, Every: input.Every, TellNow: input.TellNow, Source: input.Source,
 		Language: input.Language, FromOutside: input.FromOutside, CreatedAt: now, UpdatedAt: now}
 	if err := w.normalize(s.today()); err != nil {
 		return Watch{}, err
