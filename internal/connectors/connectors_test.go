@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -411,16 +410,6 @@ func TestAddValidation(t *testing.T) {
 	}
 	if outcome := service.FinishAuthorization(ctx, url.Values{"state": {"unknown"}}); outcome != (Outcome{Client: ClientApp, Result: ResultExpired}) {
 		t.Errorf("不认识的 state：%+v", outcome)
-	}
-}
-
-// 只连公网：局域网、本机、运营商 NAT、文档段都不连。
-func TestPublicAddress(t *testing.T) {
-	for address, want := range map[string]bool{"8.8.8.8": true, "2606:4700::1111": true, "192.168.0.10": false, "10.244.1.2": false,
-		"127.0.0.1": false, "::1": false, "169.254.169.254": false, "100.64.0.1": false, "203.0.113.5": false, "::ffff:192.168.0.1": false} {
-		if got := publicAddress(netip.MustParseAddr(address)); got != want {
-			t.Errorf("%s：%v", address, got)
-		}
 	}
 }
 

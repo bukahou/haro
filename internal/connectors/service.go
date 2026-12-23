@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/bukahou/haro/internal/fieldissue"
+	"github.com/bukahou/haro/internal/publicnet"
 )
 
 // Options 是连接器要的设置（凭证只来自配置）。
@@ -78,7 +79,7 @@ func Open(ctx context.Context, opts Options) (*Service, error) {
 		return nil, err
 	}
 	service := &Service{store: store, sealer: sealer, credentials: map[string]Credentials{}, callbackURL: opts.CallbackURL,
-		clientURI: opts.ClientURI, presetClient: opts.Client, publicClient: limitResponses(publicOnlyClient()), reserved: map[string]bool{},
+		clientURI: opts.ClientURI, presetClient: opts.Client, publicClient: limitResponses(publicnet.NewClient()), reserved: map[string]bool{},
 		logger: opts.Logger, now: opts.Now, live: newLivePool(), offered: map[string][]offeredTool{}, changes: map[string]int{},
 		notAccepted: map[string]bool{}}
 	if strings.HasPrefix(opts.ClientMetadataURL, "https://") {
