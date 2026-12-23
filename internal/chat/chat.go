@@ -767,13 +767,14 @@ func (s *Service) picturesIn(ctx context.Context, person, thread string, ids []s
 	return pictures, nil
 }
 
-// UnsentKept：传了一直没有哪一句用上的图片留这么久；unsentCleanedEvery 是多久清一次。来历：用户 2026-12-23 定的第 2 条（满一天删，每天清一次）
+// UnsentKept：传了一直没有哪一句用上的图片留这么久（来历：用户 2026-12-23 定的第 2 条，满一天删）；unsentCleanedEvery 是多久清一次：满一天的
+// 一小时以内就删掉，和隐私政策写的「满一天自动删除」一致
 const (
 	UnsentKept         = 24 * time.Hour
-	unsentCleanedEvery = 24 * time.Hour
+	unsentCleanedEvery = time.Hour
 )
 
-// RunUnsentCleanup 现在清一次、之后每天清一次没发出去的图片，直到 ctx 结束。
+// RunUnsentCleanup 现在清一次、之后隔 unsentCleanedEvery 清一次没发出去的图片，直到 ctx 结束。
 func (s *Service) RunUnsentCleanup(ctx context.Context) {
 	ticker := time.NewTicker(unsentCleanedEvery)
 	defer ticker.Stop()

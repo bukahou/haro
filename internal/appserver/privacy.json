@@ -106,7 +106,7 @@
         "model_retention": "选了「难题」或仔细的后台调查时用的模型，服务商会把发过去的内容保留 30 天，之后删除；只有管理员能用。",
         "web_search": "联网搜索（{hosts}）：查资料、读网页时，把模型写的搜索词和要读的网址发给它。搜索词可能带上你说过的内容。",
         "model_web_search": "每天的搜索次数用完以后，改由云端模型的服务商（{hosts}）自己联网搜索、读网页：发过去的只有搜索词、要找的内容和要读的网址，不带对话的内容；它再向搜索服务和网站发出查询。",
-        "weather": "天气（{hosts}）：查天气时发出地名或大致的坐标（城市级）。设成按网络地址定位家的位置时，定位服务会看到服务器的公网地址。开着早晚的简报时，每天早晚会各自动查一次家那边的天气。",
+        "weather": "天气（{hosts}）：查天气时发出地名或大致的坐标（城市级）。设成按网络地址定位家的位置时，定位服务会看到服务器的公网地址。开着早晚的简报时，每天早晚会各自动查一次家那边的天气；打开简报时隔得久了也会再查。",
         "public_data": "公开数据（{hosts}）：只下载汇率、模型价格表这类公开数据，不发送任何个人信息。"
       },
       "recipients_none": "按运营者现在的设置，haro 不把数据交给外部服务。",
@@ -218,7 +218,7 @@
         "model_retention": "「難問モード」やじっくり調査で使うモデルについては、送った内容をサービス提供者が 30 日間保存し、その後削除します。使えるのは管理者だけです。",
         "web_search": "ウェブ検索（{hosts}）：調べものやウェブページの読み取りの際に、モデルが書いた検索語と読むページのアドレスを送ります。検索語にはあなたが話した内容が含まれることがあります。",
         "model_web_search": "1 日の検索回数を使い切ったあとは、クラウドのモデルの提供者（{hosts}）自身がウェブ検索とページの読み取りを行います。送るのは検索語、探している内容、読むページのアドレスだけで、会話の内容は含みません。提供者がそれをもとに検索サービスやウェブサイトへ問い合わせます。",
-        "weather": "天気（{hosts}）：天気を調べるときに地名またはおおよその座標（市区町村レベル）を送ります。ネットワークのアドレスから家の位置を推定する設定では、位置情報サービスにサーバーのグローバル IP アドレスが伝わります。朝と夜のまとめをオンにしていると、毎日、朝と夜に 1 回ずつ家のあたりの天気を自動で調べます。",
+        "weather": "天気（{hosts}）：天気を調べるときに地名またはおおよその座標（市区町村レベル）を送ります。ネットワークのアドレスから家の位置を推定する設定では、位置情報サービスにサーバーのグローバル IP アドレスが伝わります。朝と夜のまとめをオンにしていると、毎日、朝と夜に 1 回ずつ家のあたりの天気を自動で調べます。まとめを開いたときも、前に調べてから時間がたっていれば調べ直します。",
         "public_data": "公開データ（{hosts}）：為替レートやモデルの価格表などの公開データをダウンロードするだけで、個人情報は送りません。"
       },
       "recipients_none": "運営者の現在の設定では、haro はデータを外部サービスに渡しません。",
@@ -330,7 +330,7 @@
         "model_retention": "For the model used by “Hard questions” and in-depth background research, the provider keeps what is sent for 30 days and then deletes it. Only the administrator can use them.",
         "web_search": "Web search ({hosts}): when looking things up or reading web pages, haro sends the search terms the model writes and the addresses of the pages to read. Search terms may include things you said.",
         "model_web_search": "Once the day's searches are used up, the cloud model's provider ({hosts}) searches the web and reads pages itself. haro sends it only the search terms, what to look for and the addresses to read, not your conversation; the provider then queries search services and websites.",
-        "weather": "Weather ({hosts}): haro sends a place name or approximate (city-level) coordinates when checking the weather. If the home location is set to be found from the network address, the location service sees the server's public IP address. While the morning and evening briefings are on, haro checks the weather at your home automatically once each morning and once each evening.",
+        "weather": "Weather ({hosts}): haro sends a place name or approximate (city-level) coordinates when checking the weather. If the home location is set to be found from the network address, the location service sees the server's public IP address. While the morning and evening briefings are on, haro checks the weather at your home automatically once each morning and once each evening; it also checks again when you open a briefing and the last check was a while ago.",
         "public_data": "Public data ({hosts}): haro only downloads public data such as exchange rates and model price lists; no personal information is sent."
       },
       "recipients_none": "With the operator's current settings, haro does not send data to outside services.",
