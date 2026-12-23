@@ -295,10 +295,7 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 	for _, message := range messages {
 		switch {
 		case message.Role == brain.RoleAssistant:
-			for _, call := range message.ToolCalls {
-				name, label := call.Name, s.opts.Phrases.ToolLabel(language, call, "")
-				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeTool, Tool: &name, Label: &label})
-			}
+			// 先说的话、再是它接着调的工具：和流里一样的顺序
 			if text := brain.WithoutEmotionTags(message.Text); text != "" { // 历史里存的是模型的原话（含情绪标记）
 				block := appapi.ReplyBlock{Type: appapi.ReplyBlockTypeText, Text: &text}
 				if message.StandIn {
@@ -309,6 +306,10 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 					block.Passages = textPassages(message, text, sources.List)
 				}
 				blocks = append(blocks, block)
+			}
+			for _, call := range message.ToolCalls {
+				name, label := call.Name, s.opts.Phrases.ToolLabel(language, call, "")
+				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeTool, Tool: &name, Label: &label})
 			}
 		case message.Role == brain.RoleTool:
 			if message.Card != nil && (w.blocks.has(blockChange) || via != brain.ViaTerminal) {

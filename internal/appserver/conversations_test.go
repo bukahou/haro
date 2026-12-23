@@ -384,6 +384,25 @@ func (g *gateToolbox) called() []string {
 	return slices.Clone(g.calls)
 }
 
+// 先说一句再调工具的，记录里也是先字、后工具，不对调。
+func TestReplyBlocksKeepTheOrderOfSpeech(t *testing.T) {
+	first := braintest.Call("web_search", map[string]any{"query": "天气"})
+	first.Chunks = []string{"我查一下。"}
+	f := newChatFixtureWith(t, braintest.NewModel(t, first, braintest.Say("是晴天。")), &gateToolbox{})
+	key := f.adminKey.AccessToken
+	_, created := f.call(t, "POST", "/api/v1/conversations", key, `{}`)
+	id := created["conversation_id"].(string)
+	f.stream(t, id, key, `{"text":"明天天气"}`)
+	var stored []string
+	_, page := f.call(t, "GET", "/api/v1/conversations/"+id+"/turns", key, "")
+	for _, block := range page["turns"].([]any)[0].(map[string]any)["reply"].([]any) {
+		stored = append(stored, block.(map[string]any)["type"].(string))
+	}
+	if want := []string{"text", "tool", "text"}; !slices.Equal(stored, want) {
+		t.Errorf("记录里 %v，应为 %v", stored, want)
+	}
+}
+
 // 打字对话里的工具进度和确认卡片：事件流里有工具开始 / 做完（带给人看的说明）、确认卡片；记录里的工具带说明、卡片还能点；
 // 点卡片上的确认（decideConfirmation）才执行，之后记录里那张卡片不能再点。请求体不对 400、没有这条对话 404。
 func TestChatActivityAndConfirmationCard(t *testing.T) {
