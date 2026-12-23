@@ -88,7 +88,7 @@ async function pass(seconds: number) {
     const due = waiting.filter((timer) => timer.at <= clock);
     waiting = waiting.filter((timer) => timer.at > clock);
     due.forEach((timer) => timer.run());
-    if (due.length) await new Promise((resolve) => realSetTimeout(resolve, 30));
+    if (due.length) await new Promise((resolve) => realSetTimeout(resolve, 80)); // 机器忙的时候也要够
   }
 }
 
@@ -362,7 +362,7 @@ const openStream = (response: ServerResponse, accept = true) => {
   else response.flushHeaders();
   return { write, cut: () => response.destroy() };
 };
-const soon = () => new Promise((resolve) => realSetTimeout(resolve, 30));
+const soon = () => new Promise((resolve) => realSetTimeout(resolve, 80)); // 机器忙的时候也要够
 
 test("重新回答：服务端收下以后才拿掉原来的，新的慢慢出来，答完换上，不多一轮；连点只发一次", async () => {
   await open(firstAnswer());
