@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -196,15 +197,139 @@ func TestRetryNotFound(t *testing.T) {
 	}
 }
 
+// 带着图的一句没有收下（上一句还在答、有一张的文件没了），图还算没发出去：满一天照样删；文件没删成的，记录留着，下次再删。
+func TestPicturesOfARejectedMessage(t *testing.T) {
+	service, store, opened := newService(t)
+	images := &stubbornImages{memoryImages: memoryImages{}}
+	service.images = images
+	now := time.Now()
+	if _, err := store.CreateThread(t.Context(), "主人", "t1", false, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"上一句", "没收下", "陪着", "文件没了"} {
+		images.memoryImages[id] = []byte(id)
+		if err := store.AddAttachment(t.Context(), conversationstore.Attachment{ID: id, Person: "主人", Thread: "t1", CreatedAt: now.Add(-25 * time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delete(images.memoryImages, "文件没了")
+	send := func(ids ...string) error {
+		_, err := service.Send(t.Context(), Speaker{Owner: "主人"}, "t1", Message{Text: "看看", Attachments: ids}, "zh")
+		return err
+	}
+	if err := send("上一句"); err != nil {
+		t.Fatal(err)
+	}
+	if err := send("上一句", "没收下"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("上一句还在答：%v", err)
+	}
+	if err := send("陪着", "文件没了"); !errors.Is(err, ErrAttachmentGone) {
+		t.Fatalf("文件没了：%v", err)
+	}
+	recorded := func() []string {
+		ids, err := store.AttachmentIDs(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	images.stuck = "没收下"
+	if err := service.CleanUnsent(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if got := recorded(); !slices.Equal(got, []string{"上一句", "没收下"}) || images.memoryImages["没收下"] == nil {
+		t.Errorf("正在答的那句带着的、文件没删成的留着：%v", got)
+	}
+	images.stuck = ""
+	if err := service.CleanUnsent(t.Context(), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, files := recorded(), slices.Collect(maps.Keys(images.memoryImages)); !slices.Equal(got, []string{"上一句"}) || !slices.Equal(files, got) {
+		t.Errorf("下次删掉了：记录 %v，文件 %v", got, files)
+	}
+	_ = (<-opened).Send(t.Context(), realtimeproto.ResponseCancel{})
+	service.work.Wait()
+}
+
+// stubbornImages 有一张的文件删不掉（stuck）。
+type stubbornImages struct {
+	memoryImages
+	stuck string
+}
+
+func (s *stubbornImages) Remove(id string) error {
+	if id == s.stuck {
+		return fs.ErrPermission
+	}
+	return s.memoryImages.Remove(id)
+}
+
 // memoryImages 是只在内存里的图片。
 type memoryImages map[string][]byte
 
 func (m memoryImages) Write(id string, data []byte) error { m[id] = data; return nil }
+func (m memoryImages) Remove(id string) error             { delete(m, id); return nil }
 func (m memoryImages) Read(id string) ([]byte, error) {
 	if data, ok := m[id]; ok {
 		return data, nil
 	}
 	return nil, fs.ErrNotExist
+}
+
+// 传了满一天没有哪一句用上的图，记录和文件一起删；用上了的、没满一天的、刚被一句占住的都留着。清掉以后再带上它说话，整句不发，说得出是第几张。
+func TestUnsentPicturesAreCleaned(t *testing.T) {
+	service, store, opened := newService(t)
+	images := memoryImages{}
+	service.images = images
+	if _, err := store.CreateThread(t.Context(), "主人", "t1", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for id, age := range map[string]time.Duration{"没发": 25 * time.Hour, "占住": 25 * time.Hour, "用上": 50 * time.Hour, "刚传": 23 * time.Hour} {
+		images[id] = []byte(id)
+		if err := store.AddAttachment(t.Context(), conversationstore.Attachment{ID: id, Person: "主人", Thread: "t1", CreatedAt: now.Add(-age)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SaveConversation(brain.ConversationRecord{Person: "主人", Thread: "t1", TurnCount: 1, History: []brain.ConversationTurn{{Seq: 1, At: now,
+		Via: brain.ViaApp, Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "这是什么", Attachment: "用上"}, {Role: brain.RoleAssistant, Text: "杯"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	send := func(ids ...string) error {
+		turn, err := service.Send(t.Context(), Speaker{Owner: "主人"}, "t1", Message{Text: "看看", Attachments: ids}, "zh")
+		if err != nil {
+			return err
+		}
+		turn.Detach()
+		_ = service.Stop(t.Context(), "主人", "t1", turn.ID)
+		for service.Answering("主人", "t1") {
+			time.Sleep(time.Millisecond)
+		}
+		service.work.Wait()
+		return nil
+	}
+	if err := send("占住"); err != nil {
+		t.Fatal(err)
+	}
+	<-opened
+	if err := service.CleanUnsent(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if left := slices.Sorted(maps.Keys(images)); !slices.Equal(left, []string{"刚传", "占住", "用上"}) {
+		t.Errorf("留下的文件：%v", left)
+	}
+	if recorded, err := store.AttachmentIDs(t.Context()); err != nil || len(recorded) != 3 {
+		t.Errorf("留下的记录：%v %v", recorded, err)
+	}
+	if err := send("用上"); err != nil { // 记过的再带一次照样行
+		t.Fatal(err)
+	}
+	<-opened
+	var gone *AttachmentError
+	if err := send("刚传", "没发"); !errors.As(err, &gone) || gone.Index != 1 || !errors.Is(err, ErrAttachmentNotFound) || len(opened) != 0 {
+		t.Errorf("清掉了再带上：%v", err)
+	}
 }
 
 // 重新回答一句带图片的：图片照样交给模型；图片没有了就说清楚、不开始；接着写不用图片。不是这个人的、没有这一轮的当成没有。

@@ -79,7 +79,8 @@ func newHomeAt(t *testing.T, path string, at time.Time) *home {
 	}
 	h.book = brain.NewConversationBook(h.store, brain.Options{}, silent)
 	h.book.FindOutreachIn(h.store)
-	if h.settings, err = outreach.OpenSettings(t.Context(), &memoryStore{}, func(string) (string, bool) { return "a1", true }, night); err != nil {
+	if h.settings, err = outreach.OpenSettings(t.Context(), &memoryStore{}, func(string) (string, bool) { return "a1", true }, night,
+		func() time.Time { return time.Unix(h.now.Load(), 0).UTC() }); err != nil {
 		t.Fatal(err)
 	}
 	phrases, err := brain.LoadPhrases("")
@@ -187,7 +188,7 @@ func (d *terminal) said() string {
 // occasion 是一件这一类的事；结果送进 results。
 func occasion(kind outreach.Kind, results chan<- brain.AnnouncementOutcome) brain.Announcement {
 	message := map[outreach.Kind]*brain.Outreach{outreach.KindReminder: outreach.ReminderMessage("ev1", 0, noon), outreach.KindTodo: outreach.TodoMessage(noon),
-		outreach.KindResearch: outreach.ResearchMessage(7)}[kind]
+		outreach.KindResearch: outreach.ResearchMessage(7), outreach.KindBriefing: outreach.BriefingMessage(noon, outreach.EditionMorning)}[kind]
 	return brain.Announcement{Person: "主人", Text: "该吃药了。", About: "到点提醒 #1", Note: "到点提醒 #1：说出来的", Outreach: message,
 		Done: func(outcome brain.AnnouncementOutcome) { results <- outcome }}
 }

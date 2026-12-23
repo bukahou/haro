@@ -38,7 +38,8 @@ type Announcement struct {
 	Outreach *Outreach
 	// About 是「这是什么」（系统附注里的半句，例如「到点提醒 #3（定的时间是 1月2日 15:04）」）：没念出来、只放进主对话时，附注用它写
 	About string
-	// Aloud 是念出来的话和记下的不一样时念的那句（例如前面加「再说一次」）；空 = 照 Text 念
+	// Aloud 是念出来的话和记下的不一样时念的那句（例如前面加「再说一次」、简报念短的）；空 = 照 Text 念。没放完时附注不写听到了哪些：里面可能有
+	// 别人写的字，而 FromOutside 说的只是 Text
 	Aloud string
 	// Again：同一条「haro 找你」再说一遍，原来那一轮已经说完整了 —— 不改它，也不多记一轮
 	Again bool
@@ -152,7 +153,7 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 		heard := heardText(s.spoken, s.truncateAtMs, 0)
 		ending = EndingStopped
 		if announcement.Outreach != nil { // 「haro 找你」的留整句（App 里要看得出是什么事），附注里写明听到了哪些
-			note = cutOutreachNote(note, heard)
+			note = cutOutreachNote(note, heard, announcement.Aloud != "")
 		} else if said, unheard = heard, heard == ""; unheard {
 			said = interruptedBeforeSpeaking
 		}
@@ -167,7 +168,7 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 		s.rememberAnnouncement(ConversationTurn{At: time.Now(), Ending: ending, OutsideSeen: outside, Outreach: announcement.Outreach, Messages: []ChatMessage{
 			situationMessage(note),
 			{Role: RoleAssistant, Text: said, StandIn: unheard},
-		}}, announcement.Note)
+		}}, announcement.Note, announcement.Aloud != "")
 	}
 
 	s.emit(done)
@@ -217,8 +218,9 @@ func (a *Announcement) Settle(line AnnouncementLine) {
 }
 
 // rememberAnnouncement 把开口说的这一轮记进这个人的对话。「haro 找你」的同一条再说一遍（上次说到一半断了）改的还是那一轮；没存进对话库的，
-// 由交来的一方再放一次（PutOutreach）。note 是没被打断时的附注：声音还在终端播的时候被打断，拿它改写。主动开口不请求模型：没有用量，也不算没报。
-func (s *Session) rememberAnnouncement(turn ConversationTurn, note string) {
+// 由交来的一方再放一次（PutOutreach）。note 是没被打断时的附注：声音还在终端播的时候被打断，拿它改写；differs 是念的
+// 和记下的不一样（Announcement.Aloud）。主动开口不请求模型：没有用量，也不算没报。
+func (s *Session) rememberAnnouncement(turn ConversationTurn, note string, differs bool) {
 	if turn.Outreach == nil {
 		s.rememberTurn(noOpenTurn, turn, 0, false)
 		return
@@ -229,7 +231,7 @@ func (s *Session) rememberAnnouncement(turn ConversationTurn, note string) {
 		s.logger.Warn("「找你」说出来的这一轮没存进对话库", "id", turn.Outreach.ID, "err", err)
 	}
 	s.mu.Lock()
-	s.answeredSeq, s.outreachNote = seq, note
+	s.answeredSeq, s.outreachNote, s.outreachDiffers = seq, note, differs
 	s.mu.Unlock()
 }
 

@@ -540,3 +540,54 @@ func TestNagIsNotRepeatedWhenQuietHoursMove(t *testing.T) {
 		}
 	}
 }
+
+// 临时安静里到点的催推到它结束；结束了还是当天的那次，不当成早就错过了的；定之前催过的不动。平常几点催不跟着它变。
+func TestNagWaitsForTheSilenceToEnd(t *testing.T) {
+	clock := func(hour, minute int) time.Time { return time.Date(2026, 12, 23, hour, minute, 0, 0, tokyo) }
+	homes := quietOf{owner: {Location: tokyo, Silence: quiethours.Silence{From: clock(8, 30), Until: clock(10, 0)}}}
+	s, now := newTodos(t, clock(6, 0).AddDate(0, 0, -1), func(o *Options) { o.NagTimes, o.Quiet = []time.Duration{9 * time.Hour, 20 * time.Hour}, homes })
+	add(t, s, "交电费", OnDate(day(2026, 12, 23)), "")
+	if clocks := s.NagClocks(homes[owner]); !slices.Equal(clocks, []time.Duration{9 * time.Hour, 20 * time.Hour}) {
+		t.Errorf("平常几点催：%v", clocks)
+	}
+	for _, c := range []struct {
+		at  time.Time
+		due int
+	}{{clock(9, 0), 0}, {clock(9, 59), 0}, {clock(10, 0), 1}, {clock(10, 20), 1}, {clock(20, 0), 1}} {
+		now.set(c.at)
+		missed, err := s.MissedNags(t.Context(), c.at)
+		if got := due(t, s); err != nil || len(got) != c.due || len(missed) != 0 {
+			t.Errorf("%s：该催 %v，错过 %v（%v）", c.at.Format("15:04"), got, missed, err)
+		}
+	}
+	if next, ok := s.NextNag(clock(9, 30)); !ok || !next.Equal(clock(10, 0)) {
+		t.Errorf("下一次：%v", next)
+	}
+}
+
+// 这几天到期的：今天、过期、明天各归各的；每天重复、今天还没办的，不在明天里再列一遍。
+func TestDueAround(t *testing.T) {
+	s, _ := newTodos(t, time.Date(2026, 12, 23, 10, 0, 0, 0, tokyo))
+	add(t, s, "前天的", OnDate(day(2026, 12, 21)), "")
+	add(t, s, "昨天的", OnDate(day(2026, 12, 22)), "")
+	add(t, s, "今天的", OnDate(day(2026, 12, 23)), "")
+	add(t, s, "每天的", OnDate(day(2026, 12, 23)), "FREQ=DAILY")
+	add(t, s, "明天下午的", At(time.Date(2026, 12, 24, 15, 0, 0, 0, tokyo)), "")
+	add(t, s, "明天的", OnDate(day(2026, 12, 24)), "")
+	add(t, s, "后天的", OnDate(day(2026, 12, 25)), "")
+	add(t, s, "没期限的", Deadline{}, "")
+	around, err := s.DueAround(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := func(list []Todo) (out []string) {
+		for _, todo := range list {
+			out = append(out, todo.Title)
+		}
+		return out
+	}
+	if got := [][]string{names(around.Today), names(around.Overdue), names(around.Tomorrow)}; !slices.EqualFunc(got,
+		[][]string{{"今天的", "每天的"}, {"昨天的", "前天的"}, {"明天下午的", "明天的"}}, slices.Equal) {
+		t.Errorf("%v", got)
+	}
+}

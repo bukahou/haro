@@ -1,4 +1,4 @@
-// Package outreach 是「haro 来找主人」的一处决定：提醒到点、要办的到期没办、调查查完了，走哪条路告诉他只在这里定。
+// Package outreach 是「haro 来找主人」的一处决定：提醒到点、要办的到期没办、调查查完了、早晚的简报，走哪条路告诉他只在这里定。
 //
 // 别处只说「有一件这一类的事要告诉这个人」（brain.Announcement，写明是哪一类、同一次的编号），这里按下面的先后定：
 //
@@ -25,6 +25,7 @@ const (
 	KindReminder Kind = "reminder" // 自己定的提醒、日程带的提醒
 	KindTodo     Kind = "todo"     // 要办的到期没办
 	KindResearch Kind = "research" // 后台调查查完了（没查成的也算）
+	KindBriefing Kind = "briefing" // 早晚的简报（internal/briefing）
 )
 
 // Route 是走哪条路。
@@ -52,6 +53,7 @@ var kindRules = []kindRule{
 	{kind: KindReminder, fallback: RouteSpeak, ringsAtNight: true},
 	{kind: KindTodo, fallback: RouteSpeak},
 	{kind: KindResearch, fallback: RouteChime},
+	{kind: KindBriefing, fallback: RouteApp},
 }
 
 // Kinds 是全部几类，照给主人看的顺序。
@@ -77,10 +79,12 @@ const (
 	ScreenCalendarEvent = "calendar_event" // 哪条日程（提醒也是日程）
 	ScreenTodos         = "todos"          // 要办的那一页；说的只有一件时带上是哪一件
 	ScreenResearchTask  = "research_task"  // 哪个调查
+	ScreenBriefing      = "briefing"       // 哪一份简报（Edition）
+	ScreenReceipts      = "receipts"       // 等核对的小票
 )
 
 // Screens 是全部（顺序和契约一样）。
-var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask}
+var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask, ScreenBriefing, ScreenReceipts}
 
 // 编号：同一次找他总是同一个，由「是什么、哪一次」算出来，不另外发号 —— 再说一遍、重启以后再来一次都对得上，主对话里不会多出一轮。
 

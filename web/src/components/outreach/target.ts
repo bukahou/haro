@@ -3,7 +3,7 @@ import type { OutreachTarget } from "@/api/generated/model";
 import { eventHref } from "@/components/calendar/repeat";
 
 // openingOf 是点开去哪一页；不认识要去的地方、没给编号的是 null（不能点）。日程带上是哪一次。name 是按钮上的字在 messages 里的键
-export function openingOf(target: OutreachTarget | undefined): { name: "event" | "todos" | "research"; href: string } | null {
+export function openingOf(target: OutreachTarget | null | undefined): { name: "event" | "todos" | "research" | "briefing" | "receipts"; href: string } | null {
   switch (target?.screen) {
     case "calendar_event":
       return target.event_id ? { name: "event", href: eventHref(target.event_id, target.occurrence_start) } : null;
@@ -11,6 +11,10 @@ export function openingOf(target: OutreachTarget | undefined): { name: "event" |
       return { name: "todos", href: target.todo_id ? `/todos/${target.todo_id}` : "/todos" };
     case "research_task":
       return target.research_task_id ? { name: "research", href: `/me/research/${target.research_task_id}` } : null;
+    case "briefing": // 以前某一天的没有编号：打不开了
+      return target.briefing_edition ? { name: "briefing", href: `/outreach?briefing=${encodeURIComponent(target.briefing_edition)}` } : null;
+    case "receipts":
+      return { name: "receipts", href: "/expenses/new" }; // 等核对的几张列在交小票那一页
   }
   return null;
 }

@@ -106,7 +106,7 @@ func (s *Session) truncateLastAnswerLocked(atMs int64) bool {
 	}
 	heard := heardText(s.spoken, atMs, s.answerRound)
 	if s.outreachNote != "" {
-		if !s.conversation.noteOutreachCut(s.answeredSeq, cutOutreachNote(s.outreachNote, heard)) {
+		if !s.conversation.noteOutreachCut(s.answeredSeq, cutOutreachNote(s.outreachNote, heard, s.outreachDiffers)) {
 			return false
 		}
 	} else if !s.conversation.replaceAnswer(s.answeredSeq, heard) {

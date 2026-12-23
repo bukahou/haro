@@ -50,15 +50,18 @@ const (
 	FieldImages    = "images"
 	FieldDue       = "due"  // 要办的期限
 	FieldDone      = "done" // 办没办
-	// 怎么找主人：FieldReach 后面接哪一类（internal/outreach 的 Kind）；安静时段
+	// 怎么找主人：FieldReach 后面接哪一类（internal/outreach 的 Kind）；安静时段、临时安静；FieldBriefing 后面接哪一份简报（Edition）
 	FieldReach      = "reach_"
 	FieldQuietHours = "quiet_hours"
+	FieldQuietUntil = "quiet_until"
+	FieldBriefing   = "briefing_"
 )
 
 // itemFields 是全部（启动时核对每种语言都有名字）。
 var itemFields = []string{FieldTitle, FieldSays, FieldTime, FieldLocation, FieldNotes, FieldRepeat, FieldAlerts, FieldImportant, FieldContent, FieldCarry,
 	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages, FieldDue, FieldDone,
-	FieldReach + "reminder", FieldReach + "todo", FieldReach + "research", FieldQuietHours}
+	FieldReach + "reminder", FieldReach + "todo", FieldReach + "research", FieldReach + "briefing", FieldQuietHours, FieldQuietUntil,
+	FieldBriefing + "morning", FieldBriefing + "evening"}
 
 // ActionItem 是一次要确认的操作要动的一条。
 type ActionItem struct {

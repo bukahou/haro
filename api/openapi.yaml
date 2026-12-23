@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.33.0
+  version: 0.34.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -51,7 +51,7 @@ tags:
   - name: connectors
     description: 连接器：每个账号自己接的外部服务（MCP），在 App 里点接入、去对方那里同意
   - name: outreach
-    description: haro 找你：提醒、到期没办的、调查查完了，走哪条路告诉你、告诉过什么
+    description: haro 找你：提醒、到期没办的、调查查完了、早晚的简报，走哪条路告诉你、告诉过什么
   - name: about
     description: 关于 haro：隐私政策这类公开的说明（不用登录）
 paths:
@@ -480,6 +480,36 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/v1/briefings/{edition}:
+    parameters:
+      - name: edition
+        in: path
+        required: true
+        description: 哪一份（BriefingEdition）；没有这一份回 404
+        schema:
+          type: string
+          maxLength: 32
+    get:
+      tags: [outreach]
+      operationId: getBriefing
+      summary: 早晚的简报：今天这一份现在的样子
+      description: |
+        每次取都照现在的日程、要办的、小票重新算（天气用最近查到的，隔久了才重新查；关着的不查），所以可能和主对话里的那一条不一样：那一条是出的时候的样子。
+        几点出、开没开在 getOutreachSettings 的 `briefings`；关着的、还没到点的也取得到。点了主对话里 `target.screen` = briefing 的那一条，打开的就是它。
+        以前某一天的那几条 `briefing_edition` 是 null，不用来取；页面一直开着过了零点的，手上那一条还写着 `briefing_edition`，这时取到的是新的一天的（`date` 是哪天）。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 今天这一份
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Briefing'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/places:
     get:
       tags: [me]
@@ -987,6 +1017,7 @@ paths:
       tags: [conversations]
       operationId: uploadAttachment
       summary: 在这条对话里传一张图片（请求体就是图片；服务端按照片的方向转正、缩到合适的尺寸、存成 JPEG）
+      description: 传了以后满一天还没有哪一句用上的，服务端删掉（0.34.0）；之后再带上它说话回 400、`errors` 指到是哪一张，重新传就行
       requestBody:
         required: true
         content:
@@ -4660,9 +4691,9 @@ components:
     OutreachKind:
       type: string
       description: |
-        为什么找你：reminder = 自己定的提醒、日程带的提醒；todo = 要办的到期没办；research = 后台调查查完了（没查成的也算）。
-        以后会加，不认识的照 `kind_label` 显示
-      x-extensible-enum: [reminder, todo, research]
+        为什么找你：reminder = 自己定的提醒、日程带的提醒；todo = 要办的到期没办；research = 后台调查查完了（没查成的也算）；
+        briefing = 早晚的简报（0.34.0）。以后会加，不认识的照 `kind_label` 显示
+      x-extensible-enum: [reminder, todo, research, briefing]
     OutreachRoute:
       type: string
       description: 走哪条路：speak = 家里的终端说出来；chime = 终端响一声；app = 家里不出声，只放在 App。三条路在主对话里都留一条。以后可能加，不认识的照 `label` 显示
@@ -4670,12 +4701,14 @@ components:
     OutreachTarget:
       type: object
       description: 点开去哪。screen 不认识、对应的编号是 null 的，点不了或者去那一页就行
-      required: [screen, event_id, occurrence_start, todo_id, research_task_id]
+      required: [screen, event_id, occurrence_start, todo_id, research_task_id, briefing_edition]
       properties:
         screen:
           type: string
-          description: calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id）
-          x-extensible-enum: [calendar_event, todos, research_task]
+          description: |
+            calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id）；
+            briefing = 简报（briefing_edition，getBriefing）；receipts = 等核对的小票（后两种 0.34.0）
+          x-extensible-enum: [calendar_event, todos, research_task, briefing, receipts]
         event_id:
           type: string
           nullable: true
@@ -4695,6 +4728,163 @@ components:
           type: integer
           format: int64
           nullable: true
+        briefing_edition:
+          nullable: true
+          description: |
+            哪一份简报（0.34.0）。只有今天的（家里的时区）才有：以前某一天的打不开了，是 null，只有主对话里的文字
+          allOf:
+            - $ref: '#/components/schemas/BriefingEdition'
+    BriefingEdition:
+      type: string
+      description: 哪一份简报：morning = 早上那份；evening = 晚上那份。以后可能加，不认识的照写好的名字显示
+      x-extensible-enum: [morning, evening]
+    Briefing:
+      type: object
+      description: 一份简报（0.34.0）。字都写好了，照给的顺序显示
+      required: [edition, title, date, sections, empty_note, outreach_id, refresh_after_seconds, current, state_note]
+      properties:
+        edition:
+          $ref: '#/components/schemas/BriefingEdition'
+        title:
+          type: string
+          description: 写好的名字（例如「早上的简报」）
+        date:
+          type: string
+          format: date
+          description: 是哪天的（家里的时区；晚上那份说的多半是第二天的事，date 还是出的那天）
+        sections:
+          type: array
+          description: 有东西可说的几节；哪一节都没有时是空的
+          items:
+            $ref: '#/components/schemas/BriefingSection'
+        empty_note:
+          type: string
+          nullable: true
+          description: 哪一节都没有时写好的一句；有内容时是 null
+        outreach_id:
+          type: string
+          nullable: true
+          description: |
+            这一份放进主对话的那一条（打开看了就拿它调 markOutreachSeen，早上那份家里就不再说）；还没出、那时没有要说的是 null。
+            刚到点的一会儿也可能还是 null：服务端正在出（要先查天气，最多半分钟左右），这时 `refresh_after_seconds` 有值
+        refresh_after_seconds:
+          type: integer
+          nullable: true
+          description: 正在出：隔几秒再取一次，取到 `outreach_id` 为止（手机的通知一响就点开的会碰到）；不用再取时是 null
+        current:
+          type: boolean
+          description: |
+            现在该看的是不是这一份：开着的里面最近到了点的那一份（晚上那份到点以前是早上的，之后是晚上的）；都还没到点的是最早的那一份，所以只开着晚上那份的，白天就是它。
+            两份都关着时都是 false。摆在一起时展开这一份，别的收着
+        state_note:
+          type: string
+          nullable: true
+          description: 写好的一句：关着（「关着，不会自动出」）、还没到点（「21:00 出」）；出了的、到了点没有要说的是 null
+    BriefingSection:
+      type: object
+      required: [kind, label, lines, more_note]
+      properties:
+        kind:
+          type: string
+          description: |
+            schedule = 安排（早上是今天的，晚上是明天的）；todos = 要办的；weather = 天气（只在要带伞、明显变冷变热，或者没查到时有）；
+            overnight = 昨晚留下的（早上那份的钟点以前只放进 App、还没看的，和没确认的要紧提醒）；receipts = 等核对的小票。以后可能加，不认识的照 `label`、`lines` 显示
+          x-extensible-enum: [schedule, todos, weather, overnight, receipts]
+        label:
+          type: string
+          description: 这一节的名字
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/BriefingLine'
+        more_note:
+          type: string
+          nullable: true
+          description: 太多、没有都列出来时写好的一句（例如「还有 3 件」）
+    BriefingLine:
+      type: object
+      required: [text, target]
+      properties:
+        text:
+          type: string
+          description: 写好的一行
+        target:
+          nullable: true
+          description: 点开去哪；null = 点不了
+          allOf:
+            - $ref: '#/components/schemas/OutreachTarget'
+    BriefingSetting:
+      type: object
+      description: 一份简报的开关和时间（0.34.0）。走哪条路在 `kinds` 里 kind = briefing 的那一项
+      required: [edition, label, note, enabled, time, default_time, earliest, latest, is_default, phone_alert]
+      properties:
+        edition:
+          $ref: '#/components/schemas/BriefingEdition'
+        label:
+          type: string
+          description: 写好的名字
+        note:
+          type: string
+          description: 写好的一句：里面有什么、什么时候不出
+        enabled:
+          type: boolean
+        time:
+          type: string
+          description: 几点出（HH:MM，家里的时区：`quiet_hours.time_zone`）；关着时是再打开会用的
+        default_time:
+          type: string
+        earliest:
+          type: string
+          description: 最早能定到几点（HH:MM，含）
+        latest:
+          type: string
+          description: 最晚能定到几点（HH:MM，含）
+        is_default:
+          type: boolean
+          description: true = 没自己定过，跟着默认
+        phone_alert:
+          nullable: true
+          description: |
+            手机到点弹的那一条：App 照 `time`（家里的时区）排一条每天重复的本地通知，点了打开这一份（getBriefing）再取内容；几点、字变了、变成 null 了就重排、取消。
+            只管手机：和 `kinds` 里 briefing 走哪条路无关，那个只管家里的终端出不出声。null = 手机不弹（晚上那份、关掉了的）
+          allOf:
+            - $ref: '#/components/schemas/BriefingPhoneAlert'
+    BriefingPhoneAlert:
+      type: object
+      description: 手机上每天弹的那一条，写好的字（0.34.0）。每天都一样，不带当天的内容
+      required: [title, body]
+      properties:
+        title:
+          type: string
+        body:
+          type: string
+    BriefingUpdate:
+      type: object
+      required: [edition]
+      properties:
+        edition:
+          $ref: '#/components/schemas/BriefingEdition'
+        enabled:
+          type: boolean
+          description: 只写 true 就照原来的几点打开；只写了几点也算打开
+        time:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          description: 要在这一份的 earliest 到 latest 之间，不然回 400
+        use_default:
+          type: boolean
+          description: true = 回到默认（不能和上面两项一起写；三样都没写回 400）
+    QuietUntilOption:
+      type: object
+      required: [label, quiet_until]
+      properties:
+        label:
+          type: string
+          description: 写好的（例如「1 小时（到 15:30）」）
+        quiet_until:
+          type: string
+          format: date-time
+          description: 选了就交这个
     OutreachAnswer:
       type: string
       description: |
@@ -4867,15 +5057,36 @@ components:
     OutreachSettings:
       type: object
       description: 怎么找你（0.33.0）。这个账号的一份，家里、App 都照它
-      required: [quiet_hours, kinds, todo_nag_note]
+      required: [quiet_hours, quiet_until, quiet_until_label, quiet_until_options, kinds, briefings, todo_nag_note]
       properties:
         quiet_hours:
           $ref: '#/components/schemas/OutreachQuietHours'
+        quiet_until:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            临时安静到什么时候（0.34.0）：主人说了「今晚别吵我」、在这里定了的。到点自己恢复，不动每天的安静时段；这段时间和安静时段里一样。
+            没有、已经过了是 null
+        quiet_until_label:
+          type: string
+          nullable: true
+          description: 写好的一句（例如「安静到 23:00，你自己定的提醒照响」）；没有临时安静时是 null
+        quiet_until_options:
+          type: array
+          description: 要临时安静时给他选的几个，从现在算起、写好了的；取了以后放久了就重新取。也可以自己定一个时间（在将来、24 小时以内）
+          items:
+            $ref: '#/components/schemas/QuietUntilOption'
         kinds:
           type: array
           description: 每一类走哪条路，照这个顺序列
           items:
             $ref: '#/components/schemas/OutreachKindSetting'
+        briefings:
+          type: array
+          description: 早晚两份简报的开关和时间（0.34.0），照这个顺序列；服务端没开简报时是空的
+          items:
+            $ref: '#/components/schemas/BriefingSetting'
         todo_nag_note:
           type: string
           nullable: true
@@ -4891,6 +5102,18 @@ components:
           maxItems: 20
           items:
             $ref: '#/components/schemas/OutreachKindUpdate'
+        quiet_until:
+          type: string
+          format: date-time
+          description: 临时安静到什么时候（0.34.0）；已经过了的、超过 24 小时的回 400（更久的改 quiet_hours）
+        end_quiet:
+          type: boolean
+          description: true = 临时安静现在就结束（0.34.0；不能和 quiet_until 一起写）
+        briefings:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/BriefingUpdate'
     OutreachQuietHoursUpdate:
       type: object
       properties:

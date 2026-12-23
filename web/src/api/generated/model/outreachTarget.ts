@@ -20,14 +20,18 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.33.0
+ * OpenAPI spec version: 0.34.0
  */
+import type { BriefingEdition } from './briefingEdition';
 
 /**
  * 点开去哪。screen 不认识、对应的编号是 null 的，点不了或者去那一页就行
  */
 export interface OutreachTarget {
-  /** calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id） */
+  /**
+     * calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id）；
+     * briefing = 简报（briefing_edition，getBriefing）；receipts = 等核对的小票（后两种 0.34.0）
+     */
   screen: string;
   /**
      * 那条日程可能已经删了（取的时候回 404）。很早以前定的、没有日程的提醒是 null
@@ -44,4 +48,6 @@ export interface OutreachTarget {
   todo_id: number | null;
   /** @nullable */
   research_task_id: number | null;
+  /** 哪一份简报（0.34.0）。只有今天的（家里的时区）才有：以前某一天的打不开了，是 null，只有主对话里的文字 */
+  briefing_edition: BriefingEdition | null;
 }

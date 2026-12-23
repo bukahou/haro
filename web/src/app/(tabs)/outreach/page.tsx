@@ -1,18 +1,22 @@
 "use client";
 
-// 「找你的」：haro 提醒过的、催过的、查完了的，新的在前，能只看没看过的（?show=unseen）。没人应的要紧提醒一直放在最上面。
+// 「找你的」：最上面是今天的简报（?briefing=morning 点名要看哪一份）；下面是 haro 提醒过的、催过的、查完了的，新的在前，能只看没看过的（?show=unseen）。
+// 没人应的要紧提醒一直放在清单最上面。
 // 清单、个数、有没有人应都由服务端给；读到的存在 stores/outreach.ts，和主对话里的卡片是同一份。
 import { BellRing } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect } from "react";
 
+import { TodaysBriefings } from "@/components/briefing/TodaysBriefings";
 import { OutreachCard } from "@/components/outreach/OutreachCard";
 import { Button, Empty, Failure, Loading, Page, SecTitle, Seg, Spinner } from "@/components/ui";
 import { useRereading } from "@/lib/rereading";
 import { useAccount } from "@/stores/account";
+import { useBriefings } from "@/stores/briefings";
 import { useChanges } from "@/stores/changes";
 import { forgetSeenList, useOutreach, type OutreachView } from "@/stores/outreach";
+import { useOutreachSettings } from "@/stores/outreachSettings";
 
 const listId = "outreach-list";
 
@@ -31,10 +35,25 @@ function OlderButton({ view }: { view: OutreachView }) {
   );
 }
 
+// 今天的简报，已经摆在最上面了的是哪几条：清单里不再列一遍
+function useBriefingsAbove(): string[] {
+  const listed = useOutreachSettings((state) => state.settings?.briefings) ?? [];
+  const today = useBriefings((state) => state.today);
+  return listed.flatMap((setting) => today[setting.edition]?.outreach_id ?? []);
+}
+
 function OutreachPanel() {
   const t = useTranslations("outreach");
   const router = useRouter();
-  const view: OutreachView = useSearchParams().get("show") === "unseen" ? "unseen" : "all";
+  const query = useSearchParams();
+  const view: OutreachView = query.get("show") === "unseen" ? "unseen" : "all";
+  const asked = query.get("briefing");
+  const switchTo = (next: "all" | "unseen") => {
+    const changed = new URLSearchParams(query);
+    if (next === "unseen") changed.set("show", next);
+    else changed.delete("show");
+    router.replace(changed.size ? `/outreach?${changed}` : "/outreach");
+  };
   const list = useOutreach((state) => state.lists[view]);
   const open = useOutreach((state) => state.lists.unconfirmed?.items) ?? [];
   const error = useOutreach((state) => state.errors[view] ?? state.errors.unconfirmed);
@@ -51,13 +70,16 @@ function OutreachPanel() {
       void useAccount.getState().refresh(); // 侧栏上的数跟着这一页
     }, [read]),
   );
-  const above = new Set(open.map((item) => item.outreach.outreach_id));
+  const briefings = useBriefingsAbove();
+  const above = new Set([...open.map((item) => item.outreach.outreach_id), ...briefings]);
   const rest = list?.items.filter((item) => !above.has(item.outreach.outreach_id)) ?? [];
+  const onlyBriefings = !!list?.items.length && list.items.every((item) => briefings.includes(item.outreach.outreach_id));
   return (
     <Page title={t("title")} sub={t("hint")}>
+      <TodaysBriefings asked={asked} failure={error} />
       <Seg<"all" | "unseen">
         value={view === "unseen" ? "unseen" : "all"}
-        onChange={(next) => router.replace(next === "unseen" ? "/outreach?show=unseen" : "/outreach")}
+        onChange={switchTo}
         options={[
           { value: "all", label: t("all") },
           { value: "unseen", label: t("unseen") },
@@ -95,7 +117,7 @@ function OutreachPanel() {
                 ))}
               </div>
             )}
-            {!rest.length && (view === "unseen" || !open.length) && (
+            {!rest.length && !onlyBriefings && (view === "unseen" || !open.length) && (
               <div className="mt-3">
                 <Empty icon={BellRing}>{t(view === "unseen" ? "emptyUnseen" : "empty")}</Empty>
               </div>

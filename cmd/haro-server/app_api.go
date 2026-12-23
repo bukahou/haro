@@ -162,6 +162,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		}
 		conversations := chat.NewService(ctx, chatOptions)
 		shutdown.add("打字对话", conversations.Close)
+		if images != nil {
+			shutdown.background("清没发出去的图片", func() { heldFor(ctx, deps.cleanupHold, func() { conversations.RunUnsentCleanup(ctx) }) })
+		}
 		options.Chat = conversations
 	}
 	personData := kit.personData
@@ -189,6 +192,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		options.Changes = changes.NewBook(sources...)
 	}
 	options.OutreachSettings = kit.preferences
+	if kit.briefings != nil {
+		options.Briefings = kit.briefings
+	}
 	if deps.conversations != nil {
 		options.Outreach, options.OutreachAnswers = deps.conversations, kit.reach
 	}

@@ -20,18 +20,35 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.33.0
+ * OpenAPI spec version: 0.34.0
  */
+import type { BriefingSetting } from './briefingSetting';
 import type { OutreachKindSetting } from './outreachKindSetting';
 import type { OutreachQuietHours } from './outreachQuietHours';
+import type { QuietUntilOption } from './quietUntilOption';
 
 /**
  * 怎么找你（0.33.0）。这个账号的一份，家里、App 都照它
  */
 export interface OutreachSettings {
   quiet_hours: OutreachQuietHours;
+  /**
+     * 临时安静到什么时候（0.34.0）：主人说了「今晚别吵我」、在这里定了的。到点自己恢复，不动每天的安静时段；这段时间和安静时段里一样。
+     * 没有、已经过了是 null
+     * @nullable
+     */
+  quiet_until: string | null;
+  /**
+     * 写好的一句（例如「安静到 23:00，你自己定的提醒照响」）；没有临时安静时是 null
+     * @nullable
+     */
+  quiet_until_label: string | null;
+  /** 要临时安静时给他选的几个，从现在算起、写好了的；取了以后放久了就重新取。也可以自己定一个时间（在将来、24 小时以内） */
+  quiet_until_options: QuietUntilOption[];
   /** 每一类走哪条路，照这个顺序列 */
   kinds: OutreachKindSetting[];
+  /** 早晚两份简报的开关和时间（0.34.0），照这个顺序列；服务端没开简报时是空的 */
+  briefings: BriefingSetting[];
   /**
      * 要办的几点催，写好的一句（落在这个账号的安静时段的已经挪好了）；不催、服务端没开要办的是 null
      * @nullable

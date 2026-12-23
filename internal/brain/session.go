@@ -53,6 +53,8 @@ type Components struct {
 	WakeArbiter *WakeArbiter
 	// Briefers 每轮补充给模型的即时情况（额度提醒、任务板）；可以为空
 	Briefers []Briefer
+	// VoiceBriefers 只在家里的语音上附（早上的简报：App 里另有一份），接在 Briefers 后面；可以为空
+	VoiceBriefers []Briefer
 	// Profiles 是主人资料；nil = 没有
 	Profiles ProfileSource
 	// Notices 是所有终端连接共用的提示中转（后台调查查完了让终端响一声）；nil = 不发提示
@@ -140,6 +142,7 @@ type Session struct {
 	reportsPlayback bool            // 这个客户端会报播放情况（haro 终端）
 	answerRound     int             // 记进历史的最终回答是这次回答的第几段（之后才收到的截断只改这一段）
 	truncateAtMs    int64           // 终端说用户只听到了前这么多毫秒；-1 = 没有截断
+	outreachDiffers bool            // 同上，念的和记下的不一样（Announcement.Aloud）
 	outreachNote    string          // 刚说的是「haro 找你」的一条：没被打断时的附注（被打断时改附注、不改那句话）；空 = 不是
 	// asked：这次醒着期间、在这条连接上问过主人的要确认的事（askedHere）；睡着时清掉。lastAsked 是最近一次回答里问的：
 	// 播放时被打断就当没问过

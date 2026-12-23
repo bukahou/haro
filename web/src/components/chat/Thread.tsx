@@ -91,17 +91,24 @@ function ThreadHead({ conversation, conversationId }: { conversation: Conversati
 // 停在一条对话上时，隔多久看一次别处有没有新说的；有一轮正在别处答的时候看得勤一点
 const catchUpEveryMillis = 15_000;
 const answeringEveryMillis = 4000;
+// 有今天的简报时，隔这么久连前面几轮一起重新读一次：过了零点它就打不开了，接口不再给是哪一份
+const briefingEveryMillis = 60_000;
+let rereadAt = 0;
 
 const lastSeqOf = (turns: Turn[] | undefined) => turns?.at(-1)?.seq ?? 0;
 const hasOutreach = (turns: Turn[], is: (outreach: Outreach) => boolean) => turns.some((turn) => turn.reply.some((block) => !!block.outreach && is(block.outreach)));
 
 // lookForNew 补上别处新说的几轮。前面几轮里要紧的提醒也会变，这时连它们一起重新读：正等着主人应的（过一会儿说第二遍、标成没确认）；
-// 还没人应、又有了新的一轮的（他在家里说话了，多半就应过了）
+// 还没人应、又有了新的一轮的（他在家里说话了，多半就应过了）。今天的简报隔得久一点看一次
 async function lookForNew(conversationId: string) {
   const { catchUp, reread } = useChat.getState();
   const held = () => useChat.getState().threads[conversationId]?.turns;
   const before = held() ?? [];
-  if (hasOutreach(before, (outreach) => outreach.answer === "waiting")) return reread(conversationId);
+  const waiting = hasOutreach(before, (outreach) => outreach.answer === "waiting");
+  if (waiting || (Date.now() - rereadAt >= briefingEveryMillis && hasOutreach(before, (outreach) => !!outreach.target?.briefing_edition))) {
+    rereadAt = Date.now();
+    return reread(conversationId);
+  }
   await catchUp(conversationId);
   if (lastSeqOf(held()) !== lastSeqOf(before) && hasOutreach(before, (outreach) => outreach.can_acknowledge)) await reread(conversationId);
 }

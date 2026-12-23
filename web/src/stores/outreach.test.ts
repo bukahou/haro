@@ -83,6 +83,11 @@ test("看过的攒一批交：接连看到几条只有一个请求，交完就�
   assert.deepEqual([known("o2").seen, overviews, useAccount.getState().overview?.outreach?.unseen], [true, 1, 1]);
   await pass(60_000);
   assert.equal(handed.length, 1);
+  saw("简报"); // 清单里没有的一条（今天的简报摆在最上面）：交过了，再看到不再交
+  await pass(1000);
+  saw("简报");
+  await pass(1000);
+  assert.deepEqual(handed.slice(1), [["简报"]]);
 });
 
 test("看过的太多就分几批，一批最多 100 条；没有网络的过一会儿再交，不丢", async () => {

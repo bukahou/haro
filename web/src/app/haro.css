@@ -420,7 +420,7 @@ label.match-option { cursor: pointer; }
   .msgs { padding: 16px 14px 10px; }
   .card-acts .btn.sm { height: 40px; padding: 0 16px; } /* 手指点得准 */
   .outreach .card-acts > .plain:first-child { margin-left: -16px; }
-  .route-choice .chip { height: 40px; border-radius: 20px; }
+  .route-choice .chip, .quiet-now .chip { height: 40px; border-radius: 20px; }
   .me-msg { max-width: 86%; }
   /* Markdown 表格：手机上每一行拆成一张卡片，格子前面写那一列的标题（data-th） */
   .ai-msg .table-scroll { overflow: visible; }
@@ -433,11 +433,20 @@ label.match-option { cursor: pointer; }
 
 /* haro 找你的：主对话里的一张卡片、「找你的」那一页的一条；从那一页点到对话里时，标出是哪一条（data-arrived） */
 .outreach .said { white-space: pre-wrap; line-height: 1.7; }
-.outreach:focus { outline: none; }
-.outreach:focus-visible, .outreach[data-arrived]:focus { box-shadow: 0 0 0 2px var(--accent-ink); }
+.outreach:focus, .quiet-now:focus { outline: none; }
+.outreach:focus-visible, .quiet-now:focus-visible, .outreach[data-arrived]:focus { box-shadow: 0 0 0 2px var(--accent-ink); }
 .outreach .card-acts > .plain:first-child { margin-left: -12px; } /* 只有这一个时字和上面对齐 */
 .outreach-list { display: flex; flex-direction: column; gap: 10px; }
 .outreach-list .res-card { max-width: none; }
+/* 今天的简报：「找你的」最上面，一份一节，点标题收起、展开 */
+.brief + .brief { border-top: 1px solid var(--line2); }
+.brief h2 { font-size: inherit; font-weight: 400; }
+.brief-body { padding: 0 16px 12px; display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
+.brief-line { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 0; color: inherit; text-decoration: none; }
+@media (max-width: 899px) { .brief-line { min-height: 44px; } } /* 手指点得准 */
+a.brief-line:hover { color: var(--accent-ink); }
+.brief:focus { outline: none; }
+.brief:focus-visible, .brief[data-arrived]:focus { box-shadow: inset 0 0 0 2px var(--accent-ink); border-radius: 14px; }
 .aside-bar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px; background: var(--bg); }
 
 /* ---------- 日历 ---------- */

@@ -20,6 +20,7 @@ import (
 	"github.com/bukahou/haro/internal/backstory"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brainserver"
+	"github.com/bukahou/haro/internal/briefing"
 	"github.com/bukahou/haro/internal/buildinfo"
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/changes"
@@ -38,6 +39,7 @@ import (
 	"github.com/bukahou/haro/internal/profile"
 	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/readiness"
+	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/speech"
 	"github.com/bukahou/haro/internal/spending"
@@ -222,12 +224,15 @@ type tooling struct {
 	places       *weather.OpenMeteoClient // 搜地名（App 设家的位置用）；天气那组工具关着时为 nil
 	calendar     *calendar.Service        // 日历；提醒那组工具关着时为 nil
 	todos        *todos.Service           // 要办的；提醒那组工具关着时为 nil
+	reminders    *reminders.Scheduler     // 提醒的调度；提醒那组工具关着时为 nil
 	reach        *outreach.Service        // 走哪条路去找主人：提醒、催、调查查完了都经它
 	preferences  *outreach.Settings       // 每个账号怎么找他（安静时段、每一类走哪条路）
 	connectors   *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
 	expenses     *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
 	// closed 是库打不开、单独关掉的几块（上面对应的那个字段是 nil）
 	closed []appapi.UnavailableFeature
+	// briefings 是早晚的简报；没有账号库、提醒那组工具关着时为 nil
+	briefings *briefing.Service
 	// personData 是按人存数据的地方（彻底删账号时逐个删）：每建好一处就登记在这里（App 的接口那边再加对话）
 	personData []accounts.NamedData
 }
@@ -283,7 +288,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			return kit, err
 		}
 		shutdown.add("提醒", kept.stop)
-		kit.calendar, kit.todos = kept.calendar, kept.todos
+		kit.calendar, kit.todos, kit.reminders = kept.calendar, kept.todos, kept.scheduler
 		kit.personData = append(kit.personData, accounts.NamedData{Name: dataReminders, Data: kept.scheduler},
 			accounts.NamedData{Name: dataCalendar, Data: kept.calendar}, accounts.NamedData{Name: dataTodos, Data: kept.todos})
 		// 语音的提醒工具接在日历上：定提醒同时建日程（App 里看得到）；「查日程」给模型
@@ -292,10 +297,11 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			tools.TodoTools(kept.todos, kept.todos.NagClocks(quietHours(settings)), logger))
 		kit.briefers = append(kit.briefers, kept.scheduler, kit.reach, kept.todos) // 错过的提醒、一直没人应的要紧提醒（主人下次开口时告诉他）；今天到期、过期没办的
 	}
+	var forecaster weather.Forecaster                  // 没开天气时为 nil
 	if settings.ToolGroupOn(config.ToolGroupWeather) { // 天气：Open-Meteo 为主（备用按 HARO_WEATHER_BACKUP）；都不用密钥
 		openMeteo := weather.NewOpenMeteoClient(settings.WeatherForecastURL, settings.WeatherGeocodingURL, weatherHTTP)
 		kit.places = openMeteo
-		forecaster := weatherForecaster(ctx, settings, openMeteo, defaults.Home, weatherHTTP, logger)
+		forecaster = weatherForecaster(ctx, settings, openMeteo, defaults.Home, weatherHTTP, logger)
 		// 家按这一轮说话的人所在的账号取（kit.household）
 		builtins = append(builtins, tools.WeatherTools(openMeteo, forecaster, kit.household, settings.WeatherGeocodingLanguage, logger))
 		kit.briefers = append(kit.briefers, brain.BriefLines(weather.LocationNote{Home: kit.household}.Brief)) // 每轮告诉模型主人家大致在哪（城市级）
@@ -364,8 +370,15 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			}
 		}
 	}
+	if err := openBriefings(ctx, settings, deps, &kit, forecaster, logger, shutdown); err != nil {
+		return kit, err
+	}
 	if deps.accounts.store != nil && (kit.todos != nil || kit.research != nil) { // 没有账号库的改了没处存；一样会来找他的都没开，也不用给
-		builtins = append(builtins, tools.OutreachTools(kit.preferences, logger))
+		var ringing tools.RingingReminders
+		if kit.reminders != nil {
+			ringing = kit.reminders
+		}
+		builtins = append(builtins, tools.OutreachTools(kit.preferences, ringing, time.Now, logger))
 	}
 	if sources := kit.changeSources(settings); len(sources) > 0 {
 		builtins = append(builtins, tools.ChangeTools(changes.NewBook(sources...), time.Local, logger))
@@ -511,6 +524,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	if kit.reach != nil {
 		connectOutreach(kit.reach, components.Conversations, deps.conversations, shutdown)
 	}
+	startBriefings(ctx, kit, &components, shutdown)
 	if deps.conversations != nil { // 等主人确认的操作存进对话库：发版、重启以后还能点
 		if err := components.Conversations.KeepConfirmationsIn(deps.conversations); err != nil {
 			return brain.Components{}, options, brainExtras{}, err

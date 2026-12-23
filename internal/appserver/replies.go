@@ -157,6 +157,7 @@ func (p problemReply) VisitMarkOutreachSeenResponse(w http.ResponseWriter) error
 func (p problemReply) VisitAcknowledgeOutreachResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }
+func (p problemReply) VisitGetBriefingResponse(w http.ResponseWriter) error { return p.write(w) }
 func (p problemReply) VisitGetOutreachSettingsResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }

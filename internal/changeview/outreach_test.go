@@ -47,3 +47,21 @@ func TestOutreachFields(t *testing.T) {
 		t.Errorf("每一类都改了：%d 项", got)
 	}
 }
+
+// 临时安静、简报也写得出来：到什么时候、几点出、关着；关着的那份几点改了不算。
+func TestSilenceAndBriefingFields(t *testing.T) {
+	year := time.Now().Year()
+	view := func(until time.Time, morning time.Duration, evening bool) outreach.View {
+		return outreach.View{QuietUntil: until, Briefings: []outreach.BriefingView{{Edition: outreach.EditionMorning, Enabled: morning > 0, At: morning},
+			{Edition: outreach.EditionEvening, Enabled: evening, At: 21 * time.Hour}}}
+	}
+	until := time.Date(year, 12, 23, 23, 0, 0, 0, time.Local)
+	before := view(time.Time{}, 7*time.Hour, true)
+	want := []string{"临时安静到什么时候：没有 → 12月23日 23:00", "早上的简报：07:00 → 07:30", "晚上的简报：21:00 → 不出"}
+	if got := words(t, OutreachFields(before, view(until, 7*time.Hour+30*time.Minute, false))); !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	if got := OutreachFields(before, before); got != nil {
+		t.Errorf("没变：%+v", got)
+	}
+}

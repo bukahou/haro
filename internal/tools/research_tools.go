@@ -153,7 +153,7 @@ func howToTellResearch(planAt func(at time.Time) outreach.Plan, now time.Time, l
 	sound := map[outreach.Route]string{outreach.RouteSpeak: "终端会说一句查完了（不念结论）", outreach.RouteChime: "终端会「叮」一声"}
 	switch {
 	case !plan.QuietUntil.IsZero():
-		return "照实告诉主人：现在是夜里的安静时段（或者快到了），查好了终端不会响，App 的主对话里会留一条，他下次跟你说话时你也会先告诉他；" +
+		return "照实告诉主人：现在是安静时段（或者快到了），查好了终端不会响，App 的主对话里会留一条，他下次跟你说话时你也会先告诉他；" +
 			plan.QuietUntil.Format("15:04") + " 以后才查好的，" + sound[planAt(plan.QuietUntil).Route] + "。" + rest
 	case plan.Route == outreach.RouteApp:
 		return "照实告诉主人：查好了家里不出声，App 的主对话里会留一条，他下次跟你说话时你也会告诉他。" + rest

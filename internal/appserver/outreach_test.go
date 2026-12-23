@@ -12,6 +12,7 @@ import (
 
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/briefing"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/outreach"
 )
@@ -111,6 +112,44 @@ func TestOutreachMessages(t *testing.T) {
 	}
 }
 
+// 主对话、清单里的简报：只有今天的写明是哪一份，以前某一天的是 null（打不开），screen 照旧。
+func TestOldBriefingsDoNotOpen(t *testing.T) {
+	f := newChatFixture(t)
+	now := time.Now()
+	turn := func(seq int, at time.Time, edition outreach.Edition) brain.ConversationTurn {
+		return brain.ConversationTurn{Seq: seq, At: at, Outreach: outreach.BriefingMessage(at, edition), Ending: brain.EndingCompleted,
+			Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "附注", Synthetic: true}, {Role: brain.RoleAssistant, Text: "简报"}}}
+	}
+	turns := []brain.ConversationTurn{turn(1, now.AddDate(0, 0, -1), outreach.EditionMorning), turn(2, now.AddDate(0, 0, -1), outreach.EditionEvening), turn(3, now, outreach.EditionMorning)}
+	if err := f.conversations.SaveConversation(brain.ConversationRecord{Person: "主人", History: turns, TurnCount: len(turns), UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	const want = "1 briefing <nil>|2 briefing <nil>|3 briefing morning"
+	get := func(path string) map[string]any {
+		_, body := f.call(t, "GET", path, f.adminKey.AccessToken, "")
+		return body
+	}
+	opens := func(seq any, shown any) string {
+		target := shown.(map[string]any)["target"].(map[string]any)
+		return fmt.Sprintf("%v %v %v", seq, target["screen"], target["briefing_edition"])
+	}
+	var inChat, listed []string
+	for _, turn := range get("/api/v1/conversations/voice/turns?blocks=outreach")["turns"].([]any) {
+		turn := turn.(map[string]any)
+		inChat = append(inChat, opens(turn["seq"], turn["reply"].([]any)[0].(map[string]any)["outreach"]))
+	}
+	for _, item := range get("/api/v1/outreach")["items"].([]any) {
+		item := item.(map[string]any)
+		listed = append([]string{opens(item["seq"], item["outreach"])}, listed...)
+	}
+	if got := strings.Join(inChat, "|"); got != want {
+		t.Errorf("主对话：%s", got)
+	}
+	if got := strings.Join(listed, "|"); got != want {
+		t.Errorf("清单：%s", got)
+	}
+}
+
 // 怎么找他：名字、可选项、默认都由服务端给；只改交来的几项；写错的指到那一项；两个账号互不影响；要办的几点催跟着安静时段变，
 // client-config 里的照旧是服务端的默认。
 func TestOutreachSettings(t *testing.T) {
@@ -119,8 +158,12 @@ func TestOutreachSettings(t *testing.T) {
 	const path = "/api/v1/me/outreach-settings"
 	brief := func(body map[string]any) string {
 		quiet := body["quiet_hours"].(map[string]any)
+		kinds := body["kinds"].([]any)
+		if last := kinds[len(kinds)-1].(map[string]any); last["kind"] != "briefing" || last["route"] != "app" {
+			t.Errorf("简报默认只放 App：%v", last)
+		}
 		out := []string{fmt.Sprintf("%v %v %v", quiet["enabled"], quiet["label"], quiet["is_default"])}
-		for _, kind := range body["kinds"].([]any) {
+		for _, kind := range kinds[:len(kinds)-1] {
 			kind := kind.(map[string]any)
 			if len(kind["options"].([]any)) != 3 || kind["note"] == "" {
 				t.Errorf("可选项、说明：%v", kind)
@@ -182,11 +225,13 @@ func TestOutreachValuesMatchTheContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	screens := spec.Components.Schemas["OutreachTarget"].Value.Properties["screen"].Value
+	sections := spec.Components.Schemas["BriefingSection"].Value.Properties["kind"].Value
 	for name, c := range map[string][2]string{
-		"answer": {mustJSON(spec.Components.Schemas["OutreachAnswer"].Value.Extensions["x-extensible-enum"]), mustJSON(outreachAnswers)},
-		"kind":   {mustJSON(spec.Components.Schemas["OutreachKind"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Kinds())},
-		"route":  {mustJSON(spec.Components.Schemas["OutreachRoute"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Routes)},
-		"screen": {mustJSON(screens.Extensions["x-extensible-enum"]), mustJSON(outreach.Screens)},
+		"answer":  {mustJSON(spec.Components.Schemas["OutreachAnswer"].Value.Extensions["x-extensible-enum"]), mustJSON(outreachAnswers)},
+		"kind":    {mustJSON(spec.Components.Schemas["OutreachKind"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Kinds())},
+		"route":   {mustJSON(spec.Components.Schemas["OutreachRoute"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Routes)},
+		"section": {mustJSON(sections.Extensions["x-extensible-enum"]), mustJSON(briefing.SectionKinds)},
+		"screen":  {mustJSON(screens.Extensions["x-extensible-enum"]), mustJSON(outreach.Screens)},
 	} {
 		if c[0] != c[1] {
 			t.Errorf("%s：契约 %s，服务端 %s", name, c[0], c[1])
@@ -198,6 +243,11 @@ func TestOutreachValuesMatchTheContract(t *testing.T) {
 				if said[key] == "" {
 					t.Errorf("%s 缺 %s", language, key)
 				}
+			}
+		}
+		for _, edition := range outreach.Editions() {
+			if said["briefing.note."+string(edition)] == "" {
+				t.Errorf("%s 缺 %s", language, edition)
 			}
 		}
 		for _, route := range outreach.Routes {
@@ -357,5 +407,169 @@ func TestAcknowledgeOutreach(t *testing.T) {
 	}
 	if got := look()[2]; got != "true waiting 等你应 true <nil> true "+start {
 		t.Errorf("看过不算应：%s", got)
+	}
+}
+
+// scriptedBriefings 是照本子给的简报。
+type scriptedBriefings struct {
+	shown briefing.Shown
+	asked []string
+}
+
+func (s *scriptedBriefings) Current(_ context.Context, person string, edition outreach.Edition, language string) (briefing.Shown, error) {
+	if !slices.Contains(outreach.Editions(), edition) {
+		return briefing.Shown{}, briefing.ErrUnknownEdition
+	}
+	s.asked = append(s.asked, person+" "+string(edition)+" "+language)
+	s.shown.Edition = edition
+	return s.shown, nil
+}
+
+func (s *scriptedBriefings) MoreNote(_ string, section briefing.Section) string {
+	if section.More == 0 {
+		return ""
+	}
+	return fmt.Sprintf("还有 %d 件", section.More)
+}
+
+// 临时安静、简报的设置：都由服务端给（写好的一句、几个可选的时间、能定的范围）；写错的指到那一项；没开简报的服务端没有那两份。
+func TestQuietForAWhileAndBriefingSettings(t *testing.T) {
+	f := newChatFixtureWith(t, echoModel{}, nil, func(options *Options) { options.Briefings = &scriptedBriefings{} })
+	owner := f.adminKey.AccessToken
+	call := func(method, body string) (int, map[string]any) {
+		t.Helper()
+		return f.call(t, method, "/api/v1/me/outreach-settings", owner, body, "Accept-Language", "zh")
+	}
+	status, body := call("GET", "")
+	options := body["quiet_until_options"].([]any)
+	if status != 200 || body["quiet_until"] != nil || body["quiet_until_label"] != nil || len(options) != 4 || len(body["briefings"].([]any)) != 2 {
+		t.Fatalf("没定过：%d %v", status, body)
+	}
+	for _, option := range options {
+		option := option.(map[string]any)
+		until, err := time.Parse(time.RFC3339, option["quiet_until"].(string))
+		if ahead := time.Until(until); err != nil || ahead <= 0 || ahead > outreach.MaxSilence || !strings.Contains(option["label"].(string), until.Local().Format("15:04")) {
+			t.Errorf("可选的时间：%v", option)
+		}
+	}
+	morning := body["briefings"].([]any)[0].(map[string]any)
+	if morning["edition"] != "morning" || morning["label"] != "早上的简报" || morning["note"] == "" || morning["enabled"] != true || morning["time"] != "07:00" ||
+		morning["default_time"] != "07:00" || morning["earliest"] != "04:00" || morning["latest"] != "11:30" || morning["is_default"] != true {
+		t.Errorf("早上那份：%v", morning)
+	}
+	alertsOf := func(body map[string]any) string {
+		var out []any
+		for _, briefing := range body["briefings"].([]any) {
+			out = append(out, briefing.(map[string]any)["phone_alert"])
+		}
+		return mustJSON(out)
+	}
+	alerts := map[string]string{} // 手机弹的那一条：早上那份才有，每种语言各有各的字
+	for _, language := range []string{"zh", "ja", "en"} {
+		_, body := f.call(t, "GET", "/api/v1/me/outreach-settings", owner, "", "Accept-Language", language)
+		alerts[alertsOf(body)] = language
+		if alert, ok := body["briefings"].([]any)[0].(map[string]any)["phone_alert"].(map[string]any); !ok || alert["title"] == "" || alert["body"] == "" {
+			t.Errorf("%s 手机弹的那一条：%v", language, alert)
+		}
+	}
+	if len(alerts) != 3 || !strings.HasSuffix(alertsOf(body), `},null]`) {
+		t.Errorf("手机弹的那一条：%v", alerts)
+	}
+	until := time.Now().Add(90 * time.Minute).UTC().Truncate(time.Second)
+	status, body = call("PATCH", `{"quiet_until":"`+until.Format(time.RFC3339)+`","briefings":[{"edition":"morning","time":"06:30"},{"edition":"evening","enabled":false}]}`)
+	briefings := body["briefings"].([]any)
+	if status != 200 || body["quiet_until"] != until.Format(time.RFC3339) || !strings.Contains(body["quiet_until_label"].(string), "提醒照响") || briefings[0].(map[string]any)["time"] != "06:30" ||
+		briefings[1].(map[string]any)["enabled"] != false || briefings[1].(map[string]any)["time"] != "21:00" || body["quiet_hours"].(map[string]any)["is_default"] != true {
+		t.Errorf("改了以后：%d %v", status, body)
+	}
+	_, body = call("PATCH", `{"kinds":[{"kind":"briefing","route":"speak"}]}`) // 走哪条路只管家里
+	if shown := alertsOf(body); shown == "[null,null]" {
+		t.Errorf("改了走哪条路，手机照弹：%s", shown)
+	}
+	if _, body = call("PATCH", `{"briefings":[{"edition":"morning","enabled":false}]}`); alertsOf(body) != "[null,null]" {
+		t.Errorf("关掉早上那份，手机不弹：%s", alertsOf(body))
+	}
+	if status, body = call("PATCH", `{"end_quiet":true,"briefings":[{"edition":"evening","use_default":true}]}`); status != 200 || body["quiet_until"] != nil ||
+		body["briefings"].([]any)[1].(map[string]any)["is_default"] != true {
+		t.Errorf("提前结束、回到默认：%d %v", status, body)
+	}
+	later := time.Now().Add(25 * time.Hour).UTC().Format(time.RFC3339)
+	for body, pointer := range map[string]string{
+		`{"quiet_until":"2020-01-01T00:00:00Z"}`:                                                    "#/quiet_until",
+		`{"quiet_until":"` + later + `"}`:                                                           "#/quiet_until",
+		`{"quiet_until":"` + until.Format(time.RFC3339) + `","end_quiet":true}`:                     "#/end_quiet",
+		`{"briefings":[{"edition":"noon","enabled":true}]}`:                                         "#/briefings/0/edition",
+		`{"briefings":[{"edition":"morning"}]}`:                                                     "#/briefings/0/enabled",
+		`{"briefings":[{"edition":"morning","time":"07:00","use_default":true}]}`:                   "#/briefings/0/use_default",
+		`{"briefings":[{"edition":"evening","enabled":true},{"edition":"morning","time":"13:00"}]}`: "#/briefings/1/time",
+		`{"briefings":[{"edition":"morning","enabled":true},{"edition":"morning","time":"08:00"}]}`: "#/briefings/1/edition",
+	} {
+		status, problem := call("PATCH", body)
+		if data, _ := json.Marshal(problem["errors"]); status != 400 || !strings.Contains(string(data), `"`+pointer+`"`) {
+			t.Errorf("%s：%d %s", body, status, data)
+		}
+	}
+	without := newChatFixture(t)
+	if _, body := without.call(t, "GET", "/api/v1/me/outreach-settings", without.adminKey.AccessToken, ""); len(body["briefings"].([]any)) != 0 {
+		t.Errorf("没开简报：%v", body["briefings"])
+	}
+	if status, _ := without.call(t, "GET", "/api/v1/briefings/morning", without.adminKey.AccessToken, ""); status != 501 {
+		t.Errorf("没开简报：%d", status)
+	}
+}
+
+// 取简报：几节、每行去哪、还有几件、哪天的、主对话里的哪一条；都没有时有一句；没有的一份 404；取的是自己的。
+func TestGetBriefing(t *testing.T) {
+	briefings := &scriptedBriefings{}
+	f := newChatFixtureWith(t, echoModel{}, nil, func(options *Options) { options.Briefings = briefings })
+	start := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
+	briefings.shown = briefing.Shown{Day: time.Date(2026, 12, 23, 0, 0, 0, 0, time.Local), Title: "早上的简报", OutreachID: "briefing-2026-12-23-morning", Current: true, Sections: []briefing.Section{
+		{Kind: briefing.SectionSchedule, Label: "今天的安排", More: 2, Lines: []briefing.Line{{Text: "10:00 看牙医", Target: brain.OutreachTarget{Screen: outreach.ScreenCalendarEvent, ID: "ev1", OccurrenceStart: start}}}},
+		{Kind: briefing.SectionWeather, Label: "天气", Lines: []briefing.Line{{Text: "要带伞，降水概率 70%"}}},
+	}}
+	get := func(edition string) (int, map[string]any) {
+		t.Helper()
+		return f.call(t, "GET", "/api/v1/briefings/"+edition, f.adminKey.AccessToken, "", "Accept-Language", "zh")
+	}
+	status, body := get("morning")
+	const want = `{"current":true,"date":"2026-12-23","edition":"morning","empty_note":null,"outreach_id":"briefing-2026-12-23-morning","refresh_after_seconds":null,"sections":[` +
+		`{"kind":"schedule","label":"今天的安排","lines":[{"target":{"briefing_edition":null,"event_id":"ev1","occurrence_start":"2026-12-23T01:00:00Z","research_task_id":null,"screen":"calendar_event","todo_id":null},"text":"10:00 看牙医"}],"more_note":"还有 2 件"},` +
+		`{"kind":"weather","label":"天气","lines":[{"target":null,"text":"要带伞，降水概率 70%"}],"more_note":null}],"state_note":null,"title":"早上的简报"}`
+	if got := mustJSON(body); status != 200 || got != want {
+		t.Errorf("%d\n%s\n应是\n%s", status, got, want)
+	}
+	if !slices.Equal(briefings.asked, []string{"主人 morning zh"}) {
+		t.Errorf("取的是 %q", briefings.asked)
+	}
+	briefings.shown = briefing.Shown{Day: time.Date(2026, 12, 23, 0, 0, 0, 0, time.Local), Title: "晚上的简报", EmptyNote: "明天没有要特别说的", StateNote: "21:00 出"}
+	if status, body := get("evening"); status != 200 || body["outreach_id"] != nil || body["empty_note"] != "明天没有要特别说的" || body["current"] != false || body["state_note"] != "21:00 出" || len(body["sections"].([]any)) != 0 {
+		t.Errorf("都没有：%d %v", status, body)
+	}
+	briefings.shown.Issuing = true
+	if _, body := get("morning"); body["refresh_after_seconds"] != 3.0 || body["outreach_id"] != nil {
+		t.Errorf("正在出：%v", body)
+	}
+	if status, _ := get("noon"); status != 404 {
+		t.Errorf("没有的一份：%d", status)
+	}
+	if status, _ := f.call(t, "GET", "/api/v1/briefings/morning", "", ""); status != 401 {
+		t.Errorf("没登录：%d", status)
+	}
+}
+
+// 临时安静给他选的「到早上」：安静时段今天的结束还没到就是今天，过了的是明天；怎么都有这一项，都不超过一天。
+func TestQuietUntilMorning(t *testing.T) {
+	server := &Server{opts: Options{Phrases: phrasesOf(t)}, texts: textsOf(t)}
+	view := outreach.View{Quiet: outreach.QuietView{Start: 23 * time.Hour, End: 7*time.Hour + 30*time.Minute}}
+	for now, want := range map[string]string{"23 00:00": "23 07:30", "23 01:20": "23 07:30", "23 07:29": "23 07:30", "23 07:30": "24 07:30", "23 12:00": "24 07:30", "23 23:59": "24 07:30"} {
+		at, err := time.ParseInLocation("2006-01-02 15:04", "2026-12-"+now, time.Local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		options := server.quietOptions("zh", view, at)
+		last := options[len(options)-1]
+		if got := last.QuietUntil.Local().Format("02 15:04"); len(options) != 4 || got != want || !strings.HasPrefix(last.Label, "到早上（") {
+			t.Errorf("%s：%d 项，到早上是 %s，应是 %s（%s）", now, len(options), got, want, last.Label)
+		}
 	}
 }
