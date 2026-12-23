@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.37.0
+ * OpenAPI spec version: 0.38.0
  */
 
 export interface Limits {
@@ -44,6 +44,8 @@ export interface Limits {
   memory_import_max_chars?: number;
   /** 搬过来的草稿几天没点头就删（0.37.0） */
   memory_import_keep_days?: number;
+  /** 一天最多替你发几封邮件（sendMail，0.38.0）；到了回 409。没开发邮件的服务端没有这一项 */
+  mail_daily_max?: number;
   /** 每人最多几条固定支出（0.36.0；停了的也算）；满了 createFixedCost 回 409。没开记账的服务端没有这一项 */
   fixed_costs_max?: number;
   /** 每个账号最多接几个外部服务（addConnector，0.33.0）；接满了回 409，`detail` 写明原因 */

@@ -124,6 +124,23 @@ func (r *RemoteConnection) Call(ctx context.Context, name string, arguments map[
 	})
 }
 
+// CallOnce 调用一个会改东西的工具，只发一次，连都没连上时也不重试。请求发出去以后没等到对方回答的（断线、等太久、网关出错）一律是
+// brain.ErrOutcomeUnknown；别的错误都是确定没做：没连上，或者对方回答了说不行。
+func (r *RemoteConnection) CallOnce(ctx context.Context, name string, arguments map[string]any) (string, error) {
+	server, err := r.Connected(ctx)
+	if err != nil {
+		return "", fmt.Errorf("连不上 %s: %w", r.spec.Name, err)
+	}
+	text, err := server.CallKnown(ctx, name, arguments)
+	if connectionFailed(ctx, err) {
+		r.drop(server)
+	}
+	if err != nil && !answered(err) {
+		return "", fmt.Errorf("%w（%w）", brain.ErrOutcomeUnknown, err)
+	}
+	return text, err
+}
+
 // ErrNotAuthorized 是授权没过：服务在处理之前就拒绝了（401 / 403），或者没有能用的授权、请求没发出去。什么都没做，重连也没用。
 var ErrNotAuthorized = errors.New("服务没收下授权")
 

@@ -38,6 +38,7 @@ import (
 	"github.com/bukahou/haro/internal/memoryimport"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/outgoingmail"
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/profile"
 	"github.com/bukahou/haro/internal/quiethours"
@@ -237,6 +238,7 @@ type tooling struct {
 	reach         *outreach.Service        // 走哪条路去找主人：提醒、催、调查查完了都经它
 	preferences   *outreach.Settings       // 每个账号怎么找他（安静时段、每一类走哪条路）
 	connectors    *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
+	mail          *outgoingmail.Service    // 替主人发邮件；没开时为 nil
 	expenses      *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
 	ledgerCare    *ledgercare.Service      // 记账替主人操心的那几件事；没开记账、没有账号库时为 nil
 	// closed 是库打不开、单独关掉的几块（上面对应的那个字段是 nil）
@@ -418,6 +420,12 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		}
 		builtins = append(builtins, tools.OutreachTools(kit.preferences, ringing, time.Now, logger))
 	}
+	if err := openMail(ctx, settings, &kit, logger); err != nil {
+		return kit, err
+	}
+	if kit.mail != nil {
+		builtins = append(builtins, tools.MailTools(kit.mail, time.Local, logger))
+	}
 	if sources := kit.changeSources(settings); len(sources) > 0 {
 		builtins = append(builtins, tools.ChangeTools(changes.NewBook(sources...), time.Local, logger))
 	}
@@ -434,10 +442,19 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 				return kit, err
 			}
 		}
+		if kit.mail != nil {
+			if err := offerMail(box, &kit); err != nil {
+				return kit, err
+			}
+		}
 		kit.toolbox = box
 	}
 	if err := openConnectors(ctx, settings, deps, &kit, logger, shutdown); err != nil {
 		return kit, err
+	}
+	if kit.mail != nil { // 关停时先等正在发的发完，再关连接器
+		shutdown.add("发邮件", kit.mail.Close)
+		shutdown.background("清没发出去的邮件", func() { heldFor(ctx, deps.cleanupHold, func() { kit.mail.Run(ctx) }) })
 	}
 	return kit, nil
 }
@@ -489,6 +506,9 @@ func openConnectors(ctx context.Context, settings config.ServerSettings, deps se
 		for _, spec := range kit.toolbox.Specs() {
 			reserved = append(reserved, spec.Name)
 		}
+		if kit.mail != nil { // 只给一部分人的，不在上面那份清单里
+			reserved = append(reserved, tools.MailToolNames...)
+		}
 	}
 	public := strings.TrimRight(settings.AppPublicURL, "/")
 	credentials := map[string]connectors.Credentials{}
@@ -497,7 +517,7 @@ func openConnectors(ctx context.Context, settings config.ServerSettings, deps se
 	}
 	service, err := connectors.Open(ctx, connectors.Options{DB: settings.ConnectorsDB, Key: settings.ConnectorKeyBytes(),
 		CallbackURL: public + appserver.ConnectorCallbackPath, ClientMetadataURL: public + appserver.ConnectorMetadataPath,
-		ClientURI: settings.AppWebURL, Credentials: credentials, Client: deps.httpClient, Reserved: reserved,
+		ClientURI: settings.AppWebURL, Credentials: credentials, Sending: settings.SendsMail(), Client: deps.httpClient, Reserved: reserved,
 		Logger: logger.With("component", "connectors")})
 	if err := kit.closeIfUnreadable(appapi.UnavailableFeatureConnectors, err, logger); err != nil {
 		return err

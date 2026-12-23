@@ -57,6 +57,8 @@ type turnRecord struct {
 	startedAt time.Time // 主人这句话的时间（历史里每一轮标的时间）
 	// voiceVerified：这句话的声纹认出了登记过的人（确认闸只让这样的人发起、确认会破坏的操作）
 	voiceVerified bool
+	// voiceSure：而且这次醒着期间有一句确实像他：确认危险的操作时才要（叫醒时的门槛低，登记的人多了可能认错人）
+	voiceSure bool
 	// endConversation：模型调用了 end_conversation（主人要结束这次对话）：这一轮说完，终端播完就休眠
 	endConversation bool
 	question        string       // 主人的原话（不含每轮附带的情况说明）
@@ -120,9 +122,10 @@ type toolRound struct {
 	frameShown bool              // 这一段把摄像头画面直接交给了模型（历史里只留一句「当时看了画面」）
 	cards      map[string]Card   // 按调用编号：这次调用在聊天里出的卡片（记在历史里那次结果上）
 	changes    map[string][]ChangeRef
-	receipts   map[string]Card // 按调用编号：这次调用交的小票
-	memoryPage map[string]bool // 按调用编号：这次调用出了记忆页的入口
-	cited      *Citations      // 调用前说的话里的引用
+	receipts   map[string]Card     // 按调用编号：这次调用交的小票
+	memoryPage map[string]bool     // 按调用编号：这次调用出了记忆页的入口
+	mails      map[string]*MailRef // 按调用编号：这次调用起草、改了哪一封邮件
+	cited      *Citations          // 调用前说的话里的引用
 }
 
 func newTurnRecord(question string) *turnRecord {
@@ -173,6 +176,13 @@ func (r *turnRecord) attachCard(round int, call ToolCall, card Card) {
 			r.rounds[round].receipts = map[string]Card{}
 		}
 		r.rounds[round].receipts[call.ID] = card
+		return
+	}
+	if card.Kind == CardMail {
+		if r.rounds[round].mails == nil {
+			r.rounds[round].mails = map[string]*MailRef{}
+		}
+		r.rounds[round].mails[call.ID] = &card.Mail
 		return
 	}
 	if card.Kind == CardMemory {
@@ -253,6 +263,7 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 			}
 			message := ChatMessage{Role: RoleTool, ToolName: call.Name, ToolCallID: call.ID, Text: result, Changes: round.changes[call.ID],
 				Receipt: round.receipts[call.ID].ReceiptID, ReceiptAgain: round.receipts[call.ID].Again, MemoryPage: round.memoryPage[call.ID],
+				Mail:    round.mails[call.ID],
 				Changed: r.changed[call.ID]}
 			if card, ok := round.cards[call.ID]; ok {
 				message.Card = &card

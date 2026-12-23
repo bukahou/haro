@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.37.0
+ * OpenAPI spec version: 0.38.0
  */
 
 /**
@@ -29,7 +29,8 @@
  * sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没有资料可列的回答没有）。是引用到的还是只是看过的，见 `sources_kind`；
  * receipt = 交了一张小票（只给在 `blocks` 里写了 receipt 的，0.32.0）；
  * outreach = 这一轮是 haro 来找你的（只给在 `blocks` 里写了 outreach 的，0.33.0），说的话是后面的 text 块；
- * memory = 记忆页的入口（只给在 `blocks` 里写了 memory 的，0.37.0）
+ * memory = 记忆页的入口（只给在 `blocks` 里写了 memory 的，0.37.0）；
+ * mail = 起草、改了一封邮件（只给在 `blocks` 里写了 mail 的，0.38.0）
  */
 export type ReplyBlockType = typeof ReplyBlockType[keyof typeof ReplyBlockType];
 
@@ -44,4 +45,5 @@ export const ReplyBlockType = {
   receipt: 'receipt',
   outreach: 'outreach',
   memory: 'memory',
+  mail: 'mail',
 } as const;

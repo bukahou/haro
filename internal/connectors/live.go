@@ -45,6 +45,13 @@ func (s *Service) connectionFor(connector Connector) *tools.RemoteConnection {
 		live.lastUsed = s.now()
 		return live.connection
 	}
+	connection := tools.NewRemoteConnection(s.specLocked(connector), nil, s.logger)
+	s.live.byID[connector.ID] = &liveConnection{connection: connection, lastUsed: s.now()}
+	return connection
+}
+
+// specLocked 是连这个连接器的服务的设置，带上它的授权（同一个连接器的几条连接共用一份令牌）。调用方拿着 s.live.mu。
+func (s *Service) specLocked(connector Connector) tools.ServerSpec {
 	spec := tools.ServerSpec{Name: connector.Title(), URL: connector.URL, Client: s.clientFor(connector)}
 	if connector.auth.required() {
 		keeper, ok := s.live.tokens[connector.ID]
@@ -54,9 +61,7 @@ func (s *Service) connectionFor(connector Connector) *tools.RemoteConnection {
 		}
 		spec.Authorization, spec.Client = keeper, watched(spec.Client, keeper)
 	}
-	connection := tools.NewRemoteConnection(spec, nil, s.logger)
-	s.live.byID[connector.ID] = &liveConnection{connection: connection, lastUsed: s.now()}
-	return connection
+	return spec
 }
 
 // watched 是看着刚换来的令牌收没收下的客户端（不改原来的）。

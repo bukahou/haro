@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.37.0
+ * OpenAPI spec version: 0.38.0
  */
 import type { ConnectorStatus } from './connectorStatus';
 import type { ConnectorTool } from './connectorTool';
@@ -40,6 +40,8 @@ export interface Connector {
   status_note?: string;
   /** 工具没有列全的说明（按 Accept-Language，直接显示）；全列出来了的没有这一项 */
   tools_note?: string;
+  /** 接的时候只同意了读、还不能替你发邮件：说明要重新接入一次（authorizeConnector），直接显示（0.38.0）；能发的、不管发信的没有这一项 */
+  send_note?: string;
   /** 最近一次接好（授权完）的时间 */
   connected_at?: string;
   /** haro 上次用它的工具的时间（0.33.0；没用成的也算用过）；从来没用过的、0.33.0 之前用的没有这一项 */

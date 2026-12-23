@@ -74,6 +74,8 @@ const (
 	PhraseTerminalNotPaired = "terminal_not_paired"
 	// 要主人确认的操作念给他听：{action}（工具说明）、{items}（动哪几条）；几条一起时还有 {count}
 	PhraseConfirmAction  = "confirm_action"
+	PhraseConfirmInApp   = "confirm_in_app"           // {action}、{items}：这件事要主人自己在 App 里点
+	PhraseCapRaiseInApp  = "confirm_cap_raise_in_app" // {raise}：提高上限要在 App 里点
 	PhraseConfirmActions = "confirm_actions"
 	// 要确认的一条怎么写（App 的卡片、念给主人听共用）：日期（{year} {month} {day}）、金额、重复的动到哪、外部服务的名字和工具、
 	// 参数的名字、太长的截短（{text} {total}）、一条里几项之间、几条之间的分隔
@@ -293,7 +295,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseOverHardMonthly,
 	PhraseHardAdminOnly, PhraseHardClosed, PhraseHardUnavailable, PhraseHardThinkingTimeout, PhraseHardNoAnswer, PhraseOverMonthlyInHard, PhraseHardSwitchCost,
 	PhraseSpendingEstimated, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, PhraseTerminalNotPaired, toolLabelFallback,
-	PhraseConfirmAction, PhraseConfirmActions, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
+	PhraseConfirmAction, PhraseConfirmActions, PhraseConfirmInApp, PhraseCapRaiseInApp, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
 	PhraseRepeatMonthDays, PhraseRepeatMonthDay, PhraseRepeatMonthLast, PhraseLedgerBiggestFew, PhraseLedgerItemOn, PhraseLedgerUnrecorded, PhraseLedgerMissedDays, PhraseLedgerMissedMore,

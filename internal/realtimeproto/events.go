@@ -196,10 +196,12 @@ type InputAudioTranscriptionCompleted struct {
 	// SpeakerCheckFailed：开着声纹，但这句算不出声纹（SpeakerChecked 为 false、Speaker 为空）。和没开声纹不是一回事，
 	// 收到的一方自己决定怎么处理
 	SpeakerCheckFailed bool
-	Language           string // 识别出的语种（例如 zh、ja、en）；不知道时为空
-	Wake               bool   // 这句话里叫了唤醒词（叫醒后的第一句）
-	BargeIn            bool   // 这句话是在 haro 说话时打断说的（开头可能混着回声）
-	AudioMs            int64  // 这句话的音频有多长（毫秒）
+	// SpeakerSure：这次醒着期间，至少有一句（或者唤醒词）确实像 Speaker：叫醒的门槛低，确认危险的操作时才要它。认出了人、还没有这样一句时为 false
+	SpeakerSure bool
+	Language    string // 识别出的语种（例如 zh、ja、en）；不知道时为空
+	Wake        bool   // 这句话里叫了唤醒词（叫醒后的第一句）
+	BargeIn     bool   // 这句话是在 haro 说话时打断说的（开头可能混着回声）
+	AudioMs     int64  // 这句话的音频有多长（毫秒）
 }
 
 // ResponseOutputAudioTranscriptDelta 是接下来那段音频对应的文字（一次一整句，在这句的第一块音频之前发）。

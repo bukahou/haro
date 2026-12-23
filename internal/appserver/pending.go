@@ -64,6 +64,9 @@ func (s *Server) pendingSources() []pendingSource {
 	if s.opts.Registry != nil {
 		sources = append(sources, terminalsToApprove{s})
 	}
+	if s.opts.Mail != nil {
+		sources = append(sources, mailsToSend{s})
+	}
 	sources = append(sources, accountsToApprove{s})
 	if s.opts.Expenses != nil || s.closed(appapi.UnavailableFeatureExpenses) {
 		sources = append(sources, receiptsToHandle{s})

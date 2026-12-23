@@ -336,6 +336,10 @@
               "type": "boolean",
               "description": "开着声纹，但这句算不出声纹（这时 speaker_checked 为 false、speaker 为空）：和没开声纹不是一回事"
             },
+            "speaker_sure": {
+              "type": "boolean",
+              "description": "这次醒着期间至少有一句确实像 speaker：确认危险的操作时才要它"
+            },
             "language": {
               "type": "string",
               "description": "识别出的语种，例如 zh、ja、en"

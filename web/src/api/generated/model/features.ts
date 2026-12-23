@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.37.0
+ * OpenAPI spec version: 0.38.0
  */
 
 /**
@@ -29,4 +29,6 @@
 export interface Features {
   /** 连接器（服务端设了加密授权用的密钥才开；开着但库打不开时照样是 true，接口回 503 feature_unavailable） */
   connectors: boolean;
+  /** 替你发邮件（0.38.0）；没有这一项、false = 没开，不显示入口 */
+  mail?: boolean;
 }

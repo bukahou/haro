@@ -34,6 +34,7 @@ type transcriptionJob struct {
 	wake, bargeIn  bool          // 叫醒后的第一句；在 haro 说话时打断说的
 	audio          time.Duration // 这句话多长
 
+	speakerSure        bool // 这次醒着期间有一句确实像他（realtimeproto.InputAudioTranscriptionCompleted.SpeakerSure）
 	speakerCheckFailed bool // 开着声纹、这句却算不出声纹（声纹的第三种结果，和没比对分开）
 
 	pictures []Picture  // 打字会话：这句带的图片
@@ -164,6 +165,7 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	// 画面不直接附在这句话上：模型需要看时调用 look_at_camera，闲聊时手里就没有画面
 	record := newTurnRecord(job.text)
 	record.voiceVerified = job.speakerChecked && s.parts.Residents.verified(job.speaker)
+	record.voiceSure = record.voiceVerified && job.speakerSure
 	s.useConnectorsOf(speaker, record.voiceVerified) // 连接器的工具只给声纹认出的本人（系统提示词里的工具介绍跟着这一轮的清单）
 	record.lookup, record.decision, record.revision = job.lookup, job.decision, job.revision
 	record.extraNotes = s.wakeNotes(job)

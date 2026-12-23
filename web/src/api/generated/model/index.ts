@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.37.0
+ * OpenAPI spec version: 0.38.0
  */
 
 export * from './acceptLanguageParameter';
@@ -133,6 +133,7 @@ export * from './fixedCostRecord';
 export * from './fixedCostState';
 export * from './forbiddenResponse';
 export * from './foundTurn';
+export * from './getMailParams';
 export * from './getOverviewParams';
 export * from './getPrivacyPolicyParams';
 export * from './hardSpending';
@@ -150,6 +151,7 @@ export * from './listAnswerTiersParams';
 export * from './listChangesParams';
 export * from './listExpensesParams';
 export * from './listHolidaysParams';
+export * from './listMailsParams';
 export * from './listNotesParams';
 export * from './listOccurrencesParams';
 export * from './listOutreachParams';
@@ -159,6 +161,15 @@ export * from './listTodosState';
 export * from './listTurnsParams';
 export * from './listTurnVersionsParams';
 export * from './listWatchChecksParams';
+export * from './mail';
+export * from './mailAddress';
+export * from './mailEdit';
+export * from './mailList';
+export * from './mailMark';
+export * from './mailRecipient';
+export * from './mailReplyTo';
+export * from './mailState';
+export * from './mailVersion';
 export * from './me';
 export * from './memoryAttention';
 export * from './memoryAuto';

@@ -157,6 +157,7 @@ func (s *Service) finish(ctx context.Context, connector Connector, state string,
 		}
 		return ResultFailed
 	}
+	connector.auth.Granted = grantedScopes(token, connector.auth.Scopes)
 	if token.RefreshToken == "" {
 		log.Warn("对方没给刷新令牌：访问令牌过期后要重新接入")
 	}
@@ -176,6 +177,14 @@ func (s *Service) finish(ctx context.Context, connector Connector, state string,
 	}
 	log.Info("连接器接好了")
 	return ResultConnected
+}
+
+// grantedScopes 是主人真的同意了的权限：同意页上能一项一项去掉，对方在 scope 里写明给了哪些；没写的就是申请的全给了（RFC 6749 §5.1）。
+func grantedScopes(token *oauth2.Token, requested []string) []string {
+	if scope, _ := token.Extra("scope").(string); strings.TrimSpace(scope) != "" {
+		return strings.Fields(scope)
+	}
+	return requested
 }
 
 // checkIssuer 按 RFC 9207 核对回调里的 iss：授权服务器声明会带时必须带、而且对得上；没声明却带了，也要对得上。

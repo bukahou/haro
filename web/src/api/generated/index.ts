@@ -6,6 +6,7 @@ export * from './changes/changes';
 export * from './connectors/connectors';
 export * from './conversations/conversations';
 export * from './expenses/expenses';
+export * from './mails/mails';
 export * from './me/me';
 export * from './memory/memory';
 export * from './outreach/outreach';

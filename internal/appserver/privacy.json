@@ -130,6 +130,7 @@
         "network": "网络服务（{hosts}）：App 和网页的流量经过它转到运营者的服务器，它能看到经过的内容。"
       },
       "recipients_none": "按运营者现在的设置，haro 不把数据交给外部服务。",
+      "mail_sending": "haro 可以替你起草邮件。只有你在 App 里看过收件人、主题、全文，点了「发送」才会发出去，每次都要点。申请「发信」这一项只为了这个，用它读不了、删不了、改不了你的信。起草的内容由云端模型写；发过的邮件（收件人、主题、正文、时间）在 haro 里留一份，你可以查看、删除，删了不影响邮箱里的。没发出去的草稿最多留 {unsent_days} 天。",
       "todos_kept": "删掉的要办的事只是收起来，现在不会彻底删除。",
       "todos_purged": "删掉的要办的事也一样：留 {removed_keep_days} 天，之后彻底删除。",
       "contact": "如需查询、更正或删除你的数据，或对本政策有疑问，请发邮件至 {email}。",
@@ -264,6 +265,7 @@
         "network": "ネットワークサービス（{hosts}）：アプリとウェブ版の通信はここを経由して運営者のサーバーに届きます。通過する内容を見ることができます。"
       },
       "recipients_none": "運営者の現在の設定では、haro はデータを外部サービスに渡しません。",
+      "mail_sending": "haro はメールの下書きを代わりに書けます。送信されるのは、アプリで宛先・件名・本文を確かめて「送信」を押したときだけで、毎回押す必要があります。「送信」の許可はこのためだけに使い、この許可でメールを読んだり、削除・変更したりはできません。下書きはクラウドのモデルが書きます。送信したメール（宛先、件名、本文、日時）は haro にも残り、確認・削除できます。削除してもメールサービス側のメールはそのままです。送信しなかった下書きは最長 {unsent_days} 日で削除します。",
       "todos_kept": "削除した「やること」は表示から外れるだけで、今のところ完全には削除されません。",
       "todos_purged": "削除した「やること」も同じく {removed_keep_days} 日後に完全に削除します。",
       "contact": "データの確認・訂正・削除のご依頼や、このポリシーについてのご質問は {email} までメールでご連絡ください。",
@@ -398,6 +400,7 @@
         "network": "Network service ({hosts}): traffic from the app and the web version passes through it to the operator's server, and it can see what passes through."
       },
       "recipients_none": "With the operator's current settings, haro does not send data to outside services.",
+      "mail_sending": "haro can draft mail for you. It is sent only when you have looked at the recipients, subject and full text in the app and tapped “Send”, every time. The permission to send is used only for this; it cannot be used to read, delete or change your mail. Drafts are written by the cloud model. haro keeps a copy of what was sent (recipients, subject, text, time); you can view and delete it, which does not affect your mailbox. Drafts that were never sent are kept for at most {unsent_days} days.",
       "todos_kept": "To-dos you delete are only put away; for now they are not permanently deleted.",
       "todos_purged": "To-dos you delete are likewise permanently deleted after {removed_keep_days} days.",
       "contact": "To access, correct or delete your data, or with any questions about this policy, email {email}.",

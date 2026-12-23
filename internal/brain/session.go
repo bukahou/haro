@@ -127,6 +127,8 @@ type Session struct {
 	// lastSpeaker 是这次醒着期间（这条连接上）最近一句认出来的人：算不出声纹的那句沿用他的对话（不算声纹确认）；
 	// 识别流回复睡着了（对话窗口结束）时清掉
 	lastSpeaker string
+	// unsure 是因为声音不够像、没确认成过一次的几件（见 heardUnsure）；睡着时清掉
+	unsure map[confirmationKey]bool
 	// visitor 是现在这位访客的对话（只在内存里）；visitorVoice 是他的声纹名：换了一位、睡着了就丢掉，不能让下一位问出来
 	visitor      *Conversation
 	visitorVoice string

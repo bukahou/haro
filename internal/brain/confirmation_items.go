@@ -237,6 +237,14 @@ func (p Phrases) confirmationQuestion(language, tool string, items []ActionItem)
 		"count": strconv.Itoa(len(items)), "items": p.itemsLine(language, items)})
 }
 
+// confirmInApp 告诉主人这件事要他自己在 App 里点。
+func (p Phrases) confirmInApp(language, tool string, items []ActionItem) string {
+	if tool == RaiseMonthlyCapTool && len(items) == 1 {
+		return p.Say(language, PhraseCapRaiseInApp, map[string]string{"raise": items[0].Amount.Rounded(), PhraseCurrency: items[0].Amount.Currency})
+	}
+	return p.Say(language, PhraseConfirmInApp, map[string]string{"action": p.ToolLabel(language, ToolCall{Name: tool}, ""), "items": p.itemsLine(language, items)})
+}
+
 // itemsLine 把几条连成一行（短的写法）。
 func (p Phrases) itemsLine(language string, items []ActionItem) string {
 	comma := p.Say(language, PhraseItemComma, nil)

@@ -39,6 +39,7 @@ const (
 	blockFixedCost  = "change_fixed_cost" // 固定支出
 	blockReceipt    = "receipt"           // 对话里交的小票
 	blockMemory     = "memory"            // 记忆页的入口
+	blockMail       = "mail"              // 起草的邮件
 )
 
 // contractKinds 是契约里有的几类改动，各自要在 blocks 里写哪个值才给卡片。这里没有的（还没写进契约）一律不给。

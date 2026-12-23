@@ -9,12 +9,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/conversationstore"
+	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/realtimeproto"
 )
 
@@ -442,5 +444,89 @@ func TestChangedContentShowsANewCard(t *testing.T) {
 	}
 	if record, _, _ := store.LoadConversation("主人", "t1"); len(cardsIn(record)) != 2 {
 		t.Errorf("历史里两张都在：%+v", cardsIn(record))
+	}
+}
+
+// 家里确认危险的操作，声音要够像：这次醒着还没有一句确实像他的，第一次请他再说一次，再不够就请他去 App 里点，都没有做；后来有一句够像了就能确认。
+// 平时说话、提出要删的那句都不受影响。
+func TestConfirmingNeedsASureVoice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conversations.db")
+	book, _ := openBookAt(t, path)
+	box := newMemoryBox("对花生过敏")
+	k, model := homeTalker(t, book, box, append(afterMail(forgetIDs(1), "好。"), confirmCall("act_1"), braintest.Say("再说一次。"), confirmCall("act_1"), braintest.Say("去 App 里点。"),
+		confirmCall("act_1"), braintest.Say("好了。"))...)
+	unsure := func(text string) string {
+		t.Helper()
+		return braintest.Transcript(braintest.Ask(t, k.session, k.stream, braintest.Utterance{Text: text, Speaker: "主人", SpeakerChecked: true, Unsure: true}))
+	}
+	if spoken := unsure("念一下邮件"); !strings.HasSuffix(spoken, "「对花生过敏」。要做吗？") {
+		t.Fatalf("提出来的时候和以前一样：%q", spoken)
+	}
+	for i, want := range []string{"再清楚地说一次", "App 的「等你处理」里点"} {
+		unsure("好")
+		if result := toolResultOf(t, model.Requests()[4+2*i]); len(box.done()) != 0 || result["status"] != "refused" || !strings.Contains(fmt.Sprint(result["note"]), want) {
+			t.Fatalf("第 %d 次不够像：%v %v", i+1, box.done(), result)
+		}
+	}
+	k.owner("好，把它忘掉吧")
+	if got := box.done(); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("够像了：%v", got)
+	}
+}
+
+// serviceBox 是外部服务的一个要确认的工具，和提高月上限。
+type serviceBox struct{ calls atomic.Int32 }
+
+func (b *serviceBox) SpecsFor(string) []brain.ToolSpec {
+	return []brain.ToolSpec{{Name: "shop_order", Title: "下单", Parameters: []byte(`{"type":"object"}`), RequiresConfirmation: true, ConfirmInApp: true, Service: "网店", ServiceTool: "order"}}
+}
+func (b *serviceBox) CallFor(ctx context.Context, person string, call brain.ToolCall) (string, error) {
+	if _, err := brain.RequireConfirmation(ctx, call.Name, person); err != nil {
+		return "", err
+	}
+	b.calls.Add(1)
+	return "下好了", nil
+}
+func (*serviceBox) NotAccepted(string) {}
+
+// 交给外部服务的操作、提高月上限：家里提出来的，告诉他去 App 里点、不问他；他说「好」也不做，再告诉他一遍；在卡片上点才做。
+func TestServicesAndCapAreConfirmedInTheApp(t *testing.T) {
+	for name, test := range map[string]struct {
+		ask  braintest.Reply
+		want string
+	}{"外部服务": {braintest.Call("shop_order", nil), "网店"}, "月上限": {braintest.Call("raise_monthly_cap", nil), "500"}} {
+		t.Run(name, func(t *testing.T) {
+			book, store := openBookAt(t, filepath.Join(t.TempDir(), "conversations.db"))
+			shop, cap := &serviceBox{}, &fakeCap{}
+			components := func(model brain.ChatModel) brain.Components {
+				return brain.Components{Front: brain.Agent{Model: model}, Synthesizer: oneSecondSynth{}, Conversations: book, Connectors: shop, MonthlyCap: cap,
+					OverBudget: &brain.Agent{Name: "额度判断", Model: model, Instructions: judgeInstructions}}
+			}
+			options := brain.Options{MonthlyRaise: money.Of(500, "JPY")}
+			model := braintest.NewModel(t, test.ask, braintest.Say("我放进去了。"), confirmCall("act_1"), braintest.Say("要在 App 里点。"))
+			k := newTalker(t, components(model), options)
+			for _, said := range []string{"帮我办一下", "好"} {
+				spoken := braintest.Transcript(k.owner(said))
+				if !strings.Contains(spoken, "App 里点") || !strings.Contains(spoken, test.want) || strings.Contains(spoken, "要做吗") || shop.calls.Load() != 0 || cap.count() != 0 {
+					t.Fatalf("%s：%q，做了 %d、%d 次", said, spoken, shop.calls.Load(), cap.count())
+				}
+			}
+			held := toolResultOf(t, model.Requests()[1])
+			if held["status"] != "needs_confirmation" || !strings.Contains(fmt.Sprint(held["note"]), "口头说「好」不算") {
+				t.Errorf("告诉模型的：%v", held)
+			}
+			open, err := store.AllOpenConfirmations("主人", time.Now())
+			if err != nil || len(open) != 1 || !open[0].AppOnly {
+				t.Fatalf("放进等你处理：%+v %v", open, err)
+			}
+			parts := components(braintest.NewModel(t, braintest.Say("好了。")))
+			parts.TextOnly, parts.Front = true, withTestSteps(parts.Front)
+			typed := brain.NewSession(parts, options, quiet)
+			t.Cleanup(func() { _ = typed.Close() })
+			textInput(t, typed, brain.TextInput{Person: "主人", Language: "zh", Decision: &brain.Decision{ActionID: "act_1", Confirm: true}})
+			if shop.calls.Load()+int32(cap.count()) != 1 {
+				t.Errorf("点了以后：%d、%d 次", shop.calls.Load(), cap.count())
+			}
+		})
 	}
 }

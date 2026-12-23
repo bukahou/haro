@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -165,6 +166,30 @@ func LoadAll(dir, model string) (voiceprints []Voiceprint, skipped []Skipped, er
 	}
 	return voiceprints, skipped, nil
 }
+
+// Closest 是最像的人和他的分数，和第二像的人的分数（只登记了一个人时是 -1）：每个人取他几句登记里最像的一句。
+func Closest(voiceprints []Voiceprint, embedding []float32) (name string, score, second float64) {
+	scores := map[string]float64{}
+	for _, voiceprint := range voiceprints {
+		for _, enrolled := range voiceprint.Embeddings {
+			if value := Cosine(enrolled, embedding); value > scores[voiceprint.Name] || !has(scores, voiceprint.Name) {
+				scores[voiceprint.Name] = value
+			}
+		}
+	}
+	score, second = -1, -1
+	for _, one := range slices.Sorted(maps.Keys(scores)) {
+		switch value := scores[one]; {
+		case value > score:
+			name, score, second = one, value, score
+		case value > second:
+			second = value
+		}
+	}
+	return name, score, second
+}
+
+func has(scores map[string]float64, name string) bool { _, ok := scores[name]; return ok }
 
 // Match 找和 embedding 最像的人：每个人取他几句登记里最像的一句的分数。
 // 最高分不低于 threshold 才算认出来（返回名字），否则名字为空；分数总是返回（日志用）。

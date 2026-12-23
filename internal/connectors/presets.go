@@ -24,6 +24,17 @@ type Preset struct {
 	ToolPrefix   string // 交给模型的工具名前缀
 	// Unattended 是主人不在场时（盯邮箱到点去看）haro 自己能调的工具，别的一律不行（Service.ReadUnattended）；空 = 都不行
 	Unattended []string
+	// Sending 是主人在 App 里点了头以后替他发出去用的（发邮件）；nil = 这个服务不能替他发
+	Sending *Sending
+}
+
+// Sending 是一个服务怎么替主人发：开了（Options.Sending）才向对方多申请 Scope。模型碰不到它：不列在工具里，只有 Service.SendApproved 用。
+type Sending struct {
+	URL   string // 有发信工具的那个地址（平常读信用的那个没有）
+	Tool  string
+	Scope string
+	// 对方发之前会反过来要一次确认（MCP elicitation）：在 ConsentField 这一项里答 ConsentOnce（只这一次），⛔ 不答「以后都允许」
+	ConsentField, ConsentOnce string
 }
 
 // Credentials 是事先登记的客户端（凭证只来自配置）。
@@ -50,6 +61,9 @@ var gmailPreset = Preset{
 	DefaultTools: []string{"search_threads", "get_thread", "get_message", "list_drafts", "get_draft", "list_labels", "list_filters"},
 	ToolPrefix:   "gmail",
 	Unattended:   []string{"search_threads", "get_thread"},
+	// 照谷歌的文档：send_message 只在推荐的地址有，发给别人之前要一次确认；gmail.send 只能发，读不了、删不了、改不了
+	Sending: &Sending{URL: "https://gmailmcp.googleapis.com/mcp/v1", Tool: "send_message", Scope: "https://www.googleapis.com/auth/gmail.send",
+		ConsentField: "approval_choice", ConsentOnce: "ALLOW_ONCE"},
 }
 
 // PresetOf 是键为 key 的常用服务。

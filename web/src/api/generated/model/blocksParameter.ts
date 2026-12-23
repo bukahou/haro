@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.37.0
+ * OpenAPI spec version: 0.38.0
  */
 
 /**
@@ -32,6 +32,7 @@
  * - `change_fixed_cost`：固定支出的改动卡片（0.36.0）：`ReplyBlock.type` 也是 change，`Change.kind` 是 fixed_cost。同样各管各的
  * - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
  * - `memory`：记忆页的入口（0.37.0）：`ReplyBlock.type` = memory 的一块（`MemoryCard`）；流里的 memory 事件也要写了才给
+ * - `mail`：起草的邮件（0.38.0）：`ReplyBlock.type` = mail 的一块（`Mail`）；流里的 mail 事件也要写了才给
  * - `outreach`：haro 找你的消息（0.33.0）：`ReplyBlock.type` = outreach 的一块（`Outreach`），排在那一轮的文字前面。没写时那一轮只有文字
  * - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
  *   家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）

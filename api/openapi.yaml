@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.37.0
+  version: 0.38.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -38,6 +38,8 @@ tags:
     description: 管理员才能用（只看运维信息，看不到别人的内容）
   - name: conversations
     description: 聊天：语音那条对话和 App 里新建的对话
+  - name: mails
+    description: 替你发的邮件（0.38.0）：haro 只起草，你点了才发
   - name: memory
     description: 记录：背景记录池、记过的事、后台调查
   - name: changes
@@ -1307,6 +1309,188 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/mails:
+    get:
+      tags: [mails]
+      operationId: listMails
+      summary: 替你发的邮件：等你点发送的草稿，和发送记录（0.38.0）
+      description: |
+        `waiting` 只在第一页给，先作废的在前；`records` 是点过发送的（发出去的、没发成的、不知道发出去没有的），新的在前。
+        客户端开关 `features.mail` 是 false 时这一组接口都回 501。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+        - name: before
+          in: query
+          required: false
+          description: 往前翻：上一页的 `next_before`
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        '200':
+          description: 等着的和记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MailList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/mails/{mailId}:
+    parameters:
+      - $ref: '#/components/parameters/MailId'
+    get:
+      tags: [mails]
+      operationId: getMail
+      summary: 看一封（0.38.0）；带 `version` 看以前的一版
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+        - name: version
+          in: query
+          required: false
+          description: 第几版；不写是最新的
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: 这一封
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [mails]
+      operationId: editMail
+      summary: 直接改字（0.38.0）：出新的一版，旧的作废，重新等你点；返回新的一版
+      description: |
+        没给的不动。`version` 是你看着的那一版：在别处改过了回 409，重新取一遍再改。已经点了发送的改不了，回 409。
+        过期了的、没发成的、不要了的也能改：改完就是新的一版，重新等你点。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MailEdit'
+      responses:
+        '200':
+          description: 新的一版
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mail'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [mails]
+      operationId: deleteMail
+      summary: 删掉这条记录（0.38.0）；找不回来，邮箱里的不动
+      description: 等着点的、正在发的回 409（先点「不要」）。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '204':
+          description: 删掉了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/mails/{mailId}/send:
+    parameters:
+      - $ref: '#/components/parameters/MailId'
+    post:
+      tags: [mails]
+      operationId: sendMail
+      summary: 点头发出去（0.38.0）；⛔ 发出去收不回来
+      description: |
+        `version` 是你看着的那一版，发的就是它：在别处改过了、过期了、不要了、今天发到上限了都回 409，`detail` 直接显示，什么都没发。
+        等到有结果才回（最多一分钟左右）；看 `state`：sent 发出去了、failed 没发出去、unknown 不知道发出去没有。
+        只发一次：点两下、断线重试、两处同时点，都回那一次的结果，不会再发。没收到回答的，照原样再发一次这个请求就好。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MailVersion'
+      responses:
+        '200':
+          description: 这一次的结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/mails/{mailId}/retry:
+    parameters:
+      - $ref: '#/components/parameters/MailId'
+    post:
+      tags: [mails]
+      operationId: retryMail
+      summary: 再来一次（0.38.0）：过期了的、没发出去的重新等你点，⛔ 不直接发
+      description: 能不能看 `can_retry`；别的回 409。不知道发出去没有的不能再来一次：先去邮箱看。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MailVersion'
+      responses:
+        '200':
+          description: 重新等着
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/mails/{mailId}/discard:
+    parameters:
+      - $ref: '#/components/parameters/MailId'
+    post:
+      tags: [mails]
+      operationId: discardMail
+      summary: 不要了（0.38.0）；已经不要了的再点一次一样
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 作废了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Mail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/memory/imports:
     post:
       tags: [memory]
@@ -3898,6 +4082,7 @@ components:
         - `change_fixed_cost`：固定支出的改动卡片（0.36.0）：`ReplyBlock.type` 也是 change，`Change.kind` 是 fixed_cost。同样各管各的
         - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
         - `memory`：记忆页的入口（0.37.0）：`ReplyBlock.type` = memory 的一块（`MemoryCard`）；流里的 memory 事件也要写了才给
+        - `mail`：起草的邮件（0.38.0）：`ReplyBlock.type` = mail 的一块（`Mail`）；流里的 mail 事件也要写了才给
         - `outreach`：haro 找你的消息（0.33.0）：`ReplyBlock.type` = outreach 的一块（`Outreach`），排在那一轮的文字前面。没写时那一轮只有文字
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
           家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
@@ -3913,6 +4098,14 @@ components:
       name: changeId
       in: path
       required: true
+      schema:
+        type: string
+        maxLength: 64
+    MailId:
+      name: mailId
+      in: path
+      required: true
+      description: 哪一封（`Mail.mail_id`）
       schema:
         type: string
         maxLength: 64
@@ -5285,6 +5478,9 @@ components:
         memory_import_keep_days:
           type: integer
           description: 搬过来的草稿几天没点头就删（0.37.0）
+        mail_daily_max:
+          type: integer
+          description: 一天最多替你发几封邮件（sendMail，0.38.0）；到了回 409。没开发邮件的服务端没有这一项
         fixed_costs_max:
           type: integer
           description: 每人最多几条固定支出（0.36.0；停了的也算）；满了 createFixedCost 回 409。没开记账的服务端没有这一项
@@ -5393,6 +5589,9 @@ components:
         tools_note:
           type: string
           description: 工具没有列全的说明（按 Accept-Language，直接显示）；全列出来了的没有这一项
+        send_note:
+          type: string
+          description: 接的时候只同意了读、还不能替你发邮件：说明要重新接入一次（authorizeConnector），直接显示（0.38.0）；能发的、不管发信的没有这一项
         connected_at:
           type: string
           format: date-time
@@ -5569,17 +5768,20 @@ components:
         connectors:
           type: boolean
           description: 连接器（服务端设了加密授权用的密钥才开；开着但库打不开时照样是 true，接口回 503 feature_unavailable）
+        mail:
+          type: boolean
+          description: 替你发邮件（0.38.0）；没有这一项、false = 没开，不显示入口
     PendingKind:
       type: string
-      description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票、watch 盯到期了的（0.35.0）、fixed_cost 固定支出问这次多少、fixed_cost_hint 要不要当固定支出（0.36.0）。以后会加新的值：不认识的照样显示
-      x-extensible-enum: [confirmation, terminal, account, receipt, watch, fixed_cost, fixed_cost_hint]
+      description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票、watch 盯到期了的（0.35.0）、fixed_cost 固定支出问这次多少、fixed_cost_hint 要不要当固定支出（0.36.0）、mail 等你点发送的邮件（0.38.0）。以后会加新的值：不认识的照样显示
+      x-extensible-enum: [confirmation, terminal, account, receipt, watch, fixed_cost, fixed_cost_hint, mail]
     PendingScreen:
       type: string
       description: |
         点了去哪：conversation 那条对话（卡片在里面）、terminal_approvals 管理员批终端的那一页、accounts 管理员的账号那一页、receipt 那张小票、watch 盯着的那一件（0.35.0）、
-        fixed_cost 那一条固定支出、fixed_costs 固定支出那一页（0.36.0）。
+        fixed_cost 那一条固定支出、fixed_costs 固定支出那一页（0.36.0）、mail 那一封邮件（0.38.0）。
         以后可能加新的值：不认识的就不能点
-      x-extensible-enum: [conversation, terminal_approvals, accounts, receipt, watch, fixed_cost, fixed_costs]
+      x-extensible-enum: [conversation, terminal_approvals, accounts, receipt, watch, fixed_cost, fixed_costs, mail]
     PendingTarget:
       type: object
       description: 点了去哪，带着那里要用的编号
@@ -5622,6 +5824,9 @@ components:
         hint_id:
           type: string
           description: screen = fixed_costs：哪一个规律（FixedCostHint.hint_id，0.36.0）
+        mail_id:
+          type: string
+          description: screen = mail：哪一封（getMail，0.38.0）
     PendingItem:
       type: object
       required: [pending_id, kind, title, detail, note, at, expires_at, target]
@@ -7323,8 +7528,9 @@ components:
         sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没有资料可列的回答没有）。是引用到的还是只是看过的，见 `sources_kind`；
         receipt = 交了一张小票（只给在 `blocks` 里写了 receipt 的，0.32.0）；
         outreach = 这一轮是 haro 来找你的（只给在 `blocks` 里写了 outreach 的，0.33.0），说的话是后面的 text 块；
-        memory = 记忆页的入口（只给在 `blocks` 里写了 memory 的，0.37.0）
-      enum: [text, tool, research, confirmation, change, sources, receipt, outreach, memory]
+        memory = 记忆页的入口（只给在 `blocks` 里写了 memory 的，0.37.0）；
+        mail = 起草、改了一封邮件（只给在 `blocks` 里写了 mail 的，0.38.0）
+      enum: [text, tool, research, confirmation, change, sources, receipt, outreach, memory, mail]
     ReplyBlock:
       type: object
       required: [type]
@@ -7352,6 +7558,8 @@ components:
           $ref: '#/components/schemas/Outreach'
         memory:
           $ref: '#/components/schemas/MemoryCard'
+        mail:
+          $ref: '#/components/schemas/Mail'
         placeholder:
           type: boolean
           description: type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它
@@ -7736,12 +7944,13 @@ components:
     ChatEventType:
       type: string
       description: |
-        started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt / memory（按发生的顺序）→ sources → done 或 failed。
+        started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt / memory / mail（按发生的顺序）→ sources → done 或 failed。
         memory 只给在地址里写了 `blocks=memory` 的（0.37.0）：记忆页的入口。
+        mail 只给在地址里写了 `blocks=mail` 的（0.38.0）：起草、改了一封邮件，等你点发送。
         receipt 只给在地址里写了 `blocks=receipt` 的（0.32.0）：刚交上去，还在读；读好了不再发事件，照 `ReceiptCard` 说的再取。
         sources 只给在地址里写了 `blocks=sources` 的，没有资料可列时没有。
         thinking 只给在地址里写了 `blocks=thinking` 的（0.31.0）：正在想，还没开始写；每隔几秒一次，来了别的事件就是想完了
-      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed, receipt, memory]
+      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed, receipt, memory, mail]
     ChatEvent:
       type: object
       required: [type]
@@ -7773,6 +7982,8 @@ components:
           $ref: '#/components/schemas/ReceiptCard'
         memory:
           $ref: '#/components/schemas/MemoryCard'
+        mail:
+          $ref: '#/components/schemas/Mail'
         status:
           type: string
           enum: [completed, incomplete, cancelled]
@@ -8085,6 +8296,187 @@ components:
       properties:
         unseen:
           type: integer
+    MailList:
+      type: object
+      required: [waiting, records, next_before]
+      properties:
+        waiting:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mail'
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mail'
+        next_before:
+          type: string
+          nullable: true
+          description: 还有更早的：下一页的 `before`；没有了是 null
+    Mail:
+      type: object
+      description: 替你发的一封（0.38.0）。haro 只起草，你看过收件人、主题、全文，点了才发
+      required: [mail_id, version, state, state_label, state_note, origin_label, to, cc, subject, body, reply_to, notices, written_label, expires_at, expires_note, sent_at,
+        conversation_id, mail_url, can_send, can_edit, can_discard, can_retry, can_delete]
+      properties:
+        mail_id:
+          type: string
+        version:
+          type: integer
+          description: 第几版；改、发、再来一次时原样交回
+        state:
+          $ref: '#/components/schemas/MailState'
+        state_label:
+          type: string
+          description: 写好的（「等你点发送」「发出去了」「过期了，没有发」「有新的一版了」），直接显示
+        state_note:
+          type: string
+          nullable: true
+          description: 为什么没发成、不知道发出去没有时该怎么办，写好的一句；没什么要说的是 null
+        origin_label:
+          type: string
+          description: 谁提的（「你刚才说的」「后台准备的」），直接显示
+        to:
+          type: array
+          items:
+            $ref: '#/components/schemas/MailRecipient'
+        cc:
+          type: array
+          items:
+            $ref: '#/components/schemas/MailRecipient'
+        subject:
+          type: string
+        body:
+          type: string
+          description: 全文，纯文字
+        reply_to:
+          nullable: true
+          description: 回的是哪一封；新写的是 null
+          allOf:
+            - $ref: '#/components/schemas/MailReplyTo'
+        notices:
+          type: array
+          description: 要你看一眼的（写这封时看过别人写的内容、没有发给原来写信的人、正文里的网址你没写过），一条一句，显眼一点
+          items:
+            type: string
+        written_label:
+          type: string
+          description: 这一版谁写的、什么时候（「haro 写的，15:20」「你改的，15:22」），直接显示
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 还等着你点时：到这时没点就作废；别的时候是 null
+        expires_note:
+          type: string
+          nullable: true
+          description: 写好的（「15:30 前没点就作废」）；别的时候是 null
+        sent_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 你点了发送的时间；没点过是 null
+        conversation_id:
+          type: string
+          nullable: true
+          description: 在哪条对话里写的（家里的那条是 `voice`）；那条对话删了是 null
+        mail_url:
+          type: string
+          nullable: true
+          description: 在邮箱里打开（发出去的那一封；不知道发出去没有的是「已发送」）；没有是 null
+        can_send:
+          type: boolean
+        can_edit:
+          type: boolean
+          description: 能不能改（editMail）
+        can_discard:
+          type: boolean
+        can_retry:
+          type: boolean
+        can_delete:
+          type: boolean
+    MailState:
+      type: string
+      description: |
+        waiting 等你点；sending 正在发（隔一两秒再取）；sent 发出去了；failed 没发出去；unknown 不知道发出去没有（⛔ 不要自动再发）；expired 过期了，没有发；
+        discarded 你说不要；superseded 这是以前的一版，有新的了。以后可能加新的值，不认识的照 `state_label` 显示
+      x-extensible-enum: [waiting, sending, sent, failed, unknown, expired, discarded, superseded]
+    MailRecipient:
+      type: object
+      required: [address, name, marks]
+      properties:
+        address:
+          type: string
+          description: 完整的地址，一定要显示出来
+        name:
+          type: string
+          nullable: true
+        marks:
+          type: array
+          description: 要标出来的（第一次发给这个地址、看起来像另一个人……），显眼一点
+          items:
+            $ref: '#/components/schemas/MailMark'
+    MailMark:
+      type: object
+      required: [kind, label]
+      properties:
+        kind:
+          type: string
+          description: first_time 以前没和它通过信；looks_like 看起来像另一个地址；not_in_original 回信时原信里没有；from_outside 你没写过，是从邮件、网页里找来的
+          x-extensible-enum: [first_time, looks_like, not_in_original, from_outside]
+        label:
+          type: string
+          description: 写好的，直接显示
+    MailReplyTo:
+      type: object
+      required: [subject, url]
+      properties:
+        subject:
+          type: string
+          description: 原信的主题
+        url:
+          type: string
+          nullable: true
+          description: 在邮箱里打开原信；没有是 null
+    MailAddress:
+      type: object
+      required: [address]
+      properties:
+        address:
+          type: string
+          maxLength: 320
+        name:
+          type: string
+          maxLength: 200
+    MailEdit:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: integer
+        to:
+          type: array
+          description: 改完以后的全部收件人
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/MailAddress'
+        cc:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/MailAddress'
+        subject:
+          type: string
+          maxLength: 200
+        body:
+          type: string
+          maxLength: 20000
+    MailVersion:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: integer
+          description: 你看着的那一版（`Mail.version`）
     MemoryImportBrief:
       type: object
       description: 记忆页上搬过来那一份的入口；点开用 getMemoryImport

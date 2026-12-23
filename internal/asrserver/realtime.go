@@ -138,6 +138,8 @@ type transcriptionSession struct {
 	// 短句和打断句（混着 haro 自己的回声）的声纹分数天生偏低，每句都比就常被当成陌生人。休眠时清掉。
 	// 没开唤醒门时没有「这次醒着」，每句照常比对。
 	awakeSpeaker string
+	// speakerSure：这次醒着期间有一句确实像 awakeSpeaker（SpeakerCheck.sureOf）。只报给服务端，确认危险的操作时才看；平时说话不受影响
+	speakerSure bool
 
 	releaseSlot func() // 交还同时进行的会话的名额（close 时调用）
 }
@@ -333,18 +335,19 @@ func (s *transcriptionSession) wakeUp(ctx context.Context, keyword string, speak
 	window := pcm16ToFloat(s.timeline.slice(s.echo.wakeWindowStart(now), now))
 	quality := wakeQuality{level: rootMeanSquare(window)} // 几台终端同时听到时，服务端据此选一台回答
 	if s.deps.Speakers.enabled() {
-		name, score, err := s.deps.Speakers.identifyWake(window)
-		quality.score = score
+		heard, err := s.deps.Speakers.identifyWake(window)
+		quality.score = heard.score
 		switch {
 		case err != nil:
 			s.deps.Logger.Warn("唤醒词的声纹算不出来，照常唤醒（这次醒着第一句认出的人算数）", "err", err)
-		case name == "":
-			s.deps.Logger.Info("唤醒词不是登记的人说的，不唤醒", "score", fmt.Sprintf("%.2f", score),
+		case heard.name == "":
+			s.deps.Logger.Info("唤醒词不是登记的人说的，不唤醒", "score", fmt.Sprintf("%.2f", heard.score),
 				"playback", s.echo.playing)
 			return nil
 		default:
-			s.awakeSpeaker = name
-			s.deps.Logger.Info("唤醒词声纹：这次醒着的话都算他", "speaker", name, "score", fmt.Sprintf("%.2f", score))
+			s.speakerSure = heard.sure || s.speakerSure && s.awakeSpeaker == heard.name
+			s.awakeSpeaker = heard.name
+			s.deps.Logger.Info("唤醒词声纹：这次醒着的话都算他", "speaker", heard.name, "score", fmt.Sprintf("%.2f", heard.score), "sure", heard.sure)
 		}
 	}
 	bargeIn := s.echo.playing
@@ -442,7 +445,7 @@ func (s *transcriptionSession) stopPlayback() {
 // sleep 进入休眠：丢掉进行中的句子，重置唤醒词识别。
 func (s *transcriptionSession) sleep(ctx context.Context) error {
 	s.wake.sleep()
-	s.awakeSpeaker = ""
+	s.awakeSpeaker, s.speakerSure = "", false
 	s.deps.Logger.Info("进入休眠")
 	return s.abandonUtterance(ctx)
 }
@@ -530,7 +533,9 @@ func (s *transcriptionSession) finishUtterance(ctx context.Context) error {
 			"length_ms", (current.endSample-current.startSample)/samplesPerMs, "history", s.timing.History)
 	}
 	started := time.Now()
+	listened := s.listenForSpeaker(current.itemID, audio.Data)
 	transcript, err := s.deps.Transcriber.Transcribe(ctx, audio)
+	<-listened
 	if err != nil { // 带上是哪一句：服务端等这句结果的回答据此结束（只发不带编号的 error 时那一轮会一直等）
 		s.deps.Logger.Warn("识别失败", "item", current.itemID, "err", err)
 		return writeEvent(ctx, s.conn, realtimeproto.InputAudioTranscriptionFailed{ItemID: current.itemID,
@@ -544,7 +549,7 @@ func (s *transcriptionSession) finishUtterance(ctx context.Context) error {
 		"wake", current.wake, "barge_in", current.bargeIn)
 	speaker, checked, failed := s.speakerOf(current.itemID, audio.Data)
 	return writeEvent(ctx, s.conn, realtimeproto.InputAudioTranscriptionCompleted{ItemID: current.itemID,
-		Transcript: transcript.Text, Speaker: speaker, SpeakerChecked: checked, SpeakerCheckFailed: failed,
+		Transcript: transcript.Text, Speaker: speaker, SpeakerChecked: checked, SpeakerCheckFailed: failed, SpeakerSure: checked && speaker != "" && s.speakerSure,
 		Language: transcript.Language, Wake: current.wake, BargeIn: current.bargeIn,
 		AudioMs: audio.Duration().Milliseconds()})
 }
@@ -556,6 +561,27 @@ func (s *transcriptionSession) loggedText(text string) string {
 		return text
 	}
 	return fmt.Sprintf("（%d 字）", utf8.RuneCountInString(text))
+}
+
+// listenForSpeaker 在识别的同时，看这一句是不是确实像这次醒着的人（不多等）；已经确实像过了的、还没认出是谁的不看。返回什么时候看完。
+func (s *transcriptionSession) listenForSpeaker(itemID string, pcm []byte) <-chan struct{} {
+	done := make(chan struct{})
+	name := s.awakeSpeaker
+	if name == "" || s.speakerSure || !s.deps.Speakers.enabled() {
+		close(done)
+		return done
+	}
+	go func() {
+		defer close(done)
+		heard, err := s.deps.Speakers.identifyWake(pcm16ToFloat(pcm))
+		if err != nil { // 太短算不出来的：等下一句
+			return
+		}
+		s.speakerSure = heard.sure && heard.name == name
+		s.deps.Logger.Info("声纹：这句够不够像这次醒着的人（确认危险的操作时才看）", "item", itemID, "speaker", name, "closest", heard.name,
+			"score", fmt.Sprintf("%.2f", heard.score), "second", fmt.Sprintf("%.2f", heard.second), "sure", s.speakerSure)
+	}()
+	return done
 }
 
 // speakerOf 是这句话是谁说的：这次醒着已经认出了谁就算他（不再比对）；还没认出时比对这句，
@@ -579,14 +605,15 @@ func (s *transcriptionSession) identifySpeaker(itemID string, pcm []byte) (name 
 		return "", false, false
 	}
 	started := time.Now()
-	name, score, err := s.deps.Speakers.identify(pcm16ToFloat(pcm))
+	heard, err := s.deps.Speakers.identify(pcm16ToFloat(pcm))
 	if err != nil {
 		s.deps.Logger.Warn("这句的声纹算不出来：报给服务端（speaker_check_failed）", "item", itemID, "err", err)
 		return "", false, true
 	}
-	s.deps.Logger.Info("声纹", "item", itemID, "speaker", name, "score", fmt.Sprintf("%.2f", score),
+	s.speakerSure = heard.sure
+	s.deps.Logger.Info("声纹", "item", itemID, "speaker", heard.name, "score", fmt.Sprintf("%.2f", heard.score),
 		"elapsed", time.Since(started).Round(time.Millisecond))
-	return name, true, false
+	return heard.name, true, false
 }
 
 // applyWakeEvent 处理唤醒门的四个控制事件（会话启用了唤醒门时才会走到这里）。

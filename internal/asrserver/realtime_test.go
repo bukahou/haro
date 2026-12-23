@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -823,8 +824,8 @@ func TestAwakeSpeakerCoversTheAwakePeriod(t *testing.T) {
 	if completed := completedOf(readEvents(t, ctx, conn, 3)); completed.Speaker != "主人" || !completed.SpeakerChecked {
 		t.Errorf("这次醒着的话都算叫醒的人：%+v", completed)
 	}
-	if calls := embedder.calls.Load(); calls != 1 {
-		t.Errorf("只在叫醒时算一次声纹：算了 %d 次", calls)
+	if calls := embedder.calls.Load(); calls != 3 {
+		t.Errorf("叫醒时算一次；还没有一句确实像他的，每句再看一次（只给确认危险的操作用，不改算谁说的）：算了 %d 次", calls)
 	}
 
 	for _, control := range []string{"haro.wake_word.sleep", "haro.wake_word.wake"} { // 休眠，再手动唤醒（没有唤醒词的声纹）
@@ -847,8 +848,8 @@ func TestAwakeSpeakerCoversTheAwakePeriod(t *testing.T) {
 	if completed := completedOf(readEvents(t, ctx, conn, 3)); completed.Speaker != "主人" {
 		t.Errorf("认出之后这次醒着都算他：%+v", completed)
 	}
-	if calls := embedder.calls.Load(); calls != 3 {
-		t.Errorf("手动唤醒后比对到认出为止（两次），之后不再比对：一共算了 %d 次，应为 3", calls)
+	if calls := embedder.calls.Load(); calls != 5 {
+		t.Errorf("手动唤醒后比对到认出、确实像他为止（两次），之后不再比对：一共算了 %d 次，应为 5", calls)
 	}
 }
 
@@ -982,5 +983,54 @@ func TestSessionUpdatedCarriesWakePhrases(t *testing.T) {
 		conn.CloseNow()
 		cancel()
 		server.Close()
+	}
+}
+
+// 这次醒着期间有没有一句确实像他：只报给服务端（确认危险的操作时才看），不改算谁说的。唤醒词也算一句；睡着清掉；像另一个人的不算。
+func TestSureOfTheSpeaker(t *testing.T) {
+	owner, wife := []float32{1, 0, 0}, []float32{0, 1, 0}
+	near := func(x, y float32) []float32 { return []float32{x, y, float32(math.Sqrt(float64(1 - x*x - y*y)))} }
+	both := []voiceprint.Voiceprint{{Name: "主人", Embeddings: [][]float32{owner}}, {Name: "太太", Embeddings: [][]float32{wife}}}
+	only := both[:1]
+	for name, test := range map[string]struct {
+		registered []voiceprint.Voiceprint
+		wake       []float32
+		said       [][]float32
+		want       []bool
+	}{
+		"唤醒词就很像":         {both, near(0.6, 0.1), [][]float32{near(0.1, 0.1)}, []bool{true}},
+		"说到第二句才像":        {both, near(0.25, 0.2), [][]float32{near(0.3, 0.25), near(0.55, 0.5), near(0.1, 0)}, []bool{false, true, true}},
+		"没到门槛，比第二像的人高得多": {both, near(0.25, 0.2), [][]float32{near(0.4, 0.2)}, []bool{true}},
+		"像的是另一个人":        {both, near(0.25, 0.2), [][]float32{near(0.2, 0.7)}, []bool{false}},
+		"只登记了一个人，没有第二可比": {only, near(0.3, 0), [][]float32{near(0.45, 0), near(0.5, 0)}, []bool{false, true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			embedder := &switchableEmbedder{}
+			speakers := &SpeakerCheck{Embedder: embedder, Threshold: 0.5, WakeThreshold: 0.2, SureThreshold: 0.5, SureMargin: 0.15, Voiceprints: test.registered}
+			conn, ctx := dialWakeSessionWith(t, &fixedTranscriber{text: "好的"}, &fakeSpotter{}, speakers)
+			embedder.current.Store(test.wake)
+			sendKeyword(t, ctx, conn)
+			readEvents(t, ctx, conn, 1)
+			for i, said := range test.said {
+				embedder.current.Store(said)
+				sendPattern(t, ctx, conn, [2]int{500, 1}, [2]int{400, 0})
+				events := readEvents(t, ctx, conn, 3)
+				completed, ok := events[2].(realtimeproto.InputAudioTranscriptionCompleted)
+				if !ok || completed.Speaker != "主人" || completed.SpeakerSure != test.want[i] {
+					t.Errorf("第 %d 句：%+v，应是 %v", i+1, completed, test.want[i])
+				}
+			}
+			if err := wsjson.Write(ctx, conn, map[string]string{"type": "haro.wake_word.sleep"}); err != nil {
+				t.Fatal(err)
+			}
+			readEvents(t, ctx, conn, 1)
+			embedder.current.Store(near(0.25, 0.2))
+			sendKeyword(t, ctx, conn)
+			sendPattern(t, ctx, conn, [2]int{500, 1}, [2]int{400, 0})
+			events := readEvents(t, ctx, conn, 4)
+			if completed, ok := events[3].(realtimeproto.InputAudioTranscriptionCompleted); !ok || len(test.registered) > 1 && completed.SpeakerSure {
+				t.Errorf("睡过以后重新看：%+v", events)
+			}
+		})
 	}
 }

@@ -30,8 +30,8 @@ type MonthlyCap interface {
 	RaiseMonthlyCap(ctx context.Context, person string) (money.Amount, error)
 }
 
-var raiseMonthlyCapSpec = ToolSpec{Name: RaiseMonthlyCapTool, Parameters: ParametersFor[struct{}](), RequiresConfirmation: true,
-	Description: "主人明确要临时提高这个月的费用上限时调用（每次提高的金额是固定的）。会先问主人确认，主人同意后才提高。"}
+var raiseMonthlyCapSpec = ToolSpec{Name: RaiseMonthlyCapTool, Parameters: ParametersFor[struct{}](), RequiresConfirmation: true, ConfirmInApp: true,
+	Description: "主人明确要临时提高这个月的费用上限时调用（每次提高的金额是固定的）。要主人自己在 App 里点头才提高，家里口头同意不算。"}
 
 // OverBudgetPromptValues 是代理「额度判断」正文里引用的值：工具名只在代码里定义一处。只填它的允许名单里有的工具
 // （allowed 为 nil = 全部）：正文提到没交给它的工具时填值报错、服务端起不来，不会让模型去调用一个没给它的工具。
@@ -140,6 +140,10 @@ func (s *Session) pendingActionNotes() []string {
 		what := action.Tool
 		if action.Tool == RaiseMonthlyCapTool {
 			what = "把这个月的费用上限临时提高 " + s.opts.MonthlyRaise.String()
+		}
+		if action.AppOnly {
+			notes = append(notes, fmt.Sprintf("等主人在 App 里点的操作 %s：%s（家里口头同意不算）", action.ActionID, what))
+			continue
 		}
 		notes = append(notes, fmt.Sprintf("待确认的操作 %s：%s（刚才已经问过主人要不要做）", action.ActionID, what))
 	}

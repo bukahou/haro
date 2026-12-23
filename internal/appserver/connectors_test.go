@@ -34,6 +34,9 @@ func (f *fakeConnectors) List(_ context.Context, person string) ([]connectors.Co
 			{Name: "long", ReadOnly: true, Enabled: true, Changes: []connectors.ToolChange{connectors.ChangeDescriptionCut, connectors.ChangeParameters}}}}}, nil
 }
 
+func (f *fakeConnectors) NeedsSendAccess(connector connectors.Connector) bool {
+	return connector.Preset != ""
+}
 func (f *fakeConnectors) Presets(context.Context, string) ([]connectors.PresetState, error) {
 	return []connectors.PresetState{{Preset: connectors.Preset{Key: "gmail"}, Available: true, Added: true}}, nil
 }

@@ -21,6 +21,9 @@ type SpeakerCheck struct {
 	// WakeThreshold：唤醒词（只有 1 秒多，声纹算不稳）达到这个值就能唤醒，并算认出是谁（这次醒着的话都算他）。
 	// 0 或高于 Threshold 时按 Threshold。
 	WakeThreshold float64
+	// SureThreshold、SureMargin：确认危险的操作时，这次醒着期间要有一句（唤醒词也算）到过 SureThreshold，或者过了唤醒的门槛、又比第二像的人高
+	// SureMargin 以上（只登记了一个人时没有第二，只看 SureThreshold）。SureThreshold 为 0 时按 Threshold；SureMargin 为 0 = 不看差距
+	SureThreshold, SureMargin float64
 	// MinEnrollmentSimilarity：登记时几句之间的相似度都要到这个值才存（voiceprint.Unlike）；0 = 不核对
 	MinEnrollmentSimilarity float64
 	// 远程登记：存到哪、用哪个模型算的；Dir 为空时不接受登记
@@ -41,14 +44,40 @@ func (c *SpeakerCheck) voiceprints() []voiceprint.Voiceprint {
 	return c.Voiceprints
 }
 
-// identify 返回说话人的名字（没认出来为空）和最高相似度。
-func (c *SpeakerCheck) identify(samples []float32) (string, float64, error) {
+// identity 是一段声音像谁。
+type identity struct {
+	name          string  // 过了门槛的那个人；没认出来为空
+	score, second float64 // 最像的人、第二像的人的分数（只登记了一个人时 second 是 -1）
+	sure          bool    // 确实像 name（见 SureThreshold）
+}
+
+// identify 看一句话像谁：达到 Threshold 才算认出来。
+func (c *SpeakerCheck) identify(samples []float32) (identity, error) {
+	return c.compare(samples, c.Threshold)
+}
+
+// identifyWake 比对唤醒词的声纹：达到唤醒的门槛就算认出来。
+func (c *SpeakerCheck) identifyWake(samples []float32) (identity, error) {
+	return c.compare(samples, c.wakeThreshold())
+}
+
+func (c *SpeakerCheck) compare(samples []float32, threshold float64) (identity, error) {
 	embedding, err := c.Embedder.Embed(samples)
 	if err != nil {
-		return "", 0, err
+		return identity{}, err
 	}
-	name, score := voiceprint.Match(c.voiceprints(), embedding, c.Threshold)
-	return name, score, nil
+	closest, score, second := voiceprint.Closest(c.voiceprints(), embedding)
+	found := identity{score: score, second: second}
+	if score < threshold {
+		return found, nil
+	}
+	enough := c.SureThreshold
+	if enough <= 0 {
+		enough = c.Threshold
+	}
+	found.name = closest
+	found.sure = score >= enough || c.SureMargin > 0 && second > -1 && score >= c.wakeThreshold() && score-second >= c.SureMargin
+	return found, nil
 }
 
 // wakeThreshold 是唤醒用的门槛：没设或设得比 Threshold 还高时，就用 Threshold。
@@ -57,16 +86,6 @@ func (c *SpeakerCheck) wakeThreshold() float64 {
 		return c.Threshold
 	}
 	return c.WakeThreshold
-}
-
-// identifyWake 比对唤醒词的声纹：达到唤醒门槛就返回名字（没认出来为空）和最高相似度。
-func (c *SpeakerCheck) identifyWake(samples []float32) (name string, score float64, err error) {
-	embedding, err := c.Embedder.Embed(samples)
-	if err != nil {
-		return "", 0, err
-	}
-	name, score = voiceprint.Match(c.voiceprints(), embedding, c.wakeThreshold())
-	return name, score, nil
 }
 
 // wakeQuality 是一次唤醒的质量：声纹分数 + 音量（多台终端同时听到时，服务端据此选一台回答）。

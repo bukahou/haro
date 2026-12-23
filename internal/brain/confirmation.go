@@ -20,8 +20,10 @@ import (
 //  2. 都对 → 存成一条待确认的操作（ConfirmationStore：编号、工具、参数、要动的几条、到期时间）。
 //     家里：这一轮的最后由代码把要动的几条念给主人、问他要不要做（不靠模型转述）；App 里出一张确认卡片。
 //  3. 主人回答。家里这句话照常交给模型；主人算不算同意由模型判断，同意就调用 confirm_action、不同意就调用 cancel_action
-//     （有要确认的工具时这两个工具的定义一直带着，见 sessionTool.gate）。App 里只认主人在卡片上点的。
-//  4. confirm_action → 再核对：还在等确认、没过期、是之后的一轮、这次醒着的时候念给主人听过、这一轮说话的是登记过的人、
+//     （有要确认的工具时这两个工具的定义一直带着，见 sessionTool.gate）。App 里只认主人在卡片上点的；交给外部服务的、提高月上限（ToolSpec.ConfirmInApp）
+//     只能在 App 里点，家里提出来的由代码告诉主人去 App 里点。
+//  4. confirm_action → 再核对：还在等确认、没过期、是之后的一轮、这次醒着的时候念给主人听过、这一轮说话的是登记过的人（家里的还要这次醒着期间
+//     有一句确实像他，不够就请他再说一次、再不够去 App 里点）、
 //     参数还合工具现在的定义 → 取走（只有一处取得到）、用当初存下的参数执行（不用模型这次给的），执行时带上主人的确认
 //     （Confirmation，经 ctx）；要动的东西这中间变了就不做、重新问。执行失败时交回 failed，不算做成。
 //     cancel_action → 作废，同一个人其他待确认的一并作废；在卡片上点的取消只作废那一张。过期的自动作废。
@@ -314,7 +316,7 @@ func (s *Session) holdForConfirmation(ctx context.Context, record *turnRecord, c
 	}
 	conversation, now, timeout := s.currentConversation(), time.Now(), s.confirmationTimeout()
 	action := ConfirmationRecord{Person: conversation.Person(), Thread: conversation.Thread(), ActionID: conversation.nextActionID(), Source: s.via(),
-		TerminalID: s.parts.TerminalID, Tool: call.Name, Arguments: arguments, Items: items, ProposedAt: now, ExpiresAt: now.Add(timeout),
+		TerminalID: s.parts.TerminalID, Tool: call.Name, Arguments: arguments, Items: items, AppOnly: spec.ConfirmInApp, ProposedAt: now, ExpiresAt: now.Add(timeout),
 		State: ConfirmationOpen}
 	if err := conversation.propose(action, record.turn); err != nil {
 		s.logger.Error("要确认的操作没存下：不做，也不问", "tool", call.Name, "err", err)
@@ -326,6 +328,9 @@ func (s *Session) holdForConfirmation(ctx context.Context, record *turnRecord, c
 	s.logger.Info("要确认的操作：先问主人", "tool", call.Name, "action", action.ActionID, "items", len(items), "expires_in", timeout)
 	ShowCard(ctx, Card{Kind: CardConfirmation, ActionID: action.ActionID, Tool: call.Name, ExpiresAt: action.ExpiresAt, Items: items})
 	note := spokenConfirmationNote
+	if action.AppOnly {
+		note = inAppConfirmationNote
+	}
 	if s.parts.TextOnly {
 		record.asked = append(record.asked, action.ActionID)
 		note = cardConfirmationNote
@@ -365,6 +370,10 @@ var askReasonNotes = map[AskReason]string{
 const spokenConfirmationNote = "还没有执行。你说完以后，系统会把要做的事（items）原样念给主人、问他要不要做：你不用复述，也不要自己再问一遍，更不要说已经做了；" +
 	"别的事该说的照说。主人回答后，同意就调用 " + confirmActionTool + "，不同意就调用 " + cancelActionTool + "。"
 
+// inAppConfirmationNote：家里提出来、只能在 App 里点的：由代码告诉主人去 App 里点，不问他。
+const inAppConfirmationNote = "还没有执行。这件事只能由主人自己在 App 里点头，家里口头说「好」不算：已经放进 App 的「等你处理」了。你说完以后，系统会告诉主人是哪件事、去 App 里点；" +
+	"你不用复述，不要问他要不要做，也不要说已经做了。主人说不要了，就调用 " + cancelActionTool + "。"
+
 // cardConfirmationNote：打字会话里，确认只能由主人在卡片上点（模型不能代为确认）；主人打字说不要了，还可以作废。
 const cardConfirmationNote = "还没有执行。聊天里已经给主人出了一张确认卡片（要动哪几条、确认 / 取消）。" +
 	"用你自己的话把要做的事（按 items）说清楚，请主人在卡片上点「确认」；不要自己确认，也不要让主人打字回答。" +
@@ -378,6 +387,10 @@ func (s *Session) askOwner(record *turnRecord) string {
 	question, language := "", s.currentLanguage()
 	for _, id := range record.asking {
 		if action, ok := s.openAction(id); ok {
+			if action.AppOnly { // 不问他：告诉他去 App 里点
+				question += s.opts.Phrases.confirmInApp(language, action.Tool, action.Items)
+				continue
+			}
 			record.asked = append(record.asked, id)
 			question += s.opts.Phrases.confirmationQuestion(language, action.Tool, action.Items)
 		}
@@ -421,6 +434,18 @@ func (s *Session) askedHere(action ConfirmationRecord) bool {
 	return s.asked[action.key()]
 }
 
+// heardUnsure 记下这件事因为声音不够像没确认成，返回以前是不是已经有过一次（再来一次还不够，就请他去 App 里点）。
+func (s *Session) heardUnsure(action ConfirmationRecord) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unsure == nil {
+		s.unsure = map[confirmationKey]bool{}
+	}
+	before := s.unsure[action.key()]
+	s.unsure[action.key()] = true
+	return before
+}
+
 // confirmAction 执行 confirm_action：核对都过了，才用当初存下的参数执行。
 func (s *Session) confirmAction(ctx context.Context, record *turnRecord, call ToolCall) string {
 	in, err := DecodeArguments[actionInput](call.Arguments)
@@ -447,11 +472,19 @@ func (s *Session) confirmAction(ctx context.Context, record *turnRecord, call To
 	case !s.handles(action):
 		return refuse("这件事是在 App 里提出的，要主人在 App 的确认卡片上点，家里说的不算：没有执行。照实告诉主人。")
 	case action.AppOnly && record.decision == nil:
-		return refuse("这件事只能由主人在 App 的确认卡片上点，家里说的不算：没有执行。照实告诉主人。")
+		if !s.parts.TextOnly && !slices.Contains(record.asking, action.ActionID) { // 再告诉他一遍去哪点
+			record.asking = append(record.asking, action.ActionID)
+		}
+		return refuse("这件事只能由主人自己在 App 里点，家里说的不算：没有执行。")
 	case conversation.proposedIn(action.ActionID) >= record.turn:
 		return refuse("要等主人回答之后（下一句话）才能确认：不要自己确认。")
 	case !record.voiceVerified:
 		return refuse("这句话没认出是登记过声纹的人，不能确认：没有执行。")
+	case !s.parts.TextOnly && !record.voiceSure:
+		if s.heardUnsure(action) {
+			return refuse("没有执行：声音还是不够像主人，家里确认不了。请他在 App 的「等你处理」里点「确认」；不要再让他重复说。")
+		}
+		return refuse("没有执行：这次听着不够像主人本人。请他再清楚地说一次要不要做（说长一点，靠近一点），不要说已经做了。")
 	case s.parts.TextOnly && (record.decision == nil || record.decision.ActionID != in.ActionID):
 		return refuse("打字的对话里，要主人在确认卡片上点「确认」才执行，不能由你确认：没有执行。请主人点卡片。")
 	case !s.parts.TextOnly && !s.askedHere(action):

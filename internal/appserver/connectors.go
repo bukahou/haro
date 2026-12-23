@@ -29,6 +29,7 @@ const (
 type Connectors interface {
 	List(ctx context.Context, person string) ([]connectors.Connector, error)
 	Presets(ctx context.Context, person string) ([]connectors.PresetState, error)
+	NeedsSendAccess(connector connectors.Connector) bool
 	Add(ctx context.Context, person string, input connectors.AddInput) (connectors.Connector, string, error)
 	Authorize(ctx context.Context, person, id string, client connectors.Client) (string, error)
 	SetTools(ctx context.Context, person, id string, changes map[string]bool) (connectors.Connector, error)
@@ -92,6 +93,9 @@ func (s *Server) connectorOf(ctx context.Context, connector connectors.Connector
 	}
 	if connector.Status != connectors.StatusConnected {
 		out.StatusNote = new(s.texts.say(language, "connector.status."+string(connector.Status), nil))
+	}
+	if s.needsSendAccess(connector) {
+		out.SendNote = new(s.texts.say(language, "connector.send_note", nil))
 	}
 	if connector.Unlisted > 0 {
 		out.ToolsNote = new(s.texts.say(language, "connector.tools_unlisted", map[string]string{"count": strconv.Itoa(len(connector.Tools))}))
