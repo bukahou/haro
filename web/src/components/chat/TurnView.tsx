@@ -3,7 +3,7 @@
 // 一轮的显示：主人说的、haro 的回答（文字、用了的工具、卡片、出处）、没答完的说明、下面的按钮（复制、重新回答、接着写、翻以前的回答）。
 // 存好了的是 TurnView（正在重新回答、接着写时也是它），正在答的是 LiveView。
 import clsx from "clsx";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, PenLine, RefreshCw, Replace } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, ChevronRight, Copy, PenLine, RefreshCw, Square } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { memo, useCallback, useEffect, useId, useState } from "react";
 
@@ -211,6 +211,7 @@ function Thinking({ live, conversationId }: { live: LiveTurn; conversationId: st
       <span role="status">{thinking?.label || t("thinking")}</span>
       {thinking && <Elapsed key={thinking.at} span={thinking} />}
       <button type="button" className="act" onClick={() => void useChat.getState().stop(conversationId)}>
+        <Square size={12} fill="currentColor" aria-hidden />
         {t("stop")}
       </button>
     </div>
@@ -306,7 +307,7 @@ function Answer({ turn, conversationId, busy, explained, live, revisable, offere
               ? [
                   { key: "continue", offer: turn.continue_writing, label: t("continueWriting"), icon: PenLine, run: () => void revise("continue") },
                   { key: "regenerate", offer: turn.regenerate, label: t("regenerate"), icon: RefreshCw, run: () => void revise("regenerate") },
-                  { key: "other", offer: other.label && !offeredBelow ? turn.regenerate : null, label: t("tier.regenerate", { tier: other.label ?? "" }), icon: Replace, busy: other.asking, run: () => void other.ask() },
+                  { key: "other", offer: other.label && !offeredBelow ? turn.regenerate : null, label: t("tier.regenerate", { tier: other.label ?? "" }), icon: ArrowLeftRight, busy: other.asking, run: () => void other.ask() },
                 ]
               : []
           }

@@ -57,8 +57,8 @@ test("没发出去的那一句：字放回输入框，写原因，能换成日�
   const once = composer({ returned: returned("hard_budget_reached"), nextTier: "hard" });
   assert.match(once, /<textarea[^>]*>这道题怎么证<\/textarea>/);
   assert.match(wordsOf(once), /^这一句没发出去 难题这个月到上限了 用「日常」再发 知道了 只有下一句用「难题」/);
-  assert.match(buttons(composer({ returned: returned("hard_unavailable"), resend: "both" })), /^这一句用「日常」 整条对话换成「日常」 知道了/);
-  assert.match(buttons(composer({ returned: returned("hard_unavailable"), resend: "keep" })), /^整条对话换成「日常」 知道了/);
+  assert.match(buttons(composer({ returned: returned("hard_unavailable"), resend: "both" })), /^这一句用「日常」再发 整条对话换成「日常」再发 知道了/);
+  assert.match(buttons(composer({ returned: returned("hard_unavailable"), resend: "keep" })), /^整条对话换成「日常」再发 知道了/);
   assert.match(buttons(composer({ returned: returned(null), resend: "keep" })), /^知道了/);
   assert.ok(!composer({}).includes("returned"));
 });

@@ -22,7 +22,7 @@ function HardShare({ hard }: { hard: HardSpending }) {
         {hard.status !== "ok" && <Tag tone={statusTone[hard.status]}>{t(`hardStatus.${hard.status}`)}</Tag>}
       </div>
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <MoneyAmount total={hard.spent} />
+        <span className="amount">{money(hard.spent.total)}</span> {/* 换算的说明上面的合计已经写了 */}
         <span className="sub">
           / {t("cap")} {money(hard.cap)} · {t("remaining")} {money(hard.remaining)}
         </span>

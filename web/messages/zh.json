@@ -131,7 +131,7 @@
       "reached": "到上限了，先用日常"
     },
     "canRaise": "到上限后可以对 haro 说一声临时提高 {amount}",
-    "hardIncluded": "已经算在上面里，另有自己的上限",
+    "hardIncluded": "已经算在上面的合计里",
     "hardEstimated": "另有 {amount} 是估计的",
     "byPurpose": "按用途",
     "today": "今天",
@@ -415,8 +415,8 @@
       "unavailable": "「{tier}」现在用不了",
       "usual": "平常那一档",
       "resend": "用「{tier}」再发",
-      "resendOnce": "这一句用「{tier}」",
-      "resendKeep": "整条对话换成「{tier}」"
+      "resendOnce": "这一句用「{tier}」再发",
+      "resendKeep": "整条对话换成「{tier}」再发"
     },
     "following": "接着这个调查问：{question}",
     "unfollow": "不接着它问",

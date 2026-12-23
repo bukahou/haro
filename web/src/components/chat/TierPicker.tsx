@@ -29,6 +29,7 @@ export function TierPicker({ conversationId, current, onKeep, onNext }: TierPick
   const label = choiceOf(choices, knownTier(current))?.label;
   if (choices.length < 2 || !label) return null;
   const open = async () => {
+    if (reading) return; // 不用 disabled：点着的按钮一禁用，焦点就丢了，关掉框以后回不来
     setReading(true);
     try {
       const list = await useTiers.getState().readFor(conversationId);
@@ -41,7 +42,7 @@ export function TierPicker({ conversationId, current, onKeep, onNext }: TierPick
     }
   };
   return (
-    <button type="button" className={clsx("chip tier-chip", knownTier(current) !== "daily" && "on")} aria-haspopup="dialog" aria-label={t("open", { tier: label })} title={t("open", { tier: label })} disabled={reading} onClick={() => void open()}>
+    <button type="button" className={clsx("chip tier-chip", knownTier(current) !== "daily" && "on")} aria-haspopup="dialog" aria-label={t("open", { tier: label })} title={t("open", { tier: label })} aria-busy={reading} onClick={() => void open()}>
       {label}
       {reading ? <Spinner /> : <ChevronDown size={14} aria-hidden />}
     </button>
