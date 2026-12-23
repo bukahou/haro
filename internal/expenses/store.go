@@ -231,6 +231,14 @@ func (s *Store) openReceipts(ctx context.Context, person string) ([]Receipt, err
 	return s.receipts(ctx, `SELECT `+receiptColumns+` FROM receipts WHERE person = ? AND status != ? ORDER BY created_at DESC, id`, person, StatusConfirmed)
 }
 
+// awaitingReceipts 是解析好了等确认、没解析成的有几张。
+func (s *Store) awaitingReceipts(ctx context.Context, person string) (count int, err error) {
+	if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM receipts WHERE person = ? AND status IN (?, ?)`, person, StatusReady, StatusFailed).Scan(&count); err != nil {
+		return 0, fmt.Errorf("数等着处理的小票: %w", err)
+	}
+	return count, nil
+}
+
 // parsingReceipts 是还在解析的小票（服务端重启时没解析完的）。
 func (s *Store) parsingReceipts(ctx context.Context) ([]Receipt, error) {
 	return s.receipts(ctx, `SELECT `+receiptColumns+` FROM receipts WHERE status = ? ORDER BY created_at`, StatusParsing)

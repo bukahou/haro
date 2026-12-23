@@ -18,6 +18,7 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/spending"
+	"github.com/bukahou/haro/internal/todos"
 )
 
 // pageSize 是列表每页多少条（client-config 给 App）。
@@ -152,9 +153,10 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 			ReceiptKeepDays:  int(expenses.ReceiptRetention / (24 * time.Hour)),
 			ReceiptMaxImages: expenses.MaxImages,
 			MessageMaxChars:  maxMessageRunes, NoteMaxChars: memory.MaxContentRunes,
+			TodoTitleMaxChars: todos.MaxTitleRunes, TodoNotesMaxChars: todos.MaxNotesRunes,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
 		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{
-			Connectors: s.opts.Connectors != nil || s.closed(appapi.UnavailableFeatureConnectors)}}
+			Connectors: s.opts.Connectors != nil || s.closed(appapi.UnavailableFeatureConnectors)}, Todos: s.todoSettings(ctx)}
 	for _, lead := range calendar.AlertChoices {
 		config.CalendarAlertOptions = append(config.CalendarAlertOptions, int(lead/time.Second))
 	}
@@ -296,16 +298,10 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 		}{TodayOccurrences: len(occurrences) - reminding, TodayReminders: reminding}
 	}
 	if s.opts.Expenses != nil {
-		receipts, err := s.opts.Expenses.OpenReceipts(ctx, account.OwnerPerson)
+		pending, err := s.opts.Expenses.AwaitingReceipts(ctx, account.OwnerPerson)
 		if err != nil {
 			s.unreadable(&overview, appapi.UnavailableFeatureExpenses, err)
 		} else {
-			pending := 0
-			for _, receipt := range receipts {
-				if receipt.AwaitsOwner() {
-					pending++
-				}
-			}
 			overview.Expenses = &struct {
 				PendingReceipts int `json:"pending_receipts"`
 			}{PendingReceipts: pending}
@@ -333,6 +329,18 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 			PendingAccounts  int `json:"pending_accounts"`
 			PendingTerminals int `json:"pending_terminals"`
 		}{OverdueErasures: overdue, PendingAccounts: pending, PendingTerminals: terminals}
+	}
+	overview.Pending.Total, overview.Pending.Partial = s.pendingTotal(ctx, account)
+	if s.opts.Todos != nil {
+		open, today, overdue, err := s.todoCounts(ctx, account.OwnerPerson)
+		if err != nil {
+			return s.internalError(ctx, "数要办的", err), nil
+		}
+		overview.Todos = &struct {
+			Open    int `json:"open"`
+			Overdue int `json:"overdue"`
+			Today   int `json:"today"`
+		}{Open: open, Today: today, Overdue: overdue}
 	}
 	return appapi.GetOverview200JSONResponse(overview), nil
 }

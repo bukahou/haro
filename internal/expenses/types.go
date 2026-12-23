@@ -4,6 +4,7 @@ package expenses
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/bukahou/haro/internal/money"
@@ -89,6 +90,11 @@ type Draft struct {
 	Mismatches []Mismatch `json:"mismatches,omitempty"`
 	// FromOutside：这次写的字可能来自别人写的内容（见 Expense.FromOutside）。改账时字没变的，照原来的（见 Service.amended）
 	FromOutside bool `json:"-"`
+}
+
+// Unsure 判断草稿里有没有看不清、拿不准、对不上账的地方（主人核对时要留意）。
+func (d Draft) Unsure() bool {
+	return len(d.Uncertain)+len(d.Mismatches) > 0 || slices.ContainsFunc(d.Items, func(item DraftItem) bool { return len(item.Uncertain) > 0 })
 }
 
 // DraftItem 是草稿里的一行明细（十进制写法）。Uncertain 是这一行看不清、拿不准的项（ItemFields 里的名字）。

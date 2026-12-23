@@ -72,6 +72,10 @@ type books = Expenses // 换个名字嵌进去：接口里有个方法就叫 Exp
 // brokenBooks 是库开着、里面读不出来的记账。
 type brokenBooks struct{ books }
 
+func (brokenBooks) AwaitingReceipts(context.Context, string) (int, error) {
+	return 0, errors.New("database disk image is malformed (11)")
+}
+
 func (brokenBooks) OpenReceipts(context.Context, string) ([]expenses.Receipt, error) {
 	return nil, errors.New("database disk image is malformed (11)")
 }

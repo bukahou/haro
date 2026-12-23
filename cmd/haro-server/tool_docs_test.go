@@ -141,7 +141,8 @@ func TestToolsMarkOutsideContent(t *testing.T) {
 	want := map[string]brain.OutsideContent{tools.WebSearchTool: brain.OutsideAlways, tools.ReadWebPagesTool: brain.OutsideAlways,
 		research.StatusTool: brain.OutsideAlways, tools.ListCalendarTool: brain.OutsideSometimes, tools.AddCalendarEventTool: brain.OutsideSometimes,
 		tools.UpdateCalendarEventTool: brain.OutsideSometimes, tools.RecallTool: brain.OutsideSometimes, tools.ListRemindersTool: brain.OutsideSometimes,
-		tools.FindExpensesTool: brain.OutsideSometimes, tools.ListChangesTool: brain.OutsideSometimes}
+		tools.FindExpensesTool: brain.OutsideSometimes, tools.ListChangesTool: brain.OutsideSometimes,
+		tools.ListTodosTool: brain.OutsideSometimes}
 	for _, spec := range fullTooling(t).toolbox.Specs() {
 		if spec.Outside != want[spec.Name] {
 			t.Errorf("%s 标的是 %q，应是 %q", spec.Name, spec.Outside, want[spec.Name])

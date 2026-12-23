@@ -3,7 +3,7 @@
 // 一次改动的卡片（对话里、「最近的改动」里是同一张）：加了、改了、删了什么，旧的 → 新的，什么时候提醒，和哪些撞了，现在怎样；
 // 能撤销的给按钮，撤不了的写原因。写的都是服务端给的字；同一次改动在别处撤销了，这里跟着变（stores/changes.ts）。
 import clsx from "clsx";
-import { Bell, CalendarDays, History, Receipt, RotateCcw, Sparkles, TriangleAlert, Undo2, type LucideIcon } from "lucide-react";
+import { Bell, CalendarDays, History, ListTodo, Receipt, RotateCcw, Sparkles, TriangleAlert, Undo2, type LucideIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
@@ -15,13 +15,14 @@ import { useChanges, type ChangeStep } from "@/stores/changes";
 import { FieldChanges, LongText, StepNote } from "./parts";
 
 // 种类、状态以后会加新的值：没见过的用一般的样子
-const kindIcons: Record<string, LucideIcon> = { event: CalendarDays, reminder: Bell, expense: Receipt, memory: Sparkles };
+const kindIcons: Record<string, LucideIcon> = { event: CalendarDays, reminder: Bell, expense: Receipt, memory: Sparkles, todo: ListTodo };
 const stateTones: Record<string, TagTone> = { changed: "warn" };
 
 // 那一条的页面；彻底没有内容的、没见过的种类没有
 function pageOf(item: ChangeItem): string | null {
   if (item.occurrence) return occurrenceHref(item.occurrence);
   if (item.expense) return `/expenses/${item.expense.expense_id}`;
+  if (item.todo) return `/todos/${item.todo.todo_id}`;
   return item.note ? "/me/memory" : null;
 }
 

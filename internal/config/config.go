@@ -104,6 +104,27 @@ func (r *ClockRange) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// ClockTimes 是一天里的几个钟点，「时:分」用逗号隔开（例如 09:00,20:00）；写 off = 一个都没有。
+type ClockTimes []ClockTime
+
+// UnmarshalText 解析几个钟点；写错、重复时报错（启动失败）。
+func (c *ClockTimes) UnmarshalText(text []byte) error {
+	if string(text) == "off" {
+		*c = nil
+		return nil
+	}
+	var times ClockTimes
+	for part := range strings.SplitSeq(string(text), ",") {
+		var at ClockTime
+		if err := at.UnmarshalText([]byte(strings.TrimSpace(part))); err != nil || slices.Contains(times, at) {
+			return fmt.Errorf("几个钟点要写成「时:分,时:分」、不重复（例如 09:00,20:00），不要的话写 off，现在是 %q", text)
+		}
+		times = append(times, at)
+	}
+	*c = times
+	return nil
+}
+
 // Common 是终端和服务端都用的配置。
 type Common struct {
 	// RemovedSettingNotes 是环境里还写着、但已经删掉的配置项的提醒（不从环境变量读；启动时写进日志）
@@ -150,7 +171,7 @@ type ServerSettings struct {
 	// 一份对话闲了这么久（最后一轮之后没人说话），就在后台同样提前压缩（0 = 不按闲置压缩）：和对话的提示词缓存
 	// （HARO_CLOUD_LLM_CACHE_TTL）一样长——缓存过期后再开口，第一次请求不必带着整段旧对话按全价重新处理
 	IdleCompactAfter time.Duration `env:"HARO_CONTEXT_IDLE_COMPACT" envDefault:"1h"`
-	// 安静时段（按服务端的时区）：调查查完的提示音不响，等主人下次说话时告诉他；提醒、日程照响。off = 没有
+	// 安静时段（按服务端的时区）：调查查完的提示音不响，等主人下次说话时告诉他；要办的到期那天的催推到它结束；提醒、日程照响。off = 没有
 	QuietHours ClockRange `env:"HARO_QUIET_HOURS" envDefault:"23:00-07:00"`
 	// 要主人确认的操作（提高上限、连接器里会改东西的……）问了主人之后，多久没确认就作废；不设（0）= 程序里的默认值 brain.DefaultConfirmationTimeout
 	ConfirmationTimeout time.Duration `env:"HARO_CONFIRMATION_TIMEOUT"`
@@ -264,7 +285,7 @@ type ServerSettings struct {
 	AccountsDB     string `env:"HARO_ACCOUNTS_DB"`     // 账号库（SQLite 文件）
 	AttachmentsDir string `env:"HARO_ATTACHMENTS_DIR"` // App 里发的图片、小票的原图存在哪（目录）；空 = 不收图片
 	ExpensesDB     string `env:"HARO_EXPENSES_DB"`     // 记账（主人自己的账目、小票）：SQLite 文件路径；空 = 没有记账。要 HARO_ATTACHMENTS_DIR 存小票的原图
-	// 删掉的东西留多少天再彻底删（这期间能找回）：哪一类:几天，几类用逗号隔开。现在只有账目（expense）会彻底删，连原图；没写在这里的类别一直留着
+	// 删掉的东西留多少天再彻底删（这期间能找回）：哪一类:几天，几类用逗号隔开。现在只有账目（expense）会彻底删，连原图；别的类别（日程、记忆、要办的……）一直留着，写了也不认
 	DeletedKeepDays map[string]int `env:"HARO_DELETED_KEEP_DAYS" envDefault:"expense:30"`
 
 	OIDCIssuer        string `env:"HARO_OIDC_ISSUER"`                        // akasha 的 issuer
@@ -278,7 +299,7 @@ type ServerSettings struct {
 	AppMinVersion     string `env:"HARO_APP_MIN_VERSION" envDefault:"0.0.0"` // 支持的最低 App 版本（更旧时 App 提示更新）
 	PrivacyContact    string `env:"HARO_PRIVACY_CONTACT"`                    // 隐私政策里写的联系邮箱（公开，不是凭证）；空 = 正文写请联系管理员
 	AppMonthlyCapList string `env:"HARO_APP_MONTHLY_CAP_OPTIONS"`            // 管理员给账号 / 终端定月上限时的可选档位（默认货币，逗号分隔）；空 = 没有档位
-	NotesDB           string `env:"HARO_NOTES_DB"`                           // 记事与记忆（v10：记事已并进记忆）、提醒的存储：SQLite 文件路径（服务端直接连）
+	NotesDB           string `env:"HARO_NOTES_DB"`                           // 记事与记忆（v10：记事已并进记忆）、提醒、日历、要办的的存储：SQLite 文件路径（服务端直接连）
 	// 列出记忆、没法按意思找时交给模型挑的最多条数（新的在前）；超过时结果里写明一共几条、只给了几条
 	NotesListLimit int `env:"HARO_NOTES_LIST_LIMIT" envDefault:"200"`
 
@@ -290,6 +311,8 @@ type ServerSettings struct {
 	// 记、改日程时找时间撞上的：重复的往后看几天、最多列几条
 	CalendarConflictDays  int `env:"HARO_CALENDAR_CONFLICT_DAYS" envDefault:"60"`
 	CalendarConflictLimit int `env:"HARO_CALENDAR_CONFLICT_LIMIT" envDefault:"3"`
+	// 要办的：到期那天还没办的几点说一声（按服务端的时区，几件并成一句）；落在安静时段的推到它结束，推到第二天的不说。off = 不说
+	TodoNagTimes ClockTimes `env:"HARO_TODO_NAG_TIMES" envDefault:"09:00,20:00"`
 	// 长期记忆按意思找（v10）：OpenAI 兼容的嵌入接口的根（集群里是 Text Embeddings Inference，例如 http://host/v1）。
 	// 不设 = 不按意思找（照样能记、列、忘、恢复；「查」只给最近记的，以前的对话查不了）。环境相关：没有默认值
 	EmbeddingURL    string `env:"HARO_EMBEDDING_URL"`
@@ -831,7 +854,7 @@ const WeatherHomeByIP = "ip"
 // 内置工具的组（HARO_TOOLS 的取值）：一组是一项能力的全部工具，组名只在这里定义。
 const (
 	ToolGroupMemory    = "memory"    // 记事与长期记忆（要 HARO_NOTES_DB）
-	ToolGroupReminders = "reminders" // 提醒
+	ToolGroupReminders = "reminders" // 提醒、日程、要办的
 	ToolGroupWeather   = "weather"   // 天气
 	ToolGroupSearch    = "search"    // 前台的联网搜索、读网页（要搜索的密钥）
 	ToolGroupResearch  = "research"  // 后台调查（要搜索的密钥）

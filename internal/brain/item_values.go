@@ -127,6 +127,11 @@ const (
 	timeRange   = "–"
 )
 
+// WeekdayName 是星期几的短写法（「三」「水」「Wed」）。
+func (p Phrases) WeekdayName(language string, day time.Weekday) string {
+	return p.Say(language, phraseWeekday+strconv.Itoa(int(day)), nil)
+}
+
 func (p Phrases) repeatText(language string, repeat Repeat) string {
 	key := PhraseRepeatNever
 	if repeat.Unit != RepeatNever {
@@ -136,7 +141,7 @@ func (p Phrases) repeatText(language string, repeat Repeat) string {
 	if repeat.Unit == RepeatWeekly && len(repeat.Days) > 0 {
 		names := make([]string, 0, len(repeat.Days))
 		for _, day := range repeat.Days {
-			names = append(names, p.Say(language, phraseWeekday+strconv.Itoa(int(day)), nil))
+			names = append(names, p.WeekdayName(language, day))
 		}
 		key, values["days"] = PhraseRepeatWeeklyOn, strings.Join(names, p.Say(language, PhraseListComma, nil))
 	}

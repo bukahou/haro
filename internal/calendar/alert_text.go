@@ -13,15 +13,15 @@ import (
 // 「还有多久」不能照原来的念。句式在 brain 的 phrases.json 里，每种语言一份，按日程建的时候的语言选。
 
 // AlertText 实现 reminders.EventAlerts。
-func (s *Service) AlertText(ctx context.Context, eventID string, lead time.Duration, at time.Time) (string, bool, error) {
+func (s *Service) AlertText(ctx context.Context, eventID string, lead time.Duration, at time.Time) (brain.AnnouncementLine, bool, error) {
 	event, err := s.store.get(ctx, eventID)
 	if errors.Is(err, ErrNotFound) {
-		return "", false, nil
+		return brain.AnnouncementLine{}, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return brain.AnnouncementLine{}, false, err
 	}
-	return s.alertText(event, lead, at, s.now()), true, nil
+	return brain.AnnouncementLine{Text: s.alertText(event, lead, at, s.now()), FromOutside: event.FromOutside}, true, nil
 }
 
 // alertText 是 at 该响的那次提醒（提前 lead）在 now 说的话。有钟点的：还有多久、到点了（只念标题）、已经开始了；

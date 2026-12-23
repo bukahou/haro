@@ -36,6 +36,7 @@ type Chat interface {
 	Decide(ctx context.Context, speaker chat.Speaker, thread, actionID string, confirm bool, language string) (*chat.Turn, error)
 	Confirmation(person, thread, actionID string) (brain.ConfirmationRecord, bool)
 	Retry(ctx context.Context, speaker chat.Speaker, thread, actionID, language string) (brain.ConfirmationRecord, error)
+	AwaitingConfirmations(person string) ([]brain.ConfirmationRecord, error)
 	Answering(person, thread string) bool
 	Upload(ctx context.Context, person, thread string, data []byte) (conversationstore.Attachment, error)
 	Image(ctx context.Context, person, id string) ([]byte, error)
@@ -196,21 +197,18 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 	return appapi.ListTurns200JSONResponse(page), nil
 }
 
-// blockChange 是 blocks 里写的「认得改动的卡片」（契约参数 Blocks）。
-const blockChange = "change"
-
 // turnWriter 把 person 的对话记录写成给 App 的样子；一次请求建一个。
 type turnWriter struct {
 	server *Server
 	person string
 	names  map[string]string // 这个账号现在的终端的名字（terminalNames）
-	// cards：客户端写明认得 0.27.0 的卡片（blocks 里有 change）。没写的和以前完全一样：没有改动的卡片，家里说的几轮里也没有卡片
-	cards   bool
+	// blocks：客户端写明认得哪些新的块。没写 change 的和以前完全一样：没有改动的卡片，家里说的几轮里也没有卡片
+	blocks  knownBlocks
 	changes *changeWriter
 }
 
 func (s *Server) turnWriter(ctx context.Context, account accounts.Account, blocks *[]string) *turnWriter {
-	return &turnWriter{server: s, person: account.OwnerPerson, names: s.terminalNames(ctx, account), cards: slices.Contains(deref(blocks), blockChange),
+	return &turnWriter{server: s, person: account.OwnerPerson, names: s.terminalNames(ctx, account), blocks: deref(blocks),
 		changes: s.changeWriter(ctx, account.OwnerPerson)}
 }
 
@@ -247,14 +245,15 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 				reply.Reply = append(reply.Reply, block)
 			}
 		case message.Role == brain.RoleTool:
-			if message.Card != nil && (w.cards || turn.Via != brain.ViaTerminal) {
+			if message.Card != nil && (w.blocks.has(blockChange) || turn.Via != brain.ViaTerminal) {
 				reply.Reply = append(reply.Reply, s.cardBlock(ctx, w.person, thread, *message.Card))
 			}
-			if w.cards {
-				for _, ref := range message.Changes {
-					change := w.changes.card(ctx, ref)
-					reply.Reply = append(reply.Reply, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeChange, Change: &change})
+			for _, ref := range message.Changes {
+				if !w.blocks.shows(ref) {
+					continue
 				}
+				change := w.changes.card(ctx, ref)
+				reply.Reply = append(reply.Reply, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeChange, Change: &change})
 			}
 		}
 	}
@@ -398,7 +397,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusInternalServerError, appapi.ErrorCodeInternal, nil)
 		return
 	}
-	s.streamTurn(w, r, turn, eventWriter{server: s, person: account.OwnerPerson, thread: threadOf(r.PathValue("conversationId"))})
+	s.streamTurn(w, r, turn, eventWriter{server: s, person: account.OwnerPerson, thread: threadOf(r.PathValue("conversationId")), blocks: streamBlocks(r)})
 }
 
 // decideConfirmation 是主人在确认卡片上点了确认 / 取消：开一轮（先确认或作废，再由 haro 说结果），回答同样以事件流写回去。
@@ -432,7 +431,7 @@ func (s *Server) decideConfirmation(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusInternalServerError, appapi.ErrorCodeInternal, nil)
 		return
 	}
-	s.streamTurn(w, r, turn, eventWriter{server: s, person: account.OwnerPerson, thread: threadOf(r.PathValue("conversationId"))})
+	s.streamTurn(w, r, turn, eventWriter{server: s, person: account.OwnerPerson, thread: threadOf(r.PathValue("conversationId")), blocks: streamBlocks(r)})
 }
 
 // maxActionIDBytes 是确认卡片上操作编号的上限（和契约 decideConfirmation 的 actionId 的 maxLength 一致）。
@@ -453,6 +452,9 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.T
 		case event, open := <-turn.Events():
 			if !open {
 				return
+			}
+			if event.Type == chat.EventCard && event.Card.Kind == brain.CardChange && !writer.blocks.shows(event.Card.Change) {
+				continue
 			}
 			data, err := json.Marshal(writer.event(r.Context(), event))
 			if err != nil {
@@ -475,6 +477,12 @@ const maxMessageRunes = 4000
 type eventWriter struct {
 	server         *Server
 	person, thread string
+	blocks         knownBlocks
+}
+
+// streamBlocks 是流里给哪些改动的卡片：最早的四类总是给（0.27.0 起就是这样），后来加的要在地址里写明。
+func streamBlocks(r *http.Request) knownBlocks {
+	return append(knownBlocks{blockChange}, r.URL.Query()["blocks"]...)
 }
 
 // event 是给 App 的一个事件。

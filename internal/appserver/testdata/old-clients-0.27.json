@@ -1,0 +1,871 @@
+{
+ "/api/v1/calendar/alerts": [
+  {
+   "at": "<时刻>",
+   "event_id": "<编号>",
+   "lead_seconds": 600,
+   "occurrence_start": "<时刻>",
+   "title": "看牙医"
+  },
+  {
+   "at": "<时刻>",
+   "event_id": "<编号>",
+   "lead_seconds": 0,
+   "occurrence_start": "<时刻>",
+   "title": "看牙医"
+  }
+ ],
+ "/api/v1/changes": {
+  "changes": [
+   {
+    "action": "created",
+    "at": "<时刻>",
+    "before": null,
+    "change_id": "<编号>",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": null,
+     "label": "不吃香菜",
+     "note": {
+      "content": "不吃香菜",
+      "created_at": "<时刻>",
+      "essential": false,
+      "forgotten_at": null,
+      "note_id": 1,
+      "notice": null,
+      "resident": false,
+      "updated_at": "<时刻>"
+     }
+    },
+    "kind": "memory",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记住了",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "<时刻>",
+    "before": null,
+    "change_id": "<编号>",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": "前一天 20:00",
+     "detail": "2099年1月5日",
+     "label": "体检",
+     "occurrence": {
+      "end": "<时刻>",
+      "event": {
+       "alert_phone": true,
+       "alert_terminal": true,
+       "alerts": [
+        14400
+       ],
+       "all_day": true,
+       "calendar_name": null,
+       "editable": true,
+       "end": "<时刻>",
+       "event_id": "<编号>",
+       "location": "",
+       "notes": "",
+       "origin": "owner",
+       "rrule": null,
+       "source": "haro",
+       "start": "<时刻>",
+       "title": "体检"
+      },
+      "recurring": false,
+      "start": "<时刻>"
+     }
+    },
+    "kind": "event",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记下了日程",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   }
+  ],
+  "next_before": null,
+  "unavailable": []
+ },
+ "/api/v1/changes?action=created": {
+  "changes": [
+   {
+    "action": "created",
+    "at": "<时刻>",
+    "before": null,
+    "change_id": "<编号>",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": null,
+     "label": "不吃香菜",
+     "note": {
+      "content": "不吃香菜",
+      "created_at": "<时刻>",
+      "essential": false,
+      "forgotten_at": null,
+      "note_id": 1,
+      "notice": null,
+      "resident": false,
+      "updated_at": "<时刻>"
+     }
+    },
+    "kind": "memory",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记住了",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "<时刻>",
+    "before": null,
+    "change_id": "<编号>",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": "前一天 20:00",
+     "detail": "2099年1月5日",
+     "label": "体检",
+     "occurrence": {
+      "end": "<时刻>",
+      "event": {
+       "alert_phone": true,
+       "alert_terminal": true,
+       "alerts": [
+        14400
+       ],
+       "all_day": true,
+       "calendar_name": null,
+       "editable": true,
+       "end": "<时刻>",
+       "event_id": "<编号>",
+       "location": "",
+       "notes": "",
+       "origin": "owner",
+       "rrule": null,
+       "source": "haro",
+       "start": "<时刻>",
+       "title": "体检"
+      },
+      "recurring": false,
+      "start": "<时刻>"
+     }
+    },
+    "kind": "event",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记下了日程",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   }
+  ],
+  "next_before": null,
+  "unavailable": []
+ },
+ "/api/v1/changes?kind=event&kind=reminder&kind=expense&kind=memory": {
+  "changes": [
+   {
+    "action": "created",
+    "at": "<时刻>",
+    "before": null,
+    "change_id": "<编号>",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": null,
+     "label": "不吃香菜",
+     "note": {
+      "content": "不吃香菜",
+      "created_at": "<时刻>",
+      "essential": false,
+      "forgotten_at": null,
+      "note_id": 1,
+      "notice": null,
+      "resident": false,
+      "updated_at": "<时刻>"
+     }
+    },
+    "kind": "memory",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记住了",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "<时刻>",
+    "before": null,
+    "change_id": "<编号>",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": "前一天 20:00",
+     "detail": "2099年1月5日",
+     "label": "体检",
+     "occurrence": {
+      "end": "<时刻>",
+      "event": {
+       "alert_phone": true,
+       "alert_terminal": true,
+       "alerts": [
+        14400
+       ],
+       "all_day": true,
+       "calendar_name": null,
+       "editable": true,
+       "end": "<时刻>",
+       "event_id": "<编号>",
+       "location": "",
+       "notes": "",
+       "origin": "owner",
+       "rrule": null,
+       "source": "haro",
+       "start": "<时刻>",
+       "title": "体检"
+      },
+      "recurring": false,
+      "start": "<时刻>"
+     }
+    },
+    "kind": "event",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记下了日程",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   }
+  ],
+  "next_before": null,
+  "unavailable": []
+ },
+ "/api/v1/client-config": {
+  "api_version": "<版本>",
+  "calendar_alert_options": [
+   0,
+   300,
+   900,
+   1800,
+   3600,
+   86400
+  ],
+  "calendar_defaults": {
+   "all_day_alerts": [
+    14400
+   ],
+   "short_notice_alerts": [
+    0
+   ],
+   "short_notice_seconds": 3600,
+   "timed_alerts": [
+    3600
+   ]
+  },
+  "features": {
+   "connectors": false
+  },
+  "limits": {
+   "attachment_max_bytes": 10485760,
+   "calendar_list_days": 30,
+   "calendar_sync_days_ahead": 90,
+   "calendar_sync_days_back": 30,
+   "display_name_max_chars": 40,
+   "expense_keep_deleted_days": 30,
+   "message_max_chars": 4000,
+   "note_max_chars": 500,
+   "page_size": 20,
+   "profile_max_chars": 10000,
+   "receipt_keep_days": 30,
+   "receipt_max_images": 5,
+   "terminal_name_max_chars": 40
+  },
+  "min_app_version": "<版本>",
+  "quiet_hours": null,
+  "server_version": "<版本>"
+ },
+ "/api/v1/conversations/voice/turns": {
+  "answering": false,
+  "next_after": null,
+  "next_before": null,
+  "turns": [
+   {
+    "at": "<时刻>",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "label": "记一件要办的",
+      "tool": "add_todo",
+      "type": "tool"
+     },
+     {
+      "label": "记日程：体检",
+      "tool": "add_calendar_event",
+      "type": "tool"
+     },
+     {
+      "label": "记下：不吃香菜",
+      "tool": "remember",
+      "type": "tool"
+     },
+     {
+      "text": "都记下了。",
+      "type": "text"
+     }
+    ],
+    "said": "记一下交电费、体检，还有我不吃香菜",
+    "seq": 1,
+    "terminal": null,
+    "via": "app"
+   }
+  ]
+ },
+ "/api/v1/conversations/voice/turns?blocks=change": {
+  "answering": false,
+  "next_after": null,
+  "next_before": null,
+  "turns": [
+   {
+    "at": "<时刻>",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "label": "记一件要办的",
+      "tool": "add_todo",
+      "type": "tool"
+     },
+     {
+      "label": "记日程：体检",
+      "tool": "add_calendar_event",
+      "type": "tool"
+     },
+     {
+      "change": {
+       "action": "created",
+       "at": "<时刻>",
+       "before": null,
+       "change_id": "<编号>",
+       "conflicts": [],
+       "conflicts_note": null,
+       "fields": [],
+       "item": {
+        "alerts": "前一天 20:00",
+        "detail": "2099年1月5日",
+        "label": "体检",
+        "occurrence": {
+         "end": "<时刻>",
+         "event": {
+          "alert_phone": true,
+          "alert_terminal": true,
+          "alerts": [
+           14400
+          ],
+          "all_day": true,
+          "calendar_name": null,
+          "editable": true,
+          "end": "<时刻>",
+          "event_id": "<编号>",
+          "location": "",
+          "notes": "",
+          "origin": "owner",
+          "rrule": null,
+          "source": "haro",
+          "start": "<时刻>",
+          "title": "体检"
+         },
+         "recurring": false,
+         "start": "<时刻>"
+        }
+       },
+       "kind": "event",
+       "scope": null,
+       "state": "current",
+       "state_note": null,
+       "title": "记下了日程",
+       "unavailable": false,
+       "undo": {
+        "available": true,
+        "reason": null,
+        "redo_available": false,
+        "until": null,
+        "until_note": null
+       }
+      },
+      "type": "change"
+     },
+     {
+      "label": "记下：不吃香菜",
+      "tool": "remember",
+      "type": "tool"
+     },
+     {
+      "change": {
+       "action": "created",
+       "at": "<时刻>",
+       "before": null,
+       "change_id": "<编号>",
+       "conflicts": [],
+       "conflicts_note": null,
+       "fields": [],
+       "item": {
+        "alerts": null,
+        "detail": null,
+        "label": "不吃香菜",
+        "note": {
+         "content": "不吃香菜",
+         "created_at": "<时刻>",
+         "essential": false,
+         "forgotten_at": null,
+         "note_id": 1,
+         "notice": null,
+         "resident": false,
+         "updated_at": "<时刻>"
+        }
+       },
+       "kind": "memory",
+       "scope": null,
+       "state": "current",
+       "state_note": null,
+       "title": "记住了",
+       "unavailable": false,
+       "undo": {
+        "available": true,
+        "reason": null,
+        "redo_available": false,
+        "until": null,
+        "until_note": null
+       }
+      },
+      "type": "change"
+     },
+     {
+      "text": "都记下了。",
+      "type": "text"
+     }
+    ],
+    "said": "记一下交电费、体检，还有我不吃香菜",
+    "seq": 1,
+    "terminal": null,
+    "via": "app"
+   }
+  ]
+ },
+ "/api/v1/me/overview": {
+  "account": {
+   "display_name": "主人",
+   "role": "admin"
+  },
+  "admin": {
+   "overdue_erasures": 0,
+   "pending_accounts": 0,
+   "pending_terminals": 0
+  },
+  "calendar": {
+   "today_occurrences": 0,
+   "today_reminders": 0
+  },
+  "expenses": {
+   "pending_receipts": 0
+  },
+  "memory": {
+   "background_items": 0,
+   "notes": 1,
+   "resident": 0
+  },
+  "research": {
+   "running": 0
+  },
+  "spending": {
+   "can_raise": true,
+   "cap": {
+    "amount": "3000",
+    "currency": "JPY"
+   },
+   "raise_amount": {
+    "amount": "500",
+    "currency": "JPY"
+   },
+   "remaining": {
+    "amount": "2580",
+    "currency": "JPY"
+   },
+   "spent": {
+    "by_currency": [
+     {
+      "amount": "100",
+      "currency": "JPY"
+     },
+     {
+      "amount": "2.00",
+      "currency": "USD"
+     }
+    ],
+    "conversion_note": "含 USD 的花费，按 0001-01-01 的参考汇率换算成 JPY",
+    "rate_date": "0001-01-01",
+    "total": {
+     "amount": "420",
+     "currency": "JPY"
+    }
+   },
+   "status": "ok",
+   "used_ratio": 0.14
+  },
+  "terminals": {
+   "needs_upgrade": 0,
+   "online": 0,
+   "total": 0
+  },
+  "unavailable": []
+ },
+ "/api/v1/memory/notes": {
+  "forgotten": [],
+  "next_before": null,
+  "notes": [
+   {
+    "content": "不吃香菜",
+    "created_at": "<时刻>",
+    "essential": false,
+    "forgotten_at": null,
+    "note_id": 1,
+    "notice": null,
+    "resident": false,
+    "updated_at": "<时刻>"
+   }
+  ],
+  "resident_usage": {
+   "left_out": [],
+   "max_chars": 1500,
+   "note": null,
+   "used_chars": 0
+  },
+  "total": 1
+ },
+ "/api/v1/turns/search?q=体检&blocks=change": [
+  {
+   "conversation_id": "<编号>",
+   "kind": "voice",
+   "title": null,
+   "turn": {
+    "at": "<时刻>",
+    "attachment": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "label": "记一件要办的",
+      "tool": "add_todo",
+      "type": "tool"
+     },
+     {
+      "label": "记日程：体检",
+      "tool": "add_calendar_event",
+      "type": "tool"
+     },
+     {
+      "change": {
+       "action": "created",
+       "at": "<时刻>",
+       "before": null,
+       "change_id": "<编号>",
+       "conflicts": [],
+       "conflicts_note": null,
+       "fields": [],
+       "item": {
+        "alerts": "前一天 20:00",
+        "detail": "2099年1月5日",
+        "label": "体检",
+        "occurrence": {
+         "end": "<时刻>",
+         "event": {
+          "alert_phone": true,
+          "alert_terminal": true,
+          "alerts": [
+           14400
+          ],
+          "all_day": true,
+          "calendar_name": null,
+          "editable": true,
+          "end": "<时刻>",
+          "event_id": "<编号>",
+          "location": "",
+          "notes": "",
+          "origin": "owner",
+          "rrule": null,
+          "source": "haro",
+          "start": "<时刻>",
+          "title": "体检"
+         },
+         "recurring": false,
+         "start": "<时刻>"
+        }
+       },
+       "kind": "event",
+       "scope": null,
+       "state": "current",
+       "state_note": null,
+       "title": "记下了日程",
+       "unavailable": false,
+       "undo": {
+        "available": true,
+        "reason": null,
+        "redo_available": false,
+        "until": null,
+        "until_note": null
+       }
+      },
+      "type": "change"
+     },
+     {
+      "label": "记下：不吃香菜",
+      "tool": "remember",
+      "type": "tool"
+     },
+     {
+      "change": {
+       "action": "created",
+       "at": "<时刻>",
+       "before": null,
+       "change_id": "<编号>",
+       "conflicts": [],
+       "conflicts_note": null,
+       "fields": [],
+       "item": {
+        "alerts": null,
+        "detail": null,
+        "label": "不吃香菜",
+        "note": {
+         "content": "不吃香菜",
+         "created_at": "<时刻>",
+         "essential": false,
+         "forgotten_at": null,
+         "note_id": 1,
+         "notice": null,
+         "resident": false,
+         "updated_at": "<时刻>"
+        }
+       },
+       "kind": "memory",
+       "scope": null,
+       "state": "current",
+       "state_note": null,
+       "title": "记住了",
+       "unavailable": false,
+       "undo": {
+        "available": true,
+        "reason": null,
+        "redo_available": false,
+        "until": null,
+        "until_note": null
+       }
+      },
+      "type": "change"
+     },
+     {
+      "text": "都记下了。",
+      "type": "text"
+     }
+    ],
+    "said": "记一下交电费、体检，还有我不吃香菜",
+    "seq": 1,
+    "terminal": null,
+    "via": "app"
+   }
+  }
+ ],
+ "stream": [
+  {
+   "turn_id": "<编号>",
+   "type": "started"
+  },
+  {
+   "call_id": "<编号>",
+   "label": "记一件要办的",
+   "type": "tool_started"
+  },
+  {
+   "call_id": "<编号>",
+   "type": "tool_finished"
+  },
+  {
+   "call_id": "<编号>",
+   "label": "记日程：体检",
+   "type": "tool_started"
+  },
+  {
+   "change": {
+    "action": "created",
+    "at": "<时刻>",
+    "before": null,
+    "change_id": "<编号>",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": "前一天 20:00",
+     "detail": "2099年1月5日",
+     "label": "体检",
+     "occurrence": {
+      "end": "<时刻>",
+      "event": {
+       "alert_phone": true,
+       "alert_terminal": true,
+       "alerts": [
+        14400
+       ],
+       "all_day": true,
+       "calendar_name": null,
+       "editable": true,
+       "end": "<时刻>",
+       "event_id": "<编号>",
+       "location": "",
+       "notes": "",
+       "origin": "owner",
+       "rrule": null,
+       "source": "haro",
+       "start": "<时刻>",
+       "title": "体检"
+      },
+      "recurring": false,
+      "start": "<时刻>"
+     }
+    },
+    "kind": "event",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记下了日程",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   "type": "change"
+  },
+  {
+   "call_id": "<编号>",
+   "type": "tool_finished"
+  },
+  {
+   "call_id": "<编号>",
+   "label": "记下：不吃香菜",
+   "type": "tool_started"
+  },
+  {
+   "change": {
+    "action": "created",
+    "at": "<时刻>",
+    "before": null,
+    "change_id": "<编号>",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": null,
+     "label": "不吃香菜",
+     "note": {
+      "content": "不吃香菜",
+      "created_at": "<时刻>",
+      "essential": false,
+      "forgotten_at": null,
+      "note_id": 1,
+      "notice": null,
+      "resident": false,
+      "updated_at": "<时刻>"
+     }
+    },
+    "kind": "memory",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记住了",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   "type": "change"
+  },
+  {
+   "call_id": "<编号>",
+   "type": "tool_finished"
+  },
+  {
+   "text": "都记下了。",
+   "type": "text"
+  },
+  {
+   "status": "completed",
+   "type": "done"
+  }
+ ]
+}

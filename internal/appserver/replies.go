@@ -129,3 +129,12 @@ func (p problemReply) VisitSetConnectorToolsResponse(w http.ResponseWriter) erro
 func (p problemReply) VisitGetConnectorClientMetadataResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }
+
+func (p problemReply) VisitListPendingResponse(w http.ResponseWriter) error  { return p.write(w) }
+func (p problemReply) VisitListTodosResponse(w http.ResponseWriter) error    { return p.write(w) }
+func (p problemReply) VisitCreateTodoResponse(w http.ResponseWriter) error   { return p.write(w) }
+func (p problemReply) VisitGetTodoResponse(w http.ResponseWriter) error      { return p.write(w) }
+func (p problemReply) VisitUpdateTodoResponse(w http.ResponseWriter) error   { return p.write(w) }
+func (p problemReply) VisitDeleteTodoResponse(w http.ResponseWriter) error   { return p.write(w) }
+func (p problemReply) VisitCompleteTodoResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitReopenTodoResponse(w http.ResponseWriter) error   { return p.write(w) }

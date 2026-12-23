@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -266,8 +267,16 @@ func (s *Server) ListPhoneAlerts(ctx context.Context, request appapi.ListPhoneAl
 	}
 	out := appapi.ListPhoneAlerts200JSONResponse{}
 	for _, alert := range alerts {
-		out = append(out, appapi.PhoneAlert{EventId: alert.Occurrence.Event.ID, Title: alert.Occurrence.Event.Title,
+		out = append(out, appapi.PhoneAlert{Kind: phoneAlertEvent, EventId: alert.Occurrence.Event.ID, Title: alert.Occurrence.Event.Title,
 			OccurrenceStart: alert.Occurrence.Start, At: alert.At, LeadSeconds: int(alert.Lead.Seconds())})
+	}
+	if s.opts.Todos != nil && slices.Contains(deref(request.Params.Include), phoneAlertTodo) {
+		nags, err := s.todoAlerts(ctx, account.OwnerPerson, request.Params.Until)
+		if err != nil {
+			return s.internalError(ctx, "读要办的几次催", err), nil
+		}
+		out = append(out, nags...)
+		slices.SortStableFunc(out, func(a, b appapi.PhoneAlert) int { return a.At.Compare(b.At) })
 	}
 	return out, nil
 }

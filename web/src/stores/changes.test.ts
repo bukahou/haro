@@ -8,7 +8,7 @@ import { openBrowser } from "../testing/browser.ts";
 
 const browser = await openBrowser();
 const { useSession } = await import("../auth/session.ts");
-const { latestChange, nextRead, useChanges } = await import("./changes.ts");
+const { changesOf, latestChange, nextRead, useChanges } = await import("./changes.ts");
 after(() => browser.close());
 
 const changeOf = (id: string, more: Partial<Change> = {}): Change => ({
@@ -133,4 +133,11 @@ test("刚删的那一次：按动到的那一条认，不是最上面的一条",
   answer = (_url, response) => json(response, { changes: [of("c2", "别的"), of("c1", "这笔")], next_before: null, unavailable: [] });
   assert.equal((await latestChange({ kind: ["expense"], action: ["deleted"] }, "这笔"))?.change_id, "c1");
   assert.equal(await latestChange({ kind: ["expense"] }, "没有的"), null);
+  answer = (_url, response) => json(response, { changes: [changeOf("c4", { kind: "todo", item: { label: "x", detail: null, todo: { todo_id: 7 } as never } })], next_before: null, unavailable: [] });
+  assert.equal((await latestChange({ kind: ["todo"], action: ["deleted"] }, "7"))?.change_id, "c4");
+});
+
+test("都看的时候把认得的几类写明：要办的不写明服务端不给", () => {
+  assert.deepEqual(changesOf(null, false), { kind: ["event", "reminder", "todo", "expense", "memory"] });
+  assert.deepEqual(changesOf("todo", true), { kind: ["todo"], action: ["deleted"] });
 });

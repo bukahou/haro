@@ -61,6 +61,7 @@ type AskReason string
 const (
 	AskOutsideContent AskReason = "outside_content" // 模型看得到别人写的内容，里面可能藏着这个要求
 	AskMany           AskReason = "many"            // 这一轮一共要删掉、取消的超过 MaxUnaskedRemovals 条
+	AskOutsideMany    AskReason = "outside_many"    // 模型看得到别人写的内容，又一共要动超过 MaxUnaskedRemovals 条（AllowBatch）
 	AskChanged        AskReason = "changed"         // 主人确认的那几条，现在和当时不一样了
 	AskNoTurn         AskReason = "no_turn"         // 不在一轮回答里（不知道看没看过别人写的内容）
 )
@@ -102,12 +103,23 @@ func answerAskOnly(items []ActionItem) error {
 	return &ConfirmationNeeded{Reason: AskNoTurn, Items: items}
 }
 
-// MaxUnaskedRemovals 是一轮里一共删掉、取消几条以内不用先问（能找回的）。
+// MaxUnaskedRemovals 是一轮里一共删掉、取消几条以内不用先问（能找回的）；一次能动好几条的（AllowBatch）看得到别人写的内容时也按它。
 const MaxUnaskedRemovals = 3
 
 // AllowRemoval 是能找回的删除、取消的执行方在动手之前的核对，返回 nil 才能做：items 是要动的几条，从现在的数据里取。
 // 主人确认过、内容没变的，或者这一轮不用问的才行，要问的交回 *ConfirmationNeeded。允许的都算进这一轮删了几条。
 func AllowRemoval(ctx context.Context, tool string, items []ActionItem) error {
+	return allowItems(ctx, tool, items, (*TurnGuard).removeUnasked, (*TurnGuard).countRemoved)
+}
+
+// AllowBatch 是一次能动好几条、不删东西、改得回来的操作（打勾）动手之前的核对：平常不问；模型看得到别人写的内容、又一共要动超过
+// MaxUnaskedRemovals 条的先问（一大批从清单里没了、都不再催，和删掉差不多）。
+func AllowBatch(ctx context.Context, tool string, items []ActionItem) error {
+	return allowItems(ctx, tool, items, (*TurnGuard).batchUnasked, (*TurnGuard).countBatched)
+}
+
+// allowItems 是按条数的核对：unasked 判断再动几条要不要先问（不用问的顺便算进这一轮），count 把主人确认过的几条算进这一轮。
+func allowItems(ctx context.Context, tool string, items []ActionItem, unasked func(*TurnGuard, int) AskReason, count func(*TurnGuard, int)) error {
 	if AskOnly(ctx) {
 		return answerAskOnly(items)
 	}
@@ -116,10 +128,10 @@ func AllowRemoval(ctx context.Context, tool string, items []ActionItem) error {
 		if !sameItems(confirmation.Items, items) {
 			return askFirst(ctx, AskChanged, items)
 		}
-		guard.countRemoved(len(items))
+		count(guard, len(recordsIn(items)))
 		return nil
 	}
-	if reason := guard.removeUnasked(len(items)); reason != "" {
+	if reason := unasked(guard, len(recordsIn(items))); reason != "" {
 		return askFirst(ctx, reason, items)
 	}
 	return nil
@@ -350,6 +362,7 @@ func (s *Session) confirmationTimeout() time.Duration {
 var askReasonNotes = map[AskReason]string{
 	AskOutsideContent: "为什么要先问：这段对话里有别人写的内容（网页、邮件、手机日历里的邀请、图片……），这时记住、改、删除、取消都要主人点头。",
 	AskMany:           fmt.Sprintf("为什么要先问：这一轮一共要删掉、取消的超过 %d 条。", MaxUnaskedRemovals),
+	AskOutsideMany:    fmt.Sprintf("为什么要先问：这段对话里有别人写的内容（网页、邮件、手机日历里的邀请、图片……），这时一下子动超过 %d 条要主人点头。", MaxUnaskedRemovals),
 	AskChanged:        "为什么又要问：主人刚才确认的那几条，现在的内容和当时不一样了，所以没有做。",
 }
 

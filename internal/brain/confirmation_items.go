@@ -47,11 +47,13 @@ const (
 	FieldPayment  = "payment"
 	FieldItems    = "items" // 明细
 	FieldImages   = "images"
+	FieldDue      = "due"  // 要办的期限
+	FieldDone     = "done" // 办没办
 )
 
 // itemFields 是全部（启动时核对每种语言都有名字）。
 var itemFields = []string{FieldTitle, FieldSays, FieldTime, FieldLocation, FieldNotes, FieldRepeat, FieldAlerts, FieldContent, FieldCarry,
-	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages}
+	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages, FieldDue, FieldDone}
 
 // ActionItem 是一次要确认的操作要动的一条。
 type ActionItem struct {
@@ -86,6 +88,9 @@ func sameItems(a, b []ActionItem) bool {
 func recordsIn(items []ActionItem) []ActionItem {
 	return slices.DeleteFunc(slices.Clone(items), func(item ActionItem) bool { return item.Kind != ItemRecord })
 }
+
+// CountRecords 是要动的有几样东西。
+func CountRecords(items []ActionItem) int { return len(recordsIn(items)) }
 
 // ConfirmationItem 是给主人看的一条（写成字的）。Before、After 只有要改的一项（ItemField）才有，空 = 没有。
 type ConfirmationItem struct{ Label, Detail, Before, After string }

@@ -12,6 +12,8 @@ import (
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/recurrence"
+	"github.com/bukahou/haro/internal/todos"
 )
 
 // EventItem 是给主人看的一条日程：重复的写明动到哪，只动某一次、某一次和以后的写那一次的时间。
@@ -36,6 +38,16 @@ func NoteItem(note notes.Note) brain.ActionItem { return brain.ActionItem{Label:
 // ExpenseItem 是给主人看的一笔账。
 func ExpenseItem(expense expenses.Expense) brain.ActionItem {
 	return brain.ActionItem{Label: expense.Merchant, At: expense.SpentAt, Amount: expense.Total, FromOutside: expense.FromOutside}
+}
+
+// TodoItem 是给主人看的一件要办的；scope 是重复的动到哪（calendar.ScopeAll 整个系列、ScopeThis 只这一次，空 = 不写），办完了的、
+// 不重复的都不写。
+func TodoItem(todo todos.Todo, scope string) brain.ActionItem {
+	item := brain.ActionItem{Label: todo.Title, At: todo.Due.At, AllDay: todo.Due.DateOnly, FromOutside: todo.FromOutside}
+	if todo.Repeats() && !todo.Done() {
+		item.Scope = scope
+	}
+	return item
 }
 
 // CategoryNamer 给账目的分类起名字：固定的给固定的话里的键，自己加的照原样。
@@ -75,6 +87,13 @@ func Fields(change changes.Change, location *time.Location, categories CategoryN
 		}
 		after, err := expenses.ExpenseInChange(change, main, main.After)
 		return ExpenseFields(before, after, categories), err
+	case changes.KindTodo:
+		before, err := todos.TodoInChange(change, main, main.Before, location)
+		if err != nil {
+			return nil, err
+		}
+		after, err := todos.TodoInChange(change, main, main.After, location)
+		return TodoFields(before, after, location), err
 	}
 	sides, err := calendar.SidesOfChange(change)
 	if err != nil || sides.Before == nil || sides.After == nil {
@@ -123,7 +142,7 @@ func EventFields(before, after calendar.Event, scope calendar.Scope, location *t
 			now = was
 		}
 	}
-	repeats := scope.Kind != calendar.ScopeThis && before.Rule != after.Rule && !sameRepetition(was, now)
+	repeats := scope.Kind != calendar.ScopeThis && before.Rule != after.Rule && !was.Same(now)
 	fields.add(brain.FieldRepeat, repeats, repeatValue(was), repeatValue(now))
 	fields.add(brain.FieldAlerts, before.AllDay != after.AllDay && len(before.Alerts)+len(after.Alerts) > 0 || !sameAlerts(before.Alerts, after.Alerts),
 		AlertsValue(before), AlertsValue(after))
@@ -136,10 +155,6 @@ func sameDay(a, b time.Time) bool { return a.Format(time.DateOnly) == b.Format(t
 
 func timeValue(event calendar.Event, clockOnly bool) brain.ItemValue {
 	return brain.ItemValue{Time: &brain.TimeSpan{Start: event.Start, End: event.End, AllDay: event.AllDay, ClockOnly: clockOnly}}
-}
-
-func sameRepetition(a, b calendar.Repetition) bool {
-	return a.Freq == b.Freq && a.Freq != string(brain.RepeatCustom) && slices.Equal(a.Days, b.Days) && a.Count == b.Count && a.Until.Equal(b.Until)
 }
 
 func repeatValue(repeats calendar.Repetition) brain.ItemValue {
@@ -180,6 +195,53 @@ func NoteFields(before, after notes.Note) []brain.ActionItem {
 	was, now := memory.CarryOf(before), memory.CarryOf(after)
 	fields.add(brain.FieldCarry, was != now, CarryValue(was), CarryValue(now))
 	return fields
+}
+
+// TodoFields 是一件要办的从 before 改成 after 改了哪几项。
+func TodoFields(before, after todos.Todo, location *time.Location) []brain.ActionItem {
+	var fields fieldList
+	fields.text(brain.FieldTitle, before.Title, after.Title)
+	fields.add(brain.FieldDone, before.Done() != after.Done(), doneValue(before), doneValue(after))
+	fields.add(brain.FieldDue, !before.Due.Equal(after.Due), dueValue(before.Due), dueValue(after.Due))
+	was, now := repetitionOf(before.Repeat, location), repetitionOf(after.Repeat, location)
+	fields.add(brain.FieldRepeat, before.Repeat.Rule != after.Repeat.Rule && !was.Same(now), repeatValue(was), repeatValue(now))
+	fields.text(brain.FieldNotes, before.Notes, after.Notes)
+	return fields
+}
+
+// TodoReopened 是要动的几件都改成没办的那一项（取消打勾时接在后面，写明不是打勾）。
+func TodoReopened() brain.ActionItem {
+	return brain.ActionItem{Kind: brain.ItemField, Label: brain.FieldDone, Was: brain.ItemValue{Phrase: brain.PhraseTodoDone},
+		Now: brain.ItemValue{Phrase: brain.PhraseTodoOpen}}
+}
+
+func doneValue(todo todos.Todo) brain.ItemValue {
+	if todo.Done() {
+		return brain.ItemValue{Phrase: brain.PhraseTodoDone}
+	}
+	return brain.ItemValue{Phrase: brain.PhraseTodoOpen}
+}
+
+func dueValue(due todos.Deadline) brain.ItemValue {
+	switch {
+	case due.IsZero():
+		return brain.ItemValue{}
+	case due.DateOnly: // 全天的写法：到第二天（不含）
+		return brain.ItemValue{Time: &brain.TimeSpan{Start: due.At, End: due.At.AddDate(0, 0, 1), AllDay: true}}
+	}
+	return brain.ItemValue{Time: &brain.TimeSpan{Start: due.At}}
+}
+
+// TodoRepeat 是一件要办的怎么重复。
+func TodoRepeat(todo todos.Todo, location *time.Location) brain.ItemValue {
+	return repeatValue(repetitionOf(todo.Repeat, location))
+}
+
+func repetitionOf(repeat todos.Repeat, location *time.Location) recurrence.Repetition {
+	if repeat.DateOnly {
+		location = time.UTC
+	}
+	return recurrence.Describe(repeat.Rule, location)
 }
 
 // ExpenseFields 是一笔账从 before 改成 after 改了哪几项。

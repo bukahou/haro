@@ -9,6 +9,7 @@ import (
 
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/fieldissue"
+	"github.com/bukahou/haro/internal/recurrence"
 )
 
 // 改日程有两种交法：Update 整条替换（App 的表单），Edit 只改给了的几项（对话）。读原来的、拼起来、核对、写都在同一把锁里
@@ -124,7 +125,7 @@ func (s *Service) planEdit(ctx context.Context, original Event, patch Patch, sco
 		return editPlan{}, err
 	}
 	plan, err := s.plan(ctx, original, input, scope)
-	if errors.Is(err, errStartOffRule) && patch.Rule == nil {
+	if recurrence.IsOffRule(err) && patch.Rule == nil {
 		err = fieldissue.InBody(ErrInvalid, "rrule_start", nil,
 			fmt.Sprintf("新的时间不在原来的重复规则（%s）里：把新的重复规则一起给", original.Rule), "start")
 	}
@@ -406,7 +407,7 @@ func (s *Service) carryExdates(original Event, from time.Time, updated Event) ([
 
 // carryUntil 是整个系列挪到 updated 的开始以后的规则：写明到什么时候为止（UNTIL）的，截止跟着挪，免得最后多出一次、少掉一次。
 func (s *Service) carryUntil(original, updated Event) (string, error) {
-	option, err := parseOption(original.Rule, s.ruleLocation(original))
+	option, err := recurrence.ParseOption(original.Rule, s.ruleLocation(original))
 	if err != nil || option.Until.IsZero() {
 		return original.Rule, err
 	}

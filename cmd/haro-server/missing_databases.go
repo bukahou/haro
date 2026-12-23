@@ -33,7 +33,7 @@ func databaseFiles(settings config.ServerSettings) []databaseFile {
 	add(settings.AppAPIEnabled(), databaseFile{label: "账号库", path: settings.AccountsDB, essential: true})
 	add(true, databaseFile{label: "对话库", path: settings.ConversationsDB})
 	add(settings.ToolGroupOn(config.ToolGroupMemory) || settings.ToolGroupOn(config.ToolGroupReminders),
-		databaseFile{label: "记事、提醒、日历的库", path: settings.NotesDB})
+		databaseFile{label: "记事、提醒、日历、要办的的库", path: settings.NotesDB})
 	add(true, databaseFile{label: "账目的库", path: settings.ExpensesDB})
 	add(settings.ResearchesWithCloud(), databaseFile{label: "调查的任务账本", path: settings.ResearchDB})
 	add(settings.ConnectorsEnabled(), databaseFile{label: "连接器的库", path: settings.ConnectorsDB})

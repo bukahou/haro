@@ -39,7 +39,7 @@ interface OverlayState {
 const toastMillis = 2400;
 const toastWithActionMillis = 6000; // 带「撤销」的多留一会儿
 
-const useOverlay = create<OverlayState>((set) => ({
+export const useOverlay = create<OverlayState>((set) => ({
   dialog: null,
   toast: null,
   openDialog: (dialog) => set({ dialog }),

@@ -290,6 +290,11 @@ func (s *Service) OpenReceipts(ctx context.Context, person string) ([]Receipt, e
 	return s.store.openReceipts(ctx, person)
 }
 
+// AwaitingReceipts 是在等这个人处理的小票有几张（见 Receipt.AwaitsOwner）。
+func (s *Service) AwaitingReceipts(ctx context.Context, person string) (int, error) {
+	return s.store.awaitingReceipts(ctx, person)
+}
+
 // Receipt 是这个人的一张小票。
 func (s *Service) Receipt(ctx context.Context, person, id string) (Receipt, error) {
 	receipt, err := s.store.receipt(ctx, id)

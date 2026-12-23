@@ -1,21 +1,19 @@
 "use client";
 
-// 登录后的外壳。全站只有一条侧栏 —— 上面新对话、日历、记账、我的，下面就是对话列表，左下角是自己的菜单（设置、管理员、登出）。
+// 登录后的外壳。全站只有一条侧栏 —— 上面新对话、日历、要办的、记账、我的（有等着处理的时再加一栏「等你处理」），下面就是对话列表，
+// 左下角是自己的菜单（设置、管理员、登出）。
 // 宽屏：侧栏常驻，可以收成图标栏。窄屏（< 900px）：和 ChatGPT / Claude 的手机网页一样，侧栏平时藏着，
 // 页头左边的菜单按钮（MenuButton）把它从左边滑出来；点了里面的链接、点旁边、按 Esc 就收回去。
 import clsx from "clsx";
 import {
-  CalendarDays,
   KeyRound,
   LogOut,
   MoreHorizontal,
   PanelLeft,
   Plus,
-  Receipt,
   Search,
   Settings,
   Sparkles,
-  User,
   Users,
   MonitorSmartphone,
   type LucideIcon,
@@ -30,17 +28,14 @@ import { signOut } from "@/auth/logout";
 import { ConversationList } from "@/components/chat/ConversationList";
 import { OverlayHost, confirmDialog } from "@/components/overlay";
 import { Avatar, Badge } from "@/components/ui";
+import { useRereading } from "@/lib/rereading";
 import { useWide } from "@/lib/useWide";
-import { accountsToHandle, pendingCount, sectionBadge, useAccount } from "@/stores/account";
+import { overdueErasures, useAccount } from "@/stores/account";
 import { useClientConfig } from "@/stores/clientConfig";
 import { useConversations } from "@/stores/conversations";
 import { applyTheme, useUI } from "@/stores/ui";
 
-const sections = [
-  { href: "/calendar", key: "calendar", icon: CalendarDays },
-  { href: "/expenses", key: "expenses", icon: Receipt },
-  { href: "/me", key: "me", icon: User },
-] as const;
+import { sectionsOf } from "./sections";
 
 const sidebarSearchId = "sidebar-search";
 
@@ -58,8 +53,8 @@ function MeMenu({ onClose, collapsed }: { onClose: () => void; collapsed: boolea
   const items: { href: string; label: string; icon: LucideIcon; badge?: number }[] = [{ href: "/me/settings", label: t("me.menu.settings"), icon: Settings }];
   const adminItems: { href: string; label: string; icon: LucideIcon; badge?: number }[] = admin
     ? [
-        { href: "/me/admin/accounts", label: t("me.menu.accounts"), icon: Users, badge: accountsToHandle(overview) },
-        { href: "/me/admin/terminals", label: t("me.menu.pendingTerminals"), icon: MonitorSmartphone, badge: admin.pending_terminals },
+        { href: "/me/admin/accounts", label: t("me.menu.accounts"), icon: Users, badge: overdueErasures(overview) },
+        { href: "/me/admin/terminals", label: t("me.menu.pendingTerminals"), icon: MonitorSmartphone },
         { href: "/me/admin/invites", label: t("me.menu.invites"), icon: KeyRound },
       ]
     : [];
@@ -146,9 +141,10 @@ function Sidebar() {
   const toggleSidebar = useUI((state) => state.toggleSidebar);
   const expandSidebar = useUI((state) => state.expandSidebar);
   const overview = useAccount((state) => state.overview);
+  const config = useClientConfig((state) => state.config);
   const [menuOpen, setMenuOpen] = useState(false);
   const [filter, setFilter] = useState("");
-  const pending = pendingCount(overview);
+  const sections = sectionsOf(overview, config, pathname);
   const name = overview?.account.display_name ?? "";
 
   const isOn = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
@@ -170,7 +166,7 @@ function Sidebar() {
           }}
         />
         {sections.map((section) => (
-          <RailItem key={section.key} icon={section.icon} label={t(`tabs.${section.key}`)} href={section.href} on={meOn(section.href)} badge={sectionBadge(overview, section.key)} />
+          <RailItem key={section.key} icon={section.icon} label={t(`tabs.${section.key}`)} href={section.href} on={meOn(section.href)} badge={section.badge} />
         ))}
         <button type="button" className="rail-me" onClick={() => setMenuOpen(true)} aria-label={t("shell.menu")}>
           <Avatar name={name} />
@@ -214,7 +210,7 @@ function Sidebar() {
         <Link key={section.key} className={clsx("nav-item", meOn(section.href) && "on")} href={section.href} aria-current={meOn(section.href) ? "page" : undefined}>
           <section.icon size={20} aria-hidden />
           {t(`tabs.${section.key}`)}
-          <Badge count={sectionBadge(overview, section.key)} />
+          <Badge count={section.badge} />
         </Link>
       ))}
       <label className="search">
@@ -247,7 +243,6 @@ function Sidebar() {
           <span className="b block">{name}</span>
           <span className="cap">{overview ? t(`me.roles.${overview.account.role}`) : ""}</span>
         </span>
-        <Badge count={pending} />
         <MoreHorizontal size={18} aria-hidden />
       </button>
       {menuOpen && <MeMenu collapsed={false} onClose={() => setMenuOpen(false)} />}
@@ -275,13 +270,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     void refreshAccount();
     void loadConversations();
     void useClientConfig.getState().load();
-    const onFocus = () => {
-      void refreshAccount();
-      void loadConversations();
-    };
+    const onFocus = () => void loadConversations();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refreshAccount, loadConversations]);
+  useRereading(refreshAccount); // 侧栏上「等你处理」的数：家里提出的、过了时间的，开着不动时也会变
   return (
     <>
       <Sidebar />

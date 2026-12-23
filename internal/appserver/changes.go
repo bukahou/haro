@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/bukahou/haro/internal/changeview"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/todos"
 )
 
 // 最近的改动：对话、App、网页里做的新增、修改、删除，和撤销、找回。对话里的改动卡片、接口给的是同一个 appapi.Change，都写好了能直接显示。
@@ -25,6 +27,47 @@ type Changes interface {
 	Change(ctx context.Context, person, id string) (changes.Change, error)
 	UndoChange(ctx context.Context, person, id string) (changes.Change, error)
 	RedoChange(ctx context.Context, person, id string) (changes.Change, error)
+}
+
+// blocks 里写的「认得哪些改动的卡片」（契约参数 Blocks）。旧版 App 遇到不认得的类别会出错，所以每加一类用一个新的值，写明了才给。
+const (
+	blockChange     = "change"      // 0.27.0 的四类
+	blockTodoChange = "change_todo" // 要办的
+)
+
+// contractKinds 是契约里有的几类改动，各自要在 blocks 里写哪个值才给卡片。这里没有的（还没写进契约）一律不给。
+var contractKinds = []struct {
+	kind  changes.Kind
+	block string
+}{{changes.KindEvent, blockChange}, {changes.KindReminder, blockChange}, {changes.KindExpense, blockChange}, {changes.KindMemory, blockChange},
+	{changes.KindTodo, blockTodoChange}}
+
+// firstKinds 是最早的四类：最近的改动没写明要哪几类时只给它们，后来加的要写明。
+var firstKinds = kindsOfBlock(blockChange)
+
+func kindsOfBlock(block string) []changes.Kind {
+	var kinds []changes.Kind
+	for _, known := range contractKinds {
+		if known.block == block {
+			kinds = append(kinds, known.kind)
+		}
+	}
+	return kinds
+}
+
+// knownBlocks 是这次请求写明认得的块。
+type knownBlocks []string
+
+func (b knownBlocks) has(block string) bool { return slices.Contains(b, block) }
+
+// shows 判断对话里记着的一次改动给不给卡片。
+func (b knownBlocks) shows(ref brain.ChangeRef) bool {
+	for _, known := range contractKinds {
+		if string(known.kind) == ref.Kind {
+			return b.has(known.block)
+		}
+	}
+	return false
 }
 
 // changeWriter 把 person 的改动写成给 App 的样子；一次请求建一个（分类的名字只查一次）。
@@ -102,8 +145,19 @@ func (w *changeWriter) write(ctx context.Context, change changes.Change) (appapi
 	if err != nil {
 		return appapi.Change{}, err
 	}
+	var tick todos.Tick
+	if change.Kind == changes.KindTodo {
+		if tick, err = todos.TickOf(change, w.location()); err != nil {
+			return appapi.Change{}, err
+		}
+	}
+	title, nextField := w.todoTick(tick)
+	out.Title = cmp.Or(title, out.Title)
 	for _, field := range w.server.opts.Phrases.ConfirmationItems(w.language, fields) {
 		out.Fields = append(out.Fields, appapi.ChangeField{Label: field.Label, Before: optional(field.Before), After: optional(field.After)})
+	}
+	if nextField != nil {
+		out.Fields = append(out.Fields, *nextField)
 	}
 	conflicts, err := calendar.ConflictsInChange(change)
 	if err != nil {
@@ -162,6 +216,22 @@ func (w *changeWriter) items(ctx context.Context, change changes.Change) (item, 
 	}
 	updated := change.Action == changes.ActionUpdated
 	switch change.Kind {
+	case changes.KindTodo:
+		todo, err := todos.TodoInChange(change, main, now, w.location())
+		if err != nil {
+			return nil, nil, err
+		}
+		if main.Current != nil && change.Action != changes.ActionDeleted { // 还在的写现在的样子，和清单里的一致
+			todo = w.server.opts.Todos.Current(todo)
+		}
+		if item = w.todoItem(todo); !updated {
+			return item, nil, nil
+		}
+		was, err := todos.TodoInChange(change, main, main.Before, w.location())
+		if err != nil {
+			return nil, nil, err
+		}
+		return item, w.todoItem(was), nil
 	case changes.KindMemory:
 		show := func(state []byte) (*appapi.ChangeItem, error) {
 			note, err := notes.NoteInChange(change, main, state)
@@ -302,6 +372,9 @@ func (s *Server) ListChanges(ctx context.Context, request appapi.ListChangesRequ
 	query := changes.Query{Before: deref(request.Params.Before), Limit: pageSize + 1, SkipUndos: true} // 多取一条：看还有没有更早的
 	for _, kind := range deref(request.Params.Kind) {
 		query.Kinds = append(query.Kinds, changes.Kind(kind))
+	}
+	if len(query.Kinds) == 0 {
+		query.Kinds = firstKinds
 	}
 	for _, action := range deref(request.Params.Action) {
 		query.Actions = append(query.Actions, changes.Action(action))

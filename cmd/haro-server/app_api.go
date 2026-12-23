@@ -124,7 +124,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	shutdown.background("清过期的令牌", func() { heldFor(ctx, deps.cleanupHold, func() { pruneTokens(ctx, store, logger) }) })
 	options := appserver.Options{Accounts: store, Admin: store, Spending: deps.guard, Terminals: online, Registry: store, DefaultCurrency: settings.Currency(),
 		MinAppVersion: settings.AppMinVersion, CapOptions: settings.MonthlyCapOptions(), ProfileMaxChars: profile.MaxRunes,
-		Unavailable: kit.closed, Household: kit.household, WebURL: settings.AppWebURL, Phrases: assembled.options.Phrases, Privacy: privacyFacts(settings),
+		TimeZone: config.TimeZoneName(), Unavailable: kit.closed, Household: kit.household, WebURL: settings.AppWebURL, Phrases: assembled.options.Phrases, Privacy: privacyFacts(settings),
 		Logger: logger.With("component", "app-api"),
 		Login: &appserver.LoginOptions{Issuer: settings.OIDCIssuer, ClientID: settings.OIDCClientID,
 			ClientSecret: settings.OIDCClientSecret, CookieSecret: settings.OIDCCookieSecret, PublicURL: settings.AppPublicURL}}
@@ -173,6 +173,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	if kit.calendar != nil {
 		options.Calendar = kit.calendar
+	}
+	if kit.todos != nil {
+		options.Todos = kit.todos
 	}
 	if sources := kit.appChangeSources(); len(sources) > 0 {
 		options.Changes = changes.NewBook(sources...)

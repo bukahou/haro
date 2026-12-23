@@ -1,10 +1,10 @@
-// Package changes 是改动记录：主人的东西（日程、提醒、记忆、账目……）每次新增、修改、删除、恢复都记一条，撤销、再找回靠它。
+// Package changes 是改动记录：主人的东西（日程、提醒、记忆、账目、要办的……）每次新增、修改、删除、恢复都记一条，撤销、再找回靠它。
 //
 // 分工：
 //
 //   - 这里只写一份：表结构（Schema）、记一条（Log.Do）、现在和这次改完相比怎样、能不能撤（Status）、撤销和找回（Log.Undo、Log.Redo）、
 //     列出来（Log.List），以及彻底删的时候把内容清掉（ClearGone、EraseStatements）。
-//   - 存东西的模块（internal/calendar、internal/notes、internal/expenses）实现 Subject：现在什么样、写得回某个样子吗、写成某个样子。
+//   - 存东西的模块（internal/calendar、internal/notes、internal/expenses、internal/todos）实现 Subject：现在什么样、写得回某个样子吗、写成某个样子。
 //     以后多一类东西，就多一个 Subject、在那个模块的 NewLog 里登记，这里不用改。
 //   - 谁调用谁：模块的服务层把每次写入都包在 Log.Do 里（工具、接口、网页都走服务层，所以都会记）；撤销也从模块的服务层进
 //     （它自己还有提交以后的事：重新挂提醒、补向量），几个模块合在一起用 Book。
@@ -33,6 +33,7 @@ const (
 	KindReminder Kind = "reminder" // 语音定的提醒（存成一条日程）
 	KindExpense  Kind = "expense"  // 账目
 	KindMemory   Kind = "memory"   // 记住的事
+	KindTodo     Kind = "todo"     // 要办的
 )
 
 // Action 是做了什么。

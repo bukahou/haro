@@ -91,6 +91,18 @@ func CheckConfirmationStore(t *testing.T, open func(t *testing.T) brain.Confirma
 			propose(t, store, "主人", "", id)
 		}
 		propose(t, store, "主人", "t1", "act_1")
+		propose(t, store, "老大", "", "act_1")
+		everywhere := func(at time.Time) []string {
+			open, err := store.AllOpenConfirmations("主人", at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, record := range open {
+				ids = append(ids, record.Thread+"/"+record.ActionID)
+			}
+			return ids
+		}
 		waiting := func(at time.Time) []string {
 			open, err := store.OpenConfirmations("主人", "", at)
 			if err != nil {
@@ -108,11 +120,17 @@ func CheckConfirmationStore(t *testing.T, open func(t *testing.T) brain.Confirma
 		if got := waiting(now); !slices.Equal(got, []string{"act_1", "act_3"}) {
 			t.Errorf("还在等的：%v", got)
 		}
+		if got := everywhere(now); !slices.Equal(got, []string{"/act_1", "/act_3", "t1/act_1"}) {
+			t.Errorf("每条对话里还在等的（别人的不算）：%v", got)
+		}
 		if n, _ := store.CancelConfirmations("主人", "", nil, "", now); n != 0 {
 			t.Errorf("一个编号都没给时不作废：%d", n)
 		}
 		late := now.Add(10 * time.Minute) // 正好到点就算过期
 		if got := waiting(late); len(got) != 0 {
+			t.Errorf("过期了的不算在等：%v", got)
+		}
+		if got := everywhere(late); len(got) != 0 {
 			t.Errorf("过期了的不算在等：%v", got)
 		}
 		if ok, err := store.TakeConfirmation("主人", "", "act_1", late); ok || err != nil {

@@ -91,6 +91,25 @@ const (
 	PhraseCarryEssential = "carry_essential"
 	PhraseCarryUsual     = "carry_usual"
 	PhraseCarryNone      = "carry_none"
+	// 要办的：没办、办完了；到期那天催的话（{items} 几件连起来，{count} 一共几件，{rest} 没念的几件；PhraseTodoNagBy 是一件有钟点的：{title} {time}）。
+	// Early 的几种是前一天先说的（明天一早就到期的），PhraseTodoNagTodayAndEarly 把今天的那句、先说的那句接起来（{today} {early}）。
+	// 分那天的第一次（今天要办的）和之后（还没办的），各分一件、几件、多得念不完
+	PhraseTodoOpen         = "todo_open"
+	PhraseTodoDone         = "todo_done"
+	PhraseTodoNagTodayOne  = "todo_nag_today_one"
+	PhraseTodoNagTodayMany = "todo_nag_today_many"
+	PhraseTodoNagTodayMore = "todo_nag_today_more"
+	PhraseTodoNagLeftOne   = "todo_nag_left_one"
+	PhraseTodoNagLeftMany  = "todo_nag_left_many"
+	PhraseTodoNagLeftMore  = "todo_nag_left_more"
+	PhraseTodoNagBy        = "todo_nag_by"
+	PhraseTodoNagSeparator = "todo_nag_separator"
+
+	PhraseTodoNagEarly         = "todo_nag_early"
+	PhraseTodoNagEarlyMore     = "todo_nag_early_more"
+	PhraseTodoNagByTomorrow    = "todo_nag_by_tomorrow"
+	PhraseTodoNagByMidnight    = "todo_nag_by_midnight"
+	PhraseTodoNagTodayAndEarly = "todo_nag_today_and_early"
 	// PhraseExpenseCategory 后面接账目固定分类的键；已删的分类、没分类的也在这里
 	PhraseExpenseCategory = "expense_category."
 )
@@ -112,7 +131,9 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
 	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
-	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone}
+	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone, PhraseTodoOpen, PhraseTodoDone, PhraseTodoNagTodayOne, PhraseTodoNagTodayMany,
+	PhraseTodoNagTodayMore, PhraseTodoNagLeftOne, PhraseTodoNagLeftMany, PhraseTodoNagLeftMore, PhraseTodoNagBy, PhraseTodoNagSeparator,
+	PhraseTodoNagEarly, PhraseTodoNagEarlyMore, PhraseTodoNagByTomorrow, PhraseTodoNagByMidnight, PhraseTodoNagTodayAndEarly}
 
 // numberedPhraseKeys 是名字由别的清单决定的那些：每一项的名字、重复的单位、星期。
 func numberedPhraseKeys() []string {

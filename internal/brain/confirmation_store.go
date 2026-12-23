@@ -75,6 +75,8 @@ type ConfirmationStore interface {
 	LoadConfirmation(person, thread, actionID string) (record ConfirmationRecord, ok bool, err error)
 	// OpenConfirmations 是这条对话里到 now 还在等确认的，先提出的在前。
 	OpenConfirmations(person, thread string, now time.Time) ([]ConfirmationRecord, error)
+	// AllOpenConfirmations 是这个人每条对话里到 now 还在等确认的，先提出的在前。
+	AllOpenConfirmations(person string, now time.Time) ([]ConfirmationRecord, error)
 	// TakeConfirmation 取走一次去执行：还在等确认、没过期的才取得到，取到后状态是 confirmed。同时取的只有一处取得到。
 	TakeConfirmation(person, thread, actionID string, now time.Time) (bool, error)
 	// FinishConfirmation 记下取走的那次执行得怎样（confirmed、failed）。
@@ -139,11 +141,16 @@ func (m *memoryConfirmations) LoadConfirmation(person, thread, actionID string) 
 }
 
 func (m *memoryConfirmations) OpenConfirmations(person, thread string, now time.Time) ([]ConfirmationRecord, error) {
+	open, err := m.AllOpenConfirmations(person, now)
+	return slices.DeleteFunc(open, func(record ConfirmationRecord) bool { return record.Thread != thread }), err
+}
+
+func (m *memoryConfirmations) AllOpenConfirmations(person string, now time.Time) ([]ConfirmationRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var open []ConfirmationRecord
 	for _, record := range m.records {
-		if record.Person == person && record.Thread == thread && record.StateAt(now) == ConfirmationOpen {
+		if record.Person == person && record.StateAt(now) == ConfirmationOpen {
 			open = append(open, record)
 		}
 	}

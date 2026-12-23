@@ -393,6 +393,7 @@ export function Thread({ conversationId }: { conversationId: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true); // 在底部时，新内容进来跟着滚到底
   const olderAnchor = useRef<number | null>(null);
+  const cameForCard = useRef(true); // 从「等你处理」点进来的（地址里带着卡片的锚点）：读到以后先翻到那一张，只翻一次
 
   const answeringHere = !!state?.live?.answering;
   const answeringElsewhere = !!state?.answering && !answeringHere;
@@ -430,6 +431,13 @@ export function Thread({ conversationId }: { conversationId: string }) {
     if (olderAnchor.current !== null) {
       element.scrollTop = element.scrollHeight - olderAnchor.current; // 读了更早的：停在原来看的位置
       olderAnchor.current = null;
+      return;
+    }
+    const card = cameForCard.current && window.location.hash ? document.getElementById(window.location.hash.slice(1)) : null;
+    if (turns?.length) cameForCard.current = false;
+    if (card) {
+      card.scrollIntoView({ block: "center" });
+      pinned.current = false;
     } else if (pinned.current) {
       element.scrollTop = element.scrollHeight;
     }

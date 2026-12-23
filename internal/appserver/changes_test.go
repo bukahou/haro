@@ -27,6 +27,7 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/reminders"
+	"github.com/bukahou/haro/internal/todos"
 	"github.com/bukahou/haro/internal/tools"
 )
 
@@ -37,6 +38,7 @@ type changesFixture struct {
 	calendar *calendar.Service
 	memory   *memory.Keeper
 	expenses *expenses.Service
+	todos    *todos.Service
 	guest    string // 另一个账号的令牌
 }
 
@@ -75,16 +77,21 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 	images, err := attachments.OpenFiles(t.TempDir())
 	must(err)
 	f.expenses = expenses.NewService(ctx, expenses.Options{Store: books, Images: images, Location: time.Local, Logger: quietLogger, KeepDeleted: 30 * 24 * time.Hour})
+	kept, err := todos.OpenStore(ctx, path)
+	must(err)
+	t.Cleanup(func() { _ = kept.Close() })
+	f.todos = todos.NewService(kept, todos.Options{Location: time.Local, Logger: quietLogger, Phrases: phrases.Say, NagTimes: []time.Duration{9 * time.Hour, 20 * time.Hour}})
 	box, err := tools.NewToolbox(ctx, quietLogger, tools.CalendarTools(f.calendar, time.Local, quietLogger), tools.MemoryTools(f.memory, time.Local, quietLogger),
+		tools.TodoTools(f.todos, f.todos.NagClocks(), quietLogger),
 		tools.ReminderTools(calendar.ReminderDesk{Calendar: f.calendar, Scheduler: scheduler}, quietLogger))
 	must(err)
 	t.Cleanup(box.Close)
 	f.fixture = newChatFixtureWith(t, f.model, box, func(options *Options) {
-		options.Calendar, options.Memory = f.calendar, f.memory
+		options.Calendar, options.Memory, options.Todos, options.TimeZone = f.calendar, f.memory, f.todos, "Asia/Tokyo"
 		if closed {
-			options.Changes, options.Unavailable = changes.NewBook(f.calendar, f.memory), []appapi.UnavailableFeature{appapi.UnavailableFeatureExpenses}
+			options.Changes, options.Unavailable = changes.NewBook(f.calendar, f.todos, f.memory), []appapi.UnavailableFeature{appapi.UnavailableFeatureExpenses}
 		} else {
-			options.Changes, options.Expenses = changes.NewBook(f.calendar, f.memory, f.expenses), f.expenses
+			options.Changes, options.Expenses = changes.NewBook(f.calendar, f.todos, f.memory, f.expenses), f.expenses
 		}
 	})
 	_, err = f.store.ResolveLogin(ctx, "sub-guest", "客人", "")
@@ -582,7 +589,12 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kinds := []string{string(changes.KindEvent), string(changes.KindReminder), string(changes.KindExpense), string(changes.KindMemory)}
+	var kinds []string
+	for _, known := range contractKinds {
+		kinds = append(kinds, string(known.kind))
+	}
+	standings := []string{string(todos.StandingOverdue), string(todos.StandingToday), string(todos.StandingLater), string(todos.StandingUndated), string(todos.StandingDone)}
+	pendingKinds := []string{pendingConfirmation, pendingTerminal, pendingAccount, pendingReceipt}
 	actions := []string{string(changes.ActionCreated), string(changes.ActionUpdated), string(changes.ActionDeleted), string(changes.ActionRestored)}
 	var endings []string
 	for _, ending := range brain.TurnEndings {
@@ -592,7 +604,9 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 		string(brain.ConfirmationFailed), appapi.ConfirmationStateUnknown}
 	states := []string{string(changes.StateCurrent), string(changes.StateChanged), string(changes.StateDeleted), string(changes.StateUndone), appapi.ChangeStateUnknown}
 	for name, sent := range map[string][]string{"ChangeKind": kinds, "ChangeAction": actions, "ChangeState": states, "TurnEnding": endings, "ConfirmationState": confirmations,
-		"ChangeScope": {calendar.ScopeThis, calendar.ScopeFuture, calendar.ScopeAll}} {
+		"ChangeScope":  {calendar.ScopeThis, calendar.ScopeFuture, calendar.ScopeAll},
+		"TodoStanding": standings, "PhoneAlertKind": phoneAlertKinds, "PendingKind": pendingKinds,
+		"PendingScreen": {screenConversation, screenTerminalApprovals, screenAccounts, screenReceipt}} {
 		schema := spec.Components.Schemas[name].Value
 		listed, _ := json.Marshal(schema.Extensions["x-extensible-enum"])
 		if code, _ := json.Marshal(sent); len(schema.Enum) != 0 || string(listed) != string(code) {
@@ -604,6 +618,16 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 		for _, action := range actions {
 			keys = append(keys, "change.title."+kind+"."+action)
 		}
+	}
+	keys = append(keys, "change.title.todo.done", "change.title.todo.reopened")
+	for _, standing := range standings {
+		keys = append(keys, "todo.group."+standing)
+	}
+	for _, kind := range pendingKinds {
+		keys = append(keys, "pending.unavailable."+kind)
+	}
+	for _, conflict := range todoConflicts {
+		keys = append(keys, conflict.text)
 	}
 	for _, state := range confirmations {
 		keys = append(keys, "confirmation.state."+state)
@@ -771,5 +795,40 @@ func goldenTurns() map[string][]brain.ConversationTurn {
 			{Seq: 1, Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "你好"}, say("〔开心〕你好呀。")}},
 			turn(2, 0, "terminal", "派个调查", append(tool("c4", "start_research", "{}", nil), say("开始查了。"))...),
 		},
+	}
+}
+
+// 要办的改动卡片只给写明认得的：对话里记了一件，流里、历史里没写 blocks=change_todo 的看不到，别的卡片照给；最近的改动要写 kind=todo。
+func TestTodoChangesOnlyForClientsThatKnowThem(t *testing.T) {
+	for _, c := range []struct {
+		blocks          string
+		stream, history []any
+	}{
+		{"", []any{"memory"}, nil},
+		{"?blocks=change", []any{"memory"}, []any{"memory"}},
+		{"?blocks=change_todo", []any{"todo", "memory"}, []any{"todo"}},
+		{"?blocks=change&blocks=change_todo&blocks=以后的", []any{"todo", "memory"}, []any{"todo", "memory"}},
+	} {
+		f := newChangesFixture(t, false,
+			braintest.Call(tools.AddTodoTool, map[string]any{"title": "交电费"}), braintest.Call(tools.RememberTool, map[string]any{"content": "不吃香菜", "source": "owner"}),
+			braintest.Say("记下了。"))
+		_, events := f.events(t, "/api/v1/conversations/voice/messages"+c.blocks, f.adminKey.AccessToken, `{"text":"记一下交电费，还有我不吃香菜"}`)
+		var streamed, kept []any
+		for _, event := range events {
+			if event["type"] == "change" {
+				streamed = append(streamed, event["change"].(map[string]any)["kind"])
+			}
+		}
+		for _, card := range f.cards(t, "change", c.blocks) {
+			kept = append(kept, card["kind"])
+		}
+		if !slices.Equal(streamed, c.stream) || !slices.Equal(kept, c.history) {
+			t.Errorf("%q：流里 %v，历史里 %v", c.blocks, streamed, kept)
+		}
+		for query, want := range map[string]int{"": 1, "?action=created": 1, "?kind=todo": 1, "?kind=todo&kind=memory": 2} {
+			if _, page := f.owner(t, "GET", "/api/v1/changes"+query, ""); len(page["changes"].([]any)) != want {
+				t.Errorf("最近的改动 %q：应有 %d 条，%v", query, want, page)
+			}
+		}
 	}
 }

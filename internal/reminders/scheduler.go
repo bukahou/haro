@@ -34,7 +34,7 @@ type EventAlerts interface {
 	// NextAlert 是这条日程、提前 lead 的提醒在 after 之后（不含）的下一次到点；日程没了、到头了返回 false。
 	NextAlert(ctx context.Context, eventID string, lead time.Duration, after time.Time) (time.Time, bool, error)
 	// AlertText 是 at 该响的那次提醒（提前 lead）现在说的话：晚了补说时「还有多久」按现在重新算；日程没了返回 false。
-	AlertText(ctx context.Context, eventID string, lead time.Duration, at time.Time) (string, bool, error)
+	AlertText(ctx context.Context, eventID string, lead time.Duration, at time.Time) (brain.AnnouncementLine, bool, error)
 	// Rearm 按现在的日程把它的提醒重新挂一遍（说完以后没问到下一次时）。
 	Rearm(ctx context.Context, eventID string) error
 }
@@ -60,6 +60,8 @@ type Scheduler struct {
 	waiting  map[int64]bool      // 到点了、交不出去（没有在线的终端）的提醒：之后说出来算补说；日志只记第一次
 	// unrecorded：说出来了、「说过了」还没写进库的（盘满、库只读）：之后只补写，不再开口
 	unrecorded map[int64]spokenRecord
+
+	nags nagDesk // 要办的到期那天催（UseNags 之后才有）
 
 	cuts brain.BriefingCuts // 附上「错过了」的那一轮被主人打断了几次：被打断后最多再附上一次
 }
@@ -325,7 +327,7 @@ func (s *Scheduler) Now() time.Time { return s.now() }
 // Run 到点开口，直到 ctx 结束。服务端重启后先把到了点的处理掉（CatchUpWindow 以内的补说，更早的记成错过）。
 func (s *Scheduler) Run(ctx context.Context) {
 	for {
-		sleep := s.handleDue(ctx)
+		sleep := min(s.handleDue(ctx), s.handleNags(ctx))
 		timer := time.NewTimer(sleep)
 		select {
 		case <-ctx.Done():
@@ -454,12 +456,12 @@ func (s *Scheduler) calendar() EventAlerts {
 
 // announce 把到了点的这一次（occurrence）交给 Announcer；交不出去（没有在线的终端）返回 false，之后再试。
 func (s *Scheduler) announce(ctx context.Context, reminder Reminder, occurrence time.Time) bool {
-	text := s.textNow(ctx, reminder, occurrence)
+	line := s.textNow(ctx, reminder, occurrence)
 	s.mu.Lock()
 	s.inFlight[reminder.ID] = occurrence
 	s.mu.Unlock()
 	delivered := s.announcer.Announce(brain.Announcement{
-		Reason: realtimeproto.UnpromptedReminder, Person: reminder.Person, Text: text,
+		Reason: realtimeproto.UnpromptedReminder, Person: reminder.Person, Text: line.Text, FromOutside: line.FromOutside,
 		Note: fmt.Sprintf("到点提醒 #%d（定的时间是 %s）：下面这句是 haro 自己说出来的提醒，不是在回答主人。",
 			reminder.ID, occurrence.In(s.location).Format("1月2日 15:04")),
 		Done: func(outcome brain.AnnouncementOutcome) { s.finished(reminder, occurrence, outcome) },
@@ -480,19 +482,19 @@ func (s *Scheduler) announce(ctx context.Context, reminder Reminder, occurrence 
 }
 
 // textNow 是现在说的话：挂在日程上的问日历（「还有多久」按现在算）；问不到时用挂的时候存下的那句，总比不说好。
-func (s *Scheduler) textNow(ctx context.Context, reminder Reminder, occurrence time.Time) string {
+func (s *Scheduler) textNow(ctx context.Context, reminder Reminder, occurrence time.Time) brain.AnnouncementLine {
 	events := s.calendar()
 	if reminder.EventID == "" || events == nil {
-		return reminder.Text
+		return brain.AnnouncementLine{Text: reminder.Text, FromOutside: reminder.FromOutside}
 	}
-	text, ok, err := events.AlertText(ctx, reminder.EventID, reminder.Lead, occurrence)
+	line, ok, err := events.AlertText(ctx, reminder.EventID, reminder.Lead, occurrence)
 	if err != nil {
 		s.logger.Warn("没问到日历现在该说的话：照挂的时候存下的说", "id", reminder.ID, "event", reminder.EventID, "err", err)
 	}
-	if err != nil || !ok {
-		return reminder.Text
+	if err != nil || !ok { // 是谁写的也问不到：从严
+		return brain.AnnouncementLine{Text: reminder.Text, FromOutside: true}
 	}
-	return text
+	return line
 }
 
 // finished 是一次开口的结果（在会话的 goroutine 里调用）：说出来了（或改播了提示音）就记下、算下一次；
@@ -600,6 +602,7 @@ func (s *Scheduler) nextAfter(ctx context.Context, reminder Reminder, occurrence
 
 // Brief 实现 brain.Briefer：这个人错过了的提醒，附在这一轮的情况说明里；他听完这一轮才标成已告诉。
 // 附上的那一轮被打断，最多再附上一次（brain.BriefingCuts），之后当告诉过了。
+// 话是看得到别人写的内容时写下的（问不到是谁写的也算）只写编号和时间：情况说明不算看过别人写的内容，不能带着那些字。
 func (s *Scheduler) Brief(person string) brain.Briefing {
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
@@ -615,8 +618,12 @@ func (s *Scheduler) Brief(person string) brain.Briefing {
 			givenUp = append(givenUp, reminder.ID)
 			continue
 		}
-		line := fmt.Sprintf("提醒 #%d「%s」本该在 %s 说，那时没有在线的终端，没能说出来。先回答主人这次说的话，再顺便告诉他一声。",
-			reminder.ID, reminder.Text, reminder.MissedAt.In(s.location).Format("1月2日 15:04"))
+		words := "「" + reminder.Text + "」"
+		if s.textNow(ctx, reminder, reminder.MissedAt).FromOutside {
+			words = "（照网页、邮件之类定的，要说是什么先查那时候的日程）"
+		}
+		line := fmt.Sprintf("提醒 #%d%s本该在 %s 说，那时没有在线的终端，没能说出来。先回答主人这次说的话，再顺便告诉他一声。",
+			reminder.ID, words, reminder.MissedAt.In(s.location).Format("1月2日 15:04"))
 		if s.cuts.Count(reminder.ID) > 0 {
 			line += brain.CutNote
 		}

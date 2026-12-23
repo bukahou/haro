@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -29,6 +30,10 @@ var removalCases = map[string]func(t *testing.T, owner context.Context, kit tool
 		expense := mustCall(t, owner, kit, tools.AddExpenseTool, map[string]any{"amount": "300", "currency": "JPY", "what": "咖啡"})
 		return map[string]any{"id": dig(expense, "expense", "id")}
 	},
+	tools.DeleteTodosTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		todo := mustCall(t, owner, kit, tools.AddTodoTool, map[string]any{"title": "交电费", "another": true, "due": "2099-01-01"})
+		return map[string]any{"ids": []any{dig(todo, "todo", "id")}}
+	},
 	tools.UndoChangeTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any { // 撤销一次新增 = 删掉它
 		mustCall(t, owner, kit, tools.RememberTool, map[string]any{"content": "车停在 C3", "source": "model"})
 		latest := mustCall(t, owner, kit, tools.ListChangesTool, nil)["changes"].([]any)[0]
@@ -50,10 +55,16 @@ var askedChangeCases = map[string]func(t *testing.T, owner context.Context, kit 
 	tools.UpdateReminderTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
 		return map[string]any{"id": removalCases[tools.CancelReminderTool](t, owner, kit)["ids"].([]any)[0], "text": "不用喝水了。"}
 	},
+	tools.UpdateTodoTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		return map[string]any{"id": removalCases[tools.DeleteTodosTool](t, owner, kit)["ids"].([]any)[0], "due": "2099-01-02"}
+	},
 	tools.UpdateExpenseTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
 		return map[string]any{"id": removalCases[tools.DeleteExpenseTool](t, owner, kit)["id"], "amount": "3000"}
 	},
 }
+
+// batchTools 是一次能动好几条、不删东西的：看过别人写的内容、又一下子很多条时才问（TestTickingManyAsksAfterOutsideContent 试）。
+var batchTools = []string{tools.CompleteTodosTool}
 
 // 工具箱里每个能找回的删除、取消工具：平常直接做；看过别人写的内容、这一轮已经删了三条的先问（带上要动的那一条），什么都没做；
 // 没认出本人的不做。照工具清单逐个试：新加的没写进 removalCases 就失败。每次都要确认的，自带的工具里没有。
@@ -65,12 +76,12 @@ func TestRemovalToolsAskOnlyWhenNeeded(t *testing.T) {
 		if spec.RequiresConfirmation {
 			t.Errorf("%s 每次都要确认：自带的工具里应该没有", spec.Name)
 		}
-		if spec.MayRequireConfirmation && askedChangeCases[spec.Name] == nil {
+		if spec.MayRequireConfirmation && askedChangeCases[spec.Name] == nil && !slices.Contains(batchTools, spec.Name) {
 			removals = append(removals, spec.Name)
 		}
 	}
 	if want := slices.Sorted(maps.Keys(removalCases)); !slices.Equal(slices.Sorted(slices.Values(removals)), want) {
-		t.Fatalf("有时要先问的工具 %v，这里试的是 %v（不删东西的写进 askedChangeCases）", removals, want)
+		t.Fatalf("有时要先问的工具 %v，这里试的是 %v（不删东西的写进 askedChangeCases、batchTools）", removals, want)
 	}
 	for _, name := range removals {
 		arguments := removalCases[name](t, owner, kit)
@@ -100,7 +111,7 @@ func TestRemovalToolsAskOnlyWhenNeeded(t *testing.T) {
 }
 
 // 不删东西的这几个（记住、改）：平常直接做，删得多不多都不影响；看过别人写的内容的先问（写明动哪一条、改成什么），什么都没做；
-// 没认出本人的不做。记日程、定提醒、记账、恢复看过了也不问：清单里别的会改东西的工具都不问。
+// 没认出本人的不做。记日程、定提醒、记账、记要办的、恢复看过了也不问：清单里别的会改东西的工具都不问。
 func TestChangesAskOnlyAfterOutsideContent(t *testing.T) {
 	kit := fullTooling(t)
 	owner := speaking(t, "主人")
@@ -133,7 +144,8 @@ func TestChangesAskOnlyAfterOutsideContent(t *testing.T) {
 			t.Errorf("%s：没看过别人写的内容，直接做：%v", name, err)
 		}
 	}
-	for _, name := range []string{tools.AddCalendarEventTool, tools.SetReminderTool, tools.AddExpenseTool, tools.RestoreMemoryTool, tools.RestoreReminderTool} {
+	for _, name := range []string{tools.AddCalendarEventTool, tools.SetReminderTool, tools.AddExpenseTool, tools.RestoreMemoryTool, tools.RestoreReminderTool,
+		tools.AddTodoTool} {
 		if marked[name] {
 			t.Errorf("%s 不用问", name)
 		}
@@ -163,5 +175,75 @@ func TestUndoCountsAsRemovalOnlyWhenItTakesAway(t *testing.T) {
 	var needed *brain.ConfirmationNeeded
 	if _, err := callTool(t, outside, kit, tools.UndoChangeTool, map[string]any{"id": deleted, "redo": true}); !errors.As(err, &needed) || needed.Items[0].Label != "爱吃牛肉" {
 		t.Errorf("再删一遍要先问：%v", err)
+	}
+}
+
+// 打勾一次最多十件；平常不问，看得到别人写的内容以后，这一轮一共超过三件的先问，问的写明是哪几件、只这一次（取消打勾的写明是改回没办）。
+func TestTickingManyAsksAfterOutsideContent(t *testing.T) {
+	kit := fullTooling(t)
+	owner := speaking(t, "主人")
+	var ids []any
+	for range 12 {
+		todo := mustCall(t, owner, kit, tools.AddTodoTool, map[string]any{"title": "交电费", "another": true, "due": "2099-01-01", "rrule": "FREQ=YEARLY"})
+		ids = append(ids, dig(todo, "todo", "id"))
+	}
+	tick := func(guard *brain.TurnGuard, undo bool, ids ...any) error {
+		_, err := kit.toolbox.Call(brain.WithTurnGuard(owner, guard), brain.ToolCall{Name: tools.CompleteTodosTool, Arguments: map[string]any{"ids": ids, "undo": undo}})
+		return err
+	}
+	if err := tick(brain.NewTurnGuard(false), false, ids[:11]...); !errors.Is(err, brain.ErrInvalidArguments) {
+		t.Errorf("一次打十一件：%v", err)
+	}
+	if err := tick(brain.NewTurnGuard(false), false, ids[:4]...); err != nil {
+		t.Errorf("没看过别人写的内容，四件直接做：%v", err)
+	}
+	asked := func(step string, err error, records int, last string) {
+		t.Helper()
+		var needed *brain.ConfirmationNeeded
+		if !errors.As(err, &needed) {
+			t.Errorf("%s：应先问：%v", step, err)
+			return
+		}
+		phrases, err := brain.LoadPhrases("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := phrases.ConfirmationItems("zh", needed.Items)
+		if brain.CountRecords(needed.Items) != records || !strings.HasSuffix(lines[len(lines)-1].Text(), last) {
+			t.Errorf("%s：问的是 %+v", step, lines)
+		}
+	}
+	seen := brain.NewTurnGuard(true)
+	asked("看过以后一次四件", tick(seen, false, ids[4:8]...), 4, "只这一次")
+	if err := tick(seen, false, ids[4:7]...); err != nil {
+		t.Errorf("看过以后三件不问：%v", err)
+	}
+	asked("分两次凑够四件", tick(seen, false, ids[7]), 1, "只这一次")
+	asked("取消打勾也一样", tick(brain.NewTurnGuard(true), true, ids[:4]...), 4, "办完了 → 没办")
+	if out := mustCall(t, owner, kit, tools.ListTodosTool, map[string]any{"show": "done"}); len(out["todos"].([]any)) != 7 {
+		t.Errorf("办完的应是 7 件（要问的都没做）：%v", len(out["todos"].([]any)))
+	}
+}
+
+// 看过别人写的内容以后改重复的：只给期限的，问的写「只这一次」；改字、改规则的是整个系列；又改字又只挪这一次的不写范围。
+func TestTodoQuestionSaysWhichOccurrences(t *testing.T) {
+	kit := fullTooling(t)
+	owner := speaking(t, "主人")
+	todo := mustCall(t, owner, kit, tools.AddTodoTool, map[string]any{"title": "倒垃圾", "due": "2098-12-29", "rrule": "FREQ=WEEKLY"})
+	id := dig(todo, "todo", "id")
+	for _, c := range []struct {
+		arguments map[string]any
+		scope     string
+	}{
+		{map[string]any{"id": id, "due": "2098-12-30"}, "this"},
+		{map[string]any{"id": id, "title": "倒厨余"}, "all"},
+		{map[string]any{"id": id, "due": "2098-12-30", "rrule": "FREQ=WEEKLY"}, "all"},
+		{map[string]any{"id": id, "due": "2098-12-30", "title": "倒厨余"}, ""},
+	} {
+		_, err := kit.toolbox.Call(brain.WithTurnGuard(owner, brain.NewTurnGuard(true)), brain.ToolCall{Name: tools.UpdateTodoTool, Arguments: c.arguments})
+		var needed *brain.ConfirmationNeeded
+		if !errors.As(err, &needed) || needed.Items[0].Scope != c.scope {
+			t.Errorf("%v：%v %+v，应是 %q", c.arguments, err, needed, c.scope)
+		}
 	}
 }

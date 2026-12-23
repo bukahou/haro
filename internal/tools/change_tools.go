@@ -15,6 +15,7 @@ import (
 	"github.com/bukahou/haro/internal/changeview"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/todos"
 )
 
 // 改动记录的工具名（只在这里定义一处）。
@@ -39,16 +40,16 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 	logger = logger.With("tool", "changes")
 	return func(server *mcp.Server) {
 		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ListChangesTool, Annotations: ReadOnly,
-			Description: "看主人最近改了什么：日程、提醒、记忆、账目的新增、修改、删除（App 里改的也算），新的在前。" +
+			Description: "看主人最近改了什么：日程、提醒、记忆、账目、要办的的新增、修改、删除（App 里改的也算），新的在前。" +
 				"主人说「刚才那个别删」「改回去」「昨天删的那条是什么」时，先用它找到是哪一次，再用 " + UndoChangeTool + "。"}),
 			func(ctx context.Context, in listChangesInput) (listChangesOutput, error) {
 				query := changes.Query{Before: in.Before, Limit: listedChanges + 1} // 多取一条：看还有没有更早的
 				switch kind := changes.Kind(in.Kind); kind {
 				case "":
-				case changes.KindEvent, changes.KindReminder, changes.KindMemory, changes.KindExpense:
+				case changes.KindEvent, changes.KindReminder, changes.KindMemory, changes.KindExpense, changes.KindTodo:
 					query.Kinds = []changes.Kind{kind}
 				default:
-					return listChangesOutput{}, brain.InvalidArguments(errors.New("kind 只能是 event、reminder、memory、expense"))
+					return listChangesOutput{}, brain.InvalidArguments(errors.New("kind 只能是 event、reminder、memory、expense、todo"))
 				}
 				list, err := book.Changes(ctx, brain.SpeakerFrom(ctx), query)
 				if err != nil {
@@ -75,7 +76,7 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 				if err != nil || !takesAway(change, in.Redo) {
 					return nil, err
 				}
-				item, err := changedItem(change)
+				item, err := changedItem(change, location)
 				return []brain.ActionItem{item}, err
 			},
 			func(ctx context.Context, in undoChangeInput) (undoChangeOutput, error) {
@@ -117,7 +118,7 @@ func takesAway(change changes.Change, redo bool) bool {
 }
 
 // changedItem 是一次改动动到的那一条（给主人看的）。
-func changedItem(change changes.Change) (brain.ActionItem, error) {
+func changedItem(change changes.Change, location *time.Location) (brain.ActionItem, error) {
 	main := change.Items[0]
 	state := main.After
 	if change.Action == changes.ActionDeleted {
@@ -133,13 +134,16 @@ func changedItem(change changes.Change) (brain.ActionItem, error) {
 	case changes.KindExpense:
 		expense, err := expenses.ExpenseInChange(change, main, state)
 		return changeview.ExpenseItem(expense), err
+	case changes.KindTodo:
+		todo, err := todos.TodoInChange(change, main, state, location)
+		return changeview.TodoItem(todo, calendar.ScopeAll), err
 	}
 	event, err := calendar.EventInChange(change, main, state)
 	return changeview.EventItem(event, calendar.Scope{Kind: change.Scope, At: change.Occurrence}), err
 }
 
 type listChangesInput struct {
-	Kind   string `json:"kind,omitempty" jsonschema:"只看一类：event 日程、reminder 提醒、memory 记忆、expense 账目；不填 = 都看"`
+	Kind   string `json:"kind,omitempty" jsonschema:"只看一类：event 日程、reminder 提醒、memory 记忆、expense 账目、todo 要办的；不填 = 都看"`
 	Before string `json:"before,omitempty" jsonschema:"再往前翻：上一次结果里最后一条的 id"`
 }
 
@@ -148,7 +152,7 @@ type undoChangeInput struct {
 	Redo bool   `json:"redo,omitempty" jsonschema:"把撤销了的这一次再找回来"`
 }
 
-// changeJSON 是交给模型的一次改动。Before、After 是改前、改后的样子（日程、提醒是一条日程，另有记忆、账目）；没有那一边的不写。
+// changeJSON 是交给模型的一次改动。Before、After 是改前、改后的样子（日程、提醒是一条日程，另有记忆、账目、要办的）；没有那一边的不写。
 type changeJSON struct {
 	ID     string `json:"id"`
 	At     string `json:"at"`
@@ -197,14 +201,19 @@ func changeView(ctx context.Context, change changes.Change, location *time.Locat
 	return view, err
 }
 
-// itemView 是一条记忆、一笔账在 state 时的样子；那时没有这一条是 nil。
+// itemView 是一条记忆、一笔账、一件要办的在 state 时的样子；那时没有这一条是 nil。
 func itemView(ctx context.Context, change changes.Change, item changes.Item, state json.RawMessage, location *time.Location) (any, error) {
 	if state == nil {
 		return nil, nil
 	}
-	if change.Kind == changes.KindMemory {
+	switch change.Kind {
+	case changes.KindMemory:
 		note, err := notes.NoteInChange(change, item, state)
 		return memoryView(note, location), err
+	case changes.KindTodo:
+		todo, err := todos.TodoInChange(change, item, state, location)
+		noteFromOutside(ctx, todo.FromOutside)
+		return todoSnapshot(todo, location), err
 	}
 	expense, err := expenses.ExpenseInChange(change, item, state)
 	return expenseDesk{location: location}.viewNamed(ctx, expense, nil), err
