@@ -520,7 +520,13 @@ Next.js（standalone）+ React + next-intl（先只有中文，文字在 `web/me
   不管怎么结束都重新取那一轮，换没换看 `answered_at` 和 `versions`。断了的隔 5 秒看一次：服务端还在写就等着，写完没换的说明原来的还在。先发的读后到不要，免得把换好的盖回旧的。
 - **句子后面的出处**（`web/src/components/chat/citationMarks.ts`）：按接口给的 `passages` 算出标在原文的哪个位置，Markdown 照平常解析完，再在语法树上找到那一处放；
   ⛔ 不往原文里插字。代码、链接里面不放，放在后面；几段接起来不是 `text` 的不标。
+- **用哪一档回答**（`web/src/stores/tiers.ts`、`web/src/components/chat/TierPicker.tsx`）：能选哪几档、名字、用不用得了、换过去大约多少钱都照 `listAnswerTiers`，点开时重新取；
+  只有一档可选的账号看不到开关。换的是这条对话的，或者只是下一句的（`MessageSend.tier`，发出去就没有了）；最后一轮能换另一档重新回答，要先看花费的先看再确认。
+- **难题不给用时**：还没开始就被拒的（看 `code`），那一句连同图片、接着的调查放回输入框，上面写原因和「换成日常再发」；答到一半停了的，在出错的说明下面给「用日常重新回答」。
+  ⛔ 前端不自己换。别的原因没发出去的照旧留在画面上，可以重发。
+- **正在想**：收流时 `blocks` 多带一个 `thinking`；写着想了多久（两次对时之间自己每秒数）、旁边能停，来了别的事件就收起。
 - **调查**（`web/src/stores/research.ts`）：对话里的卡片和「调查」那一页看同一份；还在查的按 `refresh_after_seconds` 再取，看不见时停。
+  换查法先给看 `change_depth.note` 再确认；换不成的写原因，查到下一步就收起。
 - 依赖装的时候不运行安装脚本（`web/.npmrc` 的 `ignore-scripts=true`，CI、镜像构建都一样）。
 
 ## App 的接口（`internal/appserver`）
