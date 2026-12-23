@@ -184,7 +184,7 @@ func (s *Service) hand(a brain.Announcement, asked Route) bool {
 	if conversations == nil {
 		return false
 	}
-	if a.Outreach.Important && records != nil {
+	if records != nil {
 		switch told, answered := s.standing(records, a); {
 		case told: // 上次说完了，调度还没来得及记下就重启了：不再说一遍
 			return s.begin(func() { a.Done(brain.AnnouncementSpoken) })
@@ -202,13 +202,13 @@ func (s *Service) hand(a brain.Announcement, asked Route) bool {
 	}
 }
 
-// standing 是要紧的这一条第一遍告诉成了没有、他应过没有。读不出来的当都没有：宁可多说一遍。
+// standing 是这一条第一遍告诉成了没有（只有要紧的记着）、他应过没有（不要紧的，手机上的通知也能点「知道了」）。读不出来的当都没有：宁可多说一遍。
 func (s *Service) standing(records Records, a brain.Announcement) (told, answered bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 	defer cancel()
 	told, answered, err := records.OutreachStanding(ctx, a.Person, a.Outreach.ID)
 	if err != nil {
-		s.logger.Warn("没读到要紧的提醒应过没有：照样告诉他", "id", a.Outreach.ID, "err", err)
+		s.logger.Warn("没读到这一条应过没有：照样告诉他", "id", a.Outreach.ID, "err", err)
 	}
 	return told, answered
 }
@@ -318,7 +318,7 @@ func (s *Service) speak(a brain.Announcement) bool {
 	latest, before, answered := a.Latest, 0, false
 	a.Latest = func() (brain.AnnouncementLine, error) { // 真要开口的那一刻
 		before = s.timesSpoken(a.Person)
-		if _, records, _ := s.connected(); a.Outreach.Important && records != nil {
+		if _, records, _ := s.connected(); records != nil {
 			if _, answered = s.standing(records, a); answered { // 排着等他说完的那会儿，他在手机上点了「知道了」
 				return brain.AnnouncementLine{}, nil
 			}

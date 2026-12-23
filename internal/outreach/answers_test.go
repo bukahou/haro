@@ -14,6 +14,7 @@ import (
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/outreach"
+	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/reminders"
 )
 
@@ -533,6 +534,93 @@ func TestUnconfirmedBriefingIsCapped(t *testing.T) {
 	}
 	if left := f.reach.Brief("主人"); len(left.Lines) != 0 {
 		t.Errorf("都说过了：%q", left.Lines)
+	}
+}
+
+// 说到一半终端断了、还没再说，那条日程删了、改了时间、改成不要紧：不用再等他应。只改了字的照旧。
+func TestHalfSpokenThenTheEventChanges(t *testing.T) {
+	for name, c := range map[string]struct {
+		do       func(f *family, set reminders.Reminder) error
+		answered bool
+	}{
+		"删了": {func(f *family, set reminders.Reminder) error {
+			return f.calendar.Delete(f.t.Context(), "主人", set.EventID, calendar.Scope{Kind: calendar.ScopeAll})
+		}, true},
+		"改了时间": {func(f *family, set reminders.Reminder) error {
+			return f.change(set, calendar.Patch{When: &calendar.When{Start: set.NextAt.Add(3 * time.Hour)}})
+		}, true},
+		"改成不要紧": {func(f *family, set reminders.Reminder) error {
+			return f.change(set, calendar.Patch{Important: new(false)})
+		}, true},
+		"只改了字": {func(f *family, set reminders.Reminder) error {
+			return f.change(set, calendar.Patch{Title: new("该吃两种药了。")})
+		}, false},
+	} {
+		f := newFamily(t, t.TempDir(), noon)
+		device := f.connect(voice{}, true) // 说到一半断开
+		set := f.pills()
+		<-device.stopped
+		eventually(t, "写了一轮", func() bool { list, _ := f.messages(); return len(list) == 1 })
+		if message := f.only(); message.Answer.ToldHow != "" || message.Answer.Acknowledged() {
+			t.Fatalf("%s：还没告诉成：%+v", name, message.Answer)
+		}
+		if err := c.do(f, set); err != nil {
+			t.Fatal(err)
+		}
+		if c.answered {
+			f.answered(name)
+			continue
+		}
+		time.Sleep(50 * time.Millisecond)
+		if f.only().Answer.Acknowledged() {
+			t.Errorf("%s：提醒还在，还要告诉他", name)
+		}
+	}
+}
+
+// 不要紧的提醒也一样：手机上先点了「知道了」，家里不再说，主对话里照样一条、算看过。
+func TestPlainReminderAcknowledgedOnThePhoneFirst(t *testing.T) {
+	f := newFamily(t, t.TempDir(), noon)
+	set := f.remind("该喝水了。", false)
+	f.pass(time.Minute)
+	if err := f.reach.Acknowledge(t.Context(), "主人", outreach.ReminderMessage(set.EventID, 0, set.NextAt).ID); err != nil {
+		t.Fatal(err)
+	}
+	device := f.connect(voice{}, false)
+	eventually(t, "放进主对话", func() bool { list, _ := f.messages(); return len(list) == 1 })
+	device.saidLines(t, 0)
+	if message := f.only(); !message.Seen() || message.Text != "该喝水了。" {
+		t.Errorf("主对话里：%+v", message)
+	}
+}
+
+// 改成只响一声、连着的终端没有音箱：照没有终端办 —— 接上有音箱的就响；半小时还没有，主对话里写的是没能说出来，不写响过了。
+func TestChimeNeedsASpeaker(t *testing.T) {
+	for _, comes := range []bool{true, false} {
+		f := newFamily(t, t.TempDir(), noon)
+		f.choose(outreach.KindReminder, outreach.RouteChime)
+		mute := brain.NewSession(brain.Components{Notices: f.hub, Synthesizer: voice{}, Conversations: f.book, TerminalID: "t0"}, brain.Options{}, silent)
+		defer mute.Close()
+		if err := mute.Send(t.Context(), realtimeproto.HaroTerminalDevices{Microphone: "麦克风"}); err != nil {
+			t.Fatal(err)
+		}
+		f.remind("该喝水了。", false)
+		f.pass(time.Minute)
+		time.Sleep(50 * time.Millisecond)
+		if list, _ := f.messages(); len(list) != 0 {
+			t.Fatalf("还没人听见：%+v", list)
+		}
+		if comes {
+			device := f.connect(voice{}, false)
+			eventually(t, "响一声", func() bool { return device.chimes.Load() == 1 })
+			eventually(t, "放进主对话", func() bool { list, _ := f.messages(); return len(list) == 1 })
+			continue
+		}
+		f.pass(outreach.CatchUpWindow + time.Minute)
+		eventually(t, "放进主对话", func() bool { list, _ := f.messages(); return len(list) == 1 })
+		if text := f.only().Text; !strings.Contains(text, "没能说出来") {
+			t.Errorf("一直没有能响的：%q", text)
+		}
 	}
 }
 

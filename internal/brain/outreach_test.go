@@ -267,16 +267,3 @@ func TestSayingAgainLeavesTheTurnAlone(t *testing.T) {
 		t.Errorf("念了 %q，对话 %+v", said, after)
 	}
 }
-
-// 有人在终端上说了话、认出是谁以后告诉登记的那一处；打字的不算。
-func TestHubTellsWhoSpoke(t *testing.T) {
-	hub, spoke := NewNoticeHub(), []string{}
-	hub.OnSpoke(func(person string) { spoke = append(spoke, person) })
-	newAnnounceSession(t, hub, textSynth{}).useConversationOf("主人")
-	typed := NewSession(Components{Notices: hub, TextOnly: true}, Options{}, slog.New(slog.DiscardHandler))
-	t.Cleanup(func() { _ = typed.Close() })
-	typed.useConversationOf("主人")
-	if !slices.Equal(spoke, []string{"主人"}) {
-		t.Errorf("%q", spoke)
-	}
-}

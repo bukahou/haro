@@ -154,6 +154,9 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	if !hasSpokenText(job.text) && !s.parts.TextOnly { // 听到的只有标点 = 没听清；打字时「？」「👍」是主人真的发的
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonEmptyTranscript}
 	}
+	if s.parts.Notices != nil {
+		s.parts.Notices.saidWords(s, s.currentConversation().Person())
+	}
 	if err := s.synthesisUnavailable(); err != nil { // 念不出来：不白问一次模型，终端马上响一声
 		s.logger.Warn("语音合成现在用不了：这句不问模型，由终端响一声", "item", job.item, "err", err)
 		return s.failed(realtimeproto.ReasonSynthesisFailed, "语音合成", err)
