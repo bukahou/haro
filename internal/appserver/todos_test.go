@@ -295,8 +295,8 @@ func TestCompleteAndReopen(t *testing.T) {
 		t.Errorf("再取消一次：%d %v", status, problem)
 	}
 
-	late := now.AddDate(0, 0, -14) // 过期了两次：直接到明天之后的那个周三
-	weekly := f.add(t, "倒垃圾", `,"due":{"date":"`+late.Format(time.DateOnly)+`"},"rrule":"FREQ=WEEKLY;COUNT=4"`)
+	late := now.AddDate(0, 0, -14) // 前两次忘了打勾，今天又轮到：打一次勾是今天这次，下一次是下周三
+	weekly := f.add(t, "倒垃圾", `,"due":{"date":"`+late.Format(time.DateOnly)+`"},"rrule":"FREQ=WEEKLY;COUNT=5"`)
 	var results sync.Map
 	var clicks sync.WaitGroup
 	for i := range 8 {
@@ -316,7 +316,7 @@ func TestCompleteAndReopen(t *testing.T) {
 				t.Error("同时点成了两次")
 			}
 			next = body["next"].(map[string]any)
-			if body["message"] != "办完了，下一次是今天" {
+			if body["message"] != "办完了，下一次是下周三" {
 				t.Errorf("写好的一句：%v", body["message"])
 			}
 		case 409:
@@ -326,31 +326,28 @@ func TestCompleteAndReopen(t *testing.T) {
 		}
 		return true
 	})
-	if next == nil || refused != 7 || next["due_label"] != "今天" {
+	if next == nil || refused != 7 || next["due_label"] != "下周三" {
 		t.Fatalf("成了 %v，没成 %d 次", next, refused)
 	}
-	if _, page := f.owner(t, "GET", "/api/v1/todos", ""); outline(page) != "今天(1)：倒垃圾；没有期限(1)：买牛奶" {
+	if _, page := f.owner(t, "GET", "/api/v1/todos", ""); outline(page) != "以后(1)：倒垃圾；没有期限(1)：买牛奶" {
 		t.Errorf("只出了一次下一次：%s", outline(page))
 	}
 	if status, _ := f.owner(t, "POST", pathOf(weekly)+"/reopen", ""); status != 200 {
 		t.Fatalf("取消打勾：%d", status)
 	}
-	if _, page := f.owner(t, "GET", "/api/v1/todos", ""); outline(page) != "过期(1)：倒垃圾；没有期限(1)：买牛奶" {
+	if _, page := f.owner(t, "GET", "/api/v1/todos", ""); outline(page) != "今天(1)：倒垃圾；没有期限(1)：买牛奶" {
 		t.Errorf("下一次收回去了：%s", outline(page))
 	}
 	if status, _ := f.owner(t, "GET", pathOf(next), ""); status != 404 {
 		t.Errorf("收回去的那一次：%d", status)
 	}
 
-	_, done = f.owner(t, "POST", pathOf(weekly)+"/complete", "")
-	next = done["next"].(map[string]any)
-	if _, last := f.owner(t, "POST", pathOf(next)+"/complete", "", "Accept-Language", "ja"); last["message"] != "完了しました。次は来週の水曜日です" {
-		t.Errorf("下一次：%v", last)
-	} else {
-		_, last = f.owner(t, "POST", pathOf(last["next"].(map[string]any))+"/complete", "")
-		if last["message"] != "办完了，这是最后一次" || last["next"] != nil {
-			t.Errorf("最后一次：%v", last)
-		}
+	if _, done = f.owner(t, "POST", pathOf(weekly)+"/complete", "", "Accept-Language", "ja"); done["message"] != "完了しました。次は来週の水曜日です" {
+		t.Errorf("下一次：%v", done)
+	}
+	_, done = f.owner(t, "POST", pathOf(done["next"].(map[string]any))+"/complete", "")
+	if _, last := f.owner(t, "POST", pathOf(done["next"].(map[string]any))+"/complete", ""); last["message"] != "办完了，这是最后一次" || last["next"] != nil {
+		t.Errorf("最后一次：%v", last)
 	}
 	const moved = "打勾以后出来的下一次已经改过或办完了，这一次取消不了"
 	_, first := f.owner(t, "GET", pathOf(weekly), "")
@@ -456,7 +453,7 @@ func TestTodoSettingsAndPhoneAlerts(t *testing.T) {
 	now := wednesday(10, 0)
 	f := newChangesFixture(t, false)
 	if _, config := f.owner(t, "GET", "/api/v1/client-config", ""); fmt.Sprint(config["todos"]) !=
-		"map[nag_note:到期那天 09:00、20:00 还没办，会提醒你 nag_times:[09:00 20:00] time_zone:Asia/Tokyo]" ||
+		"map[nag_note:到期那天 09:00、20:00 还没办，会提醒你；09:00 或更早到期的，前一天 20:00 先提醒 nag_times:[09:00 20:00] time_zone:Asia/Tokyo]" ||
 		config["limits"].(map[string]any)["todo_title_max_chars"] != float64(todos.MaxTitleRunes) {
 		t.Errorf("client-config：%v", config["todos"])
 	}
@@ -532,5 +529,58 @@ func TestPhoneAlertsIncludeTodosWhenAsked(t *testing.T) {
 	}
 	if got := asked("&include=todo"); !slices.Equal(got, []string{event}) {
 		t.Errorf("办完以后：%q", got)
+	}
+}
+
+// 重复的忘了打勾、又轮到了的那天：清单、单件、概览、手机、改动卡片都当成今天的；打一次勾，今天的就没有了，卡片上只写办完了。
+func TestMissedRepeatIsTodaysEverywhere(t *testing.T) {
+	now := wednesday(10, 0)
+	f := newTodosFixture(t, now)
+	date := func(days int) string { return now.AddDate(0, 0, days).Format(time.DateOnly) }
+	label := func(days int) string {
+		day := now.AddDate(0, 0, days)
+		return fmt.Sprintf("%d月%d日", day.Month(), day.Day())
+	}
+	f.at = now.AddDate(0, 0, -8)
+	todo := f.add(t, "倒垃圾", `,"due":{"date":"`+date(-7)+`"},"rrule":"FREQ=WEEKLY"`)
+	outlines := func(want string) {
+		t.Helper()
+		_, page := f.owner(t, "GET", "/api/v1/todos", "")
+		_, overview := f.owner(t, "GET", "/api/v1/me/overview", "")
+		if got := fmt.Sprint(outline(page), " ", overview["todos"]); got != want {
+			t.Errorf("清单和概览 %s，应是 %s", got, want)
+		}
+	}
+	f.at = now.AddDate(0, 0, -1)
+	outlines("过期(1)：倒垃圾 map[open:1 overdue:1 today:0]")
+	f.at = now
+	outlines("今天(1)：倒垃圾 map[open:1 overdue:0 today:1]")
+	_, page := f.owner(t, "GET", "/api/v1/changes?kind=todo", "")
+	card := page["changes"].([]any)[0].(map[string]any)["item"].(map[string]any)
+	_, single := f.owner(t, "GET", pathOf(todo), "")
+	for where, shown := range map[string]map[string]any{"单件": single, "新增的卡片": card["todo"].(map[string]any)} {
+		if fmt.Sprint(shown["due"], shown["due_label"], shown["due_date_label"], shown["standing"]) != fmt.Sprintf("map[date:%s]今天%stoday", date(0), label(0)) {
+			t.Errorf("%s：%v", where, shown)
+		}
+	}
+	if status, page := f.owner(t, "GET", "/api/v1/me/overview", ""); status != 200 || page["todos"].(map[string]any)["today"] != 1.0 {
+		t.Errorf("概览：%d %v", status, page["todos"])
+	}
+	if nags, err := f.todos.UpcomingNags(t.Context(), "主人", now.Add(12*time.Hour), "zh"); err != nil || len(nags) != 1 || nags[0].Text != "倒垃圾，今天到期，还没办。" {
+		t.Errorf("手机：%+v %v", nags, err)
+	}
+	_, done := f.owner(t, "POST", pathOf(todo)+"/complete", "")
+	if done["message"] != "办完了，下一次是下周三" || done["todo"].(map[string]any)["due_date_label"] != label(0) {
+		t.Errorf("打勾：%v", done)
+	}
+	outlines("以后(1)：倒垃圾 map[open:1 overdue:0 today:0]")
+	_, page = f.owner(t, "GET", "/api/v1/changes?kind=todo", "")
+	change := page["changes"].([]any)[0].(map[string]any)
+	before := change["before"].(map[string]any)
+	if got := fieldsOf(change); got != "状态 没办 → 办完了；下一次 <nil> → "+label(7) || before["detail"] != label(0)+"，每周" {
+		t.Errorf("打勾的卡片：%s %v", got, before)
+	}
+	if nags, err := f.todos.UpcomingNags(t.Context(), "主人", now.Add(12*time.Hour), "zh"); err != nil || len(nags) != 0 {
+		t.Errorf("打了勾，手机上还有 %+v %v", nags, err)
 	}
 }

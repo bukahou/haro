@@ -26,7 +26,7 @@ import type { Todo } from './todo';
 
 export interface TodoCompletion {
   todo: Todo;
-  /** 重复的：跟着出来的下一次（过期了好几次的，直接是还没过去的那一次）；不重复的、到头了的是 null */
+  /** 重复的：下一次（还没轮到的第一次：今天轮到了的，今天那次跟着算办完，不再另外出来）；不重复的、到头了的是 null */
   next: Todo | null;
   /** 写好的一句（例如「办完了，下一次是下周三」「办完了，这是最后一次」） */
   message: string;

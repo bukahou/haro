@@ -12,12 +12,13 @@ import (
 
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/quiethours"
+	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
 // Phrases 给出到点说的固定的话（brain.Phrases.Say）。
 type Phrases func(language, key string, values map[string]string) string
 
-// Service 是要办的。每次改动都在一个事务里先读再写，可以并发使用。
+// Service 是要办的。每次改动都在一个事务里先读再写，可以并发使用。交出去的每一件都是现在的样子（见 Current）。
 type Service struct {
 	store    *Store
 	log      *changes.Log
@@ -52,6 +53,17 @@ func NewService(store *Store, opts Options) *Service {
 
 // Location 是「今天」按哪个时区算。
 func (s *Service) Location() *time.Location { return s.location }
+
+// Current 是库里、改动记录里取出来的一件现在的样子（见 Todo.asOf）：交给别处、改之前都先过它，别处不另外判断眼下是哪一次。
+func (s *Service) Current(t Todo) Todo { return s.asOf(t, s.now()) }
+
+func (s *Service) asOf(t Todo, at time.Time) Todo {
+	shown, err := t.asOf(at, s.location)
+	if err != nil { // 存之前核对过，读不懂的只会是库里的坏了
+		s.logger.Warn("重复规则读不懂：照存着的那一次算", "id", t.ID, "err", err)
+	}
+	return shown
+}
 
 // StandingOf 是一件现在算哪一种（今天、过期……）。
 func (s *Service) StandingOf(t Todo) Standing { return t.StandingAt(s.now(), s.location) }
@@ -100,7 +112,7 @@ func (s *Service) Add(ctx context.Context, person string, input Input) (Todo, er
 	if err != nil {
 		return Todo{}, err
 	}
-	return todo, nil
+	return s.Current(todo), nil
 }
 
 // create 存一件新的，记进这次改动。
@@ -120,7 +132,7 @@ func (s *Service) change(ctx context.Context, person string, action changes.Acti
 	return err
 }
 
-// watched 取 person 的一件、说一声要动它。
+// watched 取 person 的一件（库里存的样子）、说一声要动它。
 func watched(ctx context.Context, tx *sql.Tx, recorder *changes.Recorder, person string, id int64) (Todo, error) {
 	todo, err := getTodo(ctx, tx, person, id)
 	if err != nil {
@@ -131,12 +143,19 @@ func watched(ctx context.Context, tx *sql.Tx, recorder *changes.Recorder, person
 
 // Get 是 person 的一件（删了的当成没有）。
 func (s *Service) Get(ctx context.Context, person string, id int64) (Todo, error) {
-	return getTodo(ctx, s.store.db, person, id)
+	todo, err := getTodo(ctx, s.store.db, person, id)
+	if err != nil {
+		return Todo{}, err
+	}
+	return s.Current(todo), nil
 }
 
 // Open 是 person 没办的，先到期的在前，没有期限的在最后。
 func (s *Service) Open(ctx context.Context, person string) ([]Todo, error) {
 	list, err := s.store.open(ctx, person)
+	for i := range list {
+		list[i] = s.Current(list[i])
+	}
 	slices.SortFunc(list, byDue(s.location))
 	return list, err
 }
@@ -186,7 +205,7 @@ func (s *Service) Edit(ctx context.Context, person string, id int64, patch Patch
 	if err != nil {
 		return Todo{}, err
 	}
-	return updated, nil
+	return s.Current(updated), nil
 }
 
 // Preview 是照 Edit 改会变成什么样（什么都不动）。
@@ -195,10 +214,12 @@ func (s *Service) Preview(ctx context.Context, person string, id int64, patch Pa
 		return Todo{}, Todo{}, err
 	}
 	after, err = s.patched(before, patch)
-	return before, after, err
+	return before, s.Current(after), err
 }
 
-func (s *Service) patched(original Todo, patch Patch) (Todo, error) {
+// patched 是库里存的一件改完的样子：改的是它现在的样子（又轮到了的，是新的那一次）。
+func (s *Service) patched(stored Todo, patch Patch) (Todo, error) {
+	original := s.Current(stored)
 	if original.Done() && (patch.Due != nil || patch.Rule != nil) {
 		return Todo{}, ErrDone
 	}
@@ -231,17 +252,20 @@ func (s *Service) patched(original Todo, patch Patch) (Todo, error) {
 	if updated.Title != original.Title || updated.Notes != original.Notes {
 		updated.FromOutside = !patch.ByOwner && (original.FromOutside || patch.FromOutside)
 	}
+	if updated.Due.Equal(original.Due) && updated.Repeat == original.Repeat { // 期限、重复都没改：照存着的，又轮到了不算改了期限
+		updated.Due, updated.Repeat = stored.Due, stored.Repeat
+	}
 	updated.UpdatedAt = s.moment()
 	return updated, nil
 }
 
-// Completion 是打了勾的一件；Next 是跟着出来的下一次（不重复的、到头了的为 nil）。
+// Completion 是打了勾的一件；Next 是下一次：跟着出来的，或者早就在的（删掉以后又找回来的）；不重复的、到头了的为 nil。
 type Completion struct {
 	Todo Todo
 	Next *Todo
 }
 
-// Complete 打勾。重复的按规则出下一次（过期了好几次的，直接是还没过去的那一次），两条是一次改动。已经办完的 ErrDone。
+// Complete 打勾。重复的办完的是现在的那一次（又轮到了的，是今天那次），按规则出它以后的下一次，两条是一次改动。已经办完的 ErrDone。
 func (s *Service) Complete(ctx context.Context, person string, id int64) (Completion, error) {
 	var out Completion
 	err := s.change(ctx, person, changes.ActionUpdated, func(tx *sql.Tx, recorder *changes.Recorder) error {
@@ -253,16 +277,32 @@ func (s *Service) Complete(ctx context.Context, person string, id int64) (Comple
 			return ErrDone
 		}
 		now := s.moment()
+		todo = s.Current(todo)
 		todo.DoneAt, todo.UpdatedAt = now, now
 		if err := updateTodo(ctx, tx, todo); err != nil {
 			return err
 		}
 		out.Todo = todo
-		next, ok, err := todo.next(now, s.location)
-		if err != nil || !ok {
+		if !todo.Repeats() {
+			return nil
+		}
+		switch _, err := nextOf(ctx, tx, id); {
+		case err == nil: // 出过下一次，还在（删掉以后又找回来的）：不再出一条
+			existing, err := openNextOf(ctx, tx, id)
+			if errors.Is(err, ErrNotFound) { // 都办完了
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			existing = s.Current(existing)
+			out.Next = &existing
+			return nil
+		case !errors.Is(err, ErrNotFound):
 			return err
 		}
-		if _, err := nextOf(ctx, tx, id); !errors.Is(err, ErrNotFound) { // 下一次已经在了（删掉的又找回来）：不再出一条
+		next, ok, err := todo.next(now, s.location)
+		if err != nil || !ok {
 			return err
 		}
 		if next.ID, err = create(ctx, tx, recorder, next); err != nil {
@@ -289,13 +329,11 @@ func (s *Service) Reopen(ctx context.Context, person string, id int64) (Todo, er
 			return ErrNotDone
 		}
 		now := s.moment()
-		next, err := nextOf(ctx, tx, id)
+		next, err := removableNext(ctx, tx, id)
 		switch {
 		case errors.Is(err, ErrNotFound):
 		case err != nil:
 			return err
-		case !next.untouchedSince(todo):
-			return ErrNextMoved
 		default:
 			if err := recorder.Watch(ctx, todoItem, strconv.FormatInt(next.ID, 10)); err != nil {
 				return err
@@ -310,7 +348,7 @@ func (s *Service) Reopen(ctx context.Context, person string, id int64) (Todo, er
 	if err != nil {
 		return Todo{}, err
 	}
-	return todo, nil
+	return s.Current(todo), nil
 }
 
 // CheckReopen 看一件办完了的现在能不能取消打勾；不能时是 Reopen 会报的那个错（ErrNotDone、ErrNextMoved）。
@@ -321,16 +359,23 @@ func (s *Service) CheckReopen(ctx context.Context, todo Todo) error {
 	case !todo.Repeats():
 		return nil
 	}
-	next, err := nextOf(ctx, s.store.db, todo.ID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		return nil
-	case err != nil:
+	if _, err := removableNext(ctx, s.store.db, todo.ID); !errors.Is(err, ErrNotFound) {
 		return err
-	case !next.untouchedSince(todo):
-		return ErrNextMoved
 	}
 	return nil
+}
+
+// removableNext 是取消 id 的打勾时要收回去的下一次：没出过的 ErrNotFound，已经动过、收回去会丢东西的 ErrNextMoved。
+func removableNext(ctx context.Context, db sqliteschema.Querier, id int64) (Todo, error) {
+	next, err := nextOf(ctx, db, id)
+	if err != nil {
+		return Todo{}, err
+	}
+	same, err := untouched(ctx, db, next)
+	if err == nil && !same {
+		err = ErrNextMoved
+	}
+	return next, err
 }
 
 // Delete 删 person 的一件（能找回），返回删掉的样子；重复的以后也不再出。
@@ -346,7 +391,7 @@ func (s *Service) Delete(ctx context.Context, person string, id int64) (Todo, er
 	if err != nil {
 		return Todo{}, err
 	}
-	return todo, nil
+	return s.Current(todo), nil
 }
 
 // ErasePerson 删掉这个人的全部要办的（彻底删账号时用）。

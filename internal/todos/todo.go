@@ -1,7 +1,8 @@
 // Package todos 是「要办的」：做完要打勾的事，可以有期限（一个时刻，或者只有日期）、可以重复。和日程、提醒、记忆在同一个库文件里，
 // 每次改动记进同一份改动记录（internal/changes），能撤销、找回。
 //
-//   - 重复的只存眼下这一次：打勾 = 这一次办完，按规则另建下一次，两条是一次改动，撤销时一起回去。
+//   - 重复的只存眼下这一次：打勾 = 这一次办完，按规则另建下一次，两条是一次改动，撤销时一起回去。忘了打勾、又轮到了的，
+//     这一件就是新的那一次，上一次不另外留着：眼下是哪一次只在 Todo.asOf 判断，按问的时候现算，不改库里存的。
 //   - 「今天到期」「过期」按 location（服务端的时区）的日子算，只在 Todo.StandingAt 判断。
 //   - 到期那天还没办的，几件并成一句，由提醒的调度（internal/reminders）说出来：什么时候催、催哪几件每次现算（nags.go），
 //     改了、办完了、换了时区都跟着变，不另外挂着。
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/teambition/rrule-go"
 
 	"github.com/bukahou/haro/internal/fieldissue"
 	"github.com/bukahou/haro/internal/recurrence"
@@ -139,6 +142,14 @@ func (t Todo) StandingAt(now time.Time, location *time.Location) Standing {
 	return StandingLater
 }
 
+// comesAfter 判断期限是不是比 other 晚：先比哪一天；同一天的，两边都有钟点才分先后（只有日期的是一整天）。
+func (d Deadline) comesAfter(other Deadline, location *time.Location) bool {
+	if order := d.Day(location).Compare(other.Day(location)); order != 0 {
+		return order > 0
+	}
+	return !d.DateOnly && !other.DateOnly && d.At.After(other.At)
+}
+
 // daysFrom 是期限那天离 now 那天还有几天（日子按 location）；过去了的是负的。
 func (d Deadline) daysFrom(now time.Time, location *time.Location) int {
 	return int(d.Day(location).Sub(dateOf(now.In(location))) / (24 * time.Hour)) // 两边都是 00:00 UTC，正好整天
@@ -192,17 +203,36 @@ func (r Repeat) location(home *time.Location) *time.Location {
 	return home
 }
 
-// after 是这一次办完以后的下一次：规则里在这一次之后、到 now 还没过去的第一次（只有日期的，今天那次还没过去）。
-// 过期了好几次的，中间的都跳过。到头了（写明次数、截止的）返回 false。
+// parse 解析规则（钟点、日子按 home）。
+func (r Repeat) parse(home *time.Location) (*rrule.RRule, error) {
+	return ruleFields.Parse(r.Rule, r.First, r.location(home))
+}
+
+// arrived 是到 now 为止最近轮到的一次：今天有的，是今天到了点的最后一次，都没到点的是今天第一次；今天没有的，是以前的最后一次。
+// 一次都没轮到的是零值。
+func (r Repeat) arrived(rule *rrule.RRule, now time.Time, home *time.Location) time.Time {
+	today := dateOf(now.In(home))
+	if r.DateOnly {
+		return rule.Before(today, true)
+	}
+	last := rule.Before(now, true)
+	if !last.IsZero() && dateOf(last.In(home)).Equal(today) {
+		return last
+	}
+	if upcoming := rule.After(now, false); !upcoming.IsZero() && dateOf(upcoming.In(home)).Equal(today) {
+		return upcoming
+	}
+	return last
+}
+
+// after 是这一次在 now 办完以后的下一次：规则里在它之后、还没轮到的第一次。轮到了的（今天那次、过期的几次）都跟着这一次算办完了。
+// 到头了（写明次数、截止的）返回 false。
 func (r Repeat) after(now time.Time, home *time.Location) (Repeat, bool, error) {
-	rule, err := ruleFields.Parse(r.Rule, r.First, r.location(home))
+	rule, err := r.parse(home)
 	if err != nil {
 		return Repeat{}, false, err
 	}
-	passed := now
-	if r.DateOnly {
-		passed = dateOf(now.In(home)).Add(-time.Second)
-	}
+	passed := r.arrived(rule, now, home)
 	if r.Slot.After(passed) {
 		passed = r.Slot
 	}
@@ -217,6 +247,24 @@ func (r Repeat) after(now time.Time, home *time.Location) (Repeat, bool, error) 
 // deadline 是眼下这一次照规则的期限。
 func (r Repeat) deadline() Deadline { return Deadline{At: r.Slot, DateOnly: r.DateOnly} }
 
+// asOf 是这一件到 now 时的样子。没办完的重复的，规则里又轮到了一次、眼下的期限已经在它之前：这一件就是新轮到的那一次（期限跟着换），
+// 上一次不另外留着；没轮到的日子还是原来那次。把期限挪到了更后面的，照挪的。先按早的时间算、再按晚的时间算，和直接按晚的算一样。
+func (t Todo) asOf(now time.Time, home *time.Location) (Todo, error) {
+	if t.Done() || !t.Repeats() || t.Due.daysFrom(now, home) > 0 {
+		return t, nil
+	}
+	rule, err := t.Repeat.parse(home)
+	if err != nil {
+		return t, err
+	}
+	latest := t.Repeat
+	latest.Slot = latest.arrived(rule, now, home).UTC()
+	if latest.Slot.After(t.Repeat.Slot) && latest.deadline().comesAfter(t.Due, home) {
+		t.Due, t.Repeat = latest.deadline(), latest
+	}
+	return t, nil
+}
+
 // next 是这一件在 now 打勾以后该出来的下一次；不重复的、到头了的返回 false。
 func (t Todo) next(now time.Time, home *time.Location) (Todo, bool, error) {
 	if !t.Repeats() {
@@ -228,12 +276,6 @@ func (t Todo) next(now time.Time, home *time.Location) (Todo, bool, error) {
 	}
 	return Todo{Person: t.Person, Title: t.Title, Notes: t.Notes, Due: repeat.deadline(), Repeat: repeat, Previous: t.ID, Source: t.Source,
 		Language: t.Language, FromOutside: t.FromOutside, CreatedAt: now, UpdatedAt: now}, true, nil
-}
-
-// untouchedSince 判断这一件（previous 打勾以后出来的）还是不是刚出来的样子：没改过、没办完。
-func (t Todo) untouchedSince(previous Todo) bool {
-	return !t.Done() && t.Title == previous.Title && t.Notes == previous.Notes && t.Due.Equal(t.Repeat.deadline()) &&
-		t.Repeat.Rule == previous.Repeat.Rule && t.Repeat.First.Equal(previous.Repeat.First) && t.Repeat.DateOnly == previous.Repeat.DateOnly
 }
 
 // byDue 把先到期的排在前面，没有期限的在最后（先记的在前）。

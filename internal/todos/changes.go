@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
 // 要办的改动记录（internal/changes）：加、改、打勾、取消打勾、删都记，和数据在同一个事务里。打勾、取消打勾算「改」，动了哪几条、
@@ -60,8 +61,9 @@ func fromSeconds(value int64) time.Time {
 	return fromNull(sql.NullInt64{Int64: value, Valid: value != 0})
 }
 
-// TodoInChange 把改动记录里的一个样子（changes.Item 的 Before、After、Current）还原成要办的；state 为 nil（那时没有这一条）时 ErrNotFound。
-func TodoInChange(change changes.Change, item changes.Item, state json.RawMessage) (Todo, error) {
+// TodoInChange 把改动记录里的一个样子（changes.Item 的 Before、After、Current）还原成要办的，照改的那时候看到的写：重复的忘了打勾、那天又
+// 轮到了的，是那天那一次（日子按 location）。要现在的样子再过一遍 Service.Current。state 为 nil（那时没有这一条）时 ErrNotFound。
+func TodoInChange(change changes.Change, item changes.Item, state json.RawMessage, location *time.Location) (Todo, error) {
 	if item.Type != todoItem || state == nil {
 		return Todo{}, ErrNotFound
 	}
@@ -73,7 +75,7 @@ func TodoInChange(change changes.Change, item changes.Item, state json.RawMessag
 	if err := json.Unmarshal(state, &stored); err != nil {
 		return Todo{}, fmt.Errorf("改动记录里要办的解不开: %w", err)
 	}
-	return stored.todo(id, change.Person, change.At), nil
+	return stored.todo(id, change.Person, change.At).asOf(change.At, location)
 }
 
 // Tick 是一次改动里打勾的那一面：Done、Reopened 最多一个为 true（都不是 = 不是打勾的改动）；Next 是跟着出来（取消打勾时：收回去）的
@@ -84,16 +86,16 @@ type Tick struct {
 }
 
 // TickOf 看一次改动是不是打勾、取消打勾。内容已经清掉的看不出来，当成不是。
-func TickOf(change changes.Change) (Tick, error) {
+func TickOf(change changes.Change, location *time.Location) (Tick, error) {
 	var tick Tick
 	if change.Action != changes.ActionUpdated || change.Items[0].Before == nil || change.Items[0].After == nil {
 		return tick, nil
 	}
-	before, err := TodoInChange(change, change.Items[0], change.Items[0].Before)
+	before, err := TodoInChange(change, change.Items[0], change.Items[0].Before, location)
 	if err != nil {
 		return tick, err
 	}
-	after, err := TodoInChange(change, change.Items[0], change.Items[0].After)
+	after, err := TodoInChange(change, change.Items[0], change.Items[0].After, location)
 	if err != nil {
 		return tick, err
 	}
@@ -104,13 +106,27 @@ func TickOf(change changes.Change) (Tick, error) {
 		if tick.Reopened {
 			state = item.Before
 		}
-		next, err := TodoInChange(change, item, state)
+		next, err := TodoInChange(change, item, state, location)
 		if err != nil {
 			return tick, err
 		}
 		tick.Next = &next
 	}
 	return tick, nil
+}
+
+// untouched 判断打勾以后出来的下一次（库里存的样子）还是不是刚出来时那样：没办完，每一项都没动。只看它自己，不和办完的那一件比：
+// 那一件办完以后还能改标题、备注。
+func untouched(ctx context.Context, db sqliteschema.Querier, next Todo) (bool, error) {
+	created, err := changes.CreatedState(ctx, db, todoItem, strconv.FormatInt(next.ID, 10))
+	if err != nil || created == nil {
+		return false, err
+	}
+	var state todoState
+	if err := json.Unmarshal(created, &state); err != nil {
+		return false, fmt.Errorf("改动记录里要办的解不开: %w", err)
+	}
+	return state == *stateOf(next), nil
 }
 
 // todoSubject 是要办的这一种东西：现在什么样、写回去（changes.Subject）。
@@ -127,13 +143,23 @@ func (todoSubject) Current(ctx context.Context, tx *sql.Tx, id string) (*todoSta
 	return stateOf(t), nil
 }
 
-func (todoSubject) Check(ctx context.Context, tx *sql.Tx, id string, _ *todoState) (time.Time, error) {
-	var kept bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM todos WHERE id = ?)`, id).Scan(&kept)
-	if err == nil && !kept {
-		err = changes.ErrExpired
+func (todoSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *todoState) (time.Time, error) {
+	var deleted bool
+	err := tx.QueryRowContext(ctx, `SELECT deleted_at IS NOT NULL FROM todos WHERE id = ?`, id).Scan(&deleted)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, changes.ErrExpired
+	case err != nil || !deleted || target == nil || target.Previous == 0:
+		return time.Time{}, err
 	}
-	return time.Time{}, err
+	// 要找回来的是打勾以后出来的下一次：删掉以后又打过一次勾、已经另出了一条的，找回来就有两条一样的，以后各出各的
+	switch _, err := nextOf(ctx, tx, target.Previous); {
+	case err == nil:
+		return time.Time{}, changes.ErrChanged
+	case !errors.Is(err, ErrNotFound):
+		return time.Time{}, err
+	}
+	return time.Time{}, nil
 }
 
 func (s todoSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *todoState) error {

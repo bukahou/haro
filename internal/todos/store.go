@@ -86,6 +86,15 @@ func nextOf(ctx context.Context, db sqliteschema.Querier, id int64) (Todo, error
 	return oneTodo(queryTodos(ctx, db, `SELECT `+todoColumns+live+`previous_id = ? ORDER BY id DESC LIMIT 1`, id))
 }
 
+// openNextOf 是 id 这一条以后还没办的那一次：出来的下一次已经办完了的，顺着往后找。没有时 ErrNotFound；出过下一次、现在都办完了的也是。
+func openNextOf(ctx context.Context, db sqliteschema.Querier, id int64) (Todo, error) {
+	next, err := nextOf(ctx, db, id)
+	for err == nil && next.Done() {
+		next, err = nextOf(ctx, db, next.ID)
+	}
+	return next, err
+}
+
 func oneTodo(list []Todo, err error) (Todo, error) {
 	if err != nil {
 		return Todo{}, err

@@ -24,8 +24,9 @@ type timekeeping struct {
 
 // startReminders 打开提醒的存储（和记事本同一个库文件：HARO_NOTES_DB）、日历、要办的（同一个库文件），把原来的提醒收编成日程，
 // 再起调度循环（挂在日程上的提醒下一次到点问日历、到期没办的问要办的：先接上再跑）。到点的提醒交给 notices
-// （这个人最近说话的那台终端）说出来；有终端连上时叫醒调度（等着终端的提醒可以补说了）。
-func startReminders(ctx context.Context, settings config.ServerSettings, notices *brain.NoticeHub, logger *slog.Logger) (timekeeping, error) {
+// （这个人最近说话的那台终端）说出来；有终端连上时叫醒调度（等着终端的提醒可以补说了）。hasTerminal 见 reminders.Scheduler.UseNags。
+func startReminders(ctx context.Context, settings config.ServerSettings, notices *brain.NoticeHub, hasTerminal func(person string) bool,
+	logger *slog.Logger) (timekeeping, error) {
 	store, err := reminders.OpenSQLite(ctx, settings.NotesDB)
 	if err != nil {
 		return timekeeping{}, err
@@ -52,7 +53,7 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 		return timekeeping{}, err
 	}
 	todoService := todos.NewService(todoStore, todoOptions(settings, scheduler.Location(), phrases.Say, logger))
-	scheduler.UseNags(todoService)
+	scheduler.UseNags(todoService, hasTerminal)
 	notices.OnTerminalJoined(scheduler.Poke)
 	running := make(chan struct{})
 	go func() {
