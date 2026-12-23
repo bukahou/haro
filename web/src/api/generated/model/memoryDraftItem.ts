@@ -39,10 +39,13 @@ export interface MemoryDraftItem {
      * @nullable
      */
   carry_label: string | null;
-  /** 存的时候怎么办：add 记上、replace 把已经记着的那条换成它、skip 不要。默认的已经选好：新的 add，和已经记着的一样、不一样的 skip */
+  /**
+     * 存的时候怎么办：add 记上、replace 把已经记着的那条换成它、skip 不要。默认的已经选好：新的 add；和已经记着的、和这一份里另一条一样的，和记着的不一样的 skip；
+     * 忌口、过敏、称呼这类永远带着的，说重复也是 add（认错了漏掉会出事）
+     */
   choice: string;
   /** 这一条能选的几种，按顺序，名字直接显示 */
   choices: MemoryDraftChoice[];
-  /** 和已经记着的哪一条一样、不一样；都不沾是 null */
+  /** 和已经记着的哪一条一样、不一样，或者和这一份里的另一条一样；都不沾是 null */
   relation: MemoryDraftRelation | null;
 }

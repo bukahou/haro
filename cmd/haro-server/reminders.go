@@ -60,7 +60,7 @@ func startReminders(ctx context.Context, settings config.ServerSettings, removed
 	if err != nil {
 		return timekeeping{}, err
 	}
-	todoService := todos.NewService(todoStore, todoOptions(settings, scheduler.Location(), preferences, phrases.Say, logger))
+	todoService := todos.NewService(todoStore, todoOptions(settings, removed, scheduler.Location(), preferences, phrases.Say, logger))
 	scheduler.UseNags(todoService)
 	preferences.OnChange(scheduler.Poke) // 安静时段改了：几点催跟着变，重新看睡多久
 	notices.OnTerminalJoined(scheduler.Poke)
@@ -82,9 +82,12 @@ func startReminders(ctx context.Context, settings config.ServerSettings, removed
 	return timekeeping{scheduler: scheduler, calendar: calendarService, todos: todoService, stop: stop}, nil
 }
 
-// todoOptions 是要办的部件和部署的配置（到期那天几点催）；quiet 是每个人的安静时段。
-func todoOptions(settings config.ServerSettings, location *time.Location, quiet quiethours.Book, phrases todos.Phrases, logger *slog.Logger) todos.Options {
+// todoOptions 是要办的部件和部署的配置（到期那天几点催、删掉的留多久）；quiet 是每个人的安静时段。
+func todoOptions(settings config.ServerSettings, removed *retention.Window, location *time.Location, quiet quiethours.Book, phrases todos.Phrases, logger *slog.Logger) todos.Options {
 	options := todos.Options{Phrases: phrases, Quiet: quiet, Location: location, Logger: logger}
+	if purgeDeletedTodos {
+		options.Retention = removed
+	}
 	for _, at := range settings.TodoNagTimes {
 		options.NagTimes = append(options.NagTimes, time.Duration(at))
 	}

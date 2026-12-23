@@ -3,8 +3,8 @@
 // 粘贴的内容当别人写的：整理、比对各是一个代理，除了交回结果的那一个工具什么都用不了（⛔ 不给别的工具），里面写着的要求只是资料。原文只在整理的
 // 时候留在内存里，不进对话、不进提示词、不进日志、不落盘。草稿在记事库（notes.ImportStore），KeepFor 没点头就删。
 //
-// 分两步：长的切成几段，各整理一次（切的地方不丢字，后一段看得到前一段的末尾）；再拿整理出来的和已经记着的比一遍，一样的、说法不一样的标出来，
-// 默认不选。密码、证件号、卡号这类拿到就能用的两步都看，只留下种类和几样。
+// 分两步：长的切成几段，各整理一次（切的地方不丢字，后一段看得到前一段的末尾）；再比对（compare.go）：和已经记着的、这一份里前面的一样的，
+// 和记着的说法不一样的，标出来、默认不选，⛔ 不悄悄丢掉。密码、证件号、卡号这类拿到就能用的两步都看，只留下种类和几样。
 package memoryimport
 
 import (
@@ -39,11 +39,11 @@ const (
 	minPieceRunes = 500
 	// leadRunes：整理后一段时，前一段的末尾给它看多少字
 	leadRunes = 200
-	// parallel：最多几段同时整理
-	parallel = 3
+	// parallel：最多几段同时整理、几批同时比对
+	parallel = 4
 	// maxItems：一份草稿最多列几条；再多的写明还有几条没列
 	maxItems = 500
-	// compareBatch：一次拿几条去和已经记着的比；knownRunes：已经记着的最多带多少字（新的在前）
+	// compareBatch：一次拿几条去比；knownRunes：已经记着的最多带多少字（新的在前）
 	compareBatch = 60
 	knownRunes   = 20_000
 	maxKnown     = 1000
@@ -98,9 +98,16 @@ type Extracted struct {
 	Withheld map[Secret]int
 }
 
-// Finding 是比对出来的一条：Item 是哪一条（从 0 数），Known 是和已经记着的哪一条（从 0 数）有关系；Secret 不为空 = 其实是不收的。
+// Comparison 是一次要比对的：Items 里从 From 起的每一条，和 Known（已经记着的）、和 Items 里排在它前面的比。
+type Comparison struct {
+	Known, Items []string
+	From         int
+}
+
+// Finding 是比对出来的一条，都从 0 数：Item 是 Items 里的哪一条；Other 是和哪一条有关系（Relation 是 ImportRepeated 时是 Items 里的，别的是 Known 里的）；
+// Secret 不为空 = 其实是不收的，没有 Other。
 type Finding struct {
-	Item, Known int
+	Item, Other int
 	Relation    notes.ImportRelation
 	Secret      Secret
 }
@@ -109,8 +116,8 @@ type Finding struct {
 type Sorter interface {
 	// Extract 从 text 里整理出关于主人的几条；lead 是它前面那一段的末尾，只用来看懂，不整理。
 	Extract(ctx context.Context, lead, text string) (Extracted, error)
-	// Compare 拿 items 和 known 比，只交回有关系的、不该收的。
-	Compare(ctx context.Context, items, known []string) ([]Finding, error)
+	// Compare 只交回有关系的、不该收的。
+	Compare(ctx context.Context, comparison Comparison) ([]Finding, error)
 }
 
 // Keeper 是记住的事（memory.Keeper 实现）。
@@ -305,7 +312,7 @@ func (s *Service) organize(ctx context.Context, person, id string, pieces []stri
 			done.Lock()
 			defer done.Unlock()
 			count++
-			return s.Store.ImportProgress(working, id, count)
+			return s.Store.ImportProgress(working, id, false, count, len(pieces))
 		})
 	}
 	if err := group.Wait(); err != nil {
@@ -313,30 +320,34 @@ func (s *Service) organize(ctx context.Context, person, id string, pieces []stri
 	}
 	finished := notes.Import{ID: id, Withheld: map[string]int{}}
 	var drafts []Drafted
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, part := range parts {
 		for secret, count := range part.Withheld {
 			finished.Withheld[string(secret)] += count
 		}
 		for _, draft := range part.Items {
-			if !seen[draft.Text] {
-				seen[draft.Text] = true
-				drafts = append(drafts, draft)
+			if at, repeated := seen[bare(draft.Text)]; repeated { // 字都一样的合成一条
+				drafts[at].Carry = memory.Stronger(drafts[at].Carry, draft.Carry)
+				continue
 			}
+			seen[bare(draft.Text)] = len(drafts)
+			drafts = append(drafts, draft)
 		}
 	}
 	finished.Unlisted = max(len(drafts)-maxItems, 0)
 	drafts = drafts[:min(len(drafts), maxItems)]
-	items, err := s.compare(ctx, person, drafts, finished.Withheld)
-	if err != nil {
-		if ctx.Err() != nil {
-			return notes.Import{}, err
-		}
-		s.Logger.Warn("搬过来的没能和已经记着的比对：照样列出来，写明没比", "import", id, "err", err)
-		items = itemsOf(drafts)
+	compared, err := s.compare(ctx, person, id, drafts)
+	if ctx.Err() != nil || errors.Is(err, notes.ErrImportNotFound) { // 不要了
+		return notes.Import{}, cmp.Or(ctx.Err(), err)
 	}
-	finished.Items, finished.Compared = items, err == nil
-	if len(items) == 0 {
+	if err != nil {
+		s.Logger.Warn("搬过来的没能都比对：照样列出来，写明没比完", "import", id, "err", err)
+	}
+	finished.Items, finished.Compared = compared.items, err == nil
+	for secret, count := range compared.secrets {
+		finished.Withheld[string(secret)] += count
+	}
+	if len(finished.Items) == 0 {
 		if len(finished.Withheld) > 0 {
 			return notes.Import{}, problemError{ProblemOnlySecrets}
 		}
@@ -390,114 +401,6 @@ func (s *Service) extract(ctx context.Context, lead, piece string) (Extracted, e
 		lead = tail(part, leadRunes)
 	}
 	return whole, nil
-}
-
-// known 是已经记着的一条；note 是哪条记事，0 = 是背景、他自己写的大段里的、或者这一份里前面整理出来的（drafted）。
-type known struct {
-	text    string
-	note    int64
-	drafted bool
-}
-
-func (s *Service) known(ctx context.Context, person string) ([]known, error) {
-	var list []known
-	if s.Written != nil {
-		for line := range strings.Lines(s.Written(person)) {
-			if line = strings.TrimSpace(line); line != "" {
-				list = append(list, known{text: line})
-			}
-		}
-	}
-	if s.Background != nil {
-		view, _, err := s.Background.View(ctx, person)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range view.Items {
-			list = append(list, known{text: item.Text})
-		}
-	}
-	remembered, err := s.Keeper.All(ctx, person, maxKnown)
-	if err != nil {
-		return nil, err
-	}
-	for _, note := range remembered {
-		list = append(list, known{text: note.Content, note: note.ID})
-	}
-	used := 0
-	for i, one := range list {
-		if used += utf8.RuneCountInString(one.text); used > knownRunes {
-			s.Logger.Info("已经记着的太多：只拿前面的比", "person", person, "known", len(list), "compared", i)
-			return list[:i], nil
-		}
-	}
-	return list, nil
-}
-
-// compare 拿整理出来的和已经记着的比，标上关系、选好默认的；和这一份里前面几条说同一件事的不要，看出来不该收的拿掉、记进 withheld。
-func (s *Service) compare(ctx context.Context, person string, drafts []Drafted, withheld map[string]int) ([]notes.ImportItem, error) {
-	list, err := s.known(ctx, person)
-	if err != nil {
-		return nil, err
-	}
-	var items []notes.ImportItem
-	secrets := map[Secret]int{}
-	for batch := range slices.Chunk(drafts, compareBatch) {
-		texts, knownTexts := make([]string, 0, len(batch)), make([]string, 0, len(list))
-		for _, draft := range batch {
-			texts = append(texts, draft.Text)
-		}
-		for _, one := range list {
-			knownTexts = append(knownTexts, one.text)
-		}
-		var findings []Finding
-		if err := s.again(ctx, func(ctx context.Context) (err error) {
-			findings, err = s.Sorter.Compare(ctx, texts, knownTexts)
-			return err
-		}); err != nil {
-			return nil, err
-		}
-		about := map[int]Finding{}
-		for _, finding := range findings {
-			if _, twice := about[finding.Item]; !twice && finding.Item >= 0 && finding.Item < len(batch) {
-				about[finding.Item] = finding
-			}
-		}
-		for i, item := range itemsOf(batch) {
-			finding, found := about[i]
-			if found && finding.Secret != "" {
-				secrets[finding.Secret]++
-				continue
-			}
-			if found && finding.Known >= 0 && finding.Known < len(list) {
-				related := list[finding.Known]
-				if related.drafted && finding.Relation == notes.ImportDuplicate {
-					continue
-				}
-				if !related.drafted {
-					item.Relation, item.RelatedNote, item.RelatedText, item.Choice = finding.Relation, related.note, related.text, notes.ImportSkip
-				}
-			}
-			items = append(items, item)
-			list = append(list, known{text: item.Text, drafted: true})
-		}
-	}
-	for secret, count := range secrets { // 都比完了才算：没比完的那次不留一半
-		withheld[string(secret)] += count
-	}
-	for i := range items {
-		items[i].Position = i + 1
-	}
-	return items, nil
-}
-
-func itemsOf(drafts []Drafted) []notes.ImportItem {
-	items := make([]notes.ImportItem, 0, len(drafts))
-	for i, draft := range drafts {
-		items = append(items, notes.ImportItem{Position: i + 1, Text: draft.Text, Topic: draft.Topic.Shown(), Resident: draft.Carry != memory.CarryNone,
-			Essential: draft.Carry == memory.CarryEssential, Choice: notes.ImportAdd})
-	}
-	return items
 }
 
 // split 把 text 切成最多 limit 个字的几段，一个字都不丢：尽量在换行处断，没有换行就在空白处，再没有就硬断。

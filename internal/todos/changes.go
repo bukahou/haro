@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -130,7 +131,10 @@ func untouched(ctx context.Context, db sqliteschema.Querier, next Todo) (bool, e
 }
 
 // todoSubject 是要办的这一种东西：现在什么样、写回去（changes.Subject）。
-type todoSubject struct{ now func() time.Time }
+type todoSubject struct {
+	now  func() time.Time
+	kept *retention.Window // 见 Options.Retention
+}
 
 func (todoSubject) Current(ctx context.Context, tx *sql.Tx, id string) (*todoState, error) {
 	t, err := oneTodo(queryTodos(ctx, tx, `SELECT `+todoColumns+live+`id = ?`, id))
@@ -143,14 +147,17 @@ func (todoSubject) Current(ctx context.Context, tx *sql.Tx, id string) (*todoSta
 	return stateOf(t), nil
 }
 
-func (todoSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *todoState) (time.Time, error) {
-	var deleted bool
-	err := tx.QueryRowContext(ctx, `SELECT deleted_at IS NOT NULL FROM todos WHERE id = ?`, id).Scan(&deleted)
+// Check：彻底删了的、到期该彻底删了的写不回去；删掉的最晚留到什么时候。
+func (s todoSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *todoState) (time.Time, error) {
+	var deleted sql.NullInt64
+	err := tx.QueryRowContext(ctx, `SELECT deleted_at FROM todos WHERE id = ?`, id).Scan(&deleted)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows), err == nil && target != nil && deleted.Valid && s.kept.Expired(fromNull(deleted)):
 		return time.Time{}, changes.ErrExpired
-	case err != nil || !deleted || target == nil || target.Previous == 0:
+	case err != nil || !deleted.Valid || target == nil:
 		return time.Time{}, err
+	case target.Previous == 0:
+		return s.kept.Until(fromNull(deleted)), nil
 	}
 	// 要找回来的是打勾以后出来的下一次：删掉以后又打过一次勾、已经另出了一条的，找回来就有两条一样的，以后各出各的
 	switch _, err := nextOf(ctx, tx, target.Previous); {
@@ -159,7 +166,7 @@ func (todoSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *tod
 	case !errors.Is(err, ErrNotFound):
 		return time.Time{}, err
 	}
-	return time.Time{}, nil
+	return s.kept.Until(fromNull(deleted)), nil
 }
 
 func (s todoSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *todoState) error {

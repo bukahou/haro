@@ -285,7 +285,7 @@ func (s *Service) mergeNew(ctx context.Context, person string, lastSeq int64) er
 	}
 	origins := map[int64]origin{}
 	for _, turn := range said {
-		origins[turn.Seq] = origin{thread: turn.Thread, ownerSpoke: ownerSpoke(turn)}
+		origins[turn.Seq] = origin{thread: turn.Thread, ownerSpoke: turn.OwnerSpoke()}
 	}
 	if saved, err := s.save(ctx, person, entries, backstory.Items, origins, turns, nil, edits); err != nil || !saved {
 		return err
@@ -329,7 +329,7 @@ func (s *Service) editsOf(person string) int64 {
 	return s.edits[person]
 }
 
-// maxSources 是一条最多记几个来处（留最近的）：看是不是别的对话也提到过，用不着更多。定值
+// maxSources 是一条最多记几个来处：看是不是别的对话也提到过，用不着更多（见 recentSources）。定值
 const maxSources = 50
 
 // origin 是并进来的一轮：哪条对话的、主人开没开口（haro 自己来说的没有）。
@@ -385,13 +385,34 @@ func succeed(entry Entry, current map[string]conversationstore.BackstoryItem, ta
 	}
 	slices.SortFunc(sources, func(a, b conversationstore.TurnKey) int { return cmp.Compare(a.Seq, b.Seq) })
 	sources = slices.Compact(sources)
-	item.Sources = sources[max(0, len(sources)-maxSources):]
+	item.Sources = recentSources(sources)
 	if item.ID != "" {
 		return item, nil
 	}
 	var err error
 	item.ID, err = randomID()
 	return item, err
+}
+
+// recentSources 是最多留 maxSources 个来处（sources 按编号从旧到新）：每条对话最近的那一个先留，再留别的最近的。
+// 只留最近的话，后来在一条很长的对话里提了很多次，早先说到过的对话就挤掉了，删了长的那条会带走它。
+func recentSources(sources []conversationstore.TurnKey) []conversationstore.TurnKey {
+	if len(sources) <= maxSources {
+		return sources
+	}
+	var latest, others []conversationstore.TurnKey // 新的在前
+	seen := map[string]bool{}
+	for _, source := range slices.Backward(sources) {
+		if seen[source.Thread] {
+			others = append(others, source)
+			continue
+		}
+		seen[source.Thread] = true
+		latest = append(latest, source)
+	}
+	kept := append(latest, others...)[:maxSources]
+	slices.SortFunc(kept, func(a, b conversationstore.TurnKey) int { return cmp.Compare(a.Seq, b.Seq) })
+	return kept
 }
 
 // save 存下后台生成的新清单（主人改过的不动；before 是交给代理时的清单）和并进去了哪几轮（merged），重新算提示词那一段。edits 是读清单时主人动过几次：

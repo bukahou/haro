@@ -6,37 +6,14 @@ import { useTranslations } from "next-intl";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
-import type { MemoryImport } from "@/api/generated/model";
 import { ChangeCard } from "@/components/changes/ChangeCard";
 import { DraftRow } from "@/components/memory/DraftRow";
+import { SortingImport } from "@/components/memory/SortingImport";
 import { useMemoryImport } from "@/components/memory/useMemoryImport";
 import { confirmDialog, showToast } from "@/components/overlay";
-import { Banner, Bar, Button, Empty, Failure, Group, Loading, Page, SecTitle, Spinner } from "@/components/ui";
+import { Banner, Button, Empty, Failure, Group, Loading, Page, SecTitle, Spinner } from "@/components/ui";
 import { problemMessage } from "@/api/problem";
 import { usePasted } from "@/stores/pasted";
-
-function Sorting({ view, onCancel }: { view: MemoryImport; onCancel: () => void }) {
-  const t = useTranslations("memory.import");
-  const { progress } = view;
-  return (
-    <div className="card looking">
-      <Spinner large />
-      <div role="status">
-        <div className="b">{view.title}</div>
-        <p className="sub mt-1.5">{view.note}</p>
-      </div>
-      {progress && progress.total > 1 && (
-        <div className="w-full max-w-xs">
-          <Bar ratio={progress.done / progress.total} />
-          <p className="cap mt-1.5">{t("progress", { done: progress.done, total: progress.total })}</p>
-        </div>
-      )}
-      <Button small onClick={onCancel}>
-        {t("cancel")}
-      </Button>
-    </div>
-  );
-}
 
 function ImportView({ importId }: { importId: string }) {
   const t = useTranslations("memory.import");
@@ -75,7 +52,7 @@ function ImportView({ importId }: { importId: string }) {
     return (
       <>
         <Failure message={error} />
-        <Sorting view={view} onCancel={() => void cancel()} />
+        <SortingImport view={view} onCancel={() => void cancel()} />
       </>
     );
   }

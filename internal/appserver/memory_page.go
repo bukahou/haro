@@ -97,8 +97,8 @@ func (w memoryWriter) edited(edited memorybook.Edited) appapi.MemoryItem {
 	return out
 }
 
-// auto 是自动记的开关；background 是背景记录还在不在用（旧的开关整个关掉的不在用）。
-func (w memoryWriter) auto(enabled, background bool) appapi.MemoryAuto {
+// auto 是自动记的开关；background 是背景记录还在不在用（旧的开关整个关掉的不在用）。开关按账号，家里的终端上别人说的另算：有终端的写明。
+func (w memoryWriter) auto(ctx context.Context, account accounts.Account, enabled, background bool) appapi.MemoryAuto {
 	note := "memory.auto.on"
 	switch {
 	case !background:
@@ -106,7 +106,16 @@ func (w memoryWriter) auto(enabled, background bool) appapi.MemoryAuto {
 	case !enabled:
 		note = "memory.auto.off"
 	}
-	return appapi.MemoryAuto{Enabled: enabled, Title: w.say("memory.auto.title", nil), Note: w.say(note, nil)}
+	out := appapi.MemoryAuto{Enabled: enabled, Title: w.say("memory.auto.title", nil), Note: w.say(note, nil)}
+	if w.server.talksAtHome(ctx, account) {
+		out.Note += " " + w.say("memory.auto.others", nil)
+	}
+	return out
+}
+
+// talksAtHome 判断这个账号在家里的终端上说不说话：管理员家的，和连着自己的终端的。
+func (s *Server) talksAtHome(ctx context.Context, account accounts.Account) bool {
+	return isAdmin(account) || len(s.terminalNames(ctx, account)) > 0
 }
 
 // texts 是主人自己写的两段，放在「你」「家里」。
@@ -126,9 +135,9 @@ func (w memoryWriter) texts(account accounts.Account) map[memorytopic.Topic]appa
 	return map[memorytopic.Topic]appapi.MemoryText{memorytopic.You: text("owner", view.Owner), memorytopic.Home: text("household", view.Household)}
 }
 
-func (w memoryWriter) page(account accounts.Account, page memorybook.Page, keepDays int) appapi.MemoryPage {
+func (w memoryWriter) page(ctx context.Context, account accounts.Account, page memorybook.Page, keepDays int) appapi.MemoryPage {
 	count := func(n int) map[string]string { return map[string]string{"count": strconv.Itoa(n)} }
-	out := appapi.MemoryPage{Auto: w.auto(page.Auto, page.Background), Groups: []appapi.MemoryGroup{},
+	out := appapi.MemoryPage{Auto: w.auto(ctx, account, page.Auto, page.Background), Groups: []appapi.MemoryGroup{},
 		Recent:        appapi.MemoryRecent{Title: w.say("memory.recent.title", nil), Note: w.say("memory.recent.none", nil), Unseen: page.Unseen, Items: w.items(page.Recent)},
 		Removed:       appapi.MemoryRemoved{Title: w.say("memory.removed.title", nil), Note: w.say("memory.removed.note", count(keepDays)), Items: w.items(page.Removed)},
 		ResidentUsage: appapi.MemoryUsage{UsedChars: page.Usage.Used, MaxChars: page.Usage.Max}}
@@ -177,7 +186,7 @@ func (s *Server) GetMemory(ctx context.Context, _ appapi.GetMemoryRequestObject)
 		return s.internalError(ctx, "读记忆页", err), nil
 	}
 	writer := s.memoryWriter(ctx)
-	out := writer.page(account, page, s.opts.KeepRemovedDays)
+	out := writer.page(ctx, account, page, s.opts.KeepRemovedDays)
 	out.Import = writer.openImport(ctx, account.OwnerPerson)
 	return appapi.GetMemory200JSONResponse(out), nil
 }
@@ -239,7 +248,7 @@ func (s *Server) UpdateMemorySettings(ctx context.Context, request appapi.Update
 	if err != nil {
 		return s.internalError(ctx, "读记忆页", err), nil
 	}
-	return appapi.UpdateMemorySettings200JSONResponse(s.memoryWriter(ctx).auto(page.Auto, page.Background)), nil
+	return appapi.UpdateMemorySettings200JSONResponse(s.memoryWriter(ctx).auto(ctx, account, page.Auto, page.Background)), nil
 }
 
 // MarkMemorySeen 实现 appapi.StrictServerInterface。
@@ -363,12 +372,18 @@ func (s *Server) SetTurnsRemembered(ctx context.Context, request appapi.SetTurns
 	if len(skipped.Seqs) == 0 {
 		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil), nil
 	}
-	if len(skipped.Removed) > 0 {
+	removed, reverted := len(skipped.Removed), len(skipped.Reverted)
+	switch {
+	case removed > 0 && reverted > 0:
+		key = "memory.skip.both"
+	case removed > 0:
 		key = "memory.skip.removed"
+	case reverted > 0:
+		key = "memory.skip.reverted"
 	}
 	writer := s.memoryWriter(ctx)
-	return appapi.SetTurnsRemembered200JSONResponse{Seqs: skipped.Seqs, Removed: writer.items(skipped.Removed),
-		Note: writer.say(key, map[string]string{"count": strconv.Itoa(len(skipped.Removed))})}, nil
+	return appapi.SetTurnsRemembered200JSONResponse{Seqs: skipped.Seqs, Removed: writer.items(skipped.Removed), Reverted: writer.items(skipped.Reverted),
+		Note: writer.say(key, map[string]string{"count": strconv.Itoa(removed + reverted), "removed": strconv.Itoa(removed), "reverted": strconv.Itoa(reverted)})}, nil
 }
 
 // memoryCard 是记忆页的入口：显示的时候现数。数不出来时只给入口。

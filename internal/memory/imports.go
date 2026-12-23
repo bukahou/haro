@@ -75,7 +75,7 @@ func (k *Keeper) placeAll(ctx context.Context, person string, incoming []Incomin
 		note := notes.Note{Person: person}
 		if at := slices.IndexFunc(olds, func(old notes.Note) bool { return old.ID == one.Replaces }); one.Replaces != 0 && at >= 0 && olds[at].DeletedAt.IsZero() && !taken[one.Replaces] {
 			note, taken[one.Replaces] = olds[at], true
-			one.Carry = stronger(one.Carry, CarryOf(note)) // 换了说法的忌口还是忌口
+			one.Carry = Stronger(one.Carry, CarryOf(note)) // 换了说法的忌口还是忌口
 		}
 		note.Content, note.Source, note.Topic = strings.TrimSpace(one.Content), notes.SourceOwner, one.Topic
 		one.Carry.mark(&note)
@@ -111,8 +111,8 @@ func (k *Keeper) placeAll(ctx context.Context, person string, incoming []Incomin
 	return out, nil
 }
 
-// stronger 是两种里带得更勤的那种。
-func stronger(a, b Carry) Carry {
+// Stronger 是两种里带得更勤的那种。
+func Stronger(a, b Carry) Carry {
 	for _, carry := range []Carry{CarryEssential, CarryUsual} {
 		if a == carry || b == carry {
 			return carry

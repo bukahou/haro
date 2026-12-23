@@ -28,7 +28,7 @@ func (v View) CanSave() bool {
 	return v.State == notes.ImportReady && v.Chosen > 0 && v.Fit.EssentialOver == 0
 }
 
-// Choices 是这一条能选的几种，默认的在前。
+// Choices 是这一条能选的几种，平常默认的在前（永远带着的，说重复也默认记上）。
 func Choices(item notes.ImportItem) []notes.ImportChoice {
 	switch {
 	case item.Relation == "":
@@ -90,8 +90,15 @@ func (s *Service) view(ctx context.Context, found notes.Import) (View, error) {
 			}
 		}
 	}
+	texts := map[int]string{}
+	for _, item := range view.Items {
+		texts[item.Position] = item.Text
+	}
 	for i := range view.Items {
 		item := &view.Items[i]
+		if item.RelatedItem != 0 {
+			item.RelatedText = texts[item.RelatedItem]
+		}
 		if item.RelatedNote != 0 {
 			if item.RelatedText = current[item.RelatedNote]; item.RelatedText == "" {
 				item.Relation, item.RelatedNote = "", 0

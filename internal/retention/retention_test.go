@@ -151,3 +151,20 @@ func TestTheShortestWaitDecides(t *testing.T) {
 		}
 	}
 }
+
+// 等够了、清过以后，隔七天以上才又数到（换上了以前的备份、系统时间往前跳了很久）：重新等三天，来得及把还要的找回来。平常每天数、停几天再开的不重新等。
+func TestWaitsAgainAfterALongGap(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	window, stored := NewWindow(month, FirstWait, func() time.Time { return now }), open(t, "")
+	count := func(after, want time.Duration) {
+		t.Helper()
+		now = now.Add(after)
+		if left, err := window.Count(t.Context(), stored); err != nil || left != want {
+			t.Errorf("隔 %v：还要等 %v，应是 %v：%v", after, left, want, err)
+		}
+	}
+	for _, step := range []struct{ after, want time.Duration }{{0, 3 * day}, {day, 2 * day}, {day, day}, {day, 0}, {day, 0}, {7 * day, 0}, {7*day + time.Second, 3 * day}, {day, 2 * day},
+		{20 * day, day}, {day, 0}, {-30 * day, 0}, {day, 0}} {
+		count(step.after, step.want)
+	}
+}

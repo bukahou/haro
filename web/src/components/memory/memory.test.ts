@@ -14,6 +14,7 @@ const { MemoryRow, talkHref } = await import("./MemoryRow.tsx");
 const { MemoryContents } = await import("./MemoryContents.tsx");
 const { DraftRow } = await import("./DraftRow.tsx");
 const { MemoryForm } = await import("./MemoryForm.tsx");
+const { SortingImport } = await import("./SortingImport.tsx");
 const { newer } = await import("./useMemoryImport.ts");
 const { useMemory } = await import("../../stores/memory.ts");
 after(() => browser.close());
@@ -92,4 +93,14 @@ test("搬过来的一份：先发的后到时不盖回去；存了、整理好�
   assert.deepEqual([newer(null, sorting), newer(sorting, ready), newer(ready, edited), newer(edited, saved)], [true, true, true, true]);
   assert.deepEqual([newer(edited, ready), newer(ready, sorting), newer(saved, edited)], [false, false, false]);
   assert.equal(newer(edited, edited), true); // 一样的照收：说明可能变了
+});
+
+test("正在整理：写明在做哪一步、做到哪了；只有一段的不画进度条", () => {
+  const sorting = (progress: { done: number; total: number; label: string } | null) =>
+    render(createElement(SortingImport, { view: importOf("sorting", [], { title: "正在整理", note: "可以先去做别的", progress }), onCancel: () => undefined }));
+  const comparing = sorting({ done: 3, total: 7, label: "第 2 步，共 2 步：找重复的（3/7）" });
+  assert.equal(wordsOf(comparing), "正在整理 可以先去做别的 第 2 步，共 2 步：找重复的（3/7） 取消");
+  assert.match(comparing, /class="bar/);
+  assert.doesNotMatch(sorting({ done: 0, total: 1, label: "第 1 步" }), /class="bar/);
+  assert.equal(wordsOf(sorting(null)), "正在整理 可以先去做别的 取消");
 });

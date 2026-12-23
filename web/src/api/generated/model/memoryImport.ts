@@ -42,7 +42,7 @@ export interface MemoryImport {
      * @nullable
      */
   note: string | null;
-  /** 正在整理的时候：分几段整理、整理完几段；别的时候是 null */
+  /** 正在整理的时候：做到哪了；别的时候是 null */
   progress: MemoryImportProgress | null;
   /** 草稿，按记忆页的五组，没有东西的组也在（换组时能选的就是它们）；不是 ready 的是空的 */
   groups: MemoryDraftGroup[];

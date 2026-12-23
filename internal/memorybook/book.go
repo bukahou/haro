@@ -101,7 +101,7 @@ type Notes interface {
 	Tidied(ctx context.Context, person string) (string, error)
 	SetTidied(ctx context.Context, person, digest string) error
 	People(ctx context.Context) ([]string, error)
-	ForgetSaid(ctx context.Context, person, thread string, at []time.Time) ([]notes.Note, error)
+	ForgetSaid(ctx context.Context, person, thread string, at []time.Time) (forgotten, reverted []notes.Note, err error)
 	DropTurns(person string, seqs []int64)
 }
 

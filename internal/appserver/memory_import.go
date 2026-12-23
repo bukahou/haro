@@ -50,7 +50,11 @@ func (w memoryWriter) imported(ctx context.Context, person string, view memoryim
 	switch view.State {
 	case notes.ImportSorting:
 		note = append(note, w.say("memory.import.sorting.note", nil))
-		out.Progress = &appapi.MemoryImportProgress{Done: view.Done, Total: view.Parts}
+		step := "memory.import.sorting.step"
+		if view.Comparing {
+			step = "memory.import.comparing.step"
+		}
+		out.Progress = &appapi.MemoryImportProgress{Done: view.Done, Total: view.Parts, Label: w.say(step, map[string]string{"done": strconv.Itoa(view.Done), "total": strconv.Itoa(view.Parts)})}
 	case notes.ImportFailed:
 		note = append(note, w.say("memory.import.failed."+view.Problem, nil))
 	case notes.ImportSaved:
@@ -59,11 +63,17 @@ func (w memoryWriter) imported(ctx context.Context, person string, view memoryim
 		out.Saved = &appapi.MemoryImportSaved{Note: strings.Join(note, " "),
 			Change: w.server.changeWriter(ctx, person).card(ctx, brain.ChangeRef{ID: view.ChangeID, Kind: string(changes.KindMemory), Action: string(changes.ActionCreated)})}
 	case notes.ImportReady:
-		relations := map[notes.ImportRelation]int{}
+		relations, kept := map[notes.ImportRelation]int{}, 0
 		for _, item := range view.Items {
+			if item.Essential && item.Choice == notes.ImportAdd && (item.Relation == notes.ImportDuplicate || item.Relation == notes.ImportRepeated) {
+				kept++
+				continue
+			}
 			relations[item.Relation]++
 		}
 		add("memory.import.ready.duplicate", relations[notes.ImportDuplicate])
+		add("memory.import.ready.repeated", relations[notes.ImportRepeated])
+		add("memory.import.ready.kept", kept)
 		add("memory.import.ready.conflict", relations[notes.ImportConflict])
 		if !view.Compared {
 			note = append(note, w.say("memory.import.ready.not_compared", nil))
@@ -101,7 +111,11 @@ func (w memoryWriter) draft(item notes.ImportItem) appapi.MemoryDraftItem {
 	prefix := "memory.import.choice."
 	if item.Relation != "" {
 		prefix += string(item.Relation) + "."
-		out.Relation = &appapi.MemoryDraftRelation{Kind: string(item.Relation), Label: w.say("memory.import.relation."+string(item.Relation), nil), Text: item.RelatedText}
+		kind := item.Relation
+		if kind == notes.ImportRepeated { // App 上和「已经记着了」同一个样子，label 写明是和哪一边的一样
+			kind = notes.ImportDuplicate
+		}
+		out.Relation = &appapi.MemoryDraftRelation{Kind: string(kind), Label: w.say("memory.import.relation."+string(item.Relation), nil), Text: item.RelatedText}
 	}
 	for _, choice := range memoryimport.Choices(item) {
 		out.Choices = append(out.Choices, appapi.MemoryDraftChoice{Value: string(choice), Label: w.say(prefix+string(choice), nil)})

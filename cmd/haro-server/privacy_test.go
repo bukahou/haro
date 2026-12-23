@@ -17,11 +17,12 @@ func TestPrivacyFacts(t *testing.T) {
 		ExchangeRatesURL: "https://rates.example.com/daily.xml", PrivacyContact: "someone@example.com"}
 	facts := privacyFacts(cloud)
 	want := map[string][]string{
-		appserver.RecipientLogin:      {"id.example.com"},
-		appserver.RecipientModel:      {"api.anthropic.com"},
-		appserver.RecipientWebSearch:  {"search.example.com"},
-		appserver.RecipientWeather:    {"forecast.example.com", "geo.example.com", "ip.example.com"},
-		appserver.RecipientPublicData: {"prices.example.com"}, // 没设费用上限：不拉汇率
+		appserver.RecipientLogin:          {"id.example.com"},
+		appserver.RecipientModel:          {"api.anthropic.com"},
+		appserver.RecipientModelRetention: {"api.anthropic.com"},
+		appserver.RecipientWebSearch:      {"search.example.com"},
+		appserver.RecipientWeather:        {"forecast.example.com", "geo.example.com", "ip.example.com"},
+		appserver.RecipientPublicData:     {"prices.example.com"}, // 没设费用上限：不拉汇率
 	}
 	if facts.Contact != "someone@example.com" || len(facts.Recipients) != len(want) {
 		t.Fatalf("云端：%+v", facts)
@@ -45,13 +46,20 @@ func TestPrivacyFacts(t *testing.T) {
 	kinds := []string{}
 	for _, recipient := range privacyFacts(cloud).Recipients {
 		kinds = append(kinds, recipient.Kind)
-		if own := recipient.Kind == appserver.RecipientModelRetention || recipient.Kind == appserver.RecipientModelWebSearch; own && !slices.Equal(recipient.Hosts, []string{"api.anthropic.com"}) {
+		if own := recipient.Kind == appserver.RecipientHardModel || recipient.Kind == appserver.RecipientModelWebSearch; own && !slices.Equal(recipient.Hosts, []string{"api.anthropic.com"}) {
 			t.Errorf("%s：%v", recipient.Kind, recipient.Hosts)
 		}
 	}
-	if !slices.Equal(kinds, []string{appserver.RecipientLogin, appserver.RecipientModel, appserver.RecipientModelRetention, appserver.RecipientWebSearch,
+	if !slices.Equal(kinds, []string{appserver.RecipientLogin, appserver.RecipientModel, appserver.RecipientModelRetention, appserver.RecipientHardModel, appserver.RecipientWebSearch,
 		appserver.RecipientModelWebSearch, appserver.RecipientWeather, appserver.RecipientPublicData}) {
 		t.Errorf("顺序：%v", kinds)
+	}
+	// 别家服务商留多久不知道：不写
+	cloud.CloudLLMAPI, cloud.CloudLLMURL, cloud.SearchOverflow = config.CloudAPIOpenAI, "https://llm.example.com/v1", false
+	if slices.ContainsFunc(privacyFacts(cloud).Recipients, func(recipient appserver.PrivacyRecipient) bool {
+		return recipient.Kind == appserver.RecipientModelRetention
+	}) {
+		t.Error("别家的不写留 30 天")
 	}
 	local := config.ServerSettings{OIDCIssuer: "https://id.example.com", LLMProvider: config.LLMLocal, ToolGroups: []string{config.ToolGroupMemory}}
 	if facts := privacyFacts(local); len(facts.Recipients) != 1 || facts.Recipients[0].Kind != appserver.RecipientLogin {

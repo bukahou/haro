@@ -38,12 +38,13 @@ const (
 	ImportSkip    ImportChoice = "skip"    // 不要
 )
 
-// ImportRelation 是和已经记着的哪一条的关系；空 = 都不沾。
+// ImportRelation 是和已经记着的、这一份里的哪一条的关系；空 = 都不沾。
 type ImportRelation string
 
 // 关系。
 const (
 	ImportDuplicate ImportRelation = "duplicate" // 说的是同一件事
+	ImportRepeated  ImportRelation = "repeated"  // 和这一份里的另一条说的是同一件事
 	ImportConflict  ImportRelation = "conflict"  // 说法不一样
 )
 
@@ -52,7 +53,8 @@ type Import struct {
 	ID, Person  string
 	State       ImportState
 	Problem     string // ImportFailed：为什么
-	Done, Parts int    // 分几段整理、整理完几段
+	Comparing   bool   // 正在整理的：都整理完了，正在比对
+	Done, Parts int    // 这一步分几段（比对的是几批）、做完几段
 	Revision    int    // 草稿改过几次
 	Compared    bool   // 和已经记着的比对过
 	Unlisted    int    // 太多了、没列进来的几条
@@ -71,7 +73,8 @@ type ImportItem struct {
 	Resident, Essential bool // 见 Note
 	Choice              ImportChoice
 	Relation            ImportRelation
-	RelatedNote         int64 // 沾着的是哪条记事；0 = 是背景、他自己写的大段里的
+	RelatedNote         int64 // 沾着的是哪条记事；0 = 是背景、他自己写的大段里的，或者这一份里的
+	RelatedItem         int   // ImportRepeated：和这一份里的哪一条（Position）一样
 	RelatedText         string
 }
 
@@ -100,8 +103,8 @@ type ImportStore interface {
 	// FindImport 取一份，连草稿；没有时 ErrImportNotFound。OpenImport 是这个人最近一份没存的（没有时为零值），不带草稿。
 	FindImport(ctx context.Context, person, id string, after time.Time) (Import, error)
 	OpenImport(ctx context.Context, person string, after time.Time) (Import, error)
-	// ImportProgress 记下整理完几段；FinishImport 存下整理出来的草稿，等他点头；FailImport 记下没整理成。都只动正在整理的那份，不在了时 ErrImportNotFound。
-	ImportProgress(ctx context.Context, id string, done int) error
+	// ImportProgress 记下到了哪一步（comparing = 正在比对）、这一步 parts 段里做完几段；FinishImport 存下整理出来的草稿，等他点头；FailImport 记下没整理成。都只动正在整理的那份，不在了时 ErrImportNotFound。
+	ImportProgress(ctx context.Context, id string, comparing bool, done, parts int) error
 	FinishImport(ctx context.Context, finished Import) error
 	FailImport(ctx context.Context, id, problem string) error
 	// EditImportItem 改草稿里的一条（Text、Topic、Resident、Essential、Choice）；没有这一条、不在等他点头了时 ErrImportNotFound。
@@ -152,13 +155,13 @@ func (s *SQLiteStore) StartImport(ctx context.Context, person, id string, parts 
 	return started, tx.Commit()
 }
 
-const importColumns = `id, person, state, problem, done, parts, revision, compared, unlisted, withheld, saved, change_id, created_at`
+const importColumns = `id, person, state, problem, comparing, done, parts, revision, compared, unlisted, withheld, saved, change_id, created_at`
 
-func (s *SQLiteStore) importWhere(ctx context.Context, where string, args ...any) (Import, error) {
+func importWhere(ctx context.Context, db sqliteschema.Querier, where string, args ...any) (Import, error) {
 	var found Import
 	var withheld string
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT `+importColumns+` FROM note_imports WHERE `+where, args...).Scan(&found.ID, &found.Person, &found.State, &found.Problem, &found.Done,
+	err := db.QueryRowContext(ctx, `SELECT `+importColumns+` FROM note_imports WHERE `+where, args...).Scan(&found.ID, &found.Person, &found.State, &found.Problem, &found.Comparing, &found.Done,
 		&found.Parts, &found.Revision, &found.Compared, &found.Unlisted, &withheld, &found.Saved, &found.ChangeID, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Import{}, ErrImportNotFound
@@ -173,13 +176,18 @@ func (s *SQLiteStore) importWhere(ctx context.Context, where string, args ...any
 	return found, nil
 }
 
-// FindImport 实现 ImportStore。
+// FindImport 实现 ImportStore。这一份和它的草稿在同一个事务里读：不会读到正好存完、草稿已经删了的一半。
 func (s *SQLiteStore) FindImport(ctx context.Context, person, id string, after time.Time) (Import, error) {
-	found, err := s.importWhere(ctx, `id = ? AND person = ? AND created_at > ?`, id, person, after.Unix())
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return Import{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT position, text, topic, resident, essential, choice, relation, related_note, related_text FROM note_import_items
+	defer func() { _ = tx.Rollback() }()
+	found, err := importWhere(ctx, tx, `id = ? AND person = ? AND created_at > ?`, id, person, after.Unix())
+	if err != nil {
+		return Import{}, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT position, text, topic, resident, essential, choice, relation, related_note, related_item, related_text FROM note_import_items
 		WHERE import_id = ? ORDER BY position`, id)
 	if err != nil {
 		return Import{}, fmt.Errorf("读搬过来的草稿: %w", err)
@@ -187,11 +195,11 @@ func (s *SQLiteStore) FindImport(ctx context.Context, person, id string, after t
 	defer rows.Close()
 	for rows.Next() {
 		var item ImportItem
-		var related sql.NullInt64
-		if err := rows.Scan(&item.Position, &item.Text, &item.Topic, &item.Resident, &item.Essential, &item.Choice, &item.Relation, &related, &item.RelatedText); err != nil {
+		var related, twin sql.NullInt64
+		if err := rows.Scan(&item.Position, &item.Text, &item.Topic, &item.Resident, &item.Essential, &item.Choice, &item.Relation, &related, &twin, &item.RelatedText); err != nil {
 			return Import{}, fmt.Errorf("读搬过来的草稿: %w", err)
 		}
-		item.RelatedNote = related.Int64
+		item.RelatedNote, item.RelatedItem = related.Int64, int(twin.Int64)
 		found.Items = append(found.Items, item)
 	}
 	return found, rows.Err()
@@ -199,7 +207,7 @@ func (s *SQLiteStore) FindImport(ctx context.Context, person, id string, after t
 
 // OpenImport 实现 ImportStore。
 func (s *SQLiteStore) OpenImport(ctx context.Context, person string, after time.Time) (Import, error) {
-	found, err := s.importWhere(ctx, `person = ? AND state <> 'saved' AND created_at > ? ORDER BY created_at DESC, id LIMIT 1`, person, after.Unix())
+	found, err := importWhere(ctx, s.db, `person = ? AND state <> 'saved' AND created_at > ? ORDER BY created_at DESC, id LIMIT 1`, person, after.Unix())
 	if errors.Is(err, ErrImportNotFound) {
 		return Import{}, nil
 	}
@@ -219,8 +227,8 @@ func changeImport(ctx context.Context, db sqliteschema.Querier, query string, ar
 }
 
 // ImportProgress 实现 ImportStore。
-func (s *SQLiteStore) ImportProgress(ctx context.Context, id string, done int) error {
-	return changeImport(ctx, s.db, `UPDATE note_imports SET done = ? WHERE id = ? AND state = 'sorting'`, done, id)
+func (s *SQLiteStore) ImportProgress(ctx context.Context, id string, comparing bool, done, parts int) error {
+	return changeImport(ctx, s.db, `UPDATE note_imports SET comparing = ?, done = ?, parts = ? WHERE id = ? AND state = 'sorting'`, comparing, done, parts, id)
 }
 
 // FinishImport 实现 ImportStore。
@@ -242,9 +250,9 @@ func (s *SQLiteStore) FinishImport(ctx context.Context, finished Import) error {
 		return err
 	}
 	for _, item := range finished.Items {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO note_import_items (import_id, position, person, text, topic, resident, essential, choice, relation, related_note, related_text)
-			SELECT id, ?, person, ?, ?, ?, ?, ?, ?, ?, ? FROM note_imports WHERE id = ?`, item.Position, item.Text, string(item.Topic), item.Resident, item.Essential, string(item.Choice),
-			string(item.Relation), sql.NullInt64{Int64: item.RelatedNote, Valid: item.RelatedNote != 0}, item.RelatedText, finished.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO note_import_items (import_id, position, person, text, topic, resident, essential, choice, relation, related_note, related_item, related_text)
+			SELECT id, ?, person, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM note_imports WHERE id = ?`, item.Position, item.Text, string(item.Topic), item.Resident, item.Essential, string(item.Choice),
+			string(item.Relation), sql.NullInt64{Int64: item.RelatedNote, Valid: item.RelatedNote != 0}, sql.NullInt64{Int64: int64(item.RelatedItem), Valid: item.RelatedItem != 0}, item.RelatedText, finished.ID); err != nil {
 			return fmt.Errorf("存搬过来的草稿: %w", err)
 		}
 	}
@@ -359,14 +367,15 @@ func (s *SQLiteStore) ApplyImport(ctx context.Context, person string, imported I
 			}
 			recorder.WatchNew(noteItem, itemID(added.ID))
 		}
-		for _, note := range imported.Replace {
+		for _, note := range imported.Replace { // 现在的内容是粘贴来的，不是原来那一轮说的
 			if err := recorder.Watch(ctx, noteItem, itemID(note.ID)); err != nil {
 				return about, err
 			}
 			if err := dropStaleVector(ctx, tx, note.ID, note.Content); err != nil {
 				return about, err
 			}
-			result, err := tx.ExecContext(ctx, `UPDATE notes SET content = ?, source = ?, resident = ?, essential = ?, topic = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL AND `+visible,
+			result, err := tx.ExecContext(ctx, `UPDATE notes SET content = ?, source = ?, resident = ?, essential = ?, topic = ?,
+				source_thread = NULL, source_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NULL AND `+visible,
 				note.Content, string(SourceOwner), note.Resident, note.Essential, string(note.Topic), s.now().Unix(), note.ID, own, shared)
 			if err != nil {
 				return about, err

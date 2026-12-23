@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -43,6 +44,49 @@ func (b *ConversationBook) SummarizeTypedWith(agent Agent) {
 	defer b.mu.Unlock()
 	b.typedSummary = &agent
 }
+
+// UnrememberedTurns 说得出一条对话里主人说过别记的是哪几轮：按说话的时间（Unix 秒；conversationstore.SQLiteStore 实现）。
+type UnrememberedTurns interface {
+	Unremembered(ctx context.Context, person, thread string) (map[int64]bool, error)
+}
+
+// SkipUnremembered 让压摘要时跳过主人说过别记的几轮（语音那条对话一直接着，压进去等于一直记得）。组装时、开始接待之前调用一次。
+// 还没压缩的时候它们照常带给模型，接着聊得上。
+func (b *ConversationBook) SkipUnremembered(turns UnrememberedTurns) { b.unremembered = turns }
+
+// remembered 是 turns 里能压进摘要的，去掉主人说过别记的。
+func (b *ConversationBook) remembered(ctx context.Context, c *Conversation, turns []ConversationTurn) ([]ConversationTurn, error) {
+	if b.unremembered == nil {
+		return turns, nil
+	}
+	marked, err := b.unremembered.Unremembered(ctx, c.person, c.thread)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(turns), func(turn ConversationTurn) bool { return !turn.At.IsZero() && marked[turn.At.Unix()] }), nil
+}
+
+// summarizeRemembered 把 turns 里能记的压进 previous。写的这一会儿主人又说了别记的，那份不要，重新写；都是别记的，摘要不变。
+func (b *ConversationBook) summarizeRemembered(ctx context.Context, c *Conversation, agent Agent, previous string, turns []ConversationTurn) (string, error) {
+	kept, err := b.remembered(ctx, c, turns)
+	for err == nil && len(kept) > 0 {
+		var summary string
+		if summary, err = summarizeTurns(ctx, b.logger, agent, previous, kept, c.summaryLimit()); err != nil {
+			return "", err
+		}
+		var still []ConversationTurn
+		if still, err = b.remembered(ctx, c, kept); err == nil && len(still) == len(kept) {
+			if summary == "" {
+				return "", errEmptySummary
+			}
+			return summary, nil
+		}
+		kept = still
+	}
+	return previous, err
+}
+
+var errEmptySummary = errors.New("摘要是空的")
 
 // summarizerOf 是写这条对话的摘要的代理；没开摘要时为 nil。
 func (b *ConversationBook) summarizerOf(c *Conversation) *Agent {
@@ -93,10 +137,10 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 			ctx, cancel = context.WithTimeout(b.lifetime, agent.Timeout)
 		}
 		defer cancel()
-		summary, err := summarizeTurns(WithBillingPerson(ctx, c.person), b.logger, *agent, previous, batch, c.summaryLimit()) // 花费算这条对话的人
+		summary, err := b.summarizeRemembered(WithBillingPerson(ctx, c.person), c, *agent, previous, batch) // 花费算这条对话的人
 		c.mu.Lock()
 		c.summarizing = false
-		if err != nil || summary == "" {
+		if err != nil {
 			c.summaryFailed++
 		} else {
 			c.summary, c.summaryFailed = summary, 0
@@ -105,7 +149,7 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 			c.unsummarized = slices.DeleteFunc(c.unsummarized, func(turn ConversationTurn) bool { return turn.Seq <= last })
 		}
 		c.mu.Unlock()
-		if err != nil || summary == "" {
+		if err != nil {
 			b.logger.Warn("对话摘要没写成（下次再试；这几轮先照常带着）", "person", c.person, "err", err)
 			return
 		}
@@ -126,7 +170,7 @@ func summarizeTurns(ctx context.Context, logger *slog.Logger, agent Agent, previ
 		transcript.WriteString(turnTimeLabel(turn.At) + "\n")
 		for _, message := range turn.Messages {
 			switch {
-			case message.Role == RoleUser && !message.Synthetic && message.OwnerWords() != "":
+			case message.ByOwner():
 				transcript.WriteString(summaryOwnerLabel + message.OwnerWords() + "\n")
 			case message.Role == RoleAssistant && message.Text != "":
 				transcript.WriteString(summaryAssistantLabel + message.Text + "\n")

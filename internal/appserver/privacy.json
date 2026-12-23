@@ -97,7 +97,7 @@
           "heading": "保存与删除",
           "paragraphs": [
             "这些数据保存在运营者的服务器上，保存到你删除为止（小票按上面说的天数）。",
-            "你删掉的对话（连同图片）、日程、提醒，和去掉的记忆、背景，{removed_keep_days} 天内能恢复，之后彻底删除。删掉一条对话时，只从那条对话里整理出来的背景跟着去掉，恢复对话就回来；你改过的背景、别的对话里也说到过的背景，和单独记住的事留着，可以另外去掉。服务器升级之前自动留的备份里可能还有删掉的内容，备份最多留 {backup_keep_days} 天。",
+            "你删掉的对话（连同图片）、日程、提醒，和去掉的记忆、背景，{removed_keep_days} 天内能恢复，之后彻底删除。删掉一条对话时，只从那条对话里整理出来的背景跟着去掉，恢复对话就回来；你改过的背景、别的对话里也说到过的背景，和单独记住的事留着，可以另外去掉。{removed_todos}服务器升级之前自动留的备份里可能还有删掉的内容，备份最多留 {backup_keep_days} 天。",
             "要你点头才做的事，在你确认、取消或者过期以后，具体内容再留 {confirmation_days} 天，之后只留结果。",
             "你可以自己删除的有：对话、haro 记得的事、haro 里的日程、要办的事、盯着的、账目和图片、固定支出、连接器的授权；提醒可以取消。",
             "服务器的运行日志用来查问题，留多久由运营者的服务器决定。在管理员家里对 haro 说的话（包括旁人说的）、管理员打的字和搜索词可能写进日志；别的账号的、无痕对话的内容不写进日志。",
@@ -121,7 +121,8 @@
       "recipients": {
         "login": "登录服务（{hosts}）：运营者统一的登录服务。你用 Google 等账号登录时，它从那里取得你的账号标识、邮箱和名称，再交给 haro。",
         "model": "云端模型（{hosts}）：用来理解你的话、生成回答、看画面和图片、读小票。发过去的有你说的话、打的字、你写的关于你和家里的资料、家所在的城市、相关的对话记录和 haro 记得的事、你让它搬过来的文字、要看的图片和画面，以及工具查到的内容（包括你授权的外部服务里的内容，例如邮件）。你在对话里发的图片，接着聊的时候会和最近的对话记录一起再发过去。",
-        "model_retention": "选了「难题」或仔细的后台调查时用的模型，服务商会把发过去的内容保留 30 天，之后删除；只有管理员能用。",
+        "model_retention": "服务商会把发过去的内容最多保留 30 天，之后自动删除；被它判定违反使用规定的、法律要求留的，会留得更久。",
+        "model_hard": "选了「难题」或仔细的后台调查时用的模型（{hosts}）只有管理员能用。",
         "web_search": "联网搜索（{hosts}）：查资料、读网页时，把模型写的搜索词、要读的网址和想在里面找什么发给它；后台调查时还有调查的问题。搜索词可能带上你说过的内容。让 haro 盯着一个话题时，会定时把那个搜索词发给它。",
         "model_web_search": "每天的搜索次数用完以后，改由云端模型的服务商（{hosts}）自己联网搜索、读网页：发过去的只有搜索词、要找的内容和要读的网址，不带对话的内容；它再向搜索服务和网站发出查询。",
         "weather": "天气（{hosts}）：查天气时发出地名或大致的坐标（城市级）。设成按网络地址定位家的位置时，定位服务会看到服务器的公网地址。开着早晚的简报时，每天早晚会各自动查一次家那边的天气；打开简报时隔得久了也会再查。让 haro 盯着天气时，会定时查那个地方的。",
@@ -129,6 +130,8 @@
         "network": "网络服务（{hosts}）：App 和网页的流量经过它转到运营者的服务器，它能看到经过的内容。"
       },
       "recipients_none": "按运营者现在的设置，haro 不把数据交给外部服务。",
+      "todos_kept": "删掉的要办的事只是收起来，现在不会彻底删除。",
+      "todos_purged": "删掉的要办的事也一样：留 {removed_keep_days} 天，之后彻底删除。",
       "contact": "如需查询、更正或删除你的数据，或对本政策有疑问，请发邮件至 {email}。",
       "contact_missing": "如需查询、更正或删除你的数据，或对本政策有疑问，请联系邀请你使用 haro 的管理员。"
     },
@@ -228,7 +231,7 @@
           "heading": "保存と削除",
           "paragraphs": [
             "これらのデータは運営者のサーバーに、あなたが削除するまで保存します（レシートは上記の日数）。",
-            "削除した会話（画像を含む）、予定、リマインダーと、外した記憶・背景は、{removed_keep_days} 日以内なら元に戻せ、その後は完全に削除します。会話を削除すると、その会話だけからまとめた背景も一緒に外れ、会話を元に戻すと戻ります。あなたが変更した背景、ほかの会話でも話した背景、個別に覚えたことは残り、別に外せます。サーバーの更新前に自動で取るバックアップには、削除した内容が残っていることがありますが、バックアップの保存は最長 {backup_keep_days} 日です。",
+            "削除した会話（画像を含む）、予定、リマインダーと、外した記憶・背景は、{removed_keep_days} 日以内なら元に戻せ、その後は完全に削除します。会話を削除すると、その会話だけからまとめた背景も一緒に外れ、会話を元に戻すと戻ります。あなたが変更した背景、ほかの会話でも話した背景、個別に覚えたことは残り、別に外せます。{removed_todos}サーバーの更新前に自動で取るバックアップには、削除した内容が残っていることがありますが、バックアップの保存は最長 {backup_keep_days} 日です。",
             "あなたの確認が必要な操作は、確認・取り消し・期限切れのあと、詳しい内容を {confirmation_days} 日間だけ残し、その後は結果だけを残します。",
             "自分で削除できるもの：会話、haro が覚えていること、haro の予定、やること、見張り、家計簿の記録と画像、固定費、コネクタの許可。リマインダーは取り消せます。",
             "サーバーの動作ログは問題を調べるために使い、保存期間は運営者のサーバーによります。管理者の家で haro に話した内容（ほかの人の発話を含む）、管理者が入力した文字、検索語がログに書かれることがあります。ほかのアカウントやシークレットの会話の内容はログに書きません。",
@@ -252,7 +255,8 @@
       "recipients": {
         "login": "ログインサービス（{hosts}）：運営者の共通ログインサービスです。Google などのアカウントでログインすると、そこからアカウントの識別子、メールアドレス、名前を受け取り、haro に渡します。",
         "model": "クラウドのモデル（{hosts}）：あなたの言葉の理解、応答の作成、映像や画像の確認、レシートの読み取りに使います。送るのは、話した内容や入力した文字、あなたや家について書いた文章、家のある都市、関連する会話の記録と haro が覚えていること、移すために貼り付けた文章、確認する画像や映像、ツールで得た内容（許可した外部サービスの内容、例えばメールを含む）です。会話で送った画像は、会話を続けている間、最近の会話の記録と一緒に再び送られます。",
-        "model_retention": "「難問モード」やじっくり調査で使うモデルについては、送った内容をサービス提供者が 30 日間保存し、その後削除します。使えるのは管理者だけです。",
+        "model_retention": "送った内容は、サービス提供者が最長 30 日間保存し、その後自動で削除します。利用規約に反すると判断されたものや、法律で保存が求められるものは、それより長く残ることがあります。",
+        "model_hard": "「難問モード」やじっくり調査で使うモデル（{hosts}）は、管理者だけが使えます。",
         "web_search": "ウェブ検索（{hosts}）：調べものやウェブページの読み取りの際に、モデルが書いた検索語、読むページのアドレス、そこで探したい内容を送ります。バックグラウンド調査では、調査の質問も送ります。検索語にはあなたが話した内容が含まれることがあります。話題の見張りを頼んでいると、その検索語を定期的に送ります。",
         "model_web_search": "1 日の検索回数を使い切ったあとは、クラウドのモデルの提供者（{hosts}）自身がウェブ検索とページの読み取りを行います。送るのは検索語、探している内容、読むページのアドレスだけで、会話の内容は含みません。提供者がそれをもとに検索サービスやウェブサイトへ問い合わせます。",
         "weather": "天気（{hosts}）：天気を調べるときに地名またはおおよその座標（市区町村レベル）を送ります。ネットワークのアドレスから家の位置を推定する設定では、位置情報サービスにサーバーのグローバル IP アドレスが伝わります。朝と夜のまとめをオンにしていると、毎日、朝と夜に 1 回ずつ家のあたりの天気を自動で調べます。まとめを開いたときも、前に調べてから時間がたっていれば調べ直します。天気の見張りを頼んでいると、その場所の予報を定期的に調べます。",
@@ -260,6 +264,8 @@
         "network": "ネットワークサービス（{hosts}）：アプリとウェブ版の通信はここを経由して運営者のサーバーに届きます。通過する内容を見ることができます。"
       },
       "recipients_none": "運営者の現在の設定では、haro はデータを外部サービスに渡しません。",
+      "todos_kept": "削除した「やること」は表示から外れるだけで、今のところ完全には削除されません。",
+      "todos_purged": "削除した「やること」も同じく {removed_keep_days} 日後に完全に削除します。",
       "contact": "データの確認・訂正・削除のご依頼や、このポリシーについてのご質問は {email} までメールでご連絡ください。",
       "contact_missing": "データの確認・訂正・削除のご依頼や、このポリシーについてのご質問は、haro に招待した管理者にご連絡ください。"
     },
@@ -359,7 +365,7 @@
           "heading": "Storage and deletion",
           "paragraphs": [
             "This data is stored on the operator's server until you delete it (receipts as described above).",
-            "Conversations (including their images), calendar events and reminders you delete, and memories and background items you remove, can be restored within {removed_keep_days} days; after that they are permanently deleted. When you delete a conversation, background items that came only from it go with it, and come back if you restore it. Background items you have changed or that also came up in other conversations, and things remembered separately, stay; you can remove them yourself. Backups made automatically before the server is upgraded may still contain deleted content; backups are kept for at most {backup_keep_days} days.",
+            "Conversations (including their images), calendar events and reminders you delete, and memories and background items you remove, can be restored within {removed_keep_days} days; after that they are permanently deleted. When you delete a conversation, background items that came only from it go with it, and come back if you restore it. Background items you have changed or that also came up in other conversations, and things remembered separately, stay; you can remove them yourself. {removed_todos} Backups made automatically before the server is upgraded may still contain deleted content; backups are kept for at most {backup_keep_days} days.",
             "For actions that need your confirmation, the details are kept for {confirmation_days} days after you confirm or cancel them or they expire; after that only the outcome is kept.",
             "You can delete these yourself: conversations, what haro remembers, haro's calendar events and to-dos, watches, expense records and images, fixed costs, and connector authorizations. Reminders can be cancelled.",
             "The server's logs are used to investigate problems; how long they are kept depends on the operator's server. What is said to haro in the administrator's home (including by other people), what the administrator types, and search terms may appear in the logs. The content of other accounts and of incognito conversations is not written to the logs.",
@@ -383,7 +389,8 @@
       "recipients": {
         "login": "Sign-in service ({hosts}): the operator's shared sign-in service. When you sign in with an account such as Google, it receives your account identifier, email address and name from that provider and passes them to haro.",
         "model": "Cloud model ({hosts}): used to understand you, write answers, look at camera images and photos, and read receipts. haro sends what you say or type, what you have written about yourself and your home, the city your home is in, relevant conversation history and what haro remembers, text you paste in to bring over, the images to look at, and what tools retrieved (including content from services you connected, such as emails). Images you send in a conversation are sent again along with the recent conversation history as you keep chatting.",
-        "model_retention": "For the model used by “Hard questions” and in-depth background research, the provider keeps what is sent for 30 days and then deletes it. Only the administrator can use them.",
+        "model_retention": "The provider keeps what is sent for up to 30 days and then deletes it automatically. Content it finds to violate its usage policies, or that the law requires it to keep, is kept longer.",
+        "model_hard": "Only the administrator can use the models for “Hard questions” and in-depth background research ({hosts}).",
         "web_search": "Web search ({hosts}): when looking things up or reading web pages, haro sends the search terms the model writes, the addresses of the pages to read and what to look for in them; for background research, also the question being researched. Search terms may include things you said. When you ask haro to watch a topic, its search terms are sent regularly.",
         "model_web_search": "Once the day's searches are used up, the cloud model's provider ({hosts}) searches the web and reads pages itself. haro sends it only the search terms, what to look for and the addresses to read, not your conversation; the provider then queries search services and websites.",
         "weather": "Weather ({hosts}): haro sends a place name or approximate (city-level) coordinates when checking the weather. If the home location is set to be found from the network address, the location service sees the server's public IP address. While the morning and evening briefings are on, haro checks the weather at your home automatically once each morning and once each evening; it also checks again when you open a briefing and the last check was a while ago. When you ask haro to watch the weather, it regularly looks up the forecast for that place.",
@@ -391,6 +398,8 @@
         "network": "Network service ({hosts}): traffic from the app and the web version passes through it to the operator's server, and it can see what passes through."
       },
       "recipients_none": "With the operator's current settings, haro does not send data to outside services.",
+      "todos_kept": "To-dos you delete are only put away; for now they are not permanently deleted.",
+      "todos_purged": "To-dos you delete are likewise permanently deleted after {removed_keep_days} days.",
       "contact": "To access, correct or delete your data, or with any questions about this policy, email {email}.",
       "contact_missing": "To access, correct or delete your data, or with any questions about this policy, contact the administrator who invited you to haro."
     }

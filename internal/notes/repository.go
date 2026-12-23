@@ -43,7 +43,7 @@ type Note struct {
 	DeletedAt time.Time // 没删掉的是零值
 	// Topic 是记忆页上放在哪一组；空 = 还没分。不进改动记录：换组、后台补分组都不算改了它
 	Topic memorytopic.Topic
-	// SaidIn、SaidAt 是哪条对话的哪一轮说的：SaidAt 是主人说那句话的时间，零值 = 不知道
+	// SaidIn、SaidAt 是现在的内容是哪条对话的哪一轮说的：SaidAt 是主人说那句话的时间，零值 = 不知道
 	SaidIn string
 	SaidAt time.Time
 	SeenAt time.Time // 主人什么时候看过；零值 = 没看过
@@ -72,7 +72,7 @@ type NoteVector struct {
 type Repository interface {
 	// Save 记一条（内容为空、来源不认得时报错）；记给谁就算谁做的。demoted 是给它腾地方、改成不常驻的几条，和它算同一次改动。
 	Save(ctx context.Context, note NewNote, demoted ...int64) (Note, error)
-	// Update 把 person 看得到的一条改成 note 的内容、来源和标记（编号、记给谁、记的时间不变）；不存在、看不到或已删除时返回
+	// Update 把 person 看得到的一条改成 note 的内容、来源、标记和哪一轮说的（编号、记给谁、记的时间不变）；不存在、看不到或已删除时返回
 	// ErrNotFound。内容变了，按旧内容算的向量在同一个事务里删掉。demoted 同 Save。
 	Update(ctx context.Context, person string, note Note, demoted ...int64) (Note, error)
 	// List 返回这个人能看到的最近 limit 条（新的在前）和一共有几条（没删掉的）。before 不为 0 时只要排在编号为 before 的
@@ -104,8 +104,10 @@ type Repository interface {
 	Unseen(ctx context.Context, person string) (int, error)
 	// MarkSeen 记下这几条看过了；已经看过的、看不到的不动。
 	MarkSeen(ctx context.Context, person string, ids []int64) error
-	// SaidIn 返回在 thread 这条对话里、这几个时间说的那几轮记下的（没删掉的）。
+	// SaidIn 返回现在的内容是在 thread 这条对话里、这几个时间说的那几轮记下、改成的（没删掉的）。
 	SaidIn(ctx context.Context, person, thread string, at []time.Time) ([]Note, error)
+	// BeforeSaid 是 note（SaidIn 找到的）在那几轮之前的样子：那几轮里才记的 ok 为 false。
+	BeforeSaid(ctx context.Context, note Note, thread string, at []time.Time) (earlier Note, ok bool, err error)
 	// Tidied 是这个人每次都带着的几条，上次看能不能合起来时的摘要（没看过为空）；SetTidied 记下这次的。
 	Tidied(ctx context.Context, person string) (digest string, err error)
 	SetTidied(ctx context.Context, person, digest string) error

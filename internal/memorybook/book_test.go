@@ -304,6 +304,17 @@ func TestAutoOff(t *testing.T) {
 		t.Errorf("模型自己要记的：%v", err)
 	}
 	d.remember(memory.Input{Content: "他让记的", Source: notes.SourceOwner})
+	moved := "搬到大阪了"
+	id, _, _ := parseID(d.remember(memory.Input{Content: "住在东京", Source: notes.SourceOwner}).ID)
+	if _, err := d.keeper.UpdateUnasked(ctx, owner, id, &moved, nil); !errors.Is(err, memory.ErrAutoOff) {
+		t.Errorf("模型自己要改的：%v", err)
+	}
+	if found, err := d.keeper.Notes(ctx, owner, []int64{id}); err != nil || found[0].Content != "住在东京" {
+		t.Errorf("不该动：%+v %v", found, err)
+	}
+	if _, err := d.keeper.Update(ctx, owner, id, &moved, nil); err != nil {
+		t.Errorf("他让改的照样改：%v", err)
+	}
 	page := d.page()
 	lines := strings.Join(d.keeper.Brief(owner).Lines, "\n")
 	if page.Auto || !page.Background || !strings.Contains(lines, "早睡") || !strings.Contains(lines, "关了自动记") || !strings.Contains(d.pool.Block(owner), "在学潜水") {
@@ -519,5 +530,171 @@ func TestPickingGoesOnUntilThereIsRoom(t *testing.T) {
 	d.must(d.Remove(ctx, owner, attention[0].ID))
 	if left := len(d.page().Attention); left != 8 { // 还有 8 条，过八成
 		t.Errorf("还挤着，应接着挑剩下的 8 条：%d", left)
+	}
+}
+
+func (d *desk) thread(id string) {
+	d.t.Helper()
+	_, err := d.store.CreateThread(d.t.Context(), owner, id, false, d.clock)
+	d.must(err)
+}
+
+// 去掉一条背景，再把它来自的那条对话删了：点「找回」真的找得回来，那条对话彻底删了也不带走它。
+func TestRestoresBackgroundFromADeletedConversation(t *testing.T) {
+	d := newDesk(t)
+	ctx := t.Context()
+	for _, thread := range []string{"t1", "t2"} {
+		d.thread(thread)
+	}
+	d.say("t1", 1)
+	d.say("t2", 2)
+	d.background(conversationstore.BackstoryItem{ID: "one", Text: "在学潜水", Sources: []conversationstore.TurnKey{{Thread: "t1", Seq: 1}}},
+		conversationstore.BackstoryItem{ID: "two", Text: "养了猫", Sources: []conversationstore.TurnKey{{Thread: "t1", Seq: 1}, {Thread: "t2", Seq: 2}}})
+	d.must(d.Remove(ctx, owner, "back-one"))
+	d.must(d.Remove(ctx, owner, "back-two"))
+	d.must(d.store.DeleteThread(ctx, owner, "t1", d.clock))
+	for _, id := range []string{"back-one", "back-two"} {
+		if restored, err := d.Restore(ctx, owner, id); err != nil || !restored.RemovedAt.IsZero() {
+			t.Fatalf("找回 %s：%+v %v", id, restored, err)
+		}
+	}
+	if page := d.page(); len(page.Removed) != 0 {
+		t.Errorf("去掉的应空了：%q", textsOf(page.Removed))
+	}
+	purge := func(want ...string) {
+		t.Helper()
+		if _, _, err := d.store.PurgeThread(ctx, d.clock); err != nil {
+			t.Fatal(err)
+		}
+		view, _, err := d.pool.View(ctx, owner)
+		d.must(err)
+		var texts []string
+		for _, item := range view.Items {
+			texts = append(texts, item.Text)
+		}
+		if slices.Sort(texts); !slices.Equal(texts, want) {
+			t.Errorf("还在的：%q，应是 %q", texts, want)
+		}
+	}
+	purge("养了猫", "在学潜水")
+	d.must(d.store.DeleteThread(ctx, owner, "t2", d.clock)) // 还有来处的照旧跟着
+	purge("在学潜水")
+}
+
+// 「刚才那段别记」，那几轮里改过的：改回去、能撤销；才记的去掉，后来主人动手改过的也一样；同一轮改了两次的也认得。
+func TestSkippedTurnsPutChangesBack(t *testing.T) {
+	d := newDesk(t)
+	ctx := t.Context()
+	d.thread("t1")
+	at := d.say("t1", 1, 2, 3)
+	in := func(turn int) context.Context {
+		return brain.WithTurnPlace(ctx, brain.TurnPlace{Thread: "t1", At: at[turn-1]})
+	}
+	change := func(ctx context.Context, item Item, content string, carry memory.Carry) {
+		t.Helper()
+		id, _, _ := parseID(item.ID)
+		_, err := d.keeper.Update(ctx, owner, id, &content, &carry)
+		d.must(err)
+	}
+	before := at[0].Add(-time.Hour)
+	job := d.remember(memory.Input{Content: "在一家公司上班", SaidIn: "t0", SaidAt: before})
+	home := d.remember(memory.Input{Content: "住在东京", Source: notes.SourceOwner}) // 不知道哪一轮说的
+	fresh := d.remember(memory.Input{Content: "想学潜水", SaidIn: "t1", SaidAt: at[1]})
+	byHand := d.remember(memory.Input{Content: "猫叫 Momo", SaidIn: "t1", SaidAt: at[1]})
+	first := d.remember(memory.Input{Content: "每天喝咖啡", SaidIn: "t1", SaidAt: at[0]})
+	change(in(2), job, "打算辞职", memory.CarryNone)
+	change(in(2), job, "打算明年三月辞职", memory.CarryUsual) // 同一轮又改了一次
+	change(in(3), job, "打算明年三月辞职，还没跟老板说", memory.CarryUsual)
+	change(in(3), home, "搬到大阪了", memory.CarryNone)
+	change(in(3), fresh, "在考潜水证", memory.CarryNone)
+	change(in(2), first, "不喝咖啡了", memory.CarryNone)
+	text := "猫叫 Momo，三岁"
+	if _, err := d.Edit(ctx, owner, byHand.ID, Patch{Text: &text}); err != nil {
+		t.Fatal(err)
+	}
+	said := func(id string) Item {
+		t.Helper()
+		for _, group := range d.page().Groups {
+			for _, item := range group.Items {
+				if item.ID == id {
+					return item
+				}
+			}
+		}
+		t.Fatalf("页上没有 %s", id)
+		return Item{}
+	}
+	if place := said(job.ID).Said; place == nil || place.Seq != 3 {
+		t.Errorf("改过的写着是第 3 轮说的：%+v", place)
+	}
+	skipped, err := d.SkipRecent(ctx, owner, "t1", 2, time.Time{})
+	d.must(err)
+	removed, reverted := textsOf(skipped.Removed), textsOf(skipped.Reverted)
+	slices.Sort(reverted)
+	if want := []string{"住在东京", "在一家公司上班", "每天喝咖啡"}; !slices.Equal(removed, []string{"在考潜水证", "猫叫 Momo，三岁"}) || !slices.Equal(reverted, want) || skipped.Spoken != 2 {
+		t.Fatalf("去掉 %q，改回 %q", removed, reverted)
+	}
+	if item := said(job.ID); item.Carry != memory.CarryNone || item.Said != nil {
+		t.Errorf("改回去的那条：%+v", item)
+	}
+	if again, err := d.SkipRecent(ctx, owner, "t1", 2, time.Time{}); err != nil || len(again.Removed)+len(again.Reverted) != 0 {
+		t.Errorf("再说一次没有要动的：%+v %v", again, err)
+	}
+	list, err := d.keeper.Changes(ctx, owner, changes.Query{Limit: 1})
+	d.must(err)
+	if _, err := d.keeper.UndoChange(ctx, owner, list[0].ID); err != nil {
+		t.Errorf("改回去的能撤销：%v", err)
+	}
+	if item := said(first.ID); item.Text != "不喝咖啡了" || item.Said == nil || item.Said.Seq != 2 {
+		t.Errorf("撤销以后：%+v", item)
+	}
+	if _, err := d.keeper.RedoChange(ctx, owner, list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if skipped, err := d.Skip(ctx, owner, "t1", []int64{1}); err != nil || !slices.Equal(textsOf(skipped.Removed), []string{"每天喝咖啡"}) {
+		t.Errorf("只有第一轮记的：%+v %v", skipped, err)
+	}
+}
+
+// 数最近几轮只数主人说了话的：夹在中间的提醒不算一轮，一起标上；一共没说够的全标。
+func TestSkipCountsWhatTheOwnerSaid(t *testing.T) {
+	d := newDesk(t)
+	ctx := t.Context()
+	remind := func(seq int) {
+		record, _, err := d.store.LoadConversation(owner, brain.VoiceThread)
+		d.must(err)
+		record.Person, record.TurnCount, record.UpdatedAt = owner, seq, d.clock
+		record.History = append(record.History, brain.ConversationTurn{Seq: seq, At: time.Unix(1_790_000_000+int64(seq)*60, 0), Messages: []brain.ChatMessage{{Role: brain.RoleAssistant, Text: "该吃药了"}}})
+		d.must(d.store.SaveConversation(record))
+	}
+	d.say(brain.VoiceThread, 1, 2)
+	remind(3)
+	d.say(brain.VoiceThread, 4)
+	remind(5)
+	for count, want := range map[int][]int64{1: {4, 5}, 2: {2, 3, 4, 5}, 3: {1, 2, 3, 4, 5}, 9: {1, 2, 3, 4, 5}} {
+		if skipped, err := d.SkipRecent(ctx, owner, brain.VoiceThread, count, time.Time{}); err != nil || !slices.Equal(skipped.Seqs, want) || skipped.Spoken != min(count, 3) {
+			t.Errorf("说了 %d 轮：标了 %v（他说了 %d 轮）%v", count, skipped.Seqs, skipped.Spoken, err)
+		}
+	}
+}
+
+// 改成别处来的、又撤掉了：那一轮别记的时候整条去掉，不会变成他撤掉的那一版。
+func TestSkippingDoesNotBringBackWhatWasUndone(t *testing.T) {
+	d := newDesk(t)
+	ctx := t.Context()
+	d.thread("t1")
+	at := d.say("t1", 1)
+	id, _, _ := parseID(d.remember(memory.Input{Content: "住在东京", SaidIn: "t1", SaidAt: at[0]}).ID)
+	content := "搬到大阪了"
+	if _, err := d.keeper.Update(brain.WithTurnPlace(ctx, brain.TurnPlace{Thread: "t0", At: at[0].Add(-time.Hour)}), owner, id, &content, nil); err != nil {
+		t.Fatal(err)
+	}
+	list, err := d.keeper.Changes(ctx, owner, changes.Query{Limit: 1})
+	d.must(err)
+	if _, err := d.keeper.UndoChange(ctx, owner, list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if skipped, err := d.SkipRecent(ctx, owner, "t1", 1, time.Time{}); err != nil || !slices.Equal(textsOf(skipped.Removed), []string{"住在东京"}) || len(skipped.Reverted) != 0 {
+		t.Errorf("%+v %v", skipped, err)
 	}
 }

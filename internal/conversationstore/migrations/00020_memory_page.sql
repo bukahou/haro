@@ -14,7 +14,9 @@ CREATE TABLE backstory_sources (
 	PRIMARY KEY (item_id, seq)
 );
 CREATE INDEX backstory_sources_thread ON backstory_sources (person, thread);
-INSERT INTO backstory_sources (item_id, person, seq, thread) SELECT id, person, source_seq, COALESCE(source_thread, '') FROM backstory_items WHERE source_seq IS NOT NULL;
+-- 以前只记着最近的一轮：那条对话已经删了的不记，不然别的对话里也提到过的跟着没了
+INSERT INTO backstory_sources (item_id, person, seq, thread) SELECT id, person, source_seq, COALESCE(source_thread, '') FROM backstory_items WHERE source_seq IS NOT NULL
+	AND NOT EXISTS (SELECT 1 FROM threads h WHERE h.person = backstory_items.person AND h.thread = backstory_items.source_thread AND h.deleted_at IS NOT NULL);
 CREATE TABLE backstory_removed (
 	id         TEXT    PRIMARY KEY,
 	person     TEXT    NOT NULL,

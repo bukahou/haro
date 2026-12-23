@@ -61,8 +61,8 @@ func TestOpenSQLiteKeepsPreMigrationDB(t *testing.T) {
 		t.Fatalf("再打开：%v", err)
 	}
 	defer store.Close()
-	if version := schemaVersion(t, store.db); version != 6 {
-		t.Errorf("应升到最新的第 6 版：%d", version)
+	if version := schemaVersion(t, store.db); version != 7 {
+		t.Errorf("应升到最新的第 7 版：%d", version)
 	}
 	if _, total, err := store.List(ctx, "", 0, 10); err != nil || total != 2 {
 		t.Errorf("再打开后记录照旧：total=%d %v", total, err)
@@ -111,8 +111,8 @@ func TestUnixTimeMigrationKeepsEveryNote(t *testing.T) {
 		t.Fatalf("迁移：%v", err)
 	}
 	defer store.Close()
-	if version := schemaVersion(t, store.db); version != 6 {
-		t.Errorf("应升到最新的第 6 版：%d", version)
+	if version := schemaVersion(t, store.db); version != 7 {
+		t.Errorf("应升到最新的第 7 版：%d", version)
 	}
 
 	list, total, err := store.List(ctx, "", 0, 10)

@@ -56,6 +56,11 @@ func (m *ChatMessage) attach(pictures []Attachment) {
 // OwnerWords 是主人这句写成的一段文字：发了图的前面写明几张。给只看文字的地方用（摘要、背景记录、起标题）。
 func (m ChatMessage) OwnerWords() string { return OwnerWords(m.Text, len(m.Pictures())) }
 
+// ByOwner 判断这一条是主人说的话（系统合成的、空的不算）。
+func (m ChatMessage) ByOwner() bool {
+	return m.Role == RoleUser && !m.Synthetic && m.OwnerWords() != ""
+}
+
 // OwnerWords 是主人说的 text，发了 pictures 张图的前面写明。
 func OwnerWords(text string, pictures int) string {
 	switch {

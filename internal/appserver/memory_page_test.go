@@ -13,6 +13,7 @@ import (
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/backstory"
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/household"
@@ -215,12 +216,31 @@ func TestMemoryPageOverHTTP(t *testing.T) {
 		t.Errorf("App 里点别记：%v", result)
 	}
 	m.owner(t, "POST", "/api/v1/conversations/voice/remembering", `{"seqs":[1,2],"remember":true}`, 200)
+	// 原来就记着、在那一轮里改了的：改回去，写明
+	first, err := m.conversations.TurnTimes(ctx, "主人", []int64{2})
+	if err != nil || len(first) != 1 {
+		t.Fatalf("%v %v", first, err)
+	}
+	job, err := m.keeper.Remember(ctx, "主人", memory.Input{Content: "在上班", Source: notes.SourceOwner, Carry: memory.CarryNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quitting := "打算辞职"
+	if _, err := m.keeper.Update(brain.WithTurnPlace(ctx, brain.TurnPlace{Thread: brain.VoiceThread, At: first[2]}), "主人", job.ID, &quitting, nil); err != nil {
+		t.Fatal(err)
+	}
+	result = m.owner(t, "POST", "/api/v1/conversations/voice/remembering", `{"seqs":[2],"remember":false}`, 200)
+	if !slices.Equal(itemTexts(result["reverted"]), []string{"在上班"}) || !strings.Contains(fmt.Sprint(result["note"]), "改回了原来的") {
+		t.Errorf("改回去：%v", result)
+	}
+	m.owner(t, "POST", "/api/v1/conversations/voice/remembering", `{"seqs":[2],"remember":true}`, 200)
 	m.owner(t, "POST", "/api/v1/conversations/voice/remembering", `{"seqs":[99],"remember":false}`, 404)
 	m.owner(t, "POST", "/api/v1/conversations/没有的/remembering", `{"seqs":[1],"remember":false}`, 404)
 	m.owner(t, "POST", "/api/v1/conversations/voice/remembering", `{"seqs":[1,2,3,4,5,6,7,8,9,10,11],"remember":false}`, 400)
 
 	// 开关：说明写明已经记下的照样用
-	if auto := m.owner(t, "PATCH", "/api/v1/memory/settings", `{"auto":false}`, 200); auto["enabled"] != false || !strings.Contains(fmt.Sprint(auto["note"]), "已经记下的照样用") {
+	if auto := m.owner(t, "PATCH", "/api/v1/memory/settings", `{"auto":false}`, 200); auto["enabled"] != false || !strings.Contains(fmt.Sprint(auto["note"]), "已经记下的照样用") ||
+		!strings.Contains(fmt.Sprint(auto["note"]), "家里别人说的照样会记") {
 		t.Errorf("关掉：%v", auto)
 	}
 	// 背景：不能改成别的带法；去掉、找回
@@ -259,7 +279,7 @@ func TestMemoryPageTextsInEveryLanguage(t *testing.T) {
 		}
 	}
 	keys := []string{"memory.origin.owner", "memory.origin.haro", "memory.origin.written.owner", "memory.origin.written.operator", "memory.carry.essential", "memory.said.in", "memory.said.untitled",
-		"memory.said.main", "memory.text.owner", "memory.text.household", "memory.auto.title", "memory.auto.on", "memory.auto.off", "memory.auto.unused", "memory.recent.title", "memory.recent.note",
+		"memory.said.main", "memory.text.owner", "memory.text.household", "memory.auto.title", "memory.auto.on", "memory.auto.off", "memory.auto.unused", "memory.auto.others", "memory.skip.reverted", "memory.skip.both", "memory.recent.title", "memory.recent.note",
 		"memory.recent.none", "memory.removed.title", "memory.removed.note", "memory.attention.title", "memory.attention.note", "memory.card.title", "memory.card.open", "memory.card.total",
 		"memory.card.unseen", "memory.turn.skipped", "memory.turn.skip", "memory.turn.resume", "memory.skip.done", "memory.skip.removed", "memory.skip.undone", "memory.change.combined", "field.fixed_carry"}
 	for _, topic := range memorytopic.All {

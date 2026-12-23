@@ -172,6 +172,11 @@ type RecordedTurn struct {
 	OutsideSeen brain.OutsideSeen
 }
 
+// OwnerSpoke 判断这一轮主人开没开口（haro 自己来说的、提醒没有）。
+func (t RecordedTurn) OwnerSpoke() bool {
+	return slices.ContainsFunc(t.Messages, brain.ChatMessage.ByOwner)
+}
+
 // ToldFromOutside 见 brain.ConversationTurn.ToldFromOutside。
 func (t RecordedTurn) ToldFromOutside() bool {
 	return brain.ConversationTurn{Messages: t.Messages, OutsideSeen: t.OutsideSeen}.ToldFromOutside()

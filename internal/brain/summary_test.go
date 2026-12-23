@@ -3,9 +3,11 @@ package brain
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"iter"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -339,4 +341,96 @@ func TestSummaryRemovesSummarizedTurnsBySeq(t *testing.T) {
 	if got := unsummarizedSeqs(conversation); !slices.Equal(got, seqRange(5, 16)) {
 		t.Errorf("压进去的是第 1–3 轮（已经被丢掉）：没压过的第 5–16 轮都要留着：%v", got)
 	}
+}
+
+// marks 是主人说过别记的几轮；reading 不为 nil 时每次读之前调用。
+type marks struct {
+	mu      sync.Mutex
+	at      map[int64]bool
+	err     error
+	reads   int
+	reading func(read int)
+}
+
+func (m *marks) Unremembered(context.Context, string, string) (map[int64]bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reads++
+	if m.reading != nil {
+		m.reading(m.reads)
+	}
+	return maps.Clone(m.at), m.err
+}
+
+// 主人说过别记的几轮：压之前照常带给模型，压摘要时跳过，之后不再带着；都是别记的不用问模型；读不出来的先不压；写的这一会儿又说了别记的，那份不要。
+func TestTurnsNotToRememberStayOutOfTheSummary(t *testing.T) {
+	start := time.Unix(1_790_000_000, 0)
+	talk := func(t *testing.T, skipped *marks, model *summaryModel) *Conversation {
+		t.Helper()
+		book := NewConversationBook(nil, Options{MaxHistoryTurn: 2}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		book.SummarizeWith(Agent{Name: "摘要", Model: model, Instructions: "写摘要。"})
+		book.SkipUnremembered(skipped)
+		conversation := book.Conversation("主人")
+		for i := range 5 {
+			if i == 4 {
+				if text := textOfAll(conversation.messages()); !strings.Contains(text, "第0句") || !strings.Contains(text, "第1句") {
+					t.Errorf("还没压的照常带着：%s", text)
+				}
+			}
+			conversation.appendTurn(noOpenTurn, ConversationTurn{At: start.Add(time.Duration(i) * time.Minute), Messages: []ChatMessage{{Role: RoleUser, Text: fmt.Sprintf("第%d句", i)}, {Role: RoleAssistant, Text: "好"}}}, 0, false)
+		}
+		book.summaries.Wait()
+		return conversation
+	}
+	at := func(turns ...int) map[int64]bool {
+		marked := map[int64]bool{}
+		for _, i := range turns {
+			marked[start.Add(time.Duration(i)*time.Minute).Unix()] = true
+		}
+		return marked
+	}
+	t.Run("跳过", func(t *testing.T) {
+		model := &summaryModel{reply: "说了第 0、2 句。"}
+		conversation := talk(t, &marks{at: at(1)}, model)
+		if model.count() != 1 || strings.Contains(model.requests[0], "第1句") || !strings.Contains(model.requests[0], "第0句") || !strings.Contains(model.requests[0], "第2句") {
+			t.Errorf("交给摘要的：%q", model.requests)
+		}
+		if text := textOfAll(conversation.messages()); strings.Contains(text, "第1句") || !strings.Contains(text, "第3句") || conversation.currentSummary() != model.reply {
+			t.Errorf("压完以后带着：%s", text)
+		}
+	})
+	t.Run("都是别记的", func(t *testing.T) {
+		model := &summaryModel{reply: "不该问"}
+		conversation := talk(t, &marks{at: at(0, 1, 2)}, model)
+		if text := textOfAll(conversation.messages()); model.count() != 0 || conversation.currentSummary() != "" || strings.Contains(text, "第2句") || !strings.Contains(text, "第4句") {
+			t.Errorf("问了 %d 次，摘要 %q，带着 %s", model.count(), conversation.currentSummary(), text)
+		}
+	})
+	t.Run("读不出来", func(t *testing.T) {
+		model := &summaryModel{reply: "不该问"}
+		conversation := talk(t, &marks{err: errors.New("盘满了")}, model)
+		if text := textOfAll(conversation.messages()); model.count() != 0 || !strings.Contains(text, "第0句") {
+			t.Errorf("问了 %d 次，带着 %s", model.count(), text)
+		}
+	})
+	t.Run("写的时候又说了", func(t *testing.T) {
+		model, skipped := &summaryModel{reply: "摘要"}, &marks{at: at(0)}
+		skipped.reading = func(read int) {
+			if read == 2 { // 第一份写好、存之前
+				skipped.at = at(0, 1)
+			}
+		}
+		talk(t, skipped, model)
+		if model.count() != 2 || strings.Contains(model.requests[1], "第1句") || !strings.Contains(model.requests[1], "第2句") {
+			t.Errorf("应重新写一份：%q", model.requests)
+		}
+	})
+}
+
+func textOfAll(messages []ChatMessage) string {
+	var all strings.Builder
+	for _, message := range messages {
+		all.WriteString(message.Text + "\n")
+	}
+	return all.String()
 }

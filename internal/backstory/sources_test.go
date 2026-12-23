@@ -350,3 +350,32 @@ func TestAutoMemorySwitch(t *testing.T) {
 		t.Errorf("重启以后：%v", err)
 	}
 }
+
+// 一条说到过很多次：来处只留最近的五十个，可是每条对话至少留一个 —— 删了后来那条很长的，早先说到过的那条还在，就不带走它。
+func TestEveryConversationKeepsASource(t *testing.T) {
+	origins := map[int64]origin{}
+	entry := Entry{Text: "在学游泳"}
+	say := func(thread string, seqs ...int64) {
+		for _, seq := range seqs {
+			origins[seq] = origin{thread: thread, ownerSpoke: true}
+			entry.Turns = append(entry.Turns, seq)
+		}
+	}
+	say("早先", 1, 2)
+	say("也说过", 3)
+	for seq := range int64(60) {
+		say("很长", 10+seq)
+	}
+	item, err := succeed(entry, nil, map[string]bool{}, origins, time.Unix(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	for _, source := range item.Sources {
+		count[source.Thread]++
+	}
+	if len(item.Sources) != maxSources || count["早先"] != 1 || count["也说过"] != 1 || item.Sources[0] != (conversationstore.TurnKey{Thread: "早先", Seq: 2}) ||
+		!slices.IsSortedFunc(item.Sources, func(a, b conversationstore.TurnKey) int { return int(a.Seq - b.Seq) }) || item.Sources[maxSources-1].Seq != 69 {
+		t.Errorf("%v：%+v", count, item.Sources)
+	}
+}

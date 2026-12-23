@@ -27,8 +27,10 @@ import type { MemoryItem } from './memoryItem';
 export interface TurnsRememberedResult {
   /** 改了的几轮（没有的轮次不在里面） */
   seqs: number[];
-  /** 跟着去掉了的几条 */
+  /** 跟着去掉了的几条：就是这几轮里记下的 */
   removed: MemoryItem[];
+  /** 原来就记着、这几轮里改了的：改回了之前的样子，给的是改回以后的（这一次改动在 listChanges 里，能撤销） */
+  reverted: MemoryItem[];
   /** 写好的一句，直接显示 */
   note: string;
 }

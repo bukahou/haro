@@ -22,6 +22,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/memorytopic"
@@ -114,7 +115,7 @@ func (k *Keeper) UseAutoMemory(auto func(person string) bool) { k.auto = auto }
 // AutoMemory 判断 person 开没开自动记。
 func (k *Keeper) AutoMemory(person string) bool { return k.auto == nil || k.auto(person) }
 
-// ErrTooLong：要记的内容太长。ErrAutoOff：主人关了自动记，这条不是他让记的，没记。
+// ErrTooLong：要记的内容太长。ErrAutoOff：主人关了自动记，这条不是他让记、让改的，没动。
 var (
 	ErrTooLong = errors.New("要记的内容太长")
 	ErrAutoOff = errors.New("主人关了自动记")
@@ -162,9 +163,17 @@ func (k *Keeper) save(ctx context.Context, person string, note notes.Note, carry
 }
 
 // Update 改 person 看得到的一条：content、carry 为 nil = 不动。看不到、已经忘了返回 notes.ErrNotFound；放不下时同 Remember。
-// 内容变了，按意思找马上按新的来（旧的向量不再拿来比）。
+// 内容变了，按意思找马上按新的来（旧的向量不再拿来比）；在一轮回答里改的（brain.TurnPlaceFrom），以后算这一轮说的。
 func (k *Keeper) Update(ctx context.Context, person string, id int64, content *string, carry *Carry) (Outcome, error) {
 	return k.updateAs(ctx, person, id, "", content, carry)
+}
+
+// UpdateUnasked 同 Update，是模型自己觉得该改的：主人关了自动记时 ErrAutoOff，什么都不动。
+func (k *Keeper) UpdateUnasked(ctx context.Context, person string, id int64, content *string, carry *Carry) (Outcome, error) {
+	if !k.AutoMemory(person) {
+		return Outcome{}, ErrAutoOff
+	}
+	return k.Update(ctx, person, id, content, carry)
 }
 
 // Rewrite 同 Update，是主人自己动手改的：改了内容的，以后算他说的。
@@ -226,11 +235,14 @@ func (k *Keeper) edited(ctx context.Context, person string, id int64, content *s
 func (k *Keeper) update(ctx context.Context, person string, id int64, source notes.Source, content *string, carry *Carry) (Outcome, error) {
 	k.changing.Lock()
 	defer k.changing.Unlock()
-	_, note, err := k.edited(ctx, person, id, content, carry)
+	before, note, err := k.edited(ctx, person, id, content, carry)
 	if err != nil {
 		return Outcome{}, err
 	}
 	note.Source = cmp.Or(source, note.Source)
+	if place := brain.TurnPlaceFrom(ctx); note.Content != before.Content && !place.At.IsZero() {
+		note.SaidIn, note.SaidAt = place.Thread, place.At
+	}
 	demoted, notCarried, err := k.place(ctx, person, &note)
 	if err != nil {
 		return Outcome{}, err
@@ -503,23 +515,64 @@ func (k *Keeper) MarkSeen(ctx context.Context, person string, ids []int64) error
 	return k.notes.MarkSeen(ctx, person, ids)
 }
 
-// ForgetSaid 忘掉在 thread 这条对话里、这几个时间说的那几轮记下的（能找回），返回忘了哪几条。
-func (k *Keeper) ForgetSaid(ctx context.Context, person, thread string, at []time.Time) (forgotten []notes.Note, err error) {
+// ForgetSaid 去掉在 thread 这条对话里、这几个时间说的那几轮记下的（能找回）；原来就记着、那几轮里改成现在这样的改回之前的样子（算一次改动，能撤销）。
+// 返回忘了哪几条、改回了哪几条（改回以后的样子）。
+func (k *Keeper) ForgetSaid(ctx context.Context, person, thread string, at []time.Time) (forgotten, reverted []notes.Note, err error) {
 	found, err := k.notes.SaidIn(ctx, person, thread, at)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	defer func() {
+		if len(reverted) > 0 {
+			k.Poke() // 改回去的向量后台重算
+		}
+	}()
 	for _, note := range found {
-		gone, err := k.Forget(ctx, person, note.ID)
-		if errors.Is(err, notes.ErrNotFound) { // 刚好在别处忘掉了
-			continue
+		earlier, existed, err := k.notes.BeforeSaid(ctx, note, thread, at)
+		switch {
+		case err != nil:
+			return forgotten, reverted, err
+		case existed:
+			back, err := k.revert(ctx, person, note, earlier)
+			if errors.Is(err, notes.ErrNotFound) { // 刚好在别处又动了
+				continue
+			}
+			if err != nil {
+				return forgotten, reverted, err
+			}
+			reverted = append(reverted, back)
+		default:
+			gone, err := k.Forget(ctx, person, note.ID)
+			if errors.Is(err, notes.ErrNotFound) { // 刚好在别处忘掉了
+				continue
+			}
+			if err != nil {
+				return forgotten, reverted, err
+			}
+			forgotten = append(forgotten, gone)
 		}
-		if err != nil {
-			return forgotten, err
-		}
-		forgotten = append(forgotten, gone)
 	}
-	return forgotten, nil
+	return forgotten, reverted, nil
+}
+
+// revert 把 note 写回 earlier 的样子；这期间在别处又动过了的是 notes.ErrNotFound。
+func (k *Keeper) revert(ctx context.Context, person string, note, earlier notes.Note) (notes.Note, error) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
+	now, err := k.notes.Get(ctx, person, []int64{note.ID})
+	if err != nil {
+		return notes.Note{}, err
+	}
+	if len(now) == 0 || now[0] != note {
+		return notes.Note{}, notes.ErrNotFound
+	}
+	back, err := k.notes.Update(ctx, person, earlier)
+	if err != nil {
+		return notes.Note{}, err
+	}
+	k.index.Remove(KindNote, back.Person, back.ID)
+	k.logger.Info("改回了那几轮之前的样子", "id", back.ID, "person", person)
+	return back, nil
 }
 
 // DropTurns 从索引里去掉这几轮（主人说别记、彻底删了）：库里的已经先删了。

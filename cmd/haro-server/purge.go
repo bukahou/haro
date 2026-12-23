@@ -15,12 +15,17 @@ import (
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/retention"
+	"github.com/bukahou/haro/internal/todos"
 )
 
 // 删掉、去掉满期限（config.KeepRemoved，30 天）的彻底删：对话（连图片）、日程和提醒、记忆、背景记录，连同改动记录里存着的内容和向量。
 // 找不回来。启动时清一次，之后每天一次；系统时间看着不对时先等一阵（cleanupHold）。每一样删什么、按什么日子算写在各自的 Purge 里。
 // 升到会彻底删的程序以后头三天只数不删（retention.FirstWait）：每一类满了期限的有几条、最早是哪天删的写进日志。
 // 账目（internal/expenses）、盯着的（internal/watches）各自在清，期限一样。
+
+// purgeDeletedTodos：删掉的要办的事也满期限彻底删。关着时只是收起来、一直留着。要开只改这里：清、撤销的期限、日志、隐私政策都跟着它；
+// 打开以后照样先等 retention.FirstWait 才第一次清。
+const purgeDeletedTodos = false
 
 // purgeInterval：多久清一次。purgedPerRound：一次最多彻底删几条对话，再多的第二天接着（每条一个事务，不长时间占着库）。定值
 const (
@@ -37,6 +42,7 @@ type expiredData struct {
 	background    *backstory.Service
 	memory        *memory.Keeper
 	calendar      *calendar.Service
+	todos         *todos.Service // purgeDeletedTodos 关着时是 nil
 	logger        *slog.Logger
 }
 
@@ -51,6 +57,9 @@ func (e expiredData) places() (places []retention.Place) {
 	if e.calendar != nil {
 		places = append(places, e.calendar)
 	}
+	if e.todos != nil {
+		places = append(places, e.todos)
+	}
 	return places
 }
 
@@ -59,6 +68,9 @@ func startPurge(ctx context.Context, settings config.ServerSettings, deps servic
 	logger *slog.Logger, shutdown *shutdownSteps) error {
 	expired := expiredData{kept: deps.removed, conversations: deps.conversations, book: book, background: background, memory: kit.memory, calendar: kit.calendar,
 		logger: logger.With("component", "purge")}
+	if purgeDeletedTodos {
+		expired.todos = kit.todos
+	}
 	if settings.AttachmentsDir != "" {
 		images, err := attachments.OpenFiles(settings.AttachmentsDir)
 		if err != nil {
@@ -117,13 +129,15 @@ func (e expiredData) report(ctx context.Context, left time.Duration) error {
 			return
 		}
 		attributes, found = append(attributes, name, full.Count), found+full.Count
-		if full.Count > 0 {
+		if !full.Oldest.IsZero() {
 			attributes = append(attributes, name+"_oldest", full.Oldest.Format(time.DateOnly))
 		}
 	}
 	if e.conversations != nil {
 		full, err := e.conversations.FullThreads(ctx, before)
 		count("conversations", "对话", full, err)
+		taken, err := e.conversations.BackstoryTakenByThreads(ctx, before) // 跟着那几条对话没的，没有自己的日子
+		count("background_with_conversations", "跟着对话没的背景", retention.Full{Count: taken}, err)
 	}
 	if e.background != nil {
 		full, err := e.background.FullRemoved(ctx, before)
@@ -136,6 +150,10 @@ func (e expiredData) report(ctx context.Context, left time.Duration) error {
 	if e.calendar != nil {
 		full, err := e.calendar.Full(ctx, before)
 		count("events", "日程", full, err)
+	}
+	if e.todos != nil {
+		full, err := e.todos.Full(ctx, before)
+		count("todos", "要办的", full, err)
 	}
 	if found == 0 {
 		e.logger.Info("第一次彻底删之前先等几天：现在没有删掉满了期限的", attributes...)
@@ -157,10 +175,11 @@ func (e expiredData) purge(ctx context.Context) error {
 			failed = append(failed, fmt.Errorf("%s: %w", what, err))
 		}
 	}
-	threads, turns, pictures, background, forgotten, events := 0, 0, 0, int64(0), int64(0), 0
+	pictures, background, forgotten, events, dropped := 0, int64(0), int64(0), 0, int64(0)
+	var gone purgedConversations
 	var err error
 	if e.conversations != nil {
-		threads, turns, err = e.purgeConversations(ctx, before)
+		gone, err = e.purgeConversations(ctx, before)
 		note("对话", err)
 		if e.images != nil {
 			pictures, err = e.conversations.RemovePurgedImages(ctx, e.images.Remove)
@@ -179,18 +198,26 @@ func (e expiredData) purge(ctx context.Context) error {
 		events, err = e.calendar.Purge(ctx, before)
 		note("日程", err)
 	}
-	e.logger.Info("彻底删掉到期的", "before", before.Format(time.RFC3339), "conversations", threads, "turns", turns, "pictures", pictures, "background", background,
-		"memories", forgotten, "events", events, "failed", len(failed))
+	if e.todos != nil {
+		dropped, err = e.todos.Purge(ctx, before)
+		note("要办的", err)
+	}
+	e.logger.Info("彻底删掉到期的", "before", before.Format(time.RFC3339), "conversations", gone.threads, "turns", gone.turns, "pictures", pictures,
+		"background_with_conversations", gone.background, "background", background+int64(gone.removed),
+		"memories", forgotten, "events", events, "todos", dropped, "failed", len(failed))
 	return errors.Join(failed...)
 }
 
+// purgedConversations 是彻底删了几条对话、几轮，跟着没的背景几条（removed 是主人已经去掉的）。
+type purgedConversations struct{ threads, turns, background, removed int }
+
 // purgeConversations 一条一条彻底删到期的对话；删完从内存里拿掉（不再写盘），按意思找的索引、提示词里的背景跟上。
-func (e expiredData) purgeConversations(ctx context.Context, before time.Time) (threads, turns int, err error) {
+func (e expiredData) purgeConversations(ctx context.Context, before time.Time) (gone purgedConversations, err error) {
 	people := map[string]bool{}
 	for range purgedPerRound {
 		purged, ok, err := e.conversations.PurgeThread(ctx, before)
 		if err != nil {
-			return threads, turns, err
+			return gone, err
 		}
 		if !ok {
 			break
@@ -201,14 +228,15 @@ func (e expiredData) purgeConversations(ctx context.Context, before time.Time) (
 		if e.memory != nil {
 			e.memory.DropTurns(purged.Person, purged.Seqs)
 		}
-		threads, turns, people[purged.Person] = threads+1, turns+len(purged.Seqs), true
+		gone.threads, gone.turns, people[purged.Person] = gone.threads+1, gone.turns+len(purged.Seqs), true
+		gone.background, gone.removed = gone.background+purged.Background, gone.removed+purged.Removed
 	}
 	if e.background != nil {
 		for person := range people {
 			if err := e.background.Refresh(ctx, person); err != nil {
-				return threads, turns, err
+				return gone, err
 			}
 		}
 	}
-	return threads, turns, nil
+	return gone, nil
 }

@@ -115,13 +115,10 @@ func (s *SQLiteStore) insert(ctx context.Context, tx *sql.Tx, note NewNote) (Not
 	if note.Source == SourceOwner { // 他自己让记的，不用再看
 		saved.SeenAt = saved.CreatedAt
 	}
-	var saidIn any
-	if !note.SaidAt.IsZero() {
-		saidIn = note.SaidIn
-	}
+	saidIn, saidAt := saidColumns(note.SaidIn, note.SaidAt)
 	result, err := tx.ExecContext(ctx, `INSERT INTO notes (content, created_at, person, source, resident, essential, topic, source_thread, source_at, seen_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, content, saved.CreatedAt.Unix(), note.Person, string(note.Source), note.Resident, note.Essential, string(note.Topic),
-		saidIn, unixOrNull(note.SaidAt), unixOrNull(saved.SeenAt))
+		saidIn, saidAt, unixOrNull(saved.SeenAt))
 	if err != nil {
 		return Note{}, err
 	}
@@ -158,8 +155,10 @@ func (s *SQLiteStore) Update(ctx context.Context, person string, note Note, demo
 		if err := dropStaleVector(ctx, tx, note.ID, content); err != nil {
 			return changes.About{}, err
 		}
-		notes, err := queryNotes(ctx, tx, `UPDATE notes SET content = ?, source = ?, resident = ?, essential = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL AND `+visible+
-			` RETURNING `+noteColumns, content, string(note.Source), note.Resident, essentialColumn(note.Essential, note.Judged), s.now().Unix(), note.ID, own, shared)
+		thread, at := saidColumns(note.SaidIn, note.SaidAt)
+		notes, err := queryNotes(ctx, tx, `UPDATE notes SET content = ?, source = ?, resident = ?, essential = ?, source_thread = ?, source_at = ?, updated_at = ?
+			WHERE id = ? AND deleted_at IS NULL AND `+visible+` RETURNING `+noteColumns, content, string(note.Source), note.Resident, essentialColumn(note.Essential, note.Judged),
+			thread, at, s.now().Unix(), note.ID, own, shared)
 		switch {
 		case err != nil:
 			return changes.About{}, err
@@ -192,6 +191,11 @@ const noteColumns = `id, content, created_at, updated_at, deleted_at, person, so
 // unixOrNull 是存成 Unix 秒的时间；零值是 NULL。
 func unixOrNull(at time.Time) sql.NullInt64 {
 	return sql.NullInt64{Int64: at.Unix(), Valid: !at.IsZero()}
+}
+
+// saidColumns 是 source_thread、source_at 两列的值：不知道是哪一轮说的都是 NULL。
+func saidColumns(thread string, at time.Time) (sql.NullString, sql.NullInt64) {
+	return sql.NullString{String: thread, Valid: !at.IsZero()}, unixOrNull(at)
 }
 
 func timeOf(at sql.NullInt64) time.Time {

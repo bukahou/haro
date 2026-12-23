@@ -140,7 +140,7 @@ func TestPurgeThread(t *testing.T) {
 		}
 		purged = append(purged, fmt.Sprint(thread))
 	}
-	if want := []string{"{主人 older [51 52]}", "{主人 old [41 42]}"}; !slices.Equal(purged, want) {
+	if want := []string{"{主人 older [51 52] 1 0}", "{主人 old [41 42] 1 1}"}; !slices.Equal(purged, want) {
 		t.Fatalf("彻底删了 %q，应是 %q", purged, want)
 	}
 	if err := store.RestoreThread(ctx, "主人", "late", cutoff); err != nil { // 差一天到期的还恢复得了
@@ -404,5 +404,133 @@ func TestPurgeWhileRestoring(t *testing.T) {
 	}
 	if !some {
 		t.Error("对照：一条都没恢复成，没碰上")
+	}
+}
+
+// 从没有来处的旧程序升上来：那时还在的对话记成来处；早就删掉了的不记 —— 旧程序只记着最后一轮，分不清别的对话里提没提过，留着由主人自己去掉。
+// 升级以后再删的照新的来；退回旧程序又升上来的一样。
+func TestUpgradeKeepsBackgroundFromAlreadyDeletedConversations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conversations.db")
+	open := func() *SQLiteStore {
+		t.Helper()
+		store, err := OpenSQLite(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	run := func(store *SQLiteStore, statements ...string) {
+		t.Helper()
+		for _, statement := range statements {
+			if _, err := store.db.Exec(statement); err != nil {
+				t.Fatalf("%s：%v", statement, err)
+			}
+		}
+	}
+	live := func(store *SQLiteStore) (ids []string) {
+		t.Helper()
+		view, err := store.BackstoryOf(t.Context(), "主人")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range view.Items {
+			ids = append(ids, item.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	drop := func(store *SQLiteStore, thread string) {
+		t.Helper()
+		if err := store.DeleteThread(t.Context(), "主人", thread, time.Unix(5000, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const row = `INSERT INTO backstory_items (id, person, text, source_thread, source_seq, edited, position, updated_at) VALUES `
+	store := open()
+	fill(t, store, "主人", "gone", "早就删了的", 11)
+	fill(t, store, "主人", "kept", "还在的", 21)
+	drop(store, "gone")
+	run(store, downOf(t, "00020_memory_page.sql"), `DELETE FROM goose_db_version WHERE version_id >= 20`, `DELETE FROM backstory_items`,
+		row+`('a', '主人', '从早就删了的来', 'gone', 11, 0, 0, 77), ('b', '主人', '从还在的来', 'kept', 21, 0, 1, 77)`)
+	store.Close()
+
+	store = open()
+	if got := live(store); !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("升上来以后都在：%q", got)
+	}
+	for range 2 { // 早就删了的那条彻底删掉，也不带走它
+		if _, _, err := store.PurgeThread(t.Context(), time.Unix(6000, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := live(store); !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("早就删了的那条彻底删了以后：%q", got)
+	}
+	drop(store, "kept")
+	if got := live(store); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("升级以后再删的照新的来：%q", got)
+	}
+	// 退回旧程序：它又写了一条，来处的那条对话在它手里删了；再升上来
+	run(store, row+`('c', '主人', '旧程序写的', 'kept', 22, 0, 2, 88)`)
+	store.Close()
+	for range 2 {
+		store = open()
+		if got := live(store); !slices.Equal(got, []string{"a", "c"}) {
+			t.Errorf("退回去又升上来：%q", got)
+		}
+		store.Close()
+	}
+}
+
+// 满了期限的对话会带走几条背景：数的和真删的一样。
+func TestCountsBackgroundTakenByConversations(t *testing.T) {
+	store, err := OpenSQLite(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := t.Context()
+	for i, thread := range []string{"a", "b", "c"} {
+		fill(t, store, "主人", thread, thread, int64(1+i*10))
+	}
+	item := func(id string, edited bool, threads ...string) BackstoryItem {
+		out := BackstoryItem{ID: id, Text: id, Edited: edited}
+		for i, thread := range threads {
+			out.Sources = append(out.Sources, TurnKey{Thread: thread, Seq: int64(100 + i)})
+		}
+		return out
+	}
+	if _, err := store.db.Exec(`DELETE FROM backstory_items; DELETE FROM backstory_removed; DELETE FROM backstory_sources`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceGenerated(ctx, "主人", []BackstoryItem{item("只从a", false, "a"), item("a和b", false, "a", "b"), item("a和c", false, "a", "c"), item("改过的", true, "a"), item("不知道", false), item("去掉的", false, "b")}, nil, nil, time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteBackstoryItem(ctx, "主人", "去掉的", time.Unix(5000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	for i, thread := range []string{"a", "b", "c"} {
+		if err := store.DeleteThread(ctx, "主人", thread, time.Unix(int64(5000+i*1000), 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for before, want := range map[int64]int{4999: 0, 5000: 1, 6000: 2, 7000: 3} { // 去掉的那条另数（FullRemovedBackstory）
+		if got, err := store.BackstoryTakenByThreads(ctx, time.Unix(before, 0)); err != nil || got != want {
+			t.Errorf("到 %d：%d 条，应是 %d 条：%v", before, got, want, err)
+		}
+	}
+	taken, removed := 0, 0
+	for {
+		purged, ok, err := store.PurgeThread(ctx, time.Unix(6000, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			break
+		}
+		taken, removed = taken+purged.Background, removed+purged.Removed
+	}
+	if taken != 2 || removed != 1 {
+		t.Errorf("真删了 %d 条，去掉的 %d 条", taken, removed)
 	}
 }

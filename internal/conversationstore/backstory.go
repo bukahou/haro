@@ -57,11 +57,13 @@ func sourcesColumn(id string) string {
 		FROM backstory_sources s WHERE s.item_id = ` + id + `)`
 }
 
-// noteOldSources 补上旧程序写的条目的来处（它只写 source_* 两列），去掉已经没有的条目的。开库时做。
+// noteOldSources 补上旧程序写的条目的来处（它只写 source_* 两列），去掉已经没有的条目的。开库时做。那条对话已经删了的不补（和迁移 20 一样）：
+// 旧程序只记着最近的一轮，分不清别的对话里提没提过，留着由主人自己去掉。
 func (s *SQLiteStore) noteOldSources(ctx context.Context) error {
 	for _, statement := range []string{
 		`INSERT OR IGNORE INTO backstory_sources (item_id, person, seq, thread) SELECT id, person, source_seq, COALESCE(source_thread, '') FROM backstory_items
-			WHERE source_seq IS NOT NULL AND created_at IS NULL`,
+			WHERE source_seq IS NOT NULL AND created_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM threads h WHERE h.person = backstory_items.person AND h.thread = backstory_items.source_thread AND h.deleted_at IS NOT NULL)`,
 		`DELETE FROM backstory_sources WHERE item_id NOT IN (SELECT id FROM backstory_items) AND item_id NOT IN (SELECT id FROM backstory_removed)`,
 	} {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
@@ -268,13 +270,17 @@ func removeBackstoryItem(ctx context.Context, tx *sql.Tx, person, id string, now
 	return changeBackstoryItem(ctx, tx, `DELETE FROM backstory_items WHERE id = ? AND person = ?`, id, person)
 }
 
-// RestoreBackstoryItem 找回 after 以后去掉的一条；没有、到期了的 ErrBackstoryItemNotFound。
+// RestoreBackstoryItem 找回 after 以后去掉的一条；没有、到期了的 ErrBackstoryItemNotFound。来的对话都删了的，不再跟着它们看不到、一起彻底删：他要留着的。
 func (s *SQLiteStore) RestoreBackstoryItem(ctx context.Context, person, id string, after time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM backstory_sources WHERE item_id = ?1 AND person = ?2 AND NOT EXISTS (SELECT 1 FROM backstory_sources s WHERE s.item_id = ?1 AND `+sourceKept+`)`,
+		id, person); err != nil {
+		return fmt.Errorf("改背景记录池: %w", err)
+	}
 	if err := changeBackstoryItem(ctx, tx, `INSERT INTO backstory_items (id, person, text, topic, source_thread, source_seq, edited, position, created_at, updated_at, seen_at)
 		SELECT r.id, r.person, r.text, r.topic, (SELECT s.thread FROM backstory_sources s WHERE s.item_id = r.id ORDER BY s.seq DESC LIMIT 1),
 			(SELECT MAX(s.seq) FROM backstory_sources s WHERE s.item_id = r.id), r.edited, (SELECT COALESCE(MAX(position) + 1, 0) FROM backstory_items WHERE person = r.person),

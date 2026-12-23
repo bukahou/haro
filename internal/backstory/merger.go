@@ -3,7 +3,6 @@ package backstory
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -114,7 +113,7 @@ func describe(kept, current []Entry, turns []conversationstore.FoundTurn) string
 		text.WriteString("\n")
 		for _, message := range turn.Messages {
 			switch {
-			case byOwner(message):
+			case message.ByOwner():
 				text.WriteString("主人：" + shortened(message.OwnerWords()) + "\n")
 			case message.Role == brain.RoleAssistant && message.Text != "":
 				text.WriteString("haro：" + shortened(message.Text) + "\n")
@@ -122,16 +121,6 @@ func describe(kept, current []Entry, turns []conversationstore.FoundTurn) string
 		}
 	}
 	return text.String()
-}
-
-// byOwner 判断一条消息是主人说的话。
-func byOwner(message brain.ChatMessage) bool {
-	return message.Role == brain.RoleUser && !message.Synthetic && message.OwnerWords() != ""
-}
-
-// ownerSpoke 判断这一轮主人开没开口。
-func ownerSpoke(turn conversationstore.FoundTurn) bool {
-	return slices.ContainsFunc(turn.Messages, byOwner)
 }
 
 // remergeNote 标在换了回答、重新并一次的那一轮上：它比清单里别的条目可能旧得多，主人说的那句也已经并过。

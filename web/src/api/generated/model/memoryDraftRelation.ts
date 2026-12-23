@@ -26,8 +26,8 @@
 export interface MemoryDraftRelation {
   /** duplicate 说的是同一件事；conflict 说法不一样 */
   kind: string;
-  /** 写好的（「已经记着了」「和记着的不一样」），直接显示 */
+  /** 写好的（「已经记着了」「和这一份里的另一条一样」「和记着的不一样」），直接显示 */
   label: string;
-  /** 已经记着的那一条 */
+  /** 那一条现在的内容 */
   text: string;
 }

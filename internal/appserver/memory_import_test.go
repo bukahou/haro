@@ -41,7 +41,7 @@ func (s *scriptedSorter) Extract(ctx context.Context, _, text string) (memoryimp
 	return out, nil
 }
 
-func (s *scriptedSorter) Compare(context.Context, []string, []string) ([]memoryimport.Finding, error) {
+func (s *scriptedSorter) Compare(context.Context, memoryimport.Comparison) ([]memoryimport.Finding, error) {
 	return s.findings, nil
 }
 
@@ -110,7 +110,7 @@ func TestMemoryImportOverHTTP(t *testing.T) {
 	f.sorter.gate = make(chan struct{})
 	started := f.owner(t, "POST", importsPath, `{"text":"不吃牛肉\n怕冷"}`, 202)
 	path := importsPath + "/" + started["import_id"].(string)
-	if started["state"] != "sorting" || started["title"] != "正在整理" || started["progress"].(map[string]any)["total"] != 1.0 || started["can_save"] != false {
+	if started["state"] != "sorting" || started["title"] != "正在整理" || started["progress"].(map[string]any)["total"] != 1.0 || started["progress"].(map[string]any)["label"] != "第 1 步，共 2 步：整理成一条一条（0/1）" || started["can_save"] != false {
 		t.Errorf("刚开始：%v", started)
 	}
 	if brief := f.owner(t, "GET", "/api/v1/memory", "", 200)["import"].(map[string]any); brief["state"] != "sorting" || brief["title"] != "正在整理搬过来的" || brief["import_id"] != started["import_id"] {
@@ -124,7 +124,7 @@ func TestMemoryImportOverHTTP(t *testing.T) {
 	f.owner(t, "DELETE", path, "", 404)
 
 	close(f.sorter.gate)
-	f.sorter.findings = []memoryimport.Finding{{Item: 0, Known: 0, Relation: notes.ImportConflict}}
+	f.sorter.findings = []memoryimport.Finding{{Item: 0, Other: 0, Relation: notes.ImportConflict}}
 	view := f.ready(t, "不吃牛肉\n怕冷\n早起\n爱喝茶\n住在横滨\n会弹琴")
 	path = importsPath + "/" + view["import_id"].(string)
 	items := draftItems(view)

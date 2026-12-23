@@ -162,10 +162,22 @@ func (s *SQLiteStore) WaitedToPurge(ctx context.Context, now time.Time) (time.Du
 	return retention.WaitedIn(ctx, s.db, now)
 }
 
-// PurgedThread 是彻底删掉的一条对话：它有哪几轮（内存里的索引跟着去掉）。
+// BackstoryTakenByThreads 数在用的背景里，before 或更早删的对话彻底删时要跟着没的有几条（只从它们来的，见 PurgeThread）；已经去掉的另数（FullRemovedBackstory）。
+func (s *SQLiteStore) BackstoryTakenByThreads(ctx context.Context, before time.Time) (count int, err error) {
+	const due = `EXISTS (SELECT 1 FROM threads h WHERE h.person = s.person AND h.thread = s.thread AND h.deleted_at <= ?1)`
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM backstory_items i WHERE i.edited = 0 AND EXISTS (SELECT 1 FROM backstory_sources s WHERE s.item_id = i.id AND `+due+`)
+		AND NOT EXISTS (SELECT 1 FROM backstory_sources s WHERE s.item_id = i.id AND NOT `+due+`)`, before.Unix()).Scan(&count); err != nil {
+		return 0, fmt.Errorf("数跟着对话删的背景: %w", err)
+	}
+	return count, nil
+}
+
+// PurgedThread 是彻底删掉的一条对话。
 type PurgedThread struct {
 	Person, Thread string
-	Seqs           []int64
+	Seqs           []int64 // 它有哪几轮（内存里的索引跟着去掉）
+	// Background 是跟着没的、在用的背景几条；Removed 是主人已经去掉的几条
+	Background, Removed int
 }
 
 // PurgeThread 彻底删掉 before 或更早删的最早一条对话；找不回来。没有到期的时 ok 为 false。一次一条、一个事务：中间断了，要么整条都在、要么整条都没了。
@@ -203,17 +215,25 @@ func (s *SQLiteStore) PurgeThread(ctx context.Context, before time.Time) (purged
 	if _, err := tx.ExecContext(ctx, `INSERT INTO last_seqs (person, seq) SELECT ?1, `+lastSeq+` WHERE true ON CONFLICT (person) DO UPDATE SET seq = excluded.seq`, person); err != nil {
 		return purged, false, fmt.Errorf("记下编到第几轮: %w", err)
 	}
+	// 只从它来的背景：主人改过的留着，别的对话也提到过的留着
+	for table, count := range map[string]*int{"backstory_items": &purged.Background, "backstory_removed": &purged.Removed} {
+		result, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE person = ?1 AND edited = 0 AND id IN (SELECT item_id FROM backstory_sources WHERE person = ?1 AND thread = ?2)
+			AND id NOT IN (SELECT item_id FROM backstory_sources WHERE person = ?1 AND thread <> ?2)`, person, thread)
+		if err != nil {
+			return purged, false, fmt.Errorf("彻底删对话: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return purged, false, err
+		}
+		*count = int(affected)
+	}
 	const turns = ` WHERE person = ?1 AND seq IN (SELECT seq FROM transcript WHERE person = ?1 AND thread = ?2)`
 	for _, statement := range []string{
 		`INSERT OR IGNORE INTO purged_images (id, person) SELECT id, person FROM attachments WHERE person = ?1 AND thread = ?2`,
 		`DELETE FROM transcript_vectors` + turns,
 		`DELETE FROM turn_versions` + turns,
 		`DELETE FROM outreach` + turns,
-		// 只从它来的背景：主人改过的留着，别的对话也提到过的留着
-		`DELETE FROM backstory_items WHERE person = ?1 AND edited = 0 AND id IN (SELECT item_id FROM backstory_sources WHERE person = ?1 AND thread = ?2)
-			AND id NOT IN (SELECT item_id FROM backstory_sources WHERE person = ?1 AND thread <> ?2)`,
-		`DELETE FROM backstory_removed WHERE person = ?1 AND edited = 0 AND id IN (SELECT item_id FROM backstory_sources WHERE person = ?1 AND thread = ?2)
-			AND id NOT IN (SELECT item_id FROM backstory_sources WHERE person = ?1 AND thread <> ?2)`,
 		`DELETE FROM backstory_sources WHERE person = ?1 AND thread = ?2`,
 		`UPDATE backstory_items SET source_thread = NULL, source_seq = NULL WHERE person = ?1 AND source_thread = ?2`,
 		`DELETE FROM confirmations WHERE person = ?1 AND thread = ?2`,

@@ -576,6 +576,9 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 			heldFor(ctx, deps.cleanupHold, func() { components.Conversations.RunConfirmationCleanup(ctx) })
 		})
 	}
+	if deps.conversations != nil {
+		components.Conversations.SkipUnremembered(deps.conversations) // 「刚才那段别记」的几轮不压进摘要
+	}
 	if built.summary != nil { // 滚动摘要：代理「摘要」，按它自己的用途记账
 		components.Conversations.SummarizeWith(*built.summary)
 		components.Conversations.SummarizeTypedWith(*built.summaryTyped)
@@ -610,7 +613,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	}
 	if kit.memory != nil {
 		imports, err := memoryimport.NewService(ctx, memoryimport.Options{Store: kit.memoryImports, Keeper: kit.memory, Background: importBackground(extras.backstory),
-			Written: kit.household.Profile, Sorter: memoryimport.AgentSorter{Drafter: *built.memoryImport, Comparer: *built.memoryCheck},
+			Written: kit.household.Profile, Sorter: memoryimport.AgentSorter{Drafter: *built.memoryImport, Comparer: *built.memoryCheck, Logger: logger},
 			OverBudget: func(err error) bool { return errors.Is(err, spending.ErrOverBudget) }, Logger: logger})
 		if err != nil {
 			return brain.Components{}, options, brainExtras{}, err

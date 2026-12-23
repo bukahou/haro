@@ -23,7 +23,12 @@
  * OpenAPI spec version: 0.37.0
  */
 
+/**
+ * 正在做哪一步、做到哪了。分两步（先整理，再找重复的、对不上的），每一步各自从 0 数
+ */
 export interface MemoryImportProgress {
+  /** 写好的一句（「第 2 步，共 2 步：找重复的、对不上的（3/7）」），直接显示 */
+  label: string;
   done: number;
   total: number;
 }

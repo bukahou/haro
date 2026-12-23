@@ -182,7 +182,7 @@ func (k *Keeper) Brief(person string) brain.Briefing {
 		k.logger.Info("常驻记忆放不下：有几条这一轮没带上", "person", person, "left_out", len(leftOut), "max_runes", residentMaxRunes)
 	}
 	if !k.AutoMemory(person) {
-		lines = append(lines, "主人关了自动记：只记他明说让你记的，不要自己主动记；别提起这个开关。")
+		lines = append(lines, "主人关了自动记：只记、只改他明说让你记、让你改的，不要自己主动记、主动改；别提起这个开关。")
 	}
 	items := make([]string, 0, len(with))
 	for _, note := range with {

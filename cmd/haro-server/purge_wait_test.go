@@ -91,6 +91,9 @@ func (h *waitingHouse) fill(name string, deleted time.Time) {
 	h.must(err)
 	h.must(h.expired.calendar.Delete(ctx, "主人", event.ID, calendar.Scope{}))
 	h.must(store.DeleteBackstoryItem(ctx, "主人", name, h.now))
+	// 只从这条对话来的背景：跟着它一起彻底删
+	h.must(h.expired.conversations.ReplaceGenerated(ctx, "主人", []conversationstore.BackstoryItem{{ID: name + "跟着", Text: name + "跟着的背景", Sources: []conversationstore.TurnKey{{Thread: name, Seq: 1}}}},
+		nil, nil, h.now))
 }
 
 // left 是每一类还剩几条满了期限的（没彻底删的）。
@@ -139,7 +142,7 @@ func TestTheFirstPurgeWaitsThreeDays(t *testing.T) {
 			t.Errorf("第 %d 天还要等 %v", day+1, left)
 		}
 		line := h.log.String()
-		for _, want := range []string{"conversations=2", "background=2", "memories=2", "events=2", "conversations_oldest=2026-11-14", "background_oldest=2026-11-14", "memories_oldest=2026-11-14", "events_oldest=2026-11-14"} {
+		for _, want := range []string{"conversations=2", "background=2", "background_with_conversations=2", "memories=2", "events=2", "conversations_oldest=2026-11-14", "background_oldest=2026-11-14", "memories_oldest=2026-11-14", "events_oldest=2026-11-14"} {
 			if !strings.Contains(line, want) {
 				t.Errorf("第 %d 天的日志里没有 %s：%s", day+1, want, line)
 			}
@@ -189,8 +192,12 @@ func TestTheFirstPurgeWaitsThreeDays(t *testing.T) {
 		t.Fatalf("差一秒也不删：%s", got)
 	}
 	h.now = h.now.Add(time.Second)
+	h.log.Reset()
 	if left, err := h.expired.round(ctx); err != nil || left != 0 {
 		t.Fatalf("满三天：%v %v", left, err)
+	}
+	if line := h.log.String(); !strings.Contains(line, "conversations=1") || !strings.Contains(line, "background_with_conversations=1") { // 恢复了的那条、跟着它的不删
+		t.Errorf("删了几条：%s", line)
 	}
 	if got := h.left(); got != "对话 0 背景 0 记忆 0 日程 0" {
 		t.Errorf("第四天该删了：%s", got)

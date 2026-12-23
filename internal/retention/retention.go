@@ -2,7 +2,8 @@
 //
 // 平常满 30 天就到期。彻底删找不回来，第一次还会把以前早就删过的一起删掉，所以升到会彻底删的程序以后先等 FirstWait：这几天什么都不算到期，
 // 只把满了期限的数一遍写进日志；找回、撤销照常，早就满了期限的也找得回来。等了多久记在每个要删的库里（housekeeping_removal_wait）：
-// 重启、换机器接着数，退回旧程序再升上来也接着数，换上以前的备份就重新等。
+// 重启、换机器接着数，退回旧程序再升上来也接着数。等够了、已经在清了，隔了很久（sqliteschema.LongIdle）才又数到的，重新等：换上了以前的备份，或者系统时间跳了，
+// 刚彻底删掉的、以为没满期限的都在里面，要给主人留出找回来的时间。
 package retention
 
 import (
@@ -49,12 +50,17 @@ type Place interface {
 	WaitedToPurge(ctx context.Context, now time.Time) (time.Duration, error)
 }
 
-// WaitedIn 数到 now 为止等了多久，记进 db（带着 Schema 的）；第一次是 0。
+// WaitedIn 数到 now 为止等了多久，记进 db（带着 Schema 的）；第一次、等够了以后隔了很久才又数到的是 0。
 func WaitedIn(ctx context.Context, db *sql.DB, now time.Time) (time.Duration, error) {
+	return WaitedFor(ctx, db, "", now)
+}
+
+// WaitedFor 同 WaitedIn，是 what 这一类自己等了多久：库里别的几类早就等够了，后来又加一类要彻底删的，它照样从头等。
+func WaitedFor(ctx context.Context, db *sql.DB, what string, now time.Time) (time.Duration, error) {
 	var waited int64
-	if err := db.QueryRowContext(ctx, `INSERT INTO housekeeping_removal_wait (only, started_at, counted_at, waited) VALUES (1, ?1, ?1, 0)
-		ON CONFLICT (only) DO UPDATE SET waited = waited + MIN(MAX(?1 - counted_at, 0), ?2), counted_at = ?1 RETURNING waited`,
-		now.Unix(), int64(countedAtOnce/time.Second)).Scan(&waited); err != nil {
+	if err := db.QueryRowContext(ctx, `INSERT INTO housekeeping_removal_wait (what, started_at, counted_at, waited) VALUES (?5, ?1, ?1, 0)
+		ON CONFLICT (what) DO UPDATE SET waited = CASE WHEN waited >= ?3 AND ?1 - counted_at > ?4 THEN 0 ELSE waited + MIN(MAX(?1 - counted_at, 0), ?2) END, counted_at = ?1 RETURNING waited`,
+		now.Unix(), int64(countedAtOnce/time.Second), int64(FirstWait/time.Second), int64(sqliteschema.LongIdle/time.Second), what).Scan(&waited); err != nil {
 		return 0, fmt.Errorf("记下彻底删之前等了多久: %w", err)
 	}
 	return time.Duration(waited) * time.Second, nil

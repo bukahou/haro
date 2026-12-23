@@ -111,8 +111,9 @@ type ConversationBook struct {
 
 	pictures PictureFiles // 历史里的图从哪取（ShowPicturesFrom）；nil = 不带，只写明有几张
 
-	summaryAgent *Agent // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
-	typedSummary *Agent // 写打字对话的摘要的代理（SummarizeTypedWith）；nil = 用上面那个
+	summaryAgent *Agent            // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
+	typedSummary *Agent            // 写打字对话的摘要的代理（SummarizeTypedWith）；nil = 用上面那个
+	unremembered UnrememberedTurns // 主人说别记的几轮（SkipUnremembered）；nil = 没有
 	// summaries 是正在写的摘要；关停（Close）时停下、等它们记完账
 	summaries      sync.WaitGroup
 	lifetime       context.Context
