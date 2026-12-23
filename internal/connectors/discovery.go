@@ -195,6 +195,9 @@ func (s *Service) dynamicClient(ctx context.Context, client *http.Client, metada
 	case err != nil: // SDK 的错误里可能有对方回答的整段正文（带着刚发的密钥），不写出来
 		return storedClient{}, fmt.Errorf("%w: 在 %s 动态登记客户端没成", ErrUnreachable, metadata.Issuer)
 	}
+	if len(registered.ClientID)+len(registered.ClientSecret) > maxCredentialBytes { // 先核对再存
+		return storedClient{}, fmt.Errorf("%w: %s 给的客户端编号、密钥太长", ErrUnsupported, metadata.Issuer)
+	}
 	stored = storedClient{ClientID: registered.ClientID, AuthStyle: styleOf(registered.TokenEndpointAuthMethod)}
 	if registered.ClientSecret != "" {
 		stored.Secret = s.sealer.seal([]byte(registered.ClientSecret), clientSecretPurpose(metadata.Issuer))

@@ -21,8 +21,11 @@ const (
 	maxValueCost = 10_000
 	// maxCheckCost 是校验一次调用的全部参数最多多少步：最坏约 0.1 秒。平常的几十到几千步（500 行、每行 10 个字段约 1 万步）
 	maxCheckCost = 100_000
+	// maxMatchingCost 是校验一次调用时对正则最多算多少步：最坏约 0.3 秒。和上面分开：「一到一千字」这样的正则按指令数算很贵，
+	// 真的对起来只要几十微秒，合在一起会把平常的长文字当成太贵
+	maxMatchingCost = 500_000
 	// maxPatternSize 是一份定义里的正则编译出来一共最多多少条指令（一条约 40 字节）：{1,1000} 这样的一处约 2,000 条
-	maxPatternSize = 10_000
+	maxPatternSize = 20_000
 	// maxErrorRunes 是「参数哪里不对」的说明最多多少字：几种给法都不对时，每一种的原因都写着
 	maxErrorRunes = 2_000
 )
@@ -84,6 +87,9 @@ func (p *Parameters) CheckArguments(arguments map[string]any) error {
 	counter := newCounter(p.definitions, maxCheckCost)
 	if counter.cost(p.resolved.Schema(), instanceOf(value)); counter.exceeded {
 		return fmt.Errorf("参数太多，或者嵌套得太深：%w，分几次、少嵌套几层", ErrTooCostly)
+	}
+	if counter.unmatchable {
+		return fmt.Errorf("参数里的文字太长：%w，写短一些或者分几次", ErrTooCostly)
 	}
 	if err := p.resolved.Validate(value); err != nil {
 		return errors.New(shorten(err.Error(), maxErrorRunes))

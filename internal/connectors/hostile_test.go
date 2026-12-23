@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -224,7 +225,7 @@ func TestEndlessToolListIsBounded(t *testing.T) {
 
 // 太长的工具名截短了存，标成用不了；开头一样的两个分得开，不会指到别的工具。
 func TestLongToolNamesAreCut(t *testing.T) {
-	long := strings.Repeat("n", 1<<20)
+	long := strings.Repeat("n", 1<<18)
 	server := rpcServer(t, func(method string, _ json.RawMessage) map[string]any {
 		if method != "tools/list" {
 			return nil
@@ -333,6 +334,24 @@ func TestEndlessReconnectsStop(t *testing.T) {
 	}
 }
 
+// 动态登记时对方给的编号特别长：报错，不存。
+func TestHugeClientIDIsNotStored(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"client_id": strings.Repeat("c", 100<<10), "token_endpoint_auth_method": "none", "redirect_uris": []string{testCallback}})
+	}))
+	defer server.Close()
+	service := openTestService(t, newFakeService(t), nil)
+	service.publicClient = limitResponses(server.Client())
+	_, err := service.dynamicClient(t.Context(), service.publicClient, &oauthex.AuthServerMeta{Issuer: "https://a.example",
+		RegistrationEndpoint: server.URL + "/register", TokenEndpoint: server.URL + "/token"})
+	var stored int
+	if scan := service.store.db.QueryRow(`SELECT count(*) FROM oauth_clients`).Scan(&stored); scan != nil || !errors.Is(err, ErrUnsupported) || stored != 0 {
+		t.Errorf("存了 %d 个，%.100v %v", stored, err, scan)
+	}
+}
+
 // 每个工具都写到上限的服务：接入、开连接器页、清掉缓存以后的下一句话都不慢。
 func TestLargestAcceptedToolsStayQuick(t *testing.T) {
 	deep := strings.Repeat(`{"properties":{"a":`, 28) + `{"type":"string"}` + strings.Repeat(`}}`, 28)
@@ -343,7 +362,8 @@ func TestLargestAcceptedToolsStayQuick(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var all []any
-			for n := range maxListedTools {
+			count := min(maxListedTools, 900<<10/len(schema)) // 一次最多收 1 MiB
+			for n := range count {
 				all = append(all, readOnlyTool(fmt.Sprint("t", n), "", schema))
 			}
 			server := rpcServer(t, func(method string, _ json.RawMessage) map[string]any {
@@ -363,7 +383,7 @@ func TestLargestAcceptedToolsStayQuick(t *testing.T) {
 				t.Fatalf("接入用了 %v、%d MiB：%s", connecting, peak, connector.Status)
 			}
 			t.Logf("定义 %d 字节，用不了的原因 %q：接入 %v、堆最高 %d MiB，开连接器页 %v", len(schema), connector.Tools[0].Issue, connecting, peak, time.Since(started))
-			if listed := len(connector.Tools) * len(schema); listed > maxListedBytes || connector.Unlisted == 0 != (len(connector.Tools) == maxListedTools) {
+			if listed := len(connector.Tools) * len(schema); listed > maxListedBytes || connector.Unlisted == 0 != (len(connector.Tools) == count) {
 				t.Errorf("列出 %d 个、%d 字节，没列的 %d 个", len(connector.Tools), listed, connector.Unlisted)
 			}
 			if len(schema) > maxParameterBytes || connector.Tools[0].Issue != "" || connecting > 30*time.Second || peak > 1024 {

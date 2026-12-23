@@ -78,12 +78,12 @@ func listedTools(t *testing.T, service *Service) map[string]Tool {
 	return byName(list[0])
 }
 
-// 两百多个工具、每个说明几千字：全都列出来（最多 200 个），默认只开一部分；主人全打开也只给模型上限以内的，剩下的写明原因。
+// 两百多个工具、每个说明两千多字：全都列出来（最多 200 个），默认只开一部分；主人全打开也只给模型上限以内的，剩下的写明原因。
 func TestToolsAreBounded(t *testing.T) {
 	var all []map[string]any
 	for n := range 230 {
 		tool := toolNamed(fmt.Sprintf("read_%03d", n), `{"type":"object","properties":{"q":{"type":"string"}}}`)
-		tool["description"] = strings.Repeat("长", 5000)
+		tool["description"] = strings.Repeat("x", 2100) // 一共不到 1 MiB
 		all = append(all, tool)
 	}
 	service, connector := toolServer(t, &all)

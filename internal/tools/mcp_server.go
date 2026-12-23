@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,8 @@ type ServerSpec struct {
 	Client  *http.Client      // 可选；默认 http.DefaultClient
 	// Authorization 给每个请求带上授权，服务不收时（401）由它换一个、SDK 重发一次（可选）
 	Authorization auth.OAuthHandler
+	// MaxResponseBytes 是连上加读清单、一次调用各最多收多少（解压以后算）；0 = defaultResponseBytes
+	MaxResponseBytes int64
 }
 
 // MCPServer 是连上的一个 MCP 服务。
@@ -32,6 +35,8 @@ type MCPServer struct {
 	name    string
 	session *mcp.ClientSession
 	tools   []*mcp.Tool
+	// responseLimit 见 ServerSpec.MaxResponseBytes
+	responseLimit int64
 	// unread：工具太多、清单太大，后面的没有读
 	unread bool
 }
@@ -47,7 +52,7 @@ func ConnectMCPServer(ctx context.Context, spec ServerSpec, logger *slog.Logger)
 	}
 	// 不开常驻的 SSE 推送流：只用请求-响应，省一条长连接
 	return connectMCP(ctx, spec.Name, &mcp.StreamableClientTransport{Endpoint: spec.URL, HTTPClient: httpClient,
-		DisableStandaloneSSE: true, OAuthHandler: spec.Authorization}, logger)
+		DisableStandaloneSSE: true, OAuthHandler: spec.Authorization}, cmp.Or(spec.MaxResponseBytes, defaultResponseBytes), logger)
 }
 
 // 一个服务的工具清单最多读多少：分页没完没了、说明特别长的服务不能一直读下去。后面的不读，读到的照用。
@@ -55,17 +60,15 @@ const (
 	// maxToolsRead、maxToolPages 是最多读几个、几页（一页一般几十到一百个）
 	maxToolsRead = 1000
 	maxToolPages = 100
-	// maxToolListBytes 是连上、读清单一共最多收多少（解压以后算）：平常几十到几百 KB。小对象多的 JSON 解出来最多占四十几倍的内存
-	maxToolListBytes = 4 << 20
+	// defaultResponseBytes 是连上加读清单、一次调用各最多收多少（断线重连、SDK 重新读清单的都算在内）：平常几十到几百 KB。
+	// 小对象多的 JSON 解出来占一百多倍的内存，清单解开以后还一直留着；几个服务撞在一起也要在服务端的内存上限（512 MiB）以内
+	// （实测六个服务的清单、结果同时各 1 MB，最高约 480 MB）
+	defaultResponseBytes = 1 << 20
 )
 
-// maxCallBytes 是一次调用一共最多收多少（解压以后算，断线重连、SDK 重新读清单的都算在内）：平常的结果几十 KB。小对象多的 JSON 解出来占四十几倍的内存，
-// 和读清单撞在一起也要在服务端的内存上限（512 MiB）以内。
-const maxCallBytes = 4 << 20
-
 // connectMCP 经 transport 连上一个 MCP 服务并读出它的工具清单。握手时报的客户端版本是程序的版本号。
-func connectMCP(ctx context.Context, name string, transport mcp.Transport, logger *slog.Logger) (*MCPServer, error) {
-	ctx, budget := withResponseBudget(ctx, maxToolListBytes)
+func connectMCP(ctx context.Context, name string, transport mcp.Transport, responseLimit int64, logger *slog.Logger) (*MCPServer, error) {
+	ctx, budget := withResponseBudget(ctx, responseLimit)
 	defer budget.cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "haro", Version: buildinfo.Version}, nil)
 	session, err := client.Connect(ctx, transport, nil)
@@ -81,7 +84,7 @@ func connectMCP(ctx context.Context, name string, transport mcp.Transport, logge
 		logger.Warn("工具服务的工具太多，后面的没有读", "server", name, "read", len(listed))
 	}
 	logger.Info("工具服务已连接", "server", name, "tools", len(listed))
-	return &MCPServer{name: name, session: session, tools: listed, unread: unread}, nil
+	return &MCPServer{name: name, session: session, tools: listed, unread: unread, responseLimit: responseLimit}, nil
 }
 
 // readTools 一页一页读工具清单，读完、或者读到上限（unread）为止。
@@ -96,6 +99,9 @@ func readTools(ctx context.Context, session *mcp.ClientSession, budget *response
 			}
 			return nil, false, budget.explain(err)
 		}
+		for _, tool := range result.Tools {
+			keepRaw(tool)
+		}
 		if room := maxToolsRead - len(listed); len(result.Tools) > room {
 			return append(listed, result.Tools[:room]...), true, nil
 		}
@@ -108,6 +114,14 @@ func readTools(ctx context.Context, session *mcp.ClientSession, budget *response
 			return listed, true, nil
 		}
 	}
+}
+
+// keepRaw 把工具的参数定义换回 JSON 原文，丢掉不用的：清单一直留着，解开的样子占的内存是原文的几十倍。
+func keepRaw(tool *mcp.Tool) {
+	if raw, err := json.Marshal(tool.InputSchema); err == nil {
+		tool.InputSchema = json.RawMessage(raw)
+	}
+	tool.OutputSchema = nil
 }
 
 // Tools 是服务的工具清单（连上时读的，按服务给的顺序）。
@@ -171,7 +185,7 @@ func (s *MCPServer) callWithMeta(ctx context.Context, name string, arguments map
 	if arguments == nil {
 		arguments = map[string]any{}
 	}
-	ctx, budget := withResponseBudget(ctx, maxCallBytes)
+	ctx, budget := withResponseBudget(ctx, s.responseLimit)
 	defer budget.cancel()
 	result, err := s.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments, Meta: meta})
 	if err != nil {

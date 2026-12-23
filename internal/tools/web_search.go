@@ -64,6 +64,9 @@ type SearchMeter interface {
 // TavilyName 是联网搜索服务商的名字（MCP 连接的名字，也是记账时这笔花费的名目）。
 const TavilyName = "tavily"
 
+// tavilyResponseBytes：一次读几个网页的全文，长的一页就有几百 KB；都是几段长文字，解出来不会大很多。定值
+const tavilyResponseBytes = 4 << 20
+
 // TavilySearcher 经 Tavily 官方远程 MCP（https://mcp.tavily.com/mcp/）搜索。
 // 只用 tavily_search / tavily_extract 两个工具；crawl / map / research 不用（贵、慢，调查流程由服务端自己控制）。
 // 第一次用到时才连；会话断了（Tavily 重启、网络断过）丢掉旧的，当次重连再试一次，之后用到时照样重连。
@@ -97,7 +100,8 @@ func NewTavilySearcher(endpoint, apiKey string, client *http.Client, logger *slo
 
 // NewTavilySearcherWith 同 NewTavilySearcher，按 options 的档位搜（比较不同档位时用）。
 func NewTavilySearcherWith(endpoint, apiKey string, options TavilyOptions, client *http.Client, logger *slog.Logger) *TavilySearcher {
-	spec := ServerSpec{Name: TavilyName, URL: endpoint, Client: client, Headers: map[string]string{"Authorization": "Bearer " + apiKey}}
+	spec := ServerSpec{Name: TavilyName, URL: endpoint, Client: client, Headers: map[string]string{"Authorization": "Bearer " + apiKey},
+		MaxResponseBytes: tavilyResponseBytes}
 	return &TavilySearcher{logger: logger, options: options, connection: NewRemoteConnection(spec, checkTavilyTools, logger)}
 }
 

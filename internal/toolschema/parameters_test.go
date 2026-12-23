@@ -180,3 +180,32 @@ func TestEverySubschemaIsCounted(t *testing.T) {
 		t.Errorf("按位置指着的：%v", err)
 	}
 }
+
+// 「一到一千字」这样限长短的正则：平常的长文字照收（真的对起来很快）；文字长得离谱时说是文字太长，不说成参数太多。
+func TestLengthPatternsTakeOrdinaryText(t *testing.T) {
+	field := `{"type":"string","pattern":"^[\\s\\S]{1,1000}$"}`
+	parameters, err := ParseParameters([]byte(`{"type":"object","properties":{"title":` + field + `,"body":` + field + `,"note":` + field + `}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fill := func(runes int) error {
+		text := strings.Repeat("字", runes)
+		return parameters.CheckArguments(map[string]any{"title": text, "body": text, "note": text})
+	}
+	if err := fill(1000); err != nil {
+		t.Errorf("一千字：%v", err)
+	}
+	if err := fill(1001); err == nil || errors.Is(err, ErrTooCostly) {
+		t.Errorf("多一个字，应是不合正则：%.200v", err)
+	}
+	if err := fill(50_000); !errors.Is(err, ErrTooCostly) || !strings.Contains(err.Error(), "文字太长") {
+		t.Errorf("五万字：%.200v", err)
+	}
+	var many strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&many, `,"id%d":{"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}`, i)
+	}
+	if _, err := ParseParameters([]byte(`{"type":"object","properties":{` + many.String()[1:] + `}}`)); err != nil {
+		t.Errorf("六十个写着 uuid 正则的：%v", err)
+	}
+}

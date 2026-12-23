@@ -19,7 +19,7 @@ import (
 
 const (
 	textPerStep     = 256 // 一步里每比对、每写进说明这么多字节的文字，另算一步
-	matchingPerStep = 64  // 正则的指令数 × 文字的字节数，每这么多算一步（最坏约 10 纳秒一次）
+	matchingPerStep = 64  // 正则的指令数 × 文字的字节数，每这么多算一步（最坏约 10 纳秒一次）；和别的分开数，见 maxMatchingCost
 	entrySize       = 16  // 属性、必填、枚举……每多一个，按多这么多字节的文字算（要查一次表）
 )
 
@@ -255,16 +255,17 @@ type check struct {
 	value  *instance
 }
 
-// checkCost 是一次校验的代价：几步；没过时的说明最多多少字节（外面一层要再抄一遍）。
-type checkCost struct{ steps, message int }
+// checkCost 是一次校验的代价：几步；没过时的说明最多多少字节（外面一层要再抄一遍）；对正则另算的几步（maxMatchingCost）。
+type checkCost struct{ steps, message, matching int }
 
-// counter 数校验要几步，数过 limit 就停（exceeded）；同一个值上又碰到正在数的那一份 = 没有尽头（endless）。
+// counter 数校验要几步，数过 limit 就停（exceeded），对正则太费的另标（unmatchable）；同一个值上又碰到正在数的那一份 = 没有尽头（endless）。
 type counter struct {
 	*definitions
 	limit             int
 	counted           map[check]checkCost
 	counting          map[check]bool
 	exceeded, endless bool
+	unmatchable       bool
 }
 
 func newCounter(all *definitions, limit int) *counter {
@@ -273,7 +274,7 @@ func newCounter(all *definitions, limit int) *counter {
 
 func (c *counter) cost(schema *jsonschema.Schema, value *instance) checkCost {
 	this := check{schema, value}
-	if done, ok := c.counted[this]; ok || schema == nil || c.exceeded || c.endless {
+	if done, ok := c.counted[this]; ok || schema == nil || c.exceeded || c.endless || c.unmatchable {
 		return done
 	}
 	if c.counting[this] {
@@ -286,11 +287,14 @@ func (c *counter) cost(schema *jsonschema.Schema, value *instance) checkCost {
 	if value.comparedWith(schema) {
 		total.message += value.size
 	}
-	total.steps = 1 + total.message/textPerStep + own.patterns*value.length/matchingPerStep
+	total.steps = 1 + total.message/textPerStep
+	total.matching = own.patterns * value.length / matchingPerStep
 	count := func(inner *jsonschema.Schema, value *instance) (message int) {
 		cost := c.cost(inner, value)
 		total.steps += cost.steps
+		total.matching += cost.matching
 		c.exceeded = c.exceeded || total.steps > c.limit
+		c.unmatchable = c.unmatchable || total.matching > maxMatchingCost
 		return cost.message
 	}
 	for _, choice := range schema.AnyOf { // 都没过时，每一种的说明都写
@@ -312,7 +316,7 @@ func (c *counter) cost(schema *jsonschema.Schema, value *instance) checkCost {
 		} else {
 			add(schema.AdditionalProperties, field.value)
 		}
-		total.steps += own.patterns * field.name.length / matchingPerStep
+		total.matching += own.patterns * field.name.length / matchingPerStep
 		for _, inner := range schema.PatternProperties { // 不看名字配不配得上：只会多算
 			add(inner, field.value)
 		}
@@ -332,6 +336,7 @@ func (c *counter) cost(schema *jsonschema.Schema, value *instance) checkCost {
 	total.message += longest
 	total.steps += total.message / textPerStep
 	c.exceeded = c.exceeded || total.steps > c.limit || len(c.counted) > maxCheckCost
+	c.unmatchable = c.unmatchable || total.matching > maxMatchingCost
 	delete(c.counting, this)
 	c.counted[this] = total
 	return total

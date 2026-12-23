@@ -256,6 +256,8 @@ func (s *Service) discover(ctx context.Context, connector Connector, preset Pres
 const (
 	// maxAuthorizationBytes 是一个服务的授权信息（端点、权限……）最多多大：平常不到 1 KB，权限特别多的几 KB。它存进库、写进去授权的地址
 	maxAuthorizationBytes = 16 << 10
+	// maxCredentialBytes 是动态登记时对方给的编号加密钥最多多长：平常几十到几百字节，用 JWT 当编号的几 KB
+	maxCredentialBytes = 8 << 10
 	// maxLoggedRunes 是写进日志的错误最多多少字（里面有对方写的话）
 	maxLoggedRunes = 1000
 )
