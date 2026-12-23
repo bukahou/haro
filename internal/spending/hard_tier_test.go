@@ -92,8 +92,8 @@ func TestHardMonthlyCap(t *testing.T) {
 		t.Errorf("别的账号看不到难题：%+v %v", member.Hard, err)
 	}
 
-	_, _, other := hardGuard(t, Limits{Monthly: jpy(10), HardMonthly: jpy(50)})
-	if err := other.guard.ledger.Record(ctx, Charge{Purpose: PurposeChat, Item: "llm:x", Cost: jpy(10)}); err != nil {
+	_, _, other := hardGuard(t, Limits{Monthly: jpy(10), HardMonthly: jpy(5)}) // 两个都到了：说总的（日常也停了，换回日常没用）
+	if err := other.guard.ledger.Record(hard, Charge{Purpose: PurposeChat, Item: "llm:x", Cost: jpy(10)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := other.AllowHard(ctx, "主人"); !errors.Is(err, brain.ErrMonthlyCapReached) || blockOf(err) != "" {

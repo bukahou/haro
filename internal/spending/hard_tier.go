@@ -37,15 +37,15 @@ func (h *HardTier) AllowHard(ctx context.Context, person string) error {
 	return h.allow(brain.WithBillingPerson(ctx, person))
 }
 
-// allow 按 ctx 里标的人判断：是不是管理员、开没开着、难题这个月的上限、每月总上限。
+// allow 按 ctx 里标的人判断：是不是管理员、开没开着、每月总上限、难题这个月的上限。
 func (h *HardTier) allow(ctx context.Context) error {
 	if err := h.AllowedToChoose(brain.BillingPersonFrom(ctx)); err != nil {
 		return err
 	}
-	if err := h.guard.allowHardMonthly(ctx); err != nil {
+	if err := h.guard.allowMonthly(ctx); err != nil { // 先看总的：总的到了日常也停，不能叫主人换回日常
 		return err
 	}
-	return h.guard.allowMonthly(ctx)
+	return h.guard.allowHardMonthly(ctx)
 }
 
 // AllowedToChoose 只看是不是管理员、开没开着，不看花了多少（给对话选哪一档时用）。
