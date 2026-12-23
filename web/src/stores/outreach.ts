@@ -57,6 +57,7 @@ export function joinedLists(held: OutreachList | undefined, page: OutreachPage, 
 
 export const useOutreach = create<OutreachState>((set, get) => {
   const waiting = new Set<string>(); // 看到了、还没交给服务端的
+  const handed = new Set<string>(); // 交过了的：再看到不用再交
   let timer: ReturnType<typeof setTimeout> | undefined;
   let handing = false;
   const handLater = (millis: number) => {
@@ -69,7 +70,7 @@ export const useOutreach = create<OutreachState>((set, get) => {
     handing = true;
     try {
       await markOutreachSeen({ outreach_ids: ids });
-      ids.forEach((id) => waiting.delete(id));
+      ids.forEach((id) => (waiting.delete(id), handed.add(id)));
       get().learn(ids.flatMap((id) => (get().known[id] ? [{ ...get().known[id].outreach, seen: true }] : [])), nextRead());
       void useAccount.getState().refresh(); // 侧栏上的数
       if (waiting.size) handLater(seenGatherMillis);
@@ -103,7 +104,7 @@ export const useOutreach = create<OutreachState>((set, get) => {
       }),
 
     saw: (outreachId) => {
-      if (waiting.has(outreachId)) return;
+      if (waiting.has(outreachId) || handed.has(outreachId)) return;
       waiting.add(outreachId);
       if (!handing) handLater(seenGatherMillis);
     },

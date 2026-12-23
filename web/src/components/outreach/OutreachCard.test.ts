@@ -27,6 +27,9 @@ test("点了去哪：日程带上是哪一次，要办的只有一件时去那�
     [targetOf("todos"), "/todos"],
     [targetOf("research_task", { research_task_id: 3 }), "/me/research/3"],
     [targetOf("research_task"), undefined],
+    [targetOf("briefing", { briefing_edition: "morning" }), "/outreach?briefing=morning"],
+    [targetOf("briefing"), undefined], // 以前某一天的
+    [targetOf("receipts"), "/expenses/new"],
     [targetOf("以后加的", { event_id: "ev1" }), undefined],
     [undefined, undefined],
   ];

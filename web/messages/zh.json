@@ -217,12 +217,15 @@
     "appearanceHint": "只改这台浏览器。界面语言：中文",
     "outreach": {
       "title": "怎么找你",
+      "quietNow": "先安静一会儿",
+      "endQuiet": "现在结束",
       "quietHours": "安静时段",
       "from": "从",
       "to": "到",
       "zone": "按家里的时间（{zone}）",
       "useDefault": "回到默认",
       "defaultOption": "{label}（默认）",
+      "briefingTime": "几点出（{earliest} 到 {latest}）",
       "nags": "要办的几点催"
     }
   },
@@ -724,13 +727,19 @@
     "open": {
       "event": "看日程",
       "todos": "看要办的",
-      "research": "看调查"
+      "research": "看调查",
+      "briefing": "打开",
+      "receipts": "核对小票"
     },
     "inChat": "在对话里看",
     "older": "更早的",
     "olderUnconfirmed": "更早的没确认的",
     "empty": "haro 还没有找过你。",
     "emptyUnseen": "都看过了。"
+  },
+  "briefing": {
+    "daily": "每天 {time} 出",
+    "off": "关着，不会自动出"
   },
   "expenses": {
     "title": "记账",

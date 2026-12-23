@@ -1,6 +1,6 @@
 "use client";
 
-// 怎么找你（安静时段、每一类走哪条路、要办的几点催）：这个账号实际用的一份，设置页改，「要办的」那一页也看。名字、可选项、默认、说明都是服务端给的。
+// 怎么找你（临时安静、安静时段、每一类走哪条路、早晚的简报几点出、要办的几点催）：这个账号实际用的一份，设置页改，「要办的」「找你的」也看。名字、可选项、默认、说明都是服务端给的。
 import { create } from "zustand";
 
 import { getOutreachSettings, updateOutreachSettings } from "@/api/generated/outreach/outreach";

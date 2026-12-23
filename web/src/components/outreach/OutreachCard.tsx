@@ -2,19 +2,20 @@
 
 // 一条「haro 找你」：哪一类、什么时候、说了什么、有没有人应，点了去哪。主对话里和「找你的」那一页用的是同一张卡片。
 // 名字、状态、能不能点「知道了」都照服务端给的；不认识的种类、状态照样显示，不认识要去的地方就没有那个按钮。
-import { AlarmClock, Bell, FlaskConical, ListTodo, type LucideIcon } from "lucide-react";
+import { AlarmClock, Bell, FlaskConical, ListTodo, Newspaper, type LucideIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 
 import type { Outreach } from "@/api/generated/model";
 import { Button, Spinner, Tag, type TagTone } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
+import { useBriefings } from "@/stores/briefings";
 import { useOutreach } from "@/stores/outreach";
 
 import { openingOf, turnAnchor, turnHref } from "./target";
 import { useSeen } from "./useSeen";
 
-const kindIcons: Record<string, LucideIcon> = { reminder: AlarmClock, todo: ListTodo, research: FlaskConical };
+const kindIcons: Record<string, LucideIcon> = { reminder: AlarmClock, todo: ListTodo, research: FlaskConical, briefing: Newspaper };
 const answerTones: Record<string, TagTone> = { waiting: "warn", unconfirmed: "danger", acknowledged: "neutral" };
 
 interface OutreachCardProps {
@@ -34,7 +35,7 @@ export function OutreachCard({ outreach: given, text, seq, listed, leaveTo }: Ou
   const trouble = useOutreach((state) => state.troubles[id]);
   const [isNew] = useState(!outreach.seen); // 这次打开以前没看过的：看的时候一直标着，下次来就没有了
   const box = useRef<HTMLDivElement>(null);
-  useSeen(box, outreach);
+  useSeen(box, id, outreach.seen);
   const acknowledge = async () => {
     await useOutreach.getState().acknowledge(id);
     requestAnimationFrame(() => {
@@ -43,7 +44,8 @@ export function OutreachCard({ outreach: given, text, seq, listed, leaveTo }: Ou
     });
   };
   const Icon = kindIcons[outreach.kind] ?? Bell;
-  const opening = openingOf(outreach.target);
+  const today = useBriefings((state) => state.today[outreach.target?.briefing_edition ?? ""]);
+  const opening = today && today.outreach_id !== id ? null : openingOf(outreach.target); // 页面一直开着过了零点：读到的今天那一份已经不是这一条了，打不开了
   return (
     <div className="res-card outreach" ref={box} tabIndex={-1} role="group" aria-label={outreach.kind_label} id={!listed && seq ? turnAnchor(seq) : undefined}>
       <div className="between">
