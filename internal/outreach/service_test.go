@@ -132,7 +132,21 @@ func (h *home) connect(synth brain.SpeechSynthesizer, cut bool) *terminal {
 	return device
 }
 
+// drained 等发给这台终端的都处理完：结果出来时，提示音可能还排在队里。
+func (d *terminal) drained() {
+	for deadline := time.Now().Add(3 * time.Second); len(d.session.Events()) > 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond) // 刚取出来的那一个
+}
+
+func (d *terminal) rung() int32 {
+	d.drained()
+	return d.chimes.Load()
+}
+
 func (d *terminal) said() string {
+	d.drained()
 	if text := d.heard.Load(); text != nil {
 		return *text
 	}
@@ -217,8 +231,8 @@ func TestEveryWayOfReachingTheOwner(t *testing.T) {
 						if (outcome == brain.AnnouncementSpoken) != spoken || (outcome == brain.AnnouncementChimed) != chimed || !spoken && !chimed && outcome != brain.AnnouncementPosted {
 							t.Errorf("结果 %d", outcome)
 						}
-						if device != nil && ((device.said() != "") != spoken || (device.chimes.Load() == 1) != chimed) {
-							t.Errorf("终端：说了 %q、响了 %d 声", device.said(), device.chimes.Load())
+						if device != nil && ((device.said() != "") != spoken || (device.rung() == 1) != chimed) {
+							t.Errorf("终端：说了 %q、响了 %d 声", device.said(), device.rung())
 						}
 						list, turns := h.messages()
 						if len(list) != 1 || turns != 1 || list[0].Kind != string(kind) || list[0].Text == "" {
@@ -267,7 +281,7 @@ func TestRetriesNeverLeaveTwoMessages(t *testing.T) {
 
 	mute := newHome(t, filepath.Join(t.TempDir(), "conversations.db"))
 	device := mute.connect(voice{broken: true}, false)
-	if !mute.reach.Announce(occasion(outreach.KindReminder, results)) || wait(t, results) != brain.AnnouncementChimed || device.chimes.Load() != 1 {
+	if !mute.reach.Announce(occasion(outreach.KindReminder, results)) || wait(t, results) != brain.AnnouncementChimed || device.rung() != 1 {
 		t.Fatal("合成用不了：应响一声")
 	}
 	if list, turns := mute.messages(); len(list) != 1 || turns != 1 || list[0].Seen() || list[0].Text != "该吃药了。" {
@@ -320,8 +334,8 @@ func TestConversationDatabaseFailure(t *testing.T) {
 	h.reach.Connect(flaky, h.store)
 	results := make(chan brain.AnnouncementOutcome, 1)
 	h.reach.Tell(occasion(outreach.KindResearch, results), outreach.RouteChime, noon)
-	if outcome := wait(t, results); outcome != brain.AnnouncementChimed || device.chimes.Load() != 1 {
-		t.Errorf("存了三次才成：结果 %d，响了 %d 声", outcome, device.chimes.Load())
+	if outcome := wait(t, results); outcome != brain.AnnouncementChimed || device.rung() != 1 {
+		t.Errorf("存了三次才成：结果 %d，响了 %d 声", outcome, device.rung())
 	}
 	if list, _ := h.messages(); len(list) != 1 {
 		t.Errorf("补上的：%+v", list)
