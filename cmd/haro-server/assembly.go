@@ -238,7 +238,8 @@ type tooling struct {
 	reach         *outreach.Service        // 走哪条路去找主人：提醒、催、调查查完了都经它
 	preferences   *outreach.Settings       // 每个账号怎么找他（安静时段、每一类走哪条路）
 	connectors    *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
-	mail          *outgoingmail.Service    // 替主人发邮件；没开时为 nil
+	mail          *outgoingmail.Service    // 起草过、发过的邮件；连接器没开时为 nil。替不替主人发另看 sendsMail
+	sendsMail     bool                     // 给不给起草的工具、App 里发的接口（HARO_CONNECTOR_GMAIL_SEND）
 	expenses      *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
 	ledgerCare    *ledgercare.Service      // 记账替主人操心的那几件事；没开记账、没有账号库时为 nil
 	// closed 是库打不开、单独关掉的几块（上面对应的那个字段是 nil）
@@ -423,7 +424,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 	if err := openMail(ctx, settings, &kit, logger); err != nil {
 		return kit, err
 	}
-	if kit.mail != nil {
+	if kit.sendsMail {
 		builtins = append(builtins, tools.MailTools(kit.mail, time.Local, logger))
 	}
 	if sources := kit.changeSources(settings); len(sources) > 0 {
@@ -442,7 +443,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 				return kit, err
 			}
 		}
-		if kit.mail != nil {
+		if kit.sendsMail {
 			if err := offerMail(box, &kit); err != nil {
 				return kit, err
 			}
@@ -506,7 +507,7 @@ func openConnectors(ctx context.Context, settings config.ServerSettings, deps se
 		for _, spec := range kit.toolbox.Specs() {
 			reserved = append(reserved, spec.Name)
 		}
-		if kit.mail != nil { // 只给一部分人的，不在上面那份清单里
+		if kit.sendsMail { // 只给一部分人的，不在上面那份清单里
 			reserved = append(reserved, tools.MailToolNames...)
 		}
 	}

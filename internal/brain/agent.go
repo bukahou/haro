@@ -62,7 +62,11 @@ func (a Agent) offer(specs []ToolSpec) []ToolSpec {
 func UnknownTools(tools []string, toolbox Toolbox) []string {
 	known := sessionToolNames()
 	if toolbox != nil {
-		for _, spec := range toolbox.Specs() {
+		specs := toolbox.Specs()
+		if whole, ok := toolbox.(interface{ AllSpecs() []ToolSpec }); ok { // 连只给一部分人的
+			specs = whole.AllSpecs()
+		}
+		for _, spec := range specs {
 			known = append(known, spec.Name)
 		}
 	}

@@ -16,10 +16,10 @@ import (
 	"github.com/bukahou/haro/internal/tools"
 )
 
-// openMail 打开替主人发邮件（HARO_CONNECTOR_GMAIL_SEND 开着才有），放进 kit：用每个人自己接的谷歌邮箱（连接器之后才打开，用到时再取）。
-// 和连接器同一个库文件：它打不开时一起单独关掉。
+// openMail 打开替主人发邮件，放进 kit：用每个人自己接的谷歌邮箱（连接器之后才打开，用到时再取）。和连接器同一个库文件：它打不开时一起单独关掉。
+// HARO_CONNECTOR_GMAIL_SEND 关着时库照样打开：以前开过的时候留下的，彻底删账号要一起删，没发出去的到期照样清。
 func openMail(ctx context.Context, settings config.ServerSettings, kit *tooling, logger *slog.Logger) error {
-	if !settings.SendsMail() {
+	if !settings.ConnectorsEnabled() {
 		return nil
 	}
 	store, err := outgoingmail.OpenStore(ctx, settings.ConnectorsDB)
@@ -31,6 +31,9 @@ func openMail(ctx context.Context, settings config.ServerSettings, kit *tooling,
 		return errors.Join(err, store.Close())
 	}
 	kit.personData = append(kit.personData, accounts.NamedData{Name: dataMail, Data: kit.mail})
+	if kit.sendsMail = settings.SendsMail(); !kit.sendsMail {
+		return nil
+	}
 	logger.Info("替主人发邮件：haro 只起草，主人在 App 里点了才发", "daily_limit", outgoingmail.DailyLimit)
 	return nil
 }

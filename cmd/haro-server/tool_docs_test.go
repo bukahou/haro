@@ -31,6 +31,11 @@ func fullTooling(t *testing.T) tooling {
 	return toolingWith(t, nil)
 }
 
+// everySpec 是工具箱里的全部工具，只给一部分人的（发邮件）也在里面。
+func everySpec(kit tooling) []brain.ToolSpec {
+	return kit.toolbox.(*tools.Toolbox).AllSpecs()
+}
+
 // toolingWith 同 fullTooling，装配前按 adjust 改配置（例如只开某几组、接外部服务）。
 func toolingWith(t *testing.T, adjust func(*config.ServerSettings)) tooling {
 	t.Helper()
@@ -52,7 +57,9 @@ func buildTestTooling(t *testing.T, adjust func(*config.ServerSettings), logger 
 		WeatherJMAURL: "http://127.0.0.1:9/bosai", WeatherReverseGeocoderURL: "http://127.0.0.1:9/reverse",
 		TavilyAPIKey: "test", TavilyMCPURL: "http://127.0.0.1:9/mcp/",
 		LLMProvider: config.LLMCloud, CloudLLMAPI: config.CloudAPIOpenAI, CloudLLMURL: "http://127.0.0.1:9/v1", CloudLLMModel: "base-model",
-		HardLLMModel: "hard-model"}
+		HardLLMModel: "hard-model",
+		ConnectorKey: "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=", ConnectorsDB: filepath.Join(dir, "connectors.db"), AppPublicURL: "https://api.example.com",
+		ConnectorGmailClientID: "id", ConnectorGmailClientSecret: "secret", ConnectorGmailSend: true}
 	if adjust != nil {
 		adjust(&settings)
 	}
@@ -105,7 +112,7 @@ func buildTestTooling(t *testing.T, adjust func(*config.ServerSettings), logger 
 func TestToolTableInDocsMatchesCode(t *testing.T) {
 	table := docstest.ToolTable(t, filepath.Join("..", "..", "docs", "architecture.md"))
 	kit := fullTooling(t)
-	specs := kit.toolbox.Specs()
+	specs := everySpec(kit)
 	if len(specs) == 0 {
 		t.Fatal("工具箱里一个工具都没有：检查装置没生效")
 	}
@@ -131,10 +138,10 @@ func TestEveryToolHasLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := brain.SessionToolNames()
-	for _, spec := range fullTooling(t).toolbox.Specs() {
+	for _, spec := range everySpec(fullTooling(t)) {
 		names = append(names, spec.Name)
 	}
-	if !slices.Contains(names, tools.WatchForTool) || !slices.Contains(names, tools.WebSearchTool) || len(phrases.Languages) < 3 {
+	if !slices.Contains(names, tools.WatchForTool) || !slices.Contains(names, tools.DraftMailTool) || !slices.Contains(names, tools.WebSearchTool) || len(phrases.Languages) < 3 {
 		t.Fatalf("检查装置没生效：%v，%d 种语言", names, len(phrases.Languages))
 	}
 	for language, texts := range phrases.Languages {

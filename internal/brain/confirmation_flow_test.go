@@ -515,6 +515,9 @@ func TestServicesAndCapAreConfirmedInTheApp(t *testing.T) {
 			if held["status"] != "needs_confirmation" || !strings.Contains(fmt.Sprint(held["note"]), "口头说「好」不算") {
 				t.Errorf("告诉模型的：%v", held)
 			}
+			if again := toolResultOf(t, model.Requests()[3]); again["status"] != "refused" || !strings.Contains(fmt.Sprint(again["note"]), "只能由主人自己在 App 里点") {
+				t.Errorf("他说「好」以后告诉模型的：%v", again)
+			}
 			open, err := store.AllOpenConfirmations("主人", time.Now())
 			if err != nil || len(open) != 1 || !open[0].AppOnly {
 				t.Fatalf("放进等你处理：%+v %v", open, err)
