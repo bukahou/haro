@@ -20,9 +20,10 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.30.0
+ * OpenAPI spec version: 0.31.0
  */
 import type {
+  AnswerTierList,
   AttachmentInfo,
   ChatEvent,
   ConfirmationCard,
@@ -30,8 +31,10 @@ import type {
   ContinueTurnParams,
   Conversation,
   ConversationCreate,
+  ConversationUpdate,
   DecideConfirmationParams,
   FoundTurn,
+  ListAnswerTiersParams,
   ListTurnVersionsParams,
   ListTurnsParams,
   MessageSend,
@@ -68,6 +71,38 @@ export const createConversation = (
       {url: `/api/v1/conversations`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: conversationCreate
+    },
+      );
+    }
+  /**
+ * 画「日常 / 难题」的开关用。`choices` 只有一项时不显示开关（不是管理员的账号只有日常）。
+ * 带上 `conversation_id` 时，`current` 是那条对话选的，难题那一项的 `switch_note` 按那条对话有多长来估；不带是还没建的新对话。
+ * 到了上限、花了多少会变：打开开关时重新取。
+ * @summary 能选哪几档来回答（日常、难题）、现在能不能选、换过去第一句大约多少钱（0.31.0）
+ */
+export const listAnswerTiers = (
+    params?: ListAnswerTiersParams,
+ ) => {
+      return apiRequest<AnswerTierList>(
+      {url: `/api/v1/answer-tiers`, method: 'GET',
+        params
+    },
+      );
+    }
+  /**
+ * 只填要改的。换档只影响之后说的话，已经答好的不动。
+ * 出错：不是管理员选难题 403（`forbidden`）；难题现在没开 409（`hard_unavailable`）；语音那条固定日常，不能改，409（`conflict`）。
+ * 难题到了上限也选得了（下个月就能用），说话时才拦。
+ * @summary 改一条对话：以后用哪一档回答（0.31.0）
+ */
+export const updateConversation = (
+    conversationId: string,
+    conversationUpdate: ConversationUpdate,
+ ) => {
+      return apiRequest<Conversation>(
+      {url: `/api/v1/conversations/${conversationId}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: conversationUpdate
     },
       );
     }
@@ -114,6 +149,11 @@ export const listTurns = (
  * 不认识的事件类型跳过即可（以后会加）。
  * App 断开后这一轮照样做完、存好（重新打开对话时用 `turns` 翻到）；要停止用 `turns/{turnId}/stop`。
  * 同一条对话同时只答一句：上一句还在答时回 409。
+ *
+ * 用难题那一档时（这条对话选了，或者这一句的 `tier` 写了 hard），还没开始答就知道不行的，回错误、什么都没记，主人打的字留在输入框里：
+ * 403 `forbidden` 不是管理员；409 `hard_budget_reached` 难题这个月到上限了；409 `monthly_budget_reached` 这个月的总花费到上限了；
+ * 409 `hard_unavailable` 难题现在用不了。`detail` 是写好的一句。⛔ 服务端不会自己换成日常：由 App 问主人要不要换（这一句带 `tier: daily`，或者改这条对话）。
+ * 答到一半才出的错在流的 `failed` 里，`code` 同样这几个。
  * @summary 说一句（打字）；回答以 Server-Sent Events 流回来
  */
 export const sendMessage = (
@@ -171,6 +211,7 @@ export const retryConfirmation = (
  * 流和 sendMessage 的一样（`started` 里的 turn_id 照样用来停止）。最后的 `done` / `failed` 带 `turn_changed`：
  * true = 换成新的了；false = 停下了、没答成，原来的回答还在（`failed` 的 `message` 写明原因）。不管哪种，结束以后重新取这一轮
  * （`listTurns` 带 `after` = seq - 1）；断线的也这样取。很少见的一种：没换上、但这一次已经改了东西，那一次另记成后面新的一轮，一起取得到。
+ * 默认用这一轮原来那一档答（0.31.0）；要换一档，请求体里写 `tier`。难题不给用时的错误同 sendMessage。
  * @summary 重新回答最后一轮；新的回答以 Server-Sent Events 流回来
  */
 export const regenerateTurn = (
@@ -192,6 +233,7 @@ export const regenerateTurn = (
  * 流里的 `text` 接在这一轮最后一段文字后面（先从末尾去掉 `ReplyBlock.tail_note`），从断开的地方直接往下写，要换行的自己带着换行。
  * `done` 的 `status`：completed = 写完了；incomplete = 又到了上限，还能再接（次数有上限）；cancelled = 停下了。停下、`failed` 时已经写出来的留着，
  * 还能再接；`turn_changed` 是 false = 一个字都没写出来，和原来一样。结束以后重新取这一轮。
+ * 用这一轮原来那一档接着写（0.31.0），不能换；难题不给用时的错误同 sendMessage。
  * @summary 接着写到输出上限停下的最后一轮；写出来的以 Server-Sent Events 流回来
  */
 export const continueTurn = (
@@ -271,6 +313,8 @@ export const searchTurns = (
     }
   export type ListConversationsResult = NonNullable<Awaited<ReturnType<typeof listConversations>>>
 export type CreateConversationResult = NonNullable<Awaited<ReturnType<typeof createConversation>>>
+export type ListAnswerTiersResult = NonNullable<Awaited<ReturnType<typeof listAnswerTiers>>>
+export type UpdateConversationResult = NonNullable<Awaited<ReturnType<typeof updateConversation>>>
 export type DeleteConversationResult = NonNullable<Awaited<ReturnType<typeof deleteConversation>>>
 export type RestoreConversationResult = NonNullable<Awaited<ReturnType<typeof restoreConversation>>>
 export type ListTurnsResult = NonNullable<Awaited<ReturnType<typeof listTurns>>>

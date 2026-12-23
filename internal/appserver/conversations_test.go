@@ -64,6 +64,13 @@ func newChatFixture(t *testing.T) fixture {
 // newChatFixtureWith 是打字对话的夹具：前台用 model、工具用 tools（nil = 没有工具）。
 func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox, adjust ...func(*Options)) fixture {
 	t.Helper()
+	return newChatFixtureTiered(t, model, tools, nil, nil, adjust...)
+}
+
+// newChatFixtureTiered 同上，再加上难题那一档：parts 改会话的部件、tiers 判断给不给选（都可以是 nil）。
+func newChatFixtureTiered(t *testing.T, model brain.ChatModel, tools brain.Toolbox, parts func(*brain.Components), tiers chat.Tiers,
+	adjust ...func(*Options)) fixture {
+	t.Helper()
 	ctx := t.Context()
 	store, err := accounts.Open(ctx, "")
 	if err != nil {
@@ -95,15 +102,18 @@ func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox
 	}
 	service := chat.NewService(ctx, chat.Options{Store: conversations, Images: images, Logger: quietLogger,
 		Titler:  chat.AgentTitler{Agent: brain.Agent{Name: "起标题", Model: titleModel{}}},
-		Actions: book,
+		Actions: book, Tiers: tiers,
 		Sessions: func(speaker chat.Speaker, thread conversationstore.Thread, activity brain.ActivityObserver) chat.TextSession {
-			parts := brain.Components{Front: brain.Agent{Name: "前台", Model: model, MaxSteps: 8, RepeatLimit: 3, RepeatWindow: 4},
+			components := brain.Components{Front: brain.Agent{Name: "前台", Model: model, MaxSteps: 8, RepeatLimit: 3, RepeatWindow: 4},
 				Conversations: book, Thread: thread.ID, TextOnly: true, Activity: activity,
 				NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(4, 40) }}
 			if tools != nil {
-				parts.Tools = tools
+				components.Tools = tools
 			}
-			return brain.NewSession(parts, options, quietLogger)
+			if parts != nil {
+				parts(&components)
+			}
+			return brain.NewSession(components, options, quietLogger)
 		}})
 	serverOptions := Options{Accounts: store, Admin: store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
 		ProfileMaxChars: 10000, Chat: service, Registry: store, Logger: quietLogger}
@@ -374,6 +384,25 @@ func (g *gateToolbox) called() []string {
 	return slices.Clone(g.calls)
 }
 
+// 先说一句再调工具的，记录里也是先字、后工具，不对调。
+func TestReplyBlocksKeepTheOrderOfSpeech(t *testing.T) {
+	first := braintest.Call("web_search", map[string]any{"query": "天气"})
+	first.Chunks = []string{"我查一下。"}
+	f := newChatFixtureWith(t, braintest.NewModel(t, first, braintest.Say("是晴天。")), &gateToolbox{})
+	key := f.adminKey.AccessToken
+	_, created := f.call(t, "POST", "/api/v1/conversations", key, `{}`)
+	id := created["conversation_id"].(string)
+	f.stream(t, id, key, `{"text":"明天天气"}`)
+	var stored []string
+	_, page := f.call(t, "GET", "/api/v1/conversations/"+id+"/turns", key, "")
+	for _, block := range page["turns"].([]any)[0].(map[string]any)["reply"].([]any) {
+		stored = append(stored, block.(map[string]any)["type"].(string))
+	}
+	if want := []string{"text", "tool", "text"}; !slices.Equal(stored, want) {
+		t.Errorf("记录里 %v，应为 %v", stored, want)
+	}
+}
+
 // 打字对话里的工具进度和确认卡片：事件流里有工具开始 / 做完（带给人看的说明）、确认卡片；记录里的工具带说明、卡片还能点；
 // 点卡片上的确认（decideConfirmation）才执行，之后记录里那张卡片不能再点。请求体不对 400、没有这条对话 404。
 func TestChatActivityAndConfirmationCard(t *testing.T) {
@@ -483,6 +512,13 @@ func TestTurnsTellWhereTheyCameFrom(t *testing.T) {
 func TestFailedAnswerTellsWhy(t *testing.T) {
 	server := &Server{texts: textsOf(t), logger: quietLogger}
 	messages := map[string]bool{}
+	for _, code := range brain.FailureCodes { // 难题那一档：错误码和说明照大脑给的
+		event := eventWriter{server: server}.event(t.Context(), chat.Event{Type: chat.EventFailed, Reason: realtimeproto.ReasonGenerationFailed,
+			Failure: &brain.AnswerFailure{Code: code, Said: "说明" + string(code)}})
+		if deref(event.Code) != string(code) || deref(event.Message) != "说明"+string(code) {
+			t.Errorf("%s：%+v", code, event)
+		}
+	}
 	for reason, code := range map[realtimeproto.ResponseReason]appapi.ErrorCode{realtimeproto.ReasonGenerationFailed: appapi.ErrorCodeGenerationFailed,
 		realtimeproto.ReasonModelRefused: appapi.ErrorCodeGenerationFailed, "": appapi.ErrorCodeInternal} {
 		event := eventWriter{server: server}.event(t.Context(), chat.Event{Type: chat.EventFailed, Reason: reason})

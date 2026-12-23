@@ -157,9 +157,10 @@ type AnthropicChatModel struct {
 	requestTimeout     time.Duration
 	cacheTTL           anthropic.CacheControlEphemeralTTL // 缓存断点留多久；空 = API 的默认（5 分钟）
 	citable            brain.CitableResults               // nil = 不开引用（见 anthropic_citations.go）
+	web                WebTool                            // 空 = 不用 Claude 自己的联网工具
 }
 
-// 提示词缓存留多久（AnthropicOptions.CacheTTL 的取值）。断点都用同一个，不混用（混用时 1 小时的要排在前面）。
+// 提示词缓存留多久（AnthropicOptions.CacheTTL 的取值），用在断点 ① ②；一轮里连着调工具的断点 ③ 总是 5 分钟（见 markToolLoopForCache）。
 const (
 	CacheTTL5m = string(anthropic.CacheControlEphemeralTTLTTL5m)
 	CacheTTL1h = string(anthropic.CacheControlEphemeralTTLTTL1h)
@@ -237,6 +238,8 @@ type AnthropicOptions struct {
 	// Citable 不为 nil 时开着引用：它列出的工具结果用 search_result 块交给模型，回答里引用了哪几份随文字一起交出
 	// （brain.ReplyDelta.Cited，见 anthropic_citations.go）；nil = 工具结果照文字交，请求和不支持引用时一样
 	Citable brain.CitableResults
+	// Web 让模型用 Claude 自己的联网工具（见 anthropic_web.go）；空 = 不用
+	Web WebTool
 }
 
 // NewAnthropicChatModel 创建模型（不发请求）。
@@ -244,7 +247,7 @@ func NewAnthropicChatModel(options AnthropicOptions) *AnthropicChatModel {
 	return &AnthropicChatModel{api: options.API, model: options.Model, maxTokens: options.MaxTokens,
 		effort: anthropic.OutputConfigEffort(options.Effort), thinking: options.Thinking, maxRetries: options.MaxRetries,
 		firstTokenTimeout: options.FirstTokenTimeout, firstOutputTimeout: options.FirstOutputTimeout, requestTimeout: options.RequestTimeout,
-		cacheTTL: anthropic.CacheControlEphemeralTTL(options.CacheTTL), citable: options.Citable}
+		cacheTTL: anthropic.CacheControlEphemeralTTL(options.CacheTTL), citable: options.Citable, web: options.Web}
 }
 
 // cacheControl 是这个模型的缓存断点（留多久按 CacheTTL）。
@@ -285,6 +288,7 @@ func (e *RefusalError) Phrase() (string, map[string]string) { return brain.Phras
 
 // StreamReply 流式产出文字；工具调用、用量和停下的原因在流结束时一次性产出（与 OpenAIChatModel 相同）。
 // 流要以停下的原因（message_delta）和 message_stop 收尾：连接正常关掉却没收到它们，按流没收尾报错（和断开同一类）。
+// 用着 Claude 自己的联网工具时，一次回答可能分几次请求才说得完（pause_turn）：接着请求，合成一次交出。
 func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
 	return func(yield func(brain.ReplyDelta, error) bool) {
 		params, sent, err := m.request(request)
@@ -294,70 +298,90 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 		}
 		deadline := newStreamDeadline(ctx, m.requestTimeout, m.firstTokenTimeout, m.firstOutputTimeout)
 		defer deadline.close()
-		stream := m.api.client.Messages.NewStreaming(deadline.ctx, params, option.WithMaxRetries(m.maxRetries))
-		defer stream.Close() // 调用方提前 break 时关掉连接，即中止生成
-		var message anthropic.Message
-		stopped := false // 收到了 message_stop
-		cited := citationReader{sent: sent}
-		for stream.Next() {
-			deadline.started()
-			event := stream.Current()
-			if err := message.Accumulate(event); err != nil {
-				yield(brain.ReplyDelta{Usage: partialUsage(message)}, fmt.Errorf("解析 Claude 的流式响应: %w", err))
-				return
-			}
-			switch event := event.AsAny().(type) {
-			case anthropic.MessageStopEvent:
-				stopped = true
-			case anthropic.ContentBlockStartEvent:
-				cited.begin()
-				if event.ContentBlock.Type != "thinking" && event.ContentBlock.Type != "redacted_thinking" { // 开始说话、开始调工具
-					deadline.speaking()
-				}
-			case anthropic.ContentBlockDeltaEvent:
-				switch delta := event.Delta.AsAny().(type) {
-				case anthropic.TextDelta:
-					cited.wrote(delta.Text)
-					if delta.Text != "" && !yield(brain.ReplyDelta{Text: delta.Text}, nil) {
-						return
-					}
-				case anthropic.CitationsDelta:
-					cited.add(delta.Citation)
-				}
-			case anthropic.ContentBlockStopEvent:
-				if passage := cited.end(); passage != nil && !yield(brain.ReplyDelta{Cited: passage}, nil) {
-					return
-				}
-			}
-		}
-		if err := stream.Err(); err != nil { // 出错、被取消：照样交出知道的那部分用量（记账不漏）
-			yield(brain.ReplyDelta{Usage: partialUsage(message)}, markUnavailable(ctx, fmt.Errorf("请求 Claude: %w", deadline.explain(err))))
-			return
-		}
-		if !stopped || message.StopReason == "" {
-			yield(brain.ReplyDelta{Usage: partialUsage(message)}, markUnavailable(ctx, fmt.Errorf("请求 Claude: %w", errStreamUnfinished)))
-			return
-		}
-		usage := usageOf(message.Usage)
-		switch message.StopReason {
-		case anthropic.StopReasonEndTurn, anthropic.StopReasonToolUse, anthropic.StopReasonStopSequence:
-			calls, err := toolCallsOf(message.Content)
-			if err != nil {
-				yield(brain.ReplyDelta{Usage: usage}, err)
-				return
-			}
-			yield(brain.ReplyDelta{ToolCalls: calls, Usage: usage, Stop: brain.StopCompleted, Replay: replayOf(message.Content)}, nil)
-		case anthropic.StopReasonMaxTokens, anthropic.StopReasonModelContextWindowExceeded:
-			// 截断（到了输出上限，或上下文满了）：不交出工具调用（写到一半的参数不完整）
-			yield(brain.ReplyDelta{Usage: usage, Stop: brain.StopMaxTokens}, nil)
-		case anthropic.StopReasonRefusal:
-			// 带上用量：被拒的请求照样计费，记账的装饰器先记下这一笔
-			yield(brain.ReplyDelta{Usage: usage}, &RefusalError{Category: string(message.StopDetails.Category),
-				Explanation: message.StopDetails.Explanation})
-		default: // 认不出的原因（pause_turn 要接着请求才说得完，haro 不用服务端工具、接不上；以后新加的）：不当成说完
-			yield(brain.ReplyDelta{Usage: usage}, fmt.Errorf("Claude 停下的原因是 %s: %w", message.StopReason, brain.ErrStopUnknown))
+		paused := pausedTurn{}
+		for m.streamOnce(ctx, deadline, request, params, sent, &paused, yield) {
+			params.Messages = append(params.Messages, paused.last.ToParam()) // 原样带回：思考、签名、搜索结果的密文都不能动
 		}
 	}
+}
+
+// streamOnce 发一次请求、产出它的回答。返回 true = Claude 停在半路（pause_turn），要带着这一次的回答接着请求；
+// 这时什么结尾都没交出，之前几次的用量、联网拿到的记在 paused 里。
+func (m *AnthropicChatModel) streamOnce(ctx context.Context, deadline *streamDeadline, request brain.ChatRequest, params anthropic.MessageNewParams,
+	sent []brain.CitableResult, paused *pausedTurn, yield func(brain.ReplyDelta, error) bool) (again bool) {
+	estimator := newUsageEstimator(request, m.maxTokens, m.cacheTTL == anthropic.CacheControlEphemeralTTLTTL1h)
+	stream := m.api.client.Messages.NewStreaming(estimator.watch(deadline.ctx), params, option.WithMaxRetries(m.maxRetries))
+	defer stream.Close() // 调用方提前 break 时关掉连接，即中止生成
+	var message anthropic.Message
+	stopped := false // 收到了 message_stop
+	cited := citationReader{sent: sent}
+	for stream.Next() {
+		deadline.started()
+		event := stream.Current()
+		if err := message.Accumulate(event); err != nil {
+			yield(brain.ReplyDelta{Usage: paused.with(estimator.estimated(partialUsage(message), err))}, fmt.Errorf("解析 Claude 的流式响应: %w", err))
+			return false
+		}
+		switch event := event.AsAny().(type) {
+		case anthropic.MessageStopEvent:
+			stopped = true
+		case anthropic.ContentBlockStartEvent:
+			cited.begin()
+			if event.ContentBlock.Type != "thinking" && event.ContentBlock.Type != "redacted_thinking" { // 开始说话、开始调工具
+				deadline.speaking()
+			} else if deadline.thinking(); !yield(brain.ReplyDelta{Thinking: true}, nil) {
+				return false
+			}
+		case anthropic.ContentBlockDeltaEvent:
+			switch delta := event.Delta.AsAny().(type) {
+			case anthropic.TextDelta:
+				cited.wrote(delta.Text)
+				if delta.Text != "" && !yield(brain.ReplyDelta{Text: delta.Text}, nil) {
+					return false
+				}
+			case anthropic.CitationsDelta:
+				cited.add(delta.Citation)
+			}
+		case anthropic.ContentBlockStopEvent:
+			if passage := cited.end(); passage != nil && !yield(brain.ReplyDelta{Cited: passage}, nil) {
+				return false
+			}
+		}
+	}
+	if err := stream.Err(); err != nil { // 出错、被取消：照样交出知道的那部分用量（记账不漏）
+		yield(brain.ReplyDelta{Usage: paused.with(estimator.estimated(partialUsage(message), err))},
+			markUnavailable(ctx, fmt.Errorf("请求 Claude: %w", deadline.explain(err))))
+		return false
+	}
+	if !stopped || message.StopReason == "" {
+		yield(brain.ReplyDelta{Usage: paused.with(estimator.estimated(partialUsage(message), errStreamUnfinished))},
+			markUnavailable(ctx, fmt.Errorf("请求 Claude: %w", errStreamUnfinished)))
+		return false
+	}
+	usage := paused.with(usageOf(message.Usage))
+	switch message.StopReason {
+	case anthropic.StopReasonEndTurn, anthropic.StopReasonToolUse, anthropic.StopReasonStopSequence:
+		calls, err := toolCallsOf(message.Content)
+		if err != nil {
+			yield(brain.ReplyDelta{Usage: usage}, err)
+			return false
+		}
+		yield(brain.ReplyDelta{ToolCalls: calls, Usage: usage, Stop: brain.StopCompleted, Replay: replayOf(message.Content), Web: m.findings(paused, message)}, nil)
+	case anthropic.StopReasonMaxTokens, anthropic.StopReasonModelContextWindowExceeded:
+		// 截断（到了输出上限，或上下文满了）：不交出工具调用（写到一半的参数不完整）
+		yield(brain.ReplyDelta{Usage: usage, Stop: brain.StopMaxTokens, Web: m.findings(paused, message)}, nil)
+	case anthropic.StopReasonRefusal:
+		// 带上用量：被拒的请求照样计费，记账的装饰器先记下这一笔
+		yield(brain.ReplyDelta{Usage: usage}, &RefusalError{Category: string(message.StopDetails.Category),
+			Explanation: message.StopDetails.Explanation})
+	default: // 停在半路的（用着联网工具时）接着请求；认不出的原因（以后新加的）不当成说完
+		if message.StopReason == anthropic.StopReasonPauseTurn && m.web != "" && len(paused.messages) < maxPauses {
+			paused.add(message, usage)
+			return true
+		}
+		yield(brain.ReplyDelta{Usage: usage}, fmt.Errorf("Claude 停下的原因是 %s: %w", message.StopReason, brain.ErrStopUnknown))
+	}
+	return false
 }
 
 // request 组装一次请求；sent 是用 search_result 块交出去的资料（按在请求里的先后，引用按这个次序指回来）。
@@ -380,8 +404,8 @@ func (m *AnthropicChatModel) request(request brain.ChatRequest) (params anthropi
 		// 断点 ①：工具定义 + 系统提示词。对话窗口滑动（最早一轮掉出去）时它们照样命中缓存
 		params.System = []anthropic.TextBlockParam{{Text: system, CacheControl: m.cacheControl()}}
 	}
-	markPreviousTurnForCache(converted, m.cacheControl()) // 断点 ②
-	markToolLoopForCache(converted, m.cacheControl())     // 断点 ③
+	markPreviousTurnForCache(converted, m.cacheControl())                      // 断点 ②
+	markToolLoopForCache(converted, anthropic.NewCacheControlEphemeralParam()) // 断点 ③：只给这一轮的下一步读，5 分钟够了
 	params.Messages = converted
 	if len(tools) == 0 {
 		// 没有工具的请求，历史里却可能有工具往来（例如后台调查到上限后不再给工具、逼模型用已有资料写结论）：
@@ -398,6 +422,9 @@ func (m *AnthropicChatModel) request(request brain.ChatRequest) (params anthropi
 			return params, nil, err
 		}
 		params.Tools = converted
+	}
+	if m.web != "" {
+		params.Tools = append(params.Tools, m.web.definition())
 	}
 	return params, sent, nil
 }
@@ -540,7 +567,8 @@ func markPreviousTurnForCache(messages []anthropic.MessageParam, breakpoint anth
 
 // markToolLoopForCache 在一轮里连着调工具时（最后一条消息以工具结果开头）给最后一条消息的最后一块打缓存断点：
 // 这一轮的下一步原样带着到这里为止的全部内容，从缓存读，不再每一步都按没缓存的价格重付这一轮已有的工具往来
-// （后台调查一个任务就是一轮里十几步）。这一轮的第一步（最后一条是主人的话）不打：一问一答的轮次不多付写缓存的钱。
+// （后台调查一个任务就是一轮里十几步）。总是用留 5 分钟的：下一轮的开头和这里不一样（现在的情况不进历史），读不到它，
+// 留得久的写缓存更贵、白花；留得久的断点（① ②）排在它前面，符合接口的要求。这一轮的第一步（最后一条是主人的话）不打：一问一答的轮次不多付写缓存的钱。
 func markToolLoopForCache(messages []anthropic.MessageParam, breakpoint anthropic.CacheControlEphemeralParam) {
 	if len(messages) == 0 {
 		return
@@ -678,11 +706,13 @@ func partialUsage(message anthropic.Message) *brain.ReplyUsage {
 	}
 	usage := usageOf(message.Usage)
 	usage.OutputTokens, usage.Incomplete = 0, true
+	usage.WebSearches = searchesStarted(message.Content) // 搜了几次要到结尾才报：开始了的都算上，宁可多记
 	return usage
 }
 
 func usageOf(usage anthropic.Usage) *brain.ReplyUsage {
 	read, write := int(usage.CacheReadInputTokens), int(usage.CacheCreationInputTokens)
 	return &brain.ReplyUsage{PromptTokens: int(usage.InputTokens) + read + write, OutputTokens: int(usage.OutputTokens),
-		CacheReadTokens: read, CacheWriteTokens: write, CacheWriteLongTokens: min(int(usage.CacheCreation.Ephemeral1hInputTokens), write)}
+		CacheReadTokens: read, CacheWriteTokens: write, CacheWriteLongTokens: min(int(usage.CacheCreation.Ephemeral1hInputTokens), write),
+		WebSearches: int(usage.ServerToolUse.WebSearchRequests)}
 }

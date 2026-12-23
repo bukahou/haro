@@ -127,7 +127,8 @@ func (m *OpenAIChatModel) StreamReply(ctx context.Context, request brain.ChatReq
 		}
 		deadline := newStreamDeadline(ctx, m.requestTimeout, m.firstTokenTimeout, 0)
 		defer deadline.close()
-		stream := m.client.Chat.Completions.NewStreaming(deadline.ctx, params)
+		estimator := newUsageEstimator(request, m.maxTokens, false)
+		stream := m.client.Chat.Completions.NewStreaming(estimator.watch(deadline.ctx), params)
 		defer stream.Close() // 调用方提前 break 时关掉连接，即中止生成
 		var accumulated openai.ChatCompletionAccumulator
 		usageSeen, thinkingChars := false, 0
@@ -135,7 +136,7 @@ func (m *OpenAIChatModel) StreamReply(ctx context.Context, request brain.ChatReq
 			deadline.started()
 			chunk := stream.Current()
 			if !accumulated.AddChunk(chunk) {
-				yield(brain.ReplyDelta{Usage: unknownUsage()}, fmt.Errorf("模型的流式响应前后对不上（%s）", m.model))
+				yield(brain.ReplyDelta{Usage: estimator.estimated(unknownUsage(), errStreamUnfinished)}, fmt.Errorf("模型的流式响应前后对不上（%s）", m.model))
 				return
 			}
 			usageSeen = usageSeen || chunk.JSON.Usage.Valid()
@@ -147,7 +148,7 @@ func (m *OpenAIChatModel) StreamReply(ctx context.Context, request brain.ChatReq
 			}
 		}
 		if err := stream.Err(); err != nil { // 用量要到流的最后才报：出错、被取消时不知道
-			yield(brain.ReplyDelta{Usage: unknownUsage()}, markUnavailable(ctx, fmt.Errorf("请求模型（%s）: %w", m.model, deadline.explain(err))))
+			yield(brain.ReplyDelta{Usage: estimator.estimated(unknownUsage(), err)}, markUnavailable(ctx, fmt.Errorf("请求模型（%s）: %w", m.model, deadline.explain(err))))
 			return
 		}
 		usage := usageFromOpenAI(accumulated.Usage, usageSeen, thinkingChars)
@@ -158,7 +159,8 @@ func (m *OpenAIChatModel) StreamReply(ctx context.Context, request brain.ChatReq
 		switch choice.FinishReason {
 		case "": // 没有回答、或回答没收尾：输出数不知道
 			usage.OutputTokens, usage.Incomplete = 0, true
-			yield(brain.ReplyDelta{Usage: usage}, markUnavailable(ctx, fmt.Errorf("请求模型（%s）: %w", m.model, errStreamUnfinished)))
+			yield(brain.ReplyDelta{Usage: estimator.estimated(usage, errStreamUnfinished)},
+				markUnavailable(ctx, fmt.Errorf("请求模型（%s）: %w", m.model, errStreamUnfinished)))
 		case "stop", "tool_calls", "function_call":
 			calls, err := toolCallsFromOpenAI(choice.Message.ToolCalls)
 			if err != nil {

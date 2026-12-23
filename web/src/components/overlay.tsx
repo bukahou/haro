@@ -2,7 +2,7 @@
 
 // 全站一个样式的确认框（屏幕中间的卡，点遮罩 / Esc = 取消）和轻提示。页面里调 openDialog / showToast，外壳里放一个 <OverlayHost />。
 import clsx from "clsx";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 
 import { problemMessage } from "@/api/problem";
@@ -19,7 +19,7 @@ export interface DialogButton {
 export interface DialogSpec {
   title: string;
   body?: React.ReactNode;
-  buttons: DialogButton[];
+  buttons: DialogButton[]; // 空的 = 按钮由 body 自己画（选项要边选边变的）
   stacked?: boolean; // 选项竖着排（例如重复日程「只改这一次 / 这次和以后 / 全部」）
 }
 
@@ -63,9 +63,30 @@ export function confirmDialog(spec: { title: string; body?: React.ReactNode; con
   });
 }
 
+// Tab 只在框里转，不跑到遮罩后面去
+function stayInside(event: React.KeyboardEvent<HTMLDivElement>) {
+  if (event.key !== "Tab") return;
+  const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("a[href], button:enabled, input:enabled, select:enabled, textarea:enabled")];
+  const [first, last] = [stops[0], stops[stops.length - 1]];
+  const at = document.activeElement;
+  const leaving = event.shiftKey ? at === first || at === event.currentTarget : at === last;
+  if (!leaving || !first) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus();
+}
+
 function Dialog({ spec }: { spec: DialogSpec }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // 打开时焦点进到框里（读屏念标题），关掉后回到原来的地方
+  useEffect(() => {
+    const before = document.activeElement;
+    box.current?.focus();
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+    };
+  }, []);
   const press = async (button: DialogButton) => {
     if (!button.run) {
       closeDialog();
@@ -84,23 +105,25 @@ function Dialog({ spec }: { spec: DialogSpec }) {
   };
   return (
     <div className="scrim" onClick={(event) => event.target === event.currentTarget && !busy && closeDialog()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={spec.title}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={spec.title} ref={box} tabIndex={-1} onKeyDown={stayInside}>
         <h3>{spec.title}</h3>
         {spec.body && <div className="sub" style={{ fontSize: 14 }}>{spec.body}</div>}
         {error && <div className="banner d">{error}</div>}
-        <div className={spec.stacked ? "choices" : "row-btns"}>
-          {spec.buttons.map((button) => (
-            <button
-              key={button.label}
-              type="button"
-              disabled={busy}
-              className={clsx("btn", button.kind && button.kind !== "outline" && button.kind, spec.stacked ? "block" : "sm")}
-              onClick={() => void press(button)}
-            >
-              {button.label}
-            </button>
-          ))}
-        </div>
+        {spec.buttons.length > 0 && (
+          <div className={spec.stacked ? "choices" : "row-btns"}>
+            {spec.buttons.map((button) => (
+              <button
+                key={button.label}
+                type="button"
+                disabled={busy}
+                className={clsx("btn", button.kind && button.kind !== "outline" && button.kind, spec.stacked ? "block" : "sm")}
+                onClick={() => void press(button)}
+              >
+                {button.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

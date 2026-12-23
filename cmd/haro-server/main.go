@@ -123,6 +123,8 @@ func run(logger *slog.Logger) error {
 	if deps.accounts.store != nil { // 分账号：按账号的月上限判断，全局的额度提醒、口头提高只给管理员（放行任何调用之前接上）
 		deps.guard.UseAccounts(accounts.BillingAccountOf, deps.accounts.store)
 		deps.accounts.store.SetAnonymousMonthlyCap(money.Of(settings.TerminalMonthlyCap, settings.Currency()))
+		deps.accounts.store.SetDefaultMonthlyCap(money.Of(settings.MemberMonthlyCap, settings.Currency()))
+		logger.Info("没单独定过上限的账号每月最多花多少（管理员不受限）", "cap", money.Of(settings.MemberMonthlyCap, settings.Currency()).String())
 	}
 	kit, err := buildTooling(ctx, settings, catalog, deps, logger, &shutdown)
 	if err != nil {
@@ -222,6 +224,9 @@ func checkClaudeSettings(settings config.ServerSettings) error {
 	if err := llm.ValidateClaudeCacheTTL(settings.CloudLLMCacheTTL); err != nil {
 		return fmt.Errorf("HARO_CLOUD_LLM_CACHE_TTL %w", err)
 	}
+	if err := llm.ValidateClaudeCacheTTL(settings.HardLLMCacheTTL); err != nil {
+		return fmt.Errorf("HARO_HARD_LLM_CACHE_TTL %w", err)
+	}
 	thinkings := []struct{ name, value string }{
 		{"HARO_CLOUD_LLM_THINKING", settings.CloudLLMThinking}, {"HARO_STRONG_LLM_THINKING", settings.StrongLLMThinking},
 	}
@@ -242,6 +247,7 @@ func checkClaudeSettings(settings config.ServerSettings) error {
 	for _, check := range []struct{ name, effort, thinking string }{
 		{"HARO_CLOUD_LLM_EFFORT", settings.CloudLLMEffort, settings.CloudLLMThinking},
 		{"HARO_STRONG_LLM_EFFORT", settings.StrongLLMEffort, settings.StrongLLMThinking},
+		{"HARO_HARD_LLM_EFFORT", settings.HardLLMEffort, llm.ThinkingAdaptive},
 		{"HARO_RESEARCH_EFFORT", settings.ResearchEffort, cmp.Or(settings.ResearchThinking, settings.CloudLLMThinking)},
 		{"HARO_RESEARCH_EFFORT", settings.ResearchEffort, cmp.Or(settings.ResearchThinking, reviewerThinking)},
 	} {
@@ -271,6 +277,7 @@ type cloudModelSpec struct {
 	firstOutputTimeout time.Duration        // 等它开口（说话或调工具）最多多久；0 = 不限
 	requestTimeout     time.Duration        // 整次请求最多多久；0 = 只受调用方的 context 管
 	citable            brain.CitableResults // 不为 nil = 开引用（只对 anthropic 有效）
+	web                llm.WebTool          // 让模型用服务商自己的联网工具（只有 anthropic 有）；空 = 不用
 }
 
 // newCloudChatModel 按 HARO_CLOUD_LLM_API 创建云端的 model：openai = OpenAI 兼容接口（用 client），
@@ -281,7 +288,7 @@ func newCloudChatModel(settings config.ServerSettings, claude *llm.ClaudeAPI, sp
 		return llm.WithRequestTelemetry(llm.NewAnthropicChatModel(llm.AnthropicOptions{API: claude, Model: spec.model,
 			MaxTokens: spec.maxTokens, Effort: spec.effort, Thinking: spec.thinking, MaxRetries: spec.retries,
 			FirstTokenTimeout: spec.firstTokenTimeout, FirstOutputTimeout: spec.firstOutputTimeout, RequestTimeout: spec.requestTimeout,
-			CacheTTL: spec.cacheTTL, Citable: spec.citable}),
+			CacheTTL: spec.cacheTTL, Citable: spec.citable, Web: spec.web}),
 			llm.ProviderAnthropic, spec.model)
 	}
 	return llm.WithRequestTelemetry(llm.NewOpenAIChatModel(llm.OpenAIOptions{BaseURL: settings.CloudLLMURL, Model: spec.model,
@@ -302,6 +309,9 @@ func loadPricing(ctx context.Context, settings config.ServerSettings, client *ht
 	}
 	if settings.StrongLLMModel != "" {
 		cloudModels = append(cloudModels, settings.StrongLLMModel)
+	}
+	if settings.HardLLMModel != "" {
+		cloudModels = append(cloudModels, settings.HardLLMModel)
 	}
 	if len(cloudModels) == 0 {
 		return pricing, nil
@@ -324,18 +334,24 @@ func loadPricing(ctx context.Context, settings config.ServerSettings, client *ht
 	for model, why := range report.Kept {
 		logger.Warn("模型价格目录里这个模型的价用不了：用上次存的", "model", model, "err", why)
 	}
+	var priced []string
 	for _, model := range cloudModels {
 		price, err := catalog.Price(model)
+		if err != nil && model == settings.HardLLMModel && model != settings.CloudLLMModel && model != settings.StrongLLMModel {
+			logger.Error("模型价格目录里没有难题那一档的模型：只关掉这一档，别的照常", "model", model, "url", settings.ModelPricesURL, "err", err)
+			continue
+		}
 		if err != nil {
 			return pricing, fmt.Errorf("模型单价（%s）: %w", settings.ModelPricesURL, err)
 		}
+		priced = append(priced, model)
 		pricing.Models[model] = price
 		logger.Info("模型单价（每百万 token 的美元价，来自模型价格目录）", "model", model, "provider", catalog.Provider,
 			"input", price.InputUSDPerMillion, "output", price.OutputUSDPerMillion, "cache_read", price.CacheReadUSDPerMillion,
 			"cache_write", price.CacheWriteUSDPerMillion, "tiers", len(price.Tiers), "fetched_at", catalog.FetchedAt)
 	}
 	pricing.Updates = &spending.PriceUpdates{}
-	refresher := &priceRefresher{client: client, url: settings.ModelPricesURL, cache: settings.ModelPricesCache, models: cloudModels,
+	refresher := &priceRefresher{client: client, url: settings.ModelPricesURL, cache: settings.ModelPricesCache, models: priced,
 		current: catalog, updates: pricing.Updates, logger: logger}
 	go refresher.run(ctx) // 之后每天重拉一次，随 ctx 结束
 	return pricing, nil
@@ -455,7 +471,7 @@ func buildBrainOptions(settings config.ServerSettings) (brain.Options, error) {
 	options := brain.Options{MaxHistoryTurn: settings.MaxHistoryTurn, CompactContextTokens: settings.CompactContextTokens,
 		IdleCompactAfter:    settings.IdleCompactAfter,
 		ConfirmationTimeout: settings.ConfirmationTimeout, ToolTimeout: settings.ToolTimeout, Phrases: phrases,
-		MonthlyRaise: money.Of(settings.MonthlyRaise, settings.Currency())}
+		HardThinkingLimit: settings.HardLLMOutputTimeout, MonthlyRaise: money.Of(settings.MonthlyRaise, settings.Currency())}
 	if settings.PersonasDir == "" {
 		return options, nil
 	}

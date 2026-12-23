@@ -39,9 +39,14 @@ const (
 	RecipientWebSearch  = "web_search"  // 联网搜索、读网页
 	RecipientWeather    = "weather"     // 天气、定位
 	RecipientPublicData = "public_data" // 只下载公开数据（汇率、模型价格表）
+	// RecipientModelRetention 接着云端模型那一段：难题那一档的模型，服务商留多久（配了那一档才有）
+	RecipientModelRetention = "model_retention"
+	// RecipientModelWebSearch 是每天的搜索次数用完以后由云端模型的服务商自己搜（开着才有）
+	RecipientModelWebSearch = "model_web_search"
 )
 
-var recipientKinds = []string{RecipientLogin, RecipientModel, RecipientWebSearch, RecipientWeather, RecipientPublicData}
+var recipientKinds = []string{RecipientLogin, RecipientModel, RecipientWebSearch, RecipientWeather, RecipientPublicData,
+	RecipientModelRetention, RecipientModelWebSearch}
 
 // PrivacyFacts 是隐私政策里照实际设置写的事（由组装服务端的地方按设置给出）。
 type PrivacyFacts struct {

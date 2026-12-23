@@ -23,7 +23,14 @@ export function ResearchCardView({ research, conversationId }: { research: Resea
           <FlaskConical size={16} aria-hidden />
           {t("title")}
         </span>
-        {task ? <Tag tone={researchTone[task.status] ?? "neutral"}>{task.status_label}</Tag> : <Spinner />}
+        {task ? (
+          <span className="hstack">
+            {task.depth_label && <Tag>{task.depth_label}</Tag>}
+            <Tag tone={researchTone[task.status] ?? "neutral"}>{task.status_label}</Tag>
+          </span>
+        ) : (
+          <Spinner />
+        )}
       </div>
       <div className="b">{research.question}</div>
       {task && (
@@ -35,7 +42,7 @@ export function ResearchCardView({ research, conversationId }: { research: Resea
               <Markdown text={task.conclusion} />
             </div>
           )}
-          {task.stop_reason && !task.conclusion && <div className="cap">{task.stop_reason}</div>}
+          {task.stop_reason && <div className="cap">{task.stop_reason}</div>}
           <ResearchActions task={task} follow={() => useChat.getState().follow(conversationId, research)} />
         </>
       )}

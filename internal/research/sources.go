@@ -1,6 +1,7 @@
 package research
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -36,16 +37,22 @@ type sourceNote struct {
 	url            string // 搜索结果给的写法（第一次的）：要打开、要写进来源的都用它，不用模型写的那份
 	title, snippet string // 搜索结果里的
 	content        string // 读到的正文（已截到每页的上限）
+	order          int    // 第几个拿到的（从 1 起）
+	changed        int    // 什么时候变过（同一次查找拿到的是同一个数）：看哪些是之后新拿到的
 }
 
 // addHits 记下搜索结果：同一个网址的标题、摘要留第一次的（读到的正文另记，优先用）。
 func (n sourceNotes) addHits(hits []SearchHit) {
+	at := n.latest() + 1
 	for _, hit := range hits {
 		key := webaddress.Key(hit.URL)
 		if key == "" {
 			continue
 		}
-		note := n[key]
+		note, known := n[key]
+		if !known {
+			note.order, note.changed = len(n)+1, at
+		}
 		if note.url == "" {
 			note.url = strings.TrimSpace(hit.URL)
 		}
@@ -61,18 +68,68 @@ func (n sourceNotes) addHits(hits []SearchHit) {
 
 // addPages 记下读到的正文（没读到的那页不记）。
 func (n sourceNotes) addPages(pages []Page) {
+	at := n.latest() + 1
 	for _, page := range pages {
 		key := webaddress.Key(page.URL)
 		if key == "" || page.Error != "" || strings.TrimSpace(page.Content) == "" {
 			continue
 		}
-		note := n[key]
+		note, known := n[key]
+		if !known {
+			note.order = len(n) + 1
+		}
 		if note.url == "" {
 			note.url = strings.TrimSpace(page.URL)
 		}
-		note.content = page.Content
+		note.content, note.changed = page.Content, at
 		n[key] = note
 	}
+}
+
+// latest 是最近一次变动的那个数（没有时为 0）。
+func (n sourceNotes) latest() int {
+	latest := 0
+	for _, note := range n {
+		latest = max(latest, note.changed)
+	}
+	return latest
+}
+
+// after 是 since 之后变过的，照拿到的先后。
+func (n sourceNotes) after(since int) []sourceNote {
+	var notes []sourceNote
+	for _, note := range n {
+		if note.changed > since {
+			notes = append(notes, note)
+		}
+	}
+	slices.SortFunc(notes, func(a, b sourceNote) int { return cmp.Compare(a.order, b.order) })
+	return notes
+}
+
+// load 放回上次存下的资料。
+func (n sourceNotes) load(notes []Note) {
+	for _, note := range notes {
+		n[webaddress.Key(note.URL)] = sourceNote{url: note.URL, title: note.Title, snippet: note.Snippet, content: note.Content,
+			order: len(n) + 1, changed: 1}
+	}
+}
+
+// ranked 是 since 之后变过的资料的网址，按写结论时要看的先后：先是列出的（listed），再是读过正文的，最后是只有摘要的。
+func (n sourceNotes) ranked(listed []string, since int) []string {
+	first, _ := n.obtained(listed)
+	var read, glanced []string
+	for _, note := range n.after(since) {
+		switch {
+		case slices.Contains(first, note.url):
+		case note.content != "":
+			read = append(read, note.url)
+		default:
+			glanced = append(glanced, note.url)
+		}
+	}
+	first = slices.DeleteFunc(first, func(url string) bool { return n[webaddress.Key(url)].changed <= since })
+	return slices.Concat(first, read, glanced)
 }
 
 // obtained 是模型列的网址里调查时真的拿到过的（搜索结果给过、读过），按搜索结果给的写法、模型列的顺序，同一个只留一次；
@@ -111,12 +168,12 @@ type sourceExcerpt struct {
 	Note    string `json:"note,omitempty"` // 没拿到内容、超出总长没附上、截短了
 }
 
-// excerptsFor 是草稿列出的来源的摘录（按草稿列的顺序，同一个网址只给一次）：每个最多 maxExcerptRunes 字，一共最多
-// maxReviewSourceRunes 字；调查时没拿到内容的、放不下的写明。
-func (n sourceNotes) excerptsFor(urls []string) []sourceExcerpt {
+// excerptsFor 是这几个来源的摘录（按给的顺序，同一个网址只给一次）：每个最多 maxExcerptRunes 字，一共最多 total 字；
+// 调查时没拿到内容的、放不下的写明。
+func (n sourceNotes) excerptsFor(urls []string, total int) []sourceExcerpt {
 	excerpts := []sourceExcerpt{}
 	seen := map[string]bool{}
-	remaining := maxReviewSourceRunes
+	remaining := total
 	for _, raw := range urls {
 		key := webaddress.Key(raw)
 		if key == "" || seen[key] {

@@ -1,6 +1,7 @@
 package conversationstore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -24,8 +25,9 @@ type Thread struct {
 	Incognito  bool
 	CreatedAt  time.Time
 	DeletedAt  *time.Time
-	UpdatedAt  time.Time // 最近一轮的时间（还没有轮次时是建的时间）
-	LastText   string    // 最近一轮 haro 的回答（列表里显示一行）
+	UpdatedAt  time.Time        // 最近一轮的时间（还没有轮次时是建的时间）
+	LastText   string           // 最近一轮 haro 的回答（列表里显示一行）
+	Tier       brain.AnswerTier // 这条对话用哪一档；没选过的是平常的
 }
 
 // CreateThread 给这个人建一条新的对话。
@@ -59,7 +61,7 @@ func (s *SQLiteStore) Threads(ctx context.Context, person string, withDeleted bo
 }
 
 func (s *SQLiteStore) threads(ctx context.Context, where string, args ...any) ([]Thread, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT h.person, h.thread, h.title, h.incognito, h.created_at, h.deleted_at,
+	rows, err := s.db.QueryContext(ctx, `SELECT h.person, h.thread, h.title, h.incognito, h.created_at, h.deleted_at, h.tier,
 		COALESCE((SELECT MAX(t.at) FROM transcript t WHERE t.person = h.person AND t.thread = h.thread), h.created_at) AS updated,
 		(SELECT t.messages FROM transcript t WHERE t.person = h.person AND t.thread = h.thread ORDER BY t.seq DESC LIMIT 1)
 		FROM threads h`+where, args...)
@@ -73,9 +75,10 @@ func (s *SQLiteStore) threads(ctx context.Context, where string, args ...any) ([
 		var created, updated int64
 		var deleted sql.NullInt64
 		var last sql.NullString
-		if err := rows.Scan(&thread.Person, &thread.ID, &thread.Title, &thread.Incognito, &created, &deleted, &updated, &last); err != nil {
+		if err := rows.Scan(&thread.Person, &thread.ID, &thread.Title, &thread.Incognito, &created, &deleted, &thread.Tier, &updated, &last); err != nil {
 			return nil, fmt.Errorf("读对话: %w", err)
 		}
+		thread.Tier = cmp.Or(thread.Tier, brain.TierDaily)
 		thread.CreatedAt, thread.UpdatedAt = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
 		if deleted.Valid {
 			at := time.Unix(deleted.Int64, 0).UTC()
@@ -107,6 +110,11 @@ func lastAnswer(data string) string {
 // SetThreadTitle 给一条对话起标题。
 func (s *SQLiteStore) SetThreadTitle(ctx context.Context, person, id, title string) error {
 	return updateThread(ctx, s.db, `UPDATE threads SET title = ? WHERE person = ? AND thread = ?`, title, person, id)
+}
+
+// SetThreadTier 定一条对话用哪一档。
+func (s *SQLiteStore) SetThreadTier(ctx context.Context, person, id string, tier brain.AnswerTier) error {
+	return updateThread(ctx, s.db, `UPDATE threads SET tier = ? WHERE person = ? AND thread = ? AND deleted_at IS NULL`, tier, person, id)
 }
 
 // DeleteThread 删一条对话（软删除：能恢复），里面还在等确认的操作一起作废（恢复以后也不再等）。
@@ -157,8 +165,9 @@ type RecordedTurn struct {
 	Ending          brain.TurnEnding // 怎么结束的；空 = 不知道
 	// AnsweredAt：回答换过（重新回答、接着写）时，现在这份是什么时候定下的；零值 = 没换过
 	AnsweredAt time.Time
-	Continued  int // 接着写过几次
-	Versions   int // 留着几份换掉的回答
+	Tier       brain.AnswerTier // 哪一档答的；空 = 不知道
+	Continued  int              // 接着写过几次
+	Versions   int              // 留着几份换掉的回答
 }
 
 // ThreadTurns 往前翻一条对话的完整记录：编号小于 before 的最近 limit 轮（before 为 0 = 从最新的开始），旧的在前。
@@ -181,7 +190,7 @@ func (s *SQLiteStore) ThreadTurnsAfter(ctx context.Context, person, thread strin
 }
 
 // recordedTurnsQuery 是 recordedTurns 要的那几列。
-const recordedTurnsQuery = `SELECT seq, at, messages, via, terminal_id, ending, answered_at, continued,
+const recordedTurnsQuery = `SELECT seq, at, messages, via, terminal_id, ending, answered_at, continued, tier,
 	(SELECT COUNT(*) FROM turn_versions v WHERE v.person = transcript.person AND v.seq = transcript.seq) FROM transcript`
 
 // recordedTurns 读 query 查出的几轮（用 recordedTurnsQuery 开头），照查出的顺序。
@@ -197,7 +206,7 @@ func (s *SQLiteStore) recordedTurns(ctx context.Context, person, query string, a
 		var at sql.NullInt64
 		var data string
 		var answer answerColumns
-		if err := rows.Scan(&turn.Seq, &at, &data, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Versions); err != nil {
+		if err := rows.Scan(&turn.Seq, &at, &data, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Tier, &turn.Versions); err != nil {
 			return nil, fmt.Errorf("读对话记录: %w", err)
 		}
 		turn.AnsweredAt, _ = answer.values()

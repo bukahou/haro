@@ -2,7 +2,9 @@ package appserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -20,7 +22,7 @@ const (
 	continuePattern   = "POST " + PathPrefix + "conversations/{conversationId}/turns/{seq}/continue"
 )
 
-// reviseTurn 是「重新回答」「接着写」：核对能不能换，能就把新的回答以 Server-Sent Events 写回去。请求体（重新回答的选项）现在没有可选的，不读。
+// reviseTurn 是「重新回答」「接着写」：核对能不能换，能就把新的回答以 Server-Sent Events 写回去。重新回答的请求体可以不带；写了 tier 的换那一档答，接着写总是照这一轮原来的。
 func (s *Server) reviseTurn(kind brain.RevisionKind) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		account, ok := s.bearerAccount(w, r)
@@ -36,8 +38,18 @@ func (s *Server) reviseTurn(kind brain.RevisionKind) http.Handler {
 			s.writeProblem(w, r, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
 			return
 		}
+		var options appapi.RegenerateTurn
+		if err := json.NewDecoder(r.Body).Decode(&options); err != nil && !errors.Is(err, io.EOF) && kind == brain.Regenerate {
+			s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "JSON"})
+			return
+		}
+		tier, known := tierOf(options.Tier)
+		if !known {
+			_ = s.unknownTier(r.Context()).write(w)
+			return
+		}
 		thread, language := threadOf(r.PathValue("conversationId")), s.languageOf(r.Context())
-		turn, err := s.opts.Chat.Revise(r.Context(), speakerOf(account), thread, brain.RevisionRequest{Kind: kind, Seq: seq}, language)
+		turn, err := s.opts.Chat.Revise(r.Context(), speakerOf(account), thread, brain.RevisionRequest{Kind: kind, Seq: seq}, tier, language)
 		var blocked *brain.RevisionError
 		switch {
 		case errors.As(err, &blocked):
@@ -50,6 +62,10 @@ func (s *Server) reviseTurn(kind brain.RevisionKind) http.Handler {
 			s.writeProblem(w, r, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
 			return
 		case err != nil:
+			if reply := s.tierProblem(r.Context(), err); reply != nil {
+				_ = reply.write(w)
+				return
+			}
 			s.logger.Error("换一轮的回答出错", "kind", kind, "err", err)
 			s.writeProblem(w, r, http.StatusInternalServerError, appapi.ErrorCodeInternal, nil)
 			return
@@ -116,6 +132,7 @@ func (s *Server) ListTurnVersions(ctx context.Context, request appapi.ListTurnVe
 		item := appapi.TurnVersion{Version: version.Version, Reply: writer.replyBlocks(ctx, thread, brain.ViaApp, version.Messages),
 			CostLabel: s.costLabel(ctx, account, version.Cost)}
 		item.Ending, item.EndingNote = writer.ending(version.Ending)
+		item.Tier, item.TierLabel = s.tierLabels(s.languageOf(ctx), version.Tier)
 		if !version.At.IsZero() {
 			at := version.At
 			item.At = &at

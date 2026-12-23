@@ -54,6 +54,7 @@ import (
 	"github.com/bukahou/haro/internal/pricecatalog"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
+	"github.com/bukahou/haro/internal/tools"
 )
 
 // 组的名字（报告里也用）。
@@ -269,7 +270,7 @@ func runResearchCase(shared researchShared, settings config.ServerSettings, arm 
 		pricing: shared.pricing, ledger: recorded, guard: spending.NewGuard(recorded, spending.Limits{}, money.SameCurrencyOnly{}, logger), logger: logger}
 	searcher := connectWebSearch(settings, &http.Client{}, logger)
 	defer searcher.Close()
-	runner, stop, err := startResearch(ctx, settings, assembly, searcher, logger)
+	runner, stop, err := startResearch(ctx, settings, assembly, searcher, &tools.SearchOutage{}, logger)
 	if err != nil {
 		run.Error = err.Error()
 		return run
@@ -281,14 +282,14 @@ func runResearchCase(shared researchShared, settings config.ServerSettings, arm 
 	finished := make(chan research.Task, 1)
 	runner.OnFinished(func(task research.Task) { finished <- task })
 	started := time.Now()
-	if _, _, err := runner.Start(ctx, speaker, testCase.Question); err != nil {
+	if _, _, err := runner.Start(ctx, speaker, testCase.Question, research.DepthNormal); err != nil {
 		run.Error = err.Error()
 		return run
 	}
 	select {
 	case task := <-finished:
 		run.Status, run.Conclusion, run.Sources, run.StopReason = string(task.Status), task.Conclusion, task.Sources, task.StopReason
-	case <-time.After(runner.LongestWait() + time.Minute):
+	case <-time.After(runner.LongestWait(research.DepthNormal) + time.Minute):
 		run.Error = "超过最长等待还没结束"
 	}
 	run.ElapsedMs = time.Since(started).Milliseconds()

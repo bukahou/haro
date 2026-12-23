@@ -28,6 +28,9 @@ type TextInput struct {
 	Decision *Decision
 	// Revision：主人点了「重新回答」「接着写」（Text 留空）：换那一轮的回答，不加新的一轮。带的图片是当时那句的
 	Revision *RevisionRequest
+	// Tier：这一句用哪一档回答；空 = 平常的那档，换一轮的回答时是那一轮用过的那档。用不了难题时 SubmitText 返回为什么（见 TierGate），
+	// ⛔ 不换成平常的悄悄答
+	Tier AnswerTier
 }
 
 // SubmitText 是打字会话收到的一句话。回答经 Events() 发出（文字，不合成语音）。同一时间只答一句：
@@ -55,9 +58,21 @@ func (s *Session) SubmitText(input TextInput) error {
 		text, input.Attachment = revising.previous.question()
 		input.Lookup = revising.previous.lookup()
 	}
+	tier := input.Tier
+	if tier == "" && revising != nil {
+		tier = revising.previous.Tier
+	}
+	if tier == TierHard {
+		if err := s.useHardTier(input.Person); err != nil {
+			if revising != nil {
+				s.currentConversation().endRevision(noOpenTurn)
+			}
+			return err
+		}
+	}
 	job := &transcriptionJob{item: fmt.Sprintf("text-%d", textItems.Add(1)), done: done, text: text, started: time.Now(),
 		speaker: input.Person, speakerChecked: true, language: input.Language, image: input.Image, attachment: input.Attachment,
-		lookup: input.Lookup, decision: input.Decision, revision: revising}
+		lookup: input.Lookup, decision: input.Decision, revision: revising, tier: tier}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cancelResponse != nil {
@@ -68,6 +83,21 @@ func (s *Session) SubmitText(input TextInput) error {
 	}
 	s.transcription = job
 	return s.startResponseLocked()
+}
+
+// useHardTier 核对这个人现在能不能用难题那档，能就让这个会话用它（打字会话只答一句）；不能时返回为什么。
+func (s *Session) useHardTier(person string) error {
+	if s.parts.HardGate == nil {
+		return &TierError{Block: TierClosed}
+	}
+	if err := s.parts.HardGate.AllowHard(s.lifetime, person); err != nil {
+		return err
+	}
+	if s.parts.Hard == nil {
+		return &TierError{Block: TierClosed}
+	}
+	s.parts.Handoff = Handoff{} // 它就是最强的一档：没有更强的可以交，也不能换成别的模型答
+	return nil
 }
 
 // lookUp 先替模型查好主人接着问的那样东西（TextInput.Lookup），记成这一轮的一次工具往来。这时没有这个工具、它不是只读的，就不查：

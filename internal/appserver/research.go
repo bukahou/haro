@@ -5,17 +5,18 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/research"
 )
 
-// 后台调查：最近的几个、一个的结论和来源；在查的查到哪一步、取消、补一句条件；接着它问（sendMessage 的 research_task_id）。
+// 后台调查：最近的几个、一个的结论和来源；在查的查到哪一步、取消、补一句条件、换成仔细的；接着它问（sendMessage 的 research_task_id）。
 
 // researchRefreshSeconds 是 App 正显示着一个在查的调查时隔几秒再取一次。定值：一步一般几秒到十几秒，再密也看不出新东西
 const researchRefreshSeconds = 4
 
-func (s *Server) researchTaskOf(ctx context.Context, task research.Task) appapi.ResearchTask {
+func (s *Server) researchTaskOf(ctx context.Context, account accounts.Account, task research.Task) appapi.ResearchTask {
 	language := s.languageOf(ctx)
 	reply := appapi.ResearchTask{TaskId: task.ID, Question: task.Question, Status: appapi.ResearchStatus(task.Status),
 		StatusLabel: s.texts.say(language, "research."+string(task.Status), nil), Conclusion: optional(task.Conclusion),
@@ -29,6 +30,10 @@ func (s *Server) researchTaskOf(ctx context.Context, task research.Task) appapi.
 		sources = append(sources, webSource(title, source))
 	}
 	reply.Conditions, reply.SourceList = &conditions, &sources
+	reply.Depth = new(string(task.Depth))
+	if task.Depth == research.DepthCareful {
+		reply.DepthLabel = optional(s.texts.say(language, "research.depth.careful", nil))
+	}
 	if task.Status.Finished() || task.Progress == nil {
 		return reply
 	}
@@ -38,7 +43,72 @@ func (s *Server) researchTaskOf(ctx context.Context, task research.Task) appapi.
 	if task.ConditionBlock != "" {
 		reply.AddCondition.Reason = optional(s.conditionReason(language, task.ConditionBlock))
 	}
+	reply.Estimate = optional(s.opts.Research.Estimate(language, task.Depth))
+	reply.ChangeDepth = s.depthOption(ctx, account, task)
 	return reply
+}
+
+// depthOption 是在排队、在查的调查能换成另一种的那个按钮；不是管理员、没有仔细的那种时为 nil（不显示）。
+func (s *Server) depthOption(ctx context.Context, account accounts.Account, task research.Task) *appapi.ResearchDepthOption {
+	if account.Role != accounts.RoleAdmin || !s.opts.Research.CarefulOffered() {
+		return nil
+	}
+	language, to := s.languageOf(ctx), research.DepthCareful
+	if task.Depth == research.DepthCareful {
+		to = research.DepthNormal
+	}
+	option := &appapi.ResearchDepthOption{To: string(to), Label: s.texts.say(language, "research.depth.to_"+string(to), nil),
+		Note: s.opts.Research.Estimate(language, to), Available: true}
+	var refused *research.DepthError
+	switch {
+	case task.ConditionBlock == research.ConditionFinished, task.ConditionBlock == research.ConditionConcluding:
+		option.Available, option.Reason = false, optional(s.texts.say(language, "research.depth."+string(task.ConditionBlock), nil))
+	case to == research.DepthCareful && errors.As(s.opts.Research.AllowCareful(brain.WithLanguage(ctx, language), account.OwnerPerson), &refused):
+		option.Available, option.Reason = false, optional(refused.Said())
+	}
+	return option
+}
+
+// ChangeResearchDepth 实现 appapi.StrictServerInterface。
+func (s *Server) ChangeResearchDepth(ctx context.Context, request appapi.ChangeResearchDepthRequestObject) (appapi.ChangeResearchDepthResponseObject, error) {
+	account, denied := s.me(ctx)
+	if denied != nil {
+		return *denied, nil
+	}
+	if s.opts.Research == nil {
+		return s.absent(ctx, appapi.UnavailableFeatureResearch), nil
+	}
+	if request.TaskId <= 0 {
+		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil), nil
+	}
+	ctx = brain.WithLanguage(ctx, s.languageOf(ctx))
+	_, err := s.opts.Research.ChangeDepth(ctx, account.OwnerPerson, request.TaskId, research.Depth(request.Body.Depth))
+	var late *research.DepthLateError
+	var refused *research.DepthError
+	switch {
+	case errors.Is(err, research.ErrTaskNotFound):
+		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil), nil
+	case errors.As(err, &late):
+		return s.conflict(ctx, s.texts.say(s.languageOf(ctx), "research.depth."+string(late.Block), nil)), nil
+	case errors.As(err, &refused):
+		reply := s.tierProblem(ctx, err)
+		if reply == nil { // 说不清是哪一类的：照用不了说
+			problem := s.fail(ctx, http.StatusConflict, appapi.ErrorCodeHardUnavailable, nil)
+			reply = &problem
+		}
+		said := refused.Said()
+		reply.problem.Detail = &said
+		return *reply, nil
+	case errors.Is(err, brain.ErrInvalidArguments): // 不认得的一种：⛔ 不当成普通的
+		return s.invalid(ctx, fieldIssue{pointer: []string{"depth"}, rule: "invalid"}), nil
+	case err != nil:
+		return s.internalError(ctx, "换调查的查法", err), nil
+	}
+	task, err := s.opts.Research.Task(ctx, account.OwnerPerson, request.TaskId)
+	if err != nil {
+		return s.internalError(ctx, "读换了查法的调查", err), nil
+	}
+	return appapi.ChangeResearchDepth200JSONResponse(s.researchTaskOf(ctx, account, task)), nil
 }
 
 // ListResearchTasks 实现 appapi.StrictServerInterface。
@@ -56,7 +126,7 @@ func (s *Server) ListResearchTasks(ctx context.Context, _ appapi.ListResearchTas
 	}
 	out := appapi.ListResearchTasks200JSONResponse{}
 	for _, task := range tasks {
-		out = append(out, s.researchTaskOf(ctx, task))
+		out = append(out, s.researchTaskOf(ctx, account, task))
 	}
 	return out, nil
 }
@@ -77,7 +147,7 @@ func (s *Server) GetResearchTask(ctx context.Context, request appapi.GetResearch
 	case err != nil:
 		return s.internalError(ctx, "读调查", err), nil
 	}
-	return appapi.GetResearchTask200JSONResponse(s.researchTaskOf(ctx, task)), nil
+	return appapi.GetResearchTask200JSONResponse(s.researchTaskOf(ctx, account, task)), nil
 }
 
 // conditionReason 是现在补不了条件的原因。
@@ -107,7 +177,7 @@ func (s *Server) CancelResearchTask(ctx context.Context, request appapi.CancelRe
 	case err != nil:
 		return s.internalError(ctx, "取消调查", err), nil
 	}
-	return appapi.CancelResearchTask200JSONResponse(s.researchTaskOf(ctx, task)), nil
+	return appapi.CancelResearchTask200JSONResponse(s.researchTaskOf(ctx, account, task)), nil
 }
 
 // AddResearchCondition 实现 appapi.StrictServerInterface。
@@ -139,7 +209,7 @@ func (s *Server) AddResearchCondition(ctx context.Context, request appapi.AddRes
 	if err != nil {
 		return s.internalError(ctx, "读补了条件的调查", err), nil
 	}
-	return appapi.AddResearchCondition200JSONResponse(s.researchTaskOf(ctx, task)), nil
+	return appapi.AddResearchCondition200JSONResponse(s.researchTaskOf(ctx, account, task)), nil
 }
 
 // askedResearch 是这一句接着哪个调查问的：先取出它的结论和来源（和对话里的模型自己取时同一个工具）。没带时为 nil。

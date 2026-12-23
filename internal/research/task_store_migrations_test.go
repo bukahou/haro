@@ -39,7 +39,7 @@ func TestOpenTaskStoreKeepsPreMigrationDB(t *testing.T) {
 		!slices.Equal(task.Sources, []string{"https://example.com/a"}) || !task.Reported {
 		t.Errorf("原来的任务应都在：%+v %v", task, err)
 	}
-	if task, err := store.Create(ctx, "owner", "新的问题"); err != nil || task.ID != 2 {
+	if task, err := store.Create(ctx, NewTask{Person: "owner", Question: "新的问题"}); err != nil || task.ID != 2 {
 		t.Errorf("新任务的编号应接着排：%+v %v", task, err)
 	}
 	store.Close()
@@ -50,8 +50,8 @@ func TestOpenTaskStoreKeepsPreMigrationDB(t *testing.T) {
 	}
 	defer store.Close()
 	var version int64
-	if err := store.(*sqliteTaskStore).db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil || version != 3 {
-		t.Errorf("应升到第 3 版：%d %v", version, err)
+	if err := store.(*sqliteTaskStore).db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil || version != 4 {
+		t.Errorf("应升到第 4 版：%d %v", version, err)
 	}
 	if task, err := store.Get(ctx, 2); err != nil || task.Question != "新的问题" {
 		t.Errorf("再打开后任务照旧：%+v %v", task, err)
@@ -91,7 +91,7 @@ func TestSourcesMigrateToJSON(t *testing.T) {
 	if task, err := store.Get(ctx, 2); err != nil || len(task.Sources) != 0 {
 		t.Errorf("没有来源的是空的：%q %v", task.Sources, err)
 	}
-	if task, err := store.Create(ctx, "主人", "新的问题"); err != nil || len(task.Sources) != 0 {
+	if task, err := store.Create(ctx, NewTask{Person: "主人", Question: "新的问题"}); err != nil || len(task.Sources) != 0 {
 		t.Errorf("新建的任务没有来源：%+v %v", task, err)
 	}
 }
@@ -105,7 +105,7 @@ func TestEraseTasksOfPerson(t *testing.T) {
 	}
 	defer store.Close()
 	for _, person := range []string{"走的人", "别人"} {
-		if _, err := store.Create(ctx, person, "查一下猫粮"); err != nil {
+		if _, err := store.Create(ctx, NewTask{Person: person, Question: "查一下猫粮"}); err != nil {
 			t.Fatal(err)
 		}
 	}

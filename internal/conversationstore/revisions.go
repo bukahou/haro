@@ -71,8 +71,8 @@ func (s *SQLiteStore) ReviseTurn(record brain.ConversationRecord, seq int, previ
 	}
 	// 普通的保存只在同一轮的说法变短时改记录，不改这几项；换了一份回答，照新的写
 	answer := answerColumnsOf(revised.AnsweredAt, revised.Cost)
-	if _, err := tx.ExecContext(ctx, `UPDATE transcript SET outside_seen = ?, ending = ?, cost_micros = ?, cost_currency = ?, continued = ?
-		WHERE person = ? AND seq = ?`, revised.OutsideSeen, revised.Ending, answer.micros, answer.currency, revised.Continued, record.Person, seq); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE transcript SET outside_seen = ?, ending = ?, cost_micros = ?, cost_currency = ?, continued = ?, tier = ?
+		WHERE person = ? AND seq = ?`, revised.OutsideSeen, revised.Ending, answer.micros, answer.currency, revised.Continued, revised.Tier, record.Person, seq); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM transcript_vectors WHERE person = ? AND seq = ?`, record.Person, seq); err != nil {
@@ -96,9 +96,9 @@ func archiveAnswer(ctx context.Context, tx *sql.Tx, person string, seq int, prev
 		at = previous.At
 	}
 	answer := answerColumnsOf(at, previous.Cost)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO turn_versions (person, seq, version, at, messages, ending, outside_seen, cost_micros, cost_currency)
-		SELECT ?, ?, COALESCE(MAX(version), 0) + 1, ?, ?, ?, ?, ?, ? FROM turn_versions WHERE person = ? AND seq = ?`,
-		person, seq, answer.at, string(messages), previous.Ending, previous.OutsideSeen, answer.micros, answer.currency, person, seq); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO turn_versions (person, seq, version, at, messages, ending, outside_seen, cost_micros, cost_currency, tier)
+		SELECT ?, ?, COALESCE(MAX(version), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM turn_versions WHERE person = ? AND seq = ?`,
+		person, seq, answer.at, string(messages), previous.Ending, previous.OutsideSeen, answer.micros, answer.currency, previous.Tier, person, seq); err != nil {
 		return fmt.Errorf("存换掉的回答: %w", err)
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM turn_versions WHERE person = ? AND seq = ? AND version NOT IN
@@ -113,7 +113,8 @@ type TurnVersion struct {
 	At       time.Time // 什么时候答的；零值 = 不知道
 	Messages []brain.ChatMessage
 	Ending   brain.TurnEnding
-	Cost     *money.Amount // nil = 不知道
+	Cost     *money.Amount    // nil = 不知道
+	Tier     brain.AnswerTier // 哪一档答的；空 = 不知道
 }
 
 // TurnVersions 是一轮换掉了的回答，旧的在前；没有这一轮（不在这条对话里）时 found 是 false。
@@ -122,7 +123,7 @@ func (s *SQLiteStore) TurnVersions(ctx context.Context, person, thread string, s
 		person, thread, seq).Scan(&found); err != nil || !found {
 		return nil, false, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT version, at, messages, ending, cost_micros, cost_currency FROM turn_versions
+	rows, err := s.db.QueryContext(ctx, `SELECT version, at, messages, ending, cost_micros, cost_currency, tier FROM turn_versions
 		WHERE person = ? AND seq = ? ORDER BY version`, person, seq)
 	if err != nil {
 		return nil, true, fmt.Errorf("读换掉的回答: %w", err)
@@ -132,7 +133,7 @@ func (s *SQLiteStore) TurnVersions(ctx context.Context, person, thread string, s
 		var version TurnVersion
 		var answer answerColumns
 		var data string
-		if err := rows.Scan(&version.Version, &answer.at, &data, &version.Ending, &answer.micros, &answer.currency); err != nil {
+		if err := rows.Scan(&version.Version, &answer.at, &data, &version.Ending, &answer.micros, &answer.currency, &version.Tier); err != nil {
 			return nil, true, fmt.Errorf("读换掉的回答: %w", err)
 		}
 		version.At, version.Cost = answer.values()

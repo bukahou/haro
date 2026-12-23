@@ -3,8 +3,8 @@
 // 对话列表（侧栏、手机的聊天页共用一份）：读一次，之后新建 / 删除 / 答完一轮时更新或重新读。
 import { create } from "zustand";
 
-import { listConversations } from "@/api/generated/conversations/conversations";
-import type { Conversation } from "@/api/generated/model";
+import { listConversations, updateConversation } from "@/api/generated/conversations/conversations";
+import type { AnswerTier, Conversation } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
 
 interface ConversationsState {
@@ -13,6 +13,7 @@ interface ConversationsState {
   load: () => Promise<void>;
   upsert: (conversation: Conversation) => void;
   remove: (conversationId: string) => void;
+  changeTier: (conversationId: string, tier: AnswerTier) => Promise<void>; // 这条对话以后用哪一档；换不成的抛错
 }
 
 export const useConversations = create<ConversationsState>((set) => ({
@@ -33,5 +34,9 @@ export const useConversations = create<ConversationsState>((set) => ({
       const chats = rest.filter((item) => item.kind !== "voice");
       return { list: conversation.kind === "voice" ? [conversation, ...chats] : [...voice, conversation, ...chats] };
     }),
+  changeTier: async (conversationId, tier) => {
+    const changed = await updateConversation(conversationId, { tier });
+    set((state) => ({ list: state.list && state.list.map((item) => (item.conversation_id === conversationId ? changed : item)) })); // 留在原来的位置
+  },
   remove: (conversationId) => set((state) => ({ list: (state.list ?? []).filter((item) => item.conversation_id !== conversationId) })),
 }));

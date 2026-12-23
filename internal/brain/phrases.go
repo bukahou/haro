@@ -18,11 +18,15 @@ const (
 	PhraseOverMonthlyBudget = "over_monthly_budget" // {spent} {limit}：每月总费用到上限
 	PhraseOverResearchDaily = "over_research_daily" // {spent} {limit}：今天的调查到上限
 	PhraseOverSearchDaily   = "over_search_daily"   // {used} {limit}：今天的搜索到上限
+	PhraseReadUnusable      = "read_unusable"       // 同上，读网页用不了（搜索还能用）
+	PhraseSearchUnusable    = "search_unusable"     // 免费的用完了，按钱算的也用不了
 	PhraseLedgerUnavailable = "ledger_unavailable"  // 读不出费用账本
 	PhraseRefused           = "refused"             // 模型拒绝回答
 	PhraseNoAnswer          = "no_answer"           // 模型一个字都没说就结束了
+	PhraseNoAnswerTooLong   = "no_answer_too_long"  // 同上，输出上限都用在想上了：再说一次多半也一样
 	PhraseNoAnswerDone      = "no_answer_done"      // 同上，但这一轮调用过工具
 	PhraseModelUnavailable  = "model_unavailable"   // {time}：连不上云端的模型（最低能力：说明状态，顺带报时）
+	PhraseThinkingTimeout   = "thinking_timeout"    // 想得太久还没开口，先停下了
 	PhraseModelRefused      = "model_refused"       // 模型服务不收请求：再说一次也没用，要看账户、设置
 	PhraseAnswerFailed      = "answer_failed"       // 模型出了别的错：没能答完（可能已经说了一半）
 	// {spent} {limit} {raise}：每月总费用到上限，可以口头临时提高 {raise} 日元
@@ -47,6 +51,17 @@ const (
 	PhraseSpanPair    = "span_pair"
 	// {spent} {limit}：这个账号这个月的费用到了管理员给它定的上限（不能口头提高）
 	PhraseOverAccountMonthly = "over_account_monthly"
+	// 难题那一档：{spent} {limit} 到上限；不是管理员；没开、核对没过；连不上；{minutes} 想得太久；想完了没写出来
+	PhraseOverHardMonthly     = "over_hard_monthly"
+	PhraseHardAdminOnly       = "hard_admin_only"
+	PhraseHardClosed          = "hard_closed"
+	PhraseHardUnavailable     = "hard_unavailable"
+	PhraseHardThinkingTimeout = "hard_thinking_timeout"
+	PhraseHardNoAnswer        = "hard_no_answer"
+	PhraseHardDoneBefore      = "hard_done_before"     // 没答成、但这一轮已经改过东西：放在上面那几句前面
+	PhraseOverMonthlyInHard   = "over_monthly_in_hard" // {spent} {limit} {raise}：难题那一档里碰到每月总上限：要换回日常才能口头提高
+	PhraseHardSwitchCost      = "hard_switch_cost"     // {cost}：换到难题之前，告诉主人第一句大约多少钱
+	PhraseSpendingEstimated   = "spending_estimated"   // {amount}：花费页：另有多少是估计的
 	// PhraseCardConfirm、PhraseCardCancel：主人在确认卡片上点的（记成主人这一轮说的话）
 	PhraseCardConfirm = "card_confirm"
 	PhraseCardCancel  = "card_cancel"
@@ -121,12 +136,14 @@ const (
 	phraseWeekday   = "weekday_"    // 后面接 time.Weekday（0 = 周日）
 )
 
-var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily,
-	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerDone, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
+var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily, PhraseSearchUnusable, PhraseReadUnusable, PhraseHardDoneBefore,
+	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerTooLong, PhraseNoAnswerDone, PhraseThinkingTimeout, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
-	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback,
+	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseOverHardMonthly,
+	PhraseHardAdminOnly, PhraseHardClosed, PhraseHardUnavailable, PhraseHardThinkingTimeout, PhraseHardNoAnswer, PhraseOverMonthlyInHard, PhraseHardSwitchCost,
+	PhraseSpendingEstimated, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback,
 	PhraseConfirmAction, PhraseConfirmActions, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,

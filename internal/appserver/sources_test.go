@@ -10,6 +10,8 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
+	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/quiethours"
@@ -29,6 +31,10 @@ type fakeDesk struct {
 	deskReads
 	refuse error
 	added  []string
+
+	careful    bool  // 有仔细的那种
+	notCareful error // 仔细的现在用不了
+
 }
 
 func newDesk(tasks []research.Task) *fakeDesk {
@@ -65,7 +71,7 @@ func (d *fakeDesk) AddCondition(ctx context.Context, person string, id int64, co
 	return task, nil
 }
 
-func (d *fakeDesk) Start(context.Context, string, string) (research.Task, int, error) {
+func (d *fakeDesk) Start(context.Context, string, string, research.Depth) (research.Task, int, error) {
 	return research.Task{}, 0, nil
 }
 
@@ -74,7 +80,28 @@ func (d *fakeDesk) Status(ctx context.Context, person string, id *int64) (resear
 	return research.StatusReport{Tasks: []research.Task{task}}, err
 }
 
-func (d *fakeDesk) LongestWait() time.Duration { return time.Minute }
+func (d *fakeDesk) LongestWait(research.Depth) time.Duration { return time.Minute }
+
+func (d *fakeDesk) CarefulOffered() bool { return d.careful }
+
+func (d *fakeDesk) AllowCareful(context.Context, string) error { return d.notCareful }
+
+func (d *fakeDesk) Estimate(_ string, depth research.Depth) string {
+	return "大约（" + string(depth) + "）"
+}
+
+func (d *fakeDesk) ChangeDepth(ctx context.Context, person string, id int64, depth research.Depth) (research.Task, error) {
+	task, err := d.Task(ctx, person, id)
+	if err != nil || d.refuse != nil {
+		return task, cmpError(err, d.refuse)
+	}
+	for i := range d.tasks {
+		if d.tasks[i].ID == id {
+			d.tasks[i].Depth = depth
+		}
+	}
+	return task, nil
+}
 
 func cmpError(first, second error) error {
 	if first != nil {
@@ -103,7 +130,7 @@ func TestSourcesInReplies(t *testing.T) {
 		t.Errorf("结束之前应有出处：%s", mustJSON(events))
 	}
 	stream("/turns/1/regenerate?blocks=sources", "")
-	want := `[{"passages":[{"sources":[],"text":"%"},{"sources":[1,2],"text":"依据是甲。"}],"tail_note":null,"text":"%依据是甲。","type":"text"},{"sources":` + list + `,"tail_note":null,"type":"sources"}]`
+	want := `[{"passages":[{"sources":[],"text":"%"},{"sources":[1,2],"text":"依据是甲。"}],"tail_note":null,"text":"%依据是甲。","type":"text"},{"sources":` + list + `,"sources_kind":"cited","sources_label":"引用的资料","tail_note":null,"type":"sources"}]`
 	_, page := f.call(t, "GET", base+"/turns?blocks=sources", f.adminKey.AccessToken, "")
 	if got := mustJSON(page["turns"].([]any)[0].(map[string]any)["reply"]); got != strings.ReplaceAll(want, "%", "新的。") {
 		t.Errorf("这一轮 = %s", got)
@@ -162,6 +189,45 @@ func TestResearchProgressAndActions(t *testing.T) {
 	}
 }
 
+// 查得多细：在查的写明是哪一种、大约多久多少钱、能换成哪一种；换不了的写明原因、给对应的错误码；不是管理员的看不到那个按钮、也换不了。
+func TestResearchDepth(t *testing.T) {
+	desk := newDesk(oldTasks())
+	desk.careful, desk.tasks[0].Depth, desk.tasks[1].Depth = true, research.DepthNormal, research.DepthNormal
+	f := newChatFixtureWith(t, &scriptedModel{braintest.NewModel(t)}, nil, func(options *Options) { options.Research = desk })
+	call := func(method, path, body string) (int, map[string]any) {
+		t.Helper()
+		return f.call(t, method, "/api/v1/research/tasks/"+path, f.adminKey.AccessToken, body)
+	}
+	_, running := call("GET", "2", "")
+	if running["depth"] != "normal" || running["depth_label"] != nil || running["estimate"] != "大约（normal）" ||
+		mustJSON(running["change_depth"]) != `{"available":true,"label":"改成仔细查","note":"大约（careful）","reason":null,"to":"careful"}` {
+		t.Errorf("普通的 = %s", mustJSON(running))
+	}
+	if _, done := call("GET", "1", ""); done["change_depth"] != nil || done["estimate"] != nil {
+		t.Errorf("查完的 = %s", mustJSON(done))
+	}
+	status, changed := call("PUT", "2/depth", `{"depth":"careful"}`)
+	if status != 200 || changed["depth"] != "careful" || changed["depth_label"] != "仔细查" || !strings.Contains(mustJSON(changed["change_depth"]), `"to":"normal"`) {
+		t.Errorf("换成仔细的：%d %s", status, mustJSON(changed))
+	}
+	if status, _ := call("PUT", "9/depth", `{"depth":"careful"}`); status != 404 {
+		t.Errorf("没有这个调查：%d", status)
+	}
+	desk.refuse = &research.DepthLateError{Block: research.ConditionConcluding, ID: 2}
+	if status, late := call("PUT", "2/depth", `{"depth":"normal"}`); status != 409 || late["code"] != "conflict" || !strings.Contains(late["detail"].(string), "来不及改") {
+		t.Errorf("来不及的：%d %v", status, late)
+	}
+	desk.refuse = nil
+	desk.tasks[0].Depth, desk.tasks[0].ConditionBlock = research.DepthNormal, research.ConditionConcluding
+	if _, late := call("GET", "2", ""); !strings.Contains(mustJSON(late["change_depth"]), "来不及改") {
+		t.Errorf("在写结论的：%s", mustJSON(late["change_depth"]))
+	}
+	desk.careful = false
+	if _, none := call("GET", "2", ""); none["change_depth"] != nil {
+		t.Errorf("没有仔细的那种时不显示：%s", mustJSON(none["change_depth"]))
+	}
+}
+
 // 接着一个调查问：先取出它的结论和来源再请模型答（记成这一轮的一次工具往来）；重新回答时照样先取。没有的调查回 400，什么都不开始。
 func TestAskAboutResearch(t *testing.T) {
 	desk := newDesk(oldTasks())
@@ -200,10 +266,17 @@ func TestSourceEnumsMatchTheContract(t *testing.T) {
 	for _, c := range []struct {
 		schema, field string
 		sent          any
-	}{{"CitedSource", "kind", sourceKinds}, {"ResearchProgress", "step", research.Steps}} {
+	}{{"CitedSource", "kind", sourceKinds}, {"ResearchProgress", "step", research.Steps},
+		{"ChatEvent", "code", append([]string{string(brain.FailureGeneration), string(appapi.ErrorCodeInternal)}, failureCodesAfterFirst()...)}} {
 		property := spec.Components.Schemas[c.schema].Value.Properties[c.field].Value
 		if listed := mustJSON(property.Extensions["x-extensible-enum"]); listed != mustJSON(c.sent) || len(property.Enum) != 0 {
 			t.Errorf("%s.%s：契约 %s，服务端会发 %s", c.schema, c.field, listed, mustJSON(c.sent))
+		}
+	}
+	for schema, sent := range map[string]any{"AnswerTier": brain.AnswerTiers, "SourcesKind": []string{sourcesCited, sourcesConsulted}} {
+		value := spec.Components.Schemas[schema].Value
+		if listed := mustJSON(value.Extensions["x-extensible-enum"]); listed != mustJSON(sent) || len(value.Enum) != 0 {
+			t.Errorf("%s：契约 %s，服务端会发 %s", schema, listed, mustJSON(sent))
 		}
 	}
 	if limit := spec.Components.Schemas["ResearchCondition"].Value.Properties["text"].Value.MaxLength; *limit != research.MaxConditionRunes {
@@ -217,6 +290,15 @@ func TestSourceEnumsMatchTheContract(t *testing.T) {
 	if !reflect.DeepEqual(sourceKinds, []brain.SourceKind{"web", "research"}) {
 		t.Error(sourceKinds)
 	}
+}
+
+// failureCodesAfterFirst 是难题那一档另有的错误码（generation_failed 之后的）。
+func failureCodesAfterFirst() []string {
+	var codes []string
+	for _, code := range brain.FailureCodes[1:] {
+		codes = append(codes, string(code))
+	}
+	return codes
 }
 
 // 出处、调查的来源：标题是别的网站写的，网站名取自它的网址 —— 换行、看不见的字、改变显示方向的字去掉，太长的截短；
@@ -235,7 +317,7 @@ func TestSourceTextIsOnePlainLine(t *testing.T) {
 	}
 	for _, c := range cases {
 		cited := server.citedSources("zh", []brain.Source{{Kind: brain.SourceWeb, Title: c.title, URL: c.address}})[0]
-		listed := (*server.researchTaskOf(t.Context(), research.Task{Status: research.StatusDone, Sources: []string{c.address}, SourceTitles: []string{c.title}}).SourceList)[0]
+		listed := (*server.researchTaskOf(t.Context(), accounts.Account{}, research.Task{Status: research.StatusDone, Sources: []string{c.address}, SourceTitles: []string{c.title}}).SourceList)[0]
 		for from, got := range map[string][3]string{"出处": {cited.Title, cited.Site, deref(cited.Url)}, "调查的来源": {listed.Title, listed.Site, deref(listed.Url)}} {
 			if got != [3]string{c.wantTitle, c.wantSite, c.wantURL} {
 				t.Errorf("%s %q：%q", from, c.title, got)

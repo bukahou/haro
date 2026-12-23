@@ -31,7 +31,10 @@ export default function ResearchTaskPage() {
           <div className="stack">
             <div className="between items-start">
               <span className="b text-lg">{task.question}</span>
-              <Tag tone={researchTone[task.status] ?? "neutral"}>{task.status_label}</Tag>
+              <span className="hstack">
+                {task.depth_label && <Tag>{task.depth_label}</Tag>}
+                <Tag tone={researchTone[task.status] ?? "neutral"}>{task.status_label}</Tag>
+              </span>
             </div>
             <p className="cap">{time.dateTime(task.created_at)}</p>
             <ResearchConditions conditions={task.conditions} />

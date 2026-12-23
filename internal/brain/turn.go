@@ -106,6 +106,9 @@ type turnRecord struct {
 	revision *revision
 	// noTools：这一轮不许调用工具（接着写）：定义照给，提示词缓存不失效
 	noTools bool
+	// tier：用哪一档回答；consulted：从这一轮的消息里列出查到、读过的网页（回答的模型自己标引用时为 nil）
+	tier      AnswerTier
+	consulted func(turn []ChatMessage) []Source
 }
 
 // toolRound 是模型一次要求调用工具：调用前说的话、要求的调用、各自的结果。
@@ -248,6 +251,9 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 	if !standIn {
 		last.Citations = r.citedIn(answer)
 	}
+	if !standIn && r.consulted != nil {
+		last.Consulted = r.consulted(turn)
+	}
 	return append(turn, last)
 }
 
@@ -304,7 +310,7 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 	messages := record.messages(ending, answer, standIn != "")
 	s.showSources(messages)
 	s.rememberTurn(record.turn, ConversationTurn{At: record.startedAt, Messages: messages,
-		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(), Ending: ending.stored(), Cost: record.cost.total()},
+		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(), Ending: ending.stored(), Cost: record.cost.total(), Tier: record.tier},
 		record.contextTokens, record.contextUnknown)
 	cut := ending == turnInterrupted
 	if ending == turnCompleted && s.parts.TextOnly { // 打字：文字发出去就是告诉了（没有播放可等；打字会话答完这一句就关，留到下一轮会丢）
@@ -345,7 +351,7 @@ func (s *Session) keepOpenTurn(record *turnRecord) {
 	}
 	s.currentConversation().keepOpenTurn(record.turn, ConversationTurn{At: record.startedAt, Via: s.via(), TerminalID: s.parts.TerminalID,
 		Messages: record.messages(turnRestarted, restartedUnfinished, true), ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(),
-		Ending: turnRestarted.stored(), Cost: record.cost.total(), Revises: revises})
+		Ending: turnRestarted.stored(), Cost: record.cost.total(), Tier: record.tier, Revises: revises})
 }
 
 func endingLabel(ending turnEnding) string {

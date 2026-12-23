@@ -1,7 +1,7 @@
 "use client";
 
-// 一个后台调查的几块，对话里的卡片和「调查」那一页共用：查到哪一步、补了哪些条件、能做的事（补一句条件、取消、接着问）。
-import { ListPlus, MessageCircleQuestion, X } from "lucide-react";
+// 一个后台调查的几块，对话里的卡片和「调查」那一页共用：查到哪一步、大约多久多少钱、补了哪些条件、能做的事（补一句条件、换成仔细查或普通的查、取消、接着问）。
+import { ListPlus, MessageCircleQuestion, SearchCheck, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
@@ -26,10 +26,13 @@ export function ResearchProgress({ task }: { task: ResearchTask }) {
   const t = useTranslations("research");
   if (!isRunning(task)) return null;
   return (
-    <div className="tool" role="status">
-      <Spinner />
-      {task.progress?.label ?? t("running")}
-    </div>
+    <>
+      <div className="tool" role="status">
+        <Spinner />
+        {task.progress?.label ?? t("running")}
+      </div>
+      {task.estimate && <p className="cap">{task.estimate}</p>}
+    </>
   );
 }
 
@@ -92,9 +95,12 @@ export function ResearchActions({ task, follow }: { task: ResearchTask; follow: 
   const acting = useResearch((state) => state.acting[key]);
   const trouble = useResearch((state) => state.troubles[key]);
   const [adding, setAdding] = useState(false);
-  const { cancel, read } = useResearch.getState();
+  const { cancel, changeDepth, read } = useResearch.getState();
   const askCancel = () =>
     confirmDialog({ title: t("cancelTitle"), body: t("cancelBody"), cancel: t("cancelKeep"), confirm: t("cancel"), run: () => void cancel(task.task_id) });
+  const depth = task.change_depth;
+  const askDepth = () =>
+    depth && confirmDialog({ title: t("changeTitle", { change: depth.label }), body: depth.note, cancel: t("keepDepth"), confirm: depth.label, kind: "solid", run: () => void changeDepth(task.task_id, depth.to) });
   const canAdd = isRunning(task) && !!task.add_condition;
   return (
     <>
@@ -102,6 +108,7 @@ export function ResearchActions({ task, follow }: { task: ResearchTask; follow: 
       <OfferedActions
         actions={[
           { key: "condition", offer: adding ? null : task.add_condition, label: t("addCondition"), icon: ListPlus, run: () => setAdding(true) },
+          { key: "depth", offer: depth, label: depth?.label ?? "", icon: SearchCheck, busy: acting === "depth", run: askDepth },
           { key: "cancel", offer: task.cancel, label: t("cancel"), icon: X, busy: acting === "cancel", run: askCancel },
         ]}
       />

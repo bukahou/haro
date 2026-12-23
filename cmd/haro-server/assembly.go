@@ -128,6 +128,7 @@ type services struct {
 	streaming  brain.StreamingRecognizer
 	ledger     spending.Ledger
 	guard      *spending.Guard
+	hard       *spending.HardTier // 难题那一档的门；没配、没有价时是关着的
 	pricing    spending.Pricing
 	rates      money.Converter // 参考汇率（花费上限、记账的汇总共用）
 	// conversations 是对话库（没设 HARO_CONVERSATIONS_DB 时为 nil：对话只在内存里）：大脑存对话，长期记忆从完整记录里按意思找
@@ -188,9 +189,13 @@ func connectServices(ctx context.Context, settings config.ServerSettings, logger
 	limits := spending.Limits{Currency: currency, ResearchDaily: money.Of(settings.ResearchDailyCap, currency),
 		Monthly: money.Of(settings.MonthlyCap, currency), SearchDailyCredits: settings.SearchDailyCredits,
 		WarnRatio: spending.DefaultWarnRatio, MonthlyRaise: money.Of(settings.MonthlyRaise, currency)}
+	if settings.HardLLMModel != "" {
+		limits.HardMonthly = money.Of(settings.HardMonthlyCap, currency)
+	}
 	deps.guard, deps.rates = spending.NewGuard(deps.ledger, limits, rates, logger), rates
+	deps.hard = spending.NewHardTier(deps.guard, settings.HardLLMModel != "" && deps.pricing.Knows(settings.HardLLMModel))
 	logger.Info("费用上限（默认货币；账本按原始币种记，判断时按参考汇率换算）", "currency", currency,
-		"research_daily", limits.ResearchDaily.String(), "monthly", limits.Monthly.String(), "search_daily_credits", settings.SearchDailyCredits)
+		"research_daily", limits.ResearchDaily.String(), "monthly", limits.Monthly.String(), "hard_monthly", limits.HardMonthly.String(), "search_daily_credits", settings.SearchDailyCredits)
 	if deps.conversations, err = openConversationStore(ctx, settings, shutdown); err != nil {
 		return deps, err
 	}
@@ -290,9 +295,13 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		kit.briefers = append(kit.briefers, brain.BriefLines(weather.LocationNote{Home: kit.household}.Brief)) // 每轮告诉模型主人家大致在哪（城市级）
 	}
 	// 联网搜索服务：设了密钥就有。前台的搜索工具、后台调查各是一组；看画面的专家查资料也用它（不算前台的工具组）
-	if searcher := connectWebSearch(settings, deps.httpClient, logger); searcher != nil {
-		shutdown.add("联网搜索", searcher.Close)
-		meter := spending.NewSearchMeter(deps.guard, deps.ledger, deps.pricing, spending.PurposeSearch, searcher.Name())
+	if free := connectWebSearch(settings, deps.httpClient, logger); free != nil {
+		shutdown.add("联网搜索", free.Close)
+		assembly, outage := newAgentAssembly(settings, catalog, deps, logger), &tools.SearchOutage{}
+		searcher, meter, err := assembly.webSearch(free, spending.PurposeSearch, outage)
+		if err != nil {
+			return kit, err
+		}
 		kit.expertSearch = func(ctx context.Context, query string) (string, error) {
 			return tools.QuickSearch(ctx, searcher, meter, query, logger)
 		}
@@ -300,7 +309,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			builtins = append(builtins, tools.WebSearchTools(searcher, meter, logger))
 		}
 		if settings.ResearchesWithCloud() {
-			runner, closeRunner, err := startResearch(ctx, settings, newAgentAssembly(settings, catalog, deps, logger), searcher, logger)
+			runner, closeRunner, err := startResearch(ctx, settings, assembly, free, outage, logger)
 			if err := kit.closeIfUnreadable(appapi.UnavailableFeatureResearch, err, logger); err != nil {
 				return kit, err
 			}
@@ -468,7 +477,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	if err := brain.WarmUp(ctx, built.front.Model); err != nil {
 		logger.Warn("模型预热失败，第一轮对话会比较慢", "err", err)
 	}
-	components := brain.Components{
+	components := brain.Components{Hard: built.hard, HardGate: deps.hard, Consulted: tools.ConsultedPages,
 		Streaming: deps.streaming, Front: built.front, TextFront: built.frontText, Handoff: built.handoff, FrameExpert: built.expert,
 		Synthesizer: deps.synthesis, Tools: kit.toolbox, Notices: kit.notices, Connectors: connectorTools(kit.connectors),
 		VisitorTools: []string{tools.WeatherTool, tools.WebSearchTool, tools.ReadWebPagesTool},

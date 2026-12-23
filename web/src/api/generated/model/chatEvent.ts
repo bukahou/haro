@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.30.0
+ * OpenAPI spec version: 0.31.0
  */
 import type { Change } from './change';
 import type { ChatEventStatus } from './chatEventStatus';
@@ -28,6 +28,7 @@ import type { ChatEventType } from './chatEventType';
 import type { CitedSource } from './citedSource';
 import type { ConfirmationCard } from './confirmationCard';
 import type { ResearchCard } from './researchCard';
+import type { SourcesKind } from './sourcesKind';
 
 export interface ChatEvent {
   type: ChatEventType;
@@ -37,8 +38,10 @@ export interface ChatEvent {
   text?: string;
   /** tool_started、tool_finished：这次工具调用的编号（对上开始和结束；成没成由回答的文字说） */
   call_id?: string;
-  /** tool_started：在做什么（给人看的，按 Accept-Language，例如「在搜索：横滨 天气」） */
+  /** tool_started：在做什么（给人看的，按 Accept-Language，例如「在搜索：横滨 天气」）；thinking：「正在想」 */
   label?: string;
+  /** thinking：已经想了多少秒（两次之间 App 自己接着数，来了新的以新的为准） */
+  elapsed_seconds?: number;
   research?: ResearchCard;
   confirmation?: ConfirmationCard;
   change?: Change;
@@ -46,10 +49,16 @@ export interface ChatEvent {
   status?: ChatEventStatus;
   /** failed：错误码（和 ErrorCode 同样的写法）；以后可能加新的值，不认识的照样显示 message */
   code?: string;
-  /** failed：给人看的说明（按 Accept-Language）；code 是 generation_failed（模型出错）或 internal */
+  /**
+     * failed：给人看的说明（按 Accept-Language），直接显示。code：generation_failed 模型出错；internal；难题那一档另有（0.31.0）
+     * hard_budget_reached、monthly_budget_reached、hard_unavailable（同 ErrorCode）、thinking_timeout 想得太久停下了
+     */
   message?: string;
   /** sources：这份回答引用到的资料（接着写的，连原来那部分的一起）。哪一段引用了哪几条，答完后重新取这一轮，在文字块的 `passages` 里 */
   sources?: CitedSource[];
+  sources_kind?: SourcesKind;
+  /** sources：同 ReplyBlock.sources_label */
+  sources_label?: string;
   /** done、failed：重新回答、接着写的流里才有：存着的这一轮变了没有。false = 原来的回答还在 */
   turn_changed?: boolean;
 }

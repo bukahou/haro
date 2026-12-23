@@ -183,3 +183,65 @@ func TestErasePerson(t *testing.T) {
 		t.Errorf("别人的附件：%v", err)
 	}
 }
+
+// 每条对话记着用哪一档（没选过的是平常的），删了的改不了；每一轮、换掉的回答各记着是哪一档答的，普通的保存（旧版写的没有这一项）不把它冲掉。
+func TestTiersAreStored(t *testing.T) {
+	ctx := t.Context()
+	store, err := OpenSQLite(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now()
+	thread, err := store.CreateThread(ctx, "主人", "t1", false, now)
+	if err != nil || thread.Tier != brain.TierDaily {
+		t.Fatalf("新的对话：%+v %v", thread, err)
+	}
+	if err := store.SetThreadTier(ctx, "主人", "t1", brain.TierHard); err != nil {
+		t.Fatal(err)
+	}
+	if thread, err = store.ThreadOf(ctx, "主人", "t1"); err != nil || thread.Tier != brain.TierHard {
+		t.Errorf("改成难题：%+v %v", thread, err)
+	}
+	if err := store.SetThreadTier(ctx, "别人", "t1", brain.TierHard); !errors.Is(err, ErrThreadNotFound) {
+		t.Errorf("不是这个人的：%v", err)
+	}
+	turn := brain.ConversationTurn{Seq: 1, At: now, Tier: brain.TierHard, Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "问"}, {Role: brain.RoleAssistant, Text: "难题答的"}}}
+	record := brain.ConversationRecord{Person: "主人", Thread: "t1", TurnCount: 1, UpdatedAt: now, History: []brain.ConversationTurn{turn}}
+	if err := store.SaveConversation(record); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _, err := store.LoadConversation("主人", "t1")
+	if err != nil || loaded.History[0].Tier != brain.TierHard {
+		t.Errorf("带给模型的历史：%+v %v", loaded.History, err)
+	}
+	blank := record
+	blank.History = []brain.ConversationTurn{turn}
+	blank.History[0].Tier = ""
+	if err := store.SaveConversation(blank); err != nil {
+		t.Fatal(err)
+	}
+	if turns, err := store.ThreadTurns(ctx, "主人", "t1", 0, 5); err != nil || turns[0].Tier != brain.TierHard {
+		t.Errorf("完整记录：%+v %v", turns, err)
+	}
+	again := turn
+	again.Tier, again.AnsweredAt = brain.TierDaily, now.Add(time.Minute)
+	record.History = []brain.ConversationTurn{again}
+	if err := store.ReviseTurn(record, 1, &turn); err != nil {
+		t.Fatal(err)
+	}
+	turns, _ := store.ThreadTurns(ctx, "主人", "t1", 0, 5)
+	versions, _, err := store.TurnVersions(ctx, "主人", "t1", 1)
+	if err != nil || turns[0].Tier != brain.TierDaily || versions[0].Tier != brain.TierHard {
+		t.Errorf("换成日常重新回答：现在 %s、旧的 %+v %v", turns[0].Tier, versions, err)
+	}
+	if found, err := store.SearchTurns(ctx, "主人", "难题答的", 5); err != nil || len(found) != 1 || found[0].Tier != brain.TierDaily {
+		t.Errorf("搜到的：%+v %v", found, err)
+	}
+	if err := store.DeleteThread(ctx, "主人", "t1", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetThreadTier(ctx, "主人", "t1", brain.TierDaily); !errors.Is(err, ErrThreadNotFound) {
+		t.Errorf("删了的：%v", err)
+	}
+}

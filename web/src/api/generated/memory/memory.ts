@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.30.0
+ * OpenAPI spec version: 0.31.0
  */
 import type {
   Backstory,
@@ -31,6 +31,7 @@ import type {
   NoteList,
   NoteUpdate,
   ResearchCondition,
+  ResearchDepthChange,
   ResearchTask,
   SearchNotesParams
 } from '../model';
@@ -175,6 +176,24 @@ export const getResearchTask = (
       );
     }
   /**
+ * 从下一步起照新的查，查到的都留着。换之前先给主人看 `ResearchTask.change_depth.note`（大约多久、多少钱）。
+ * 已经在写结论、核对，或者结束了的来不及：回 409 `conflict`，调查照原来的查完。
+ * 换成仔细的还要现在用得了：不是管理员 403 `forbidden`；难题这个月到上限了 409 `hard_budget_reached`；
+ * 每月总花费到上限了 409 `monthly_budget_reached`；没开 409 `hard_unavailable`。`detail` 都直接显示，没换成的照原来的查。
+ * @summary 把一个在排队、在查的调查换成普通的或者仔细的（0.31.0）；返回换好以后的样子
+ */
+export const changeResearchDepth = (
+    taskId: number,
+    researchDepthChange: ResearchDepthChange,
+ ) => {
+      return apiRequest<ResearchTask>(
+      {url: `/api/v1/research/tasks/${taskId}/depth`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: researchDepthChange
+    },
+      );
+    }
+  /**
  * 已经结束的回 409（`detail` 写明原因），重新取它看现在怎样。
  * @summary 取消一个在排队、在查的调查；返回取消以后的样子
  */
@@ -213,5 +232,6 @@ export type ForgetNoteResult = NonNullable<Awaited<ReturnType<typeof forgetNote>
 export type RestoreNoteResult = NonNullable<Awaited<ReturnType<typeof restoreNote>>>
 export type ListResearchTasksResult = NonNullable<Awaited<ReturnType<typeof listResearchTasks>>>
 export type GetResearchTaskResult = NonNullable<Awaited<ReturnType<typeof getResearchTask>>>
+export type ChangeResearchDepthResult = NonNullable<Awaited<ReturnType<typeof changeResearchDepth>>>
 export type CancelResearchTaskResult = NonNullable<Awaited<ReturnType<typeof cancelResearchTask>>>
 export type AddResearchConditionResult = NonNullable<Awaited<ReturnType<typeof addResearchCondition>>>

@@ -214,7 +214,7 @@ test("改动的卡片：读记录、收事件流时都有，重复的事件不�
   await useChat.getState().send(conversationId, said, null);
   stop();
   assert.deepEqual(duringStream, ["tool", "change"]);
-  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=sources"]);
+  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=sources&blocks=thinking"]); // 流里另认「正在想」
   assert.ok(useChanges.getState().touched > before); // 开着的日历、账目那几页据此重新读
   assert.equal(live(), null);
   assert.deepEqual(turns().map((turn) => turn.reply[0].change?.change_id), ["c1", "c2"]);
@@ -232,7 +232,7 @@ test("点了确认：那张卡片在往前翻出来的一页里，也重新取",
   const before = overviews;
   await useChat.getState().decide(conversationId, "act_1", true);
   await new Promise((resolve) => realSetTimeout(resolve, 20));
-  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=sources"], true]); // 「等你处理」少了一件
+  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=sources&blocks=thinking"], true]); // 「等你处理」少了一件
   assert.deepEqual(Object.keys(useChat.getState().decided).filter((key) => key.startsWith(conversationId)), [cardKey(conversationId, "act_1")]);
   assert.equal(shownCard()?.state, "confirmed");
   assert.equal(live(), null);
@@ -260,7 +260,7 @@ test("点确认被拒绝：写服务端的原因，卡片重新取一次", async
     busy(response);
   };
   await useChat.getState().decide(conversationId, "act_1", true);
-  assert.deepEqual(live()?.failure, { kind: "problem", message: "上一句还在答" });
+  assert.deepEqual(live()?.failure, { kind: "problem", message: "上一句还在答", code: "conflict" });
   assert.equal(shownCard()?.state, "expired");
 });
 
@@ -326,7 +326,7 @@ test("停下了：记录里写着没说完的，这边不再写一遍；出错�
     stream(response, [{ type: "failed", code: "以后加的错误码", message: "模型拒绝了" }]);
   };
   await useChat.getState().send(conversationId, said, null);
-  assert.deepEqual([live()?.failure, live()?.storedSeq], [{ kind: "problem", message: "模型拒绝了" }, 2]);
+  assert.deepEqual([live()?.failure, live()?.storedSeq], [{ kind: "problem", message: "模型拒绝了", code: "以后加的错误码" }, 2]);
 });
 
 test("离开很久再回来，中间隔着没读到的：从最新的一页重来，接着能往前翻", async () => {
@@ -385,7 +385,7 @@ test("重新回答：服务端收下以后才拿掉原来的，新的慢慢出�
   stored = [newAnswer()];
   stream?.write({ type: "done", status: "completed", turn_changed: true });
   assert.deepEqual(await Promise.all([first, second]), [false, false]);
-  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=sources"]);
+  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=sources&blocks=thinking"]);
   assert.deepEqual([live(), replies()], [null, ["新的"]]);
 });
 
@@ -413,7 +413,7 @@ test("没答成：写服务端的原因，画的是原来的；可以再点", as
   await open(firstAnswer());
   onMessage = (response) => stream(response, [{ type: "text", text: "半截" }, { type: "failed", code: "generation_failed", message: "没答成，原来的回答还在", turn_changed: false }]);
   await regenerate();
-  assert.deepEqual([live()?.failure, live()?.storedSeq, draftText(), canRevise(live())], [{ kind: "problem", message: "没答成，原来的回答还在" }, 1, null, true]);
+  assert.deepEqual([live()?.failure, live()?.storedSeq, draftText(), canRevise(live())], [{ kind: "problem", message: "没答成，原来的回答还在", code: "generation_failed" }, 1, null, true]);
   onMessage = (response) => {
     stored = [newAnswer()];
     stream(response, [{ type: "done", status: "completed", turn_changed: true }]);
@@ -426,7 +426,7 @@ test("两个标签页：这边说正在答，写原因；那边换好了，这�
   await open(firstAnswer());
   onMessage = busy;
   await regenerate();
-  assert.deepEqual([live()?.failure, live()?.turnId, draftText()], [{ kind: "problem", message: "上一句还在答" }, null, null]);
+  assert.deepEqual([live()?.failure, live()?.turnId, draftText()], [{ kind: "problem", message: "上一句还在答", code: "conflict" }, null, null]);
   await useChat.getState().catchUp(conversationId); // 还没换好：说明留着
   assert.notEqual(live(), null);
   stored = [newAnswer()];
@@ -507,7 +507,7 @@ test("正在重新回答时家里又说了一句：原来的还在，后面多�
     stream(response, [{ type: "failed", code: "generation_failed", message: "后面又说过话了", turn_changed: false }]);
   };
   await regenerate();
-  assert.deepEqual([live()?.failure, turns().map((turn) => turn.seq), turns()[0].regenerate], [{ kind: "problem", message: "后面又说过话了" }, [1, 2], null]);
+  assert.deepEqual([live()?.failure, turns().map((turn) => turn.seq), turns()[0].regenerate], [{ kind: "problem", message: "后面又说过话了", code: "generation_failed" }, [1, 2], null]);
 });
 
 test("接着写：又到上限的还能再接；一次一段都算同一轮", async () => {
@@ -561,7 +561,7 @@ test("接着一个调查问：带上是哪个调查；没发出去、重发的�
     bodies.push(JSON.parse(body));
     onMessage(response, "");
   });
-  await useChat.getState().send(conversationId, said, null, research);
+  await useChat.getState().send(conversationId, said, null, { research });
   onMessage = answer;
   await useChat.getState().retry(conversationId);
   await useChat.getState().send(conversationId, said, null);

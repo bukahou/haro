@@ -20,13 +20,13 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.30.0
+ * OpenAPI spec version: 0.31.0
  */
 
 export type SendMessageParams = {
   /**
    * 客户端认得哪些后来加的（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件；
-   * 写了 `sources` 的，流里才有 `sources` 事件（0.29.0）。
+   * 写了 `sources` 的，流里才有 `sources` 事件（0.29.0）；写了 `thinking` 的，流里才有 `thinking` 事件（0.31.0）。
    * 别的几类的 `change` 事件不写也给。不认识的值忽略
    */
   blocks?: string[];

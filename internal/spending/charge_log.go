@@ -3,6 +3,8 @@ package spending
 import (
 	"context"
 	"log/slog"
+
+	"github.com/bukahou/haro/internal/brain"
 )
 
 // loggingLedger 给账本套一层：每记一笔都打一行日志。花的钱在日志里就看得见（包括被打断、出错的那几笔），
@@ -18,6 +20,12 @@ func (l *loggingLedger) Record(ctx context.Context, charge Charge) error {
 		return err
 	}
 	args := []any{"purpose", charge.Purpose, "item", charge.Item, "cost", charge.Cost.String()}
+	if charge.Tier == brain.TierHard {
+		args = append(args, "tier", charge.Tier)
+	}
+	if charge.Estimate != nil {
+		args = append(args, "estimate", charge.Estimate.String())
+	}
 	switch {
 	case charge.Credits > 0:
 		args = append(args, "credits", charge.Credits)

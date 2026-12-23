@@ -33,6 +33,7 @@ type Reply struct {
 	Hang      bool                   // 吐完之后不结束，直到被取消（模拟还在生成）
 	Truncated bool                   // 输出到了上限被截断：最后一段标 StopMaxTokens
 	NoStop    bool                   // 流正常结束，最后一段却不说为什么停（Stop 留在 StopUnknown）
+	Thinks    bool                   // 先说一声「开始想了」
 	Replay    *brain.ProviderReplay  // 最后一段带上的要原样带回的内容（模拟开着思考的模型）
 }
 
@@ -169,6 +170,9 @@ func (m *Model) StreamReply(ctx context.Context, request brain.ChatRequest) iter
 		return func(yield func(brain.ReplyDelta, error) bool) { yield(brain.ReplyDelta{}, ErrScriptExhausted) }
 	}
 	return func(yield func(brain.ReplyDelta, error) bool) {
+		if reply.Thinks && !yield(brain.ReplyDelta{Thinking: true}, nil) {
+			return
+		}
 		for i, chunk := range reply.Chunks {
 			if reply.Delay > 0 {
 				select {

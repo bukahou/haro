@@ -21,6 +21,20 @@ const (
 type Spent struct {
 	ByCurrency money.Sum
 	Total      money.Total
+	// Estimated 是另外往多了估的（默认货币；被打断、出错的那几次不知道的部分）：不含在上面两项里，判断上限时加上。
+	Estimated money.Amount
+}
+
+// Counted 是判断花没花到上限用的：知道的加上估的。
+func (s Spent) Counted() money.Amount {
+	return money.Amount{Micros: s.Total.Amount.Micros + s.Estimated.Micros, Currency: s.Total.Amount.Currency}
+}
+
+// HardSummary 是难题那一档这个月花了多少、离它自己的上限多远。
+type HardSummary struct {
+	Spent  Spent
+	Cap    money.Amount
+	Status SpendingStatus
 }
 
 // PurposeSpent 是一个用途这个月花了多少。
@@ -37,6 +51,7 @@ type Summary struct {
 	Status        SpendingStatus
 	CanRaise      bool         // 到上限后能不能口头临时提高
 	Raise         money.Amount // 一次提高多少（CanRaise 时）
+	Hard          *HardSummary // 难题那一档；没有这一档、不是管理员为 nil
 	ByPurpose     []PurposeSpent
 	TodayResearch Spent
 	ResearchCap   money.Amount // 零值 = 不设
@@ -62,14 +77,19 @@ func (g *Guard) Summary(ctx context.Context) (Summary, error) {
 			return Summary{}, err
 		}
 		summary.MonthCap = limit
-		spent := month.Total.Amount
-		switch {
-		case spent.Micros >= limit.Micros:
-			summary.Status = StatusReached
-		case g.limits.WarnRatio > 0 && spent.Value() >= limit.Value()*g.limits.WarnRatio:
-			summary.Status = StatusNear
-		}
+		summary.Status = g.statusOf(month, limit)
 		summary.CanRaise, summary.Raise = g.limits.MonthlyRaise.Micros > 0, g.limits.MonthlyRaise
+	}
+	if g.limits.HardMonthly.Micros > 0 {
+		totals, err := g.hardMonth(ctx)
+		if err != nil {
+			return Summary{}, err
+		}
+		spent, err := g.converted(totals)
+		if err != nil {
+			return Summary{}, err
+		}
+		summary.Hard = &HardSummary{Spent: spent, Cap: g.limits.HardMonthly, Status: g.statusOf(spent, g.limits.HardMonthly)}
 	}
 	for _, purpose := range summaryPurposes {
 		spent, err := g.spent(ctx, g.startOfMonth(), purpose)
@@ -100,11 +120,31 @@ func (g *Guard) spentFor(ctx context.Context, account *string, since time.Time, 
 	if err != nil {
 		return Spent{}, err
 	}
+	return g.converted(totals)
+}
+
+// converted 把一段合计换成默认货币。
+func (g *Guard) converted(totals Totals) (Spent, error) {
 	total, err := g.rates.Convert(totals.Spent, g.limits.Currency)
 	if err != nil {
 		return Spent{}, &ledgerUnavailable{err: err}
 	}
-	return Spent{ByCurrency: totals.Spent, Total: total}, nil
+	estimated, err := g.inDefault(totals.Estimated)
+	if err != nil {
+		return Spent{}, err
+	}
+	return Spent{ByCurrency: totals.Spent, Total: total, Estimated: estimated}, nil
+}
+
+// statusOf 是花了 spent、上限 limit 时的状态（和放不放行同一个口径：估的也算）。
+func (g *Guard) statusOf(spent Spent, limit money.Amount) SpendingStatus {
+	switch counted := spent.Counted(); {
+	case counted.Micros >= limit.Micros:
+		return StatusReached
+	case g.limits.WarnRatio > 0 && counted.Value() >= limit.Value()*g.limits.WarnRatio:
+		return StatusNear
+	}
+	return StatusOK
 }
 
 // AccountSpent 是一个账号（空 = 管理员自己）这个月花了多少（管理员的账号列表用）。
@@ -135,13 +175,7 @@ func (g *Guard) SummaryFor(ctx context.Context, account string) (Summary, error)
 	}
 	if limit.Micros > 0 {
 		summary.MonthCap = limit
-		spent := month.Total.Amount
-		switch {
-		case spent.Micros >= limit.Micros:
-			summary.Status = StatusReached
-		case g.limits.WarnRatio > 0 && spent.Value() >= limit.Value()*g.limits.WarnRatio:
-			summary.Status = StatusNear
-		}
+		summary.Status = g.statusOf(month, limit)
 	}
 	for _, purpose := range summaryPurposes {
 		spent, err := g.spentFor(ctx, &account, g.startOfMonth(), purpose)

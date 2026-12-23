@@ -40,6 +40,7 @@ var removedSettings = []removedSetting{
 	{name: "HARO_CAMERA_FPS", side: terminalSide, removed: "常驻模式已删除，这个帧率不再使用"},
 	{name: "HARO_FRAME_MAX_AGE", side: terminalSide, removed: "常驻模式已删除，不再有「最新一帧」的时效"},
 	{name: "HARO_ASR", removed: "服务端不再拉起 haro-asr：haro-asr 单独运行，服务端只按 HARO_ASR_URL 连"},
+	{name: "HARO_CITATIONS", removed: "难题那一档总是标出处，平常的回答列出这次看过的网页，不用开关"},
 	{name: "HARO_ASR_BIN", removed: "服务端不再拉起 haro-asr，不用知道它在哪"},
 	{name: "HARO_ASR_PORT", removed: "haro-asr 的监听地址改由 HARO_ASR_LISTEN 设，服务端按 HARO_ASR_URL 连"},
 	{name: "HARO_PIPER_PYTHON", removed: "服务端不再拉起 Piper：Piper 单独运行，服务端只按 HARO_TTS_URL 连"},

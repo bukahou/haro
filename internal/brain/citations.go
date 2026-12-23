@@ -191,6 +191,26 @@ func CitedSources(messages []ChatMessage) []Source {
 	return sources
 }
 
+// TurnSources 是一份回答下面列的资料。Cited 为 true：模型标了哪一段引用了哪几条（PassagesOf）；为 false：只是这一轮查到、读过的网页，不是逐句的。
+type TurnSources struct {
+	List  []Source
+	Cited bool
+}
+
+// SourcesOf 是一份回答（messages）下面列的资料：有引用就是引用到的，没有就是查到、读过的网页（ChatMessage.Consulted）。
+func SourcesOf(messages []ChatMessage) TurnSources {
+	if cited := CitedSources(messages); len(cited) > 0 {
+		return TurnSources{List: cited, Cited: true}
+	}
+	var consulted []Source
+	for _, message := range messages {
+		for _, source := range message.Consulted {
+			consulted, _ = addSource(consulted, source)
+		}
+	}
+	return TurnSources{List: consulted}
+}
+
 // TextPassage 是回答里的一段文字和它引用的资料（在 CitedSources 的清单里的下标，从小到大；空 = 没引用）。
 type TextPassage struct {
 	Text    string

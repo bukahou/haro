@@ -132,7 +132,7 @@ func TestCloseWaitsForRunningTurns(t *testing.T) {
 func TestThreadRules(t *testing.T) {
 	service, _, _ := newService(t)
 	ctx := context.Background()
-	thread, err := service.Create(ctx, "主人", true)
+	thread, err := service.Create(ctx, "主人", true, "")
 	if err != nil || !thread.Incognito {
 		t.Fatalf("建：%+v %v", thread, err)
 	}
@@ -223,7 +223,7 @@ func TestReviseATurnWithAnImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	revise := func(person string, kind brain.RevisionKind, seq int) error {
-		turn, err := service.Revise(t.Context(), Speaker{Owner: person}, "t1", brain.RevisionRequest{Kind: kind, Seq: seq}, "zh")
+		turn, err := service.Revise(t.Context(), Speaker{Owner: person}, "t1", brain.RevisionRequest{Kind: kind, Seq: seq}, "", "zh")
 		if err == nil {
 			turn.Detach()
 			if err := service.Stop(t.Context(), person, "t1", turn.ID); err != nil {

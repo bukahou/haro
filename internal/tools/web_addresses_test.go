@@ -27,7 +27,7 @@ func (s *echoingSearcher) Search(_ context.Context, query string, _ int, _ Searc
 // echoingDesk 是把派来的问题写进结论的调查台；来源只有真的查到的。
 type echoingDesk struct{ question string }
 
-func (d *echoingDesk) Start(_ context.Context, _, question string) (research.Task, int, error) {
+func (d *echoingDesk) Start(_ context.Context, _, question string, _ research.Depth) (research.Task, int, error) {
 	d.question = question
 	return research.Task{ID: 1, Question: question}, 0, nil
 }
@@ -41,7 +41,12 @@ func (d *echoingDesk) AddCondition(context.Context, string, int64, string) (rese
 func (d *echoingDesk) Cancel(context.Context, string, int64) (research.Task, error) {
 	return research.Task{ID: 1, Question: d.question}, nil
 }
-func (d *echoingDesk) LongestWait() time.Duration { return time.Minute }
+func (d *echoingDesk) LongestWait(research.Depth) time.Duration { return time.Minute }
+func (d *echoingDesk) CarefulOffered() bool                     { return false }
+func (d *echoingDesk) Estimate(string, research.Depth) string   { return "" }
+func (d *echoingDesk) ChangeDepth(context.Context, string, int64, research.Depth) (research.Task, error) {
+	return research.Task{}, nil
+}
 
 // conversation 一步步调用工具箱里的工具，把每次的调用和结果接在对话后面（和会话里一样）。
 type conversation struct {

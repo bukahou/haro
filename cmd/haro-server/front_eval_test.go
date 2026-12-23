@@ -599,7 +599,7 @@ type recordedDesk struct {
 	started []string
 }
 
-func (d *recordedDesk) Start(_ context.Context, _ string, question string) (research.Task, int, error) {
+func (d *recordedDesk) Start(_ context.Context, _ string, question string, _ research.Depth) (research.Task, int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.started = append(d.started, question)
@@ -618,7 +618,12 @@ func (d *recordedDesk) Cancel(context.Context, string, int64) (research.Task, er
 	return research.Task{}, errors.New("没有这个调查")
 }
 
-func (d *recordedDesk) LongestWait() time.Duration { return 0 }
+func (d *recordedDesk) LongestWait(research.Depth) time.Duration { return 0 }
+func (d *recordedDesk) CarefulOffered() bool                     { return false }
+func (d *recordedDesk) Estimate(string, research.Depth) string   { return "" }
+func (d *recordedDesk) ChangeDepth(context.Context, string, int64, research.Depth) (research.Task, error) {
+	return research.Task{}, nil
+}
 
 func (d *recordedDesk) questions() []string {
 	d.mu.Lock()

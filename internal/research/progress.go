@@ -11,7 +11,7 @@ import (
 )
 
 // 在查的调查走到哪一步、主人查到一半补的条件。走到哪一步按真的在做的事记（发请求、搜索、读网页、写结论、核对之前各记一次），
-// 不靠模型说；只在内存里：服务端重启后在查的都标成被中断。条件存进任务账本（它是问题的一部分）。
+// 不靠模型说；只在内存里。条件存进任务账本（它是问题的一部分）。
 
 // Step 是在查的调查正在做什么。以后加了种类（例如查得更细的那种），旧的客户端照样显示写好的那句话。
 type Step string
@@ -103,10 +103,18 @@ type liveTask struct {
 	progress Progress
 	pending  []string // 收下了、还没交给模型的条件（已经存进账本）
 	closed   bool     // 开始写结论、定下草稿了：不再收
+	depth    Depth    // 查得多细：主人中途能改，查的那一边每一步之前看一眼
 }
 
-func newLiveTask() *liveTask {
-	return &liveTask{progress: Progress{Step: StepQueued, At: time.Now()}}
+func newLiveTask(depth Depth) *liveTask {
+	return &liveTask{progress: Progress{Step: StepQueued, At: time.Now()}, depth: depthOf(depth)}
+}
+
+// wantedDepth 是现在该查多细。
+func (l *liveTask) wantedDepth() Depth {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.depth
 }
 
 // at 记下走到哪一步。
@@ -126,14 +134,21 @@ func (l *liveTask) take() []string {
 	return pending
 }
 
-// close 从现在起不再收条件。还有没交给模型的条件时，force = false 就不关，都交回去（要照它们再查一步）。
-func (l *liveTask) close(force bool) (pending []string) {
+// close 从现在起不再收条件、不再改查法，交回还没交给模型的条件。
+func (l *liveTask) close() (pending []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	pending = l.pending
-	l.pending = nil
-	l.closed = force || len(pending) == 0
+	pending, l.pending, l.closed = l.pending, nil, true
 	return pending
+}
+
+// conclude 是查资料的模型交了结论、准备定下来时：没有新补的条件、查法也还是 depth 就关上（同 close），返回 true；有就不关，要照新的再查一步。
+func (l *liveTask) conclude(depth Depth) (pending []string, closed bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	pending, l.pending = l.pending, nil
+	l.closed = len(pending) == 0 && l.depth == depth
+	return pending, l.closed
 }
 
 // questionWith 是带上补的条件的问题。

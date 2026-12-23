@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bukahou/haro/internal/agents"
 	"github.com/bukahou/haro/internal/backstory"
@@ -54,13 +55,14 @@ type agentAssembly struct {
 	pricing  spending.Pricing
 	ledger   spending.Ledger
 	guard    *spending.Guard
+	hard     *spending.HardTier
 	logger   *slog.Logger
 }
 
 // newAgentAssembly 由配置、代理定义和已经连好的外部服务（模型的客户端、费用的账本与额度）得到 agentAssembly。
 func newAgentAssembly(settings config.ServerSettings, catalog agents.Catalog, deps services, logger *slog.Logger) agentAssembly {
 	return agentAssembly{settings: settings, catalog: catalog, claude: deps.claude, client: deps.modelHTTP, pricing: deps.pricing,
-		ledger: deps.ledger, guard: deps.guard, logger: logger}
+		ledger: deps.ledger, guard: deps.guard, hard: deps.hard, logger: logger}
 }
 
 // receiptAgent 是记账时看小票读成草稿的代理（不用工具箱：只交回一份草稿）。
@@ -78,6 +80,7 @@ type conversationAgents struct {
 	front brain.Agent
 	// frontText 是打字会话用的前台：同一个模型和工具，说话格式按打字渲染（能用 Markdown、不用情绪标记）
 	frontText brain.Agent
+	hard      *brain.Agent      // 难题那一档；没有这一档时为 nil
 	handoff   brain.Handoff     // 主人纠正时（或看画面接手时）接手的强模型；没配时为零值
 	expert    brain.FrameExpert // 看画面的专家；没配时为 nil
 	summary   *brain.Agent      // 写滚动摘要；没开时为 nil
@@ -106,7 +109,12 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 	if err != nil {
 		return built, err
 	}
+	typedModel, _, err := a.meteredAs(frontDefinition, usedTyped)
+	if err != nil {
+		return built, err
+	}
 	frontText := front
+	frontText.Model = spending.NewBudgetedChatModel(built.breaker.Guard(typedModel), a.guard, a.logger)
 	if frontText.Instructions, err = frontDefinition.RenderPrompt(brain.PromptValuesFor(brain.MediumText)); err != nil {
 		return built, fmt.Errorf("前台（打字）: %w", err)
 	}
@@ -115,8 +123,21 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 		frontText.Instructions += "\n\n" + s.ExtraSystemPrompt
 	}
 	built.front, built.frontText = front, frontText
-	if s.Citations {
-		a.logger.Info("回答的出处：开着", "supported", s.UsesCloudLLM() && s.CloudLLMAPI == config.CloudAPIAnthropic)
+	if a.hard.Open() {
+		definition := a.catalog[agents.Hard]
+		hardModel, model, err := a.metered(definition)
+		if err != nil {
+			return built, err
+		}
+		// 熔断单独一个：它连不上不影响前台和家里。外面是难题那一档的门（只有管理员、自己的上限、每月总上限），不给用、出错都不换模型
+		alone := llm.NewUnavailabilityBreaker(unavailableRetry, a.logger.With("tier", brain.TierHard))
+		hard, err := a.agent(definition, a.hard.Model(alone.Guard(hardModel), a.logger), nil, toolbox)
+		if err != nil {
+			return built, err
+		}
+		built.hard = &hard
+		a.logger.Info("代理：App 里能选难题那一档（只有管理员）", "agent", hard.Name, "model", model, "effort", s.HardLLMEffort,
+			"max_tokens", s.HardLLMMaxTokens, "thinking_timeout", s.HardLLMOutputTimeout)
 	}
 
 	if correction, frames := s.StrongLLMFor(config.StrongForCorrection), s.VisionTakeover(); correction || frames {
@@ -258,6 +279,87 @@ func (a agentAssembly) researchAgents(limits research.Limits) (research.Agents, 
 	return built, nil
 }
 
+// modelSearcher 是免费的搜索次数用完以后接着用的：模型自己的联网搜索、读网页，花费记在 purpose 上。用不了这种工具（不是 Claude 的接口）、
+// 关掉了时为 nil。
+func (a agentAssembly) modelSearcher(purpose spending.Purpose, outage *tools.SearchOutage) (*tools.ModelSearcher, error) {
+	if !a.settings.OwnWebSearch() || a.claude == nil {
+		return nil, nil
+	}
+	build := func(name string) (brain.Agent, error) {
+		definition := a.catalog[name]
+		definition.Purpose = string(purpose)
+		model, _, err := a.meteredAs(definition, usedForWeb)
+		if err != nil {
+			return brain.Agent{}, err
+		}
+		return a.agent(definition, spending.NewBudgetedChatModel(model, a.guard, a.logger), tools.ModelSearchPromptValues(), nil)
+	}
+	search, err := build(agents.WebSearch)
+	if err != nil {
+		return nil, err
+	}
+	read, err := build(agents.WebRead)
+	if err != nil {
+		return nil, err
+	}
+	return tools.NewModelSearcher(search, read, outage, a.logger), nil
+}
+
+// webSearch 是一个用途的联网搜索和它的额度：平常用 free，今天免费的次数用完以后改用模型自己的（见 modelSearcher；没有就等第二天）。
+func (a agentAssembly) webSearch(free webSearchService, purpose spending.Purpose, outage *tools.SearchOutage) (tools.WebSearcher, tools.SearchMeter, error) {
+	meter := spending.NewSearchMeter(a.guard, a.ledger, a.pricing, purpose, free.Name())
+	paid, err := a.modelSearcher(purpose, outage)
+	if err != nil {
+		return nil, nil, err
+	}
+	if paid == nil {
+		return free, meter, nil
+	}
+	overflow := tools.NewOverflowSearch(free, meter, paid, cmp.Or(a.settings.ToolTimeout, brain.DefaultToolTimeout))
+	return overflow, overflow, nil
+}
+
+// carefulResearch 是仔细的调查：便宜的模型查资料，难题那一档的模型写结论、核对（每次请求前都过难题那道门）。没配难题那一档时为 nil。
+func (a agentAssembly) carefulResearch() (*research.Careful, error) {
+	if !a.hard.Open() {
+		return nil, nil
+	}
+	careful := research.Careful{Gate: a.hard, Limits: research.DefaultCarefulLimits}
+	definition := a.catalog[agents.ResearchCareful]
+	model, investigator, err := a.meteredForResearch(definition)
+	if err != nil {
+		return nil, err
+	}
+	if careful.Investigator, err = a.agentChecked(definition, model, research.CarefulPromptValues(definition.Tools, definition.MaxSteps, careful.Limits),
+		unknownNames(definition.Tools, research.InvestigationTools())); err != nil {
+		return nil, err
+	}
+	writer := a.catalog[agents.ResearchWriter]
+	model, strong, err := a.meteredForResearch(writer)
+	if err != nil {
+		return nil, err
+	}
+	if careful.Writer, err = a.agentChecked(writer, a.hard.Model(model, a.logger), research.WriterPromptValues(writer.Tools),
+		unknownNames(writer.Tools, research.WriterTools())); err != nil {
+		return nil, err
+	}
+	review := a.catalog[agents.ResearchReview]
+	review.Model, review.Timeout = agents.TierHard, max(review.Timeout, carefulReviewTimeout)
+	if model, _, err = a.meteredForResearch(review); err != nil {
+		return nil, err
+	}
+	if careful.Reviewer, err = a.agentChecked(review, a.hard.Model(model, a.logger), research.ReviewPromptValues(review.Tools),
+		unknownNames(review.Tools, research.ReviewTools())); err != nil {
+		return nil, err
+	}
+	a.logger.Info("代理：仔细的后台调查（只有管理员）", "investigator", investigator, "writer", strong, "max_rounds", careful.Investigator.MaxSteps,
+		"max_searches", careful.Limits.MaxSearches, "timeout", careful.Limits.Timeout)
+	return &careful, nil
+}
+
+// carefulReviewTimeout 是仔细的调查核对一次最多多久：来源多、模型想得久。定值
+const carefulReviewTimeout = 3 * time.Minute
+
 // agent 按定义组装一个代理：model 是已经套好额度（和熔断）的模型，正文按 values 填好；定义里的工具名都要是会话或工具箱提供的。
 func (a agentAssembly) agent(definition agents.Definition, model brain.ChatModel, values map[string]any, toolbox brain.Toolbox) (brain.Agent, error) {
 	return a.agentChecked(definition, model, values, brain.UnknownTools(definition.Tools, toolbox))
@@ -291,21 +393,36 @@ func unknownNames(names, known []string) []string {
 // metered 是按定义接好的具体模型（模型档换成具体模型，按代理的用途记账；不查额度、不熔断），以及模型 ID（日志用）。
 // 用在对话里等着回答的代理上：力度、等多久按各档的配置，base 档跟着 HARO_LLM_PROVIDER（本地或云端）。
 func (a agentAssembly) metered(definition agents.Definition) (brain.ChatModel, string, error) {
-	return a.meteredAs(definition, false)
+	return a.meteredAs(definition, usedLive)
 }
 
 // meteredForResearch 同 metered，用在后台调查的代理上：只用云端模型（HARO_LLM_PROVIDER=local 时也是），力度用
 // HARO_RESEARCH_EFFORT；在后台、不急：限流 / 服务端一时出错时让 SDK 重试 researchRetries 次，每次请求不另设期限
 // （受调查自己的时限、审查的 timeout 管）。
 func (a agentAssembly) meteredForResearch(definition agents.Definition) (brain.ChatModel, string, error) {
-	return a.meteredAs(definition, true)
+	return a.meteredAs(definition, usedInBackground)
 }
 
 // researchRetries 是后台调查的请求在限流、服务端一时出错、断线时让 SDK 重试几次。
 const researchRetries = 2
 
-// meteredAs 是 metered、meteredForResearch 共用的部分：background 为 true 时按后台调查的做法接（见 meteredForResearch）。
-func (a agentAssembly) meteredAs(definition agents.Definition, background bool) (brain.ChatModel, string, error) {
+// hardRetries 是难题那一档在限流、过载、断线时让 SDK 重试几次：没有别的模型替它答，值得多等几秒（都在等它开始响应的时限之内）。
+const hardRetries = 2
+
+// modelUse 是模型用在哪：决定等它多久、要不要重试。
+type modelUse int
+
+const (
+	usedLive         modelUse = iota // 主人在等它说话
+	usedTyped                        // 打字：屏幕上看得到它在想、随时能停，等得久一些
+	usedInBackground                 // 后台调查（见 meteredForResearch）
+	usedForWeb                       // 只为了联网搜一次、读一页（见 modelSearcher）：时限由代理的 timeout 管
+)
+
+// meteredAs 是 metered、meteredForResearch 和打字用的前台共用的部分。
+func (a agentAssembly) meteredAs(definition agents.Definition, use modelUse) (brain.ChatModel, string, error) {
+	background := use == usedInBackground
+	ownWeb := map[string]llm.WebTool{agents.WebSearch: llm.WebToolSearch, agents.WebRead: llm.WebToolFetch}[definition.Name]
 	purpose, err := spending.ParsePurpose(definition.Purpose)
 	if err != nil {
 		return nil, "", fmt.Errorf("代理 %s（%s）：%w", definition.Name, definition.Source, err)
@@ -325,7 +442,14 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 		if definition.Name == agents.Strong { // 主人在等它开口
 			spec.firstOutputTimeout = s.StrongLLMOutputTimeout
 		}
-	case s.LLMProvider == config.LLMLocal && !background: // base 档、本地模型
+	case definition.Model == agents.TierHard:
+		spec = cloudModelSpec{model: s.HardLLMModel, maxTokens: cmp.Or(definition.MaxOutputTokens, s.HardLLMMaxTokens), effort: s.HardLLMEffort,
+			thinking: llm.ThinkingAdaptive, cacheTTL: s.HardLLMCacheTTL, firstTokenTimeout: s.HardLLMTimeout,
+			firstOutputTimeout: s.HardLLMOutputTimeout, requestTimeout: s.HardLLMRequestTimeout, retries: hardRetries}
+		if definition.Name == agents.Hard { // 直接回答主人的：出处标到每一句。平常的那档不开（见 docs/architecture.md「回答的出处」）
+			spec.citable = tools.CitableResults
+		}
+	case s.LLMProvider == config.LLMLocal && !background && ownWeb == "": // base 档、本地模型
 		local, err := llm.NewOllamaChatModel(s.OllamaURL, s.Model, maxTokens, localModelOptions(s, a.client))
 		if err != nil {
 			return nil, "", err
@@ -335,18 +459,26 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 			a.pricing, a.ledger, logger), s.Model, nil
 	default: // base 档、云端模型
 		spec = cloudModelSpec{model: s.CloudLLMModel, maxTokens: maxTokens, effort: s.CloudLLMEffort,
-			thinking: s.CloudLLMThinking, cacheTTL: s.CloudLLMCacheTTL, firstTokenTimeout: s.CloudLLMTimeout, requestTimeout: s.RequestTimeout}
+			thinking: s.CloudLLMThinking, cacheTTL: s.CloudLLMCacheTTL, firstTokenTimeout: s.CloudLLMTimeout,
+			requestTimeout: s.RequestTimeout}
+		if use == usedTyped { // 长文要写几分钟；家里说话的写不了那么长，卡住时早点停
+			spec.requestTimeout = max(s.RequestTimeout, s.CloudLLMRequestTimeout)
+		}
 		if definition.Name == agents.Front {
-			spec.firstOutputTimeout = s.CloudLLMOutputTimeout
+			if spec.firstOutputTimeout = s.CloudLLMOutputTimeout; use == usedTyped {
+				spec.firstOutputTimeout = max(s.CloudLLMOutputTimeout, s.CloudLLMTypedOutputTimeout)
+			}
 		}
 	}
-	if s.Citations && (definition.Name == agents.Front || definition.Name == agents.Strong) { // 回答主人的两个
-		spec.citable = tools.CitableResults
+	if use == usedForWeb { // 照抄搜到的内容，不用使劲想；每次的开头都不一样，不值得写缓存一小时
+		spec.web, spec.effort, spec.cacheTTL, spec.firstTokenTimeout, spec.requestTimeout = ownWeb, "low", "", 0, 0
 	}
 	if definition.NoThinking && spec.thinking == llm.ThinkingAdaptive {
 		spec.thinking = llm.ThinkingDisabled
 	}
-	if background {
+	if background && definition.Model == agents.TierHard { // 力度、输出上限照难题那一档的，思考关不掉
+		spec.retries, spec.firstTokenTimeout, spec.firstOutputTimeout, spec.requestTimeout, spec.cacheTTL = researchRetries, 0, 0, 0, ""
+	} else if background {
 		spec.effort, spec.retries, spec.firstTokenTimeout, spec.firstOutputTimeout, spec.requestTimeout = s.ResearchEffort, researchRetries, 0, 0, 0
 		spec.cacheTTL = "" // 一步接一步地请求：5 分钟的缓存就够，1 小时的写缓存贵
 		spec.thinking = cmp.Or(s.ResearchThinking, spec.thinking)
@@ -356,12 +488,12 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 		spec.model, nil
 }
 
-// checkModelSettings 启动后在后台核对一次：前台、更强的模型收不收现在的设置（名字、思考的写法）。不收的话每次请求都会失败，
-// 更强的模型还会一直由前台悄悄顶替，听不出来，所以在日志里报错。只数 token，不花钱；一时连不上的不在这里报（就绪检查管）。
+// checkModelSettings 启动后在后台核对一次：前台、更强的模型、难题那一档收不收现在的设置（名字、思考的写法）。不收的话每次请求都会失败，
+// 更强的模型还会一直由前台悄悄顶替，听不出来，所以在日志里报错；难题那一档不收时关掉它（选它的人会被告知），别的照常。只数 token，不花钱；一时连不上的不在这里报（就绪检查管）。
 func (a agentAssembly) checkModelSettings(ctx context.Context) {
 	s := a.settings
 	if s.CloudLLMAPI != config.CloudAPIAnthropic {
-		return
+		return // OpenAI 兼容的接口没有不花钱的核对办法
 	}
 	specs := map[string]cloudModelSpec{}
 	if s.UsesCloudLLM() {
@@ -370,12 +502,20 @@ func (a agentAssembly) checkModelSettings(ctx context.Context) {
 	if s.StrongLLMModel != "" {
 		specs["更强的模型"] = cloudModelSpec{model: s.StrongLLMModel, thinking: s.StrongLLMThinking}
 	}
+	const hardName = "难题"
+	if a.hard.Open() {
+		specs[hardName] = cloudModelSpec{model: s.HardLLMModel, thinking: llm.ThinkingAdaptive}
+	}
 	for name, spec := range specs {
 		checkCtx, cancel := context.WithTimeout(ctx, readinessTimeout)
 		err := llm.NewAnthropicChatModel(llm.AnthropicOptions{API: a.claude, Model: spec.model, Thinking: spec.thinking}).CheckSettings(checkCtx)
 		cancel()
 		if errors.Is(err, brain.ErrRequestRejected) || errors.Is(err, llm.ErrModelNotFound) {
 			a.logger.Error("模型不收现在的设置：用到它的每次请求都会失败，改配置", "use", name, "model", spec.model, "thinking", spec.thinking, "err", err)
+			if name == hardName {
+				a.hard.Close()
+				a.logger.Error("难题这一档关掉了：改好设置后重启才会再开", "model", spec.model)
+			}
 		}
 	}
 }

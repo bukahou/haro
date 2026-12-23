@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bukahou/haro/internal/attachments"
@@ -43,6 +44,7 @@ type Store interface {
 	ThreadTurns(ctx context.Context, person, thread string, before int64, limit int) ([]conversationstore.RecordedTurn, error)
 	ThreadTurnsAfter(ctx context.Context, person, thread string, after int64, limit int) ([]conversationstore.RecordedTurn, error)
 	SetThreadTitle(ctx context.Context, person, id, title string) error
+	SetThreadTier(ctx context.Context, person, id string, tier brain.AnswerTier) error
 	AddAttachment(ctx context.Context, attachment conversationstore.Attachment) error
 	AttachmentOf(ctx context.Context, person, id string) (conversationstore.Attachment, error)
 	SearchTurns(ctx context.Context, person, query string, limit int) ([]conversationstore.FoundTurn, error)
@@ -70,7 +72,13 @@ type Actions interface {
 	Answering(person, thread string) bool
 }
 
-// Options 是打字对话的部件。Titler、Images、Recall、Actions 可以是 nil（不起标题 / 不收图片 / 只按文字找 / 卡片都当已失效）。
+// Tiers 是难题那一档给不给选（spending.HardTier 实现）：不是管理员、没开时返回 *brain.TierError。花没花到上限在答的时候看。
+type Tiers interface {
+	AllowedToChoose(person string) error
+}
+
+// Options 是打字对话的部件。Titler、Images、Recall、Actions、Tiers 可以是 nil
+// （不起标题 / 不收图片 / 只按文字找 / 卡片都当已失效 / 没有难题那一档）。
 type Options struct {
 	Store    Store
 	Sessions SessionFactory
@@ -78,6 +86,7 @@ type Options struct {
 	Images   Images
 	Recall   Recaller
 	Actions  Actions
+	Tiers    Tiers
 	Logger   *slog.Logger
 }
 
@@ -112,6 +121,7 @@ type Service struct {
 	images     Images   // nil = 不收图片
 	recall     Recaller // nil = 只按文字找
 	actions    Actions  // nil = 卡片都当已失效
+	tiers      Tiers    // nil = 没有难题那一档
 	logger     *slog.Logger
 
 	mu      sync.Mutex
@@ -125,7 +135,7 @@ type turnKey struct{ person, thread string }
 // NewService 建打字对话；后台起标题随 lifetime 停。
 func NewService(lifetime context.Context, opts Options) *Service {
 	return &Service{lifetime: lifetime, store: opts.Store, newSession: opts.Sessions, titler: opts.Titler, images: opts.Images,
-		recall: opts.Recall, actions: opts.Actions, logger: opts.Logger.With("component", "chat"), running: map[turnKey]*Turn{}}
+		recall: opts.Recall, actions: opts.Actions, tiers: opts.Tiers, logger: opts.Logger.With("component", "chat"), running: map[turnKey]*Turn{}}
 }
 
 // EventType 是回答的事件。
@@ -138,6 +148,7 @@ const (
 	EventToolStarted  EventType = "tool_started"
 	EventToolFinished EventType = "tool_finished"
 	EventCard         EventType = "card"
+	EventThinking     EventType = "thinking"
 	EventSources      EventType = "sources"
 	EventDone         EventType = "done"
 	EventFailed       EventType = "failed"
@@ -151,10 +162,14 @@ type Event struct {
 	CallID string      // tool_started、tool_finished
 	Label  string      // tool_started：在做什么（给人看的）
 	Card   *brain.Card // card
-	// Sources：sources：这份回答引用了的资料，在 done、failed 之前
-	Sources []brain.Source
+	// Elapsed：thinking：从问它到现在多久了；想着的时候每隔 thinkingEvery 一次
+	Elapsed time.Duration
+	// Sources：sources：这份回答下面列的资料，在 done、failed 之前
+	Sources brain.TurnSources
 	Status  realtimeproto.ResponseStatus // done：completed / incomplete / cancelled
 	Reason  realtimeproto.ResponseReason // failed、incomplete 的原因
+	// Failure：failed：难题那一档没答成的原因；别的是 nil
+	Failure *brain.AnswerFailure
 	// Revision：done、failed：换一轮的回答（重新回答、接着写）时的结果；平常的一轮是 nil
 	Revision *brain.RevisionOutcome
 }
@@ -170,8 +185,14 @@ type Turn struct {
 	ended    bool // 答完了、存好了，只剩关会话（Service.mu 管着）
 	// revision 是换一轮的回答的结果：回答的那个 goroutine 在结束的事件之前写好，pump 收到结束的事件以后才读
 	revision *brain.RevisionOutcome
-	sources  []brain.Source // 回答引用到的资料：同上，排在全部文字后面、结束之前发
+	sources  brain.TurnSources    // 回答下面列的资料：同上，排在全部文字后面、结束之前发
+	failure  *brain.AnswerFailure // 难题那一档没答成的原因：同上
+	thinking atomic.Int64         // 模型从什么时候起在想（UnixNano）；0 = 没在想
+	wake     chan struct{}        // 刚开始想：叫 pump 马上发一次
 }
+
+// thinkingEvery 是想着的时候隔多久告诉 App 一次。定值：够 App 对时，公网的反向代理（隔约 100 秒没有数据就断）也不会断
+const thinkingEvery = 5 * time.Second
 
 // Events 是这一轮的事件。
 func (t *Turn) Events() <-chan Event { return t.events }
@@ -191,7 +212,29 @@ func (t *Turn) ToolFinished(callID string) { t.emit(Event{Type: EventToolFinishe
 func (t *Turn) CardShown(card brain.Card) { t.emit(Event{Type: EventCard, Card: &card}) }
 
 // SourcesCited 实现 brain.ActivityObserver。
-func (t *Turn) SourcesCited(sources []brain.Source) { t.sources = sources }
+func (t *Turn) SourcesCited(sources brain.TurnSources) { t.sources = sources }
+
+// Thinking 实现 brain.ActivityObserver：开始想时由 pump 马上发一次，之后隔一会儿发一次。
+func (t *Turn) Thinking(since time.Time) {
+	if since.IsZero() {
+		t.thinking.Store(0)
+		return
+	}
+	t.thinking.Store(since.UnixNano())
+	select {
+	case t.wake <- struct{}{}:
+	default: // 已经叫过、还没发
+	}
+}
+
+func (t *Turn) emitThinking() {
+	if since := t.thinking.Load(); since != 0 {
+		t.emit(Event{Type: EventThinking, Elapsed: time.Since(time.Unix(0, since))})
+	}
+}
+
+// AnswerFailed 实现 brain.ActivityObserver。
+func (t *Turn) AnswerFailed(failure brain.AnswerFailure) { t.failure = &failure }
 
 // RevisionSettled 实现 brain.ActivityObserver。
 func (t *Turn) RevisionSettled(outcome brain.RevisionOutcome) { t.revision = &outcome }
@@ -200,6 +243,11 @@ func (t *Turn) RevisionSettled(outcome brain.RevisionOutcome) { t.revision = &ou
 func (s *Service) CheckThread(ctx context.Context, person, thread string) error {
 	_, err := s.threadOf(ctx, person, thread)
 	return err
+}
+
+// Thread 是这个人的这条对话（没删的；语音那条总是有）。
+func (s *Service) Thread(ctx context.Context, person, thread string) (conversationstore.Thread, error) {
+	return s.threadOf(ctx, person, thread)
 }
 
 // threadOf 取出这个人的这条对话（没删的；语音那条总是有）。
@@ -225,15 +273,19 @@ type Message struct {
 	Attachment string
 	// Lookup：接着某样东西问的（例如一个调查）：先替模型查一次，见 brain.TextInput.Lookup
 	Lookup *brain.ToolCall
+	// Tier：只有这一句用哪一档；空 = 照这条对话选的（语音那条是平常的）
+	Tier brain.AnswerTier
 }
 
-// Send 在这条对话里说一句：开一个打字会话答它。带的图片要是这条对话里传的。
+// Send 在这条对话里说一句：开一个打字会话答它。带的图片要是这条对话里传的。选了难题那一档、现在用不了时返回 *brain.TierError
+// 或者到上限的错误（brain.SpokenError），什么都没开始、什么都没记。
 func (s *Service) Send(ctx context.Context, speaker Speaker, thread string, message Message, language string) (*Turn, error) {
 	found, err := s.threadOf(ctx, speaker.Owner, thread)
 	if err != nil {
 		return nil, err
 	}
-	input := brain.TextInput{Text: message.Text, Person: speaker.Owner, Language: language, Lookup: message.Lookup}
+	input := brain.TextInput{Text: message.Text, Person: speaker.Owner, Language: language, Lookup: message.Lookup,
+		Tier: cmp.Or(message.Tier, found.Tier)}
 	if message.Attachment != "" {
 		image, err := s.imageIn(ctx, speaker.Owner, thread, message.Attachment)
 		if err != nil {
@@ -245,7 +297,7 @@ func (s *Service) Send(ctx context.Context, speaker Speaker, thread string, mess
 }
 
 // Decide 是主人在确认卡片上点了确认 / 取消：开一个打字会话，先按编号确认或作废那次操作，再由 haro 说结果。
-// 过期了、处理过了的也照样开（haro 照实说没有执行）。
+// 过期了、处理过了的也照样开（haro 照实说没有执行）。总是用平常的那档：只是说一句结果，难题到上限了也要点得了确认。
 func (s *Service) Decide(ctx context.Context, speaker Speaker, thread, actionID string, confirm bool, language string) (*Turn, error) {
 	found, err := s.threadOf(ctx, speaker.Owner, thread)
 	if err != nil {
@@ -255,9 +307,10 @@ func (s *Service) Decide(ctx context.Context, speaker Speaker, thread, actionID 
 	return s.start(speaker, found, input, "")
 }
 
-// Revise 换掉这条对话最后一轮的回答（重新回答、接着写）：回答的事件和说一句时一样，不加新的一轮。
+// Revise 换掉这条对话最后一轮的回答（重新回答、接着写）：回答的事件和说一句时一样，不加新的一轮。tier 是重新回答时换哪一档答，
+// 空 = 照那一轮用过的；接着写总是照那一轮的。那一档现在用不了时同 Send。
 // 不能换时返回 *brain.RevisionError（还没开始、什么都没动）；没有这条对话、这一轮时 ErrNotFound；正在答时 ErrBusy。
-func (s *Service) Revise(ctx context.Context, speaker Speaker, thread string, request brain.RevisionRequest, language string) (*Turn, error) {
+func (s *Service) Revise(ctx context.Context, speaker Speaker, thread string, request brain.RevisionRequest, tier brain.AnswerTier, language string) (*Turn, error) {
 	found, err := s.threadOf(ctx, speaker.Owner, thread)
 	if err != nil {
 		return nil, err
@@ -272,6 +325,7 @@ func (s *Service) Revise(ctx context.Context, speaker Speaker, thread string, re
 	input := brain.TextInput{Person: speaker.Owner, Language: language, Revision: &request}
 	said := ""
 	if request.Kind == brain.Regenerate {
+		input.Tier = tier
 		for _, message := range turns[0].Messages {
 			if message.Role != brain.RoleUser || message.Synthetic {
 				continue
@@ -386,7 +440,7 @@ func (s *Service) start(speaker Speaker, thread conversationstore.Thread, input 
 		return nil, err
 	}
 	key := turnKey{person: speaker.Owner, thread: thread.ID}
-	turn := &Turn{ID: id, said: text, events: make(chan Event, 64), detached: make(chan struct{})}
+	turn := &Turn{ID: id, said: text, events: make(chan Event, 64), detached: make(chan struct{}), wake: make(chan struct{}, 1)}
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -425,7 +479,23 @@ func (s *Service) pump(key turnKey, turn *Turn) {
 	defer close(turn.events)
 	turn.emit(Event{Type: EventStarted, TurnID: turn.ID})
 	var answer strings.Builder
-	for event := range turn.session.Events() {
+	thinking := time.NewTicker(thinkingEvery)
+	defer thinking.Stop()
+	for {
+		var event realtimeproto.ServerEvent
+		var open bool
+		select {
+		case <-turn.wake:
+			turn.emitThinking()
+			continue
+		case <-thinking.C:
+			turn.emitThinking()
+			continue
+		case event, open = <-turn.session.Events():
+		}
+		if !open {
+			break
+		}
 		switch e := event.(type) {
 		case realtimeproto.ResponseOutputAudioTranscriptDelta:
 			answer.WriteString(e.Delta)
@@ -434,11 +504,11 @@ func (s *Service) pump(key turnKey, turn *Turn) {
 			s.mu.Lock()
 			turn.ended = true // 先记下再告诉 App：它收到结束就来读记录，不能还说正在答
 			s.mu.Unlock()
-			if len(turn.sources) > 0 {
+			if len(turn.sources.List) > 0 {
 				turn.emit(Event{Type: EventSources, Sources: turn.sources})
 			}
 			if e.Status == realtimeproto.StatusFailed {
-				turn.emit(Event{Type: EventFailed, Reason: e.Reason, Revision: turn.revision})
+				turn.emit(Event{Type: EventFailed, Reason: e.Reason, Failure: turn.failure, Revision: turn.revision})
 			} else {
 				turn.emit(Event{Type: EventDone, Status: e.Status, Reason: e.Reason, Revision: turn.revision})
 			}
@@ -532,13 +602,46 @@ func (s *Service) Threads(ctx context.Context, person string) ([]conversationsto
 	return s.store.Threads(ctx, person, false)
 }
 
-// Create 新建一条对话。
-func (s *Service) Create(ctx context.Context, person string, incognito bool) (conversationstore.Thread, error) {
+// SetTier 定这条对话以后用哪一档。语音那条固定平常的（ErrVoiceThread）；选难题时核对是不是管理员、开没开（*brain.TierError）。
+func (s *Service) SetTier(ctx context.Context, person, thread string, tier brain.AnswerTier) (conversationstore.Thread, error) {
+	if thread == brain.VoiceThread {
+		return conversationstore.Thread{}, ErrVoiceThread
+	}
+	if err := s.checkTier(person, tier); err != nil {
+		return conversationstore.Thread{}, err
+	}
+	if err := s.store.SetThreadTier(ctx, person, thread, tier); errors.Is(err, conversationstore.ErrThreadNotFound) {
+		return conversationstore.Thread{}, ErrNotFound
+	} else if err != nil {
+		return conversationstore.Thread{}, err
+	}
+	return s.store.ThreadOf(ctx, person, thread)
+}
+
+func (s *Service) checkTier(person string, tier brain.AnswerTier) error {
+	switch {
+	case tier != brain.TierHard:
+		return nil
+	case s.tiers == nil:
+		return &brain.TierError{Block: brain.TierClosed}
+	}
+	return s.tiers.AllowedToChoose(person)
+}
+
+// Create 新建一条对话；tier 是一开始就用哪一档（空 = 平常的，选难题时的核对同 SetTier）。
+func (s *Service) Create(ctx context.Context, person string, incognito bool, tier brain.AnswerTier) (conversationstore.Thread, error) {
+	if err := s.checkTier(person, tier); err != nil {
+		return conversationstore.Thread{}, err
+	}
 	id, err := randomID()
 	if err != nil {
 		return conversationstore.Thread{}, err
 	}
-	return s.store.CreateThread(ctx, person, id, incognito, time.Now())
+	thread, err := s.store.CreateThread(ctx, person, id, incognito, time.Now())
+	if err != nil || tier != brain.TierHard {
+		return thread, err
+	}
+	return s.SetTier(ctx, person, id, tier)
 }
 
 // Delete 删一条对话（软删除）；语音那条不能删。

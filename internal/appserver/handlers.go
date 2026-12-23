@@ -13,6 +13,7 @@ import (
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
@@ -138,12 +139,26 @@ func (s *Server) monthSpending(ctx context.Context, summary spending.Summary) ap
 	month := appapi.MonthSpending{Spent: s.moneyTotal(ctx, summary.Month), Status: appapi.SpendingStatus(summary.Status),
 		CanRaise: summary.CanRaise, Cap: optionalMoney(summary.MonthCap), RaiseAmount: optionalMoney(summary.Raise)}
 	if summary.MonthCap.Micros > 0 {
-		left := money.Amount{Micros: max(summary.MonthCap.Micros-summary.Month.Total.Amount.Micros, 0), Currency: summary.Currency}
-		value := moneyOf(left)
-		ratio := min(float64(summary.Month.Total.Amount.Micros)/float64(summary.MonthCap.Micros), 1)
-		month.Remaining, month.UsedRatio = &value, &ratio
+		left, ratio := leftOf(summary.Month, summary.MonthCap)
+		month.Remaining, month.UsedRatio = &left, &ratio
+	}
+	if month.Estimated = optionalMoney(summary.Month.Estimated); month.Estimated != nil {
+		month.EstimatedNote = optional(s.opts.Phrases.Say(s.languageOf(ctx), brain.PhraseSpendingEstimated,
+			map[string]string{"amount": summary.Month.Estimated.Rounded(), brain.PhraseCurrency: summary.Currency}))
+	}
+	if hard := summary.Hard; hard != nil {
+		left, ratio := leftOf(hard.Spent, hard.Cap)
+		month.Hard = &appapi.HardSpending{Label: s.tierName(s.languageOf(ctx), brain.TierHard), Spent: s.moneyTotal(ctx, hard.Spent),
+			Estimated: optionalMoney(hard.Spent.Estimated), Cap: moneyOf(hard.Cap), Remaining: left, UsedRatio: ratio, Status: appapi.SpendingStatus(hard.Status)}
 	}
 	return month
+}
+
+// leftOf 是离上限 limit 还有多少、用了几成（估计的也算，和放不放行同一个口径）。
+func leftOf(spent spending.Spent, limit money.Amount) (left appapi.Money, usedRatio float64) {
+	counted := spent.Counted()
+	return moneyOf(money.Amount{Micros: max(limit.Micros-counted.Micros, 0), Currency: limit.Currency}),
+		min(float64(counted.Micros)/float64(limit.Micros), 1)
 }
 
 // GetClientConfig 实现 appapi.StrictServerInterface。字数上限从契约里取（只写一处）。
@@ -176,6 +191,7 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 		start, end := clockText(quiet.Start), clockText(quiet.End)
 		config.QuietHours = &appapi.QuietHours{Start: start, End: end, TimeZone: quiet.TimeZone, Label: start + "–" + end}
 	}
+	config.DefaultMonthlyCap = optionalMoney(s.opts.DefaultMemberCap)
 	if len(s.opts.CapOptions) > 0 {
 		options := make([]appapi.Money, 0, len(s.opts.CapOptions))
 		for _, value := range s.opts.CapOptions {
@@ -410,8 +426,7 @@ func (s *Server) GetSpending(ctx context.Context, _ appapi.GetSpendingRequestObj
 	reply.Today.Research.Spent = s.moneyTotal(ctx, summary.TodayResearch)
 	reply.Today.Research.Cap = optionalMoney(summary.ResearchCap)
 	if summary.ResearchCap.Micros > 0 {
-		left := moneyOf(money.Amount{Micros: max(summary.ResearchCap.Micros-summary.TodayResearch.Total.Amount.Micros, 0),
-			Currency: summary.Currency})
+		left, _ := leftOf(summary.TodayResearch, summary.ResearchCap)
 		reply.Today.Research.Remaining = &left
 	}
 	reply.Today.Search.Used = summary.SearchCredits

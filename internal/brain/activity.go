@@ -20,8 +20,12 @@ type ActivityObserver interface {
 	ToolStarted(callID, label string) // 开始执行一个工具；label 是给人看的说明（按这一轮的语言）
 	ToolFinished(callID string)       // 那个工具做完了（成没成由模型在回答里说）
 	CardShown(card Card)              // 聊天里要出一张卡片
+	// Thinking 在模型开始想的时候调用（since 是这次问它的时间）；开始写、调工具、停下时用零值再调用一次
+	Thinking(since time.Time)
+	// AnswerFailed 在难题的一轮没答成时调用，在这一轮结束之前：为什么、给人看的一句
+	AnswerFailed(failure AnswerFailure)
 	// SourcesCited 在这一轮的回答引用了资料时调用，在这一轮结束之前：整份回答的出处（接着写的，连原来的一起）
-	SourcesCited(sources []Source)
+	SourcesCited(sources TurnSources)
 	// RevisionSettled 在换一轮的回答（重新回答、接着写）有结果时调用，在这一轮结束之前
 	RevisionSettled(outcome RevisionOutcome)
 }
@@ -185,8 +189,15 @@ func (s *Session) showSources(messages []ChatMessage) {
 	if s.parts.Activity == nil {
 		return
 	}
-	if sources := CitedSources(messages); len(sources) > 0 {
+	if sources := SourcesOf(messages); len(sources.List) > 0 {
 		s.parts.Activity.SourcesCited(sources)
+	}
+}
+
+// showThinking 告诉 App 模型在想（since 是这次问它的时间）；零值 = 没在想了。
+func (s *Session) showThinking(since time.Time) {
+	if s.parts.Activity != nil {
+		s.parts.Activity.Thinking(since)
 	}
 }
 

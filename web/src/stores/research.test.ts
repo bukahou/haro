@@ -64,7 +64,7 @@ beforeEach(() => {
   page.visibilityState = "visible";
   useResearch.setState({ tasks: {}, errors: {}, acting: {}, troubles: {} });
   browser.serve((request, body, response) => {
-    if (request.method === "POST") return onPost(response, request.url ?? "", body);
+    if (request.method !== "GET") return onPost(response, request.url ?? "", body);
     reads++;
     if (offline) return void response.destroy();
     json(response, served);
@@ -185,12 +185,35 @@ test("取消：换成取消以后的样子；已经结束了的重新读，看�
   assert.equal(task()?.status, "done");
 });
 
+const deeper = { to: "careful", label: "改成仔细查", note: "十几分钟，约 200 日元", available: true, reason: null };
+
+test("换成仔细查：换好以后看新的；换不成的写原因、照现在的样子；没收到回答的重新看，换好了就不说", async () => {
+  const asked: string[] = [];
+  const careful = running("在搜", { depth: "careful", depth_label: "仔细查", estimate: "十几分钟，约 200 日元", change_depth: { ...deeper, to: "normal", label: "改成普通的查" } });
+  const { changeDepth } = useResearch.getState();
+  onPost = (response, path, body) => (asked.push(`${path} ${body}`), refuse(response, "难题这个月到上限了"));
+  assert.equal(await changeDepth(7, "careful"), false);
+  assert.deepEqual([asked, trouble(), task()?.depth], [['/api/v1/research/tasks/7/depth {"depth":"careful"}'], { kind: "problem", message: "难题这个月到上限了" }, undefined]);
+  served = running("在读", { progress: { ...running().progress!, step: "下一步" } });
+  await useResearch.getState().read(7);
+  assert.equal(trouble(), undefined); // 查到下一步了，刚才那句不再写着
+  onPost = (response) => (served = careful, json(response, careful));
+  assert.equal(await changeDepth(7, "careful"), true);
+  assert.deepEqual([trouble(), task()?.depth_label], [undefined, "仔细查"]);
+  onPost = (response) => (served = running("在搜", { depth: "normal" }), void response.destroy());
+  assert.equal(await changeDepth(7, "normal"), true);
+  assert.deepEqual([trouble(), task()?.depth], [undefined, "normal"]);
+});
+
 const actions = (shown: ResearchTask) => render(createElement(ResearchActions, { task: shown, follow: "/chat/new?research=7" }));
 
 test("画面：在查的写到哪一步，能补条件、能取消；来不及补的点不了；查完能接着问；旧服务端没有这些也不坏", () => {
   assert.equal(wordsOf(render(createElement(ResearchProgress, { task: running() }))), "在读第 1 页");
   assert.equal(wordsOf(actions(running())), "补一句条件 取消调查");
   assert.equal(wordsOf(render(createElement(ResearchProgress, { task: running("在比较", { status: "以后加的" as ResearchTask["status"] }) }))), "在比较");
+  assert.equal(wordsOf(actions(running("", { change_depth: deeper }))), "补一句条件 改成仔细查 取消调查");
+  assert.match(actions(running("", { change_depth: { ...deeper, available: false, reason: "到上限了" } })), /aria-disabled="true"[^>]*>.*改成仔细查/s);
+  assert.equal(wordsOf(render(createElement(ResearchProgress, { task: running("在搜", { estimate: "约 3 分钟、约 10 日元" }) }))), "在搜 约 3 分钟、约 10 日元");
   assert.match(actions(running("", { add_condition: { available: false, reason: "来不及了" } })), /aria-disabled="true"[^>]*>.*补一句条件/s);
   assert.match(actions(done()), /href="\/chat\/new\?research=7".*接着问/s);
   assert.equal(actions(done({ status: "failed", conclusion: null })), "");

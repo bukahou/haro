@@ -42,6 +42,7 @@ func TestAssemblyKeepsConfirmationsInTheDatabase(t *testing.T) {
 		deps := services{conversations: store, ledger: ledger, rates: money.SameCurrencyOnly{},
 			guard:   spending.NewGuard(ledger, spending.Limits{}, money.SameCurrencyOnly{}, logger),
 			pricing: spending.Pricing{Models: map[string]spending.TokenPrice{"base-model": {Free: true}}}}
+		deps.hard = spending.NewHardTier(deps.guard, false)
 		components, _, _, err := assembleBrain(t.Context(), settings, catalog, deps, tooling{}, logger, &shutdown)
 		if err != nil {
 			t.Fatal(err)

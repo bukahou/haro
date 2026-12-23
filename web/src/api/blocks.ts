@@ -2,3 +2,6 @@
 // 回答的出处（sources）。读记录（listTurns、listTurnVersions）和收事件流（stream.ts）带的是同一份：一边有一边没有的话，答完换成记录时
 // 卡片、出处会忽然出来或者不见。
 export const knownBlocks = ["change", "change_todo", "sources"];
+
+// 收事件流时多认一种：正在想、想了多久（契约 0.31.0）。答完就没有了，记录里不会有
+export const streamBlocks = [...knownBlocks, "thinking"];

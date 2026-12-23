@@ -52,7 +52,7 @@ func TestCitedSourcesAreKeptWithTheTurn(t *testing.T) {
 	if sources := brain.CitedSources(turn.Messages); !reflect.DeepEqual(sources, want) {
 		t.Errorf("存下的出处 = %+v", sources)
 	}
-	if !reflect.DeepEqual(c.activity.sources, [][]brain.Source{want}) {
+	if !reflect.DeepEqual(c.activity.sources, []brain.TurnSources{{List: want, Cited: true}}) {
 		t.Errorf("告诉 App 的 = %+v，应只有一次", c.activity.sources)
 	}
 	c.say("谢谢")
@@ -83,7 +83,7 @@ func TestCitedSourcesWithRevisions(t *testing.T) {
 	if got := citedTexts(turn.Messages); !reflect.DeepEqual(got, []string{"甲说的。", "乙也说。"}) {
 		t.Errorf("接着写以后引用的文字 = %q（全文 %q）", got, turn.Messages[len(turn.Messages)-1].Text)
 	}
-	if last := c.activity.sources[len(c.activity.sources)-1]; !reflect.DeepEqual(last, []brain.Source{pageA, pageB}) {
+	if last := c.activity.sources[len(c.activity.sources)-1]; !reflect.DeepEqual(last, brain.TurnSources{List: []brain.Source{pageA, pageB}, Cited: true}) {
 		t.Errorf("接着写以后告诉 App 的应是整份回答的：%+v", last)
 	}
 }

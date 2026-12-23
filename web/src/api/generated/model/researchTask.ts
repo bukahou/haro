@@ -20,9 +20,11 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.30.0
+ * OpenAPI spec version: 0.31.0
  */
 import type { AnswerAction } from './answerAction';
+import type { ResearchDepth } from './researchDepth';
+import type { ResearchDepthOption } from './researchDepthOption';
 import type { ResearchProgress } from './researchProgress';
 import type { ResearchStatus } from './researchStatus';
 import type { WebSource } from './webSource';
@@ -55,4 +57,17 @@ export interface ResearchTask {
   add_condition?: AnswerAction | null;
   /** 来源，和 `sources` 是同样的几条，多了标题和网站名（0.29.0） */
   source_list?: WebSource[];
+  depth?: ResearchDepth;
+  /**
+     * 要标在旁边的字（0.31.0）：仔细的是「仔细查」；普通的是 null，不用标
+     * @nullable
+     */
+  depth_label?: string | null;
+  /**
+     * 大约多久、多少钱（0.31.0），写好的一句，在排队、在查时显示；结束了是 null
+     * @nullable
+     */
+  estimate?: string | null;
+  /** 「改成仔细查 / 改成普通」这个按钮（0.31.0，changeResearchDepth）；null = 不显示（结束了、不是管理员、服务端没有仔细的那种） */
+  change_depth?: ResearchDepthOption | null;
 }

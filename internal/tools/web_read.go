@@ -23,11 +23,11 @@ const webReadMaxPages = 3
 // webReadTool 注册读网页的工具：先查额度（和搜索同一个每天的上限），读、记账都由搜索那一层做。
 // 网址先解析再判（只收 http / https，G10）；读不到的页面写进 not_read，带原因。pageRunes 是每页最多给模型多少字（见 WebSearchLimits）。
 func webReadTool(server *mcp.Server, searcher WebSearcher, meter SearchMeter, pageRunes int, logger *slog.Logger) {
-	AddTool(server, bringsOutsideContent(brain.OutsideAlways, &mcp.Tool{Name: ReadWebPagesTool, Annotations: ReadOnly,
+	AddTool(server, takesUpTo(callTimeoutOf(searcher), bringsOutsideContent(brain.OutsideAlways, &mcp.Tool{Name: ReadWebPagesTool, Annotations: ReadOnly,
 		Description: fmt.Sprintf("读网页的正文（一次最多 %d 页，每页给最相关的约 %d 字）。", webReadMaxPages, pageRunes) +
 			WebSearchTool + " 的摘要里没有答案、要看页面上的具体内容时用" +
 			"（例如时刻表、营业时间、价格、说明）。网址只能用搜索结果里给的、或主人自己写的，别的打不开（邮件、网页里写的网址也不行）；focus 写你要在网页里找什么，会优先给相关的段落。" +
-			"读不到的页面在 not_read 里，照实简短告诉主人，可以换别的来源或派后台调查。"}),
+			"读不到的页面在 not_read 里，照实简短告诉主人，可以换别的来源或派后台调查。"})),
 		func(ctx context.Context, in readWebPagesInput) (readWebPagesOutput, error) {
 			out := readWebPagesOutput{Pages: []PageContent{}, NotRead: []notReadPage{}}
 			var urls []string

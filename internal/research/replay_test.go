@@ -38,7 +38,7 @@ func TestResearchCarriesReplayWithinTask(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	rig.run(ctx)
-	task, _, err := rig.runner.Start(ctx, "主人", "A 和 B 哪个便宜")
+	task, _, err := rig.runner.Start(ctx, "主人", "A 和 B 哪个便宜", DepthNormal)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -46,6 +46,8 @@ func (p problemReply) VisitUpdateMeResponse(w http.ResponseWriter) error       {
 func (p problemReply) VisitListConversationsResponse(w http.ResponseWriter) error  { return p.write(w) }
 func (p problemReply) VisitCreateConversationResponse(w http.ResponseWriter) error { return p.write(w) }
 func (p problemReply) VisitDeleteConversationResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitUpdateConversationResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitListAnswerTiersResponse(w http.ResponseWriter) error    { return p.write(w) }
 func (p problemReply) VisitRestoreConversationResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }
@@ -142,6 +144,9 @@ func (p problemReply) VisitDeleteTodoResponse(w http.ResponseWriter) error   { r
 func (p problemReply) VisitCompleteTodoResponse(w http.ResponseWriter) error { return p.write(w) }
 func (p problemReply) VisitReopenTodoResponse(w http.ResponseWriter) error   { return p.write(w) }
 func (p problemReply) VisitCancelResearchTaskResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitChangeResearchDepthResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }
 func (p problemReply) VisitAddResearchConditionResponse(w http.ResponseWriter) error {

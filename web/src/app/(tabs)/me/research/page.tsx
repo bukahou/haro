@@ -31,7 +31,12 @@ export default function ResearchPage() {
                 tone={task.status === "done" ? "accent" : "neutral"}
                 title={<span className="ell block">{task.question}</span>}
                 sub={time.dateTime(task.created_at)}
-                right={<Tag tone={researchTone[task.status]}>{task.status_label}</Tag>}
+                right={
+                  <span className="hstack">
+                    {task.depth_label && <Tag>{task.depth_label}</Tag>}
+                    <Tag tone={researchTone[task.status] ?? "neutral"}>{task.status_label}</Tag>
+                  </span>
+                }
               />
             ))}
           </Group>

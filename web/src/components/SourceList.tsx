@@ -54,8 +54,8 @@ function SourceRow({ source, id }: { source: SourceItem; id?: string }) {
   );
 }
 
-// anchor、cited：回答里点了标在句子后面的编号，跳到这里的那一条（收着的先展开）。cited 每点一次是新的一个
-export function SourceList({ title, sources, anchor = "", cited = null }: { title: string; sources: SourceItem[]; anchor?: string; cited?: { number: number } | null }) {
+// numbered：写不写编号（只列出来看过的、不是逐句引用的不写）。anchor、cited：回答里点了标在句子后面的编号，跳到这里的那一条（收着的先展开）。cited 每点一次是新的一个
+export function SourceList({ title, sources, numbered = true, anchor = "", cited = null }: { title: string; sources: SourceItem[]; numbered?: boolean; anchor?: string; cited?: { number: number } | null }) {
   const t = useTranslations("sources");
   const [opened, setOpened] = useState(false);
   const citedBelow = cited !== null && sources.findIndex((source) => source.number === cited.number) >= shownAtFirst;
@@ -70,7 +70,7 @@ export function SourceList({ title, sources, anchor = "", cited = null }: { titl
     <section className={clsx("sources", !open && "folded")} aria-label={title}>
       <div className="cap">{title}</div>
       {(open ? sources : sources.slice(0, shownAtFirst)).map((source, index) => (
-        <SourceRow key={source.number ?? index} source={source} id={source.number === undefined ? undefined : `${anchor}-${source.number}`} />
+        <SourceRow key={source.number ?? index} source={numbered ? source : { ...source, number: undefined }} id={source.number === undefined ? undefined : `${anchor}-${source.number}`} />
       ))}
       {!open && (
         <button type="button" className="more" onClick={() => setOpened(true)}>

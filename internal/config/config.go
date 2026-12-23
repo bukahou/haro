@@ -201,9 +201,13 @@ type ServerSettings struct {
 	ResearchEffort string `env:"HARO_RESEARCH_EFFORT" envDefault:"xhigh"`
 	// 等它开始说话或调工具的上限（要大于 0）：开着思考时，「开始响应」之后还可以想很久。前台、强模型各一个
 	CloudLLMOutputTimeout time.Duration `env:"HARO_CLOUD_LLM_OUTPUT_TIMEOUT" envDefault:"20s"`
-	CloudLLMTimeout       time.Duration `env:"HARO_CLOUD_LLM_TIMEOUT" envDefault:"4s"` // 等云端开始响应的上限（要大于 0），超过就当连不上（正常 2 s 内开始响应）
-	// 每次最多输出多少 token（要大于 0）：开着思考时思考也算在里面；要能装下思考加上约 300 字的详细回答（上限只是封顶，按实际输出计费）
-	CloudMaxTokens int `env:"HARO_CLOUD_LLM_MAX_TOKENS" envDefault:"4000"`
+	// 同上，打字时用（比上面短时按上面的）：屏幕上看得到它在想、随时能停，等得久一些
+	CloudLLMTypedOutputTimeout time.Duration `env:"HARO_CLOUD_LLM_TYPED_OUTPUT_TIMEOUT" envDefault:"2m"`
+	CloudLLMTimeout            time.Duration `env:"HARO_CLOUD_LLM_TIMEOUT" envDefault:"4s"` // 等云端开始响应的上限（要大于 0），超过就当连不上（正常 2 s 内开始响应）
+	// 打字时一次请求从发出到写完的上限（要大于 0）：要放得下输出写满（每秒约 100 个 token）。家里说话的照 HARO_REQUEST_TIMEOUT
+	CloudLLMRequestTimeout time.Duration `env:"HARO_CLOUD_LLM_REQUEST_TIMEOUT" envDefault:"5m"`
+	// 每次最多输出多少 token（要大于 0）：开着思考时思考也算在里面；App 里写长文也要装得下（上限只是封顶，按实际输出计费）
+	CloudMaxTokens int `env:"HARO_CLOUD_LLM_MAX_TOKENS" envDefault:"16000"`
 	// anthropic 的思考：disabled（关掉）/ between_tools（Sonnet 5.5 关掉思考的写法，它不接受 disabled）/ adaptive（开着，想多少由模型按力度定；
 	// 关不掉思考的模型也用它）。对话默认开着（力度 low）：关着时 Haiku 调工具前会念英文自言自语；开着第一句约晚 1 秒（前台评测）。
 	// 调完工具的下一次请求带回刚才的思考（同一轮之内，见 brain.ProviderReplay）
@@ -211,10 +215,6 @@ type ServerSettings struct {
 	// anthropic 的提示词缓存留多久（5m / 1h），只管云端模型的对话（后台调查一步接一步，用 5 分钟）：对话不按轮数截，
 	// 隔了 5 分钟再开口就要按全价重新处理整段历史；1 小时的写缓存贵一些（输入价的 2 倍，5 分钟是 1.25 倍），一小时内回来都读得到
 	CloudLLMCacheTTL string `env:"HARO_CLOUD_LLM_CACHE_TTL" envDefault:"1h"`
-
-	// 回答带出处：搜到、读到的网页和调查的结论用 Claude 的引用格式交给模型，回答里真引用到的存下来、在 App 里列成出处。
-	// 默认关：关着时发给模型的请求和没有这个功能时一样。只对 HARO_CLOUD_LLM_API=anthropic 有效（别的接口没有这个能力，开了也没有出处）
-	Citations bool `env:"HARO_CITATIONS"`
 
 	// 更强的模型（可选）：按规则把几类请求交给它，其余仍用 HARO_CLOUD_LLM_MODEL；接口（HARO_CLOUD_LLM_API）与凭证和云端模型相同。
 	// 空 = 不分，全部用云端模型。用在哪些地方（逗号分隔）：vision = 看摄像头画面；correction = 主人纠正、或明说要想清楚时由前台模型交给它重答；
@@ -236,6 +236,23 @@ type ServerSettings struct {
 	// vision 用在哪：expert = 它当幕后专家看画面，把判断交给云端模型转述（前台始终是云端模型）；
 	// takeover = 带画面的那次请求直接换它回答。都要 HARO_STRONG_LLM_USE 里有 vision
 	StrongLLMVisionMode string `env:"HARO_STRONG_LLM_VISION_MODE" envDefault:"expert"`
+
+	// 难题那一档（可选；App 里打字的对话能选，只有管理员能用）：接口（HARO_CLOUD_LLM_API）与凭证和云端模型相同。空 = 没有这一档。
+	// 它出错就是出错，不换云端模型答；启动后核对一次，模型不收现在的设置、价格目录里没有它时只关掉这一档，别的照常。
+	// 回答里的出处用 Claude 的引用，标到每一句（只对 HARO_CLOUD_LLM_API=anthropic 有效）
+	HardLLMModel string `env:"HARO_HARD_LLM_MODEL"`
+	// 力度（low / medium / high / xhigh / max）：思考总是开着（这一档的模型关不掉），想多少由它管；越高越慢、越贵
+	HardLLMEffort string `env:"HARO_HARD_LLM_EFFORT" envDefault:"high"`
+	// 每次最多输出多少 token（要大于 0，思考也算在里面）
+	HardLLMMaxTokens int `env:"HARO_HARD_LLM_MAX_TOKENS" envDefault:"32000"`
+	// 等它开始响应（长对话第一次要整段重新读）、想到写出第一段（到了照实说没答成）、一次请求从发出到写完，各最多多久（都要大于 0）
+	HardLLMTimeout        time.Duration `env:"HARO_HARD_LLM_TIMEOUT" envDefault:"60s"`
+	HardLLMOutputTimeout  time.Duration `env:"HARO_HARD_LLM_OUTPUT_TIMEOUT" envDefault:"5m"`
+	HardLLMRequestTimeout time.Duration `env:"HARO_HARD_LLM_REQUEST_TIMEOUT" envDefault:"15m"`
+	// 提示词缓存留多久（5m / 1h）：读完一份长回答再问下一句，常常过了 5 分钟
+	HardLLMCacheTTL string `env:"HARO_HARD_LLM_CACHE_TTL" envDefault:"1h"`
+	// 这一档每月最多花多少（默认货币；算在 HARO_MONTHLY_CAP 里，口头提高月度上限不提高它）：设了模型就必须设、要大于 0
+	HardMonthlyCap float64 `env:"HARO_HARD_MONTHLY_CAP"`
 
 	// 费用：用量账本与上限。每笔按原始币种记（服务商按美元收费），上限和念给主人的金额用默认货币，换算用每天的参考汇率；
 	// 云端模型的单价来自公共的模型价格目录（启动时拉取、每天重拉，见 pricecatalog）。
@@ -267,6 +284,9 @@ type ServerSettings struct {
 	OverBudgetDailyCalls int     `env:"HARO_OVER_BUDGET_DAILY_CALLS" envDefault:"30"`
 	SearchDailyCredits   int     `env:"HARO_SEARCH_DAILY_CREDITS" envDefault:"30"` // 搜索积分每天上限（封在 Tavily 免费额度内）；0 = 不限
 	SearchCreditUSD      float64 `env:"HARO_SEARCH_CREDIT_USD"`                    // 每个搜索积分的美元价；0 = 免费额度内
+	// 每天的搜索积分用完以后，改用 Claude 自己的联网搜索、读网页（按钱算，算进每月的上限；HARO_CLOUD_LLM_API=anthropic 时才有）；
+	// false = 用完了就搜不了，等第二天
+	SearchOverflow bool `env:"HARO_SEARCH_OVERFLOW" envDefault:"true"`
 
 	// 语音识别：haro-asr 单独运行（模型等配置见 ASRSettings），服务端只认它的地址
 	ASRURL string `env:"HARO_ASR_URL"` // 流式转写服务的根地址（协议照 OpenAI Realtime 的转写会话），例如 http://127.0.0.1:59126
@@ -394,8 +414,10 @@ type ServerSettings struct {
 	PublicListen string `env:"HARO_PUBLIC_LISTEN"`
 	// 一个账号同时连着几台终端（管理员不限）；0 = 不限
 	TerminalMaxOnline int `env:"HARO_TERMINAL_MAX_ONLINE" envDefault:"3"`
-	// 新建的匿名账号（终端批准、终端带邀请码登记时建的）的月上限（默认货币；0 = 不设，靠全局的上限兜底）
+	// 新建的匿名账号（终端批准、终端带邀请码登记时建的）的月上限（默认货币），建的时候就定下；0 = 不单独定，用 HARO_MEMBER_MONTHLY_CAP
 	TerminalMonthlyCap float64 `env:"HARO_TERMINAL_MONTHLY_CAP" envDefault:"0"`
+	// 没单独定过上限的账号（受邀的、匿名的；管理员不受限）每月最多花多少（默认货币；0 = 不设，靠全局的上限兜底）
+	MemberMonthlyCap float64 `env:"HARO_MEMBER_MONTHLY_CAP" envDefault:"1000"`
 	// 匿名账号的终端都这么多天没连过就软删除（30 天后彻底删）；0 = 不清
 	AnonymousIdleDays int `env:"HARO_ANONYMOUS_IDLE_DAYS" envDefault:"90"`
 
@@ -584,6 +606,7 @@ func (settings ServerSettings) validateModels() error {
 	}
 	if err := errors.Join(positive("HARO_LOCAL_LLM_TIMEOUT", settings.LocalLLMTimeout),
 		positive("HARO_CLOUD_LLM_TIMEOUT", settings.CloudLLMTimeout), positive("HARO_CLOUD_LLM_OUTPUT_TIMEOUT", settings.CloudLLMOutputTimeout), positive("HARO_CLOUD_LLM_MAX_TOKENS", settings.CloudMaxTokens),
+		positive("HARO_CLOUD_LLM_REQUEST_TIMEOUT", settings.CloudLLMRequestTimeout), positive("HARO_CLOUD_LLM_TYPED_OUTPUT_TIMEOUT", settings.CloudLLMTypedOutputTimeout),
 		positive("HARO_STRONG_LLM_TIMEOUT", settings.StrongLLMTimeout), positive("HARO_STRONG_LLM_OUTPUT_TIMEOUT", settings.StrongLLMOutputTimeout), positive("HARO_STRONG_LLM_MAX_TOKENS", settings.StrongLLMMaxTokens),
 		positive("HARO_REQUEST_TIMEOUT", settings.RequestTimeout)); err != nil {
 		return err
@@ -592,6 +615,9 @@ func (settings ServerSettings) validateModels() error {
 		return fmt.Errorf("用到云端模型时必须设 HARO_DEFAULT_CURRENCY、HARO_MODEL_PRICES_URL、HARO_MODEL_PRICES_PROVIDER（费用上限要靠单价和汇率换算，v5 R5）")
 	}
 	if err := settings.validateStrongLLM(); err != nil {
+		return err
+	}
+	if err := settings.validateHardLLM(); err != nil {
 		return err
 	}
 	return nil
@@ -721,6 +747,9 @@ func (settings ServerSettings) validateListen() error {
 	if settings.TerminalMaxOnline < 0 {
 		return fmt.Errorf("HARO_TERMINAL_MAX_ONLINE 不能是负数，现在是 %d", settings.TerminalMaxOnline)
 	}
+	if err := notNegative("HARO_MEMBER_MONTHLY_CAP", settings.MemberMonthlyCap); err != nil {
+		return err
+	}
 	if !finite(settings.TerminalMonthlyCap) || settings.TerminalMonthlyCap < 0 || settings.AnonymousIdleDays < 0 {
 		return fmt.Errorf("HARO_TERMINAL_MONTHLY_CAP、HARO_ANONYMOUS_IDLE_DAYS 不能是负数")
 	}
@@ -819,6 +848,11 @@ func (s ServerSettings) cloudLLMReady() error {
 // UsesCloudLLM 判断会不会调用云端模型（主用云端，或开着后台调查）。
 func (s ServerSettings) UsesCloudLLM() bool {
 	return s.LLMProvider == LLMCloud || s.ResearchesWithCloud()
+}
+
+// OwnWebSearch 判断免费的搜索次数用完以后有没有 Claude 自己的联网搜索接着用。
+func (s ServerSettings) OwnWebSearch() bool {
+	return s.SearchOverflow && s.CloudLLMAPI == CloudAPIAnthropic && s.SearchDailyCredits > 0
 }
 
 // ResearchesWithCloud 判断开没开后台调查（有联网搜索才有；调查只用云端模型）。
@@ -1060,6 +1094,25 @@ func (s ServerSettings) ResearchReviewed() bool {
 		return false
 	}
 	return s.ResearchReviewer == ReviewerBase || s.StrongLLMModel != ""
+}
+
+// validateHardLLM 检查难题那一档的配置（设了模型才查；力度、缓存这类厂商的取值由适配层检查，见 llm 包）。
+func (s ServerSettings) validateHardLLM() error {
+	if s.HardLLMModel == "" {
+		return nil
+	}
+	if err := s.cloudLLMReady(); err != nil {
+		return fmt.Errorf("设了 HARO_HARD_LLM_MODEL（难题）时%w", err)
+	}
+	if err := errors.Join(positive("HARO_HARD_LLM_MAX_TOKENS", s.HardLLMMaxTokens), positive("HARO_HARD_LLM_TIMEOUT", s.HardLLMTimeout),
+		positive("HARO_HARD_LLM_OUTPUT_TIMEOUT", s.HardLLMOutputTimeout),
+		positive("HARO_HARD_LLM_REQUEST_TIMEOUT", s.HardLLMRequestTimeout)); err != nil {
+		return err
+	}
+	if !finite(s.HardMonthlyCap) || s.HardMonthlyCap <= 0 {
+		return fmt.Errorf("设了 HARO_HARD_LLM_MODEL（难题）就必须设 HARO_HARD_MONTHLY_CAP（这一档每月最多花多少，按 HARO_DEFAULT_CURRENCY 的币种）且大于 0")
+	}
+	return nil
 }
 
 // validateStrongLLM 检查更强的模型的配置（回答力度、思考写法这类厂商的取值由各自的适配层检查，见 llm 包）。

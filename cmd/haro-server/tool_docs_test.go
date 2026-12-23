@@ -47,7 +47,8 @@ func buildTestTooling(t *testing.T, adjust func(*config.ServerSettings), logger 
 		WeatherForecastURL: "http://127.0.0.1:9/v1/forecast", WeatherGeocodingURL: "http://127.0.0.1:9/v1/search",
 		WeatherJMAURL: "http://127.0.0.1:9/bosai", WeatherReverseGeocoderURL: "http://127.0.0.1:9/reverse",
 		TavilyAPIKey: "test", TavilyMCPURL: "http://127.0.0.1:9/mcp/",
-		LLMProvider: config.LLMCloud, CloudLLMAPI: config.CloudAPIOpenAI, CloudLLMURL: "http://127.0.0.1:9/v1", CloudLLMModel: "base-model"}
+		LLMProvider: config.LLMCloud, CloudLLMAPI: config.CloudAPIOpenAI, CloudLLMURL: "http://127.0.0.1:9/v1", CloudLLMModel: "base-model",
+		HardLLMModel: "hard-model"}
 	if adjust != nil {
 		adjust(&settings)
 	}
@@ -57,7 +58,8 @@ func buildTestTooling(t *testing.T, adjust func(*config.ServerSettings), logger 
 	}
 	deps := services{httpClient: &http.Client{}, modelHTTP: &http.Client{}, ledger: ledger, rates: money.SameCurrencyOnly{},
 		guard:   spending.NewGuard(ledger, spending.Limits{}, money.SameCurrencyOnly{}, logger),
-		pricing: spending.Pricing{Models: map[string]spending.TokenPrice{"base-model": {Free: true}}}}
+		pricing: spending.Pricing{Models: map[string]spending.TokenPrice{"base-model": {Free: true}, "hard-model": {Free: true}}}}
+	deps.hard = spending.NewHardTier(deps.guard, true)
 	ctx, cancel := context.WithCancel(context.Background())
 	var shutdown shutdownSteps
 	shutdown.add("用量账本", ledger.Close)

@@ -126,7 +126,13 @@
       "near": "快到上限了",
       "reached": "到上限了，暂停回答"
     },
+    "hardStatus": {
+      "near": "快到上限了",
+      "reached": "到上限了，先用日常"
+    },
     "canRaise": "到上限后可以对 haro 说一声临时提高 {amount}",
+    "hardIncluded": "已经算在上面的合计里",
+    "hardEstimated": "另有 {amount} 是估计的",
     "byPurpose": "按用途",
     "today": "今天",
     "research": "后台调查",
@@ -231,6 +237,7 @@
       "spent": "这个月",
       "cap": "月上限",
       "noCap": "不设",
+      "defaultCap": "默认（{cap}）",
       "terminalsOnline": "在线终端",
       "lastUsed": "最近用",
       "deletionAt": "已删除：{time} 连同全部数据彻底删掉；在那之前可以恢复。",
@@ -246,6 +253,7 @@
       "adminCap": "用全局的上限",
       "capSet": "月上限定为 {cap}",
       "capCleared": "不设月上限（全局上限兜底）",
+      "capToDefault": "改回默认的 {cap}",
       "approved": "同意了「{name}」",
       "enabled": "恢复了「{name}」",
       "undoDelete": "撤销删除并恢复",
@@ -337,6 +345,8 @@
     "imageHint": "发送时一起上传",
     "imageTooLarge": "图片太大了：最大 {mb} MB",
     "thinking": "haro 在想……",
+    "elapsedSeconds": "{seconds} 秒",
+    "elapsedMinutes": "{minutes} 分 {seconds} 秒",
     "usedTools": "用了 {count} 个工具",
     "copy": "复制",
     "copied": "复制了这条回答",
@@ -391,6 +401,23 @@
     },
     "regenerate": "重新回答",
     "continueWriting": "接着写",
+    "tier": {
+      "title": "用哪一档回答",
+      "open": "回答用「{tier}」，点开可以换",
+      "now": "现在用的",
+      "next": "只用在下一句",
+      "keep": "这条对话都用",
+      "kept": "这条对话换成「{tier}」了",
+      "fixed": "这条对话固定用「{tier}」，只能单独一句换。",
+      "nextNote": "只有下一句用「{tier}」",
+      "clearNext": "不用了，照这条对话的",
+      "regenerate": "用「{tier}」重新回答",
+      "unavailable": "「{tier}」现在用不了",
+      "usual": "平常那一档",
+      "resend": "用「{tier}」再发",
+      "resendOnce": "这一句用「{tier}」再发",
+      "resendKeep": "整条对话换成「{tier}」再发"
+    },
     "following": "接着这个调查问：{question}",
     "unfollow": "不接着它问",
     "charsLeft": "还能写 {count} 字",
@@ -514,7 +541,9 @@
     "cancelTitle": "取消这个调查？",
     "cancelBody": "取消以后不能接着查，要查的话得重新派一个。",
     "cancelKeep": "让它接着查",
-    "follow": "接着问"
+    "follow": "接着问",
+    "changeTitle": "{change}？",
+    "keepDepth": "不改"
   },
   "calendar": {
     "title": "日历",

@@ -20,7 +20,7 @@ func (rig *researchRig) startAndWait(t *testing.T, question string) Task {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stopped := rig.run(ctx)
-	task, _, err := rig.runner.Start(ctx, "owner", question)
+	task, _, err := rig.runner.Start(ctx, "owner", question, DepthNormal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestConditionsReachTheNextStep(t *testing.T) {
 	if len(seen) != 3 || strings.Contains(last(0), "两万") || !strings.Contains(last(1), "只看两万以下的") || !strings.Contains(last(2), "要能寄到日本") {
 		t.Errorf("条件应在补了以后的下一步交给模型：%q %q %q", last(0), last(1), last(2))
 	}
-	if refused := seen[2][len(seen[2])-2]; refused.Role != brain.RoleTool || refused.Text != conditionCame {
+	if refused := seen[2][len(seen[2])-2]; refused.Role != brain.RoleTool || refused.Text != instructionCame {
 		t.Errorf("交上来的结论应说明没收下：%+v", refused)
 	}
 }
@@ -174,7 +174,7 @@ func TestConditionsWhileQueued(t *testing.T) {
 	rig := newRig(t, model, rigSetup{})
 	close(rig.runner.ready) // 还没开始处理队列：任务一直排着
 	ctx := t.Context()
-	task, _, err := rig.runner.Start(ctx, "owner", "买哪个")
+	task, _, err := rig.runner.Start(ctx, "owner", "买哪个", DepthNormal)
 	if err != nil {
 		t.Fatal(err)
 	}

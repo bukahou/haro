@@ -1,8 +1,10 @@
 // 正在答的一轮：是怎么来的、流回来的几块、出了什么事。数据的走法在 chat.ts。
-import type { Change, ChatEvent, CitedSource, ConfirmationCard, ResearchCard, Turn } from "@/api/generated/model";
+import type { AnswerTier, Change, ChatEvent, CitedSource, ConfirmationCard, ResearchCard, SourcesKind, Turn } from "@/api/generated/model";
+
+import { canAskDaily } from "./tiers";
 
 export type LiveFailure =
-  | { kind: "problem"; message: string } // 服务端写好的说明（额度用完、出错……）
+  | { kind: "problem"; message: string; code: string | null } // 服务端写好的说明（额度用完、出错……），code 决定给哪个下一步
   | { kind: "cut" } // 服务端收下以后断了（照样会答完，重新读这条对话就能看到）
   | { kind: "unsure" } // 还没说收下就断了：不知道收到没有，查过没有（notSent）才给重发，免得说两遍、记两笔
   | { kind: "kept" }; // 换回答的时候断了，查过了：没有换，原来的还在
@@ -14,14 +16,21 @@ export type LiveBlock =
   | { type: "research"; research: ResearchCard }
   | { type: "confirmation"; confirmation: ConfirmationCard }
   | { type: "change"; change: Change }
-  | { type: "sources"; sources: CitedSource[] };
+  | { type: "sources"; sources: CitedSource[]; kind?: SourcesKind; label?: string };
 
-// 换最后一轮的回答：重新回答，或者接着写到上限停下的
-export type RevisionRequest = { kind: "regenerate" | "continue"; seq: number };
+// 正在想：服务端隔几秒报一次想了多久，at 是收到的时刻，中间从它接着数
+export interface ThinkingSpan {
+  label: string;
+  seconds: number;
+  at: number;
+}
+
+// 换最后一轮的回答：重新回答（tier：换哪一档来答，不填照原来的），或者接着写到上限停下的
+export type RevisionRequest = { kind: "regenerate" | "continue"; seq: number; tier?: AnswerTier };
 
 // 这一轮是怎么来的：说一句（可以带图，可以接着一个调查问），在确认卡片上点了确认 / 取消，或者换最后一轮的回答
 export type LiveRequest =
-  | { kind: "message"; text: string; image: File | null; research: ResearchCard | null }
+  | { kind: "message"; text: string; image: File | null; research: ResearchCard | null; tier: AnswerTier | null } // tier：只有这一句用哪一档，null = 照这条对话的
   | { kind: "decision"; actionId: string; confirm: boolean }
   | RevisionRequest;
 
@@ -29,6 +38,7 @@ export interface LiveTurn {
   request: LiveRequest;
   imageURL: string | null;
   blocks: LiveBlock[];
+  thinking: ThinkingSpan | null; // 现在正在想；来了别的事件就是想完了
   turnId: string | null; // started 之后才有，停止时用
   answering: boolean;
   ending: "incomplete" | "cancelled" | null; // 不是正常答完时怎么结束的
@@ -59,6 +69,13 @@ export function canRevise(live: LiveTurn | null): boolean {
   return live.storedSeq !== null || (revisionOf(live.request) !== null && (live.failure?.kind === "problem" || live.notSent));
 }
 
+// dailyRetry 是出错以后可以改用日常重新回答的那一轮（编号）：说的那一句答到一半难题停了，或者重新回答时难题不给用；没有就是 null
+export function dailyRetry(live: LiveTurn | null): number | null {
+  if (!live || live.answering || live.failure?.kind !== "problem" || !canAskDaily(live.failure.code)) return null;
+  if (live.request.kind === "message") return live.storedSeq;
+  return live.request.kind === "regenerate" ? live.request.seq : null;
+}
+
 // 一个事件落到这一轮的几块上（不认识的事件跳过：契约说以后会加）
 export function applyEvent(blocks: LiveBlock[], event: ChatEvent): LiveBlock[] {
   switch (event.type) {
@@ -81,7 +98,7 @@ export function applyEvent(blocks: LiveBlock[], event: ChatEvent): LiveBlock[] {
       return [...blocks, { type: "change", change }];
     }
     case "sources":
-      return event.sources?.length ? [...blocks.filter((block) => block.type !== "sources"), { type: "sources", sources: event.sources }] : blocks;
+      return event.sources?.length ? [...blocks.filter((block) => block.type !== "sources"), { type: "sources", sources: event.sources, kind: event.sources_kind, label: event.sources_label }] : blocks;
     default:
       return blocks;
   }

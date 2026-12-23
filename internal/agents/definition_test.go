@@ -19,17 +19,22 @@ func TestBuiltinDefinitions(t *testing.T) {
 		mode           agents.Mode
 		model, purpose string
 	}{
-		agents.Front:          {agents.ModePrimary, agents.TierBase, "chat"},
-		agents.Strong:         {agents.ModeHandoff, agents.TierStrong, "strong"},
-		agents.Vision:         {agents.ModeSubtask, agents.TierStrong, "vision"},
-		agents.Summary:        {agents.ModeSubtask, agents.TierBase, "summary"},
-		agents.SummaryTyped:   {agents.ModeSubtask, agents.TierBase, "summary"},
-		agents.OverBudget:     {agents.ModeSubtask, agents.TierBase, "chat"},
-		agents.Research:       {agents.ModeSubtask, agents.TierBase, "research"},
-		agents.ResearchReview: {agents.ModeSubtask, agents.TierBase, "research"}, // 审查和调查记在一起，受每天的调查额度管；用哪档由配置换
-		agents.Title:          {agents.ModeSubtask, agents.TierBase, "summary"},  // 起标题也是压缩对话，记在「对话摘要」里
-		agents.Backstory:      {agents.ModeSubtask, agents.TierBase, "summary"},  // 背景记录池也是压缩对话
-		agents.Receipt:        {agents.ModeSubtask, agents.TierBase, "vision"},   // 记账是看图
+		agents.Front:           {agents.ModePrimary, agents.TierBase, "chat"},
+		agents.Strong:          {agents.ModeHandoff, agents.TierStrong, "strong"},
+		agents.Vision:          {agents.ModeSubtask, agents.TierStrong, "vision"},
+		agents.Summary:         {agents.ModeSubtask, agents.TierBase, "summary"},
+		agents.SummaryTyped:    {agents.ModeSubtask, agents.TierBase, "summary"},
+		agents.OverBudget:      {agents.ModeSubtask, agents.TierBase, "chat"},
+		agents.Research:        {agents.ModeSubtask, agents.TierBase, "research"},
+		agents.ResearchReview:  {agents.ModeSubtask, agents.TierBase, "research"}, // 审查和调查记在一起，受每天的调查额度管；用哪档由配置换
+		agents.Title:           {agents.ModeSubtask, agents.TierBase, "summary"},  // 起标题也是压缩对话，记在「对话摘要」里
+		agents.Backstory:       {agents.ModeSubtask, agents.TierBase, "summary"},  // 背景记录池也是压缩对话
+		agents.Hard:            {agents.ModeHandoff, agents.TierHard, "chat"},     // 花费另按「哪一档」合计
+		agents.Receipt:         {agents.ModeSubtask, agents.TierBase, "vision"},   // 记账是看图
+		agents.ResearchCareful: {agents.ModeSubtask, agents.TierBase, "research"},
+		agents.ResearchWriter:  {agents.ModeSubtask, agents.TierHard, "research"}, // 花费另按「哪一档」合计
+		agents.WebSearch:       {agents.ModeSubtask, agents.TierBase, "search"},   // 后台调查用时由装配处改记调查
+		agents.WebRead:         {agents.ModeSubtask, agents.TierBase, "search"},
 	}
 	if len(catalog) != len(want) {
 		t.Errorf("程序里带了 %d 个代理，这里核对了 %d 个", len(catalog), len(want))

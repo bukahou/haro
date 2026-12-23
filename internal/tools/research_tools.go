@@ -15,41 +15,78 @@ import (
 
 // ResearchDesk 是主对话的调查工具要用的（research.Runner 实现）。
 type ResearchDesk interface {
-	Start(ctx context.Context, person, question string) (research.Task, int, error)
+	Start(ctx context.Context, person, question string, depth research.Depth) (research.Task, int, error)
+	ChangeDepth(ctx context.Context, person string, id int64, depth research.Depth) (research.Task, error)
 	Status(ctx context.Context, person string, id *int64) (research.StatusReport, error)
 	AddCondition(ctx context.Context, person string, id int64, condition string) (research.Task, error)
 	Cancel(ctx context.Context, person string, id int64) (research.Task, error)
-	LongestWait() time.Duration
+	LongestWait(depth research.Depth) time.Duration
+	// CarefulOffered 判断有没有仔细的那种；Estimate 是一种查法大约多久、多少钱（写好的一句）
+	CarefulOffered() bool
+	Estimate(language string, depth research.Depth) string
 }
 
-// ResearchTools 是主对话里的四个调查工具：派调查、看进度和结论、补条件、取消（复杂问题派后台调查；简单的用 web_search 当场答）。
+// ResearchTools 是主对话里的调查工具：派调查、看进度和结论、补条件、取消（复杂问题派后台调查；简单的用 web_search 当场答）；有仔细的那种时，
+// 派的时候选哪一种，另有一个改查法的工具。
 // 看哪一个、取消哪一个按编号：编号在任务板（research.Runner.Brief）和 research_status 的结果里。
 // quiet 是安静时段：那时查完终端不响，告诉主人的话跟着换。
 func ResearchTools(desk ResearchDesk, quiet quiethours.Hours) Builtin {
 	return func(server *mcp.Server) {
-		AddTool(server, &mcp.Tool{Name: research.StartTool, Annotations: Changes,
-			Description: "派一个后台调查：需要多搜几次、读几篇资料、比较或汇总的问题用它（例如「帮我调查一下 A 和 B 哪个好」「查查 X 最近的情况」）。" +
-				"调用后马上告诉主人已经开始查、查好了再说，然后可以继续聊别的。一次就能搜到答案的问题用 " + WebSearchTool + "，不用它。"},
-			func(ctx context.Context, in startResearchInput) (startResearchOutput, error) {
-				task, ahead, err := desk.Start(ctx, brain.SpeakerFrom(ctx), in.Question)
-				if err != nil {
-					return startResearchOutput{}, err
-				}
-				// 告诉模型怎么跟主人说：调查查好了终端只会响一声、不会自己说结论（不说明的话，模型会答应盯着、一有消息就说）；
-				// 打字的对话里聊天中出一张调查卡片，查完卡片上就有结论
-				out := startResearchOutput{ID: task.ID, Ahead: ahead,
-					HowToTell: howToTellResearch(quiet, time.Now(), desk.LongestWait())}
-				brain.ShowCard(ctx, brain.Card{Kind: brain.CardResearch, TaskID: task.ID, Question: task.Question})
-				if brain.OwnerSeesCards(ctx) {
-					out.HowToTell = "聊天里已经出了一张调查卡片：照实告诉主人查好了卡片上会显示结论，也可以问你；不要说会盯着、守着。"
-				}
-				if ahead > 0 {
-					out.Note = "前面还有别的调查在查或排队，要多等一会儿。"
-				} else {
-					out.Note = longestWaitNote(desk.LongestWait())
-				}
-				return out, nil
-			})
+		const purpose = "派一个后台调查：需要多搜几次、读几篇资料、比较或汇总的问题用它（例如「帮我调查一下 A 和 B 哪个好」「查查 X 最近的情况」）。" +
+			"调用后马上告诉主人已经开始查、查好了再说，然后可以继续聊别的。一次就能搜到答案的问题用 " + WebSearchTool + "，不用它。"
+		start := func(ctx context.Context, question string, depth research.Depth) (startResearchOutput, error) {
+			task, ahead, err := desk.Start(ctx, brain.SpeakerFrom(ctx), question, depth)
+			if err != nil {
+				return startResearchOutput{}, err
+			}
+			// 告诉模型怎么跟主人说：调查查好了终端只会响一声、不会自己说结论（不说明的话，模型会答应盯着、一有消息就说）；
+			// 打字的对话里聊天中出一张调查卡片，查完卡片上就有结论
+			out := startResearchOutput{ID: task.ID, Ahead: ahead,
+				HowToTell: howToTellResearch(quiet, time.Now(), desk.LongestWait(task.Depth))}
+			brain.ShowCard(ctx, brain.Card{Kind: brain.CardResearch, TaskID: task.ID, Question: task.Question})
+			if brain.OwnerSeesCards(ctx) {
+				out.HowToTell = "聊天里已经出了一张调查卡片：照实告诉主人查好了卡片上会显示结论，也可以问你；不要说会盯着、守着。"
+			}
+			if ahead > 0 {
+				out.Note = "前面还有别的调查在查或排队，要多等一会儿。"
+			} else {
+				out.Note = longestWaitNote(desk.LongestWait(task.Depth))
+			}
+			if desk.CarefulOffered() {
+				out.Depth, out.Estimate = string(task.Depth), desk.Estimate(brain.LanguageFrom(ctx), task.Depth)
+				out.HowToTell += "顺带说一句这次是普通的还是仔细查、大约多久多少钱（estimate），想换另一种随时说。"
+			}
+			return out, nil
+		}
+		if !desk.CarefulOffered() {
+			AddTool(server, &mcp.Tool{Name: research.StartTool, Annotations: Changes, Description: purpose},
+				func(ctx context.Context, in startResearchInput) (startResearchOutput, error) {
+					return start(ctx, in.Question, research.DepthNormal)
+				})
+		} else {
+			AddTool(server, &mcp.Tool{Name: research.StartTool, Annotations: Changes, Description: purpose +
+				"depth 选查多细：normal 普通，" + desk.Estimate("", research.DepthNormal) + "，搜几次就有答案的问题用它；careful 仔细，" + desk.Estimate("", research.DepthCareful) +
+				"，搜二十次左右、读几十页，由更强的模型写结论并核对 —— 主人说要仔细查、好好查，或者要拿它做重要的、花大钱的决定，或者来源多、说法不一的问题才用。" +
+				"主人说了要哪种就照他说的。仔细的只有管理员能用；派不了时照实说原因，不要自己换成普通的。"},
+				func(ctx context.Context, in startResearchDepthInput) (startResearchOutput, error) {
+					return start(ctx, in.Question, research.Depth(in.Depth))
+				})
+			AddTool(server, &mcp.Tool{Name: research.DepthTool, Annotations: Changes,
+				Description: "把还没查完的调查换成另一种查法（主人说「查仔细点」「不用查那么细」）：depth 同 " + research.StartTool + "。查到的都留着，从下一步起照新的查。" +
+					"已经在写结论的来不及换、仔细的现在用不了时会报错：照实告诉主人没换成。"},
+				func(ctx context.Context, in changeDepthInput) (changeDepthOutput, error) {
+					var id int64
+					if in.ID != nil {
+						id = *in.ID
+					}
+					task, err := desk.ChangeDepth(ctx, brain.SpeakerFrom(ctx), id, research.Depth(in.Depth))
+					if err != nil {
+						return changeDepthOutput{}, err
+					}
+					return changeDepthOutput{ID: task.ID, Question: task.Question, Depth: string(task.Depth),
+						Estimate: desk.Estimate(brain.LanguageFrom(ctx), task.Depth), Status: "换好了，下一步起照它查"}, nil
+				})
+		}
 		AddTool(server, bringsOutsideContent(brain.OutsideAlways, &mcp.Tool{Name: research.StatusTool, Annotations: ReadOnly,
 			Description: "看后台调查的进度和结论：给 id 看那一个；不给就列出最近的几个（带编号）。" +
 				"主人问「查得怎么样了」「上次让你查的那个结果是什么」、或者说要听查完的调查的结论时用。" +
@@ -114,11 +151,31 @@ type startResearchInput struct {
 	Question string `json:"question" jsonschema:"要调查的问题，用主人说话的语言写完整、具体（包含主人关心的点）；照主人的意思写，不要加主人没说的条件（住在哪、截止日期这类自己推测的不要加）；要写到家附近的，用町名或车站名，不写门牌号、房间号"`
 }
 
+type startResearchDepthInput struct {
+	startResearchInput
+	Depth string `json:"depth" jsonschema:"查多细：normal 普通，careful 仔细"`
+}
+
+type changeDepthInput struct {
+	ID    *int64 `json:"id,omitempty" jsonschema:"可选：调查的编号；不给就是最近一个还没查完的"`
+	Depth string `json:"depth" jsonschema:"换成哪一种：normal 普通，careful 仔细"`
+}
+
+type changeDepthOutput struct {
+	ID       int64  `json:"id"`
+	Question string `json:"question"`
+	Depth    string `json:"depth"`
+	Estimate string `json:"estimate"`
+	Status   string `json:"status"`
+}
+
 type startResearchOutput struct {
 	ID        int64  `json:"id"`
 	Ahead     int    `json:"ahead"` // 前面还有几个在查或排队
 	Note      string `json:"note"`
 	HowToTell string `json:"how_to_tell"`
+	Depth     string `json:"depth,omitempty"`
+	Estimate  string `json:"estimate,omitempty"` // 大约多久、多少钱
 }
 
 type researchStatusInput struct {

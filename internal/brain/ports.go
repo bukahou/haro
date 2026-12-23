@@ -34,6 +34,9 @@ type ChatRequest struct {
 // ErrOutcomeUnknown 表示会改东西的操作发出去了、却没收到结果：不知道做没做成（errors.Is 判断）。
 var ErrOutcomeUnknown = errors.New("没收到结果，不知道做没做成：先查一下现在的情况，不要直接再做一次")
 
+// ErrFreeSearchesUsed 表示今天免费的搜索次数用完了（errors.Is 判断）：还能不能搜，看有没有按钱算的搜索接着用。
+var ErrFreeSearchesUsed = errors.New("今天免费的搜索次数用完了")
+
 // ErrRequestRejected 表示模型服务收到了请求、但不收（errors.Is 判断）：原样再发还是被拒。多半是内容的问题（太长、格式不对……），
 // 也可能是账户、设置的问题（有的服务用同一个状态码回）：光看它分不出来，去掉工具结果再试一次才知道（见 generateSentences）。
 var ErrRequestRejected = errors.New("模型服务不收这次请求")
@@ -45,6 +48,9 @@ var ErrModelRefused = errors.New("模型服务不给用（账户或设置的问�
 // 不是请求本身有问题，过一会儿再试可能就好了。适配层把厂商的错误标成它（errors.Is 判断）；
 // 大脑据此进入最低能力：不调用模型，念「连不上」和现在的时间（第 7 段）。
 var ErrModelUnavailable = errors.New("连不上模型服务")
+
+// ErrThinkingTimeout 表示模型一直在想、到了时限还没开口（errors.Is 判断）：同时也算 ErrModelUnavailable，要分开说明的地方先看它。
+var ErrThinkingTimeout = errors.New("想得太久，还没开口")
 
 // ModelWarmer 是需要预热的模型（可选）：按需加载模型的服务（本地 Ollama）在第一轮对话前先把模型装进显存，
 // 免得第一轮等几十秒；云端不用实现。包装别的模型的那几层用 WarmUp 转发。
@@ -273,6 +279,9 @@ type ChatMessage struct {
 	SystemTail int `json:"system_tail,omitempty"`
 	// Citations：assistant：这段话的哪几处引用了哪些资料；没有引用时为 nil。不交给模型；旧版程序不认得，重写历史时会丢掉
 	Citations *Citations `json:"citations,omitempty"`
+	// Consulted：assistant：这一轮查到、读过的网页（见 ConsultedPages），不是逐句的引用；只在回答的模型自己不标引用时有。
+	// 不交给模型；旧版程序不认得，重写历史时会丢掉
+	Consulted []Source `json:"consulted,omitempty"`
 }
 
 // ReplyDelta 是模型流式输出的一段。
@@ -282,8 +291,24 @@ type ReplyDelta struct {
 	Usage     *ReplyUsage     // 只在最后一段上有
 	Stop      StopReason      // 只在最后一段上有意义（最后一段是 StopUnknown = 没说为什么停）
 	Replay    *ProviderReplay // 只在最后一段上有：要原样带回的内容（没有时为 nil）
+	Thinking  bool            // 开始想了（思考的内容不给）；之后来了文字、工具调用就是想完了
 	Cited     *CitedText      // 刚交出的文字里，一处引用写完了：引用了哪几份资料（只有开着引用的服务有）
+	Web       *WebFindings    // 只在最后一段上有：模型用服务商自己的联网工具拿到的（没用时为 nil）
 }
+
+// WebFindings 是一次请求里，模型用服务商自己的联网工具（搜索、读网页）拿到的。
+type WebFindings struct {
+	Asked   bool      // 真的用了工具；false = 模型没搜、没读就写了
+	Hits    []WebHit  // 搜到的网页，照服务商给的顺序
+	Pages   []WebPage // 读到的网页
+	Failure string    // 工具没做成时服务商给的错误码；空 = 做成了
+}
+
+// WebHit 是搜到的一个网页：网址、标题是服务商给的，Text 是模型依据它写的那几句（没用到它的为空）。
+type WebHit struct{ URL, Title, Text string }
+
+// WebPage 是读到的一个网页；Text 是正文（不是文字的，例如 PDF，为空）。
+type WebPage struct{ URL, Title, Text string }
 
 // ToolSpec 描述一个可以给模型用的工具。
 type ToolSpec struct {
@@ -354,11 +379,15 @@ type ReplyUsage struct {
 	CacheWriteLongTokens int
 	ThinkingChars        int // 思考内容的字数（只统计，不朗读）；用来查「看不见的输出」
 	Requests             int // 这次回答请求了模型几次（调工具时不止一次；add 累加时计数）
+	WebSearches          int // 服务商自己的联网搜索搜了几次：按次另收钱
 	// Incomplete：请求被打断或出错，用量只知道一部分：OutputTokens 不知道（为 0，不编）；
 	// 知道多少输入取决于厂商（Claude 在流的开头就报了输入）。TokensUnknown：连输入也不知道（还没开始就失败了，
 	// 或服务端不报用量）。累加时有一次不知道，合计就不知道
 	Incomplete    bool
 	TokensUnknown bool
+	// Estimated：Incomplete 时，不知道的那部分往多了估以后的整份用量。只用来判断花没花到上限，不当成真的用量，也不累加；
+	// nil = 没有要估的（服务没收下这次请求，不收钱）
+	Estimated *ReplyUsage
 }
 
 // InputKnown 是知不知道输入的 token 数（含缓存读写）；OutputKnown 是知不知道输出的 token 数（请求完整结束才知道）。
@@ -381,6 +410,7 @@ func (u *ReplyUsage) add(request *ReplyUsage) *ReplyUsage {
 	total.CacheReadTokens += request.CacheReadTokens
 	total.CacheWriteTokens += request.CacheWriteTokens
 	total.CacheWriteLongTokens += request.CacheWriteLongTokens
+	total.WebSearches += request.WebSearches
 	total.ThinkingChars += request.ThinkingChars
 	total.Requests++
 	total.Incomplete = total.Incomplete || request.Incomplete

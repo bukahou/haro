@@ -3,19 +3,21 @@
 // 一轮的显示：主人说的、haro 的回答（文字、用了的工具、卡片、出处）、没答完的说明、下面的按钮（复制、重新回答、接着写、翻以前的回答）。
 // 存好了的是 TurnView（正在重新回答、接着写时也是它），正在答的是 LiveView。
 import clsx from "clsx";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, PenLine, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, ChevronRight, Copy, PenLine, RefreshCw, Square } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { memo, useCallback, useId, useState } from "react";
+import { memo, useCallback, useEffect, useId, useState } from "react";
 
-import type { Change, CitedSource, ConfirmationCard, ReplyBlock, ResearchCard, Turn, TurnVersion } from "@/api/generated/model";
+import type { Change, CitedSource, ConfirmationCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
+import { problemMessage } from "@/api/problem";
 import { ChangeCard } from "@/components/changes/ChangeCard";
 import { OfferedActions } from "@/components/OfferedActions";
-import { showToast } from "@/components/overlay";
+import { confirmDialog, openDialog, showToast } from "@/components/overlay";
 import { SourceList } from "@/components/SourceList";
-import { Banner, Button, Spinner } from "@/components/ui";
+import { Banner, Button, Spinner, Tag } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
 import { useChat } from "@/stores/chat";
-import { answerMark, draftOf, revisionOf, type LiveBlock, type LiveTurn, type RevisionRequest } from "@/stores/liveTurn";
+import { answerMark, dailyRetry, draftOf, revisionOf, type LiveBlock, type LiveTurn, type RevisionRequest, type ThinkingSpan } from "@/stores/liveTurn";
+import { choiceOf, knownTier, useTiers } from "@/stores/tiers";
 
 import { AttachmentImage } from "./AttachmentImage";
 import { ConfirmationCardView, ToolLine } from "./Cards";
@@ -27,7 +29,7 @@ import { VersionPager } from "./VersionPager";
 type Shown =
   | { type: "text"; text: string; marks?: CitationMark[]; streaming?: boolean }
   | { type: "tail"; text: string } // 系统补在回答末尾的说明（到了输出上限）
-  | { type: "sources"; sources: CitedSource[] }
+  | { type: "sources"; sources: CitedSource[]; kind?: SourcesKind; label?: string } // 引用的（标着编号）、这次看过的（没有编号）；标题由服务端给
   | { type: "tools"; tools: { key: string; label: string; done: boolean }[] }
   | { type: "research"; research: ResearchCard }
   | { type: "confirmation"; confirmation: ConfirmationCard }
@@ -49,7 +51,7 @@ function shownOfReply(blocks: ReplyBlock[]): Shown[] {
       if (text) shown.push({ type: "text", text, marks: known });
       if (tail) shown.push({ type: "tail", text: tail.trim() });
     } else if (block.type === "sources" && block.sources?.length) {
-      shown.push({ type: "sources", sources: block.sources });
+      shown.push({ type: "sources", sources: block.sources, kind: block.sources_kind, label: block.sources_label });
     } else if (block.type === "research" && block.research) {
       shown.push({ type: "research", research: block.research });
     } else if (block.type === "confirmation" && block.confirmation) {
@@ -150,7 +152,7 @@ function ShownBlocks({ shown, conversationId, busy }: { shown: Shown[]; conversa
               </p>
             );
           case "sources":
-            return <SourceList key={index} title={t("title")} sources={block.sources} anchor={anchor} cited={cited} />;
+            return <SourceList key={index} title={block.label ?? t("title")} sources={block.sources} numbered={block.kind !== "consulted"} anchor={anchor} cited={cited} />;
           case "research":
             return <ResearchCardView key={index} research={block.research} conversationId={conversationId} />;
           case "confirmation":
@@ -183,12 +185,35 @@ function CopyReply({ text }: { text: string }) {
   );
 }
 
-function Thinking() {
+// 已经想了多久：服务端隔几秒报一次（span），中间自己每秒往上数
+function Elapsed({ span }: { span: ThinkingSpan }) {
   const t = useTranslations("chat");
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = span.seconds + Math.max(Math.floor((now - span.at) / 1000), 0);
   return (
-    <div className="tool" role="status">
+    <span className="num" role="timer">
+      {seconds < 60 ? t("elapsedSeconds", { seconds }) : t("elapsedMinutes", { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })}
+    </span>
+  );
+}
+
+// 还没写出字的时候：在想（服务端说在想的，写已经想了多久），旁边能停。读屏只报「正在想」一次，不跟着每秒念
+function Thinking({ live, conversationId }: { live: LiveTurn; conversationId: string }) {
+  const t = useTranslations("chat");
+  const { thinking } = live;
+  return (
+    <div className="tool thinking">
       <Spinner />
-      {t("thinking")}
+      <span role="status">{thinking?.label || t("thinking")}</span>
+      {thinking && <Elapsed key={thinking.at} span={thinking} />}
+      <button type="button" className="act" onClick={() => void useChat.getState().stop(conversationId)}>
+        <Square size={12} fill="currentColor" aria-hidden />
+        {t("stop")}
+      </button>
     </div>
   );
 }
@@ -196,11 +221,12 @@ function Thinking() {
 // 回答在换的时候（live）：重新回答的，服务端收下以后才拿掉原来的；接着写的，接在原来的后面。没换成的画回原来的
 function RevisedBlocks({ turn, live, conversationId }: { turn: Turn; live: LiveTurn; conversationId: string }) {
   const draft = draftOf(live) ?? [];
-  const shown = revisionOf(live.request)?.kind === "continue" ? shownContinued(turn.reply, draft, live.answering) : shownOfLive(draft, live.answering);
+  const writing = live.answering && !live.thinking;
+  const shown = revisionOf(live.request)?.kind === "continue" ? shownContinued(turn.reply, draft, writing) : shownOfLive(draft, writing);
   return (
     <>
       <ShownBlocks shown={shown} conversationId={conversationId} busy={live.answering} />
-      {live.answering && !draft.length && <Thinking />}
+      {live.answering && (live.thinking || !draft.length) && <Thinking live={live} conversationId={conversationId} />}
     </>
   );
 }
@@ -212,38 +238,76 @@ interface AnswerProps {
   explained: boolean; // 下面已经写着出错的说明，这里不再写没答完
   live: LiveTurn | null; // 这一轮的回答正在换（重新回答、接着写）
   revisable: boolean; // 现在能不能给「重新回答」「接着写」
+  offeredBelow?: boolean; // 下面出错的说明里已经有「用日常重新回答」，这里不再给一个
+}
+
+// 换到花费高的那一档之前先问一句：现在用不用得了、大约多少钱，点的时候才去取
+function useOtherTier(conversationId: string, turn: Turn, regenerate: (tier: string) => void) {
+  const t = useTranslations();
+  const other = knownTier(turn.tier) === "daily" ? "hard" : "daily";
+  const label = useTiers((state) => choiceOf(state.choices, other)?.label); // 没有另一档的（不是管理员……）不给
+  const [asking, setAsking] = useState(false);
+  const ask = async () => {
+    setAsking(true);
+    try {
+      const choice = choiceOf((await useTiers.getState().readFor(conversationId)).choices, other);
+      if (!choice?.available) {
+        openDialog({ title: t("chat.tier.unavailable", { tier: label ?? "" }), body: choice?.reason, buttons: [{ label: t("chat.dismiss"), kind: "plain" }] });
+      } else if (choice.switch_note) {
+        const title = t("chat.tier.regenerate", { tier: choice.label });
+        confirmDialog({ title, body: choice.switch_note, cancel: t("common.cancel"), confirm: t("chat.regenerate"), kind: "solid", run: () => regenerate(other) });
+      } else {
+        regenerate(other);
+      }
+    } catch (failure) {
+      showToast(problemMessage(failure));
+    } finally {
+      setAsking(false);
+    }
+  };
+  return { label, asking, ask };
 }
 
 // 一轮的回答和下面的按钮。翻到以前的回答时只能看：接着聊用的是现在这份
-function Answer({ turn, conversationId, busy, explained, live, revisable }: AnswerProps) {
+function Answer({ turn, conversationId, busy, explained, live, revisable, offeredBelow }: AnswerProps) {
   const t = useTranslations("chat");
   const time = useTimeFormat();
   const [old, setOld] = useState<TurnVersion | null>(null); // 翻到了以前的哪一份；null = 现在的
+  const revise = (kind: RevisionRequest["kind"], tier?: string) =>
+    useChat
+      .getState()
+      .revise(conversationId, { kind, seq: turn.seq, ...(tier && { tier }) })
+      .then((kept) => kept && showToast(t("revision.stopped")));
+  const other = useOtherTier(conversationId, turn, (tier) => void revise("regenerate", tier));
   if (draftOf(live) && live) return <RevisedBlocks turn={turn} live={live} conversationId={conversationId} />;
   const { reply: blocks, ending_note: endingNote } = old ?? turn;
   const reply = blocks.filter((block) => !(block.placeholder && endingNote)); // 没有回答时系统补的那句，和 ending_note 说的是同一件事
   const replyText = reply.filter((block) => block.type === "text" && !block.placeholder).map((block) => answerTextOf(block).text).filter(Boolean).join("\n\n");
-  const revise = (kind: RevisionRequest["kind"]) =>
-    useChat
-      .getState()
-      .revise(conversationId, { kind, seq: turn.seq })
-      .then((kept) => kept && showToast(t("revision.stopped")));
+  const tierLabel = (old ?? turn).tier_label;
   return (
     <>
       {old && <p className="cap">{[t("versions.old"), old.at && time.dateTime(old.at), old.cost_label].filter(Boolean).join(" · ")}</p>}
       <ShownBlocks key={old?.version ?? "now"} shown={shownOfReply(reply)} conversationId={conversationId} busy={busy} />
       {endingNote && (old || !explained) && <p className="cap">{endingNote}</p>}
       {live?.answering ? (
-        <Thinking />
+        <Thinking live={live} conversationId={conversationId} />
       ) : (
         <OfferedActions
           quiet
-          before={replyText && <CopyReply text={replyText} />}
+          before={
+            (replyText || tierLabel) && (
+              <>
+                {tierLabel && <Tag>{tierLabel}</Tag>}
+                {replyText && <CopyReply text={replyText} />}
+              </>
+            )
+          }
           actions={
             revisable && !old
               ? [
                   { key: "continue", offer: turn.continue_writing, label: t("continueWriting"), icon: PenLine, run: () => void revise("continue") },
                   { key: "regenerate", offer: turn.regenerate, label: t("regenerate"), icon: RefreshCw, run: () => void revise("regenerate") },
+                  { key: "other", offer: other.label && !offeredBelow ? turn.regenerate : null, label: t("tier.regenerate", { tier: other.label ?? "" }), icon: ArrowLeftRight, busy: other.asking, run: () => void other.ask() },
                 ]
               : []
           }
@@ -284,10 +348,12 @@ function failureText(t: ReturnType<typeof useTranslations<"chat">>, live: LiveTu
 
 // 换回答的只写没换成的说明：回答画在那一轮里（TurnView）
 export function LiveView({ live, conversationId, onResend, onDismiss }: { live: LiveTurn; conversationId: string; onResend: () => void; onDismiss: () => void }) {
+  const daily = useTiers((state) => choiceOf(state.choices, "daily")?.label);
   const t = useTranslations("chat");
   const { request } = live;
   const revising = revisionOf(request) !== null;
   const said = request.kind === "message" ? request.text : request.kind === "decision" ? t(request.confirm ? "card.confirm" : "card.cancel") : "";
+  const retrySeq = dailyRetry(live);
   const failure = live.failure && !live.answering ? failureText(t, live, live.failure) : null;
   return (
     <>
@@ -300,8 +366,8 @@ export function LiveView({ live, conversationId, onResend, onDismiss }: { live: 
             </div>
           )}
           <div className="me-msg">{said}</div>
-          {live.answering && live.blocks.length === 0 && !live.failure && <Thinking />}
-          <ShownBlocks shown={shownOfLive(live.blocks, live.answering)} conversationId={conversationId} busy={live.answering} />
+          <ShownBlocks shown={shownOfLive(live.blocks, live.answering && !live.thinking)} conversationId={conversationId} busy={live.answering} />
+          {live.answering && (live.thinking || (live.blocks.length === 0 && !live.failure)) && <Thinking live={live} conversationId={conversationId} />}
         </>
       )}
       {live.ending && !live.answering && !revising && t.has(`ending.${live.ending}`) && <p className="cap">{t(`ending.${live.ending}`)}</p>}
@@ -310,7 +376,12 @@ export function LiveView({ live, conversationId, onResend, onDismiss }: { live: 
           <Banner tone="danger" icon={AlertTriangle}>
             <div className="b">{failure.title}</div>
             <div>{failure.detail}</div>
-            <div className="mt-2 flex gap-2">
+            <div className="mt-2 flex flex-wrap gap-2">
+              {retrySeq !== null && (
+                <Button small onClick={() => void useChat.getState().revise(conversationId, { kind: "regenerate", seq: retrySeq, tier: "daily" })}>
+                  {t("tier.regenerate", { tier: daily ?? t("tier.usual") })}
+                </Button>
+              )}
               {live.notSent && !revising && (
                 <Button small onClick={onResend}>
                   {t(request.kind === "decision" ? "resendDecision" : "resend")}

@@ -10,7 +10,7 @@ import (
 )
 
 // privacyFacts 是隐私政策里照实际设置写的事：联系邮箱，以及会收到数据的外部服务。
-// 每一项开不开的条件和组装那一处用的是同一个判断（UsesCloudLLM、connectWebSearch、weatherHome、exchangeRates）。
+// 每一项开不开的条件和组装那一处用的是同一个判断（UsesCloudLLM、connectWebSearch、weatherHome、exchangeRates、OwnWebSearch）。
 func privacyFacts(settings config.ServerSettings) appserver.PrivacyFacts {
 	facts := appserver.PrivacyFacts{Contact: settings.PrivacyContact, KeepDeletedExpenses: settings.KeepDeleted(config.KeptExpenses)}
 	add := func(kind string, addresses ...string) {
@@ -31,9 +31,15 @@ func privacyFacts(settings config.ServerSettings) appserver.PrivacyFacts {
 			address = llm.ClaudeAPIURL(settings.CloudLLMURL)
 		}
 		add(appserver.RecipientModel, address)
+		if settings.HardLLMModel != "" {
+			add(appserver.RecipientModelRetention, address)
+		}
 	}
 	if settings.TavilyAPIKey != "" {
 		add(appserver.RecipientWebSearch, settings.TavilyMCPURL)
+		if settings.OwnWebSearch() {
+			add(appserver.RecipientModelWebSearch, llm.ClaudeAPIURL(settings.CloudLLMURL))
+		}
 	}
 	if settings.ToolGroupOn(config.ToolGroupWeather) {
 		weather := []string{settings.WeatherForecastURL, settings.WeatherGeocodingURL}

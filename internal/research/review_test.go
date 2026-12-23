@@ -293,7 +293,7 @@ func TestReviewExcerptsHaveATotalLimit(t *testing.T) {
 		pages[i] = Page{URL: url, Content: strings.Repeat("字", maxExcerptRunes)}
 	}
 	notes.addPages(pages)
-	excerpts := notes.excerptsFor(urls)
+	excerpts := notes.excerptsFor(urls, maxReviewSourceRunes)
 	total := 0
 	for _, excerpt := range excerpts {
 		total += utf8.RuneCountInString(excerpt.Excerpt)
@@ -314,7 +314,7 @@ func TestSystemPromptIsStableAndTodayIsInTheTask(t *testing.T) {
 	days := []time.Time{time.Date(2026, 11, 17, 9, 0, 0, 0, time.Local), time.Date(2026, 11, 18, 9, 0, 0, 0, time.Local)}
 	for _, day := range days { // 一个查完再派下一个：换日期时执行器没在查
 		rig.runner.now = func() time.Time { return day }
-		task, _, err := rig.runner.Start(ctx, "主人", "要查的事")
+		task, _, err := rig.runner.Start(ctx, "主人", "要查的事", DepthNormal)
 		if err != nil {
 			t.Fatal(err)
 		}

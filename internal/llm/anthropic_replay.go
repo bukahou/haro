@@ -36,8 +36,8 @@ const (
 	replayToolUse          = "tool_use"
 )
 
-// replayOf 是一条回答要原样带回的内容。回答里没有思考块时为 nil；有认不出的块（服务端工具等，haro 不用）时也为 nil：
-// 照原样排不回去，不如不带。
+// replayOf 是一条回答要原样带回的内容。回答里没有思考块时为 nil；有认不出的块时也为 nil：照原样排不回去，不如不带
+// （服务端工具的块只出现在单独去搜、去读的请求里，见 anthropic_web.go；那里停在半路时整条原样带回，不经过这里）。
 func replayOf(content []anthropic.ContentBlockUnion) *brain.ProviderReplay {
 	var blocks []claudeReplayBlock
 	thinking := false

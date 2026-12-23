@@ -20,13 +20,14 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.30.0
+ * OpenAPI spec version: 0.31.0
  */
 import type { Change } from './change';
 import type { CitedSource } from './citedSource';
 import type { ConfirmationCard } from './confirmationCard';
 import type { ReplyBlockType } from './replyBlockType';
 import type { ResearchCard } from './researchCard';
+import type { SourcesKind } from './sourcesKind';
 import type { TextPassage } from './textPassage';
 
 export interface ReplyBlock {
@@ -53,6 +54,9 @@ export interface ReplyBlock {
      * 只给在 `blocks` 里写了 sources 的；这段文字没引用资料时没有这一项
      */
   passages?: TextPassage[];
-  /** type = sources：引用到的资料，按第一次引用的先后，同一个网址一条 */
+  /** type = sources：列出的资料，同一个网址一条（引用到的按第一次引用的先后；看过的网页，读过正文的在前） */
   sources?: CitedSource[];
+  sources_kind?: SourcesKind;
+  /** type = sources：这份清单的标题，写好的（例如「这次看过的网页」），直接显示（0.31.0） */
+  sources_label?: string;
 }

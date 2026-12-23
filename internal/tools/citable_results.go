@@ -122,3 +122,28 @@ func jsonText(value any) string {
 	}
 	return string(data)
 }
+
+// maxConsultedPages 是「这次看过的网页」最多列几个。定值：一轮连着搜几次就有几十条，再多没人看
+const maxConsultedPages = 20
+
+// ConsultedPages 列出一轮里交给模型的网页（不是逐句的引用）：读过正文的在前，然后是搜索结果，各按先后；同一个网址一条。
+// 只认专门放网址的字段（同 CitableResults）；调查的结论、连接器的结果不算。
+func ConsultedPages(turn []brain.ChatMessage) []brain.Source {
+	citable := CitableResults(turn)
+	var pages []brain.Source
+	seen := map[string]bool{}
+	for _, tool := range []string{ReadWebPagesTool, WebSearchTool} {
+		for index, message := range turn {
+			if message.ToolName != tool {
+				continue
+			}
+			for _, result := range citable[index] {
+				if key := webaddress.Key(result.Source.URL); !seen[key] && len(pages) < maxConsultedPages {
+					seen[key] = true
+					pages = append(pages, result.Source)
+				}
+			}
+		}
+	}
+	return pages
+}

@@ -40,8 +40,9 @@ func testAssembly(t *testing.T, settings config.ServerSettings, overrides map[st
 	t.Cleanup(func() { ledger.Close() })
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	pricing := spending.Pricing{Models: map[string]spending.TokenPrice{"base-model": {Free: true}, "strong-model": {Free: true}}}
+	guard := spending.NewGuard(ledger, spending.Limits{}, money.SameCurrencyOnly{}, logger)
 	return agentAssembly{settings: settings, catalog: catalog, client: &http.Client{}, pricing: pricing, ledger: ledger,
-		guard: spending.NewGuard(ledger, spending.Limits{}, money.SameCurrencyOnly{}, logger), logger: logger}
+		guard: guard, hard: spending.NewHardTier(guard, false), logger: logger}
 }
 
 // cloudSettings 是用 OpenAI 兼容接口的云端配置（只建模型、不连网），更强的模型用在 uses 上。
