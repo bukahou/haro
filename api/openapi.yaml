@@ -4360,7 +4360,7 @@ components:
           description: 比到哪一天（含）；看以前的月份时是那个月的最后一天
         note:
           type: string
-          description: 写好的一句（「固定支出以外，这个月到 23 号花了 48,200 日元，前三个月同期一般是 39,000 日元」）
+          description: 写好的一句（「固定支出以外，这个月到 23 号花了 48200 日元，前三个月同期一般是 39000 日元」）
         total:
           $ref: '#/components/schemas/ExpenseComparedRow'
         categories:
@@ -4388,7 +4388,7 @@ components:
           description: true = 算花多了（多三成以上、多出的钱也不少、笔数够看得出来）；标出来就行，门槛在服务端
         note:
           type: string
-          description: 写好的一句（「外食 18,400 日元，前三个月同期一般是 11,200 日元」）
+          description: 写好的一句（「外食 18400 日元，前三个月同期一般是 11200 日元」）
     ExpenseBudget:
       type: object
       description: 每月总额用了多少（0.36.0）
@@ -4406,7 +4406,7 @@ components:
           description: 用了几成（1 = 正好用完，会超过 1）
         note:
           type: string
-          description: 写好的一句（「这个月的 200,000 日元用了 164,000 日元，还剩 36,000 日元」）；有换算不了、没算进来的币种也写在这里
+          description: 写好的一句（「这个月的 200000 日元用了 164000 日元，还剩 36000 日元」）；有换算不了、没算进来的币种也写在这里
     ExpenseSettings:
       type: object
       description: 记账的设置（0.36.0）
@@ -4483,7 +4483,7 @@ components:
             - $ref: '#/components/schemas/Money'
         amount_label:
           type: string
-          description: 写好的（「80,000 日元」「每次不一样，到时候问你」）
+          description: 写好的（「80000 日元」「每次不一样，到时候问你」）
         rrule:
           type: string
         repeat_label:
@@ -4542,7 +4542,7 @@ components:
           $ref: '#/components/schemas/Money'
         note:
           type: string
-          description: 写好的一句（「10月3日、11月3日、12月3日都是 1,490 日元」）
+          description: 写好的一句（「10月3日、11月3日、12月3日都是 1490 日元」）
     FixedCostInput:
       type: object
       required: [name, rrule, start]

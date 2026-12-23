@@ -40,7 +40,7 @@ export interface FixedCost {
   note: string | null;
   /** 每次多少；每次不一样、到时候问的是 null */
   amount: Money | null;
-  /** 写好的（「80,000 日元」「每次不一样，到时候问你」） */
+  /** 写好的（「80000 日元」「每次不一样，到时候问你」） */
   amount_label: string;
   rrule: string;
   /** 写好的多久一次（「每月」） */

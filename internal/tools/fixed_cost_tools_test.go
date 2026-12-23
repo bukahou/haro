@@ -1,0 +1,135 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/expenses"
+)
+
+// 加、看、改、停、重开、删：结果照实写着多少、下一次哪天；填得不对的叫模型改，什么都没填的不当成改了；没有的编号说清。
+func TestFixedCostTools(t *testing.T) {
+	box, _ := newExpenseBox(t)
+	today := time.Now().UTC()
+	day := func(days int) string { return today.AddDate(0, 0, days).Format(time.DateOnly) }
+	rent, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, AddFixedCostTool, map[string]any{"name": "房租", "amount": "80000", "start": day(5), "rrule": "FREQ=MONTHLY", "category": "housing"})
+	if err != nil || rent.FixedCost.Amount != "80000 JPY" || rent.FixedCost.Next != day(5) || rent.FixedCost.Varies || rent.FixedCost.Category != "housing" {
+		t.Fatalf("加：%+v %v", rent, err)
+	}
+	power, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, AddFixedCostTool, map[string]any{"name": "电费", "start": day(1), "rrule": "FREQ=MONTHLY"})
+	if err != nil || !power.FixedCost.Varies || power.FixedCost.Amount != "" {
+		t.Fatalf("每次不一样的：%+v %v", power, err)
+	}
+	if list, err := callJSONWith[listFixedCostsOutput](t, ownerTurn(), box, ListFixedCostsTool, nil); err != nil || len(list.FixedCosts) != 2 {
+		t.Errorf("看：%+v %v", list, err)
+	}
+	id := rent.FixedCost.ID
+	change := func(arguments map[string]any) fixedCostView {
+		t.Helper()
+		arguments["id"] = id
+		changed, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, ChangeFixedCostTool, arguments)
+		if err != nil {
+			t.Fatalf("%v：%v", arguments, err)
+		}
+		return changed.FixedCost
+	}
+	if f := change(map[string]any{"amount": "85000"}); f.Amount != "85000 JPY" || f.Next != day(5) {
+		t.Errorf("涨价：%+v", f)
+	}
+	if f := change(map[string]any{"action": "stop"}); f.State != "paused" || f.Next != "" {
+		t.Errorf("停：%+v", f)
+	}
+	if f := change(map[string]any{"action": "resume"}); f.State != "" || f.Next != day(5) {
+		t.Errorf("重开：%+v", f)
+	}
+	if f := change(map[string]any{"varies": true}); !f.Varies || f.Amount != "" {
+		t.Errorf("改成每次问：%+v", f)
+	}
+	for _, wrong := range []map[string]any{{"id": id}, {"id": id, "action": "burn"}, {"id": id, "amount": "1", "varies": true}, {"id": id, "start": "下个月"}, {"id": id, "rrule": "每月"},
+		{"id": "没有的", "amount": "1"}, {"id": id, "action": "same_as", "expense_id": "没有的"}, {"id": "没有的", "action": "delete"}} {
+		if _, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, ChangeFixedCostTool, wrong); !errors.Is(err, brain.ErrInvalidArguments) {
+			t.Errorf("%v：%v", wrong, err)
+		}
+	}
+	// 按编号没有的，删除由工具说明没找到
+	if _, err := callJSONWith[fixedCostOutput](t, brain.WithSpeaker(context.Background(), "主人"), box, AddFixedCostTool, map[string]any{"name": "x", "start": day(1), "rrule": "FREQ=MONTHLY"}); err == nil {
+		t.Error("没认出本人时不能加")
+	}
+}
+
+// 说了这次多少的记一笔、这次没有的不记；都没填、都填了的叫模型改；停了的没有要记的。
+func TestRecordFixedCostTool(t *testing.T) {
+	box, service := newExpenseBox(t)
+	added, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, AddFixedCostTool, map[string]any{"name": "电费", "start": time.Now().UTC().Format(time.DateOnly), "rrule": "FREQ=MONTHLY", "category": "utilities"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.RecordDue(t.Context(), func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	id := added.FixedCost.ID
+	list, _ := callJSONWith[listFixedCostsOutput](t, ownerTurn(), box, ListFixedCostsTool, nil)
+	if list.FixedCosts[0].Asking != time.Now().UTC().Format(time.DateOnly) {
+		t.Errorf("在等他说：%+v", list)
+	}
+	for _, wrong := range []map[string]any{{"id": id}, {"id": id, "amount": "1", "skip": true}, {"id": id, "amount": "八千"}, {"id": id, "amount": "0"}, {"id": "没有的", "amount": "1"}} {
+		if _, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, RecordFixedCostTool, wrong); !errors.Is(err, brain.ErrInvalidArguments) {
+			t.Errorf("%v：%v", wrong, err)
+		}
+	}
+	recorded, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, RecordFixedCostTool, map[string]any{"id": id, "amount": "8123"})
+	if err != nil || recorded.Expense == nil || recorded.Expense.Total != "8123 JPY" || recorded.Expense.Merchant != "电费" || recorded.FixedCost.Asking != "" {
+		t.Errorf("记上：%+v %v", recorded, err)
+	}
+	next := recorded.FixedCost.Next
+	if skipped, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, RecordFixedCostTool, map[string]any{"id": id, "skip": true}); err != nil || skipped.Expense != nil || skipped.FixedCost.Next <= next {
+		t.Errorf("下次没有：%+v %v", skipped, err)
+	}
+	if _, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, ChangeFixedCostTool, map[string]any{"id": id, "action": "stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, RecordFixedCostTool, map[string]any{"id": id, "skip": true}); !errors.Is(err, brain.ErrNoRetry) {
+		t.Errorf("停了的：%v", err)
+	}
+	if all, _ := service.Expenses(t.Context(), "主人", expenses.Filter{From: time.Unix(0, 0), To: time.Now().AddDate(0, 0, 2)}); len(all) != 1 {
+		t.Errorf("账本里：%d 笔", len(all))
+	}
+}
+
+// 口头又记了一遍自动记过的房租（名字不一样）：结果里提醒像是同一笔；认成同一笔以后只剩主人记的那笔。不像的不提。
+func TestSameAsFixedCost(t *testing.T) {
+	box, service := newExpenseBox(t)
+	added, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, AddFixedCostTool, map[string]any{"name": "房租", "amount": "80000", "start": time.Now().UTC().Format(time.DateOnly), "rrule": "FREQ=MONTHLY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := service.RecordDue(t.Context(), func(string) bool { return true }); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	lunch, err := callJSONWith[addExpenseOutput](t, ownerTurn(), box, AddExpenseTool, map[string]any{"amount": "1200", "what": "午饭"})
+	if err != nil || lunch.MaybeFixedCost != nil {
+		t.Errorf("午饭不像：%+v %v", lunch.MaybeFixedCost, err)
+	}
+	again, err := callJSONWith[addExpenseOutput](t, ownerTurn(), box, AddExpenseTool, map[string]any{"amount": "80000", "what": "交房东"})
+	if err != nil || again.MaybeFixedCost == nil || again.MaybeFixedCost.ID != added.FixedCost.ID || !again.MaybeFixedCost.AlreadyRecorded || again.MaybeFixedCost.Name != "房租" {
+		t.Fatalf("像房租：%+v %v", again.MaybeFixedCost, err)
+	}
+	if _, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, ChangeFixedCostTool, map[string]any{"id": added.FixedCost.ID, "action": "same_as", "expense_id": again.Expense.ID}); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := service.Expenses(t.Context(), "主人", expenses.Filter{From: time.Unix(0, 0), To: time.Now().AddDate(0, 0, 2)})
+	var names []string
+	for _, expense := range all {
+		names = append(names, expense.Merchant)
+	}
+	if len(all) != 2 || strings.Contains(strings.Join(names, " "), "房租") {
+		t.Errorf("只剩他自己记的那笔：%q", names)
+	}
+	if n, err := service.RecordDue(t.Context(), func(string) bool { return true }); n != 0 || err != nil {
+		t.Errorf("又记了 %d 笔 %v", n, err)
+	}
+}

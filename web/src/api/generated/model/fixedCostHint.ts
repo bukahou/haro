@@ -31,6 +31,6 @@ export interface FixedCostHint {
   hint_id: string;
   name: string;
   amount: Money;
-  /** 写好的一句（「10月3日、11月3日、12月3日都是 1,490 日元」） */
+  /** 写好的一句（「10月3日、11月3日、12月3日都是 1490 日元」） */
   note: string;
 }

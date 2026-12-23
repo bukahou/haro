@@ -87,6 +87,15 @@ func (p *pile) AwaitingReceipts(context.Context, string) (int, error) {
 	return int(p.count.Load()), nil
 }
 
+// statement 是上月小结：set 了 day 的那天出。
+type statement struct {
+	day atomic.Int64 // 几号；0 = 不出
+}
+
+func (s *statement) StatementOn(_ context.Context, _ string, day time.Time) (time.Time, bool, error) {
+	return time.Date(day.Year(), day.Month()-1, 1, 0, 0, 0, 0, day.Location()), int64(day.Day()) == s.day.Load(), nil
+}
+
 // settingsStore 是放在内存里的账号设置，重启也在。
 type settingsStore struct {
 	mu    sync.Mutex
@@ -122,6 +131,7 @@ type house struct {
 	now           *atomic.Int64
 	sky           *sky
 	receipts      *pile
+	ledger        *statement
 	settings      *outreach.Settings
 	calendar      *calendar.Service
 	scheduler     *reminders.Scheduler
@@ -168,7 +178,7 @@ func must[T any](t *testing.T) func(T, error) T {
 func (d *disk) start(t *testing.T, now time.Time, reach briefing.Reach) *house {
 	t.Helper()
 	ctx, notes := t.Context(), filepath.Join(d.dir, "notes.db")
-	h := &house{t: t, disk: d, now: &atomic.Int64{}, sky: d.sky, receipts: &pile{}, hub: brain.NewNoticeHub()}
+	h := &house{t: t, disk: d, now: &atomic.Int64{}, sky: d.sky, receipts: &pile{}, ledger: &statement{}, hub: brain.NewNoticeHub()}
 	h.now.Store(now.Unix())
 	clock := func() time.Time { return time.Unix(h.now.Load(), 0) }
 	phrases := must[brain.Phrases](t)(brain.LoadPhrases(""))
@@ -190,7 +200,7 @@ func (d *disk) start(t *testing.T, now time.Time, reach briefing.Reach) *house {
 	if reach == nil {
 		reach = h.reach
 	}
-	h.briefings = briefing.NewService(briefing.Options{Store: h.store, Calendar: h.calendar, Todos: h.todos, Receipts: h.receipts, Messages: h.conversations, Home: d.sky,
+	h.briefings = briefing.NewService(briefing.Options{Store: h.store, Calendar: h.calendar, Todos: h.todos, Receipts: h.receipts, Ledger: h.ledger, Messages: h.conversations, Home: d.sky,
 		Forecaster: d.sky, Settings: h.settings, Reach: reach, Phrases: phrases, Location: tokyo, Now: clock, Retry: 10 * time.Millisecond, Logger: silent,
 		Owners: func(context.Context) ([]string, error) { return *d.owners.Load(), nil }})
 	h.settings.OnChange(h.briefings.Wake)

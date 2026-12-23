@@ -105,7 +105,7 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 		if closed {
 			options.Changes, options.Unavailable = changes.NewBook(f.calendar, f.todos, f.memory), []appapi.UnavailableFeature{appapi.UnavailableFeatureExpenses}
 		} else {
-			options.Changes, options.Expenses = changes.NewBook(f.calendar, f.todos, f.memory, f.expenses), f.expenses
+			options.Changes, options.Expenses, options.FixedCosts = changes.NewBook(f.calendar, f.todos, f.memory, f.expenses), f.expenses, f.expenses
 		}
 	})
 	_, err = f.store.ResolveLogin(ctx, "sub-guest", "客人", "")

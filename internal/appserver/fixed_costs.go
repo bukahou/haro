@@ -372,7 +372,7 @@ func (s *Server) comparison(ctx context.Context, person, currency string, summar
 		through = now
 	}
 	through = time.Date(through.Year(), through.Month(), through.Day(), 0, 0, 0, 0, time.UTC)
-	found, err := s.opts.FixedCosts.CompareMonth(ctx, person, currency, s.opts.Rates, through)
+	found, err := s.opts.FixedCosts.CompareMonth(ctx, person, currency, s.rates(), through)
 	if err != nil || found == nil {
 		return nil, err
 	}
@@ -400,7 +400,7 @@ func (s *Server) budget(ctx context.Context, person string, summary expenses.Sum
 	if now := time.Now(); now.Before(summary.From) || !now.Before(summary.To) { // 只看这个月的
 		return nil, nil
 	}
-	budget, err := s.opts.FixedCosts.BudgetOf(ctx, person, summary.From, s.opts.Rates)
+	budget, err := s.opts.FixedCosts.BudgetOf(ctx, person, summary.From, s.rates())
 	if err != nil || budget == nil {
 		return nil, err
 	}

@@ -229,6 +229,14 @@ func TestAmendingFixedCosts(t *testing.T) {
 	if f := amend(FixedPatch{Paused: new(false)}); f.Next != date(2027, 3, 27) {
 		t.Errorf("停的那段不补：下一次 %s", f.Next)
 	}
+	// 说了下次没有，再停、重开：那次照样没有
+	if _, err := l.SkipFixed(t.Context(), "主人", rent.ID); err != nil {
+		t.Fatal(err)
+	}
+	amend(FixedPatch{Paused: new(true)})
+	if f := amend(FixedPatch{Paused: new(false)}); f.Next != date(2027, 4, 27) {
+		t.Errorf("说过没有的那次，重开以后：下一次 %s", f.Next)
+	}
 	if _, err := l.DeleteFixed(t.Context(), "主人", rent.ID); err != nil {
 		t.Fatal(err)
 	}

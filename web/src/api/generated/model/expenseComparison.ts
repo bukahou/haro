@@ -33,7 +33,7 @@ export interface ExpenseComparison {
   months: number;
   /** 比到哪一天（含）；看以前的月份时是那个月的最后一天 */
   through: string;
-  /** 写好的一句（「固定支出以外，这个月到 23 号花了 48,200 日元，前三个月同期一般是 39,000 日元」） */
+  /** 写好的一句（「固定支出以外，这个月到 23 号花了 48200 日元，前三个月同期一般是 39000 日元」） */
   note: string;
   total: ExpenseComparedRow;
   /** 每个分类，多出来最多的在前；两边都没有的不列 */
