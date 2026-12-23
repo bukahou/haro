@@ -16,9 +16,10 @@ import { occurrenceHref, useRepeatLabel } from "@/components/calendar/repeat";
 import { useConflictNotice } from "@/components/calendar/useConflictNotice";
 import { useUndoToast } from "@/components/changes/useUndoToast";
 import { confirmDialog, openDialog, showToast } from "@/components/overlay";
-import { Banner, Button, Failure, KV, KVRow, Loading, Page } from "@/components/ui";
+import { Banner, Button, Failure, KV, KVRow, Loading, Page, Tag } from "@/components/ui";
 import { addDays, allDayKeyOf, dateOfKey, timeOf } from "@/lib/calendarDays";
 import { useApi } from "@/lib/useApi";
+import { useClientConfig } from "@/stores/clientConfig";
 
 const shift = (iso: string, millis: number) => new Date(Date.parse(iso) + millis).toISOString();
 
@@ -30,6 +31,7 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
   const alertLabel = useAlertLabel();
   const showWithUndo = useUndoToast();
   const noticeConflicts = useConflictNotice();
+  const importantNote = useClientConfig((state) => state.config?.calendar_important_note);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problems, setProblems] = useState<FieldProblems>({});
@@ -147,7 +149,16 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
           </KVRow>
           {event.editable && (
             <>
-              <KVRow label={t("calendar.alertsLabel")}>{event.alerts.length ? event.alerts.map((seconds) => alertLabel(seconds, event.all_day)).join("、") : t("calendar.noAlerts")}</KVRow>
+              <KVRow label={t("calendar.alertsLabel")}>
+                {event.alerts.length ? event.alerts.map((seconds) => alertLabel(seconds, event.all_day)).join("、") : t("calendar.noAlerts")}
+                {event.important && (
+                  <>
+                    {" "}
+                    <Tag tone="warn">{t("calendar.important")}</Tag>
+                    {event.alerts.length > 0 && importantNote && <span className="cap mt-1 block">{importantNote}</span>}
+                  </>
+                )}
+              </KVRow>
               {event.alerts.length > 0 && <KVRow label={t("calendar.form.where")}>{where || "—"}</KVRow>}
             </>
           )}

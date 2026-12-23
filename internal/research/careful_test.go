@@ -80,7 +80,7 @@ func (rig *carefulRig) careful(t *testing.T) Task {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	rig.run(ctx)
-	task, _, err := rig.runner.Start(ctx, "主人", "A 和 B 哪个好", DepthCareful)
+	task, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "A 和 B 哪个好", Depth: DepthCareful})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestCarefulRefused(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	rig.run(ctx)
-	_, _, err := rig.runner.Start(ctx, "客人", "x", DepthCareful)
+	_, _, err := rig.runner.Start(ctx, NewTask{Person: "客人", Question: "x", Depth: DepthCareful})
 	var refused *DepthError
 	var blocked *brain.TierError
 	if !errors.As(err, &refused) || !errors.As(err, &blocked) || !strings.Contains(err.Error(), "只有管理员") || !strings.Contains(err.Error(), "不要自己换") {
@@ -161,7 +161,7 @@ func TestCarefulRefused(t *testing.T) {
 		t.Errorf("没派出去就不能有任务：%+v", active)
 	}
 	rig.gate.err, rig.gate.after = overHard, rig.gate.asked+2 // 派出、第一轮放行，第二轮起到上限
-	task, _, err := rig.runner.Start(ctx, "主人", "x", DepthCareful)
+	task, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "x", Depth: DepthCareful})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestChangeDepthWhileSearching(t *testing.T) {
 	}
 	rig.writer.hang = true
 	rig.run(ctx)
-	task, _, err := rig.runner.Start(ctx, "主人", "A 和 B 哪个好", DepthNormal)
+	task, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "A 和 B 哪个好", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestRestartConcludesFromSavedNotes(t *testing.T) {
 		rig := newCarefulRig(t, hanging, DefaultCarefulLimits)
 		ctx, cancel := context.WithCancel(context.Background())
 		stopped := rig.run(ctx)
-		task, _, err := rig.runner.Start(brain.WithPrivateLog(ctx), "主人", "A 和 B 哪个好", depth)
+		task, _, err := rig.runner.Start(brain.WithPrivateLog(ctx), NewTask{Person: "主人", Question: "A 和 B 哪个好", Depth: depth})
 		if err != nil {
 			t.Fatal(err)
 		}

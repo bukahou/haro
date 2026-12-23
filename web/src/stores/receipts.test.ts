@@ -24,6 +24,7 @@ const ready = (more: Partial<Receipt> = {}) => receiptOf({ status: "ready", titl
 let now: Receipt | null; // 服务端现在的样子；null = 不在了
 let offline = false;
 let asked: string[] = [];
+let reading: Promise<void>[] = []; // 正在读的几次（见 settle）
 const json = (response: ServerResponse, body: unknown, status = 200) => void response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
 
 // 假的钟：隔几秒再取的由测试拨（axios 自己的 30 秒超时照常）
@@ -39,7 +40,7 @@ const page = { visibilityState: "visible", addEventListener: (_: string, run: ()
 Object.assign(globalThis, { document: page });
 
 beforeEach(() => {
-  [now, offline, asked, waiting] = [receiptOf(), false, [], []];
+  [now, offline, asked, waiting, reading] = [receiptOf(), false, [], [], []];
   page.visibilityState = "visible";
   useReceipts.setState({ known: {}, errors: {}, resubmitted: {}, undone: {}, finished: [] });
   useChanges.setState({ known: {}, troubles: {}, acting: {}, touched: 0 });
@@ -58,7 +59,19 @@ beforeEach(() => {
 
 const store = () => useReceipts.getState();
 const reads = () => asked.filter((path) => path === "GET receipts/r1").length;
-const settle = () => new Promise((resolve) => realSetTimeout(resolve, 30));
+// 发出去的几次读都走完、该排下一次的也排好了（请求自己有 30 秒的上限）：不等固定的时间，机器忙的时候一次请求要多久说不准
+const { read } = useReceipts.getState();
+useReceipts.setState({
+  read: (receiptId) => {
+    const done = read(receiptId);
+    reading.push(done);
+    return done;
+  },
+});
+const settle = async () => {
+  while (reading.length) await Promise.all(reading.splice(0));
+  await new Promise((resolve) => setImmediate(resolve));
+};
 const tick = async () => {
   waiting.splice(0).forEach((timer) => timer.run());
   await settle();

@@ -4,18 +4,19 @@
 import { Menu } from "lucide-react";
 import { useTranslations } from "next-intl";
 
-import { overdueErasures, useAccount, waitingCount } from "@/stores/account";
+import { outreachCounts, overdueErasures, useAccount, waitingCount } from "@/stores/account";
 import { useUI } from "@/stores/ui";
 
 export function MenuButton() {
   const t = useTranslations("shell");
   const setDrawer = useUI((state) => state.setDrawer);
   const overview = useAccount((state) => state.overview);
-  const pending = waitingCount(overview) + overdueErasures(overview);
+  const { unseen, unconfirmed } = outreachCounts(overview);
+  const marked = [waitingCount(overview), overdueErasures(overview), unseen, unconfirmed].some((count) => count > 0);
   return (
     <button type="button" className="icon-btn mut menu-btn" onClick={() => setDrawer(true)} aria-label={t("openMenu")} title={t("openMenu")}>
       <Menu size={22} />
-      {pending > 0 && <span className="badge" aria-hidden />}
+      {marked && <span className="badge" aria-hidden />}
     </button>
   );
 }

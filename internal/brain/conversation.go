@@ -70,6 +70,9 @@ type ConversationTurn struct {
 	Continued int `json:"continued,omitempty"`
 	// Revises：只有没收尾的那份（OpenTurns）才有：这是在重新回答第几轮。编号留空，旧版读到时当成单独的一轮，不会和原来的撞上
 	Revises int `json:"revises,omitempty"`
+	// Outreach：这一轮是 haro 来找主人的，对着哪一条消息；存这一轮时一起记进对话库。只在内存里：从库里读出来的是 nil，要找时按编号问
+	// OutreachTurns
+	Outreach *Outreach `json:"-"`
 }
 
 // 一轮从哪来（ConversationTurn.Via）。
@@ -103,6 +106,8 @@ type ConversationBook struct {
 	seqs   map[string]int // 人 → 发出去的最大编号（第一次用到时从存储读）
 
 	confirmations ConfirmationStore // 等主人确认的操作；默认只在内存里，见 KeepConfirmationsIn
+
+	outreach OutreachTurns // 「haro 找你」的记录（FindOutreachIn）；nil = 只在内存里找
 
 	pictures PictureFiles // 历史里的图从哪取（ShowPicturesFrom）；nil = 不带，只写明有几张
 
@@ -230,7 +235,7 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 			b.mu.Unlock()
 			b.logger.Warn("读取对话失败：这一轮不带之前的对话、也不写盘（存着的不会被盖掉），下一轮重读", "person", person, "err", err)
 			conversation.detached, conversation.confirmations = true, NewMemoryConfirmations()
-			conversation.persona = b.initialPersona()
+			conversation.persona = b.initialPersona(person)
 			return conversation
 		case ok:
 			conversation.history = record.History
@@ -257,7 +262,7 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 		}
 	}
 	if conversation.persona == nil {
-		conversation.persona = b.initialPersona()
+		conversation.persona = b.initialPersona(person)
 	}
 	b.byKey[key] = conversation
 	b.mu.Unlock()
@@ -269,18 +274,18 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 
 // Unsaved 是一份不存的对话（访客用）：不带之前的、不写盘、不压缩，也不留在对话簿里，用完就没了。
 func (b *ConversationBook) Unsaved(person string) *Conversation {
-	return &Conversation{person: person, thread: VoiceThread, book: b, detached: true, unsaved: true, persona: b.initialPersona(),
+	return &Conversation{person: person, thread: VoiceThread, book: b, detached: true, unsaved: true, persona: b.initialPersona(person),
 		confirmations: NewMemoryConfirmations()}
 }
 
-// initialPersona 是新对话的性格：上次切换过的（全家共用的记录，P-3）→ 默认 → 第一个。
-func (b *ConversationBook) initialPersona() *Persona {
-	persona, err := initialPersona(b.opts)
+// initialPersona 是 person 的新对话的性格：他的账号上次切换过的 → 默认 → 第一个。
+func (b *ConversationBook) initialPersona(person string) *Persona {
+	persona, err := initialPersona(b.opts, person)
 	if err != nil {
 		b.logger.Warn("读取上次的性格失败，用默认性格", "err", err)
 		fallback := b.opts
 		fallback.PersonaState = nil
-		persona, _ = initialPersona(fallback)
+		persona, _ = initialPersona(fallback, person)
 	}
 	return persona
 }
@@ -559,13 +564,15 @@ func (c *Conversation) compactIfIdle(now time.Time, idle time.Duration, summariz
 	return true
 }
 
-// lastTurnAt 是最近一轮的时间（还没压进摘要的也算）；不知道或一轮都没有时是零值。
+// lastTurnAt 是最近一次说话的时间（还没压进摘要的也算；没出声、只放进来的不算）；不知道或一轮都没有时是零值。
 func (c *Conversation) lastTurnAt() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, turns := range [][]ConversationTurn{c.history, c.unsummarized} {
-		if len(turns) > 0 {
-			return turns[len(turns)-1].At
+		for _, turn := range slices.Backward(turns) {
+			if !turn.posted() {
+				return turn.At
+			}
 		}
 	}
 	return time.Time{}

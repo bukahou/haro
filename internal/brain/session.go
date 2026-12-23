@@ -140,6 +140,7 @@ type Session struct {
 	reportsPlayback bool            // 这个客户端会报播放情况（haro 终端）
 	answerRound     int             // 记进历史的最终回答是这次回答的第几段（之后才收到的截断只改这一段）
 	truncateAtMs    int64           // 终端说用户只听到了前这么多毫秒；-1 = 没有截断
+	outreachNote    string          // 刚说的是「haro 找你」的一条：没被打断时的附注（被打断时改附注、不改那句话）；空 = 不是
 	// asked：这次醒着期间、在这条连接上问过主人的要确认的事（askedHere）；睡着时清掉。lastAsked 是最近一次回答里问的：
 	// 播放时被打断就当没问过
 	asked        map[confirmationKey]bool

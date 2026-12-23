@@ -46,6 +46,7 @@ type Service struct {
 	now       func() time.Time
 	logger    *slog.Logger
 	log       *changes.Log // 改动记录，和日程在同一个库
+	changed   func(eventID string)
 
 	// changing：改、删都是先读、改好再整条写回，一个接一个来，免得同时改的盖掉对方
 	changing sync.Mutex
@@ -60,6 +61,8 @@ type Options struct {
 	Location  *time.Location // 重复规则里的钟点、全天的日程按哪个时区；nil = time.Local
 	Now       func() time.Time
 	Logger    *slog.Logger
+	// Changed 在一条日程存下改动（新建、改、删、撤销、恢复）以后调用，不能阻塞；nil = 没人要知道
+	Changed func(eventID string)
 }
 
 // NewService 建日历。
@@ -69,7 +72,7 @@ func NewService(store *Store, opts Options) *Service {
 		now = time.Now
 	}
 	s := &Service{store: store, scheduler: opts.Scheduler, say: opts.Phrases, defaults: opts.Defaults, limits: opts.Conflicts,
-		location: cmp.Or(opts.Location, time.Local), now: now, logger: opts.Logger.With("component", "calendar")}
+		location: cmp.Or(opts.Location, time.Local), now: now, changed: opts.Changed, logger: opts.Logger.With("component", "calendar")}
 	s.log = changes.NewLog(store.db, now, changeKinds, changes.Register(eventItem, changes.Subject[eventState](eventSubject{s})))
 	return s
 }
@@ -84,6 +87,7 @@ type Input struct {
 	AlertTerminal, AlertPhone bool
 	// DefaultAlerts：主人没说要不要提醒，按默认的补上（终端、手机都响）；Alerts 是另外要加的
 	DefaultAlerts bool
+	Important     *bool // 要不要紧（见 Event.Important）；nil = 照原来的，新建的不要紧
 	Language      string
 	// FromOutside：这次写的字可能来自别人写的内容（见 Event.FromOutside）。改的时候字没变的，照原来的（见 Service.plan）
 	FromOutside bool
@@ -153,7 +157,8 @@ func (s *Service) newEvent(person string, input Input) (Event, error) {
 	now := s.now().UTC().Truncate(time.Second)
 	return Event{ID: id, Person: person, Title: input.Title, Location: input.Location, Notes: input.Notes, Start: input.Start, End: input.End,
 		AllDay: input.AllDay, Rule: input.Rule, Alerts: input.Alerts, AlertTerminal: input.AlertTerminal, AlertPhone: input.AlertPhone,
-		Source: SourceHaro, Language: input.Language, FromOutside: input.FromOutside, CreatedAt: now, UpdatedAt: now}, nil
+		Source: SourceHaro, Language: input.Language, FromOutside: input.FromOutside,
+		Important: input.Important != nil && *input.Important, CreatedAt: now, UpdatedAt: now}, nil
 }
 
 // Saved 是记下、改好的一条日程：现在的样子，和它撞上的，在终端、手机接下来各在什么时候响一次（每个提醒的下一次，时间先后）。
@@ -475,23 +480,29 @@ func (s *Service) NextAlert(ctx context.Context, eventID string, lead time.Durat
 }
 
 func (s *Service) nextAlert(event Event, lead time.Duration, after time.Time) (time.Time, bool, error) {
+	at, _, ok, err := s.nextOccurrence(event, lead, after)
+	return at, ok, err
+}
+
+// nextOccurrence 是提前 lead 的提醒在 after 之后（不含）的下一次到点 at，和它说的是哪一次（那一次的开始）；到头了 ok 为 false。
+func (s *Service) nextOccurrence(event Event, lead time.Duration, after time.Time) (at, start time.Time, ok bool, err error) {
 	ex, err := newExpander(event, s.location)
 	if err != nil {
-		return time.Time{}, false, err
+		return time.Time{}, time.Time{}, false, err
 	}
 	// 往后找第一次「提醒时刻在 after 之后」的：提醒时刻 = 那一次的基准 - lead
 	cursor := after.Add(lead).Add(-25 * time.Hour) // 全天的基准是本地 0 点，和 UTC 的日期差不到一天
 	for range maxListed {
 		start, ok := ex.after(cursor)
 		if !ok {
-			return time.Time{}, false, nil
+			return time.Time{}, time.Time{}, false, nil
 		}
 		if at := s.alertBase(event, start).Add(-lead); at.After(after) {
-			return at, true, nil
+			return at, start, true, nil
 		}
 		cursor = start
 	}
-	return time.Time{}, false, nil
+	return time.Time{}, time.Time{}, false, nil
 }
 
 // arm 按日程重新挂终端那边的提醒。出错只记日志：日程照样存下了，提醒由调度过一会儿再挂，启动时也会核对（Reconcile）。
@@ -592,6 +603,9 @@ func (s *Service) mend(ctx context.Context, event Event, hung []reminders.Remind
 
 // rearm 按日程现在的内容重新挂它在终端的提醒（删了的、不在终端响的、没有提醒的、同步进来的：只取消）。
 func (s *Service) rearm(ctx context.Context, event Event) error {
+	if s.changed != nil { // 每次存下改动以后都要重新挂：从这里告诉别处，不会漏
+		s.changed(event.ID)
+	}
 	if s.scheduler == nil {
 		return nil
 	}

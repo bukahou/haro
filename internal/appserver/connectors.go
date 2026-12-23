@@ -64,6 +64,8 @@ func (s *Server) connectorsProblem(ctx context.Context, what string, err error) 
 		return s.fail(ctx, http.StatusForbidden, appapi.ErrorCodeForbidden, nil)
 	case errors.Is(err, connectors.ErrExists):
 		return s.fail(ctx, http.StatusConflict, appapi.ErrorCodeConflict, nil)
+	case errors.Is(err, connectors.ErrFull):
+		return s.conflict(ctx, s.texts.say(s.languageOf(ctx), "connector.full", map[string]string{"limit": strconv.Itoa(connectors.MaxPerPerson)}))
 	case errors.Is(err, connectors.ErrInvalid):
 		if issue, ok := businessIssue(err); ok {
 			return s.invalid(ctx, issue)
@@ -96,6 +98,9 @@ func (s *Server) connectorOf(ctx context.Context, connector connectors.Connector
 	}
 	if !connector.ConnectedAt.IsZero() {
 		out.ConnectedAt = &connector.ConnectedAt
+	}
+	if !connector.LastUsedAt.IsZero() {
+		out.LastUsedAt, out.LastUsedTool = &connector.LastUsedAt, new(connector.LastUsedTool())
 	}
 	for _, tool := range connector.Tools {
 		item := appapi.ConnectorTool{Name: tool.Name, Description: tool.Description, ReadOnly: tool.ReadOnly,

@@ -173,13 +173,20 @@ func (c awaitingConfirmations) list(ctx context.Context, account accounts.Accoun
 	return items, nil
 }
 
-// records 是要动的哪几条，写成一行。交给外部服务的只写哪个服务的哪个工具：参数在卡片上看。
+// records 是要动的哪几条，写成一行。交给外部服务的只写哪个服务的哪个工具：参数在卡片上看。没有动哪一条、只有改哪一项的（怎么找主人）写那几项。
 func (c awaitingConfirmations) records(ctx context.Context, items []brain.ActionItem) *string {
 	records := slices.DeleteFunc(slices.Clone(items), func(item brain.ActionItem) bool {
 		return item.Kind != brain.ItemRecord && item.Kind != brain.ItemService
 	})
+	if len(records) == 0 {
+		records = items
+	}
 	var lines []string
 	for _, item := range c.s.opts.Phrases.ConfirmationItems(c.s.languageOf(ctx), records[:min(len(records), pendingRecords)]) {
+		if item.Before != "" || item.After != "" {
+			lines = append(lines, item.Text())
+			continue
+		}
 		lines = append(lines, deref(c.s.parts(ctx, item.Label, item.Detail)))
 	}
 	text := strings.Join(lines, c.s.opts.Phrases.Say(c.s.languageOf(ctx), brain.PhraseItemSeparator, nil))

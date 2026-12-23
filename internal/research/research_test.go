@@ -354,7 +354,7 @@ func (rig *researchRig) research(t *testing.T, question string) Task {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	rig.run(ctx)
-	task, _, err := rig.runner.Start(ctx, "主人", question, DepthNormal)
+	task, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: question, Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +382,7 @@ func TestResearchFindsAnswerAndBriefsOnce(t *testing.T) {
 	rig.run(ctx)
 
 	const question = "A 和 B 哪个便宜"
-	task, ahead, err := rig.runner.Start(ctx, "主人", question, DepthNormal)
+	task, ahead, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: question, Depth: DepthNormal})
 	if err != nil || ahead != 0 {
 		t.Fatalf("派任务：%v ahead=%d", err, ahead)
 	}
@@ -512,23 +512,23 @@ func TestResearchBudgetQueueCancelAndRestart(t *testing.T) {
 	stopped := rig.run(ctx)
 
 	rig.budget.refuseWith(errors.New("今天的调查额度用完了"))
-	if _, _, err := rig.runner.Start(ctx, "主人", "x", DepthNormal); err == nil {
+	if _, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "x", Depth: DepthNormal}); err == nil {
 		t.Fatal("额度用完不应派出")
 	}
 	rig.budget.refuseWith(nil)
-	first, _, err := rig.runner.Start(ctx, "主人", "第一个", DepthNormal)
+	first, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "第一个", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var queued []Task // 排在第一个后面的（同时上限是 maxPending）
 	for i := 1; i < maxPending; i++ {
-		task, ahead, err := rig.runner.Start(ctx, "主人", "排队的 "+strconv.Itoa(i), DepthNormal)
+		task, ahead, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "排队的 " + strconv.Itoa(i), Depth: DepthNormal})
 		if err != nil || ahead != i {
 			t.Fatalf("第 %d 个应排队：%v ahead=%d", i+1, err, ahead)
 		}
 		queued = append(queued, task)
 	}
-	if _, _, err := rig.runner.Start(ctx, "主人", "超出的", DepthNormal); err == nil {
+	if _, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "超出的", Depth: DepthNormal}); err == nil {
 		t.Error("超过同时上限应拒绝")
 	}
 	if _, err := rig.runner.Cancel(ctx, "别人", first.ID); err == nil {
@@ -564,7 +564,7 @@ func TestStartRefusesWhenQueueIsFullWithoutCreatingTask(t *testing.T) {
 	close(runner.ready) // 不跑 Run：队列里的不会被取走
 	ctx := context.Background()
 	for len(runner.queue) < cap(runner.queue) { // 派了又取消：任务都结束了，队列里的位置还占着
-		task, _, err := runner.Start(ctx, "主人", "派了又取消", DepthNormal)
+		task, _, err := runner.Start(ctx, NewTask{Person: "主人", Question: "派了又取消", Depth: DepthNormal})
 		if err != nil {
 			t.Fatalf("队列还有位置时应能派（队列里 %d 个）：%v", len(runner.queue), err)
 		}
@@ -576,7 +576,7 @@ func TestStartRefusesWhenQueueIsFullWithoutCreatingTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runner.Start(ctx, "主人", "放不进去的", DepthNormal); !errors.Is(err, errQueueFull) {
+	if _, _, err := runner.Start(ctx, NewTask{Person: "主人", Question: "放不进去的", Depth: DepthNormal}); !errors.Is(err, errQueueFull) {
 		t.Fatalf("队列满了应拒绝：%v", err)
 	}
 	after, err := store.Recent(ctx, "主人", queueCapacity+10)
@@ -587,7 +587,7 @@ func TestStartRefusesWhenQueueIsFullWithoutCreatingTask(t *testing.T) {
 		t.Errorf("没派出去的不上任务板（主人已经从工具的报错听到了）：%v", board.Lines)
 	}
 	<-runner.queue // 取走一个（像 Run 跳过一个取消了的）：又能派
-	if _, _, err := runner.Start(ctx, "主人", "空出来之后", DepthNormal); err != nil {
+	if _, _, err := runner.Start(ctx, NewTask{Person: "主人", Question: "空出来之后", Depth: DepthNormal}); err != nil {
 		t.Errorf("队列空出位置后应能派：%v", err)
 	}
 }
@@ -796,10 +796,16 @@ func TestStartRespectsPendingLimitUnderConcurrency(t *testing.T) {
 		}
 	}
 	results := make(chan error, 2)
-	go func() { _, _, err := runner.Start(ctx, "主人", "第一个", DepthNormal); results <- err }()
+	go func() {
+		_, _, err := runner.Start(ctx, NewTask{Person: "主人", Question: "第一个", Depth: DepthNormal})
+		results <- err
+	}()
 	<-store.activeCalls
 	<-store.creating // 第一个已经数过、正在建
-	go func() { _, _, err := runner.Start(ctx, "别人", "第二个", DepthNormal); results <- err }()
+	go func() {
+		_, _, err := runner.Start(ctx, NewTask{Person: "别人", Question: "第二个", Depth: DepthNormal})
+		results <- err
+	}()
 	select {
 	case <-store.activeCalls: // 第二个没等第一个建完就去数了（没加锁时会这样）
 	case <-time.After(200 * time.Millisecond): // 第二个在等第一个建完
@@ -824,7 +830,7 @@ func TestResearchNotifiesWhenFinished(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	rig.run(ctx)
-	task, _, _ := rig.runner.Start(ctx, "主人", "要查的事", DepthNormal)
+	task, _, _ := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "要查的事", Depth: DepthNormal})
 	if got := rig.waitFinished(t, task.ID); got.Person != "主人" || got.Status != StatusDone {
 		t.Errorf("通知的任务不对：%+v", got)
 	}
@@ -833,7 +839,7 @@ func TestResearchNotifiesWhenFinished(t *testing.T) {
 		<-model.entered
 	}
 	model.setGate(make(chan struct{})) // 第二个卡在模型那里，直到被取消
-	second, _, _ := rig.runner.Start(ctx, "主人", "会被取消的", DepthNormal)
+	second, _, _ := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "会被取消的", Depth: DepthNormal})
 	waitEntered(t, model.entered)
 	if _, err := rig.runner.Cancel(ctx, "主人", second.ID); err != nil {
 		t.Fatal(err)
@@ -842,7 +848,7 @@ func TestResearchNotifiesWhenFinished(t *testing.T) {
 	model.mu.Lock()
 	model.replies = []brain.ReplyDelta{call("search_web", map[string]any{"query": "y"})}
 	model.mu.Unlock()
-	third, _, _ := rig.runner.Start(ctx, "主人", "取消之后的", DepthNormal)
+	third, _, _ := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "取消之后的", Depth: DepthNormal})
 	// 任务按顺序一个一个查：第二个要是也通知了，会排在第三个前面
 	select {
 	case got := <-rig.finished:
@@ -1070,11 +1076,11 @@ func TestResultNotSavedAtAllIsNotNotified(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	rig.run(ctx)
-	first, _, err := rig.runner.Start(ctx, "主人", "第一个", DepthNormal)
+	first, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "第一个", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := rig.runner.Start(ctx, "主人", "第二个", DepthNormal)
+	second, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "第二个", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1116,11 +1122,11 @@ func TestTaskCancelledBeforeMarkRunningIsNotInvestigated(t *testing.T) {
 		}
 	}
 	rig.run(ctx)
-	first, _, err := rig.runner.Start(ctx, "主人", "第一个", DepthNormal)
+	first, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "第一个", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := rig.runner.Start(ctx, "主人", "第二个", DepthNormal)
+	second, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "第二个", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1194,7 +1200,7 @@ func TestCancelThatCannotBeRecordedDoesNotStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	rig.run(ctx)
-	task, _, err := rig.runner.Start(ctx, "me", "问题", DepthNormal)
+	task, _, err := rig.runner.Start(ctx, NewTask{Person: "me", Question: "问题", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}

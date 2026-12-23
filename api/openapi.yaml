@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.32.0
+  version: 0.33.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -50,6 +50,8 @@ tags:
     description: 记账：主人自己的账目（和 haro 自己的花费账本分开）
   - name: connectors
     description: 连接器：每个账号自己接的外部服务（MCP），在 App 里点接入、去对方那里同意
+  - name: outreach
+    description: haro 找你：提醒、到期没办的、调查查完了，走哪条路告诉你、告诉过什么
   - name: about
     description: 关于 haro：隐私政策这类公开的说明（不用登录）
 paths:
@@ -270,6 +272,103 @@ paths:
                 $ref: '#/components/schemas/PendingList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/v1/outreach:
+    get:
+      tags: [outreach]
+      operationId: listOutreach
+      summary: haro 找你的消息（新的在前，一页 page_size 条）；每一条对着主对话（`voice`）里的一轮
+      description: |
+        每找一次正好一条，不管是说出来、响一声还是只放在 App。同样的内容在主对话里也看得到（listTurns 的 `blocks=outreach`）。
+        现在有三类（见 OutreachKind）；以后加的类别不用升级也能显示：照 `kind_label`、`text` 显示，`target.screen` 不认识的就不能点。
+      parameters:
+        - name: before
+          in: query
+          required: false
+          description: 往前翻（上一页的 next_before）；不带 = 从最新的开始
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: unseen
+          in: query
+          required: false
+          description: true = 只要没看过的；和 unconfirmed 一起写 = 两样都满足的
+          schema:
+            type: boolean
+        - name: unconfirmed
+          in: query
+          required: false
+          description: true = 只要「没确认」的（answer = unconfirmed，看过的也算；个数和 `Overview.outreach.unconfirmed` 一样）。没人应的要一直放在最上面，用它取
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这一页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutreachPage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/outreach/seen:
+    post:
+      tags: [outreach]
+      operationId: markOutreachSeen
+      summary: 这几条看过了（在屏幕上出现过就算）；看过的再交一遍、不认识的编号都不出错
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutreachSeen'
+      responses:
+        '200':
+          description: 记下了；还剩几条没看过
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutreachCounts'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/outreach/{outreachId}/acknowledge:
+    parameters:
+      - name: outreachId
+        in: path
+        required: true
+        description: Outreach.outreach_id，或者 PhoneAlert.outreach_id（手机上的通知先响的）
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+    post:
+      tags: [outreach]
+      operationId: acknowledgeOutreach
+      summary: 知道了：要紧的提醒应过了，家里不再说第二遍；也算看过
+      description: |
+        家里还没说、手机上的通知先响了的，也用同一个编号交：之后家里不再说，那一条照样留在主对话里。应过的再交一遍不出错。
+        404 = 没有这一条：日程删了、改了时间，或者不是现在要响的。不用重试。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 记下了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutreachAcknowledged'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/me/profile:
     get:
       tags: [me]
@@ -338,6 +437,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Home'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/me/outreach-settings:
+    get:
+      tags: [outreach]
+      operationId: getOutreachSettings
+      summary: 怎么找你：安静时段、每一类走哪条路（名字、可选项、默认都给）
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 现在的设置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutreachSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [outreach]
+      operationId: updateOutreachSettings
+      summary: 改怎么找你（只交要改的）；下一次找你就照新的
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutreachSettingsUpdate'
+      responses:
+        '200':
+          description: 改后的设置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OutreachSettings'
         '400':
           $ref: '#/components/responses/ValidationFailed'
         '401':
@@ -3028,6 +3166,7 @@ components:
         - `sources`：回答的出处（0.29.0）：`ReplyBlock.type` = sources 的一块，和文字块上的 `passages`
         - `change_todo`：要办的改动卡片（`ReplyBlock.type` 也是 change，`Change.kind` 是 todo）。和 `change` 各管各的：两样都要就都写
         - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
+        - `outreach`：haro 找你的消息（0.33.0）：`ReplyBlock.type` = outreach 的一块（`Outreach`），排在那一轮的文字前面。没写时那一轮只有文字
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
           家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
       style: form
@@ -3220,13 +3359,16 @@ components:
         - internal
     OidcError:
       type: string
-      description: 登录失败时 `haro://auth/callback?oidc_error=` 的值
+      description: |
+        登录失败时 `haro://auth/callback?oidc_error=`（网页版是 `/auth/callback?oidc_error=`）的值。
+        login_expired（0.33.0）= 登录拖得太久（超过 10 分钟）或者换了浏览器，重新登录就行；只给网页版，App 收到的照旧是 login_failed
       enum:
         - pending_approval
         - account_disabled
         - invite_invalid
         - login_cancelled
         - login_failed
+        - login_expired
     Problem:
       type: object
       description: RFC 9457
@@ -3888,9 +4030,15 @@ components:
           description: 新建日程时先给主人填上的提醒（和对话里记日程补的同一套）；服务端没开日历时没有
           allOf:
             - $ref: '#/components/schemas/CalendarDefaults'
+        calendar_important_note:
+          type: string
+          nullable: true
+          description: 日程的「要紧」（EventInput.important）是什么意思，写好的一句（按 Accept-Language，0.33.0），放在开关旁边；服务端没开日历时没有
         quiet_hours:
           nullable: true
-          description: 安静时段：查完调查的提示音不响，主人自己的日程和提醒照响；没设时没有
+          description: |
+            安静时段，服务端的默认（每个账号可以自己改）：查完调查的提示音不响，主人自己的日程和提醒照响；没设时没有。
+            这个账号实际用的是 OutreachSettings.quiet_hours（0.33.0），认得它的客户端别再用这一项
           allOf:
             - $ref: '#/components/schemas/QuietHours'
         todos:
@@ -3908,7 +4056,8 @@ components:
         nag_times:
           type: array
           description: |
-            到期那天还没办的，几点说一声（HH:MM，按 time_zone），早的在前；空 = 不催。落在安静时段的已经挪好了。有钟点、不晚于第一个的，前一天最后一个先说
+            到期那天还没办的，几点说一声（HH:MM，按 time_zone），早的在前；空 = 不催。落在安静时段的已经挪好了。有钟点、不晚于第一个的，前一天最后一个先说。
+            按服务端默认的安静时段算；这个账号自己改过安静时段时，实际的写在 OutreachSettings.todo_nag_note（0.33.0）
           items:
             type: string
         nag_note:
@@ -3976,6 +4125,9 @@ components:
         research_condition_max_chars:
           type: integer
           description: 给调查补的一句条件最多几个字（addResearchCondition，0.29.0）
+        connectors_max:
+          type: integer
+          description: 每个账号最多接几个外部服务（addConnector，0.33.0）；接满了回 409，`detail` 写明原因
         expense_keep_deleted_days:
           type: integer
           nullable: true
@@ -4082,6 +4234,13 @@ components:
           type: string
           format: date-time
           description: 最近一次接好（授权完）的时间
+        last_used_at:
+          type: string
+          format: date-time
+          description: haro 上次用它的工具的时间（0.33.0；没用成的也算用过）；从来没用过的、0.33.0 之前用的没有这一项
+        last_used_tool:
+          type: string
+          description: 上次用的是哪个工具，给人看的名字（服务没起名字的是工具名）；和 `last_used_at` 一起有
         created_at:
           type: string
           format: date-time
@@ -4471,6 +4630,18 @@ components:
             partial:
               type: boolean
               description: true = 有一类现在读不出来，没算进去（是哪一类见 listPending 的 unavailable）
+        outreach:
+          type: object
+          nullable: true
+          description: haro 找你的消息（0.33.0；清单在 listOutreach）；服务端没有对话库时没有
+          required: [unseen, unconfirmed]
+          properties:
+            unseen:
+              type: integer
+              description: 没看过的几条
+            unconfirmed:
+              type: integer
+              description: 要紧的提醒里「没确认」的几条（说过两遍、一直没人应的）；和没看过的各数各的，同一条可能两边都算
         todos:
           type: object
           nullable: true
@@ -4486,6 +4657,267 @@ components:
             overdue:
               type: integer
               description: 过期没办的几件
+    OutreachKind:
+      type: string
+      description: |
+        为什么找你：reminder = 自己定的提醒、日程带的提醒；todo = 要办的到期没办；research = 后台调查查完了（没查成的也算）。
+        以后会加，不认识的照 `kind_label` 显示
+      x-extensible-enum: [reminder, todo, research]
+    OutreachRoute:
+      type: string
+      description: 走哪条路：speak = 家里的终端说出来；chime = 终端响一声；app = 家里不出声，只放在 App。三条路在主对话里都留一条。以后可能加，不认识的照 `label` 显示
+      x-extensible-enum: [speak, chime, app]
+    OutreachTarget:
+      type: object
+      description: 点开去哪。screen 不认识、对应的编号是 null 的，点不了或者去那一页就行
+      required: [screen, event_id, occurrence_start, todo_id, research_task_id]
+      properties:
+        screen:
+          type: string
+          description: calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id）
+          x-extensible-enum: [calendar_event, todos, research_task]
+        event_id:
+          type: string
+          nullable: true
+          description: 那条日程可能已经删了（取的时候回 404）。很早以前定的、没有日程的提醒是 null
+        occurrence_start:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            说的是那条日程的哪一次：那一次的开始，和 PhoneAlert.occurrence_start、Occurrence.start 是同一个意思（全天的是那一天的 00:00Z），打开、改、删这一次时带上。
+            有 event_id 就有，不重复的日程也给；别的 screen、没有 event_id 的是 null
+        todo_id:
+          type: integer
+          format: int64
+          nullable: true
+        research_task_id:
+          type: integer
+          format: int64
+          nullable: true
+    OutreachAnswer:
+      type: string
+      description: |
+        要紧的提醒有没有人应：waiting = 还在等（说完、响完 5 分钟没人应就再说一遍）；unconfirmed = 说过两遍一直没人应，或者一直没能说出来；
+        acknowledged = 应过了（点了「知道了」、本人在家里说了话、日程删了或改了时间、haro 之后当面告诉过）。以后可能加，不认识的照 `answer_label` 显示
+      x-extensible-enum: [waiting, unconfirmed, acknowledged]
+    Outreach:
+      type: object
+      description: haro 找你的一条消息（说的话在同一轮的 text 块里）
+      required: [outreach_id, kind, kind_label, target, seen, at, important, answer, answer_label, can_acknowledge, said_again_at]
+      properties:
+        outreach_id:
+          type: string
+          maxLength: 128
+        kind:
+          $ref: '#/components/schemas/OutreachKind'
+        kind_label:
+          type: string
+          description: 这一类的名字，写好的（按 Accept-Language，例如「提醒」）
+        target:
+          $ref: '#/components/schemas/OutreachTarget'
+        seen:
+          type: boolean
+          description: 看过没有。在家里说出来、播完了的就算看过；别的等 markOutreachSeen
+        at:
+          type: string
+          format: date-time
+          description: 什么时候找你的
+        important:
+          type: boolean
+          description: 要紧的提醒（EventInput.important）：没人应会再说一遍
+        answer:
+          description: 有没有人应；不要紧的是 null
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/OutreachAnswer'
+        answer_label:
+          type: string
+          nullable: true
+          description: 写好的几个字（例如「没确认」）；`answer` 是 null 的也是 null
+        can_acknowledge:
+          type: boolean
+          description: true = 显示「知道了」（acknowledgeOutreach）
+        said_again_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 第二遍是什么时候说（响）的；没说过第二遍是 null。第二遍不另出一条
+    OutreachItem:
+      type: object
+      required: [outreach, text, seq]
+      properties:
+        outreach:
+          $ref: '#/components/schemas/Outreach'
+        text:
+          type: string
+          description: 说的话（和主对话里那一轮的文字一样）
+        seq:
+          type: integer
+          format: int64
+          description: 主对话（`voice`）里的第几轮：要跳过去看上下文时用
+    OutreachPage:
+      type: object
+      required: [items, next_before]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutreachItem'
+        next_before:
+          type: integer
+          format: int64
+          nullable: true
+          description: 还有更早的：下一页的 before；没有了是 null
+    OutreachSeen:
+      type: object
+      required: [outreach_ids]
+      properties:
+        outreach_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+    OutreachCounts:
+      type: object
+      required: [unseen, unconfirmed]
+      properties:
+        unseen:
+          type: integer
+          description: 没看过的还有几条
+        unconfirmed:
+          type: integer
+          description: 要紧的提醒里「没确认」的还有几条
+    OutreachAcknowledged:
+      type: object
+      required: [outreach, unseen, unconfirmed]
+      properties:
+        outreach:
+          nullable: true
+          description: 这一条现在的样子；家里还没说、主对话里还没有的是 null
+          allOf:
+            - $ref: '#/components/schemas/Outreach'
+        unseen:
+          type: integer
+          description: 没看过的还有几条
+        unconfirmed:
+          type: integer
+          description: 要紧的提醒里「没确认」的还有几条
+    OutreachRouteOption:
+      type: object
+      required: [route, label]
+      properties:
+        route:
+          $ref: '#/components/schemas/OutreachRoute'
+        label:
+          type: string
+          description: 写好的名字（例如「说出来」）
+    OutreachKindSetting:
+      type: object
+      required: [kind, label, note, route, options, default_route, is_default]
+      properties:
+        kind:
+          $ref: '#/components/schemas/OutreachKind'
+        label:
+          type: string
+          description: 这一类的名字
+        note:
+          type: string
+          description: 写好的一句：这一类是什么、安静时段里怎样
+        route:
+          $ref: '#/components/schemas/OutreachRoute'
+        options:
+          type: array
+          description: 可以选的几条路，照这个顺序列
+          items:
+            $ref: '#/components/schemas/OutreachRouteOption'
+        default_route:
+          $ref: '#/components/schemas/OutreachRoute'
+        is_default:
+          type: boolean
+          description: true = 没自己定过，跟着默认（默认改了跟着变）
+    OutreachQuietHours:
+      type: object
+      required: [enabled, start, end, time_zone, label, note, is_default]
+      properties:
+        enabled:
+          type: boolean
+          description: false = 没有安静时段（start、end 还给着，再打开时用）
+        start:
+          type: string
+          description: 从几点（HH:MM，按 time_zone；含）
+        end:
+          type: string
+          description: 到几点（HH:MM；不含；比 start 小 = 到第二天）
+        time_zone:
+          type: string
+          description: 家里的时区（IANA 的名字）
+        label:
+          type: string
+          description: 写好的一段（例如「23:00–07:00」）；关着时是「没有安静时段」这样的一句
+        note:
+          type: string
+          description: 写好的一句：安静时段里什么还会响
+        is_default:
+          type: boolean
+          description: true = 没自己定过，跟着服务端的默认（默认改了跟着变）
+    OutreachSettings:
+      type: object
+      description: 怎么找你（0.33.0）。这个账号的一份，家里、App 都照它
+      required: [quiet_hours, kinds, todo_nag_note]
+      properties:
+        quiet_hours:
+          $ref: '#/components/schemas/OutreachQuietHours'
+        kinds:
+          type: array
+          description: 每一类走哪条路，照这个顺序列
+          items:
+            $ref: '#/components/schemas/OutreachKindSetting'
+        todo_nag_note:
+          type: string
+          nullable: true
+          description: 要办的几点催，写好的一句（落在这个账号的安静时段的已经挪好了）；不催、服务端没开要办的是 null
+    OutreachSettingsUpdate:
+      type: object
+      description: 只交要改的；没写的不动
+      properties:
+        quiet_hours:
+          $ref: '#/components/schemas/OutreachQuietHoursUpdate'
+        kinds:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/OutreachKindUpdate'
+    OutreachQuietHoursUpdate:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: false = 关掉。只写 true 就照原来的几点打开；只写了几点（start、end）也算打开
+        start:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+        end:
+          type: string
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+          description: 和 start 一样回 400（要关掉用 enabled）
+        use_default:
+          type: boolean
+          description: true = 回到服务端的默认（不能和上面几项一起写）
+    OutreachKindUpdate:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          $ref: '#/components/schemas/OutreachKind'
+        route:
+          $ref: '#/components/schemas/OutreachRoute'
+        use_default:
+          type: boolean
+          description: true = 回到默认（不能和 route 一起写；两样都没写回 400）
     Profile:
       type: object
       description: |
@@ -5000,8 +5432,9 @@ components:
         text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）；
         change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）；
         sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没有资料可列的回答没有）。是引用到的还是只是看过的，见 `sources_kind`；
-        receipt = 交了一张小票（只给在 `blocks` 里写了 receipt 的，0.32.0）
-      enum: [text, tool, research, confirmation, change, sources, receipt]
+        receipt = 交了一张小票（只给在 `blocks` 里写了 receipt 的，0.32.0）；
+        outreach = 这一轮是 haro 来找你的（只给在 `blocks` 里写了 outreach 的，0.33.0），说的话是后面的 text 块
+      enum: [text, tool, research, confirmation, change, sources, receipt, outreach]
     ReplyBlock:
       type: object
       required: [type]
@@ -5025,6 +5458,8 @@ components:
           $ref: '#/components/schemas/Change'
         receipt:
           $ref: '#/components/schemas/ReceiptCard'
+        outreach:
+          $ref: '#/components/schemas/Outreach'
         placeholder:
           type: boolean
           description: type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它
@@ -5815,6 +6250,11 @@ components:
         alert_phone:
           type: boolean
           description: 在手机响（App 的本地通知）
+        important:
+          type: boolean
+          description: |
+            要紧（0.33.0）：它的提醒说完没人应，5 分钟后再说一遍，再没人应标「没确认」。这条日程的提醒一起算。
+            不写 = 不动（新建的是不要紧）：旧版 App 改日程不会把它去掉
     CalendarSource:
       type: string
       description: haro = haro 自己的（能改）；system = 从系统日历同步进来的（只读）
@@ -5825,7 +6265,7 @@ components:
       enum: [owner, reminder]
     CalendarEvent:
       type: object
-      required: [event_id, title, location, notes, start, end, all_day, rrule, alerts, alert_terminal, alert_phone, source, origin, calendar_name, editable]
+      required: [event_id, title, location, notes, start, end, all_day, rrule, alerts, alert_terminal, alert_phone, important, source, origin, calendar_name, editable]
       properties:
         event_id:
           type: string
@@ -5854,6 +6294,9 @@ components:
           type: boolean
         alert_phone:
           type: boolean
+        important:
+          type: boolean
+          description: 要紧（见 EventInput.important）
         source:
           $ref: '#/components/schemas/CalendarSource'
         origin:
@@ -6084,7 +6527,7 @@ components:
       x-extensible-enum: [event, todo]
     PhoneAlert:
       type: object
-      required: [kind, event_id, title, body, occurrence_start, at, lead_seconds]
+      required: [kind, event_id, title, body, occurrence_start, at, lead_seconds, important, outreach_id]
       properties:
         kind:
           $ref: '#/components/schemas/PhoneAlertKind'
@@ -6108,6 +6551,15 @@ components:
           description: 什么时候响
         lead_seconds:
           type: integer
+        important:
+          type: boolean
+          description: 要紧（0.33.0，见 EventInput.important）：通知上带「知道了」
+        outreach_id:
+          type: string
+          nullable: true
+          description: |
+            家里说这一次提醒时用的同一个编号（0.33.0）：在通知上点了「知道了」就拿它调 acknowledgeOutreach，家里不再说。
+            家里不会说的是 null（只在手机响的日程、kind = todo 的）
     CalendarSync:
       type: object
       required: [calendar_id, name, synced_at]

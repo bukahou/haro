@@ -5,6 +5,7 @@ import { after, beforeEach, test } from "node:test";
 import type { Conversation, Turn } from "@/api/generated/model";
 
 import { openBrowser } from "../testing/browser.ts";
+import { until } from "../testing/until.ts";
 
 const browser = await openBrowser();
 const { useSession } = await import("../auth/session.ts");
@@ -108,20 +109,19 @@ test("收起说明：放回输入框的那一句不再提", async () => {
 test("正在想：记着想了多久、什么时候收到的；来了新的换成新的，来了别的事件、断了就没有了", async () => {
   let open: ServerResponse | undefined;
   onPost = (response) => stream((open = response), { type: "thinking", label: "正在想", elapsed_seconds: 0 });
-  const write = async (event: object) => {
+  const thinking = () => thread()?.live?.thinking;
+  const write = async (event: object, arrived: () => boolean) => {
     open?.write(`data: ${JSON.stringify(event)}\n\n`);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await until(JSON.stringify(event), arrived);
   };
   const ended = chat().send(conversationId, said);
-  while (!thread()?.live?.thinking) await new Promise((resolve) => setTimeout(resolve, 5));
+  await until("开始想", () => !!thinking());
   const started = Date.now();
-  await write({ type: "thinking", label: "正在想", elapsed_seconds: 5 });
-  const span = thread().live?.thinking;
+  await write({ type: "thinking", label: "正在想", elapsed_seconds: 5 }, () => thinking()?.seconds === 5);
+  const span = thinking();
   assert.deepEqual([span?.label, span?.seconds, (span?.at ?? 0) >= started, thread().live?.blocks], ["正在想", 5, true, []]);
-  await write({ type: "text", text: "先看" });
-  assert.equal(thread().live?.thinking, null);
-  await write({ type: "thinking", label: "正在想", elapsed_seconds: 0 });
-  assert.equal(thread().live?.thinking?.seconds, 0);
+  await write({ type: "text", text: "先看" }, () => thinking() === null);
+  await write({ type: "thinking", label: "正在想", elapsed_seconds: 0 }, () => thinking()?.seconds === 0);
   open?.destroy();
   await ended;
   assert.deepEqual([thread().live?.thinking, thread().live?.failure?.kind], [null, "cut"]);

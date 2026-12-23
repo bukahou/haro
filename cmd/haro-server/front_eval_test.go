@@ -53,10 +53,10 @@ import (
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/persona"
 	"github.com/bukahou/haro/internal/pricecatalog"
 	"github.com/bukahou/haro/internal/profile"
-	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/research"
@@ -319,7 +319,7 @@ func newFrontCaseKit(t *testing.T, ctx context.Context, shared frontShared, desk
 		tools.ReminderTools(calendar.ReminderDesk{Calendar: calendarService, Scheduler: scheduler}, shared.logger),
 		tools.CalendarTools(calendarService, scheduler.Location(), shared.logger),
 		tools.WeatherTools(shared.openMeteo, shared.forecaster, shared.home, shared.settings.WeatherGeocodingLanguage, shared.logger),
-		tools.WebSearchTools(shared.searcher, meter, shared.logger), tools.ResearchTools(desk, quiethours.Hours{})}
+		tools.WebSearchTools(shared.searcher, meter, shared.logger), tools.ResearchTools(desk, chimesWhenDone{})}
 	toolbox, err := tools.NewToolbox(ctx, shared.logger, builtins...)
 	if err != nil {
 		t.Fatal(err)
@@ -599,11 +599,18 @@ type recordedDesk struct {
 	started []string
 }
 
-func (d *recordedDesk) Start(_ context.Context, _ string, question string, _ research.Depth) (research.Task, int, error) {
+// chimesWhenDone：查完响一声（平常的默认）。
+type chimesWhenDone struct{}
+
+func (chimesWhenDone) PlanAt(string, outreach.Kind, outreach.Route, time.Time) outreach.Plan {
+	return outreach.Plan{Route: outreach.RouteChime}
+}
+
+func (d *recordedDesk) Start(_ context.Context, asked research.NewTask) (research.Task, int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.started = append(d.started, question)
-	return research.Task{ID: int64(len(d.started)), Question: question, StatusText: "调查中", CreatedAt: time.Now()}, 0, nil
+	d.started = append(d.started, asked.Question)
+	return research.Task{ID: int64(len(d.started)), Question: asked.Question, StatusText: "调查中", CreatedAt: time.Now()}, 0, nil
 }
 
 func (d *recordedDesk) Status(context.Context, string, *int64) (research.StatusReport, error) {

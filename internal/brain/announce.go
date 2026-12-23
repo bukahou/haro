@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -13,14 +14,17 @@ import (
 //     开口的声音不能和别的回答混在一起；主人说着话时开口会打断他。之前的事一结束就接着看要不要开口。
 //   - 说的话不经模型，直接合成（云端模型连不上照样说；合成刚才不回答、正歇着，也真的再去合成一次）；合成用不了时改让终端播
 //     提醒的提示音（D2 c）。
+//   - 是「haro 找你」的一条消息时（Announcement.Outreach），说的这一轮就是那条消息（outreach.go）。
 //   - 说出的话记进这个人的对话历史，前面标上它是什么（Note），主人接着说「再过十分钟提醒我」时模型知道刚才说了什么。
-//     播的时候被打断，照回答的规则只记听到的部分。
+//     播的时候被打断，照回答的规则只记听到的部分；「haro 找你」的留整句，附注里写明听到了哪些。
 
 // Announcement 是服务端自己开口要说的一句话。
 type Announcement struct {
 	Reason string // 为什么开口（realtimeproto.UnpromptedReminder 等）：终端据此知道这不是在回答
 	Person string // 说给谁：记进他的对话
 	Text   string // 要说的话（情绪标记会去掉）
+	// Language 是 Text 的语言；空 = 不知道（照默认的）
+	Language string
 	// FromOutside：Text 里有字是模型看得到别人写的内容时写下的（见 AnnouncementLine）
 	FromOutside bool
 	// Note 是记进历史时放在前面的一句说明（系统附注，不是主人说的话），例如「到点提醒 #3」
@@ -30,12 +34,28 @@ type Announcement struct {
 	Latest func() (AnnouncementLine, error)
 	// Done 在这句说完、被打断、改成提示音、没能说或不用说了之后调用一次（在会话的 goroutine 里，不能阻塞）。可以为 nil
 	Done func(AnnouncementOutcome)
+	// Outreach：对着哪一条「haro 找你」的消息；同一条再说一遍时改的还是那一轮，不多出一轮。nil = 不是（记成单独的一轮）
+	Outreach *Outreach
+	// About 是「这是什么」（系统附注里的半句，例如「到点提醒 #3（定的时间是 1月2日 15:04）」）：没念出来、只放进主对话时，附注用它写
+	About string
+	// Aloud 是念出来的话和记下的不一样时念的那句（例如前面加「再说一次」）；空 = 照 Text 念
+	Aloud string
+	// Again：同一条「haro 找你」再说一遍，原来那一轮已经说完整了 —— 不改它，也不多记一轮
+	Again bool
+	// Heard 在终端报播完了、没被打断时调用，在 Done 之前（同一个 goroutine）。可以为 nil
+	Heard func()
 }
 
 // AnnouncementLine 是要说的话。FromOutside：里面有字是模型看得到别人写的内容时写下的，记进历史后那一轮算看过别人写的内容。
 type AnnouncementLine struct {
 	Text        string
 	FromOutside bool
+	Language    string // 这句话是哪种语言的；空 = 不知道（照默认的）
+	TargetID    string // 说的只是一件时是哪一件（OutreachTarget.ID）；空 = 几件，或者早就写在 Announcement.Outreach 里
+	// OccurrenceStart 是说的那条日程的哪一次（OutreachTarget.OccurrenceStart）；Important：要紧的提醒（Outreach.Important）
+	OccurrenceStart time.Time
+	Important       bool
+	Aloud           string // 见 Announcement.Aloud
 }
 
 // AnnouncementOutcome 是一次开口的结果。
@@ -50,6 +70,8 @@ const (
 	AnnouncementDropped
 	// AnnouncementMoot：轮到开口时已经不用说了（见 Announcement.Latest）
 	AnnouncementMoot
+	// AnnouncementPosted：家里没出声，只放进了主对话（internal/outreach 定的）
+	AnnouncementPosted
 )
 
 // maxQueuedAnnouncements：一台终端最多排着几句等开口（同一时刻几条提醒到点）。再多的交不出去，由调度那边按没送到处理。
@@ -107,7 +129,7 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 			s.skipAnnouncement(announcement, err)
 			return
 		}
-		announcement.Text, announcement.FromOutside = line.Text, line.FromOutside
+		announcement.Settle(line)
 	}
 	if announcement.FromOutside {
 		outside = OutsideWasSeen
@@ -118,17 +140,21 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	s.mu.Lock()
 	s.conversation = conversation // 说给他听：记进他的对话，被打断时也改他的
 	s.mu.Unlock()
-	s.logger.Info("服务端自己开口", "reason", announcement.Reason, "person", conversation.Person(), "text", logText(s.privateLog(), announcement.Text))
+	aloud := stripEmotionTags(cmp.Or(announcement.Aloud, announcement.Text))
+	s.logger.Info("服务端自己开口", "reason", announcement.Reason, "person", conversation.Person(), "again", announcement.Again, "text", logText(s.privateLog(), aloud))
 
-	done := s.speakAlone(ctx, 0, Utterance{Text: stripEmotionTags(announcement.Text), Emotion: s.voiceEmotion(EmotionDefault), Insistent: true})
+	done := s.speakAlone(ctx, 0, Utterance{Text: aloud, Emotion: s.voiceEmotion(EmotionDefault), Insistent: true})
 	s.mu.Lock()
 	spokeAny := len(s.spoken) > 0
-	heard, ending, unheard := stripEmotionTags(announcement.Text), EndingCompleted, false
+	said, note, ending, unheard := stripEmotionTags(announcement.Text), announcement.Note, EndingCompleted, false
 	switch {
-	case done.Status == realtimeproto.StatusCancelled && s.truncateAtMs >= 0: // 说到一半被打断：只记听到的部分
-		heard, ending = heardText(s.spoken, s.truncateAtMs, 0), EndingStopped
-		if unheard = heard == ""; unheard {
-			heard = interruptedBeforeSpeaking
+	case done.Status == realtimeproto.StatusCancelled && s.truncateAtMs >= 0: // 说到一半被打断
+		heard := heardText(s.spoken, s.truncateAtMs, 0)
+		ending = EndingStopped
+		if announcement.Outreach != nil { // 「haro 找你」的留整句（App 里要看得出是什么事），附注里写明听到了哪些
+			note = cutOutreachNote(note, heard)
+		} else if said, unheard = heard, heard == ""; unheard {
+			said = interruptedBeforeSpeaking
 		}
 	case done.Status == realtimeproto.StatusCancelled:
 		ending = EndingStopped
@@ -137,11 +163,11 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	}
 	s.answerRound = 0
 	s.mu.Unlock()
-	if spokeAny {
-		s.rememberTurn(noOpenTurn, ConversationTurn{At: time.Now(), Ending: ending, OutsideSeen: outside, Messages: []ChatMessage{
-			situationMessage(announcement.Note),
-			{Role: RoleAssistant, Text: heard, StandIn: unheard},
-		}}, 0, false) // 主动开口不请求模型：没有用量，也不算没报
+	if spokeAny && !announcement.Again {
+		s.rememberAnnouncement(ConversationTurn{At: time.Now(), Ending: ending, OutsideSeen: outside, Outreach: announcement.Outreach, Messages: []ChatMessage{
+			situationMessage(note),
+			{Role: RoleAssistant, Text: said, StandIn: unheard},
+		}}, announcement.Note)
 	}
 
 	s.emit(done)
@@ -166,13 +192,45 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	s.logger.Info("开口结束", "reason", announcement.Reason, "status", done.Status, "outcome", outcomeLabel(outcome))
 	if announcement.Done != nil {
 		s.responses.Go(func() { // 声音发出去了不等于听到了：等终端报播完（不挡着接下来的回答）
-			if outcome == AnnouncementSpoken && !s.playedOut() {
-				outcome = AnnouncementDropped
-				s.logger.Warn("终端没播完就断开了：这次开口不算说过", "reason", announcement.Reason)
+			if outcome == AnnouncementSpoken {
+				switch played, whole := s.playedOut(); {
+				case !played:
+					outcome = AnnouncementDropped
+					s.logger.Warn("终端没播完就断开了：这次开口不算说过", "reason", announcement.Reason)
+				case whole && announcement.Heard != nil:
+					announcement.Heard()
+				}
 			}
 			announcement.Done(outcome)
 		})
 	}
+}
+
+// Settle 换成现在该说的话（Latest 给的），之后不再问。
+func (a *Announcement) Settle(line AnnouncementLine) {
+	a.Text, a.FromOutside, a.Language, a.Aloud, a.Latest = line.Text, line.FromOutside, line.Language, line.Aloud, nil
+	if a.Outreach != nil && line.TargetID != "" {
+		outreach := *a.Outreach
+		outreach.Target.ID = line.TargetID
+		a.Outreach = &outreach
+	}
+}
+
+// rememberAnnouncement 把开口说的这一轮记进这个人的对话。「haro 找你」的同一条再说一遍（上次说到一半断了）改的还是那一轮；没存进对话库的，
+// 由交来的一方再放一次（PutOutreach）。note 是没被打断时的附注：声音还在终端播的时候被打断，拿它改写。主动开口不请求模型：没有用量，也不算没报。
+func (s *Session) rememberAnnouncement(turn ConversationTurn, note string) {
+	if turn.Outreach == nil {
+		s.rememberTurn(noOpenTurn, turn, 0, false)
+		return
+	}
+	turn.Via, turn.TerminalID = s.via(), s.parts.TerminalID
+	seq, _, err := s.currentConversation().placeOutreach(turn, false)
+	if err != nil {
+		s.logger.Warn("「找你」说出来的这一轮没存进对话库", "id", turn.Outreach.ID, "err", err)
+	}
+	s.mu.Lock()
+	s.answeredSeq, s.outreachNote = seq, note
+	s.mu.Unlock()
 }
 
 // skipAnnouncement：轮到开口时不用说了，或者没问到该说什么（err）。什么都没发给终端。
@@ -219,8 +277,9 @@ const (
 	playedOutSlack = 10 * time.Second
 )
 
-// playedOut 等刚发出去的声音在终端播完（或被主人打断：他听到了开头），返回 true；没播完终端就断开了返回 false。
-func (s *Session) playedOut() bool {
+// playedOut 等刚发出去的声音在终端播完（或被主人打断：他听到了开头），返回 true；没播完终端就断开了返回 false。whole 是整句都播完了：
+// 没被打断，终端也报了播完。
+func (s *Session) playedOut() (played, whole bool) {
 	s.mu.Lock()
 	var length time.Duration
 	if n := len(s.spoken); n > 0 {
@@ -231,17 +290,18 @@ func (s *Session) playedOut() bool {
 	deadline := time.After(length + playedOutSlack)
 	for {
 		s.mu.Lock()
-		finished := !s.audioUnplayed || s.truncateAtMs >= 0 || !s.firstAudioAt.Equal(item) // 播完了、被打断了、已经在说别的了
+		cut := s.truncateAtMs >= 0
+		finished := !s.audioUnplayed || cut || !s.firstAudioAt.Equal(item) // 播完了、被打断了、已经在说别的了（播完才会说别的）
 		s.mu.Unlock()
 		if finished {
-			return true
+			return true, !cut
 		}
 		select {
 		case <-s.closed:
-			return false
+			return false, false
 		case <-deadline:
 			s.logger.Warn("终端一直没报播完：当作播完了")
-			return true
+			return true, false
 		case <-time.After(playedOutPoll):
 		}
 	}
@@ -268,6 +328,8 @@ func outcomeLabel(outcome AnnouncementOutcome) string {
 		return "合成用不了，播了提示音"
 	case AnnouncementMoot:
 		return "不用说了"
+	case AnnouncementPosted:
+		return "没出声，放进了主对话"
 	default:
 		return "没能说"
 	}

@@ -224,6 +224,8 @@ type ResponseCreated struct {
 const (
 	// UnpromptedReminder：到点的提醒。
 	UnpromptedReminder = "reminder"
+	// UnpromptedResearch：主人说了查完马上告诉他的调查，查完了。
+	UnpromptedResearch = "research_done"
 )
 
 // ResponseDone 表示本次回答结束；每个开始了的回答恰好对应一个 ResponseDone。

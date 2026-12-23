@@ -20,11 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.32.0
+ * OpenAPI spec version: 0.33.0
  */
 
 /**
- * 登录失败时 `haro://auth/callback?oidc_error=` 的值
+ * 登录失败时 `haro://auth/callback?oidc_error=`（网页版是 `/auth/callback?oidc_error=`）的值。
+ * login_expired（0.33.0）= 登录拖得太久（超过 10 分钟）或者换了浏览器，重新登录就行；只给网页版，App 收到的照旧是 login_failed
  */
 export type OidcError = typeof OidcError[keyof typeof OidcError];
 
@@ -35,4 +36,5 @@ export const OidcError = {
   invite_invalid: 'invite_invalid',
   login_cancelled: 'login_cancelled',
   login_failed: 'login_failed',
+  login_expired: 'login_expired',
 } as const;

@@ -32,3 +32,16 @@ func (h Hours) At(at time.Time) (quiet bool, ends time.Time) {
 	}
 	return false, time.Time{}
 }
+
+// Book 是每个人的安静时段：每个账号可以自己定，所以按人问（internal/outreach 的 Settings 实现；一份 Hours 就是人人一样）。
+type Book interface {
+	Of(person string) Hours
+	// Every 是现在用着的全部，不重样：不分人地问「最早什么时候」时用
+	Every() []Hours
+}
+
+// Of 实现 Book：人人都是这一段。
+func (h Hours) Of(string) Hours { return h }
+
+// Every 实现 Book。
+func (h Hours) Every() []Hours { return []Hours{h} }

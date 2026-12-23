@@ -201,6 +201,9 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 		return s.internalError(ctx, "读对话记录", err), nil
 	}
 	writer := s.turnWriter(ctx, account, request.Params.Blocks)
+	if thread == brain.VoiceThread {
+		writer.findOutreach(ctx, seqsOf(recorded, func(turn conversationstore.RecordedTurn) int64 { return turn.Seq }))
+	}
 	page := appapi.TurnPage{Turns: []appapi.Turn{}, Answering: s.opts.Chat.Answering(account.OwnerPerson, thread)}
 	for _, turn := range recorded {
 		page.Turns = append(page.Turns, writer.turn(ctx, thread, turn))
@@ -220,6 +223,15 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 	return appapi.ListTurns200JSONResponse(page), nil
 }
 
+// seqsOf 是这几轮的编号。
+func seqsOf[T any](turns []T, seq func(T) int64) []int64 {
+	seqs := make([]int64, 0, len(turns))
+	for _, turn := range turns {
+		seqs = append(seqs, seq(turn))
+	}
+	return seqs
+}
+
 // turnWriter 把 person 的对话记录写成给 App 的样子；一次请求建一个。
 type turnWriter struct {
 	server *Server
@@ -228,6 +240,8 @@ type turnWriter struct {
 	// blocks：客户端写明认得哪些新的块。没写 change 的和以前完全一样：没有改动的卡片，家里说的几轮里也没有卡片
 	blocks  knownBlocks
 	changes *changeWriter
+	// outreach 是这一页里哪几轮是 haro 来找他的（findOutreach）
+	outreach map[int64]conversationstore.OutreachMessage
 }
 
 func (s *Server) turnWriter(ctx context.Context, account accounts.Account, blocks *[]string) *turnWriter {
@@ -262,7 +276,7 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 			said = append(said, message.Text)
 		}
 	}
-	reply.Reply = w.replyBlocks(ctx, thread, turn.Via, turn.Messages)
+	reply.Reply = w.withOutreach(turn.Seq, w.replyBlocks(ctx, thread, turn.Via, turn.Messages))
 	if len(said) > 0 {
 		text := strings.Join(said, "\n")
 		reply.Said = &text
@@ -850,6 +864,7 @@ func (s *Server) SearchTurns(ctx context.Context, request appapi.SearchTurnsRequ
 		titles[thread.ID] = thread.Title
 	}
 	writer := s.turnWriter(ctx, account, request.Params.Blocks)
+	writer.findOutreach(ctx, seqsOf(found, func(turn conversationstore.FoundTurn) int64 { return turn.Seq }))
 	reply := appapi.SearchTurns200JSONResponse{}
 	for _, turn := range found {
 		found := appapi.FoundTurn{ConversationId: turn.Thread, Kind: appapi.Chat, Title: optional(titles[turn.Thread]),

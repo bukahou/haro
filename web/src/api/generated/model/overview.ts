@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.32.0
+ * OpenAPI spec version: 0.33.0
  */
 import type { MonthSpending } from './monthSpending';
 import type { OverviewAccount } from './overviewAccount';
@@ -28,6 +28,7 @@ import type { OverviewAdmin } from './overviewAdmin';
 import type { OverviewCalendar } from './overviewCalendar';
 import type { OverviewExpenses } from './overviewExpenses';
 import type { OverviewMemory } from './overviewMemory';
+import type { OverviewOutreach } from './overviewOutreach';
 import type { OverviewPending } from './overviewPending';
 import type { OverviewResearch } from './overviewResearch';
 import type { OverviewTerminals } from './overviewTerminals';
@@ -63,6 +64,11 @@ export interface Overview {
   expenses?: OverviewExpenses;
   /** 「等你处理」一共几件（首页、侧栏的数字用；清单在 listPending）。不是管理员的，管理员才处理的不算在里面 */
   pending: OverviewPending;
+  /**
+     * haro 找你的消息（0.33.0；清单在 listOutreach）；服务端没有对话库时没有
+     * @nullable
+     */
+  outreach?: OverviewOutreach;
   /**
      * 首页「要办的」那一块；服务端没开时没有
      * @nullable

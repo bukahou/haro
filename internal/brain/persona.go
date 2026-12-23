@@ -24,21 +24,21 @@ type Persona struct {
 	DefaultEmotion Emotion  // 没打标记（或标「平常」）的句子用的语气
 }
 
-// PersonaState 记住当前性格，重启后保持。
+// PersonaState 按账号记住上次选的性格（person 在哪个账号由实现判断），重启后保持：这个账号新开的对话从它开始。
 type PersonaState interface {
-	LoadPersona() (string, error) // 没记过时返回 ""
-	SavePersona(id string) error
+	LoadPersona(person string) (string, error) // 这个账号没记过时返回 ""
+	SavePersona(person, id string) error
 }
 
 const switchPersonaTool = "switch_persona"
 
-// initialPersona 选出会话开始时的性格：记住的 → 默认 → 第一个。没有性格档案时返回 nil。
-func initialPersona(opts Options) (*Persona, error) {
+// initialPersona 选出 person 新开一条对话时的性格：他的账号记住的 → 默认 → 第一个。没有性格档案时返回 nil。
+func initialPersona(opts Options, person string) (*Persona, error) {
 	if len(opts.Personas) == 0 {
 		return nil, nil
 	}
 	if opts.PersonaState != nil {
-		id, err := opts.PersonaState.LoadPersona()
+		id, err := opts.PersonaState.LoadPersona(person)
 		if err != nil {
 			return nil, fmt.Errorf("读取上次的性格: %w", err)
 		}
@@ -113,9 +113,10 @@ func (s *Session) switchPersona(arguments map[string]any) (result string, switch
 		s.logger.Info("调用工具", "tool", switchPersonaTool, "persona", in.Persona, "err", "没有这个性格")
 		return fmt.Sprintf("没有编号为「%s」的性格，没有切换。", in.Persona), false
 	}
-	s.currentConversation().setPersona(persona) // 只换这个人的
-	if s.opts.PersonaState != nil {             // 也记成全家「上次选的」：新的人从它开始
-		if err := s.opts.PersonaState.SavePersona(persona.ID); err != nil {
+	conversation := s.currentConversation()
+	conversation.setPersona(persona)                         // 只换这个人的
+	if s.opts.PersonaState != nil && !conversation.unsaved { // 也记成这个账号「上次选的」：新的对话从它开始。来做客的人换的，这次聊完就忘
+		if err := s.opts.PersonaState.SavePersona(conversation.Person(), persona.ID); err != nil {
 			s.logger.Warn("记住当前性格失败（重启后会回到默认）", "err", err)
 		}
 	}

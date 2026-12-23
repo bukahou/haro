@@ -34,10 +34,10 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/profile"
 	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/readiness"
-	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/speech"
 	"github.com/bukahou/haro/internal/spending"
@@ -222,6 +222,8 @@ type tooling struct {
 	places       *weather.OpenMeteoClient // 搜地名（App 设家的位置用）；天气那组工具关着时为 nil
 	calendar     *calendar.Service        // 日历；提醒那组工具关着时为 nil
 	todos        *todos.Service           // 要办的；提醒那组工具关着时为 nil
+	reach        *outreach.Service        // 走哪条路去找主人：提醒、催、调查查完了都经它
+	preferences  *outreach.Settings       // 每个账号怎么找他（安静时段、每一类走哪条路）
 	connectors   *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
 	expenses     *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
 	// closed 是库打不开、单独关掉的几块（上面对应的那个字段是 nil）
@@ -254,6 +256,9 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 	if settings.Holidays != "" {
 		logger.Info("节假日：今天、明天是节假日时告诉模型（没在 App 里设过的管理员账号用这个国家）", "country", settings.Holidays)
 	}
+	if err := openOutreach(ctx, settings, deps, &kit, logger, shutdown); err != nil {
+		return kit, err
+	}
 	kit.briefers = append(kit.briefers, brain.BriefLines(kit.household.HolidayNote)) // 不是工具：关掉工具时照样有
 	var builtins []tools.Builtin                                                     // 内置工具按组开（HARO_TOOLS，不设 = 全开）
 	if settings.ToolGroupOn(config.ToolGroupMemory) {
@@ -273,7 +278,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		kit.briefers = append(kit.briefers, keeper) // 常驻记忆：每轮附在情况说明里
 	}
 	if settings.ToolGroupOn(config.ToolGroupReminders) {
-		kept, err := startReminders(ctx, settings, kit.notices, deps.accounts.terminalLookup(ctx, logger), logger)
+		kept, err := startReminders(ctx, settings, kit.notices, kit.reach, kit.preferences, logger)
 		if err != nil {
 			return kit, err
 		}
@@ -284,8 +289,8 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		// 语音的提醒工具接在日历上：定提醒同时建日程（App 里看得到）；「查日程」给模型
 		builtins = append(builtins, tools.ReminderTools(calendar.ReminderDesk{Calendar: kept.calendar, Scheduler: kept.scheduler}, logger),
 			tools.CalendarTools(kept.calendar, kept.scheduler.Location(), logger),
-			tools.TodoTools(kept.todos, kept.todos.NagClocks(), logger))
-		kit.briefers = append(kit.briefers, kept.scheduler, kept.todos) // 错过的提醒（主人下次开口时告诉他）；今天到期、过期没办的
+			tools.TodoTools(kept.todos, kept.todos.NagClocks(quietHours(settings)), logger))
+		kit.briefers = append(kit.briefers, kept.scheduler, kit.reach, kept.todos) // 错过的提醒、一直没人应的要紧提醒（主人下次开口时告诉他）；今天到期、过期没办的
 	}
 	if settings.ToolGroupOn(config.ToolGroupWeather) { // 天气：Open-Meteo 为主（备用按 HARO_WEATHER_BACKUP）；都不用密钥
 		openMeteo := weather.NewOpenMeteoClient(settings.WeatherForecastURL, settings.WeatherGeocodingURL, weatherHTTP)
@@ -320,16 +325,19 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 				kit.research = runner
 				kit.personData = append(kit.personData, accounts.NamedData{Name: dataResearch, Data: runner})
 				shutdown.add("后台调查", closeRunner)
-				quiet := quietHours(settings)
-				builtins = append(builtins, tools.ResearchTools(runner, quiet))
+				builtins = append(builtins, tools.ResearchTools(runner, kit.reach))
 				kit.briefers = append(kit.briefers, runner)
-				runner.OnFinished(func(task research.Task) { // 查完了：让他最近说话的那台终端响一声，叫醒后任务板会先说结论
-					ringResearchDone(kit.notices, quiet, task, time.Now(), logger)
-				})
+				if err := tellWhenResearched(settings, runner, kit.reach); err != nil {
+					return kit, err
+				}
 			}
 		}
 	}
-	var personal map[string]tools.Personalizer // 说明要按人补一段的工具
+	personal := map[string]tools.Personalizer{} // 说明要按人补一段的工具
+	if kit.todos != nil {
+		usual := kit.todos.NagClocks(quietHours(settings))
+		personal[tools.AddTodoTool] = tools.TodoNagNote(usual, func(person string) []time.Duration { return kit.todos.NagClocks(kit.preferences.Of(person)) })
+	}
 	// 记账：App 交小票、语音记账共用（配置校验保证了有存原图的目录）
 	if settings.ExpensesDB != "" {
 		service, err := openExpenses(ctx, settings, catalog, deps, logger, shutdown)
@@ -350,11 +358,14 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			}
 			builtins = append(builtins, tools.ExpenseTools(service, pictures, cash, time.Local, logger))
 			note := tools.ExpenseCategoryNote(service) // 这个人自己加的分类
-			personal = map[string]tools.Personalizer{tools.AddExpenseTool: note, tools.FindExpensesTool: note, tools.UpdateExpenseTool: note}
+			personal[tools.AddExpenseTool], personal[tools.FindExpensesTool], personal[tools.UpdateExpenseTool] = note, note, note
 			if pictures != nil {
 				personal[tools.FileReceiptTool] = note
 			}
 		}
+	}
+	if deps.accounts.store != nil && (kit.todos != nil || kit.research != nil) { // 没有账号库的改了没处存；一样会来找他的都没开，也不用给
+		builtins = append(builtins, tools.OutreachTools(kit.preferences, logger))
 	}
 	if sources := kit.changeSources(settings); len(sources) > 0 {
 		builtins = append(builtins, tools.ChangeTools(changes.NewBook(sources...), time.Local, logger))
@@ -380,24 +391,9 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 	return kit, nil
 }
 
-// quietHours 是安静时段，按服务端的时区（和日程、提醒同一个）。
+// quietHours 是服务端默认的安静时段，按服务端的时区（和日程、提醒同一个）。
 func quietHours(settings config.ServerSettings) quiethours.Hours {
 	return quiethours.Hours{Start: time.Duration(settings.QuietHours.Start), End: time.Duration(settings.QuietHours.End), Location: time.Local}
-}
-
-// ringResearchDone 在调查查完时让主人最近说话的那台终端响一声；安静时段里不响，他下次说话时任务板照样先告诉他。
-func ringResearchDone(notices researchNotifier, quiet quiethours.Hours, task research.Task, now time.Time, logger *slog.Logger) {
-	if silent, ends := quiet.At(now); silent {
-		logger.Info("调查结束：安静时段，终端不响，等主人下次说话时告诉他", "id", task.ID, "status", task.Status, "quiet_until", ends)
-		return
-	}
-	delivered := notices.Notify(task.Person, realtimeproto.HaroNotice{Kind: realtimeproto.NoticeResearchDone})
-	logger.Info("调查结束：通知终端", "id", task.ID, "status", task.Status, "terminals", delivered)
-}
-
-// researchNotifier 让终端响一声（brain.NoticeHub 实现）。
-type researchNotifier interface {
-	Notify(person string, notice realtimeproto.HaroNotice) int
 }
 
 // changeSources 是对话里动得了的、有改动记录的几块（那组工具没开、库打不开单独关掉的不在里面）。
@@ -511,6 +507,9 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 			return brain.Components{}, options, brainExtras{}, err
 		}
 		components.Conversations.ShowPicturesFrom(pictures)
+	}
+	if kit.reach != nil {
+		connectOutreach(kit.reach, components.Conversations, deps.conversations, shutdown)
 	}
 	if deps.conversations != nil { // 等主人确认的操作存进对话库：发版、重启以后还能点
 		if err := components.Conversations.KeepConfirmationsIn(deps.conversations); err != nil {

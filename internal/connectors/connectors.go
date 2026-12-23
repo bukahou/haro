@@ -35,11 +35,23 @@ type Connector struct {
 	Tools       []Tool // 上次连上时读的（按服务给的顺序）
 	Unlisted    int    // 工具太多、没列出来的有几个
 	ConnectedAt time.Time
+	LastUsedAt  time.Time // haro 上次调它的工具（没调成的也算）；零值 = 没用过
+	LastUsed    string    // 那次是哪个工具（Tool.Name）
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 
 	prefix string
 	auth   authorization
+}
+
+// LastUsedTool 是上次用的那个工具给人看的名字：服务没起名字的、后来没有了的是工具名；没用过的是空的。
+func (c Connector) LastUsedTool() string {
+	for _, tool := range c.Tools {
+		if tool.Name == c.LastUsed && tool.Title != "" {
+			return tool.Title
+		}
+	}
+	return c.LastUsed
 }
 
 // Title 是交给模型、写日志用的名字：常用服务用 haro 起的，别的用服务自己报的。
@@ -68,6 +80,9 @@ type Tool struct {
 // NeedsConfirmation 判断用这个工具之前要不要主人确认：只有服务标了只读的不用。「不会破坏」的也要 —— 发信、发帖、建日程
 // 按 MCP 的规范都标成不会破坏，但主人要先点头。
 func (t Tool) NeedsConfirmation() bool { return !t.ReadOnly || t.RequiresConfirmation }
+
+// MaxPerPerson：一个账号最多接几个服务。工具一共能给模型多少个另有上限（shape.go），接得再多也用不上。来历：用户 2026-12-22 认可的默认
+const MaxPerPerson = 10
 
 // Client 是谁发起的授权（决定授权完跳回哪里；和契约的 ConnectorClient 一致）。
 type Client string
@@ -99,6 +114,7 @@ type Outcome struct {
 var (
 	ErrNotFound = errors.New("没有这个连接器")
 	ErrExists   = errors.New("这个服务已经加过了")
+	ErrFull     = errors.New("接的服务太多了：先删掉用不着的")
 	ErrInvalid  = errors.New("请求不对")
 	// ErrAddressNotAllowed：这个账号不能自己填地址接服务
 	ErrAddressNotAllowed = errors.New("这个账号只能接列出来的常用服务，不能自己填地址")

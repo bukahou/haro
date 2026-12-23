@@ -1,12 +1,10 @@
 package reminders
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"errors"
-	"log/slog"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -24,13 +22,21 @@ type fakeNags struct {
 }
 
 func (f *fakeNags) DueNags(_ context.Context, now time.Time) ([]Nag, error) {
+	return f.unspoken(now, func(late time.Duration) bool { return late <= CatchUpWindow })
+}
+
+func (f *fakeNags) MissedNags(_ context.Context, now time.Time) ([]Nag, error) {
+	return f.unspoken(now, func(late time.Duration) bool { return late > CatchUpWindow })
+}
+
+func (f *fakeNags) unspoken(now time.Time, wanted func(late time.Duration) bool) ([]Nag, error) {
 	if f.broken {
 		return nil, errors.New("database is locked")
 	}
 	var nags []Nag
 	for _, at := range f.times {
 		for _, person := range f.people {
-			if nag := (Nag{Person: person, At: at}); !at.After(now) && now.Sub(at) <= CatchUpWindow && !f.recorded[nag] {
+			if nag := (Nag{Person: person, At: at}); !at.After(now) && wanted(now.Sub(at)) && !f.recorded[nag] {
 				nags = append(nags, nag)
 			}
 		}
@@ -65,7 +71,7 @@ func newNagging(t *testing.T, people ...string) (*Scheduler, *fakeAnnouncer, *cl
 	at := now.Now().UTC()
 	nags := &fakeNags{people: people, line: "今天要办一件事：交电费。", recorded: map[Nag]bool{},
 		times: []time.Time{at.Add(2 * time.Hour), at.Add(13 * time.Hour)}}
-	s.UseNags(nags, nil)
+	s.UseNags(nags)
 	return s, announcer, now, nags
 }
 
@@ -234,28 +240,125 @@ func (q *smallQueue) Announce(a brain.Announcement) bool {
 	return q.fakeAnnouncer.Announce(a)
 }
 
-// 账号名下一台终端都没有的（只用 App）：不试、不隔一会儿再看、不记警告；别的账号照常说。半小时以内配上了一台，连上时照样补说。
-func TestNagsForAccountsWithoutTerminals(t *testing.T) {
-	var logged bytes.Buffer
-	paired := map[string]bool{"主人": true}
-	s, announcer, now, nags := newNagging(t, "主人", "客人")
-	s.logger = slog.New(slog.NewTextHandler(&logged, nil))
-	s.UseNags(nags, func(person string) bool { return paired[person] })
+// fakePoster 记下交来放进主对话的；closed 时放不了。结果由测试调 Done 给。
+type fakePoster struct {
+	closed bool
+	got    []brain.Announcement
+	told   []*brain.Outreach // 错过的、之后在对话里告诉过了的
+}
+
+func (p *fakePoster) EarlierMisses(string, *brain.Outreach) string { return "" }
+
+func (p *fakePoster) MissedTold(_ string, messages []*brain.Outreach) {
+	p.told = append(p.told, messages...)
+}
+
+func (p *fakePoster) PostMissed(a brain.Announcement, _ time.Time) bool {
+	if p.closed {
+		return false
+	}
+	p.got = append(p.got, a)
+	return true
+}
+
+func (p *fakePoster) taken() []brain.Announcement {
+	got := p.got
+	p.got = nil
+	return got
+}
+
+// 过了半小时还没说成的提醒、催，各放进主对话一次：放不了、没放成的之后再放，放好了的不反复放；重启以后还没告诉主人的提醒再交一次（同一个编号）。
+func TestMissedOnesArePostedOnce(t *testing.T) {
+	s, announcer, now, nags := newNagging(t, "主人")
+	s.retry = 10 * time.Millisecond
+	poster := &fakePoster{closed: true}
+	s.UseMissedPoster(poster)
+	announcer.online = false
+	if _, err := s.Set(t.Context(), "主人", Request{Text: "该吃药了", After: 2 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	pass := func() []brain.Announcement {
+		s.handle(t.Context())
+		return poster.taken()
+	}
 	now.advance(2 * time.Hour)
-	if got := nagged(t, s, announcer, brain.AnnouncementSpoken); !slices.Equal(got, []string{"主人"}) {
-		t.Errorf("只有名下有终端的说：%v", got)
+	if got := pass(); len(got) != 0 {
+		t.Fatalf("还能补说的不放：%+v", got)
 	}
-	announcer.online = false // 现在哪家的终端都没连着
-	if sleep := s.handleNags(t.Context()); sleep == s.retry {
-		t.Errorf("没有终端的不隔 %v 再试", s.retry)
+	now.advance(31 * time.Minute)
+	if got := pass(); len(got) != 0 || s.handle(t.Context()) != s.retry {
+		t.Error("还放不了的，过一会儿再放")
 	}
-	if strings.Contains(logged.String(), "WARN") {
-		t.Errorf("记了警告：%s", logged.String())
+	poster.closed = false
+	first := pass()
+	if len(first) != 2 || first[0].Outreach.Kind != "reminder" || first[1].Outreach.Kind != "todo" {
+		t.Fatalf("应各放一次：%+v", first)
 	}
-	now.advance(20 * time.Minute)
-	paired["客人"] = true
-	announcer.online = true
-	if got := nagged(t, s, announcer, brain.AnnouncementSpoken); !slices.Equal(got, []string{"客人"}) {
-		t.Errorf("配上终端以后补说：%v", got)
+	if again := pass(); len(again) != 0 {
+		t.Errorf("结果出来之前又放了：%+v", again)
+	}
+	first[0].Done(brain.AnnouncementDropped)
+	first[1].Done(brain.AnnouncementDropped)
+	second := pass()
+	if len(second) != 2 || second[0].Outreach.ID != first[0].Outreach.ID {
+		t.Fatalf("没放成的再放，编号不变：%+v", second)
+	}
+	second[0].Done(brain.AnnouncementPosted)
+	second[1].Done(brain.AnnouncementPosted)
+	if again := pass(); len(again) != 0 || len(nags.recorded) != 1 {
+		t.Errorf("放好了的又放了：%+v，记下 %v", again, nags.recorded)
+	}
+	restarted := NewScheduler(s.store, announcer, SchedulerOptions{Location: jst, Now: now.Now}, s.logger)
+	restarted.UseMissedPoster(poster)
+	restarted.handle(t.Context())
+	if got := poster.taken(); len(got) != 1 || got[0].Outreach.ID != first[0].Outreach.ID {
+		t.Errorf("重启以后：%+v", got)
+	}
+	if missed := s.Brief("主人"); len(missed.Lines) != 1 {
+		t.Errorf("照旧在他下次开口时告诉他：%v", missed.Lines)
+	} else {
+		missed.Delivered()
+	}
+	if got := pass(); len(got) != 0 || len(s.posted) != 0 {
+		t.Errorf("告诉过了的：%+v %v", got, s.posted)
+	}
+}
+
+// 停了一上午，提醒、催一起错过：按各自到点的先后放进主对话。错过超过一天的提醒不放（升级时库里可能有几个月前的），照旧在他下次开口时告诉他。
+func TestMissedOnesArePostedInOrderAndNotTooLate(t *testing.T) {
+	s, announcer, now, _ := newNagging(t, "主人") // 两小时以后催
+	poster := &fakePoster{}
+	s.UseMissedPoster(poster)
+	announcer.online = false
+	for _, after := range []time.Duration{150 * time.Minute, 30 * time.Minute, 90 * time.Minute} {
+		if _, err := s.Set(t.Context(), "主人", Request{Text: after.String(), After: after}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now.advance(5 * time.Hour)
+	s.handle(t.Context())
+	var order []string
+	for _, a := range poster.taken() {
+		order = append(order, cmp.Or(a.Text, a.Outreach.Kind))
+	}
+	if want := []string{"30m0s", "1h30m0s", "todo", "2h30m0s"}; !slices.Equal(order, want) {
+		t.Errorf("先后 %v，应是 %v", order, want)
+	}
+
+	old, announcer, now, _ := newNagging(t)
+	old.UseMissedPoster(poster)
+	announcer.online = false
+	for _, after := range []time.Duration{time.Hour, 3 * time.Hour} {
+		if _, err := old.Set(t.Context(), "主人", Request{Text: after.String(), After: after}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now.advance(26 * time.Hour) // 前一条错过了 25 小时，后一条 23 小时
+	old.handle(t.Context())
+	if got := poster.taken(); len(got) != 1 || got[0].Text != "3h0m0s" {
+		t.Errorf("只放不到一天的：%+v", got)
+	}
+	if missed := old.Brief("主人"); len(missed.Lines) != 2 {
+		t.Errorf("两条都还要告诉他：%q", missed.Lines)
 	}
 }

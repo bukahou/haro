@@ -35,6 +35,9 @@ export const useAccount = create<AccountState>((set) => ({
 //   - 到期了没彻底删成的账号不在那份清单里，标在「账号」上，和要点开才看得到它的「我的」上。
 export const waitingCount = (overview: Overview | null): number => overview?.pending?.total ?? 0; // 服务端还没升级时没有这一项
 
+// haro 找你的：没看过的、没确认的各几条（同一条可能两边都算，不能加在一起当成几件）
+export const outreachCounts = (overview: Overview | null): { unseen: number; unconfirmed: number } => overview?.outreach ?? { unseen: 0, unconfirmed: 0 };
+
 export const overdueErasures = (overview: Overview | null): number => overview?.admin?.overdue_erasures ?? 0;
 
 // deviceTimeZone 是这台设备的时区（IANA 名字）；浏览器给不出时不带（后端按服务端的时区算）。

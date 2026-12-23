@@ -137,9 +137,9 @@ func (s *Store) doneCount(ctx context.Context, person string) (count int, err er
 	return count, err
 }
 
-// nagged 是 at 这一次催过的人。
-func (s *Store) nagged(ctx context.Context, at time.Time) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT person FROM todo_nags WHERE nag_at = ?`, at.Unix())
+// nagged 是 since 到 until（都含）之间催过的人，按定好的那个时刻算。
+func (s *Store) nagged(ctx context.Context, since, until time.Time) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT person FROM todo_nags WHERE nag_at BETWEEN ? AND ?`, since.Unix(), until.Unix())
 	if err != nil {
 		return nil, fmt.Errorf("读催过了谁: %w", err)
 	}

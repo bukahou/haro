@@ -2,6 +2,7 @@ package todos
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,7 +42,7 @@ func TestNagTimes(t *testing.T) {
 	} {
 		s, _ := newTodos(t, c.day.In(c.location), c.adjust...)
 		var got []string
-		for _, at := range s.nagTimesOn(c.day) {
+		for _, at := range s.nagTimesOn(c.day, s.quiet.Of("")) {
 			if !dateOf(at.In(c.location)).Equal(c.day) {
 				t.Errorf("%s：%v 不在那一天", c.name, at.In(c.location))
 			}
@@ -186,7 +187,7 @@ func TestUpcomingNagsMatchWhatIsSaid(t *testing.T) {
 		opts.NagTimes = []time.Duration{6 * time.Hour, 9 * time.Hour, 23 * time.Hour}
 		opts.Quiet = quiethours.Hours{Start: 22 * time.Hour, End: 7 * time.Hour, Location: tokyo}
 	})
-	if clocks := s.NagClocks(); !slices.Equal(clocks, []time.Duration{7 * time.Hour, 9 * time.Hour}) {
+	if clocks := s.NagClocks(s.quiet.Of("")); !slices.Equal(clocks, []time.Duration{7 * time.Hour, 9 * time.Hour}) {
 		t.Errorf("几点催：%v", clocks)
 	}
 	add(t, s, "今天的", OnDate(day(2026, 12, 23)), "")
@@ -392,7 +393,7 @@ func TestNagsGoThroughTheScheduler(t *testing.T) {
 	defer store.Close()
 	terminal := &speaker{}
 	scheduler := reminders.NewScheduler(store, terminal, reminders.SchedulerOptions{Location: tokyo, Now: now}, quiet)
-	scheduler.UseNags(s, nil)
+	scheduler.UseNags(s)
 	ctx, stop := context.WithCancel(t.Context())
 	stopped := make(chan struct{})
 	go func() { scheduler.Run(ctx); close(stopped) }()
@@ -410,7 +411,7 @@ func TestNagsGoThroughTheScheduler(t *testing.T) {
 		t.Fatalf("开口时说的是 %+v（%v）", line, err)
 	}
 	announcement.Done(brain.AnnouncementSpoken)
-	if people, err := s.store.nagged(t.Context(), time.Date(2026, 12, 23, 9, 0, 0, 0, tokyo)); err != nil || !people[owner] {
+	if people, err := s.store.nagged(t.Context(), time.Date(2026, 12, 23, 9, 0, 0, 0, tokyo), now()); err != nil || !people[owner] {
 		t.Fatalf("说过了要记下：%v %v", people, err)
 	}
 	set(time.Date(2026, 12, 23, 20, 0, 0, 0, tokyo))
@@ -423,4 +424,119 @@ func TestNagsGoThroughTheScheduler(t *testing.T) {
 		t.Errorf("都办完了还说 %+v（%v）", line, err)
 	}
 	announcement.Done(brain.AnnouncementMoot)
+}
+
+// quietOf 是各人自己的安静时段（quiethours.Book）。
+type quietOf map[string]quiethours.Hours
+
+func (q quietOf) Of(person string) quiethours.Hours { return q[person] }
+
+func (q quietOf) Every() []quiethours.Hours { return slices.Collect(maps.Values(q)) }
+
+// 几点催按各家自己的安静时段：晚睡的那家推到他的安静时段结束，别家照旧；过了半小时没催成的单独给，记下催过了就没有了。
+func TestNagsFollowEachHomesQuietHours(t *testing.T) {
+	late := quiethours.Hours{Start: 2 * time.Hour, End: 11 * time.Hour, Location: tokyo}
+	s, now := newTodos(t, time.Date(2026, 12, 22, 12, 0, 0, 0, tokyo), func(o *Options) {
+		o.Location, o.NagTimes, o.Quiet = tokyo, []time.Duration{9 * time.Hour, 20 * time.Hour}, quietOf{"主人": {}, "夜猫子": late}
+	})
+	for _, person := range []string{"主人", "夜猫子"} {
+		if _, err := s.Add(t.Context(), person, Input{Title: "交电费", Due: OnDate(time.Date(2026, 12, 23, 0, 0, 0, 0, tokyo))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	people := func(list []reminders.Nag, err error) []string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, nag := range list {
+			names = append(names, nag.Person)
+		}
+		return names
+	}
+	for _, c := range []struct {
+		hour, minute int
+		due, missed  []string
+		next         string
+	}{
+		{9, 0, []string{"主人"}, nil, "11:00"},
+		{9, 31, nil, []string{"主人"}, "11:00"},
+		{11, 0, []string{"夜猫子"}, []string{"主人"}, "20:00"},
+	} {
+		now.at = time.Date(2026, 12, 23, c.hour, c.minute, 0, 0, tokyo)
+		due, missed := people(s.DueNags(t.Context(), now.at)), people(s.MissedNags(t.Context(), now.at))
+		next, _ := s.NextNag(now.at)
+		if !slices.Equal(due, c.due) || !slices.Equal(missed, c.missed) || next.In(tokyo).Format("15:04") != c.next {
+			t.Errorf("%02d:%02d：该催 %v，没催成 %v，下一次 %s", c.hour, c.minute, due, missed, next.In(tokyo).Format("15:04"))
+		}
+	}
+	missed, _ := s.MissedNags(t.Context(), now.at)
+	line, err := s.NagLine(t.Context(), missed[0])
+	if err != nil || line.TargetID != "1" {
+		t.Errorf("只有一件时带上是哪一件：%+v %v", line, err)
+	}
+	if err := s.NagSpoken(t.Context(), missed[0], now.at); err != nil {
+		t.Fatal(err)
+	}
+	if again := people(s.MissedNags(t.Context(), now.at)); len(again) != 0 {
+		t.Errorf("记下以后还给：%v", again)
+	}
+}
+
+// 刚催过，主人就改了安静时段，这一次跟着挪了：从原来的钟点起催过一次就算催过了，家里不再催一遍，手机上也没有。挪到同一刻的几次里，
+// 本来就在那一刻、还没催的照样催。
+func TestNagIsNotRepeatedWhenQuietHoursMove(t *testing.T) {
+	clock := func(hour, minute int) time.Time { return time.Date(2026, 12, 23, hour, minute, 0, 0, tokyo) }
+	until := func(hour time.Duration) quiethours.Hours {
+		return quiethours.Hours{Start: 23 * time.Hour, End: hour * time.Hour, Location: tokyo}
+	}
+	for name, c := range map[string]struct {
+		times         []time.Duration
+		before, after quiethours.Hours
+		spoken        time.Time // 催过的是哪一次；改了以后从 changed 看到 last
+		changed, last time.Time
+		again         bool
+	}{
+		"催过以后推后":      {[]time.Duration{9 * time.Hour, 20 * time.Hour}, until(7), until(10), clock(9, 0), clock(9, 5), clock(10, 0), false},
+		"催过以后提前":      {[]time.Duration{9 * time.Hour, 20 * time.Hour}, until(10), until(7), clock(10, 0), clock(10, 5), clock(10, 40), false},
+		"推到同一刻的还有一次":  {[]time.Duration{9 * time.Hour, 10 * time.Hour}, until(7), until(10), clock(9, 0), clock(9, 5), clock(10, 0), true},
+		"推后两次":        {[]time.Duration{8 * time.Hour, 20 * time.Hour}, until(9), until(11), clock(9, 0), clock(9, 5), clock(11, 0), false},
+		"晚上的那次照样催":    {[]time.Duration{9 * time.Hour, 20 * time.Hour}, until(7), until(10), clock(9, 0), clock(9, 5), clock(20, 0), true},
+		"原来那次没催成照样推后": {[]time.Duration{9 * time.Hour, 20 * time.Hour}, until(7), until(10), time.Time{}, clock(9, 0), clock(10, 0), true},
+	} {
+		homes := quietOf{owner: c.before}
+		s, now := newTodos(t, clock(6, 0).AddDate(0, 0, -1), func(o *Options) { o.NagTimes, o.Quiet = c.times, homes })
+		add(t, s, "交电费", OnDate(day(2026, 12, 23)), "")
+		if !c.spoken.IsZero() {
+			now.set(c.spoken)
+			nags, err := s.DueNags(t.Context(), c.spoken)
+			if err != nil || len(nags) != 1 || !nags[0].At.Equal(c.spoken) {
+				t.Fatalf("%s：先催的那次：%v %v", name, nags, err)
+			}
+			if err := s.NagSpoken(t.Context(), nags[0], c.spoken); err != nil {
+				t.Fatal(err)
+			}
+		}
+		homes[owner] = c.after
+		now.set(c.changed)
+		upcoming, err := s.UpcomingNags(t.Context(), owner, clock(23, 0), "zh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if onPhone := slices.ContainsFunc(upcoming, func(nag UpcomingNag) bool { return nag.At.Equal(c.last) }); onPhone != c.again {
+			t.Errorf("%s：手机上 %+v", name, upcoming)
+		}
+		for at := c.changed; at.Before(c.last); at = at.Add(5 * time.Minute) {
+			now.set(at)
+			missed, err := s.MissedNags(t.Context(), at)
+			if people := due(t, s); err != nil || len(people)+len(missed) != 0 {
+				t.Errorf("%s：%s 又催 %v %v（%v）", name, at.Format("15:04"), people, missed, err)
+			}
+		}
+		now.set(c.last)
+		if got := len(due(t, s)) == 1; got != c.again {
+			t.Errorf("%s：%s 催不催：%v", name, c.last.Format("15:04"), got)
+		}
+	}
 }

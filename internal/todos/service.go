@@ -24,7 +24,7 @@ type Service struct {
 	log      *changes.Log
 	phrases  Phrases
 	nagTimes []time.Duration
-	quiet    quiethours.Hours
+	quiet    quiethours.Book
 	location *time.Location
 	now      func() time.Time
 	logger   *slog.Logger
@@ -33,9 +33,9 @@ type Service struct {
 // Options 是要办的部件。
 type Options struct {
 	Phrases  Phrases
-	NagTimes []time.Duration  // 到期那天几点催（从 0 点起多久）；空 = 不催
-	Quiet    quiethours.Hours // 安静时段：落在里面的推到它结束
-	Location *time.Location   // 「今天」按哪个时区；nil = time.Local
+	NagTimes []time.Duration // 到期那天几点催（从 0 点起多久）；空 = 不催
+	Quiet    quiethours.Book // 每个人的安静时段：落在里面的推到它结束；nil = 都没有
+	Location *time.Location  // 「今天」按哪个时区；nil = time.Local
 	Now      func() time.Time
 	Logger   *slog.Logger
 }
@@ -45,6 +45,9 @@ func NewService(store *Store, opts Options) *Service {
 	now := opts.Now
 	if now == nil {
 		now = time.Now
+	}
+	if opts.Quiet == nil {
+		opts.Quiet = quiethours.Hours{}
 	}
 	return &Service{store: store, phrases: opts.Phrases, nagTimes: slices.Sorted(slices.Values(opts.NagTimes)), quiet: opts.Quiet,
 		location: cmp.Or(opts.Location, time.Local), now: now, logger: opts.Logger.With("component", "todos"),

@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.32.0
+ * OpenAPI spec version: 0.33.0
  */
 import type { PhoneAlertKind } from './phoneAlertKind';
 
@@ -40,4 +40,12 @@ export interface PhoneAlert {
   /** 什么时候响 */
   at: string;
   lead_seconds: number;
+  /** 要紧（0.33.0，见 EventInput.important）：通知上带「知道了」 */
+  important: boolean;
+  /**
+     * 家里说这一次提醒时用的同一个编号（0.33.0）：在通知上点了「知道了」就拿它调 acknowledgeOutreach，家里不再说。
+     * 家里不会说的是 null（只在手机响的日程、kind = todo 的）
+     * @nullable
+     */
+  outreach_id: string | null;
 }

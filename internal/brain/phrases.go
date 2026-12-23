@@ -102,6 +102,12 @@ const (
 	PhraseAlertSameDay    = "alert_same_day"
 	PhraseAlertDayBefore  = "alert_day_before"
 	PhraseAlertDaysBefore = "alert_days_before"
+	// 日程、提醒要不要紧
+	PhraseImportant    = "important_yes"
+	PhraseNotImportant = "important_no"
+	// 怎么找主人：走哪条路（后面接 internal/outreach 的 Route）；没有安静时段
+	PhraseReachRoute = "reach_route_"
+	PhraseQuietNone  = "quiet_none"
 	// 记住的事要不要每次都带着
 	PhraseCarryEssential = "carry_essential"
 	PhraseCarryUsual     = "carry_usual"
@@ -125,6 +131,12 @@ const (
 	PhraseTodoNagByTomorrow    = "todo_nag_by_tomorrow"
 	PhraseTodoNagByMidnight    = "todo_nag_by_midnight"
 	PhraseTodoNagTodayAndEarly = "todo_nag_today_and_early"
+	// haro 来找主人的：{time} {text} 那时该说、家里没说成的；调查（{question}）查完了、只查了一部分、没查成（念出来，和写在主对话里是同一句）
+	PhraseOutreachMissed  = "outreach_missed"
+	PhraseOutreachAgain   = "outreach_again" // {text}：要紧的提醒没人应，说第二遍时念的（只念，不记）
+	PhraseResearchDone    = "research_done"
+	PhraseResearchPartial = "research_partial"
+	PhraseResearchFailed  = "research_failed"
 	// PhraseExpenseCategory 后面接账目固定分类的键；已删的分类、没分类的也在这里
 	PhraseExpenseCategory = "expense_category."
 )
@@ -138,6 +150,7 @@ const (
 
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily, PhraseSearchUnusable, PhraseReadUnusable, PhraseHardDoneBefore,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerTooLong, PhraseNoAnswerDone, PhraseThinkingTimeout, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
+	PhraseOutreachMissed, PhraseOutreachAgain, PhraseResearchDone, PhraseResearchPartial, PhraseResearchFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
@@ -148,6 +161,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
 	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
+	PhraseImportant, PhraseNotImportant, PhraseReachRoute + "speak", PhraseReachRoute + "chime", PhraseReachRoute + "app", PhraseQuietNone,
 	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone, PhraseTodoOpen, PhraseTodoDone, PhraseTodoNagTodayOne, PhraseTodoNagTodayMany,
 	PhraseTodoNagTodayMore, PhraseTodoNagLeftOne, PhraseTodoNagLeftMany, PhraseTodoNagLeftMore, PhraseTodoNagBy, PhraseTodoNagSeparator,
 	PhraseTodoNagEarly, PhraseTodoNagEarlyMore, PhraseTodoNagByTomorrow, PhraseTodoNagByMidnight, PhraseTodoNagTodayAndEarly}

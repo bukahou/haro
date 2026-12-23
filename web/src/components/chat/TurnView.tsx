@@ -7,11 +7,12 @@ import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, ChevronRight, Copy, 
 import { useTranslations } from "next-intl";
 import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 
-import type { Change, CitedSource, ConfirmationCard, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
+import type { Change, CitedSource, ConfirmationCard, Outreach, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
 import { ChangeCard } from "@/components/changes/ChangeCard";
 import { ReceiptCardView } from "@/components/expenses/ReceiptCard";
 import { OfferedActions } from "@/components/OfferedActions";
+import { OutreachCard } from "@/components/outreach/OutreachCard";
 import { confirmDialog, openDialog, showToast } from "@/components/overlay";
 import { SourceList } from "@/components/SourceList";
 import { Banner, Button, Spinner, Tag } from "@/components/ui";
@@ -36,7 +37,8 @@ type Shown =
   | { type: "research"; research: ResearchCard }
   | { type: "confirmation"; confirmation: ConfirmationCard }
   | { type: "change"; change: Change }
-  | { type: "receipt"; receipt: ReceiptCard };
+  | { type: "receipt"; receipt: ReceiptCard }
+  | { type: "outreach"; outreach: Outreach; text: string }; // haro 来找你的：说的话是后面那块文字，画在同一张卡片里
 
 // 记录里的回答 → 要显示的几块：连着的工具合成一组；以后加的、这个版本不认识的块跳过
 function shownOfReply(blocks: ReplyBlock[]): Shown[] {
@@ -48,6 +50,10 @@ function shownOfReply(blocks: ReplyBlock[]): Shown[] {
       const tool = { key: String(index), label: block.label ?? block.tool ?? "", done: true };
       if (last?.type === "tools") last.tools.push(tool);
       else shown.push({ type: "tools", tools: [tool] });
+    } else if (block.type === "outreach" && block.outreach) {
+      shown.push({ type: "outreach", outreach: block.outreach, text: "" });
+    } else if (block.type === "text" && last?.type === "outreach" && !last.text) {
+      last.text = block.text ?? "";
     } else if (block.type === "text" && block.text) {
       const { text, marks, tail } = answerTextOf(block);
       const known = marks.map((mark) => ({ ...mark, numbers: mark.numbers.filter((number) => listed.has(number)) })).filter((mark) => mark.numbers.length);
@@ -133,7 +139,7 @@ function ToolGroup({ tools }: { tools: { key: string; label: string; done: boole
   );
 }
 
-function ShownBlocks({ shown, conversationId, busy }: { shown: Shown[]; conversationId: string; busy: boolean }) {
+function ShownBlocks({ shown, conversationId, busy, seq }: { shown: Shown[]; conversationId: string; busy: boolean; seq?: number }) {
   const t = useTranslations("sources");
   const anchor = useId();
   const [cited, setCited] = useState<{ number: number } | null>(null); // 刚点了句子后面的哪个编号
@@ -166,6 +172,8 @@ function ShownBlocks({ shown, conversationId, busy }: { shown: Shown[]; conversa
             return <ChangeCard key={block.change.change_id} change={block.change} />;
           case "receipt":
             return <ReceiptCardView key={index} card={block.receipt} />;
+          case "outreach":
+            return <OutreachCard key={block.outreach.outreach_id} outreach={block.outreach} text={block.text} seq={seq} />;
         }
       })}
     </>
@@ -289,12 +297,13 @@ function Answer({ turn, conversationId, busy, explained, live, revisable, offere
   if (draftOf(live) && live) return <RevisedBlocks turn={turn} live={live} conversationId={conversationId} />;
   const { reply: blocks, ending_note: endingNote } = old ?? turn;
   const reply = blocks.filter((block) => !(block.placeholder && endingNote)); // 没有回答时系统补的那句，和 ending_note 说的是同一件事
-  const replyText = reply.filter((block) => block.type === "text" && !block.placeholder).map((block) => answerTextOf(block).text).filter(Boolean).join("\n\n");
+  const reached = reply.some((block) => block.type === "outreach"); // haro 来找你的：是一张卡片，下面不给「复制」
+  const replyText = reached ? "" : reply.filter((block) => block.type === "text" && !block.placeholder).map((block) => answerTextOf(block).text).filter(Boolean).join("\n\n");
   const tierLabel = (old ?? turn).tier_label;
   return (
     <>
       {old && <p className="cap">{[t("versions.old"), old.at && time.dateTime(old.at), old.cost_label].filter(Boolean).join(" · ")}</p>}
-      <ShownBlocks key={old?.version ?? "now"} shown={shownOfReply(reply)} conversationId={conversationId} busy={busy} />
+      <ShownBlocks key={old?.version ?? "now"} shown={shownOfReply(reply)} conversationId={conversationId} busy={busy} seq={turn.seq} />
       {endingNote && (old || !explained) && <p className="cap">{endingNote}</p>}
       {live?.answering ? (
         <Thinking live={live} conversationId={conversationId} />

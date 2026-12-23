@@ -67,6 +67,8 @@ func TestFieldsOfCalendarChanges(t *testing.T) {
 		scope calendar.Scope
 		want  []string
 	}{
+		"改成要紧": {calendar.Input{Title: "赶车", Start: at(20, 8), End: at(20, 8)}, calendar.Patch{Important: new(true)}, calendar.Scope{},
+			[]string{"重要程度：一般 → 要紧"}},
 		"一条的": {single, calendar.Patch{Title: text("看医生"), When: &calendar.When{Start: at(9, 17)}, Location: text(""), Notes: text("带医保卡"), Alerts: &hour}, calendar.Scope{},
 			[]string{"标题：看牙医 → 看医生", "时间：1月8日 15:00–16:00 → 1月9日 17:00–18:00", "提醒：不提醒 → 提前 1 小时", "地点：车站前 → ", "备注： → 带医保卡"}},
 		"换成全天的": {single, calendar.Patch{When: &calendar.When{Start: date(9), AllDay: true}, Alerts: &[]time.Duration{4 * time.Hour}}, calendar.Scope{},

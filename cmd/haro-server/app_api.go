@@ -21,6 +21,7 @@ import (
 	"github.com/bukahou/haro/internal/household"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
+	"github.com/bukahou/haro/internal/persona"
 	"github.com/bukahou/haro/internal/profile"
 )
 
@@ -164,6 +165,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		options.Chat = conversations
 	}
 	personData := kit.personData
+	if remembered, ok := assembled.options.PersonaState.(*persona.FileState); ok {
+		personData = append(personData, accounts.NamedData{Name: dataPersona, Data: remembered})
+	}
 	if deps.conversations != nil {
 		personData = append(personData, accounts.NamedData{Name: dataConversations,
 			Data: conversationEraser{book: assembled.components.Conversations, store: deps.conversations,
@@ -183,6 +187,10 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	if sources := kit.appChangeSources(); len(sources) > 0 {
 		options.Changes = changes.NewBook(sources...)
+	}
+	options.OutreachSettings = kit.preferences
+	if deps.conversations != nil {
+		options.Outreach, options.OutreachAnswers = deps.conversations, kit.reach
 	}
 	if quiet := settings.QuietHours; quiet.Start != quiet.End {
 		options.QuietHours = &appserver.QuietHours{Start: time.Duration(quiet.Start), End: time.Duration(quiet.End), TimeZone: config.TimeZoneName()}

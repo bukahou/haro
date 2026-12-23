@@ -4,6 +4,7 @@ import { after, beforeEach, test } from "node:test";
 import type { ClientConfig, Overview } from "@/api/generated/model";
 
 import { openBrowser } from "../../testing/browser.ts";
+import { until } from "../../testing/until.ts";
 
 const browser = await openBrowser();
 const { useSession } = await import("../../auth/session.ts");
@@ -30,6 +31,13 @@ test("没有等着处理的时候不占一栏；正开着那一页、有一类�
   assert.deepEqual(drawn({ ...idle, pending: { total: 0, partial: true } }).at(-1), "pending");
 });
 
+test("haro 找过你、还没看的才有「找你的」：没看过的在红点上，没确认的另外数；都看过了就不占一栏", () => {
+  const found = (unseen: number, unconfirmed: number, pathname?: string) =>
+    sectionsOf({ ...busy, outreach: { unseen, unconfirmed } } as Overview, config, pathname ?? "/chat").filter((section) => section.key === "outreach").map(({ badge, unconfirmed: open }) => [badge, open]);
+  assert.deepEqual([found(3, 1), found(0, 1), found(0, 0), found(0, 0, "/outreach")], [[[3, 1]], [[0, 1]], [], [[0, 0]]]);
+  assert.equal(sectionsOf({ ...busy, outreach: { unseen: 1, unconfirmed: 0 } } as Overview, config, "/chat").at(-2)?.key, "pending"); // 挨着「等你处理」
+});
+
 test("服务端没开要办的就没有这一栏；还没读到时先留着；旧的服务端没有的几项当成没有", () => {
   assert.ok(!drawn(busy, { todos: null } as unknown as ClientConfig).includes("todos"));
   assert.deepEqual(drawn(null, null), ["calendar", "todos", "expenses", "me"]);
@@ -37,16 +45,16 @@ test("服务端没开要办的就没有这一栏；还没读到时先留着；�
 });
 
 test("概览：先发的后到，不会把红点变回处理之前的数", async () => {
-  let late: (() => void) | null = null;
+  const late: (() => void)[] = [];
   browser.serve((_request, _body, response) => {
     const answer = (total: number) => void response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ pending: { total } }));
-    if (late) return answer(0);
-    late = () => answer(1);
+    if (late.length) return answer(0);
+    late.push(() => answer(1));
   });
   const first = useAccount.getState().refresh();
-  while (!late) await new Promise((resolve) => setTimeout(resolve, 5));
+  await until("第一次问到了服务端", () => late.length === 1);
   await useAccount.getState().refresh();
-  (late as () => void)();
+  late[0]();
   await first;
   assert.equal(waitingCount(useAccount.getState().overview), 0);
 });

@@ -8,6 +8,7 @@ export * from './conversations/conversations';
 export * from './expenses/expenses';
 export * from './me/me';
 export * from './memory/memory';
+export * from './outreach/outreach';
 export * from './spending/spending';
 export * from './terminals/terminals';
 export * from './todos/todos';

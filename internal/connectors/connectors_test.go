@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -471,5 +473,107 @@ func TestOwnAddressNeedsPermission(t *testing.T) {
 	}
 	if _, _, err := service.Add(t.Context(), "account:a1", AddInput{AnyAddress: true, URL: address, Client: ClientApp}); err != nil {
 		t.Errorf("对照，管理员：%v", err)
+	}
+}
+
+// 自己填地址的服务，会改东西的工具默认关着（没标只读的都算），以后服务新加的也一样；主人自己开过的，重新读清单还是开着。
+// 用了哪个工具、什么时候用的记下来（没调成的也算），写给人看的名字；没用过的是空的。
+func TestWritingToolsStartOffAndLastUseIsKept(t *testing.T) {
+	server := mcp.NewServer(&mcp.Implementation{Name: "mail"}, nil)
+	add := func(name, title string, annotations *mcp.ToolAnnotations, fails bool) {
+		server.AddTool(&mcp.Tool{Name: name, Title: title, InputSchema: map[string]any{"type": "object"}, Annotations: annotations},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				if fails {
+					return nil, errors.New("坏了")
+				}
+				return textResult("好"), nil
+			})
+	}
+	add("list_mail", "看邮件", &mcp.ToolAnnotations{ReadOnlyHint: true}, false)
+	add("search_mail", "", &mcp.ToolAnnotations{ReadOnlyHint: true}, true)
+	add("send_mail", "发信", nil, false)
+	service, connector, _ := connectTo(t, server, nil)
+	now := time.Unix(1_800_000_000, 0).UTC()
+	service.now = func() time.Time { return now }
+	on := func() string {
+		t.Helper()
+		list, err := service.List(t.Context(), caller)
+		if err != nil || len(list) != 1 {
+			t.Fatal(list, err)
+		}
+		connector = list[0]
+		var names []string
+		for _, tool := range connector.Tools {
+			if tool.Enabled {
+				names = append(names, tool.Name)
+			}
+		}
+		return strings.Join(names, " ")
+	}
+	if got := on(); got != "list_mail search_mail" || !connector.LastUsedAt.IsZero() || connector.LastUsedTool() != "" {
+		t.Errorf("刚接上：开着 %q，%+v", got, connector)
+	}
+	if _, err := service.SetTools(t.Context(), caller, connector.ID, map[string]bool{"send_mail": true, "list_mail": true}); err != nil {
+		t.Fatal(err)
+	}
+	add("delete_mail", "删信", &mcp.ToolAnnotations{DestructiveHint: new(true)}, false)
+	add("archive_mail", "归档", &mcp.ToolAnnotations{DestructiveHint: new(false)}, false)
+	if err := service.refreshTools(t.Context(), connector); err != nil {
+		t.Fatal(err)
+	}
+	if got := on(); got != "list_mail search_mail send_mail" {
+		t.Errorf("服务加了工具以后：开着 %q", got)
+	}
+	call := func(name string) error {
+		_, err := service.CallFor(verified(t.Context()), caller, brain.ToolCall{Name: "mcp_" + name, Arguments: map[string]any{}})
+		return err
+	}
+	if err := call("list_mail"); err != nil {
+		t.Fatal(err)
+	}
+	if on(); !connector.LastUsedAt.Equal(now) || connector.LastUsedTool() != "看邮件" {
+		t.Errorf("用过以后：%v %q", connector.LastUsedAt, connector.LastUsedTool())
+	}
+	now = now.Add(time.Hour)
+	if err := call("send_mail"); !errors.Is(err, brain.ErrNotConfirmed) {
+		t.Errorf("没确认的不执行：%v", err)
+	}
+	if on(); connector.LastUsed != "list_mail" {
+		t.Errorf("没执行的不算用过：%q", connector.LastUsed)
+	}
+	if err := call("search_mail"); err == nil {
+		t.Error("服务出错的应报错")
+	}
+	if on(); !connector.LastUsedAt.Equal(now) || connector.LastUsedTool() != "search_mail" {
+		t.Errorf("没调成的也算，没起名字的写工具名：%v %q", connector.LastUsedAt, connector.LastUsedTool())
+	}
+}
+
+// 一个账号最多接 MaxPerPerson 个：满了不再连对方；同时加也不会超；删掉一个就能再加；别的账号不受影响。
+func TestConnectorLimit(t *testing.T) {
+	service, connector, _ := connectTo(t, mcp.NewServer(&mcp.Implementation{Name: "files"}, nil), nil)
+	insert := func(person string, i int) error {
+		return service.store.insert(t.Context(), Connector{ID: fmt.Sprint(person, i), Person: person, Name: "x", prefix: fmt.Sprint("p", i), URL: fmt.Sprint("https://example.com/", i),
+			Status: StatusConnected, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	}
+	for i := range MaxPerPerson - 1 {
+		if err := insert(caller, i); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if err := insert(caller, 99); !errors.Is(err, ErrFull) {
+		t.Errorf("存的时候也数一遍：%v", err)
+	}
+	if err := insert("account:a2", 1); err != nil {
+		t.Errorf("别的账号：%v", err)
+	}
+	if _, _, err := service.Add(t.Context(), caller, AddInput{AnyAddress: true, URL: "https://192.0.2.1/mcp", Client: ClientWeb}); !errors.Is(err, ErrFull) {
+		t.Errorf("满了：%v", err)
+	}
+	if err := service.Remove(t.Context(), caller, connector.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert(caller, 99); err != nil {
+		t.Errorf("删掉一个以后：%v", err)
 	}
 }

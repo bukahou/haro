@@ -47,16 +47,17 @@ type listCalendarInput struct {
 }
 
 type calendarEntry struct {
-	ID       string `json:"id,omitempty"`    // haro 自己的才有（能改、能删）；系统日历同步进来的没有
-	RRule    string `json:"rrule,omitempty"` // 重复的才有（haro 自己的）
-	Title    string `json:"title"`
-	Start    string `json:"start"`         // 定时的：当地时间；全天的：日期
-	End      string `json:"end,omitempty"` // 定时的：结束时间；全天连着好几天的：最后一天（含）
-	AllDay   bool   `json:"all_day,omitempty"`
-	Location string `json:"location,omitempty"`
-	Notes    string `json:"notes,omitempty"`
-	Alerts   []int  `json:"alert_minutes,omitempty"` // 提前几分钟提醒（haro 自己的才写）
-	Calendar string `json:"calendar,omitempty"`      // 从哪个系统日历同步进来的；haro 自己的为空
+	ID        string `json:"id,omitempty"`    // haro 自己的才有（能改、能删）；系统日历同步进来的没有
+	RRule     string `json:"rrule,omitempty"` // 重复的才有（haro 自己的）
+	Title     string `json:"title"`
+	Start     string `json:"start"`         // 定时的：当地时间；全天的：日期
+	End       string `json:"end,omitempty"` // 定时的：结束时间；全天连着好几天的：最后一天（含）
+	AllDay    bool   `json:"all_day,omitempty"`
+	Location  string `json:"location,omitempty"`
+	Notes     string `json:"notes,omitempty"`
+	Alerts    []int  `json:"alert_minutes,omitempty"` // 提前几分钟提醒（haro 自己的才写）
+	Important bool   `json:"important,omitempty"`     // 要紧的（haro 自己的才写）
+	Calendar  string `json:"calendar,omitempty"`      // 从哪个系统日历同步进来的；haro 自己的为空
 }
 
 type listCalendarOutput struct {
@@ -100,7 +101,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 						Calendar: event.CalendarName}
 					noteFromOutside(ctx, !event.Editable() || event.FromOutside) // 手机日历同步来的，可能是别人发的邀请
 					if event.Editable() {
-						entry.ID, entry.RRule, entry.Alerts = event.ID, event.Rule, minutesOf(event.Alerts)
+						entry.ID, entry.RRule, entry.Alerts, entry.Important = event.ID, event.Rule, minutesOf(event.Alerts), event.Important
 					}
 					if event.AllDay {
 						entry.Start = occurrence.Start.Format(time.DateOnly)
@@ -125,7 +126,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 			Description: "只记新的安排。主人说的是原来就有的（改到哪天、挪一次、推迟），先用 " + ListCalendarTool + " 找到那一条，用 " + UpdateCalendarEventTool + " 改，不要新记一条。" +
 				"在主人的日历里记一个安排（App 里看得到）：哪天、几点有什么事，例如「下周三下午三点看牙医」。" +
 				"到点要你说一句话的（「十分钟后叫我」）用 " + SetReminderTool + "；要办完打勾的（「周五前交电费」）用 " + AddTodoTool + "；没有日子、以后用得上的事用记住的工具。" +
-				"全天的填 date，有钟点的填 start。提醒：主人说了提前多久填 alert_minutes（" + calendar.AllDayAlertBaseNote + "）；明说不用提醒填 no_alert；没说都不填，会按默认的补。" +
+				"全天的填 date，有钟点的填 start。提醒：主人说了提前多久填 alert_minutes（" + calendar.AllDayAlertBaseNote + "）；明说不用提醒填 no_alert；没说都不填，会按默认的补。" + importantRule +
 				"要紧的细节（带医保卡）写进 notes。" + calendarResultNote}),
 			func(ctx context.Context, in addCalendarEventInput) (calendarEventOutput, error) {
 				input, err := in.calendarInput()
@@ -284,6 +285,7 @@ type addCalendarEventInput struct {
 	AlertMinutes      []int  `json:"alert_minutes,omitempty" jsonschema:"主人说了提前多久提醒：提前几分钟（0 = 到点时，可以有几个）"`
 	NoAlert           bool   `json:"no_alert,omitempty" jsonschema:"主人明说不用提醒"`
 	ExtraAlertMinutes []int  `json:"extra_alert_minutes,omitempty" jsonschema:"主人没说提醒，但要准备或出远门：你觉得该在默认的之外再早提醒一次时填"`
+	Important         bool   `json:"important,omitempty" jsonschema:"要紧的才填 true（什么算要紧见工具说明）"`
 }
 
 // calendarInput 把参数换成日程：date、start 正好一个（没说结束的，全天是一天、有钟点的没有时长）；提醒在终端、手机都响。
@@ -295,7 +297,8 @@ func (in addCalendarEventInput) calendarInput() (calendar.Input, error) {
 	if err != nil {
 		return calendar.Input{}, err
 	}
-	input := calendar.Input{Title: in.Title, Location: in.Location, Notes: in.Notes, Rule: in.RRule, Start: when.Start, End: when.End, AllDay: when.AllDay}
+	input := calendar.Input{Title: in.Title, Location: in.Location, Notes: in.Notes, Rule: in.RRule, Start: when.Start, End: when.End, AllDay: when.AllDay,
+		Important: &in.Important}
 	if input.End.IsZero() {
 		input.End = input.Start // 全天的由日历补成一天
 	}
@@ -338,6 +341,7 @@ type updateCalendarEventInput struct {
 	RRule        *string `json:"rrule,omitempty" jsonschema:"新的重复规则；空串 = 不再重复"`
 	AlertMinutes []int   `json:"alert_minutes,omitempty" jsonschema:"提醒改成提前几分钟（整组换掉）"`
 	NoAlert      bool    `json:"no_alert,omitempty" jsonschema:"不用提醒了"`
+	Important    *bool   `json:"important,omitempty" jsonschema:"改成要紧（true）、不要紧（false）"`
 }
 
 // patch 把参数换成要改的几项和管到哪；一项都没给时报错。
@@ -346,7 +350,7 @@ func (in updateCalendarEventInput) patch() (calendar.Patch, calendar.Scope, erro
 	if err != nil {
 		return calendar.Patch{}, scope, err
 	}
-	patch := calendar.Patch{Location: in.Location, Notes: in.Notes, Rule: in.RRule}
+	patch := calendar.Patch{Location: in.Location, Notes: in.Notes, Rule: in.RRule, Important: in.Important}
 	if in.Title != "" {
 		patch.Title = &in.Title
 	}
@@ -379,6 +383,7 @@ type calendarEventJSON struct {
 	Notes        string `json:"notes,omitempty"`
 	RRule        string `json:"rrule,omitempty"`
 	AlertMinutes []int  `json:"alert_minutes,omitempty"`
+	Important    bool   `json:"important,omitempty"`
 }
 
 type calendarEventOutput struct {
@@ -413,7 +418,7 @@ func savedView(ctx context.Context, saved calendar.Saved, location *time.Locatio
 // eventView 是交给模型的一条日程；字是别人写的，这一轮就算看过。
 func eventView(ctx context.Context, event calendar.Event, location *time.Location) calendarEventJSON {
 	noteFromOutside(ctx, event.FromOutside)
-	view := calendarEventJSON{ID: event.ID, Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes, RRule: event.Rule}
+	view := calendarEventJSON{ID: event.ID, Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes, RRule: event.Rule, Important: event.Important}
 	if event.AllDay {
 		view.Start = event.Start.Format(time.DateOnly)
 		if last := event.End.AddDate(0, 0, -1); last.After(event.Start) {

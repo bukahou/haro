@@ -10,7 +10,7 @@ import { TodoRow } from "@/components/todos/TodoRow";
 import { Button, Empty, Failure, Group, Loading, Page, SecTitle, Seg, Spinner } from "@/components/ui";
 import { useRereading } from "@/lib/rereading";
 import { useChanges } from "@/stores/changes";
-import { useClientConfig } from "@/stores/clientConfig";
+import { useOutreachSettings } from "@/stores/outreachSettings";
 import { useTodos, type TodoView } from "@/stores/todos";
 
 function Todos() {
@@ -20,10 +20,11 @@ function Todos() {
   const page = useTodos((state) => state.pages[view]);
   const error = useTodos((state) => state.errors[view]);
   const loadingOlder = useTodos((state) => state.loadingOlder);
-  const nagNote = useClientConfig((state) => state.config?.todos?.nag_note);
+  const nagNote = useOutreachSettings((state) => state.settings?.todo_nag_note); // 这个账号实际的（安静时段挪过的）
   const touched = useChanges((changes) => changes.touched); // 打了勾、在对话里改了、撤销了
   const read = useCallback(() => void useTodos.getState().load(view), [view]);
   useEffect(read, [read, touched]);
+  useEffect(() => void useOutreachSettings.getState().load(), []);
   useRereading(read);
   return (
     <Page

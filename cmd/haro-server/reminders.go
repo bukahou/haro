@@ -10,6 +10,8 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/config"
+	"github.com/bukahou/haro/internal/outreach"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/todos"
 )
@@ -23,15 +25,16 @@ type timekeeping struct {
 }
 
 // startReminders 打开提醒的存储（和记事本同一个库文件：HARO_NOTES_DB）、日历、要办的（同一个库文件），把原来的提醒收编成日程，
-// 再起调度循环（挂在日程上的提醒下一次到点问日历、到期没办的问要办的：先接上再跑）。到点的提醒交给 notices
-// （这个人最近说话的那台终端）说出来；有终端连上时叫醒调度（等着终端的提醒可以补说了）。hasTerminal 见 reminders.Scheduler.UseNags。
-func startReminders(ctx context.Context, settings config.ServerSettings, notices *brain.NoticeHub, hasTerminal func(person string) bool,
+// 再起调度循环（挂在日程上的提醒下一次到点问日历、到期没办的问要办的：先接上再跑）。到点的交给 reach 告诉他；有终端连上时叫醒调度
+// （等着终端的提醒可以补说了）。
+func startReminders(ctx context.Context, settings config.ServerSettings, notices *brain.NoticeHub, reach *outreach.Service, preferences *outreach.Settings,
 	logger *slog.Logger) (timekeeping, error) {
 	store, err := reminders.OpenSQLite(ctx, settings.NotesDB)
 	if err != nil {
 		return timekeeping{}, err
 	}
-	scheduler := reminders.NewScheduler(store, notices, reminders.SchedulerOptions{}, logger)
+	scheduler := reminders.NewScheduler(store, reach, reminders.SchedulerOptions{}, logger)
+	scheduler.UseMissedPoster(reach)
 	phrases, err := brain.LoadPhrases(settings.PhrasesFile)
 	if err != nil {
 		return timekeeping{}, err
@@ -40,7 +43,11 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 	if err != nil {
 		return timekeeping{}, err
 	}
-	calendarService := calendar.NewService(events, calendarOptions(settings, scheduler, phrases.Say, logger))
+	options := calendarOptions(settings, scheduler, phrases.Say, logger)
+	options.Changed = reach.EventChanged // 日程删了、改了时间：它的提醒不用再等他应
+	calendarService := calendar.NewService(events, options)
+	reach.UseReminders(calendarService, scheduler)
+	notices.OnSpoke(reach.Spoke) // 本人说了话：等着他应的要紧提醒算应了
 	scheduler.UseEvents(calendarService)
 	if err := calendarService.Adopt(ctx); err != nil {
 		return timekeeping{}, fmt.Errorf("把原来的提醒收编成日程: %w", err)
@@ -52,8 +59,9 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 	if err != nil {
 		return timekeeping{}, err
 	}
-	todoService := todos.NewService(todoStore, todoOptions(settings, scheduler.Location(), phrases.Say, logger))
-	scheduler.UseNags(todoService, hasTerminal)
+	todoService := todos.NewService(todoStore, todoOptions(settings, scheduler.Location(), preferences, phrases.Say, logger))
+	scheduler.UseNags(todoService)
+	preferences.OnChange(scheduler.Poke) // 安静时段改了：几点催跟着变，重新看睡多久
 	notices.OnTerminalJoined(scheduler.Poke)
 	running := make(chan struct{})
 	go func() {
@@ -73,9 +81,9 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 	return timekeeping{scheduler: scheduler, calendar: calendarService, todos: todoService, stop: stop}, nil
 }
 
-// todoOptions 是要办的部件和部署的配置（到期那天几点催、安静时段）。
-func todoOptions(settings config.ServerSettings, location *time.Location, phrases todos.Phrases, logger *slog.Logger) todos.Options {
-	options := todos.Options{Phrases: phrases, Quiet: quietHours(settings), Location: location, Logger: logger}
+// todoOptions 是要办的部件和部署的配置（到期那天几点催）；quiet 是每个人的安静时段。
+func todoOptions(settings config.ServerSettings, location *time.Location, quiet quiethours.Book, phrases todos.Phrases, logger *slog.Logger) todos.Options {
+	options := todos.Options{Phrases: phrases, Quiet: quiet, Location: location, Logger: logger}
 	for _, at := range settings.TodoNagTimes {
 		options.NagTimes = append(options.NagTimes, time.Duration(at))
 	}

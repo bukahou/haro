@@ -2,6 +2,7 @@ package brain_test
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 	"time"
 
@@ -14,11 +15,23 @@ import (
 // textTurn 在打字会话里说一句，收事件直到这一轮结束。
 func textTurn(t *testing.T, session *brain.Session, text, person string) []realtimeproto.ServerEvent {
 	t.Helper()
-	if err := session.SubmitText(brain.TextInput{Text: text, Person: person, Language: "zh"}); err != nil {
-		t.Fatal(err)
+	timeout := time.After(5 * time.Second)
+	for { // response.done 先发出、会话随后才放开这一轮：紧接着交的下一句要等它放开（App 里每句都是新的会话，碰不到）
+		err := session.SubmitText(brain.TextInput{Text: text, Person: person, Language: "zh"})
+		var busy *realtimeproto.ProtocolError
+		if err == nil {
+			break
+		}
+		if !errors.As(err, &busy) || busy.Code != realtimeproto.CodeResponseInProgress {
+			t.Fatal(err)
+		}
+		select {
+		case <-time.After(time.Millisecond):
+		case <-timeout:
+			t.Fatal(err)
+		}
 	}
 	var events []realtimeproto.ServerEvent
-	timeout := time.After(5 * time.Second)
 	for {
 		select {
 		case event := <-session.Events():

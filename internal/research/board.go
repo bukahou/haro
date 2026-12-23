@@ -57,7 +57,7 @@ func (r *Runner) Status(ctx context.Context, person string, id *int64) (StatusRe
 		}
 	}
 	if len(told) > 0 {
-		brain.OnDelivered(ctx, func() { r.markReported(told) })
+		brain.OnDelivered(ctx, func() { r.MarkReported(person, told) })
 	}
 	if tasks == nil {
 		return StatusReport{Tasks: []Task{}, Note: "没有调查记录"}, nil
@@ -65,8 +65,8 @@ func (r *Runner) Status(ctx context.Context, person string, id *int64) (StatusRe
 	return StatusReport{Tasks: r.withProgress(brain.LanguageFrom(ctx), tasks...)}, nil
 }
 
-// markReported 把这些调查标成已告诉主人（之后不再附在任务板上）。在那一轮结束之后调用，用自己的期限。
-func (r *Runner) markReported(ids []int64) {
+// MarkReported 把这个人的这些调查标成已告诉（之后不再附在任务板上）：在那一轮结束之后、或者他在 App 里看过之后调用，用自己的期限。
+func (r *Runner) MarkReported(person string, ids []int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := r.store.MarkReported(ctx, ids...); err != nil {
@@ -74,6 +74,12 @@ func (r *Runner) markReported(ids []int64) {
 		return
 	}
 	r.cuts.Forget(ids)
+	r.mu.Lock()
+	callback := r.reported
+	r.mu.Unlock()
+	if callback != nil {
+		callback(person, ids)
+	}
 }
 
 // boardUnreadableNote 是任务板这一轮没读出来时给模型的附注（不知道有没有查完的调查，不能当成没有）。
@@ -132,11 +138,11 @@ func (r *Runner) Brief(person string) brain.Briefing {
 	}
 	if len(givenUp) > 0 {
 		r.logger.Info("调查结束的通知附上了几次都被打断：当告诉过了", "tasks", givenUp)
-		r.markReported(givenUp)
+		r.MarkReported(person, givenUp)
 	}
 	briefing := brain.Briefing{Lines: lines}
 	if len(told) > 0 {
-		briefing.Delivered = func() { r.markReported(told) }
+		briefing.Delivered = func() { r.MarkReported(person, told) }
 		briefing.Interrupted = func() { r.cuts.Add(told) }
 	}
 	return briefing

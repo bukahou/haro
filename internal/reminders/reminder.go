@@ -12,6 +12,8 @@ package reminders
 import (
 	"errors"
 	"time"
+
+	"github.com/bukahou/haro/internal/outreach"
 )
 
 // Reminder 是一条提醒。
@@ -33,6 +35,8 @@ type Reminder struct {
 	OfEvent bool
 	// FromOutside：要说的话是模型看得到别人写的内容时写下的（记在日程上，见 calendar.Event.FromOutside）。日历交回提醒时填
 	FromOutside bool
+	// Important：要紧，见 calendar.Event.Important。日历交回提醒时填
+	Important bool
 }
 
 // Edit 是改一条提醒的其中几项：nil、零值 = 不动。
@@ -40,6 +44,8 @@ type Edit struct {
 	Text *string
 	At   time.Time // 下一次改到什么时候响
 	Rule *string   // 空串 = 不再重复
+	// Important：要不要紧
+	Important *bool
 	// FromOutside：见 Reminder.FromOutside；只看这次给的 Text
 	FromOutside bool
 }
@@ -56,8 +62,8 @@ var ErrNotFound = errors.New("没有这个编号的提醒")
 // 上限与时长（有名字的常量，写明来历；都不开放成配置）。
 const (
 	// CatchUpWindow：到点时说不出来（服务端重启、终端断线）的提醒，这么久以内补说，更晚的只告诉主人错过了。
-	// 来历：用户 2026-11-22 裁定 D6（例子即 30 分钟）
-	CatchUpWindow = 30 * time.Minute
+	// 和要紧的提醒再说一遍、调查查完了等终端连上是同一个数
+	CatchUpWindow = outreach.CatchUpWindow
 	// MaxActivePerPerson：每人语音定的、在用的提醒最多这么多条（表要有上限，G6），日程带的提醒不算。家里一个人远用不到；定值
 	MaxActivePerPerson = 50
 	// MaxAhead：一次性的提醒最远定到这么久以后。再远的事交给日历；定值

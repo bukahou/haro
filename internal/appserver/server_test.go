@@ -377,7 +377,7 @@ func TestLoginOutcome(t *testing.T) {
 	const webCallback = "https://web.example.com/auth/callback"
 	handler := &login{server: server, webCallback: webCallback}
 	request := httptest.NewRequest("GET", callbackPath, nil)
-	to, err := handler.authenticated(nil, request, oidcrp.Result{Identity: oidcrp.Identity{Subject: "sub-owner"}})
+	to, err := handler.authenticated(request, oidcrp.Result{Identity: oidcrp.Identity{Subject: "sub-owner"}}, loginTarget{})
 	if err != nil || !strings.HasPrefix(to, nativeCallback+"#") {
 		t.Fatalf("管理员登录：%q %v", to, err)
 	}
@@ -385,16 +385,16 @@ func TestLoginOutcome(t *testing.T) {
 	if account, err := f.store.Authenticate(t.Context(), fragment.Get("access_token")); err != nil || account.ID != f.admin.ID {
 		t.Errorf("fragment 里的访问令牌能用：%v", err)
 	}
-	if to, err := handler.authenticated(nil, request, oidcrp.Result{Identity: oidcrp.Identity{Subject: "sub-new"}}); err != nil ||
+	if to, err := handler.authenticated(request, oidcrp.Result{Identity: oidcrp.Identity{Subject: "sub-new"}}, loginTarget{}); err != nil ||
 		to != nativeCallback+"?oidc_error=pending_approval" {
 		t.Errorf("新账号：%q %v", to, err)
 	}
-	web := loginTarget{web: true}.next()
-	if to, err := handler.authenticated(nil, request, oidcrp.Result{Identity: oidcrp.Identity{Subject: "sub-owner"}, Next: web}); err != nil ||
+	web := loginTarget{web: true}
+	if to, err := handler.authenticated(request, oidcrp.Result{Identity: oidcrp.Identity{Subject: "sub-owner"}}, web); err != nil ||
 		!strings.HasPrefix(to, webCallback+"#access_token=") {
 		t.Errorf("网页版登录：%q %v", to, err)
 	}
-	if to, _ := handler.authenticated(nil, request, oidcrp.Result{Identity: oidcrp.Identity{Subject: "sub-new2"}, Next: web}); to != webCallback+"?oidc_error=pending_approval" {
+	if to, _ := handler.authenticated(request, oidcrp.Result{Identity: oidcrp.Identity{Subject: "sub-new2"}}, web); to != webCallback+"?oidc_error=pending_approval" {
 		t.Errorf("网页版、新账号：%q", to)
 	}
 	recorder := httptest.NewRecorder()
@@ -403,7 +403,7 @@ func TestLoginOutcome(t *testing.T) {
 		t.Errorf("网页版取消登录回：%q", location)
 	}
 	noWeb := &login{server: server}
-	if to, _ := noWeb.authenticated(nil, request, oidcrp.Result{Identity: oidcrp.Identity{Subject: "sub-owner"}, Next: web}); !strings.HasPrefix(to, nativeCallback+"#") {
+	if to, _ := noWeb.authenticated(request, oidcrp.Result{Identity: oidcrp.Identity{Subject: "sub-owner"}}, web); !strings.HasPrefix(to, nativeCallback+"#") {
 		t.Errorf("没有网页版时回 App：%q", to)
 	}
 }

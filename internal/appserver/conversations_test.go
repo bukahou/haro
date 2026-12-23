@@ -29,6 +29,8 @@ import (
 	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/chat"
 	"github.com/bukahou/haro/internal/conversationstore"
+	"github.com/bukahou/haro/internal/outreach"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/speech"
 )
@@ -65,6 +67,17 @@ func newChatFixture(t *testing.T) fixture {
 func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox, adjust ...func(*Options)) fixture {
 	t.Helper()
 	return newChatFixtureTiered(t, model, tools, nil, nil, adjust...)
+}
+
+// outreachSettingsOf 是 store 里各账号怎么找他的设置，默认的安静时段 23:00–07:00。
+func outreachSettingsOf(t *testing.T, store *accounts.Store) *outreach.Settings {
+	t.Helper()
+	settings, err := outreach.OpenSettings(t.Context(), store, func(person string) (string, bool) { return "", false },
+		quiethours.Hours{Start: 23 * time.Hour, End: 7 * time.Hour, Location: time.Local})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return settings
 }
 
 // newChatFixtureTiered 同上，再加上难题那一档：parts 改会话的部件、tiers 判断给不给选（都可以是 nil）。
@@ -117,7 +130,7 @@ func newChatFixtureTiered(t *testing.T, model brain.ChatModel, tools brain.Toolb
 			return brain.NewSession(components, options, quietLogger)
 		}})
 	serverOptions := Options{Accounts: store, Admin: store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
-		ProfileMaxChars: 10000, Chat: service, Registry: store, Logger: quietLogger}
+		ProfileMaxChars: 10000, Chat: service, Registry: store, Logger: quietLogger, Outreach: conversations, OutreachAnswers: outreachAnswersOf(t, conversations), OutreachSettings: outreachSettingsOf(t, store)}
 	for _, change := range adjust {
 		change(&serverOptions)
 	}

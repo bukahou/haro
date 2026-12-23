@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
-	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/toolschema"
 )
@@ -27,9 +26,9 @@ func (s *echoingSearcher) Search(_ context.Context, query string, _ int, _ Searc
 // echoingDesk 是把派来的问题写进结论的调查台；来源只有真的查到的。
 type echoingDesk struct{ question string }
 
-func (d *echoingDesk) Start(_ context.Context, _, question string, _ research.Depth) (research.Task, int, error) {
-	d.question = question
-	return research.Task{ID: 1, Question: question}, 0, nil
+func (d *echoingDesk) Start(_ context.Context, asked research.NewTask) (research.Task, int, error) {
+	d.question = asked.Question
+	return research.Task{ID: 1, Question: asked.Question}, 0, nil
 }
 func (d *echoingDesk) Status(context.Context, string, *int64) (research.StatusReport, error) {
 	return research.StatusReport{Tasks: []research.Task{{ID: 1, Question: d.question, StatusText: "查完了",
@@ -95,7 +94,7 @@ func TestAddressesTheModelWroteAreNotOpened(t *testing.T) {
 	}
 	keeper, _ := openMemory(t)
 	expenseBox, _ := newExpenseBox(t)
-	boxes := []*Toolbox{boxOf(WebSearchTools(reader, &countingMeter{}, quietLogger)), boxOf(ResearchTools(&echoingDesk{}, quiethours.Hours{})),
+	boxes := []*Toolbox{boxOf(WebSearchTools(reader, &countingMeter{}, quietLogger)), boxOf(ResearchTools(&echoingDesk{}, planOf{})),
 		boxOf(MemoryTools(keeper, time.UTC, quietLogger)), newCalendarBox(t), newReminderBox(t), expenseBox}
 	for _, route := range []struct {
 		name     string

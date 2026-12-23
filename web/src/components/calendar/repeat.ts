@@ -25,8 +25,10 @@ export function isCustomRule(rule: string | null): boolean {
   return !!rule && !isChoice(rule);
 }
 
-// 一次日程的详情页地址（重复的带上是哪一次：改、删「只这一次 / 这次和以后」时要）
-export function occurrenceHref(occurrence: Occurrence) {
-  const query = new URLSearchParams({ occurrence: occurrence.start });
-  return `/calendar/event/${encodeURIComponent(occurrence.event.event_id)}?${query.toString()}`;
+// 一条日程的详情页地址，带上是哪一次（那一次的开始）：改、删「只这一次 / 这次和以后」时要
+export function eventHref(eventId: string, start: string | null) {
+  const query = start ? `?${new URLSearchParams({ occurrence: start }).toString()}` : "";
+  return `/calendar/event/${encodeURIComponent(eventId)}${query}`;
 }
+
+export const occurrenceHref = (occurrence: Occurrence) => eventHref(occurrence.event.event_id, occurrence.start);

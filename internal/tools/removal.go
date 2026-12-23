@@ -30,7 +30,7 @@ const changeNote = "主人要的就直接做，不用先问他（这次要先问
 
 // AddAskedChangeTool 注册一个不删东西、改得回来的工具（记住、改）：平常直接做，模型看得到别人写的内容时先问主人。
 // 不问的话，一封邮件能让 haro 记住、改掉什么，等对话里没有别人写的内容了再起作用。describe 按参数写出给主人看的：
-// 动的是哪一条、每一项改成什么；参数不对、没有那一条时由它退回。
+// 动的是哪一条、每一项改成什么；参数不对、没有那一条时由它退回；交回空的 = 这次什么都不会变（只是看、本来就是这样），不用问。
 func AddAskedChangeTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe func(context.Context, In) ([]brain.ActionItem, error),
 	run func(context.Context, In) (Out, error)) {
 	tool.Annotations = Changes
@@ -42,8 +42,10 @@ func AddAskedChangeTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describ
 		if err != nil {
 			return nothing, err
 		}
-		if err := brain.AllowChange(ctx, tool.Name, items); err != nil {
-			return nothing, err
+		if len(items) > 0 || brain.AskOnly(ctx) {
+			if err := brain.AllowChange(ctx, tool.Name, items); err != nil {
+				return nothing, err
+			}
 		}
 		return run(ctx, in)
 	})

@@ -3,6 +3,7 @@ package brain_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -217,4 +218,31 @@ func (*namedTools) Call(context.Context, brain.ToolCall) (string, error) { retur
 // hasSpeaker 是终端报了设备、有音箱：主动开口只交给放得出声的终端。
 func (k *talker) hasSpeaker() {
 	k.send(realtimeproto.HaroTerminalDevices{Microphone: "麦克风", Speaker: "音箱"})
+}
+
+// 有人在终端上说了话、听到了字、认出是谁以后告诉登记的那一处（要紧的提醒据此算应了）；只听到标点的（一声响动）不算，声纹算不出也一样；
+// 不是登记的人、打字的不算。
+func TestHubTellsWhoSaidWords(t *testing.T) {
+	var spoke []string
+	hub := brain.NewNoticeHub()
+	hub.OnSpoke(func(person string) { spoke = append(spoke, person) })
+	parts := brain.Components{Notices: hub, Synthesizer: fakeSynthesizer{}, Front: brain.Agent{Model: &fakeModel{tokens: []string{"好。"}}}}
+	home := newTalker(t, parts, brain.Options{})
+	for _, c := range []struct {
+		what string
+		said braintest.Utterance
+		want []string
+	}{
+		{"本人说了话", braintest.Utterance{Text: "几点了", Speaker: "主人", SpeakerChecked: true}, []string{"主人"}},
+		{"一声响动，声纹算不出", braintest.Utterance{Text: "。", CheckFailed: true}, nil},
+		{"一声响动，算出是本人", braintest.Utterance{Text: "…？", Speaker: "主人", SpeakerChecked: true}, nil},
+		{"接着说的一句太短，声纹算不出", braintest.Utterance{Text: "好", CheckFailed: true}, []string{"主人"}},
+		{"不是登记的人", braintest.Utterance{Text: "你好", SpeakerChecked: true}, nil},
+	} {
+		spoke = nil
+		braintest.Done(t, braintest.Ask(t, home.session, home.stream, c.said))
+		if !slices.Equal(spoke, c.want) {
+			t.Errorf("%s：%q，应是 %q", c.what, spoke, c.want)
+		}
+	}
 }

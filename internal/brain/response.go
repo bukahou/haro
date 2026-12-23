@@ -99,7 +99,7 @@ func (s *Session) beginResponse(item string) {
 	s.mu.Lock()
 	heard := s.pendingDelivered
 	s.pendingDelivered, s.pendingInterrupted, s.lastAsked = nil, nil, nil
-	s.spoken, s.truncateAtMs, s.answeredSeq, s.responseItem, s.audioUnplayed, s.firstAudioAt = nil, -1, 0, item, false, time.Time{}
+	s.spoken, s.truncateAtMs, s.answeredSeq, s.outreachNote, s.responseItem, s.audioUnplayed, s.firstAudioAt = nil, -1, 0, "", item, false, time.Time{}
 	s.mu.Unlock()
 	for _, delivered := range heard { // 在这一轮附上情况之前：告诉过的不再附上
 		delivered()
@@ -154,6 +154,9 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	if !hasSpokenText(job.text) && !s.parts.TextOnly { // 听到的只有标点 = 没听清；打字时「？」「👍」是主人真的发的
 		return realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonEmptyTranscript}
 	}
+	if s.parts.Notices != nil {
+		s.parts.Notices.saidWords(s, s.currentConversation().Person())
+	}
 	if err := s.synthesisUnavailable(); err != nil { // 念不出来：不白问一次模型，终端马上响一声
 		s.logger.Warn("语音合成现在用不了：这句不问模型，由终端响一声", "item", job.item, "err", err)
 		return s.failed(realtimeproto.ReasonSynthesisFailed, "语音合成", err)
@@ -175,6 +178,9 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	if len(record.pictures) > 0 && strings.TrimSpace(job.text) == "" {
 		record.extraNotes = append(record.extraNotes, fmt.Sprintf(onlyPicturesNote, len(record.pictures)))
 	}
+	conversation := s.currentConversation()
+	conversation.answering.Add(1) // 取历史之前就占住：「找你」的一轮要么在这份历史里，要么排在这一轮后面（appendUnlessAnswering）
+	defer conversation.answering.Add(-1)
 	situation, input := s.turnInput(job.text, record)
 	if record.revision == nil || record.revision.Kind == Regenerate { // 接着写时那几张图在历史里
 		input.attach(record.pictures)
@@ -200,9 +206,6 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 		record.guard.noteOutside()
 	}
 	history = append(history, situation...)
-	conversation := s.currentConversation()
-	conversation.answering.Add(1)
-	defer conversation.answering.Add(-1)
 	if s.parts.TextOnly { // 主人打的话先存下：答到一半服务端重启也不丢
 		s.keepOpenTurn(record)
 	}

@@ -252,7 +252,7 @@ func TestUpgradeAddsErasureColumns(t *testing.T) {
 	for _, name := range names {
 		if data, err := migrationFiles.ReadFile(name); err != nil {
 			t.Fatal(err)
-		} else if !strings.HasPrefix(name, "migrations/00006") {
+		} else if name < "migrations/00006" {
 			old[name] = &fstest.MapFile{Data: data}
 		}
 	}
@@ -273,6 +273,50 @@ func TestUpgradeAddsErasureColumns(t *testing.T) {
 	account, err := store.ByID(t.Context(), "a1")
 	if err != nil || account.DisplayName != "客人" || account.DeletionDueAt.Unix() != 1796000000 || !account.ErasureFailingSince.IsZero() || len(account.ErasureBlockedBy) != 0 {
 		t.Errorf("升级后：%+v %v", account, err)
+	}
+	if settings, err := store.OutreachSettings(t.Context()); err != nil || len(settings) != 0 {
+		t.Errorf("升级后没有人定过怎么找他：%v %v", settings, err)
+	}
+	if _, err := store.ReplaceOutreachSettings(t.Context(), "a1", OutreachSettings{Quiet: &QuietHours{Off: true}}); err != nil {
+		t.Errorf("升级后定得了：%v", err)
+	}
+}
+
+// 怎么找他的设置：存的读出来一样，没定过的项还是没定过，两个账号互不影响，彻底删账号时一起没。
+func TestOutreachSettingsAreKeptPerAccount(t *testing.T) {
+	ctx, store := t.Context(), openTest(t)
+	account := func(name string) string {
+		if _, err := store.db.Exec(`INSERT INTO accounts (id, subject, display_name, role, status, joined_via, owner_person, guest_person, created_at)
+			VALUES (?, ?, ?, 'member', 'active', 'invite', ?, ?, 0)`, name, "sub-"+name, name, "account:"+name, "account:"+name+":guest"); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	first, second := account("a1"), account("a2")
+	night := &QuietHours{Start: 22*time.Hour + 30*time.Minute, End: 8 * time.Hour}
+	for id, settings := range map[string]OutreachSettings{first: {Quiet: night, Routes: map[string]string{"research": "speak"}}, second: {Quiet: &QuietHours{Off: true, Start: night.Start, End: night.End}}} {
+		if _, err := store.ReplaceOutreachSettings(ctx, id, settings); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := store.OutreachSettings(ctx)
+	if err != nil || len(all) != 2 || *all[first].Quiet != *night || all[first].Routes["research"] != "speak" || !all[second].Quiet.Off || all[second].Quiet.Start != night.Start || len(all[second].Routes) != 0 {
+		t.Fatalf("读出来的：%+v %v", all, err)
+	}
+	if _, err := store.ReplaceOutreachSettings(ctx, first, OutreachSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ = store.OutreachSettings(ctx); all[first].Quiet != nil || len(all[first].Routes) != 0 {
+		t.Errorf("回到默认的又成了没定过：%+v", all[first])
+	}
+	if _, err := store.db.Exec(`UPDATE accounts SET status = 'disabled', deletion_due_at = 1 WHERE id = ?`, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Purge(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ = store.OutreachSettings(ctx); len(all) != 1 {
+		t.Errorf("删了的账号的设置还在：%+v", all)
 	}
 }
 

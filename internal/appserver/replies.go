@@ -152,3 +152,14 @@ func (p problemReply) VisitChangeResearchDepthResponse(w http.ResponseWriter) er
 func (p problemReply) VisitAddResearchConditionResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }
+func (p problemReply) VisitListOutreachResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitMarkOutreachSeenResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitAcknowledgeOutreachResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitGetOutreachSettingsResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitUpdateOutreachSettingsResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}

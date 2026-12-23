@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/research"
 )
@@ -27,6 +29,21 @@ func TestLongestWaitNoteRoundsUp(t *testing.T) {
 	}
 }
 
+// chimesOutside 是响一声、quiet 里不响的那种告诉法。
+func chimesOutside(quiet quiethours.Hours) func(at time.Time) outreach.Plan {
+	return func(at time.Time) outreach.Plan { return planOf(quiet).PlanAt("", outreach.KindResearch, "", at) }
+}
+
+// planOf 照安静时段定的告诉法（ResearchTeller）：没单独说过就响一声。
+type planOf quiethours.Hours
+
+func (q planOf) PlanAt(_ string, _ outreach.Kind, asked outreach.Route, at time.Time) outreach.Plan {
+	if quiet, ends := quiethours.Hours(q).At(at); quiet {
+		return outreach.Plan{Route: outreach.RouteApp, QuietUntil: ends}
+	}
+	return outreach.Plan{Route: cmp.Or(asked, outreach.RouteChime)}
+}
+
 // 派出去、可能在安静时段里查好的，不答应终端会响，说清几点以后才响；白天的照旧。
 func TestHowToTellResearchAtNight(t *testing.T) {
 	night := quiethours.Hours{Start: 23 * time.Hour, End: 7 * time.Hour}
@@ -35,12 +52,12 @@ func TestHowToTellResearchAtNight(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		told := howToTellResearch(night, now, 5*time.Minute)
+		told := howToTellResearch(chimesOutside(night), now, 5*time.Minute)
 		if strings.Contains(told, "终端不会响") != silent || strings.Contains(told, "07:00 以后") != silent {
 			t.Errorf("%s：%s", clock, told)
 		}
 	}
-	if told := howToTellResearch(quiethours.Hours{}, time.Now(), time.Hour); strings.Contains(told, "不会响") {
+	if told := howToTellResearch(chimesOutside(quiethours.Hours{}), time.Now(), time.Hour); strings.Contains(told, "不会响") {
 		t.Errorf("没设安静时段：%s", told)
 	}
 }
@@ -63,7 +80,7 @@ func (d *refusingDesk) AddCondition(_ context.Context, person string, id int64, 
 // 补条件：不给编号就是最近一个；和派调查一样不先问主人，看过别人写的内容的那一轮也不问，但只听认出的本人的；来不及时照实报错。
 func TestAddResearchConditionTool(t *testing.T) {
 	desk := &refusingDesk{}
-	box, err := NewToolbox(t.Context(), slog.New(slog.DiscardHandler), ResearchTools(desk, quiethours.Hours{}))
+	box, err := NewToolbox(t.Context(), slog.New(slog.DiscardHandler), ResearchTools(desk, planOf{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,12 +116,12 @@ func (d *carefulDesk) CarefulOffered() bool { return true }
 func (d *carefulDesk) Estimate(_ string, depth research.Depth) string {
 	return "大约（" + string(depth) + "）"
 }
-func (d *carefulDesk) Start(_ context.Context, _, question string, depth research.Depth) (research.Task, int, error) {
-	if d.refuse != nil && depth == research.DepthCareful {
+func (d *carefulDesk) Start(_ context.Context, asked research.NewTask) (research.Task, int, error) {
+	if d.refuse != nil && asked.Depth == research.DepthCareful {
 		return research.Task{}, 0, d.refuse
 	}
-	d.got = append(d.got, "派 "+string(depth))
-	return research.Task{ID: 1, Question: question, Depth: depth}, 0, nil
+	d.got = append(d.got, "派 "+string(asked.Depth))
+	return research.Task{ID: 1, Question: asked.Question, Depth: asked.Depth}, 0, nil
 }
 func (d *carefulDesk) ChangeDepth(_ context.Context, person string, id int64, depth research.Depth) (research.Task, error) {
 	d.got = append(d.got, "换 "+person+" "+strconv.FormatInt(id, 10)+" "+string(depth))
@@ -114,7 +131,7 @@ func (d *carefulDesk) ChangeDepth(_ context.Context, person string, id int64, de
 // 有仔细的那种时：派的时候要选哪一种，回来写明是哪一种、大约多久多少钱让模型说一声；能换。没有时工具和参数都不提。
 func TestResearchDepthTools(t *testing.T) {
 	desk := &carefulDesk{}
-	box, err := NewToolbox(t.Context(), quietLogger, ResearchTools(desk, quiethours.Hours{}))
+	box, err := NewToolbox(t.Context(), quietLogger, ResearchTools(desk, planOf{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +152,7 @@ func TestResearchDepthTools(t *testing.T) {
 	if _, err := box.Call(ctx, brain.ToolCall{Name: research.StartTool, Arguments: map[string]any{"question": "买哪个", "depth": "careful"}}); err == nil || len(desk.got) != 2 {
 		t.Errorf("派不了时照实报错、不换成普通的：%v %v", err, desk.got)
 	}
-	plain, err := NewToolbox(t.Context(), quietLogger, ResearchTools(&echoingDesk{}, quiethours.Hours{}))
+	plain, err := NewToolbox(t.Context(), quietLogger, ResearchTools(&echoingDesk{}, planOf{}))
 	if err != nil {
 		t.Fatal(err)
 	}

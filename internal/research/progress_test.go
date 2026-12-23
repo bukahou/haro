@@ -20,7 +20,7 @@ func (rig *researchRig) startAndWait(t *testing.T, question string) Task {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stopped := rig.run(ctx)
-	task, _, err := rig.runner.Start(ctx, "owner", question, DepthNormal)
+	task, _, err := rig.runner.Start(ctx, NewTask{Person: "owner", Question: question, Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestConditionsWhileQueued(t *testing.T) {
 	rig := newRig(t, model, rigSetup{})
 	close(rig.runner.ready) // 还没开始处理队列：任务一直排着
 	ctx := t.Context()
-	task, _, err := rig.runner.Start(ctx, "owner", "买哪个", DepthNormal)
+	task, _, err := rig.runner.Start(ctx, NewTask{Person: "owner", Question: "买哪个", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}

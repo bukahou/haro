@@ -27,6 +27,7 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/todos"
 	"github.com/bukahou/haro/internal/tools"
@@ -94,7 +95,7 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 	t.Cleanup(func() { _ = kept.Close() })
 	f.todos = todos.NewService(kept, todos.Options{Location: time.Local, Logger: quietLogger, Phrases: phrases.Say, NagTimes: []time.Duration{9 * time.Hour, 20 * time.Hour}})
 	box, err := tools.NewToolbox(ctx, quietLogger, tools.CalendarTools(f.calendar, time.Local, quietLogger), tools.MemoryTools(f.memory, time.Local, quietLogger),
-		tools.TodoTools(f.todos, f.todos.NagClocks(), quietLogger), tools.ExpenseTools(f.expenses, pictures, cash, time.Local, quietLogger),
+		tools.TodoTools(f.todos, f.todos.NagClocks(quiethours.Hours{}), quietLogger), tools.ExpenseTools(f.expenses, pictures, cash, time.Local, quietLogger),
 		tools.ReminderTools(calendar.ReminderDesk{Calendar: f.calendar, Scheduler: scheduler}, quietLogger))
 	must(err)
 	t.Cleanup(box.Close)
@@ -779,7 +780,8 @@ func TestTurnEndingsAnsweringAndErasures(t *testing.T) {
 	}
 	if _, config := f.owner(t, "GET", "/api/v1/client-config", ""); fmt.Sprint(config["calendar_defaults"]) !=
 		"map[all_day_alerts:[14400] short_notice_alerts:[0] short_notice_seconds:3600 timed_alerts:[3600]]" || config["quiet_hours"] != nil ||
-		config["limits"].(map[string]any)["message_max_chars"] != float64(maxMessageRunes) || config["limits"].(map[string]any)["expense_keep_deleted_days"] != float64(30) {
+		config["limits"].(map[string]any)["message_max_chars"] != float64(maxMessageRunes) || config["limits"].(map[string]any)["expense_keep_deleted_days"] != float64(30) ||
+		config["calendar_important_note"] != "它的提醒说完 5 分钟没人应，会再说一遍；还是没人应，就在 App 标「没确认」" {
 		t.Errorf("%v", config)
 	}
 }

@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.32.0
+ * OpenAPI spec version: 0.33.0
  */
 
 export interface EventInput {
@@ -55,4 +55,9 @@ export interface EventInput {
   alert_terminal: boolean;
   /** 在手机响（App 的本地通知） */
   alert_phone: boolean;
+  /**
+     * 要紧（0.33.0）：它的提醒说完没人应，5 分钟后再说一遍，再没人应标「没确认」。这条日程的提醒一起算。
+     * 不写 = 不动（新建的是不要紧）：旧版 App 改日程不会把它去掉
+     */
+  important?: boolean;
 }

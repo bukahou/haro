@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.32.0
+ * OpenAPI spec version: 0.33.0
  */
 
 export * from './acceptLanguageParameter';
@@ -128,6 +128,7 @@ export * from './listExpensesParams';
 export * from './listHolidaysParams';
 export * from './listNotesParams';
 export * from './listOccurrencesParams';
+export * from './listOutreachParams';
 export * from './listPhoneAlertsParams';
 export * from './listTodosParams';
 export * from './listTodosState';
@@ -147,12 +148,30 @@ export * from './notFoundResponse';
 export * from './occurrence';
 export * from './occurrenceStartParameter';
 export * from './oidcError';
+export * from './outreach';
+export * from './outreachAcknowledged';
+export * from './outreachAnswer';
+export * from './outreachCounts';
+export * from './outreachItem';
+export * from './outreachKind';
+export * from './outreachKindSetting';
+export * from './outreachKindUpdate';
+export * from './outreachPage';
+export * from './outreachQuietHours';
+export * from './outreachQuietHoursUpdate';
+export * from './outreachRoute';
+export * from './outreachRouteOption';
+export * from './outreachSeen';
+export * from './outreachSettings';
+export * from './outreachSettingsUpdate';
+export * from './outreachTarget';
 export * from './overview';
 export * from './overviewAccount';
 export * from './overviewAdmin';
 export * from './overviewCalendar';
 export * from './overviewExpenses';
 export * from './overviewMemory';
+export * from './overviewOutreach';
 export * from './overviewPending';
 export * from './overviewResearch';
 export * from './overviewTerminals';

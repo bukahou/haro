@@ -1,8 +1,8 @@
 "use client";
 
-// 新建 / 改一条 haro 自己的日程：标题、全天、开始和结束、重复、提醒（档位和默认的都来自 client-config）、在哪里提醒、地点、备注。
+// 新建 / 改一条 haro 自己的日程：标题、全天、开始和结束、重复、提醒（档位和默认的都来自 client-config）、在哪里提醒、要不要紧、地点、备注。
 // 校验交给服务端（契约 EventInput），这里只把填的东西换成接口要的样子；服务端指出哪一项不对时（problems），说明显示在那一项下面。
-import { Bell, MonitorSmartphone } from "lucide-react";
+import { Bell, BellRing, MonitorSmartphone } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
@@ -26,12 +26,13 @@ export interface EventDraft {
   alerts: number[] | null; // null = 还没选过：按服务端给的默认提醒补（存的时候才定下来）
   alertTerminal: boolean;
   alertPhone: boolean;
+  important: boolean; // 它的提醒没人应会再说一遍
   location: string;
   notes: string;
 }
 
 export function newDraft(day: DayKey): EventDraft {
-  return { title: "", allDay: false, startDay: day, startTime: "09:00", endDay: day, endTime: "10:00", rule: null, alerts: null, alertTerminal: true, alertPhone: true, location: "", notes: "" };
+  return { title: "", allDay: false, startDay: day, startTime: "09:00", endDay: day, endTime: "10:00", rule: null, alerts: null, alertTerminal: true, alertPhone: true, important: false, location: "", notes: "" };
 }
 
 // 一条日程（的某一次：start / end 是那一次的）→ 表单
@@ -47,6 +48,7 @@ export function draftOf(event: CalendarEvent, start: string, end: string): Event
     alerts: [...event.alerts],
     alertTerminal: event.alert_terminal,
     alertPhone: event.alert_phone,
+    important: event.important ?? false, // 以前的服务端没有这一项
     location: event.location,
     notes: event.notes,
   };
@@ -63,6 +65,7 @@ export function inputOf(draft: EventDraft): EventInput {
     alerts: draft.alerts ?? [],
     alert_terminal: draft.alertTerminal,
     alert_phone: draft.alertPhone,
+    important: draft.important,
     location: draft.location.trim(),
     notes: draft.notes.trim(),
   };
@@ -93,6 +96,7 @@ export function EventForm({
   const alertLabel = useAlertLabel();
   const options = useClientConfig((state) => state.config?.calendar_alert_options) ?? []; // 补空要在选择器外面：每次给一个新的空数组，React 会一直重画
   const defaults = useClientConfig((state) => state.config?.calendar_defaults);
+  const importantNote = useClientConfig((state) => state.config?.calendar_important_note);
   const [draft, setDraft] = useState(initial);
   const [openedAt] = useState(() => Date.now());
   const set = (change: Partial<EventDraft>) => setDraft((current) => ({ ...current, ...change }));
@@ -182,6 +186,18 @@ export function EventForm({
             <Toggle on={draft.alertPhone} onChange={(alertPhone) => set({ alertPhone })} label={t("calendar.alertPhone")} />
           </div>
         </div>
+        {alerts.length > 0 && (
+          <div className="field">
+            <div className="between">
+              <span className="hstack">
+                <BellRing size={18} aria-hidden />
+                {t("calendar.important")}
+              </span>
+              <Toggle on={draft.important} onChange={(important) => set({ important })} label={t("calendar.important")} />
+            </div>
+            {importantNote && <span className="cap">{importantNote}</span>}
+          </div>
+        )}
         <Field label={t("calendar.form.location")} error={problems["/location"]}>
           <input className="input" value={draft.location} maxLength={2000} placeholder={t("calendar.form.optional")} onChange={(event) => set({ location: event.target.value })} />
         </Field>

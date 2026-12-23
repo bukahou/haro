@@ -11,6 +11,7 @@ import (
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/reminders"
 )
 
@@ -177,5 +178,58 @@ func TestCalendarOverHTTP(t *testing.T) {
 	}
 	if status, _ := f.call(t, "GET", "/api/v1/calendar/events/"+id, key, ""); status != 404 {
 		t.Errorf("删了以后：%d", status)
+	}
+}
+
+// 要紧：不写的不动（旧版 App 整条交回来不会去掉）；手机的提醒带着，家里也会说的那一次给同一个编号，只在手机响的没有。
+func TestImportantOverHTTP(t *testing.T) {
+	f := newChatFixture(t)
+	events, err := calendar.OpenStore(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = events.Close() })
+	service := calendar.NewService(events, calendar.Options{Location: time.UTC, Logger: quietLogger})
+	handler, err := NewHandler(t.Context(), Options{Accounts: f.store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
+		ProfileMaxChars: 100, Calendar: service, Logger: quietLogger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	f.server = server
+	key, start := f.adminKey.AccessToken, time.Now().UTC().Truncate(time.Hour).Add(24*time.Hour)
+	send := func(method, path, title, more string) map[string]any {
+		t.Helper()
+		status, body := f.call(t, method, path, key, fmt.Sprintf(`{"title":%q,"start":%q,"end":%q,"all_day":false,"alerts":[600],"alert_phone":true%s}`,
+			title, start.Format(time.RFC3339), start.Format(time.RFC3339), more))
+		if status/100 != 2 {
+			t.Fatalf("%s %s：%d %v", method, path, status, body)
+		}
+		return body
+	}
+	pills := send("POST", "/api/v1/calendar/events", "吃药", `,"alert_terminal":true,"important":true`)
+	id := pills["event_id"].(string)
+	if kept := send("PATCH", "/api/v1/calendar/events/"+id, "吃两种药", `,"alert_terminal":true`); pills["important"] != true || kept["important"] != true || kept["title"] != "吃两种药" {
+		t.Errorf("没写要不要紧的不动：%v", kept)
+	}
+	if plain := send("POST", "/api/v1/calendar/events", "只在手机响", `,"alert_terminal":false`); plain["important"] != false {
+		t.Errorf("没写的不算要紧：%v", plain)
+	}
+	alerts := f.list(t, "/api/v1/calendar/alerts?until="+url.QueryEscape(start.Format(time.RFC3339)), "zh")
+	if len(alerts) != 2 {
+		t.Fatalf("手机的提醒：%v", alerts)
+	}
+	for _, alert := range alerts {
+		want := any(nil)
+		if alert["event_id"] == id {
+			want = outreach.ReminderMessage(id, 10*time.Minute, start.Add(-10*time.Minute)).ID
+		}
+		if alert["outreach_id"] != want || alert["important"] != (alert["event_id"] == id) {
+			t.Errorf("手机的提醒：%v", alert)
+		}
+	}
+	if changed := send("PATCH", "/api/v1/calendar/events/"+id, "吃两种药", `,"alert_terminal":true,"important":false`); changed["important"] != false {
+		t.Errorf("改成不要紧：%v", changed)
 	}
 }

@@ -10,18 +10,21 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/telemetry"
 )
 
 // 催：到期那天还没办的事（明天一早就到期的，前一天晚上先说），几件并成一句说出来（internal/todos 实现 Nags）。什么时候催、催谁、说什么由它每次现算，这里没有存着的
 // 一条提醒；怎么说出来和提醒一样：同一个调度循环、同一个 Announcer（只在本人账号的终端上，没有音箱的不算，正说着话的等一等），
-// 到点后 CatchUpWindow 以内终端连上就补说，说过了写不进库的只补写。过了那半小时就算了：不记成错过（清单、情况说明里一直有）。
+// 到点后 CatchUpWindow 以内终端连上就补说，说过了写不进库的只补写。过了那半小时家里就不说了，只放进主对话：不记成错过（清单、情况说明里一直有）。
 
 // Nags 是要办的（internal/todos 实现）。
 type Nags interface {
 	// DueNags 是 now 时该催、还没催过的：到了点、在 CatchUpWindow 以内，一个人最多一次。
 	DueNags(ctx context.Context, now time.Time) ([]Nag, error)
+	// MissedNags 是今天到了点、过了 CatchUpWindow 还没催成的，一个人最多一次。
+	MissedNags(ctx context.Context, now time.Time) ([]Nag, error)
 	// NextNag 是 after 之后（不含）最早可能要催的时候；不催的返回 false。
 	NextNag(after time.Time) (time.Time, bool)
 	// NagLine 是这一次现在说的话；都办完了、删了，过了那天的，话是空的（不用说了）。
@@ -38,21 +41,17 @@ type Nag struct {
 
 // nagDesk 是催说到哪了：和提醒的 inFlight、waiting、unrecorded 是同样的意思，按人和时刻记。
 type nagDesk struct {
-	mu     sync.Mutex
-	source Nags // nil = 没接
-	// hasTerminal 判断这个人的账号名下有没有终端；nil = 都算有
-	hasTerminal func(person string) bool
-	inFlight    map[Nag]bool
-	waiting     map[Nag]bool
-	unrecorded  map[Nag]time.Time // 说过了、还没写进库的 → 什么时候说的
+	mu         sync.Mutex
+	source     Nags // nil = 没接
+	inFlight   map[Nag]bool
+	waiting    map[Nag]bool
+	unrecorded map[Nag]time.Time // 说过了、还没写进库的 → 什么时候说的
 }
 
-// UseNags 接上要办的：到期那天没办的按它说的时候催。hasTerminal 判断这个人的账号名下有没有终端：没有的（只用 App）家里没处说，
-// 手机自己会响，不去试；nil = 都算有。Run 之前调用。
-func (s *Scheduler) UseNags(nags Nags, hasTerminal func(person string) bool) {
+// UseNags 接上要办的：到期那天没办的按它说的时候催。Run 之前调用。
+func (s *Scheduler) UseNags(nags Nags) {
 	s.nags.mu.Lock()
 	defer s.nags.mu.Unlock()
-	s.nags.hasTerminal = hasTerminal
 	s.nags.source, s.nags.inFlight, s.nags.waiting, s.nags.unrecorded = nags, map[Nag]bool{}, map[Nag]bool{}, map[Nag]time.Time{}
 }
 
@@ -108,10 +107,6 @@ func (s *Scheduler) handleNags(ctx context.Context) time.Duration {
 		retry = true
 	}
 	for _, nag := range due {
-		if has := s.nags.hasTerminal; has != nil && !has(nag.Person) { // 半小时以内配上了、连上来时会被叫醒，再看一遍
-			s.logger.Debug("名下没有终端：家里不催，手机上有", "person", nag.Person, "due", nag.At.In(s.location))
-			continue
-		}
 		if s.nags.begin(nag) && !s.announceNag(nag) {
 			retry = true
 		}
@@ -126,16 +121,50 @@ func (s *Scheduler) handleNags(ctx context.Context) time.Duration {
 	return sleep
 }
 
-// announceNag 把这一次交给 Announcer（话到真的开口时才定）；交不出去返回 false，之后再试。
-func (s *Scheduler) announceNag(nag Nag) bool {
+// nagAnnouncement 是这一次要告诉他的：话到真的要说时才定。
+func (s *Scheduler) nagAnnouncement(nag Nag) brain.Announcement {
 	latest := func() (brain.AnnouncementLine, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 		defer cancel()
 		return s.nags.source.NagLine(ctx, nag)
 	}
-	if s.announcer.Announce(brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: nag.Person, Latest: latest,
-		Note: "到点的催办：下面这句是 haro 自己说出来的（到期了、明天一早就到期的，还没打勾的事），不是在回答主人。",
-		Done: func(outcome brain.AnnouncementOutcome) { s.nagFinished(nag, outcome) }}) {
+	return brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: nag.Person, Latest: latest, Outreach: outreach.TodoMessage(nag.At),
+		About: "到点的催办（到期了、明天一早就到期的，还没打勾的事）",
+		Note:  "到点的催办：下面这句是 haro 自己说出来的（到期了、明天一早就到期的，还没打勾的事），不是在回答主人。",
+		Done:  func(outcome brain.AnnouncementOutcome) { s.nagFinished(nag, outcome) }}
+}
+
+// missedNags 是过了半小时还没催成的：放进主对话，记成催过了；没问到返回 false。
+func (s *Scheduler) missedNags(ctx context.Context) ([]missedPost, bool) {
+	if s.nags.source == nil {
+		return nil, true
+	}
+	missed, err := s.nags.source.MissedNags(ctx, s.now())
+	if err != nil {
+		s.logger.Warn("看有没有没催成的失败：过一会儿再看", "err", err)
+		return nil, false
+	}
+	var posts []missedPost
+	for _, nag := range missed {
+		if !s.nags.begin(nag) {
+			continue
+		}
+		posts = append(posts, missedPost{due: nag.At, post: func() bool {
+			if s.poster.PostMissed(s.nagAnnouncement(nag), nag.At) {
+				return true
+			}
+			s.nags.mu.Lock()
+			delete(s.nags.inFlight, nag)
+			s.nags.mu.Unlock()
+			return false
+		}})
+	}
+	return posts, true
+}
+
+// announceNag 把这一次交给 Announcer；交不出去返回 false，之后再试。
+func (s *Scheduler) announceNag(nag Nag) bool {
+	if s.announcer.Announce(s.nagAnnouncement(nag)) {
 		return true
 	}
 	if s.nags.undelivered(nag) {
@@ -152,7 +181,7 @@ func (s *Scheduler) nagFinished(nag Nag, outcome brain.AnnouncementOutcome) {
 	} else {
 		defer s.Poke()
 	}
-	now, spokenNow := s.now(), outcome == brain.AnnouncementSpoken || outcome == brain.AnnouncementChimed
+	now, spokenNow := s.now(), outcome != brain.AnnouncementDropped && outcome != brain.AnnouncementMoot
 	var err error
 	if spokenNow {
 		ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
@@ -178,6 +207,10 @@ func (s *Scheduler) nagFinished(nag Nag, outcome brain.AnnouncementOutcome) {
 		return
 	case err != nil:
 		s.logger.Error("记下催过了失败：之后补写", "person", nag.Person, "retry", s.retry, "err", err)
+	}
+	if outcome == brain.AnnouncementPosted {
+		s.logger.Info("催没出声，放进了主对话", "person", nag.Person, "due", nag.At.In(s.location))
+		return
 	}
 	nagsSpoken.Add(context.Background(), 1, metric.WithAttributes(attribute.Bool("haro.reminder.chimed", outcome == brain.AnnouncementChimed),
 		attribute.Bool("haro.reminder.caught_up", caughtUp)))

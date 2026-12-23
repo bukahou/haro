@@ -15,6 +15,7 @@ import { confirmDialog, showToast } from "@/components/overlay";
 import { Button, Card, Empty, Failure, Field, IconButton, Loading, Note, Page, SecTitle, Tag, Toggle, type TagTone } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
+import { useClientConfig } from "@/stores/clientConfig";
 
 const loadConnectors = () => listConnectors();
 
@@ -66,6 +67,11 @@ function ConnectorCard({ connector, reload }: { connector: Connector; reload: ()
           </div>
           <div className="cap mt-0.5 break-all">{connector.url}</div>
           {connector.connected_at && <div className="cap">{t("connectedAt", { time: time.relative(connector.connected_at) })}</div>}
+          {connector.last_used_at ? (
+            <div className="cap">{t("lastUsed", { time: time.relative(connector.last_used_at), tool: connector.last_used_tool ?? "" })}</div>
+          ) : (
+            connector.connected_at && <div className="cap">{t("neverUsed")}</div>
+          )}
         </div>
         <IconButton
           icon={Trash2}
@@ -143,14 +149,17 @@ function PresetRow({ preset, onAdd, busy }: { preset: ConnectorPreset; onAdd: ()
   );
 }
 
-function AddPanel({ presets, reload }: { presets: ConnectorPreset[]; reload: () => void }) {
+function AddPanel({ presets, connected, reload }: { presets: ConnectorPreset[]; connected: number; reload: () => void }) {
   const t = useTranslations("connectors");
+  const max = useClientConfig((state) => state.config?.limits.connectors_max);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [urlError, setUrlError] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null); // 没加上的原因（接满了、对方连不上……），服务端写好的
   const add = async (input: { preset?: string; url?: string }) => {
     setBusy(true);
     setUrlError(null);
+    setRefusal(null);
     try {
       const started = await addConnector({ ...input, client: "web" });
       if (started.authorize_url) {
@@ -165,7 +174,8 @@ function AddPanel({ presets, reload }: { presets: ConnectorPreset[]; reload: () 
       if (input.url !== undefined && fields["/url"]) {
         setUrlError(fields["/url"]);
       } else {
-        showToast(problemMessage(failure));
+        setRefusal(problemMessage(failure));
+        reload(); // 接满了的：多半是在别处接的，这里的清单也重新读
       }
     } finally {
       setBusy(false);
@@ -174,6 +184,12 @@ function AddPanel({ presets, reload }: { presets: ConnectorPreset[]; reload: () 
   return (
     <>
       <SecTitle>{t("addTitle")}</SecTitle>
+      {max !== undefined && <p className="cap mb-2 px-1">{t("counted", { count: connected, max })}</p>}
+      {refusal && (
+        <div className="mb-3" role="alert">
+          <Failure message={refusal} />
+        </div>
+      )}
       {presets.length > 0 && (
         <div className="group">
           {presets.map((preset) => (
@@ -234,7 +250,7 @@ function ConnectorsPanel() {
               ))}
             </div>
           )}
-          <AddPanel presets={data.presets} reload={reload} />
+          <AddPanel presets={data.presets} connected={data.connectors.length} reload={reload} />
         </>
       )}
     </Page>

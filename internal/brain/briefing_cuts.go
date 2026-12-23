@@ -12,17 +12,17 @@ const MaxBriefingCuts = 2
 
 // BriefingCuts 按编号记「附上这件事的那一轮被主人打断了」几次。只在内存里：服务端重启后从头算（最多多说一次）。
 // 零值可以直接用；可以并发调用。
-type BriefingCuts struct {
+type BriefingCuts[ID comparable] struct {
 	mu     sync.Mutex
-	counts map[int64]int
+	counts map[ID]int
 }
 
 // Add 记下这几件事又被打断了一次（Briefing.Interrupted 里调用）。
-func (c *BriefingCuts) Add(ids []int64) {
+func (c *BriefingCuts[ID]) Add(ids []ID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.counts == nil {
-		c.counts = map[int64]int{}
+		c.counts = map[ID]int{}
 	}
 	for _, id := range ids {
 		c.counts[id]++
@@ -30,17 +30,17 @@ func (c *BriefingCuts) Add(ids []int64) {
 }
 
 // Count 是这件事被打断了几次。
-func (c *BriefingCuts) Count(id int64) int {
+func (c *BriefingCuts[ID]) Count(id ID) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.counts[id]
 }
 
 // Exhausted：这件事被打断到上限了，当告诉过了。
-func (c *BriefingCuts) Exhausted(id int64) bool { return c.Count(id) >= MaxBriefingCuts }
+func (c *BriefingCuts[ID]) Exhausted(id ID) bool { return c.Count(id) >= MaxBriefingCuts }
 
 // Forget 告诉过了（或不用再附上了）：不再记它。
-func (c *BriefingCuts) Forget(ids []int64) {
+func (c *BriefingCuts[ID]) Forget(ids []ID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, id := range ids {

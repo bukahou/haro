@@ -15,9 +15,11 @@ import (
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/todos"
@@ -169,8 +171,8 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 			ReceiptKeepDays:  int(expenses.ReceiptRetention / (24 * time.Hour)),
 			ReceiptMaxImages: expenses.MaxImages,
 			MessageMaxChars:  maxMessageRunes, NoteMaxChars: memory.MaxContentRunes, MessageMaxAttachments: new(brain.MaxPictures),
-			ResearchConditionMaxChars: new(research.MaxConditionRunes),
-			TodoTitleMaxChars:         todos.MaxTitleRunes, TodoNotesMaxChars: todos.MaxNotesRunes,
+			ResearchConditionMaxChars: new(research.MaxConditionRunes), ConnectorsMax: new(connectors.MaxPerPerson),
+			TodoTitleMaxChars: todos.MaxTitleRunes, TodoNotesMaxChars: todos.MaxNotesRunes,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
 		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{
 			Connectors: s.opts.Connectors != nil || s.closed(appapi.UnavailableFeatureConnectors)}, Todos: s.todoSettings(ctx)}
@@ -186,6 +188,7 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 		timed, allDay := s.opts.Calendar.DefaultAlertLeads()
 		config.CalendarDefaults = &appapi.CalendarDefaults{TimedAlerts: []int{int(timed.Seconds())}, AllDayAlerts: []int{int(allDay.Seconds())},
 			ShortNoticeSeconds: int(timed.Seconds()), ShortNoticeAlerts: []int{0}}
+		config.CalendarImportantNote = optional(s.texts.say(s.languageOf(ctx), "calendar.important_note", map[string]string{"minutes": strconv.Itoa(int(outreach.AnswerWait / time.Minute))}))
 	}
 	if quiet := s.opts.QuietHours; quiet != nil {
 		start, end := clockText(quiet.Start), clockText(quiet.End)
@@ -349,6 +352,16 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 		}{OverdueErasures: overdue, PendingAccounts: pending, PendingTerminals: terminals}
 	}
 	overview.Pending.Total, overview.Pending.Partial = s.pendingTotal(ctx, account)
+	if s.opts.Outreach != nil {
+		unseen, unconfirmed, err := s.opts.Outreach.CountOutreach(ctx, account.OwnerPerson)
+		if err != nil {
+			return s.internalError(ctx, "数没看过的「找你」", err), nil
+		}
+		overview.Outreach = &struct {
+			Unconfirmed int `json:"unconfirmed"`
+			Unseen      int `json:"unseen"`
+		}{Unseen: unseen, Unconfirmed: unconfirmed}
+	}
 	if s.opts.Todos != nil {
 		open, today, overdue, err := s.todoCounts(ctx, account.OwnerPerson)
 		if err != nil {

@@ -40,6 +40,14 @@ export function useTimeFormat() {
       iso ? format.dateTime(new Date(iso), { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—",
     // 相对于现在（「5 分钟前」）：现在要显式给，不让 next-intl 自己猜
     relative: (iso: string | null | undefined) => (iso ? format.relativeTime(new Date(iso), new Date()) : "—"),
+    // 什么时候的事：今天的只写时刻，别的带日期（不是今年的带年份）
+    moment: (iso: string | null | undefined) => {
+      if (!iso) return "—";
+      const at = new Date(iso);
+      const now = new Date();
+      const day = startOfDay(at) === startOfDay(now) ? {} : ({ ...(at.getFullYear() !== now.getFullYear() && { year: "numeric" }), month: "numeric", day: "numeric" } as const);
+      return format.dateTime(at, { ...day, hour: "2-digit", minute: "2-digit" });
+    },
     // 列表里的短时间：今天的只写时刻，一周内写星期，更早的写日期
     short: (iso: string | null | undefined) => {
       if (!iso) return "";

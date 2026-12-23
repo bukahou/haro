@@ -50,7 +50,7 @@ func (d ReminderDesk) Set(ctx context.Context, person string, request reminders.
 	if err != nil {
 		return reminders.Reminder{}, err
 	}
-	event.FromOutside = request.FromOutside
+	event.FromOutside, event.Important = request.FromOutside, request.Important
 	event.Language = brain.LanguageFrom(ctx) // 之后在 App 里给它加了提前的提醒时用
 	change, err := d.Calendar.save(ctx, person, changes.ActionCreated, event, Scope{}, nil, event)
 	if err != nil {
@@ -97,7 +97,7 @@ func (d ReminderDesk) armedAt(ctx context.Context, event Event, lead time.Durati
 	}
 	for _, reminder := range armed {
 		if reminder.Lead == lead && reminder.Active() {
-			reminder.Rule, reminder.FromOutside = event.Rule, event.FromOutside
+			reminder.Rule, reminder.FromOutside, reminder.Important = event.Rule, event.FromOutside, event.Important
 			return reminder, nil
 		}
 	}
@@ -120,6 +120,7 @@ func (d ReminderDesk) List(ctx context.Context, person string, withCancelled boo
 				return reminders.Listing{}, err
 			}
 			list[i].Rule, list[i].OfEvent, list[i].FromOutside = event.Rule, err == nil && event.Origin != OriginReminder, event.FromOutside
+			list[i].Important = event.Important
 		}
 	}
 	return listing, nil
@@ -183,7 +184,7 @@ func (d ReminderDesk) editing(ctx context.Context, person string, id int64, edit
 	case !reminder.Active():
 		return reminderEdit{}, ErrReminderEnded
 	}
-	patch := Patch{Title: edit.Text, Rule: edit.Rule, FromOutside: edit.FromOutside}
+	patch := Patch{Title: edit.Text, Rule: edit.Rule, Important: edit.Important, FromOutside: edit.FromOutside}
 	if !edit.At.IsZero() {
 		planned, err := d.Scheduler.Prepare(reminders.Request{Text: event.Title, At: edit.At}) // 在将来、不太远
 		if err != nil {
@@ -210,7 +211,7 @@ func (d ReminderDesk) Cancel(ctx context.Context, person string, id int64) (remi
 	if err != nil {
 		return reminder, err
 	}
-	reminder.FromOutside = event.FromOutside
+	reminder.FromOutside, reminder.Important = event.FromOutside, event.Important
 	now, action := d.Calendar.now().UTC().Truncate(time.Second), changes.ActionUpdated // 挂在别的日程上的：算改那条日程
 	event.UpdatedAt = now
 	if event.Origin == OriginReminder {

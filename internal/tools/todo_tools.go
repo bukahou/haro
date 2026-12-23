@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,7 +56,7 @@ const (
 
 // TodoTools 是要办的五个工具：查、加、改（看过别人写的内容时先问）、打勾和取消打勾（改得回来；看过别人写的内容、一下子又很多件时才问，见
 // AddBatchTool）、删（能找回，有时要先问主人，见 AddRemovalTool）。日程、提醒、要办的、记住的怎么分写在加的说明里，由模型判断。
-// nagClocks 是到期那天几点催（todos.Service.NagClocks）；空 = 不催。
+// nagClocks 是平常到期那天几点催（todos.Service.NagClocks，按服务端默认的安静时段）；空 = 不催。自己改过安静时段的那家由 TodoNagNote 补一句。
 func TodoTools(desk TodoDesk, nagClocks []time.Duration, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "todos")
 	nagNote := nagNoteFor(nagClocks)
@@ -152,6 +153,21 @@ func TodoTools(desk TodoDesk, nagClocks []time.Duration, logger *slog.Logger) Bu
 				}
 				return out, nil
 			})
+	}
+}
+
+// TodoNagNote 给自己改过安静时段的那家在加的说明后面补一句实际几点提醒；和平常（usual）一样的不补：说明、提示词缓存都不变。
+// clocks 是这个人那家到期那天几点催。
+func TodoNagNote(usual []time.Duration, clocks func(person string) []time.Duration) Personalizer {
+	return func(_ context.Context, person string) (string, error) {
+		his := clocks(person)
+		switch {
+		case slices.Equal(usual, his):
+			return "", nil
+		case len(his) == 0:
+			return "他家的安静时段盖住了上面说的钟点：到期那天你不会自己提醒他，问他要不要另定一个提醒。", nil
+		}
+		return "他家的安静时段不一样，上面说的钟点换成这样：" + nagNoteFor(his), nil
 	}
 }
 
