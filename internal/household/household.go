@@ -100,9 +100,9 @@ func (s *Service) noteOverrides() {
 	}
 }
 
-// resolve 找出这个人属于哪个账号、是不是账号本人。终端上声纹认出的别的名字（家里人）归管理员账号、不算本人
+// AccountOf 找出这个人属于哪个账号、是不是账号本人。终端上声纹认出的别的名字（家里人）归管理员账号、不算本人
 // （终端现在都归管理员）；没有管理员时 accountID 为空（只用服务端的配置）。
-func (s *Service) resolve(person string) (accountID string, owner bool) {
+func (s *Service) AccountOf(person string) (accountID string, owner bool) {
 	switch {
 	case s.admin.AccountID != "" && person == s.admin.OwnerPerson:
 		return s.admin.AccountID, true
@@ -132,7 +132,7 @@ func (s *Service) prepare(accountID string, saved accounts.AccountProfile) prepa
 
 // Profile 实现 brain.ProfileSource：这个人所在账号的「全家」资料 + 是本人时本人的那份。
 func (s *Service) Profile(person string) string {
-	accountID, owner := s.resolve(person)
+	accountID, owner := s.AccountOf(person)
 	s.mu.RLock()
 	prepared, saved := s.prepared[accountID]
 	s.mu.RUnlock()

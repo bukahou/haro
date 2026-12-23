@@ -14,7 +14,7 @@ import (
 
 // savedHome 是这个人所在账号在 App 里设过的家；没设过时 ok = false。
 func (s *Service) savedHome(person string) (accountID string, home accounts.AccountHome, ok bool) {
-	accountID, _ = s.resolve(person)
+	accountID, _ = s.AccountOf(person)
 	s.mu.RLock()
 	home, ok = s.homes[accountID]
 	s.mu.RUnlock()
