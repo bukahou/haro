@@ -48,6 +48,7 @@ import (
 	"github.com/bukahou/haro/internal/todos"
 	"github.com/bukahou/haro/internal/tools"
 	"github.com/bukahou/haro/internal/vision"
+	"github.com/bukahou/haro/internal/watches"
 	"github.com/bukahou/haro/internal/weather"
 )
 
@@ -189,7 +190,7 @@ func connectServices(ctx context.Context, settings config.ServerSettings, logger
 		return deps, err
 	}
 	currency := settings.Currency()
-	limits := spending.Limits{Currency: currency, ResearchDaily: money.Of(settings.ResearchDailyCap, currency),
+	limits := spending.Limits{Currency: currency, ResearchDaily: money.Of(settings.ResearchDailyCap, currency), WatchDaily: money.Of(settings.WatchDailyCap, currency),
 		Monthly: money.Of(settings.MonthlyCap, currency), SearchDailyCredits: settings.SearchDailyCredits,
 		WarnRatio: spending.DefaultWarnRatio, MonthlyRaise: money.Of(settings.MonthlyRaise, currency)}
 	if settings.HardLLMModel != "" {
@@ -198,7 +199,7 @@ func connectServices(ctx context.Context, settings config.ServerSettings, logger
 	deps.guard, deps.rates = spending.NewGuard(deps.ledger, limits, rates, logger), rates
 	deps.hard = spending.NewHardTier(deps.guard, settings.HardLLMModel != "" && deps.pricing.Knows(settings.HardLLMModel))
 	logger.Info("费用上限（默认货币；账本按原始币种记，判断时按参考汇率换算）", "currency", currency,
-		"research_daily", limits.ResearchDaily.String(), "monthly", limits.Monthly.String(), "hard_monthly", limits.HardMonthly.String(), "search_daily_credits", settings.SearchDailyCredits)
+		"research_daily", limits.ResearchDaily.String(), "watch_daily", limits.WatchDaily.String(), "monthly", limits.Monthly.String(), "hard_monthly", limits.HardMonthly.String(), "search_daily_credits", settings.SearchDailyCredits)
 	if deps.conversations, err = openConversationStore(ctx, settings, shutdown); err != nil {
 		return deps, err
 	}
@@ -224,6 +225,7 @@ type tooling struct {
 	places       *weather.OpenMeteoClient // 搜地名（App 设家的位置用）；天气那组工具关着时为 nil
 	calendar     *calendar.Service        // 日历；提醒那组工具关着时为 nil
 	todos        *todos.Service           // 要办的；提醒那组工具关着时为 nil
+	watches      *watches.Service         // 盯着的；那组工具关着时为 nil
 	reminders    *reminders.Scheduler     // 提醒的调度；提醒那组工具关着时为 nil
 	reach        *outreach.Service        // 走哪条路去找主人：提醒、催、调查查完了都经它
 	preferences  *outreach.Settings       // 每个账号怎么找他（安静时段、每一类走哪条路）
@@ -373,7 +375,17 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 	if err := openBriefings(ctx, settings, deps, &kit, forecaster, logger, shutdown); err != nil {
 		return kit, err
 	}
-	if deps.accounts.store != nil && (kit.todos != nil || kit.research != nil) { // 没有账号库的改了没处存；一样会来找他的都没开，也不用给
+	if settings.ToolGroupOn(config.ToolGroupWatches) {
+		if err := openWatches(ctx, settings, newAgentAssembly(settings, catalog, deps, logger), deps, &kit, forecaster, logger, shutdown); err != nil {
+			return kit, err
+		}
+		var places tools.PlaceFinder // 没开天气时是 nil 接口
+		if kit.places != nil {
+			places = kit.places
+		}
+		builtins = append(builtins, tools.WatchTools(kit.watches, places, settings.WeatherGeocodingLanguage, time.Local, logger))
+	}
+	if deps.accounts.store != nil && (kit.todos != nil || kit.research != nil || kit.watches != nil) { // 没有账号库的改了没处存；一样会来找他的都没开，也不用给
 		var ringing tools.RingingReminders
 		if kit.reminders != nil {
 			ringing = kit.reminders
@@ -425,6 +437,9 @@ func (kit tooling) appChangeSources() []changes.Source {
 	}
 	if kit.todos != nil {
 		sources = append(sources, kit.todos)
+	}
+	if kit.watches != nil {
+		sources = append(sources, kit.watches)
 	}
 	if kit.memory != nil {
 		sources = append(sources, kit.memory)
@@ -525,6 +540,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		connectOutreach(kit.reach, components.Conversations, deps.conversations, shutdown)
 	}
 	startBriefings(ctx, kit, &components, shutdown)
+	startWatches(ctx, deps.cleanupHold, kit, shutdown)
 	if deps.conversations != nil { // 等主人确认的操作存进对话库：发版、重启以后还能点
 		if err := components.Conversations.KeepConfirmationsIn(deps.conversations); err != nil {
 			return brain.Components{}, options, brainExtras{}, err

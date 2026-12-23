@@ -20,12 +20,15 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.34.0
+ * OpenAPI spec version: 0.35.0
  */
 import type { SpendingTodayResearch } from './spendingTodayResearch';
 import type { SpendingTodaySearch } from './spendingTodaySearch';
+import type { SpendingTodayWatch } from './spendingTodayWatch';
 
 export type SpendingToday = {
   research: SpendingTodayResearch;
+  /** 盯着的（0.35.0）；写法同 research。没开盯着的服务端没有这一项 */
+  watch?: SpendingTodayWatch;
   search: SpendingTodaySearch;
 };

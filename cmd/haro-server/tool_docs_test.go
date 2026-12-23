@@ -160,7 +160,8 @@ func TestToolsMarkOutsideContent(t *testing.T) {
 		research.StatusTool: brain.OutsideAlways, tools.ListCalendarTool: brain.OutsideSometimes, tools.AddCalendarEventTool: brain.OutsideSometimes,
 		tools.UpdateCalendarEventTool: brain.OutsideSometimes, tools.RecallTool: brain.OutsideSometimes, tools.ListRemindersTool: brain.OutsideSometimes,
 		tools.FindExpensesTool: brain.OutsideSometimes, tools.ListChangesTool: brain.OutsideSometimes,
-		tools.ListTodosTool: brain.OutsideSometimes}
+		tools.ListTodosTool: brain.OutsideSometimes, tools.WatchForTool: brain.OutsideSometimes, tools.ListWatchesTool: brain.OutsideSometimes, // 网页上看到的字
+		tools.ChangeWatchTool: brain.OutsideSometimes}
 	for _, spec := range fullTooling(t).toolbox.Specs() {
 		if spec.Outside != want[spec.Name] {
 			t.Errorf("%s 标的是 %q，应是 %q", spec.Name, spec.Outside, want[spec.Name])

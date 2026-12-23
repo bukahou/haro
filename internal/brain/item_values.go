@@ -20,6 +20,8 @@ type ItemValue struct {
 	Alerts *ItemAlerts  `json:"alerts,omitempty"`
 	Amount money.Amount `json:"amount,omitzero"`
 	Count  int          `json:"count,omitempty"` // 几样东西（明细、图片）：只说一共几样
+	// EveryHours：几小时一次（盯着的多久看一次）
+	EveryHours int `json:"every_hours,omitempty"`
 }
 
 // IsZero 判断是不是「没有」。
@@ -90,8 +92,20 @@ func (p Phrases) valueText(language string, value ItemValue, limit int) string {
 		return p.Say(language, PhraseItemAmount, map[string]string{"amount": value.Amount.Rounded(), PhraseCurrency: value.Amount.Currency})
 	case value.Count > 0:
 		return p.Say(language, PhraseItemCount, map[string]string{"count": strconv.Itoa(value.Count)})
+	case value.EveryHours > 0:
+		return p.everyHoursText(language, value.EveryHours)
 	}
 	return ""
+}
+
+func (p Phrases) everyHoursText(language string, hours int) string {
+	switch hours {
+	case 1:
+		return p.Say(language, PhraseWatchEveryHour, nil)
+	case 24:
+		return p.Say(language, PhraseWatchEveryDay, nil)
+	}
+	return p.Say(language, PhraseWatchEveryHours, map[string]string{"count": strconv.Itoa(hours)})
 }
 
 // TimeText 是从什么时候到什么时候（当地时间；全天的只有日期）：同一天的只写一次日期。

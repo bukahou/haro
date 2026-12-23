@@ -143,6 +143,7 @@ const DefaultWarnRatio = 0.8
 type Limits struct {
 	Currency           string       // 默认货币（ISO 4217）：上限、念给主人的金额都用它
 	ResearchDaily      money.Amount // 后台调查每天最多花多少
+	WatchDaily         money.Amount // 盯着的每天最多花多少
 	Monthly            money.Amount // 每月总费用上限：大模型 + 搜索，不分用途合计
 	SearchDailyCredits int          // 搜索积分每天最多用多少（默认封在 Tavily 免费额度内：每月 1,000 ≈ 每天 30）
 	// HardMonthly 是难题那一档每月最多花多少（算在 Monthly 里；口头提高月上限不提高它）；0 = 没有这一档
@@ -298,13 +299,23 @@ func (g *Guard) inDefault(sum money.Sum) (money.Amount, error) {
 
 // AllowResearch 判断今天还能不能派后台调查（以及调查进行中每一轮之前再判一次）。
 func (g *Guard) AllowResearch(ctx context.Context) error {
+	return g.allowDaily(ctx, PurposeResearch, g.limits.ResearchDaily, brain.PhraseOverResearchDaily, "今天的调查已经花了约 %s（上限 %s），明天再查吧。")
+}
+
+// AllowWatch 判断今天还能不能为盯着的问模型（每次问之前判一次）。
+func (g *Guard) AllowWatch(ctx context.Context) error {
+	return g.allowDaily(ctx, PurposeWatch, g.limits.WatchDaily, brain.PhraseOverWatchDaily, "今天盯着的已经花了约 %s（上限 %s），明天再看吧。")
+}
+
+// allowDaily 看月度上限和 purpose 今天的上限（所有账号一起；0 = 不限）。phrase 是到了以后念给主人的那句，message 是给日志、模型的（{花了多少} {上限}）。
+func (g *Guard) allowDaily(ctx context.Context, purpose Purpose, limit money.Amount, phrase, message string) error {
 	if err := g.allowMonthly(ctx); err != nil {
 		return err
 	}
-	if g.limits.ResearchDaily.Micros <= 0 {
+	if limit.Micros <= 0 {
 		return nil
 	}
-	totals, err := g.spentSince(ctx, g.startOfDay(), PurposeResearch)
+	totals, err := g.spentSince(ctx, g.startOfDay(), purpose)
 	if err != nil {
 		return err
 	}
@@ -312,9 +323,8 @@ func (g *Guard) AllowResearch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if spent.Micros >= g.limits.ResearchDaily.Micros {
-		return overBudget(brain.PhraseOverResearchDaily, "spent", spent.Rounded(), g.limits.ResearchDaily.Rounded(), g.limits.Currency,
-			"今天的调查已经花了约 %s（上限 %s），明天再查吧。", spent, g.limits.ResearchDaily)
+	if spent.Micros >= limit.Micros {
+		return overBudget(phrase, "spent", spent.Rounded(), limit.Rounded(), g.limits.Currency, message, spent, limit)
 	}
 	return nil
 }

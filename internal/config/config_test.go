@@ -423,6 +423,7 @@ func TestNumericSettingRanges(t *testing.T) {
 	}{
 		{"HARO_MONTHLY_CAP", func(s *ServerSettings) { s.MonthlyCap = -1 }},
 		{"HARO_RESEARCH_DAILY_CAP", func(s *ServerSettings) { s.ResearchDailyCap = -1 }},
+		{"HARO_WATCH_DAILY_CAP", func(s *ServerSettings) { s.WatchDailyCap = -1 }},
 		{"HARO_MONTHLY_RAISE", func(s *ServerSettings) { s.MonthlyRaise = -1 }},
 		{"HARO_OVER_BUDGET_DAILY_CALLS", func(s *ServerSettings) { s.OverBudgetDailyCalls = -1 }},
 		{"HARO_SEARCH_DAILY_CREDITS", func(s *ServerSettings) { s.SearchDailyCredits = -1 }},
@@ -491,6 +492,7 @@ func TestResearchReviewed(t *testing.T) {
 func TestZeroMeansUnlimitedOffOrDefault(t *testing.T) {
 	for name, change := range map[string]func(*ServerSettings){
 		"HARO_RESEARCH_DAILY_CAP（不限）":            func(s *ServerSettings) { s.ResearchDailyCap = 0 },
+		"HARO_WATCH_DAILY_CAP（不限）":               func(s *ServerSettings) { s.WatchDailyCap = 0 },
 		"HARO_SEARCH_DAILY_CREDITS（不限）":          func(s *ServerSettings) { s.SearchDailyCredits = 0 },
 		"HARO_SEARCH_CREDIT_USD（免费额度内）":          func(s *ServerSettings) { s.SearchCreditUSD = 0 },
 		"HARO_MONTHLY_RAISE（不能口头提高）":             func(s *ServerSettings) { s.MonthlyRaise = 0 },

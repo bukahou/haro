@@ -188,7 +188,8 @@ func (d *terminal) said() string {
 // occasion 是一件这一类的事；结果送进 results。
 func occasion(kind outreach.Kind, results chan<- brain.AnnouncementOutcome) brain.Announcement {
 	message := map[outreach.Kind]*brain.Outreach{outreach.KindReminder: outreach.ReminderMessage("ev1", 0, noon), outreach.KindTodo: outreach.TodoMessage(noon),
-		outreach.KindResearch: outreach.ResearchMessage(7), outreach.KindBriefing: outreach.BriefingMessage(noon, outreach.EditionMorning)}[kind]
+		outreach.KindResearch: outreach.ResearchMessage(7), outreach.KindBriefing: outreach.BriefingMessage(noon, outreach.EditionMorning),
+		outreach.KindWatch: outreach.WatchMessage(3, 9)}[kind]
 	return brain.Announcement{Person: "主人", Text: "该吃药了。", About: "到点提醒 #1", Note: "到点提醒 #1：说出来的", Outreach: message,
 		Done: func(outcome brain.AnnouncementOutcome) { results <- outcome }}
 }
@@ -241,7 +242,7 @@ func TestEveryWayOfReachingTheOwner(t *testing.T) {
 						}
 						results := make(chan brain.AnnouncementOutcome, 1)
 						asked := occasion(kind, results)
-						if kind == outreach.KindResearch { // 没有调度管着的：一直试到告诉成了；这里只等 0 秒
+						if kind == outreach.KindResearch || kind == outreach.KindWatch { // 没有调度管着的：一直试到告诉成了；这里只等 0 秒
 							h.reach.Tell(asked, route, time.Unix(h.now.Load(), 0))
 						} else {
 							h.choose(kind, route)

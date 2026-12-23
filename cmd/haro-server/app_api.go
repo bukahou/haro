@@ -188,6 +188,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	if kit.todos != nil {
 		options.Todos = kit.todos
 	}
+	if kit.watches != nil {
+		options.Watches = kit.watches
+	}
 	if sources := kit.appChangeSources(); len(sources) > 0 {
 		options.Changes = changes.NewBook(sources...)
 	}

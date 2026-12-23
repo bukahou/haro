@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/tools"
+	"github.com/bukahou/haro/internal/weather"
 )
 
 // removalCases 是每个能找回的删除、取消工具怎么造一次调用：先建一样东西，交回删它的参数。
@@ -36,11 +38,27 @@ var removalCases = map[string]func(t *testing.T, owner context.Context, kit tool
 		todo := mustCall(t, owner, kit, tools.AddTodoTool, map[string]any{"title": "交电费", "another": true, "due": "2099-01-01"})
 		return map[string]any{"ids": []any{dig(todo, "todo", "id")}}
 	},
+	tools.ChangeWatchTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		return map[string]any{"id": watchFor(t, owner, kit), "action": "delete"}
+	},
 	tools.UndoChangeTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any { // 撤销一次新增 = 删掉它
 		mustCall(t, owner, kit, tools.RememberTool, map[string]any{"content": "车停在 C3", "source": "model"})
 		latest := mustCall(t, owner, kit, tools.ListChangesTool, nil)["changes"].([]any)[0]
 		return map[string]any{"id": dig(latest, "id")}
 	},
+}
+
+// watchFor 盯一件（很久以后的天气：不用去查），返回编号。
+func watchFor(t *testing.T, owner context.Context, kit tooling) any {
+	t.Helper()
+	account, _ := kit.household.AccountOf("主人")
+	if _, err := kit.household.ReplaceHome(t.Context(), account, &weather.Place{Name: "大阪市", Latitude: 34.7, Longitude: 135.5}, ""); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().AddDate(0, 0, 40).Format(time.DateOnly)
+	created := mustCall(t, owner, kit, tools.WatchForTool, map[string]any{"what": "那天不下雨", "weather": map[string]any{"from": day, "to": day,
+		"conditions": []any{map[string]any{"metric": "rain_chance", "compare": "at_most", "number": 30}}}})
+	return dig(created, "watch", "id")
 }
 
 // askedChangeCases 是每个不删东西、但看过别人写的内容以后要先问的工具怎么造一次调用。
@@ -63,6 +81,9 @@ var askedChangeCases = map[string]func(t *testing.T, owner context.Context, kit 
 	tools.UpdateExpenseTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
 		return map[string]any{"id": removalCases[tools.DeleteExpenseTool](t, owner, kit)["id"], "amount": "3000"}
 	},
+	tools.ChangeWatchTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any { // 又能改又能删：两边都试
+		return map[string]any{"id": watchFor(t, owner, kit), "every_hours": 6}
+	},
 	tools.SetOutreachTool: func(*testing.T, context.Context, tooling) map[string]any {
 		return map[string]any{"kind": "reminder", "route": "app"}
 	},
@@ -75,6 +96,7 @@ var unaskedChanges = map[string]string{
 	tools.SetReminderTool:      "同上",
 	tools.AddTodoTool:          "同上",
 	tools.AddExpenseTool:       "同上",
+	tools.WatchForTool:         "同上；网址只能是主人给的、搜到的，花费每天有上限",
 	tools.FileReceiptTool:      "同上；只认主人自己发的图",
 	tools.RestoreMemoryTool:    "找回主人自己删掉的，不带来新的字",
 	tools.RestoreReminderTool:  "同上",
@@ -100,7 +122,13 @@ func TestEveryChangingToolIsClassified(t *testing.T) {
 			changing++
 		}
 	}
-	if want := len(unaskedChanges) + len(removalCases) + len(askedChangeCases) + len(batchTools); changing != want {
+	both := 0
+	for name := range removalCases {
+		if askedChangeCases[name] != nil {
+			both++
+		}
+	}
+	if want := len(unaskedChanges) + len(removalCases) + len(askedChangeCases) - both + len(batchTools); changing != want {
 		t.Errorf("会改东西的工具有 %d 个，这里写了 %d 个", changing, want)
 	}
 }
@@ -118,7 +146,7 @@ func TestRemovalToolsAskOnlyWhenNeeded(t *testing.T) {
 		if spec.RequiresConfirmation {
 			t.Errorf("%s 每次都要确认：自带的工具里应该没有", spec.Name)
 		}
-		if spec.MayRequireConfirmation && askedChangeCases[spec.Name] == nil && !slices.Contains(batchTools, spec.Name) {
+		if spec.MayRequireConfirmation && (askedChangeCases[spec.Name] == nil || removalCases[spec.Name] != nil) && !slices.Contains(batchTools, spec.Name) {
 			removals = append(removals, spec.Name)
 		}
 	}

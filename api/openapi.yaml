@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.34.0
+  version: 0.35.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -46,6 +46,8 @@ tags:
     description: 日历：haro 自己的日程和系统日历同步进来的
   - name: todos
     description: 要办的：做完打勾的事，可以有期限、可以重复
+  - name: watches
+    description: 盯着：一个网页、天气，有变化就告诉你（0.35.0）
   - name: expenses
     description: 记账：主人自己的账目（和 haro 自己的花费账本分开）
   - name: connectors
@@ -759,7 +761,7 @@ paths:
           in: query
           required: false
           description: |
-            客户端认得哪些后来加的（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件；
+            客户端认得哪些后来加的（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件，写了 `change_watch` 的才有盯着的（0.35.0）；
             写了 `sources` 的，流里才有 `sources` 事件（0.29.0）；写了 `thinking` 的，流里才有 `thinking` 事件（0.31.0）。
             别的几类的 `change` 事件不写也给。不认识的值忽略
           style: form
@@ -815,7 +817,7 @@ paths:
           in: query
           required: false
           description: |
-            客户端认得哪些后来加的改动卡片（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件。
+            客户端认得哪些后来加的改动卡片（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件，写了 `change_watch` 的才有盯着的（0.35.0）。
             别的几类的 `change` 事件不写也给。不认识的值忽略
           style: form
           explode: true
@@ -1833,6 +1835,150 @@ paths:
       responses:
         '204':
           description: 去掉了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/watches:
+    get:
+      tags: [watches]
+      operationId: listWatches
+      summary: 盯着的（正在盯的在前，停了的在后，一次给全），和新建、改的时候能选的几项
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 全部
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WatchList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [watches]
+      operationId: createWatch
+      summary: 盯一件（当场看一次：看不了的不建，写明原因）
+      description: |
+        服务端当场去看一次，平常几秒，最多一分钟左右（请求的超时要留够）。网页读不到、页面上找不到要盯的，回 400，`errors` 指到 `page.url` 或 `what`，
+        `detail` 是写好的一句原因，什么都没建。盯着的已经满了（`limits.watches_max`）、今天盯着的钱用完了、这会儿看不了的，回 409，`detail` 写明原因。
+        天气没有模型要问，超出预报范围的日子也能建：先盯着，进了预报范围再看。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WatchInput'
+      responses:
+        '201':
+          description: 盯上了，带着现在看到的值
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Watch'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/watches/{watchId}:
+    parameters:
+      - $ref: '#/components/parameters/WatchId'
+    get:
+      tags: [watches]
+      operationId: getWatch
+      summary: 盯着的一件
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这一件
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Watch'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [watches]
+      operationId: updateWatch
+      summary: 改、停、重开（只填要改的）
+      description: |
+        `paused: true` 停下，`paused: false` 重开：到期了、读不到停了的也是这样重开；已经过了到期日、又没一起写 `until` 的，从今天起照 `options.default_days` 再盯这么多天。
+        重开以后过一会儿就去看一次。改了盯什么（`what`、`page`、`weather`）的，当场再看一次，看不了的整个不改（错误的写法同 createWatch）。
+        能撤销（最近的改动里，`kind=watch`）。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WatchPatch'
+      responses:
+        '200':
+          description: 改好的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Watch'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [watches]
+      operationId: deleteWatch
+      summary: 不盯了，删掉；能找回（最近的改动里，kind=watch、action=deleted，用 undoChange）
+      responses:
+        '204':
+          description: 删了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/watches/{watchId}/checks:
+    parameters:
+      - $ref: '#/components/parameters/WatchId'
+    get:
+      tags: [watches]
+      operationId: listWatchChecks
+      summary: 每次看到了什么（新的在前，一页 page_size 条）
+      description: 没有变化的只留最近的几十条，第一次和有变化的一直留着。
+      parameters:
+        - name: before
+          in: query
+          required: false
+          description: 往前翻（上一页的 next_before）；不带 = 从最近一次开始
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - name: changed
+          in: query
+          required: false
+          description: true = 只要有变化的
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这一页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WatchCheckPage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -3196,6 +3342,7 @@ components:
         滤掉以后 `reply` 可以是空数组。不认识的值忽略，不回 400（App 可以比服务端新）。text / tool / research / confirmation 总是给。
         - `sources`：回答的出处（0.29.0）：`ReplyBlock.type` = sources 的一块，和文字块上的 `passages`
         - `change_todo`：要办的改动卡片（`ReplyBlock.type` 也是 change，`Change.kind` 是 todo）。和 `change` 各管各的：两样都要就都写
+        - `change_watch`：盯着的改动卡片（0.35.0）：`ReplyBlock.type` 也是 change，`Change.kind` 是 watch。同样各管各的
         - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
         - `outreach`：haro 找你的消息（0.33.0）：`ReplyBlock.type` = outreach 的一块（`Outreach`），排在那一轮的文字前面。没写时那一轮只有文字
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
@@ -3217,6 +3364,13 @@ components:
         maxLength: 64
     NoteId:
       name: noteId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+    WatchId:
+      name: watchId
       in: path
       required: true
       schema:
@@ -4156,6 +4310,12 @@ components:
         research_condition_max_chars:
           type: integer
           description: 给调查补的一句条件最多几个字（addResearchCondition，0.29.0）
+        watches_max:
+          type: integer
+          description: 每人同时最多盯几件（0.35.0；停了的不算）；满了 createWatch 回 409。没开盯着的服务端没有这一项
+        watch_max_days:
+          type: integer
+          description: 一件最多盯多少天（WatchInput.days，0.35.0）
         connectors_max:
           type: integer
           description: 每个账号最多接几个外部服务（addConnector，0.33.0）；接满了回 409，`detail` 写明原因
@@ -4688,12 +4848,312 @@ components:
             overdue:
               type: integer
               description: 过期没办的几件
+    WatchKind:
+      type: string
+      description: 盯的是什么：page = 一个网页；weather = 天气（0.35.0）。以后会加，不认识的照 `what`、`value` 显示
+      x-extensible-enum: [page, weather]
+    WatchState:
+      type: string
+      description: |
+        现在怎样：watching = 正在盯；paused = 你停的；expired = 到期了；unreadable = 连着几次读不到，停了；budget_used = 今天盯着的钱用完了，第二天自己接着看。
+        以后可能加，不认识的照 `state_label` 显示
+      x-extensible-enum: [watching, paused, expired, unreadable, budget_used]
+    WatchList:
+      type: object
+      required: [watches, options]
+      properties:
+        watches:
+          type: array
+          items:
+            $ref: '#/components/schemas/Watch'
+        options:
+          $ref: '#/components/schemas/WatchOptions'
+    WatchOptions:
+      type: object
+      description: 新建、改的时候能选的几项，名字都写好了
+      required: [every, default_every_hours, days, default_days]
+      properties:
+        every:
+          type: array
+          description: 多久看一次
+          items:
+            type: object
+            required: [every_hours, label]
+            properties:
+              every_hours:
+                type: integer
+              label:
+                type: string
+        default_every_hours:
+          type: integer
+        days:
+          type: array
+          description: 盯多少天（换成 WatchInput.days）
+          items:
+            type: object
+            required: [days, label]
+            properties:
+              days:
+                type: integer
+              label:
+                type: string
+        default_days:
+          type: integer
+    Watch:
+      type: object
+      description: 盯着的一件（0.35.0）。字都写好了，直接显示；网页上的字是别人写的
+      required: [watch_id, kind, what, url, site, weather, target_label, state, state_label, state_note, value, value_at, change_label, changed_at,
+        every_hours, every_label, until, until_label, tell_now, tell_label, next_check_at, last_problem, can_pause, can_resume, created_at, updated_at]
+      properties:
+        watch_id:
+          type: integer
+          format: int64
+        kind:
+          $ref: '#/components/schemas/WatchKind'
+        what:
+          type: string
+          description: 盯什么（你说的，或者照你说的写的）；当标题用
+        url:
+          type: string
+          nullable: true
+          description: 盯的网页（kind = page）；点了在浏览器里打开。别的是 null
+        site:
+          type: string
+          nullable: true
+          description: 网站名（主机名去掉 www.）
+        weather:
+          nullable: true
+          description: 盯的天气（kind = weather）；别的是 null
+          allOf:
+            - $ref: '#/components/schemas/WatchWeather'
+        target_label:
+          type: string
+          description: 盯的是哪里，写好的一句（「shop.example.com」「家里，12月26日–12月27日，每天都要：降水概率不超过 30%」）
+        state:
+          $ref: '#/components/schemas/WatchState'
+        state_label:
+          type: string
+        state_note:
+          type: string
+          nullable: true
+          description: 为什么停了、什么时候接着看，写好的一句；正常盯着的是 null
+        value:
+          type: string
+          nullable: true
+          description: 最近一次看到的（「12,800円」；天气是那几天的预报）；还没看到过的是 null（天气还没进预报范围）
+        value_at:
+          type: string
+          format: date-time
+          nullable: true
+        change_label:
+          type: string
+          nullable: true
+          description: 最近一次变化，写好的一句（「从「12,800円」变成「11,800円」」）；没变过的是 null
+        changed_at:
+          type: string
+          format: date-time
+          nullable: true
+        every_hours:
+          type: integer
+        every_label:
+          type: string
+        until:
+          type: string
+          format: date-time
+          description: 盯到什么时候
+        until_label:
+          type: string
+          description: 写好的一句（「盯到1月22日」）
+        tell_now:
+          type: boolean
+          description: true = 有变化马上说出来（家里的终端）；false = 照「怎么找你」里「盯着的有变化」那一类走的路，同一件一天最多告诉一次
+        tell_label:
+          type: string
+          description: 有变化会怎么告诉你，写好的一句
+        next_check_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 下一次什么时候看；停了的是 null
+        last_problem:
+          type: string
+          nullable: true
+          description: 最近一次没看成的原因，写好的一句；最近一次看成了的是 null
+        can_pause:
+          type: boolean
+        can_resume:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    WatchPageInput:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          minLength: 8
+          maxLength: 2000
+          description: http / https 的网址；要登录才看得到的、家里网络里的不行
+    WatchWeather:
+      type: object
+      description: 盯哪几天、什么样的天气
+      required: [from, to, match, conditions]
+      properties:
+        place:
+          type: string
+          nullable: true
+          maxLength: 100
+          description: 哪里（地名）；不写 = 家里。请求里认不出的地名回 400
+        from:
+          type: string
+          format: date
+          description: 从哪天起（那边的日子）
+        to:
+          type: string
+          format: date
+          description: 到哪天为止（含）；和 from 一样 = 只看那一天
+        match:
+          type: string
+          description: any = 有哪一天符合就告诉你（「哪天低于 0 度」）；all = 每一天都符合才算（「周末两天都不下雨」）
+          x-extensible-enum: [any, all]
+        conditions:
+          type: array
+          minItems: 1
+          maxItems: 4
+          description: 同一天都要满足
+          items:
+            $ref: '#/components/schemas/WatchWeatherCondition'
+    WatchWeatherCondition:
+      type: object
+      required: [metric, compare, number]
+      properties:
+        metric:
+          type: string
+          description: rain_chance = 降水概率（%）；rain_mm = 一天的雨量（毫米）；high = 最高温；low = 最低温（摄氏度）
+          x-extensible-enum: [rain_chance, rain_mm, high, low]
+        compare:
+          type: string
+          description: below = 低于；at_most = 不超过；at_least = 不低于；above = 高于
+          x-extensible-enum: [below, at_most, at_least, above]
+        number:
+          type: number
+          format: double
+          minimum: -100
+          maximum: 1000
+    WatchInput:
+      type: object
+      description: page 和 weather 正好写一项
+      required: [what]
+      properties:
+        what:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: 盯什么、什么样的变化要告诉你，用平常的话写（「这副耳机的价格」「有没有新的招聘」）
+        page:
+          $ref: '#/components/schemas/WatchPageInput'
+        weather:
+          $ref: '#/components/schemas/WatchWeather'
+        every_hours:
+          type: integer
+          minimum: 1
+          maximum: 24
+          description: 几小时看一次（`options.every`）；不写 = 默认
+        days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          description: 盯多少天（`options.days`）；不写 = 默认，天气是盯到那几天过完
+        tell_now:
+          type: boolean
+          description: 见 Watch.tell_now；不写 = false
+    WatchPatch:
+      type: object
+      minProperties: 1
+      description: 只填要改的，没填的不动；写 null 回 400。种类不能换：换成别的就新建一件
+      properties:
+        what:
+          type: string
+          minLength: 1
+          maxLength: 200
+        page:
+          $ref: '#/components/schemas/WatchPageInput'
+        weather:
+          $ref: '#/components/schemas/WatchWeather'
+        every_hours:
+          type: integer
+          minimum: 1
+          maximum: 24
+        days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          description: 从今天起再盯多少天
+        tell_now:
+          type: boolean
+        paused:
+          type: boolean
+          description: true = 停下；false = 重开
+    WatchCheckPage:
+      type: object
+      required: [checks, next_before]
+      properties:
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/WatchCheck'
+        next_before:
+          type: integer
+          format: int64
+          nullable: true
+          description: 还有更早的：带着它再取；没有了是 null
+    WatchCheck:
+      type: object
+      description: 看了一次
+      required: [check_id, at, value, changed, change_label, note, evidence, url, problem]
+      properties:
+        check_id:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        value:
+          type: string
+          nullable: true
+          description: 看到的；没看成的是 null
+        changed:
+          type: boolean
+        change_label:
+          type: string
+          nullable: true
+          description: 从什么变成什么，写好的一句；没变的是 null
+        note:
+          type: string
+          nullable: true
+          description: 变了什么，haro 看了页面以后写的一句（照别人写的内容写的）
+        evidence:
+          type: string
+          nullable: true
+          description: 依据：页面上的那一行原文
+        url:
+          type: string
+          nullable: true
+          description: 在哪个网页上看到的
+        problem:
+          type: string
+          nullable: true
+          description: 没看成的原因，写好的一句；看成了的是 null
     OutreachKind:
       type: string
       description: |
         为什么找你：reminder = 自己定的提醒、日程带的提醒；todo = 要办的到期没办；research = 后台调查查完了（没查成的也算）；
-        briefing = 早晚的简报（0.34.0）。以后会加，不认识的照 `kind_label` 显示
-      x-extensible-enum: [reminder, todo, research, briefing]
+        briefing = 早晚的简报（0.34.0）；watch = 盯着的有变化、不盯了（0.35.0）。以后会加，不认识的照 `kind_label` 显示
+      x-extensible-enum: [reminder, todo, research, briefing, watch]
     OutreachRoute:
       type: string
       description: 走哪条路：speak = 家里的终端说出来；chime = 终端响一声；app = 家里不出声，只放在 App。三条路在主对话里都留一条。以后可能加，不认识的照 `label` 显示
@@ -4701,14 +5161,15 @@ components:
     OutreachTarget:
       type: object
       description: 点开去哪。screen 不认识、对应的编号是 null 的，点不了或者去那一页就行
-      required: [screen, event_id, occurrence_start, todo_id, research_task_id, briefing_edition]
+      required: [screen, event_id, occurrence_start, todo_id, research_task_id, briefing_edition, watch_id]
       properties:
         screen:
           type: string
           description: |
             calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id）；
-            briefing = 简报（briefing_edition，getBriefing）；receipts = 等核对的小票（后两种 0.34.0）
-          x-extensible-enum: [calendar_event, todos, research_task, briefing, receipts]
+            briefing = 简报（briefing_edition，getBriefing）；receipts = 等核对的小票（后两种 0.34.0）；
+            watch = 盯着的哪一件（watch_id，getWatch，0.35.0；可能已经删了）
+          x-extensible-enum: [calendar_event, todos, research_task, briefing, receipts, watch]
         event_id:
           type: string
           nullable: true
@@ -4734,6 +5195,11 @@ components:
             哪一份简报（0.34.0）。只有今天的（家里的时区）才有：以前某一天的打不开了，是 null，只有主对话里的文字
           allOf:
             - $ref: '#/components/schemas/BriefingEdition'
+        watch_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: 盯着的哪一件（0.35.0）
     BriefingEdition:
       type: string
       description: 哪一份简报：morning = 早上那份；evening = 晚上那份。以后可能加，不认识的照写好的名字显示
@@ -5332,7 +5798,7 @@ components:
           description: 占本月合计的几成（0–1，各用途加起来是 1；本月还没花钱时都是 0）
         purpose:
           type: string
-          description: 用途的代码（chat、research、search、summary、vision、strong）
+          description: 用途的代码（chat、research、search、summary、vision、strong、watch；以后会加，照 `label` 显示）
         label:
           type: string
           description: 给人看的名字（按 Accept-Language）
@@ -5362,6 +5828,22 @@ components:
                   allOf:
                     - $ref: '#/components/schemas/Money'
                   nullable: true
+                remaining:
+                  allOf:
+                    - $ref: '#/components/schemas/Money'
+                  nullable: true
+            watch:
+              type: object
+              description: 盯着的（0.35.0）；写法同 research。没开盯着的服务端没有这一项
+              required: [spent]
+              properties:
+                spent:
+                  $ref: '#/components/schemas/MoneyTotal'
+                cap:
+                  allOf:
+                    - $ref: '#/components/schemas/Money'
+                  nullable: true
+                  description: 每天最多花多少（所有账号一起）；null = 不限，或者不是管理员（不给）
                 remaining:
                   allOf:
                     - $ref: '#/components/schemas/Money'
@@ -5834,9 +6316,9 @@ components:
     ChangeKind:
       type: string
       description: |
-        改的是哪一类：event 日程、reminder 提醒、expense 账目、memory 记住的事、todo 要办的（要写 `blocks=change_todo`、`kind=todo` 才给）。
-        以后可能加新的值（同样要写明才给）
-      x-extensible-enum: [event, reminder, expense, memory, todo]
+        改的是哪一类：event 日程、reminder 提醒、expense 账目、memory 记住的事、todo 要办的（要写 `blocks=change_todo`、`kind=todo` 才给）、
+        watch 盯着的（要写 `blocks=change_watch`、`kind=watch` 才给，0.35.0）。以后可能加新的值（同样要写明才给）
+      x-extensible-enum: [event, reminder, expense, memory, todo, watch]
     ChangeAction:
       type: string
       description: 做了什么：created 新增、updated 改、deleted 删、restored 找回。以后可能加新的值

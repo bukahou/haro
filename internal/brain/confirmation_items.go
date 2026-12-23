@@ -55,13 +55,20 @@ const (
 	FieldQuietHours = "quiet_hours"
 	FieldQuietUntil = "quiet_until"
 	FieldBriefing   = "briefing_"
+	// 盯着的：盯什么、盯哪里和条件、多久看一次、盯到什么时候、有变化怎么告诉他、在不在盯
+	FieldWhat     = "what"
+	FieldTarget   = "target"
+	FieldEvery    = "every"
+	FieldUntil    = "until"
+	FieldTellNow  = "tell_now"
+	FieldWatching = "watching"
 )
 
 // itemFields 是全部（启动时核对每种语言都有名字）。
 var itemFields = []string{FieldTitle, FieldSays, FieldTime, FieldLocation, FieldNotes, FieldRepeat, FieldAlerts, FieldImportant, FieldContent, FieldCarry,
 	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages, FieldDue, FieldDone,
-	FieldReach + "reminder", FieldReach + "todo", FieldReach + "research", FieldReach + "briefing", FieldQuietHours, FieldQuietUntil,
-	FieldBriefing + "morning", FieldBriefing + "evening"}
+	FieldReach + "reminder", FieldReach + "todo", FieldReach + "research", FieldReach + "briefing", FieldReach + "watch", FieldQuietHours, FieldQuietUntil,
+	FieldBriefing + "morning", FieldBriefing + "evening", FieldWhat, FieldTarget, FieldEvery, FieldUntil, FieldTellNow, FieldWatching}
 
 // ActionItem 是一次要确认的操作要动的一条。
 type ActionItem struct {

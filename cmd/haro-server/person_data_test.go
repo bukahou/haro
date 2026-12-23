@@ -22,12 +22,12 @@ func TestPersonDataCoverage(t *testing.T) {
 	registered := map[string]string{ // 包 → 登记用的常量
 		"notes": "dataMemory", "reminders": "dataReminders", "calendar": "dataCalendar", "todos": "dataTodos", "research": "dataResearch",
 		"conversationstore": "dataConversations", "expenses": "dataExpenses", "connectors": "dataConnectors",
-		"briefing": "dataBriefings",
+		"briefing": "dataBriefings", "watches": "dataWatches",
 	}
 	kept := map[string]string{
 		"accounts": "账号库自己：资料、家、终端、令牌随账号删（外键）",
 		"spending": "花费账本：费用记录（谁确认过提高上限），不是个人内容",
-		"changes":  "改动记录在记忆、日程、要办的、账目各自的库里，跟着那一处一起删（各模块有测试）",
+		"changes":  "改动记录在记忆、日程、要办的、账目、盯着的各自的库里，跟着那一处一起删（各模块有测试）",
 	}
 	files, err := filepath.Glob("../../internal/*/migrations/*.sql")
 	if err != nil || len(files) == 0 {
@@ -49,7 +49,7 @@ func TestPersonDataCoverage(t *testing.T) {
 		t.Fatalf("没认出对话库的 person 列：%v", found)
 	}
 	var wiring strings.Builder
-	for _, source := range []string{"assembly.go", "app_api.go", "briefings.go"} {
+	for _, source := range []string{"assembly.go", "app_api.go", "briefings.go", "watches.go"} {
 		data, err := os.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)
@@ -90,7 +90,7 @@ func TestChangeRecordsAreErasedWithTheirStore(t *testing.T) {
 		opened[pkg] = opened[pkg] || strings.Contains(string(data), "changes.Schema")
 		erased[pkg] = erased[pkg] || strings.Contains(string(data), "changes.EraseStatements")
 	}
-	if !opened["notes"] || !opened["calendar"] || !opened["expenses"] || !opened["todos"] { // 阳性对照
+	if !opened["notes"] || !opened["calendar"] || !opened["expenses"] || !opened["todos"] || !opened["watches"] { // 阳性对照
 		t.Fatalf("没认出带改动记录的存储：%v", opened)
 	}
 	for pkg := range opened {

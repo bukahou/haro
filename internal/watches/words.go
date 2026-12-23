@@ -1,0 +1,126 @@
+package watches
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bukahou/haro/internal/brain"
+)
+
+// Words 把盯的是什么、看到了什么写成字：告诉他的话、App 里看的、交给模型的都从这里写。字在 internal/brain 的 phrases.json，按语言。
+type Words struct{ Phrases brain.Phrases }
+
+func (w Words) say(language, key string, values map[string]string) string {
+	return w.Phrases.Say(language, key, values)
+}
+
+// Value 是看到的值写成的字：网页的照原样；天气是那几天的预报。raw 为空时是空的。
+func (w Words) Value(language string, watch Watch, raw string) string {
+	if raw == "" || watch.Kind != KindWeather {
+		return raw
+	}
+	var seen weatherReading
+	if json.Unmarshal([]byte(raw), &seen) != nil {
+		return ""
+	}
+	if len(seen.Days) == 0 {
+		return w.say(language, brain.PhraseWatchNoneMet, nil)
+	}
+	var days []string
+	for _, day := range seen.Days {
+		var facts []string
+		shown := map[Metric]bool{}
+		for _, condition := range watch.Target.Weather.Conditions {
+			if value := day.of(condition.Metric); value != nil && !shown[condition.Metric] {
+				shown[condition.Metric] = true
+				facts = append(facts, w.say(language, brain.PhraseWatchFact, map[string]string{"metric": w.metric(language, condition.Metric), "value": w.number(language, condition.Metric, *value)}))
+			}
+		}
+		days = append(days, w.say(language, brain.PhraseWatchDay, map[string]string{"day": w.day(language, day.Date), "facts": w.listed(language, facts)}))
+	}
+	return strings.Join(days, w.say(language, brain.PhraseItemSeparator, nil))
+}
+
+func (w Words) metric(language string, metric Metric) string {
+	return w.say(language, brain.PhraseWatchMetric+string(metric), nil)
+}
+
+func (w Words) number(language string, metric Metric, number float64) string {
+	return w.say(language, brain.PhraseWatchNumber+string(metric), map[string]string{"number": strconv.FormatFloat(number, 'f', -1, 64)})
+}
+
+func (w Words) listed(language string, items []string) string {
+	return strings.Join(items, w.say(language, brain.PhraseListComma, nil))
+}
+
+// day 是一天（YYYY-MM-DD）写成的字。
+func (w Words) day(language, date string) string { return w.span(language, date, date) }
+
+func (w Words) span(language, from, to string) string {
+	start, errStart := time.Parse(time.DateOnly, from)
+	end, errEnd := time.Parse(time.DateOnly, to)
+	if errStart != nil || errEnd != nil {
+		return from
+	}
+	return w.Phrases.TimeText(language, start, end.AddDate(0, 0, 1), true)
+}
+
+// ChangeLabel 是看的那一次有什么变化；没变的为空。
+func (w Words) ChangeLabel(language string, watch Watch, check Check) string {
+	switch check.Change {
+	case ChangeValue:
+		return w.say(language, brain.PhraseWatchLabel+string(ChangeValue), map[string]string{"from": check.Previous, "to": check.Value})
+	case ChangeEntries, ChangeMet, ChangeUnmet:
+		return w.say(language, brain.PhraseWatchLabel+string(check.Change), map[string]string{"to": w.Value(language, watch, check.Value)})
+	}
+	return ""
+}
+
+// Change 是告诉他的那句：从上次告诉他的说到最新的。没有要说的（又变回去了）为空。
+func (w Words) Change(language string, watch Watch) string {
+	news := watch.news()
+	if news == ChangeNone {
+		return ""
+	}
+	return w.say(language, brain.PhraseWatchTold+string(news), map[string]string{"what": watch.What, "from": watch.Progress.Baseline,
+		"to": w.Value(language, watch, watch.Progress.Value)})
+}
+
+// StoppedNotice 是告诉他停下来了的那句。
+func (w Words) StoppedNotice(language string, watch Watch) string {
+	return w.say(language, brain.PhraseWatchStopped+string(watch.Progress.Stopped), map[string]string{"what": watch.What, "count": strconv.Itoa(MaxFailures),
+		"why": w.Reason(language, watch.Progress.Problem)})
+}
+
+// Reason 是为什么没看成；没有原因的为空。
+func (w Words) Reason(language string, problem Problem) string {
+	if problem == "" {
+		return ""
+	}
+	return w.say(language, brain.PhraseWatchProblem+string(problem), nil)
+}
+
+// Target 是盯的是哪里、要怎样：网页是网站名（site 由调用的一方给），天气是哪里、哪几天、什么条件。
+func (w Words) Target(language string, watch Watch) string {
+	target := watch.Target.Weather
+	if target == nil {
+		return watch.Target.URL
+	}
+	place := w.say(language, brain.PhraseWatchHome, nil)
+	if target.Place != nil {
+		place = target.Place.Name
+	}
+	var conditions []string
+	for _, condition := range target.Conditions {
+		conditions = append(conditions, w.say(language, brain.PhraseWatchCompare+string(condition.Compare),
+			map[string]string{"metric": w.metric(language, condition.Metric), "value": w.number(language, condition.Metric, condition.Number)}))
+	}
+	match := brain.PhraseWatchAny
+	if target.All {
+		match = brain.PhraseWatchAll
+	}
+	return w.say(language, brain.PhraseWatchWeather, map[string]string{"place": place, "days": w.span(language, target.From, target.To),
+		"match": w.say(language, match, nil), "conditions": w.listed(language, conditions)})
+}

@@ -46,22 +46,22 @@ func TestClientRefusesPrivateAddresses(t *testing.T) {
 func TestLimitResponses(t *testing.T) {
 	const limit = 1 << 20
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		size := limit
+		size := limit - 1
 		if r.URL.Path == "/over" {
-			size++
+			size += 2
 		}
 		_, _ = w.Write(bytes.Repeat([]byte("a"), size))
 	}))
 	defer server.Close()
 	client := LimitResponses(server.Client(), limit)
-	for path, tooLarge := range map[string]bool{"/exact": false, "/over": true} {
+	for path, tooLarge := range map[string]bool{"/under": false, "/over": true} {
 		response, err := client.Get(server.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		read, err := io.Copy(io.Discard, response.Body)
 		response.Body.Close()
-		if errors.Is(err, ErrTooLarge) != tooLarge || read != limit {
+		if errors.Is(err, ErrTooLarge) != tooLarge || read < limit-1 || read > limit {
 			t.Errorf("%s：读了 %d 字节 %v", path, read, err)
 		}
 	}

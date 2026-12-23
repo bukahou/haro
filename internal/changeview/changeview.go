@@ -15,6 +15,7 @@ import (
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/recurrence"
 	"github.com/bukahou/haro/internal/todos"
+	"github.com/bukahou/haro/internal/watches"
 )
 
 // EventItem 是给主人看的一条日程：重复的写明动到哪，只动某一次、某一次和以后的写那一次的时间。
@@ -49,6 +50,45 @@ func TodoItem(todo todos.Todo, scope string) brain.ActionItem {
 		item.Scope = scope
 	}
 	return item
+}
+
+// WatchItem 是给主人看的盯着的一件。
+func WatchItem(watch watches.Watch) brain.ActionItem {
+	return brain.ActionItem{Label: watch.What, FromOutside: watch.FromOutside}
+}
+
+// WatchFields 是盯着的一件从 before 改成 after 改了哪几项。
+func WatchFields(before, after watches.Watch) []brain.ActionItem {
+	var fields fieldList
+	fields.add(brain.FieldWatching, before.Paused != after.Paused, watchingValue(before), watchingValue(after))
+	fields.text(brain.FieldWhat, before.What, after.What)
+	if before.Kind == watches.KindPage {
+		fields.text(brain.FieldTarget, before.Target.URL, after.Target.URL)
+	} else {
+		fields.add(brain.FieldTarget, before.TargetChanged(after), brain.ItemValue{}, brain.ItemValue{Phrase: brain.PhraseItemEdited})
+	}
+	fields.add(brain.FieldEvery, before.Every != after.Every, everyValue(before), everyValue(after))
+	fields.add(brain.FieldUntil, !before.Until.Equal(after.Until), brain.ItemValue{Time: &brain.TimeSpan{Start: before.Until}}, brain.ItemValue{Time: &brain.TimeSpan{Start: after.Until}})
+	fields.add(brain.FieldTellNow, before.TellNow != after.TellNow, tellNowValue(before), tellNowValue(after))
+	return fields
+}
+
+func watchingValue(watch watches.Watch) brain.ItemValue {
+	if watch.Paused {
+		return brain.ItemValue{Phrase: brain.PhraseWatchOff}
+	}
+	return brain.ItemValue{Phrase: brain.PhraseWatchOn}
+}
+
+func everyValue(watch watches.Watch) brain.ItemValue {
+	return brain.ItemValue{EveryHours: int(watch.Every / time.Hour)}
+}
+
+func tellNowValue(watch watches.Watch) brain.ItemValue {
+	if watch.TellNow {
+		return brain.ItemValue{Phrase: brain.PhraseWatchTellNow}
+	}
+	return brain.ItemValue{Phrase: brain.PhraseWatchTellDaily}
 }
 
 // CategoryNamer 给账目的分类起名字：固定的给固定的话里的键，自己加的照原样。
@@ -95,6 +135,13 @@ func Fields(change changes.Change, location *time.Location, categories CategoryN
 		}
 		after, err := todos.TodoInChange(change, main, main.After, location)
 		return TodoFields(before, after, location), err
+	case changes.KindWatch:
+		before, err := watches.WatchInChange(change, main, main.Before)
+		if err != nil {
+			return nil, err
+		}
+		after, err := watches.WatchInChange(change, main, main.After)
+		return WatchFields(before, after), err
 	}
 	sides, err := calendar.SidesOfChange(change)
 	if err != nil || sides.Before == nil || sides.After == nil {

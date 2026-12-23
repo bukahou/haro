@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.34.0
+ * OpenAPI spec version: 0.35.0
  */
 
 export * from './acceptLanguageParameter';
@@ -141,6 +141,7 @@ export * from './listTodosParams';
 export * from './listTodosState';
 export * from './listTurnsParams';
 export * from './listTurnVersionsParams';
+export * from './listWatchChecksParams';
 export * from './me';
 export * from './messageSend';
 export * from './meUpdate';
@@ -241,6 +242,7 @@ export * from './spendingStatus';
 export * from './spendingToday';
 export * from './spendingTodayResearch';
 export * from './spendingTodaySearch';
+export * from './spendingTodayWatch';
 export * from './startLoginClient';
 export * from './startLoginParams';
 export * from './summarizeExpensesParams';
@@ -274,4 +276,18 @@ export * from './updateEventParams';
 export * from './uploadReceiptBodyOne';
 export * from './uploadReceiptParams';
 export * from './validationFailedResponse';
+export * from './watch';
+export * from './watchCheck';
+export * from './watchCheckPage';
+export * from './watchInput';
+export * from './watchKind';
+export * from './watchList';
+export * from './watchOptions';
+export * from './watchOptionsDaysItem';
+export * from './watchOptionsEveryItem';
+export * from './watchPageInput';
+export * from './watchPatch';
+export * from './watchState';
+export * from './watchWeather';
+export * from './watchWeatherCondition';
 export * from './webSource';

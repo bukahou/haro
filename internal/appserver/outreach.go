@@ -74,6 +74,8 @@ func outreachTargetOf(message brain.Outreach, now time.Time) appapi.OutreachTarg
 		out.ResearchTaskId = number()
 	case outreach.ScreenBriefing:
 		out.BriefingEdition = optional(string(outreach.OpenableEdition(message, now.Local())))
+	case outreach.ScreenWatch:
+		out.WatchId = number()
 	}
 	return out
 }

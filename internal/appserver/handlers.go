@@ -23,6 +23,7 @@ import (
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/todos"
+	"github.com/bukahou/haro/internal/watches"
 )
 
 // pageSize 是列表每页多少条（client-config 给 App）。
@@ -176,6 +177,9 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
 		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{
 			Connectors: s.opts.Connectors != nil || s.closed(appapi.UnavailableFeatureConnectors)}, Todos: s.todoSettings(ctx)}
+	if s.opts.Watches != nil {
+		config.Limits.WatchesMax, config.Limits.WatchMaxDays = new(watches.MaxPerPerson), new(watches.MaxDays)
+	}
 	for _, lead := range calendar.AlertChoices {
 		config.CalendarAlertOptions = append(config.CalendarAlertOptions, int(lead/time.Second))
 	}
@@ -441,6 +445,17 @@ func (s *Server) GetSpending(ctx context.Context, _ appapi.GetSpendingRequestObj
 	if summary.ResearchCap.Micros > 0 {
 		left, _ := leftOf(summary.TodayResearch, summary.ResearchCap)
 		reply.Today.Research.Remaining = &left
+	}
+	if s.opts.Watches != nil {
+		reply.Today.Watch = &struct {
+			Cap       *appapi.Money     `json:"cap"`
+			Remaining *appapi.Money     `json:"remaining"`
+			Spent     appapi.MoneyTotal `json:"spent"`
+		}{Spent: s.moneyTotal(ctx, summary.TodayWatch), Cap: optionalMoney(summary.WatchCap)}
+		if summary.WatchCap.Micros > 0 {
+			left, _ := leftOf(summary.TodayWatch, summary.WatchCap)
+			reply.Today.Watch.Remaining = &left
+		}
 	}
 	reply.Today.Search.Used = summary.SearchCredits
 	if summary.SearchCap > 0 {

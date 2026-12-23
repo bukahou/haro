@@ -34,6 +34,7 @@ const (
 	KindExpense  Kind = "expense"  // 账目
 	KindMemory   Kind = "memory"   // 记住的事
 	KindTodo     Kind = "todo"     // 要办的
+	KindWatch    Kind = "watch"    // 盯着的
 )
 
 // Action 是做了什么。

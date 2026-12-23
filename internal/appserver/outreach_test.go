@@ -159,11 +159,14 @@ func TestOutreachSettings(t *testing.T) {
 	brief := func(body map[string]any) string {
 		quiet := body["quiet_hours"].(map[string]any)
 		kinds := body["kinds"].([]any)
-		if last := kinds[len(kinds)-1].(map[string]any); last["kind"] != "briefing" || last["route"] != "app" {
-			t.Errorf("简报默认只放 App：%v", last)
+		if later := kinds[len(kinds)-2].(map[string]any); later["kind"] != "briefing" || later["route"] != "app" {
+			t.Errorf("简报默认只放 App：%v", later)
+		}
+		if last := kinds[len(kinds)-1].(map[string]any); last["kind"] != "watch" || last["route"] != "chime" || last["label"] != "盯着的有变化" {
+			t.Errorf("盯着的默认响一声：%v", last)
 		}
 		out := []string{fmt.Sprintf("%v %v %v", quiet["enabled"], quiet["label"], quiet["is_default"])}
-		for _, kind := range kinds[:len(kinds)-1] {
+		for _, kind := range kinds[:len(kinds)-2] {
 			kind := kind.(map[string]any)
 			if len(kind["options"].([]any)) != 3 || kind["note"] == "" {
 				t.Errorf("可选项、说明：%v", kind)
@@ -533,7 +536,7 @@ func TestGetBriefing(t *testing.T) {
 	}
 	status, body := get("morning")
 	const want = `{"current":true,"date":"2026-12-23","edition":"morning","empty_note":null,"outreach_id":"briefing-2026-12-23-morning","refresh_after_seconds":null,"sections":[` +
-		`{"kind":"schedule","label":"今天的安排","lines":[{"target":{"briefing_edition":null,"event_id":"ev1","occurrence_start":"2026-12-23T01:00:00Z","research_task_id":null,"screen":"calendar_event","todo_id":null},"text":"10:00 看牙医"}],"more_note":"还有 2 件"},` +
+		`{"kind":"schedule","label":"今天的安排","lines":[{"target":{"briefing_edition":null,"event_id":"ev1","occurrence_start":"2026-12-23T01:00:00Z","research_task_id":null,"screen":"calendar_event","todo_id":null,"watch_id":null},"text":"10:00 看牙医"}],"more_note":"还有 2 件"},` +
 		`{"kind":"weather","label":"天气","lines":[{"target":null,"text":"要带伞，降水概率 70%"}],"more_note":null}],"state_note":null,"title":"早上的简报"}`
 	if got := mustJSON(body); status != 200 || got != want {
 		t.Errorf("%d\n%s\n应是\n%s", status, got, want)

@@ -272,9 +272,11 @@ type ServerSettings struct {
 	ModelPricesURL      string `env:"HARO_MODEL_PRICES_URL" envDefault:"https://models.dev/api.json"`
 	ModelPricesProvider string `env:"HARO_MODEL_PRICES_PROVIDER" envDefault:"anthropic"`
 	ModelPricesCache    string `env:"HARO_MODEL_PRICES_CACHE"`
-	// 下面三个金额都是默认货币的（数值跟着币种走，所以没有默认值）。
+	// 下面四个金额都是默认货币的（数值跟着币种走，所以没有默认值）。
 	// 后台调查每天上限；0 / 不设 = 不限（月度上限照样管着）
 	ResearchDailyCap float64 `env:"HARO_RESEARCH_DAILY_CAP"`
+	// 盯着的每天上限（所有账号一起，算在每月的里面）；0 / 不设 = 不限。到了就停到第二天
+	WatchDailyCap float64 `env:"HARO_WATCH_DAILY_CAP"`
 	// 每月总费用上限（大模型 + 搜索）。用到云端模型时必须设、要大于 0（漏配时起不来，不悄悄不限）；
 	// 真想不限就写一个足够大的数。只用本地模型（不花钱）时可以不设
 	MonthlyCap float64 `env:"HARO_MONTHLY_CAP"`
@@ -631,7 +633,7 @@ func (settings ServerSettings) validateSpending() error {
 		}
 	}
 	if err := errors.Join(notNegative("HARO_MONTHLY_CAP", settings.MonthlyCap),
-		notNegative("HARO_RESEARCH_DAILY_CAP", settings.ResearchDailyCap), notNegative("HARO_MONTHLY_RAISE", settings.MonthlyRaise),
+		notNegative("HARO_RESEARCH_DAILY_CAP", settings.ResearchDailyCap), notNegative("HARO_WATCH_DAILY_CAP", settings.WatchDailyCap), notNegative("HARO_MONTHLY_RAISE", settings.MonthlyRaise),
 		notNegative("HARO_OVER_BUDGET_DAILY_CALLS", settings.OverBudgetDailyCalls),
 		notNegative("HARO_SEARCH_DAILY_CREDITS", settings.SearchDailyCredits),
 		notNegative("HARO_SEARCH_CREDIT_USD", settings.SearchCreditUSD)); err != nil {
@@ -640,7 +642,7 @@ func (settings ServerSettings) validateSpending() error {
 	if settings.UsesCloudLLM() && settings.MonthlyCap <= 0 {
 		return fmt.Errorf("用到云端模型时必须设 HARO_MONTHLY_CAP（每月总费用上限，按 HARO_DEFAULT_CURRENCY 的币种）且大于 0；真想不限就写一个足够大的数")
 	}
-	if (settings.MonthlyCap > 0 || settings.ResearchDailyCap > 0) && settings.DefaultCurrency == "" {
+	if settings.HasSpendingCaps() && settings.DefaultCurrency == "" {
 		return fmt.Errorf("设了费用上限就必须设 HARO_DEFAULT_CURRENCY（上限是哪种货币）")
 	}
 	if settings.MonthlyCap > 0 && settings.UsageDB == "" {
@@ -897,12 +899,13 @@ const (
 	ToolGroupSearch    = "search"    // 前台的联网搜索、读网页（要搜索的密钥）
 	ToolGroupResearch  = "research"  // 后台调查（要搜索的密钥）
 	ToolGroupExpenses  = "expenses"  // 语音记账、查账（要 HARO_EXPENSES_DB；没设时这组没有工具，不报错）
+	ToolGroupWatches   = "watches"   // 盯着：网页、天气有变化就告诉主人
 	// ToolGroupsNone 是「一个都不要」（不设 HARO_TOOLS 是全开）
 	ToolGroupsNone = "none"
 )
 
 // ToolGroups 是全部的组：不设 HARO_TOOLS 时全开。
-var ToolGroups = []string{ToolGroupMemory, ToolGroupReminders, ToolGroupWeather, ToolGroupSearch, ToolGroupResearch, ToolGroupExpenses}
+var ToolGroups = []string{ToolGroupMemory, ToolGroupReminders, ToolGroupWeather, ToolGroupSearch, ToolGroupResearch, ToolGroupExpenses, ToolGroupWatches}
 
 // ToolGroupOn 判断开没开这组内置工具：不设 HARO_TOOLS 时全开。
 func (s ServerSettings) ToolGroupOn(group string) bool {
@@ -1061,7 +1064,9 @@ func (s ServerSettings) Currency() string {
 }
 
 // HasSpendingCaps 判断设没设费用上限（设了就要用汇率把账本的原始金额换成默认货币）。
-func (s ServerSettings) HasSpendingCaps() bool { return s.MonthlyCap > 0 || s.ResearchDailyCap > 0 }
+func (s ServerSettings) HasSpendingCaps() bool {
+	return s.MonthlyCap > 0 || s.ResearchDailyCap > 0 || s.WatchDailyCap > 0
+}
 
 func (s ServerSettings) CanRaiseMonthlyCap() bool {
 	return s.MonthlyCap > 0 && s.MonthlyRaise > 0 && s.LLMProvider == LLMCloud

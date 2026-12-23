@@ -306,7 +306,8 @@ func (s *Service) chime(a brain.Announcement) bool {
 
 // noticeOf 是响哪种提示音。
 func noticeOf(a brain.Announcement) string {
-	if Kind(a.Outreach.Kind) == KindResearch {
+	switch Kind(a.Outreach.Kind) {
+	case KindResearch, KindWatch: // 平常的一声；提醒的那种是「到点了」
 		return realtimeproto.NoticeResearchDone
 	}
 	return realtimeproto.NoticeReminder
@@ -441,6 +442,12 @@ func (s *Service) Unseen(ctx context.Context, person, id string) (bool, error) {
 	}
 	message, ok, err := records.OutreachMessageOf(ctx, person, id)
 	return ok && !message.Seen(), err
+}
+
+// Posted 判断主对话里已经有这一条：说完、放完了，交来的一方还没记下就重启了的，不用再说一遍。
+func (s *Service) Posted(person, id string) bool {
+	conversations, _, _ := s.connected()
+	return conversations != nil && conversations.HasOutreach(person, id)
 }
 
 // MarkSeen 记下这一条看过了（在家里已经告诉过他）。
