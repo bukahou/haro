@@ -149,7 +149,7 @@ func (s *Session) systemPrompt(summary string) string {
 func (s *Session) userTurn(text string, record *turnRecord) (situation []ChatMessage, input ChatMessage) {
 	input = ChatMessage{Role: RoleUser, Text: text}
 	if briefing := s.briefing(s.currentConversation(), record); briefing != "" {
-		situation = []ChatMessage{{Role: RoleUser, Text: briefing, Synthetic: true}}
+		situation = []ChatMessage{situationMessage(briefing)}
 	}
 	return situation, input
 }
@@ -192,11 +192,14 @@ func (s *Session) briefing(conversation *Conversation, record *turnRecord) strin
 	if len(lines) == 0 {
 		return ""
 	}
-	return situationHeading + joinLines(lines)
+	return joinLines(lines)
 }
 
-// situationHeading 是情况说明的开头。
-const situationHeading = "【现在的情况（系统附注，不是主人说的话）】\n"
+// situationMessage 把给模型看的情况包成一条附注。前后都要有标记：它和主人的话在请求里挨着（同一个角色的两条，
+// 模型那边会接在一起），只有开头写「不是主人说的话」时，模型常把后面主人的短句也当成附注，回答「你没说要我做什么」。
+func situationMessage(text string) ChatMessage {
+	return ChatMessage{Role: RoleUser, Text: "<situation>\n【现在的情况（系统附注，不是主人说的话）】\n" + text + "\n</situation>", Synthetic: true}
+}
 
 func joinLines(lines []string) string { return strings.Join(lines, "\n") }
 

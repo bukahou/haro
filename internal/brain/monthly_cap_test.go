@@ -128,7 +128,8 @@ func TestOverBudgetRaiseNeedsConfirmation(t *testing.T) {
 		t.Errorf("提高时要带上主人的确认（额度那一层据此守门）：%+v", got)
 	}
 	second := judge.Requests()[1]
-	if !slicesContains(second.ToolNames(), "confirm_action") || !strings.Contains(second.Messages[1].Text, "act_1") {
+	if !slicesContains(second.ToolNames(), "confirm_action") || !strings.Contains(second.Messages[1].Text, "act_1") ||
+		!strings.HasSuffix(second.Messages[1].Text, "\n</situation>") {
 		t.Errorf("第二句的判断要看得到待确认的操作：%+v %v", second.Messages, second.ToolNames())
 	}
 }
