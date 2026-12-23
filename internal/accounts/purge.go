@@ -13,7 +13,10 @@ type PersonData interface {
 	ErasePerson(ctx context.Context, person string) error
 }
 
-// NamedData 是一处数据（名字给日志、测试用）。
+// ErrPlaceClosed：这一处的库现在关着（打不开、单独关掉的那一块），删不了；不是删的时候出错。ErasePerson 包着它返回。
+var ErrPlaceClosed = errors.New("这一处的库现在关着")
+
+// NamedData 是一处数据（名字给日志、测试用，也是没删成时告诉管理员的「哪一处」）。
 type NamedData struct {
 	Name string
 	Data PersonData
@@ -24,6 +27,8 @@ const purgeEvery = 24 * time.Hour
 
 // Purger 把软删除到期的账号彻底删掉：先在每一处删掉这个账号的两个人（本人、访客）的数据，全部删成了才删账号
 // （账号库里的令牌、资料、家、终端随它删）；有一处出错就留着这个账号，下次再试（删过的再删一次没有副作用）。
+//
+// 没删成的账号记下从什么时候起、卡在哪几处（Store.OverdueErasures 给管理员看）。
 //
 // 每次之前先把久不连接的匿名账号软删除（IdleAnonymousAfter；它们 DeletionGrace 之后照样彻底删）。
 type Purger struct {
@@ -41,12 +46,25 @@ func (p Purger) Run(ctx context.Context) {
 	for {
 		if err := p.PurgeDue(ctx); err != nil {
 			p.Logger.Error("彻底删到期的账号出错（明天再试）", "err", err)
+			p.reportOverdue(ctx)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
+	}
+}
+
+// reportOverdue 把连着几天没删成的账号写进日志：一天没成第二天多半就好了，连着几天是有东西坏着。
+func (p Purger) reportOverdue(ctx context.Context) {
+	overdue, err := p.Store.OverdueErasures(ctx)
+	if err != nil {
+		p.Logger.Error("读连着几天没彻底删成的账号出错", "err", err)
+	}
+	for _, account := range overdue {
+		p.Logger.Error("这个账号连着几天没彻底删成：数据还留着，要管理员看一下", "account", account.ID, "since", account.ErasureFailingSince,
+			"blocked_by", account.ErasureBlockedBy)
 	}
 }
 
@@ -72,18 +90,33 @@ func (p Purger) PurgeDue(ctx context.Context) error {
 
 func (p Purger) purge(ctx context.Context, account Account) error {
 	var failed []error
+	var blocked []BlockedPlace
 	for _, place := range p.Data { // 一处出错接着删别处：不能因为一处一直坏着，别处的就一直留着
+		var problem error
 		for _, person := range []string{account.OwnerPerson, account.GuestPerson} {
-			if err := place.Data.ErasePerson(ctx, person); err != nil {
-				failed = append(failed, fmt.Errorf("删%s: %w", place.Name, err))
-			}
+			problem = errors.Join(problem, place.Data.ErasePerson(ctx, person))
+		}
+		if problem != nil {
+			failed = append(failed, fmt.Errorf("删%s: %w", place.Name, problem))
+			blocked = append(blocked, BlockedPlace{Place: place.Name, Closed: errors.Is(problem, ErrPlaceClosed)})
 		}
 	}
-	if len(failed) > 0 { // 账号留着，明天接着删没删掉的
-		return errors.Join(failed...)
+	if len(failed) == 0 {
+		err := p.Store.Purge(ctx, account.ID)
+		if err == nil {
+			return nil
+		}
+		failed, blocked = append(failed, err), append(blocked, BlockedPlace{Place: accountsPlace})
 	}
-	return p.Store.Purge(ctx, account.ID)
+	// 账号留着，明天接着删没删掉的
+	if err := p.Store.erasureFailed(ctx, account.ID, blocked); err != nil {
+		failed = append(failed, err)
+	}
+	return errors.Join(failed...)
 }
+
+// accountsPlace 是账号库自己在「卡在哪几处」里的名字。
+const accountsPlace = "accounts"
 
 // scheduleIdleAnonymous 把久不连接的匿名账号软删除（30 天内主人在 App 里看得到、恢复得了）。
 func (p Purger) scheduleIdleAnonymous(ctx context.Context) error {

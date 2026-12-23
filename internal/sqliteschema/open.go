@@ -26,6 +26,22 @@ type Options struct {
 	VersionTable string
 	// Migrate 是给 goose 的额外设置（例如用 Go 写的迁移步骤），见 Migrate
 	Migrate []goose.ProviderOption
+	// Shared 是这个库里另外要有的、几个库共用的表结构（例如改动记录）：和自己的一起升，版本各记各的表
+	Shared []Schema
+}
+
+// Schema 是一份几个库共用的表结构：迁移文件（放在 migrations/ 目录）和记版本的表（不能是 goose 默认的那张）。
+type Schema struct {
+	Files        fs.FS
+	VersionTable string
+}
+
+// Querier 是 *sql.DB 和 *sql.Tx 共有的：读写在事务里、外都用同一个写法。事务开着时只能用那个事务：每个库只开一个连接，
+// 用库的句柄会一直等下去。
+type Querier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // BusyTimeout 是文件库里另一个连接拿着写锁时最多等多久再报忙（SQLite 的 busy_timeout）。
@@ -67,15 +83,9 @@ func open(ctx context.Context, path string, migrations fs.FS, options Options) (
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if path != "" {
-		if err := backupBeforeMigrate(ctx, db, migrations, path, options, lastWritten); err != nil {
-			db.Close()
-			return nil, err
-		}
-	}
-	if err := Migrate(ctx, db, migrations, options.gooseOptions()...); err != nil {
+	if err := upgrade(ctx, db, path, migrations, options, lastWritten); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("升级表结构: %w", err)
+		return nil, err
 	}
 	if path != "" {
 		if err := scrubOnce(ctx, db); err != nil { // 盘满之类：不耽误启动，下次启动再试
@@ -83,6 +93,31 @@ func open(ctx context.Context, path string, migrations fs.FS, options Options) (
 		}
 	}
 	return db, nil
+}
+
+// upgrade 把自己的和共用的表结构都升到最新：先都备份好（库文件才有），再开始改。
+func upgrade(ctx context.Context, db *sql.DB, path string, migrations fs.FS, options Options, lastWritten time.Time) error {
+	type step struct {
+		files   fs.FS
+		options Options
+	}
+	steps := []step{{migrations, options}}
+	for _, shared := range options.Shared {
+		steps = append(steps, step{shared.Files, Options{VersionTable: shared.VersionTable}})
+	}
+	if path != "" {
+		for _, step := range steps {
+			if err := backupBeforeMigrate(ctx, db, step.files, path, step.options, lastWritten); err != nil {
+				return err
+			}
+		}
+	}
+	for _, step := range steps {
+		if err := Migrate(ctx, db, step.files, step.options.gooseOptions()...); err != nil {
+			return fmt.Errorf("升级表结构（%s）: %w", step.options.label(), err)
+		}
+	}
+	return nil
 }
 
 // scrubbed 记在库头的 user_version 里：整理过了。
@@ -112,10 +147,12 @@ func prepareLocation(path string, options Options) (string, error) {
 	if options.ForeignKeys {
 		pragmas = append(pragmas, "foreign_keys(1)")
 	}
-	query := url.Values{"_pragma": pragmas}.Encode()
+	settings := url.Values{"_pragma": pragmas}
 	if path == "" {
-		return (&url.URL{Scheme: "file", Opaque: ":memory:", RawQuery: query}).String(), nil
+		return (&url.URL{Scheme: "file", Opaque: ":memory:", RawQuery: settings.Encode()}).String(), nil
 	}
+	// 事务一开始就拿写锁（只读的事务除外）：几个模块共用一个库文件，先读后写的事务要是中途被别的连接写过，写的时候会当场报忙，不会等
+	settings.Set("_txlock", "immediate")
 	// URI 里的文件名要是绝对路径：相对路径会被当成主机名
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -135,5 +172,5 @@ func prepareLocation(path string, options Options) (string, error) {
 		}
 		file.Close()
 	}
-	return (&url.URL{Scheme: "file", Path: absolute, RawQuery: query}).String(), nil
+	return (&url.URL{Scheme: "file", Path: absolute, RawQuery: settings.Encode()}).String(), nil
 }

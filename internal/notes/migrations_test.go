@@ -61,8 +61,8 @@ func TestOpenSQLiteKeepsPreMigrationDB(t *testing.T) {
 		t.Fatalf("再打开：%v", err)
 	}
 	defer store.Close()
-	if version := schemaVersion(t, store.db); version != 3 {
-		t.Errorf("应升到最新的第 3 版：%d", version)
+	if version := schemaVersion(t, store.db); version != 4 {
+		t.Errorf("应升到最新的第 4 版：%d", version)
 	}
 	if _, total, err := store.List(ctx, "", 0, 10); err != nil || total != 2 {
 		t.Errorf("再打开后记录照旧：total=%d %v", total, err)
@@ -111,8 +111,8 @@ func TestUnixTimeMigrationKeepsEveryNote(t *testing.T) {
 		t.Fatalf("迁移：%v", err)
 	}
 	defer store.Close()
-	if version := schemaVersion(t, store.db); version != 3 {
-		t.Errorf("应升到最新的第 3 版：%d", version)
+	if version := schemaVersion(t, store.db); version != 4 {
+		t.Errorf("应升到最新的第 4 版：%d", version)
 	}
 
 	list, total, err := store.List(ctx, "", 0, 10)
@@ -242,7 +242,7 @@ func TestMemoryMigrationKeepsOldNotesAsShared(t *testing.T) {
 	if old := list[0]; old.Person != "" || old.Source != SourceOwner || old.Resident {
 		t.Errorf("旧记事应是全家共用、主人让记的、不常驻：%+v", old)
 	}
-	if err := store.SaveVector(ctx, list[0].ID, "m", []float32{1, 0}); err != nil {
+	if _, err := store.SaveVector(ctx, list[0], "m", []float32{1, 0}); err != nil {
 		t.Fatalf("迁移后应能存向量：%v", err)
 	}
 }

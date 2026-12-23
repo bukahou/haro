@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -40,17 +41,18 @@ func newGateTalker(t *testing.T, model brain.ChatModel, toolbox brain.Toolbox, t
 		brain.Options{MaxHistoryTurn: 6, ConfirmationTimeout: timeout})
 }
 
-// 同意：会破坏的调用先存下、要点交给模型去问；主人回答后，算不算同意由模型判断（测试直接指定它调用 confirm_action），
+// 同意：会破坏的调用先存下，由代码念给主人、问他；主人回答后，算不算同意由模型判断（测试直接指定它调用 confirm_action），
 // 用当初存下的参数执行。有会破坏的工具时确认、取消的定义一直带着：每次请求的工具清单都一样（提示词缓存不失效）。
 func TestConfirmationGateExecutesStoredCallOnConfirm(t *testing.T) {
-	model := braintest.NewModel(t, deleteNoteThree, braintest.Say("要删掉第 3 条吗？"),
+	model := braintest.NewModel(t, deleteNoteThree, braintest.Say("这个要你点头。"),
 		braintest.Call("confirm_action", map[string]any{"action_id": "act_1"}), braintest.Say("删好了。"),
 		braintest.Say("好的。"))
 	toolbox := &fakeToolbox{}
 	k := newGateTalker(t, model, toolbox, 0)
 
-	if spoken := braintest.Spoken(k.owner("把那条删了")); spoken != "要删掉第 3 条吗？" {
-		t.Fatalf("应由模型用自己的话问：%q", spoken)
+	spoken := braintest.Spoken(k.owner("把那条删了"))
+	if own, asked, found := strings.Cut(spoken, "这件事要你点头："); !found || own != "这个要你点头。" || !strings.Contains(asked, "参数 ids，「[3]」。要做吗？") {
+		t.Fatalf("模型说完自己的话以后，由代码把要做的事原样念出来问：%q", spoken)
 	}
 	if len(toolbox.called()) != 0 {
 		t.Fatal("确认之前不应执行")
@@ -67,7 +69,7 @@ func TestConfirmationGateExecutesStoredCallOnConfirm(t *testing.T) {
 	if got := toolbox.called(); !slices.Equal(got, []string{"delete_note"}) {
 		t.Fatalf("确认后应执行：%v", got)
 	}
-	if ids := toolbox.argumentsOf(0)["ids"]; !slices.Equal(ids.([]any), []any{3}) {
+	if ids := toolbox.argumentsOf(0)["ids"]; fmt.Sprint(ids) != "[3]" {
 		t.Errorf("应按当初存下的参数执行：%v", ids)
 	}
 	if done := toolResultOf(t, model.Requests()[3]); done["status"] != "done" || done["result"] != `{"deleted":true}` {
@@ -163,7 +165,7 @@ func TestConfirmationGateIgnoresChangedArguments(t *testing.T) {
 		t.Fatalf("带了别的参数的确认不应执行：%v", toolbox.called())
 	}
 	k.owner("就删刚才那条")
-	if got := toolbox.called(); len(got) != 1 || !slices.Equal(toolbox.argumentsOf(0)["ids"].([]any), []any{3}) {
+	if got := toolbox.called(); len(got) != 1 || fmt.Sprint(toolbox.argumentsOf(0)["ids"]) != "[3]" {
 		t.Errorf("执行的应是当初存下的参数：%v %v", got, toolbox.arguments)
 	}
 }
@@ -225,7 +227,7 @@ func TestConfirmedExecutionCarriesConfirmationAndReportsFailure(t *testing.T) {
 	k := newGateTalker(t, model, toolbox, 0)
 	k.owner("把 3 号删了")
 	k.owner("删吧")
-	if got := toolbox.calls(); len(got) != 1 || got[0] != (brain.Confirmation{ActionID: "act_1", Tool: "delete_note", Person: "主人"}) {
+	if got := toolbox.calls(); len(got) != 1 || got[0].ActionID != "act_1" || got[0].Tool != "delete_note" || got[0].Person != "主人" || len(got[0].Items) == 0 {
 		t.Fatalf("执行时要带上主人的确认：%+v", got)
 	}
 	result := toolResultOf(t, model.Requests()[3])

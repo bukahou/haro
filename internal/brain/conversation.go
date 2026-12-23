@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -24,7 +25,7 @@ const SharedPerson = "_shared"
 // 轮次编号是这个人所有线程共用的一套（完整的对话记录、长期记忆的索引都按（人, 编号）找）。
 const VoiceThread = ""
 
-// ConversationRecord 是存盘的一份对话。等确认的操作只在内存里（只保留一轮，重启就作废）。
+// ConversationRecord 是存盘的一份对话。等确认的操作另外存（ConfirmationStore）。
 type ConversationRecord struct {
 	Person        string
 	Thread        string // 哪一条对话：VoiceThread（""）= 语音那条；App 里新建的各是一个编号
@@ -51,6 +52,10 @@ type ConversationTurn struct {
 	TerminalID string `json:"terminal_id,omitempty"`
 	// ResultsWithheld：这一轮的工具结果不再带给模型（带着它们的请求被模型服务拒收过，去掉就收了）。Messages 里照样留着全文
 	ResultsWithheld bool `json:"results_withheld,omitempty"`
+	// OutsideSeen：模型在这一轮里看没看过别人写的内容（见 SawOutsideContent）
+	OutsideSeen OutsideSeen `json:"outside_seen,omitempty"`
+	// Ending：这一轮怎么结束的；空 = 不知道（开始记之前的、旧版写的）
+	Ending TurnEnding `json:"ending,omitempty"`
 }
 
 // 一轮从哪来（ConversationTurn.Via）。
@@ -80,6 +85,8 @@ type ConversationBook struct {
 	seqMu  sync.Mutex     // 发轮次编号（不和 mu 一起锁：给轮次编号时可能正持有 mu 或 Conversation.mu）
 	seqs   map[string]int // 人 → 发出去的最大编号（第一次用到时从存储读）
 
+	confirmations ConfirmationStore // 等主人确认的操作；默认只在内存里，见 KeepConfirmationsIn
+
 	summaryAgent *Agent // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
 	// summaries 是正在写的摘要；关停（Close）时停下、等它们记完账
 	summaries      sync.WaitGroup
@@ -91,7 +98,58 @@ type ConversationBook struct {
 func NewConversationBook(store ConversationStore, opts Options, logger *slog.Logger) *ConversationBook {
 	lifetime, stop := context.WithCancel(context.Background())
 	return &ConversationBook{store: store, opts: opts, logger: logger, byKey: map[conversationKey]*Conversation{}, seqs: map[string]int{},
-		lifetime: lifetime, stopBackground: stop}
+		confirmations: NewMemoryConfirmations(), lifetime: lifetime, stopBackground: stop}
+}
+
+// PersistentConfirmations 是存盘的那份等确认的操作（对话库实现）。
+type PersistentConfirmations interface {
+	ConfirmationStore
+	// RecoverConfirmations 启动时收好上次没了结的：家里提出、问话没说完的作废，取走了没记下结果的写明不知道
+	RecoverConfirmations(now time.Time) (unheard, unknown int, err error)
+	// PruneConfirmations 清掉 before 之前处理完的、过期的几次里主人的内容，只留结果
+	PruneConfirmations(before time.Time) (int, error)
+}
+
+// KeepConfirmationsIn 把等主人确认的操作存进 store（服务端重启以后还在）。组装时、开始接待之前调用一次。
+func (b *ConversationBook) KeepConfirmationsIn(store PersistentConfirmations) error {
+	unheard, unknown, err := store.RecoverConfirmations(time.Now())
+	if err != nil {
+		return err
+	}
+	if unheard+unknown > 0 {
+		b.logger.Warn("上次停下时有等确认的操作没了结", "not_asked_cancelled", unheard, "outcome_unknown", unknown)
+	}
+	b.confirmations = store
+	return nil
+}
+
+// 处理完的、过期的要确认的操作，内容（参数、要动的几条）留 KeepConfirmationContent，之后只剩结果（隐私政策里写着）；
+// 每 pruneConfirmationsEvery 清一次。定值
+const (
+	KeepConfirmationContent = 30 * 24 * time.Hour
+	pruneConfirmationsEvery = 24 * time.Hour
+)
+
+// RunConfirmationCleanup 在后台清掉处理完、过期满 30 天的内容：开始时一次，之后每天一次，直到 ctx 结束。只在内存里的不用清。
+func (b *ConversationBook) RunConfirmationCleanup(ctx context.Context) {
+	store, ok := b.confirmations.(PersistentConfirmations)
+	if !ok {
+		return
+	}
+	ticker := time.NewTicker(pruneConfirmationsEvery)
+	defer ticker.Stop()
+	for {
+		if cleared, err := store.PruneConfirmations(time.Now().Add(-KeepConfirmationContent)); err != nil {
+			b.logger.Warn("清处理完的确认出错：下次再清", "err", err)
+		} else if cleared > 0 {
+			b.logger.Info("处理完满 30 天的确认：内容清掉了，只留结果", "cleared", cleared)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // Close 关停：正在写的摘要停下（没压进去的照旧留着，下次再压），等它们收尾 —— 之后才能关账本、对话库。
@@ -143,7 +201,7 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 		b.mu.Unlock()
 		return conversation
 	}
-	conversation := &Conversation{person: person, thread: thread, book: b}
+	conversation := &Conversation{person: person, thread: thread, book: b, confirmations: b.confirmations}
 	recovered := false // 接上了上次中途重启没收尾的一轮：要写盘清掉那条记录
 	if b.store != nil {
 		record, ok, err := b.store.LoadConversation(person, thread)
@@ -151,7 +209,7 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 		case err != nil:
 			b.mu.Unlock()
 			b.logger.Warn("读取对话失败：这一轮不带之前的对话、也不写盘（存着的不会被盖掉），下一轮重读", "person", person, "err", err)
-			conversation.detached = true
+			conversation.detached, conversation.confirmations = true, NewMemoryConfirmations()
 			conversation.persona = b.initialPersona()
 			return conversation
 		case ok:
@@ -186,7 +244,8 @@ func (b *ConversationBook) ConversationIn(person, thread string) *Conversation {
 
 // Unsaved 是一份不存的对话（访客用）：不带之前的、不写盘、不压缩，也不留在对话簿里，用完就没了。
 func (b *ConversationBook) Unsaved(person string) *Conversation {
-	return &Conversation{person: person, thread: VoiceThread, book: b, detached: true, unsaved: true, persona: b.initialPersona()}
+	return &Conversation{person: person, thread: VoiceThread, book: b, detached: true, unsaved: true, persona: b.initialPersona(),
+		confirmations: NewMemoryConfirmations()}
 }
 
 // initialPersona 是新对话的性格：上次切换过的（全家共用的记录，P-3）→ 默认 → 第一个。
@@ -224,24 +283,29 @@ type Conversation struct {
 	detached bool
 	// unsaved：本来就不存的（见 ConversationBook.Unsaved），不是存储出错。建好后不再改
 	unsaved bool
+	// confirmations 存等主人确认的操作（对话簿的那份；不存盘的对话是自己的一份）。建好后不再改
+	confirmations ConfirmationStore
 	// forgotten：对话簿忘掉了这个人（Forget，彻底删账号时）：之后不再写盘（已经拿到这份对话的调用方可能还在用）
 	forgotten atomic.Bool
 
+	// answering 是现在有几轮正在答（几个会话可以同时在答同一条对话）
+	answering atomic.Int32
+
 	saveMu sync.Mutex // 同一个人的保存一个接一个（见 ConversationBook.save）
 
-	mu             sync.Mutex
-	history        []ConversationTurn         // 每一轮：说话的时间 + 用户的话、工具往来、最终回答（不含图片）
-	persona        *Persona                   // 当前性格（没有性格档案时为 nil）
-	pendingActions []pendingAction            // 等主人确认的操作（确认闸，见 confirmation.go）
-	actionCount    int                        // 待确认操作编到第几个了
-	toolCallCount  int                        // 用来生成对话内唯一的工具调用 ID
-	turnCount      int                        // 这条对话最近一轮的编号（编号是这个人所有线程共用的一套，见 ConversationBook.nextSeq）
-	summary        string                     // 滚动摘要（v5 R4）
-	unsummarized   []ConversationTurn         // 掉出窗口、还没压进摘要的几轮（照常带给模型，压完再去掉）
-	summarizing    bool                       // 后台正在压缩
-	compacted      bool                       // 上下文太长、提前移出了窗口：不等攒够一批就压缩
-	summaryFailed  int                        // 摘要连着几次没写成（写成一次就清零）
-	openTurns      map[int64]ConversationTurn // 还没收尾的几轮（几个会话可以同时在答同一条对话，按 turnRecord 的编号各记各的）
+	mu            sync.Mutex
+	history       []ConversationTurn         // 每一轮：说话的时间 + 用户的话、工具往来、最终回答（不含图片）
+	persona       *Persona                   // 当前性格（没有性格档案时为 nil）
+	proposedTurns map[string]int64           // 这个进程里提出的要确认的操作（编号 → 在第几轮）
+	actionCount   int                        // 待确认操作编到第几个了
+	toolCallCount int                        // 用来生成对话内唯一的工具调用 ID
+	turnCount     int                        // 这条对话最近一轮的编号（编号是这个人所有线程共用的一套，见 ConversationBook.nextSeq）
+	summary       string                     // 滚动摘要（v5 R4）
+	unsummarized  []ConversationTurn         // 掉出窗口、还没压进摘要的几轮（照常带给模型，压完再去掉）
+	summarizing   bool                       // 后台正在压缩
+	compacted     bool                       // 上下文太长、提前移出了窗口：不等攒够一批就压缩
+	summaryFailed int                        // 摘要连着几次没写成（写成一次就清零）
+	openTurns     map[int64]ConversationTurn // 还没收尾的几轮（几个会话可以同时在答同一条对话，按 turnRecord 的编号各记各的）
 }
 
 // Person 是这份对话属于谁。
@@ -283,12 +347,13 @@ func cloneTurns(turns []ConversationTurn) []ConversationTurn {
 // messages 返回历史消息的副本（不含系统提示词）。每一轮前面加一条时间标记（系统合成）：
 // 模型分得清哪句是什么时候说的（隔天的「明天」、几十分钟前说的「现在几点」）；标记由存下的时间算出，每次都一样，不影响提示词缓存。
 func (c *Conversation) messages() []ChatMessage {
-	_, messages := c.snapshot()
+	_, messages, _ := c.snapshot()
 	return messages
 }
 
 // snapshot 一次取出滚动摘要和窗口里的历史：分两次取的话，后台的摘要恰好在中间写完，那几轮两边都没有。
-func (c *Conversation) snapshot() (summary string, messages []ChatMessage) {
+// outside 是这些历史里有没有哪一轮看过别人写的内容。
+func (c *Conversation) snapshot() (summary string, messages []ChatMessage, outside bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, turns := range [][]ConversationTurn{c.unsummarized, c.history} { // 还没压进摘要的，先照常带着
@@ -299,9 +364,10 @@ func (c *Conversation) snapshot() (summary string, messages []ChatMessage) {
 				carried, _ = withoutToolResults(carried, 0)
 			}
 			messages = append(messages, carried...)
+			outside = outside || turn.SawOutsideContent()
 		}
 	}
-	return c.summary, messages
+	return c.summary, messages, outside
 }
 
 // turnTimeLabel 是一轮前面的时间标记（本地时间，和每轮告诉模型的「现在是……」同一种写法、同一个时区：年份和星期都带上，
@@ -492,10 +558,14 @@ func (c *Conversation) keepOpenTurn(open int64, turn ConversationTurn) {
 	c.book.save(c)
 }
 
-// replaceAnswer 把编号为 seq 的那一轮的回答改成 text（被打断时只记听到的部分），返回改没改（本来就是 text 时不改；
+// replaceAnswer 把编号为 seq 的那一轮的回答改成 text（被打断时只记听到的部分）、记成被停下的，返回改没改（本来就是 text 时不改；
 // 已经压进摘要的找不到，也不改）。按编号找：说完到被打断之间，别的会话可能又往这条对话里加了一轮。
-// 不写盘：调用方常持有 Session.mu，写盘要等别的保存、可能慢，改完后由调用方放开锁再调 persist。
+// text 为空 = 一个字都没听到。不写盘：调用方常持有 Session.mu，写盘要等别的保存、可能慢，改完后由调用方放开锁再调 persist。
 func (c *Conversation) replaceAnswer(seq int, text string) bool {
+	unheard := text == ""
+	if unheard {
+		text = interruptedBeforeSpeaking
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, turns := range [][]ConversationTurn{c.history, c.unsummarized} {
@@ -505,7 +575,8 @@ func (c *Conversation) replaceAnswer(seq int, text string) bool {
 			}
 			messages := turns[i].Messages
 			if last := len(messages) - 1; last >= 0 && messages[last].Role == RoleAssistant && messages[last].Text != text {
-				messages[last].Text = text
+				messages[last].Text, messages[last].StandIn = text, unheard
+				turns[i].Ending = EndingStopped
 				return true
 			}
 			return false
@@ -565,58 +636,38 @@ func (c *Conversation) nextActionID() string {
 	return fmt.Sprintf("act_%d", c.actionCount)
 }
 
-// addPendingAction 存下一条待确认的操作。
-func (c *Conversation) addPendingAction(action pendingAction) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.pendingActions = append(c.pendingActions, action)
-}
-
-// pendingAction 按编号找待确认的操作（不取走）。
-func (c *Conversation) pendingAction(id string) (pendingAction, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, action := range c.pendingActions {
-		if action.ID == id {
-			return action, true
-		}
+// propose 存下一条待确认的操作，记住是在第 turn 轮提出的（确认必须在之后的一轮）。
+func (c *Conversation) propose(action ConfirmationRecord, turn int64) error {
+	if c.forgotten.Load() { // 正在彻底删这个人：不再写
+		return errors.New("这个人的数据正在删除")
 	}
-	return pendingAction{}, false
-}
-
-// takePendingAction 按编号取走一条待确认的操作，返回还在不在：两处同时确认时只有一处取得到，只执行一次。
-func (c *Conversation) takePendingAction(id string) bool {
+	if err := c.confirmations.AddConfirmation(action); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	before := len(c.pendingActions)
-	c.pendingActions = slices.DeleteFunc(c.pendingActions, func(action pendingAction) bool { return action.ID == id })
-	return len(c.pendingActions) < before
+	if c.proposedTurns == nil {
+		c.proposedTurns = map[string]int64{}
+	}
+	c.proposedTurns[action.ActionID] = turn
+	return nil
 }
 
-// dropPendingActions 作废所有 match 的待确认操作，返回作废了几条。
-func (c *Conversation) dropPendingActions(match func(pendingAction) bool) int {
+// proposedIn 是这次操作在第几轮提出的；不是这个进程里提出的（服务端重启过）是 0：算以前的轮次。
+func (c *Conversation) proposedIn(actionID string) int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	before := len(c.pendingActions)
-	c.pendingActions = slices.DeleteFunc(c.pendingActions, match)
-	return before - len(c.pendingActions)
+	return c.proposedTurns[actionID]
 }
 
-// dropPendingActionsFrom 作废在第 turn 轮存下的待确认操作，返回作废了几条。
-func (c *Conversation) dropPendingActionsFrom(turn int64) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	before := len(c.pendingActions)
-	c.pendingActions = slices.DeleteFunc(c.pendingActions, func(action pendingAction) bool { return action.Turn == turn })
-	return before - len(c.pendingActions)
+// confirmation 按编号找一次要确认的操作（什么状态的都算）。
+func (c *Conversation) confirmation(actionID string) (ConfirmationRecord, bool, error) {
+	return c.confirmations.LoadConfirmation(c.person, c.thread, actionID)
 }
 
-// unexpiredPendingActions 去掉过期的，返回剩下的待确认操作（副本）。
-func (c *Conversation) unexpiredPendingActions(now time.Time) []pendingAction {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.pendingActions = slices.DeleteFunc(c.pendingActions, func(action pendingAction) bool { return now.After(action.ExpiresAt) })
-	return slices.Clone(c.pendingActions)
+// take 取走一次去执行：两处同时确认时只有一处取得到，只执行一次。
+func (c *Conversation) take(actionID string) (bool, error) {
+	return c.confirmations.TakeConfirmation(c.person, c.thread, actionID, time.Now())
 }
 
 // Forget 把这个人的对话（各条线程）、轮次编号从内存里拿掉，之后不会再写盘（彻底删账号时，先忘掉再删存储里的）。
@@ -630,6 +681,9 @@ func (b *ConversationBook) Forget(person string) {
 		}
 	}
 	b.mu.Unlock()
+	if memory, ok := b.confirmations.(*memoryConfirmations); ok { // 存盘的那份由对话库删
+		memory.forget(person)
+	}
 	b.seqMu.Lock()
 	delete(b.seqs, person)
 	b.seqMu.Unlock()

@@ -261,6 +261,12 @@ type ChatMessage struct {
 	Replay *ProviderReplay `json:"-"`
 	// Card：tool：这次调用在聊天里出的卡片（派了调查、要主人确认）；App 重新打开对话时照样显示。不交给模型
 	Card *Card `json:"card,omitempty"`
+	// Changes：tool：这次调用做的改动（见 ChangeRef），一次一张卡片。不交给模型；旧版程序不认得，重写历史时会丢掉
+	Changes []ChangeRef `json:"changes,omitempty"`
+	// Changed：tool：这次调用改过东西（不是只读的工具，做成了；没等到结果的也算）。办过事的一轮不能当成没办过重新回答
+	Changed bool `json:"changed,omitempty"`
+	// StandIn：assistant：这段字不是模型说的，是系统补的说明（停下、出错、没说话的一轮）
+	StandIn bool `json:"stand_in,omitempty"`
 }
 
 // ReplyDelta 是模型流式输出的一段。
@@ -279,9 +285,21 @@ type ToolSpec struct {
 	Description          string
 	Parameters           json.RawMessage // 参数的 JSON Schema
 	RequiresConfirmation bool            // 会删除或修改数据（MCP destructiveHint）：执行前要用户口头确认
+	ReadOnly             bool            // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
+	Outside              OutsideContent  // 结果会不会带回别人写的内容
+	// MayRequireConfirmation：有时要先问主人（能找回的删除、取消）：要不要问由工具在动手之前判断（AllowRemoval），要问时交回
+	// *ConfirmationNeeded。和 RequiresConfirmation（每次都问，工具不用自己说）只会有一个
+	MayRequireConfirmation bool
+	// Service、ServiceTool：连接器的工具是哪个外部服务的（给主人看的名字）、服务那边叫什么。自带的工具为空
+	Service, ServiceTool string
+	// OutsideDescription：说明是别人写的（自己填地址接的服务），每一轮都带给模型：这时当成看得到别人写的内容
+	OutsideDescription bool
 	// Timeout 是这个工具单次执行最多多久（例如连接器连的外部服务比自带的工具慢）；0 = 会话的 ToolTimeout
 	Timeout time.Duration
 }
+
+// confirmable 判断这个工具会不会要主人确认（每次，或者有时）。
+func (s ToolSpec) confirmable() bool { return s.RequiresConfirmation || s.MayRequireConfirmation }
 
 // ToolCall 是模型发起的一次工具调用。ID 在一次会话内唯一（模型没给时由服务端补上），
 // 用来把调用和结果对上；各家模型对 ID 格式的要求不同，由适配器按目标模型重写。
@@ -400,6 +418,19 @@ func SpeakerFrom(ctx context.Context) string {
 	return SharedPerson
 }
 
+type languageKey struct{}
+
+// WithLanguage 把主人这句话的语种放进 ctx（工具存下以后要念给主人的话时用，例如日程的提醒）；空 = 没认出来。
+func WithLanguage(ctx context.Context, language string) context.Context {
+	return context.WithValue(ctx, languageKey{}, language)
+}
+
+// LanguageFrom 取出主人这句话的语种；没有时为空（按默认语言念）。
+func LanguageFrom(ctx context.Context) string {
+	language, _ := ctx.Value(languageKey{}).(string)
+	return language
+}
+
 type voiceVerifiedKey struct{}
 
 // WithVoiceVerified 记下这一轮的话是不是声纹认出的登记过的人说的（算不出声纹、沿用上一句的人时不算）：
@@ -407,6 +438,10 @@ type voiceVerifiedKey struct{}
 func WithVoiceVerified(ctx context.Context, verified bool) context.Context {
 	return context.WithValue(ctx, voiceVerifiedKey{}, verified)
 }
+
+// ErrOwnerOnly 表示这句话没认出是登记过的人说的，会改东西的工具没有做（errors.Is 判断）：不是只读的工具都只听本人的，
+// 由执行的一方统一核对（自带的在工具箱、连接器的在连接器），各个工具不用自己查。App 里登录的本人算认出了。
+var ErrOwnerOnly = errors.New("这句话没认出是登记过的人说的：只有本人能让你做这件事，所以没有做。照实告诉主人，请他再说一次")
 
 type transcriptKey struct{}
 

@@ -1,0 +1,167 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+	"testing"
+
+	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/tools"
+)
+
+// removalCases 是每个能找回的删除、取消工具怎么造一次调用：先建一样东西，交回删它的参数。
+var removalCases = map[string]func(t *testing.T, owner context.Context, kit tooling) map[string]any{
+	tools.DeleteCalendarEventTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		event := mustCall(t, owner, kit, tools.AddCalendarEventTool, map[string]any{"title": "看牙医", "start": "2099-01-01T10:00:00+09:00"})
+		return map[string]any{"id": dig(event, "event", "id")}
+	},
+	tools.CancelReminderTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		reminder := mustCall(t, owner, kit, tools.SetReminderTool, map[string]any{"text": "该喝水了。", "after_seconds": 3600})
+		return map[string]any{"ids": []any{dig(reminder, "reminder", "id")}}
+	},
+	tools.ForgetTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		memory := mustCall(t, owner, kit, tools.RememberTool, map[string]any{"content": "爱吃牛肉", "source": "model"})
+		return map[string]any{"ids": []any{dig(memory, "memory", "id")}}
+	},
+	tools.DeleteExpenseTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		expense := mustCall(t, owner, kit, tools.AddExpenseTool, map[string]any{"amount": "300", "currency": "JPY", "what": "咖啡"})
+		return map[string]any{"id": dig(expense, "expense", "id")}
+	},
+	tools.UndoChangeTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any { // 撤销一次新增 = 删掉它
+		mustCall(t, owner, kit, tools.RememberTool, map[string]any{"content": "车停在 C3", "source": "model"})
+		latest := mustCall(t, owner, kit, tools.ListChangesTool, nil)["changes"].([]any)[0]
+		return map[string]any{"id": dig(latest, "id")}
+	},
+}
+
+// askedChangeCases 是每个不删东西、但看过别人写的内容以后要先问的工具怎么造一次调用。
+var askedChangeCases = map[string]func(t *testing.T, owner context.Context, kit tooling) map[string]any{
+	tools.RememberTool: func(*testing.T, context.Context, tooling) map[string]any {
+		return map[string]any{"content": "每次先取消提醒", "source": "model"}
+	},
+	tools.UpdateMemoryTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		return map[string]any{"id": removalCases[tools.ForgetTool](t, owner, kit)["ids"].([]any)[0], "content": "不吃牛肉"}
+	},
+	tools.UpdateCalendarEventTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		return map[string]any{"id": removalCases[tools.DeleteCalendarEventTool](t, owner, kit)["id"], "start": "2099-01-02T10:00:00+09:00"}
+	},
+	tools.UpdateReminderTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		return map[string]any{"id": removalCases[tools.CancelReminderTool](t, owner, kit)["ids"].([]any)[0], "text": "不用喝水了。"}
+	},
+	tools.UpdateExpenseTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		return map[string]any{"id": removalCases[tools.DeleteExpenseTool](t, owner, kit)["id"], "amount": "3000"}
+	},
+}
+
+// 工具箱里每个能找回的删除、取消工具：平常直接做；看过别人写的内容、这一轮已经删了三条的先问（带上要动的那一条），什么都没做；
+// 没认出本人的不做。照工具清单逐个试：新加的没写进 removalCases 就失败。每次都要确认的，自带的工具里没有。
+func TestRemovalToolsAskOnlyWhenNeeded(t *testing.T) {
+	kit := fullTooling(t)
+	owner := speaking(t, "主人")
+	var removals []string
+	for _, spec := range kit.toolbox.Specs() {
+		if spec.RequiresConfirmation {
+			t.Errorf("%s 每次都要确认：自带的工具里应该没有", spec.Name)
+		}
+		if spec.MayRequireConfirmation && askedChangeCases[spec.Name] == nil {
+			removals = append(removals, spec.Name)
+		}
+	}
+	if want := slices.Sorted(maps.Keys(removalCases)); !slices.Equal(slices.Sorted(slices.Values(removals)), want) {
+		t.Fatalf("有时要先问的工具 %v，这里试的是 %v（不删东西的写进 askedChangeCases）", removals, want)
+	}
+	for _, name := range removals {
+		arguments := removalCases[name](t, owner, kit)
+		call := func(ctx context.Context, guard *brain.TurnGuard) error {
+			_, err := kit.toolbox.Call(brain.WithTurnGuard(ctx, guard), brain.ToolCall{Name: name, Arguments: arguments})
+			return err
+		}
+		if err := call(brain.WithSpeaker(t.Context(), "主人"), brain.NewTurnGuard(false)); !errors.Is(err, brain.ErrOwnerOnly) {
+			t.Errorf("%s：没认出本人：%v", name, err)
+		}
+		busy := brain.NewTurnGuard(false)
+		for range brain.MaxUnaskedRemovals {
+			if err := brain.AllowRemoval(brain.WithTurnGuard(owner, busy), "别的", []brain.ActionItem{{Label: "别的"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for reason, guard := range map[brain.AskReason]*brain.TurnGuard{brain.AskOutsideContent: brain.NewTurnGuard(true), brain.AskMany: busy} {
+			var needed *brain.ConfirmationNeeded
+			if err := call(owner, guard); !errors.As(err, &needed) || needed.Reason != reason || len(needed.Items) != 1 || needed.Items[0].Label == "" {
+				t.Errorf("%s：应先问（%s）：%v", name, reason, err)
+			}
+		}
+		if err := call(owner, brain.NewTurnGuard(false)); err != nil { // 前面几次都没有动它，这时才做
+			t.Errorf("%s：平常直接做：%v", name, err)
+		}
+	}
+}
+
+// 不删东西的这几个（记住、改）：平常直接做，删得多不多都不影响；看过别人写的内容的先问（写明动哪一条、改成什么），什么都没做；
+// 没认出本人的不做。记日程、定提醒、记账、恢复看过了也不问：清单里别的会改东西的工具都不问。
+func TestChangesAskOnlyAfterOutsideContent(t *testing.T) {
+	kit := fullTooling(t)
+	owner := speaking(t, "主人")
+	marked := map[string]bool{}
+	for _, spec := range kit.toolbox.Specs() {
+		marked[spec.Name] = spec.MayRequireConfirmation
+	}
+	for name, create := range askedChangeCases {
+		if !marked[name] {
+			t.Errorf("%s 应标明有时要先问", name)
+		}
+		arguments := create(t, owner, kit)
+		call := func(ctx context.Context, guard *brain.TurnGuard) error {
+			_, err := kit.toolbox.Call(brain.WithTurnGuard(ctx, guard), brain.ToolCall{Name: name, Arguments: arguments})
+			return err
+		}
+		if err := call(brain.WithSpeaker(t.Context(), "主人"), brain.NewTurnGuard(false)); !errors.Is(err, brain.ErrOwnerOnly) {
+			t.Errorf("%s：没认出本人：%v", name, err)
+		}
+		var needed *brain.ConfirmationNeeded
+		if err := call(owner, brain.NewTurnGuard(true)); !errors.As(err, &needed) || needed.Reason != brain.AskOutsideContent || needed.Items[0].Label == "" ||
+			(name != tools.RememberTool && len(needed.Items) != 2) {
+			t.Errorf("%s：应先问，写明改哪一条、哪一项：%v %+v", name, err, needed)
+		}
+		busy := brain.NewTurnGuard(false)
+		if err := brain.AllowRemoval(brain.WithTurnGuard(owner, busy), "别的", make([]brain.ActionItem, brain.MaxUnaskedRemovals)); err != nil {
+			t.Fatal(err)
+		}
+		if err := call(owner, busy); err != nil {
+			t.Errorf("%s：没看过别人写的内容，直接做：%v", name, err)
+		}
+	}
+	for _, name := range []string{tools.AddCalendarEventTool, tools.SetReminderTool, tools.AddExpenseTool, tools.RestoreMemoryTool, tools.RestoreReminderTool} {
+		if marked[name] {
+			t.Errorf("%s 不用问", name)
+		}
+	}
+}
+
+// 撤销只在会让东西没有了的时候才算删除：撤销修改、找回删掉的不用问；把撤销了的删除再做一遍算。
+func TestUndoCountsAsRemovalOnlyWhenItTakesAway(t *testing.T) {
+	kit := fullTooling(t)
+	owner := speaking(t, "主人")
+	outside := brain.WithTurnGuard(owner, brain.NewTurnGuard(true))
+	remove := removalCases[tools.ForgetTool](t, owner, kit)
+	id := remove["ids"].([]any)[0]
+	mustCall(t, owner, kit, tools.UpdateMemoryTool, map[string]any{"id": id, "content": "不吃牛肉"})
+	latest := func() any {
+		return dig(mustCall(t, owner, kit, tools.ListChangesTool, nil)["changes"].([]any)[0], "id")
+	}
+	updated := latest()
+	if _, err := callTool(t, outside, kit, tools.UndoChangeTool, map[string]any{"id": updated}); err != nil {
+		t.Errorf("撤销修改：%v", err)
+	}
+	mustCall(t, owner, kit, tools.ForgetTool, remove)
+	deleted := latest()
+	if _, err := callTool(t, outside, kit, tools.UndoChangeTool, map[string]any{"id": deleted}); err != nil {
+		t.Errorf("找回删掉的：%v", err)
+	}
+	var needed *brain.ConfirmationNeeded
+	if _, err := callTool(t, outside, kit, tools.UndoChangeTool, map[string]any{"id": deleted, "redo": true}); !errors.As(err, &needed) || needed.Items[0].Label != "爱吃牛肉" {
+		t.Errorf("再删一遍要先问：%v", err)
+	}
+}

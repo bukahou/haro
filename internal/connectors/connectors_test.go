@@ -176,7 +176,7 @@ func TestConnectorLifecycle(t *testing.T) {
 	service := openTestService(t, fake, nil)
 	ctx := t.Context()
 	const person = "account:a1"
-	connector, authorizeURL, err := service.Add(ctx, person, AddInput{URL: fake.server.URL + "/mcp", Client: ClientWeb})
+	connector, authorizeURL, err := service.Add(ctx, person, AddInput{AnyAddress: true, URL: fake.server.URL + "/mcp", Client: ClientWeb})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,6 +352,7 @@ func TestAddValidation(t *testing.T) {
 	ctx := t.Context()
 	for _, input := range []AddInput{{}, {Preset: "gmail", URL: "https://a.example/mcp"}, {URL: "http://a.example/mcp"},
 		{URL: "https://user:pw@a.example/mcp"}, {Preset: "nope"}} {
+		input.AnyAddress = true
 		if _, _, err := service.Add(ctx, "p", input); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%+v：%v", input, err)
 		}
@@ -404,5 +405,21 @@ func TestPrefixOf(t *testing.T) {
 	}
 	if got := freePrefix("mail", map[string]bool{"mail": true, "mail2": true}); got != "mail3" {
 		t.Errorf("撞了加数字：%s", got)
+	}
+}
+
+// 不能自己填地址的账号只接得了常用服务；管理员填地址照常。没接上的什么都没留下。
+func TestOwnAddressNeedsPermission(t *testing.T) {
+	fake := newFakeService(t)
+	service := openTestService(t, fake, nil)
+	address := fake.server.URL + "/mcp"
+	if _, _, err := service.Add(t.Context(), "account:a1", AddInput{URL: address, Client: ClientApp}); !errors.Is(err, ErrAddressNotAllowed) {
+		t.Errorf("填地址：%v", err)
+	}
+	if list, err := service.List(t.Context(), "account:a1"); err != nil || len(list) != 0 {
+		t.Errorf("留下了：%v %v", list, err)
+	}
+	if _, _, err := service.Add(t.Context(), "account:a1", AddInput{AnyAddress: true, URL: address, Client: ClientApp}); err != nil {
+		t.Errorf("对照，管理员：%v", err)
 	}
 }

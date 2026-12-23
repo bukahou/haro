@@ -9,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/research"
 )
 
@@ -22,7 +23,8 @@ type ResearchDesk interface {
 
 // ResearchTools 是主对话里的三个调查工具：派调查、看进度和结论、取消（复杂问题派后台调查；简单的用 web_search 当场答）。
 // 看哪一个、取消哪一个按编号：编号在任务板（research.Runner.Brief）和 research_status 的结果里。
-func ResearchTools(desk ResearchDesk) Builtin {
+// quiet 是安静时段：那时查完终端不响，告诉主人的话跟着换。
+func ResearchTools(desk ResearchDesk, quiet quiethours.Hours) Builtin {
 	return func(server *mcp.Server) {
 		AddTool(server, &mcp.Tool{Name: research.StartTool, Annotations: Changes,
 			Description: "派一个后台调查：需要多搜几次、读几篇资料、比较或汇总的问题用它（例如「帮我调查一下 A 和 B 哪个好」「查查 X 最近的情况」）。" +
@@ -35,9 +37,9 @@ func ResearchTools(desk ResearchDesk) Builtin {
 				// 告诉模型怎么跟主人说：调查查好了终端只会响一声、不会自己说结论（不说明的话，模型会答应盯着、一有消息就说）；
 				// 打字的对话里聊天中出一张调查卡片，查完卡片上就有结论
 				out := startResearchOutput{ID: task.ID, Ahead: ahead,
-					HowToTell: "照实告诉主人：查好了终端会「叮」一声，到时叫醒你问就行（你不会自己说结论）；不要说会盯着、守着。"}
-				if brain.ShowsCards(ctx) {
-					brain.ShowCard(ctx, brain.Card{Kind: brain.CardResearch, TaskID: task.ID, Question: task.Question})
+					HowToTell: howToTellResearch(quiet, time.Now(), desk.LongestWait())}
+				brain.ShowCard(ctx, brain.Card{Kind: brain.CardResearch, TaskID: task.ID, Question: task.Question})
+				if brain.OwnerSeesCards(ctx) {
 					out.HowToTell = "聊天里已经出了一张调查卡片：照实告诉主人查好了卡片上会显示结论，也可以问你；不要说会盯着、守着。"
 				}
 				if ahead > 0 {
@@ -47,10 +49,10 @@ func ResearchTools(desk ResearchDesk) Builtin {
 				}
 				return out, nil
 			})
-		AddTool(server, &mcp.Tool{Name: research.StatusTool, Annotations: ReadOnly,
+		AddTool(server, bringsOutsideContent(brain.OutsideAlways, &mcp.Tool{Name: research.StatusTool, Annotations: ReadOnly,
 			Description: "看后台调查的进度和结论：给 id 看那一个；不给就列出最近的几个（带编号）。" +
 				"主人问「查得怎么样了」「上次让你查的那个结果是什么」、或者说要听查完的调查的结论时用。" +
-				"讲结论先说一两句要点，主人要细节再展开，不要一口气把整段念完。"},
+				"讲结论先说一两句要点，主人要细节再展开，不要一口气把整段念完。"}),
 			func(ctx context.Context, in researchStatusInput) (research.StatusReport, error) {
 				return desk.Status(ctx, brain.SpeakerFrom(ctx), in.ID)
 			})
@@ -68,6 +70,20 @@ func ResearchTools(desk ResearchDesk) Builtin {
 				return cancelResearchOutput{ID: task.ID, Question: task.Question, Status: "已取消"}, nil
 			})
 	}
+}
+
+// howToTellResearch 是派出后怎么跟主人说查好了会怎样；可能在安静时段里查好的，不能答应会响。
+func howToTellResearch(quiet quiethours.Hours, now time.Time, longest time.Duration) string {
+	const rest = "到时叫醒你问就行（你不会自己说结论）；不要说会盯着、守着。"
+	silent, ends := quiet.At(now)
+	if !silent {
+		silent, ends = quiet.At(now.Add(longest))
+	}
+	if silent {
+		return "照实告诉主人：现在是夜里的安静时段（或者快到了），查好了终端不会响，等他下次跟你说话时你会先告诉他；" + ends.Format("15:04") +
+			" 以后才查好的，终端会「叮」一声。" + rest
+	}
+	return "照实告诉主人：查好了终端会「叮」一声，" + rest
 }
 
 // longestWaitNote 是派出后告诉主人最长要等多久（分钟，往上取整；到时限就用查到的资料收尾）。

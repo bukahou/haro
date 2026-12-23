@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/research"
 )
 
@@ -54,7 +55,7 @@ func (c *conversation) call(name string, arguments map[string]any) string {
 	if index < 0 {
 		c.t.Fatalf("没有叫 %s 的工具", name)
 	}
-	ctx := brain.WithConfirmation(owner(c.t.Context()), brain.Confirmation{ActionID: "act_1", Tool: name, Person: "主人"})
+	ctx := owner(c.t.Context())
 	text, err := c.boxes[index].Call(brain.WithTranscript(ctx, c.messages), brain.ToolCall{ID: name, Name: name, Arguments: arguments})
 	if err != nil {
 		text = failedCall + err.Error()
@@ -85,7 +86,7 @@ func TestAddressesTheModelWroteAreNotOpened(t *testing.T) {
 	}
 	keeper, _ := openMemory(t)
 	expenseBox, _ := newExpenseBox(t)
-	boxes := []*Toolbox{boxOf(WebSearchTools(reader, &countingMeter{}, quietLogger)), boxOf(ResearchTools(&echoingDesk{})),
+	boxes := []*Toolbox{boxOf(WebSearchTools(reader, &countingMeter{}, quietLogger)), boxOf(ResearchTools(&echoingDesk{}, quiethours.Hours{})),
 		boxOf(MemoryTools(keeper, time.UTC, quietLogger)), newCalendarBox(t), newReminderBox(t), expenseBox}
 	for _, route := range []struct {
 		name     string

@@ -46,7 +46,7 @@ func TestRemindersStayInTheirAccount(t *testing.T) {
 	}
 	defer events.Close()
 	phrases, _ := brain.LoadPhrases("")
-	service := calendar.NewService(events, calendar.Options{Scheduler: scheduler, Phrases: phrases.Say, AlertKey: brain.PhraseCalendarAlertAhead,
+	service := calendar.NewService(events, calendar.Options{Scheduler: scheduler, Phrases: phrases.Say,
 		Location: time.Local, Logger: quiet, Now: clock})
 	scheduler.UseEvents(service)
 

@@ -1,0 +1,215 @@
+{
+  "/api/v1/conversations/typed/turns": {
+    "next_after": null,
+    "next_before": null,
+    "turns": [
+      {
+        "at": "2026-12-20T01:01:00Z",
+        "attachment": null,
+        "reply": [
+          {
+            "label": "搜索：横滨 天气",
+            "tool": "web_search",
+            "type": "tool"
+          },
+          {
+            "text": "晴。",
+            "type": "text"
+          }
+        ],
+        "said": "查一下",
+        "seq": 3,
+        "terminal": null,
+        "via": "app"
+      },
+      {
+        "at": "2026-12-20T01:02:00Z",
+        "attachment": null,
+        "reply": [
+          {
+            "label": "派后台调查：哪个好",
+            "tool": "start_research",
+            "type": "tool"
+          },
+          {
+            "research": {
+              "question": "哪个好",
+              "task_id": 7
+            },
+            "type": "research"
+          },
+          {
+            "text": "开始查了。",
+            "type": "text"
+          }
+        ],
+        "said": "调查一下",
+        "seq": 4,
+        "terminal": null,
+        "via": "app"
+      },
+      {
+        "at": "2026-12-20T01:03:00Z",
+        "attachment": null,
+        "reply": [
+          {
+            "label": "删日程",
+            "tool": "delete_calendar_event",
+            "type": "tool"
+          },
+          {
+            "confirmation": {
+              "action_id": "act_1",
+              "expires_at": "2026-12-20T01:04:00Z",
+              "label": "删日程",
+              "open": false
+            },
+            "type": "confirmation"
+          },
+          {
+            "text": "点一下确认。",
+            "type": "text"
+          }
+        ],
+        "said": "删掉日程",
+        "seq": 5,
+        "terminal": null,
+        "via": "app"
+      },
+      {
+        "at": "2026-12-20T01:05:00Z",
+        "attachment": null,
+        "reply": [
+          {
+            "text": "（还没开始回答就停止了）",
+            "type": "text"
+          }
+        ],
+        "said": "停",
+        "seq": 6,
+        "terminal": null,
+        "via": "app"
+      }
+    ]
+  },
+  "/api/v1/conversations/voice/turns": {
+    "next_after": null,
+    "next_before": null,
+    "turns": [
+      {
+        "at": null,
+        "attachment": null,
+        "reply": [
+          {
+            "text": "〔开心〕你好呀。",
+            "type": "text"
+          }
+        ],
+        "said": "你好",
+        "seq": 1,
+        "terminal": null,
+        "via": null
+      },
+      {
+        "at": "2026-12-20T01:00:00Z",
+        "attachment": null,
+        "reply": [
+          {
+            "label": "派后台调查：哪个好",
+            "tool": "start_research",
+            "type": "tool"
+          },
+          {
+            "text": "开始查了。",
+            "type": "text"
+          }
+        ],
+        "said": "派个调查",
+        "seq": 2,
+        "terminal": null,
+        "via": "terminal"
+      }
+    ]
+  },
+  "/api/v1/turns/search?q=%E6%9F%A5": [
+    {
+      "conversation_id": "typed",
+      "kind": "chat",
+      "title": null,
+      "turn": {
+        "at": "2026-12-20T01:02:00Z",
+        "attachment": null,
+        "reply": [
+          {
+            "label": "派后台调查：哪个好",
+            "tool": "start_research",
+            "type": "tool"
+          },
+          {
+            "research": {
+              "question": "哪个好",
+              "task_id": 7
+            },
+            "type": "research"
+          },
+          {
+            "text": "开始查了。",
+            "type": "text"
+          }
+        ],
+        "said": "调查一下",
+        "seq": 4,
+        "terminal": null,
+        "via": "app"
+      }
+    },
+    {
+      "conversation_id": "typed",
+      "kind": "chat",
+      "title": null,
+      "turn": {
+        "at": "2026-12-20T01:01:00Z",
+        "attachment": null,
+        "reply": [
+          {
+            "label": "搜索：横滨 天气",
+            "tool": "web_search",
+            "type": "tool"
+          },
+          {
+            "text": "晴。",
+            "type": "text"
+          }
+        ],
+        "said": "查一下",
+        "seq": 3,
+        "terminal": null,
+        "via": "app"
+      }
+    },
+    {
+      "conversation_id": "voice",
+      "kind": "voice",
+      "title": null,
+      "turn": {
+        "at": "2026-12-20T01:00:00Z",
+        "attachment": null,
+        "reply": [
+          {
+            "label": "派后台调查：哪个好",
+            "tool": "start_research",
+            "type": "tool"
+          },
+          {
+            "text": "开始查了。",
+            "type": "text"
+          }
+        ],
+        "said": "派个调查",
+        "seq": 2,
+        "terminal": null,
+        "via": "terminal"
+      }
+    }
+  ]
+}

@@ -31,6 +31,10 @@ func newFakeSession() *fakeSession {
 	return &fakeSession{events: make(chan realtimeproto.ServerEvent, 8), release: make(chan struct{})}
 }
 
+func (f *fakeSession) ProposeAgain(context.Context, string, string, string) (brain.ConfirmationRecord, error) {
+	return brain.ConfirmationRecord{}, brain.ErrNoSuchAction
+}
+
 func (f *fakeSession) SubmitText(input brain.TextInput) error {
 	f.said = input.Text
 	go func() {
@@ -172,5 +176,20 @@ func TestSearchMergesTextAndMeaning(t *testing.T) {
 	found, err := service.Search(context.Background(), "主人", "猫粮")
 	if err != nil || len(found) != 2 || found[0].Seq != 2 || found[1].Seq != 1 {
 		t.Errorf("合在一起、新的在前：%+v %v", found, err)
+	}
+}
+
+// 「再来一次」：没有这条对话、没有这次操作都是没有；会话用完就关。能重新提出来的情况在 brain 里测。
+func TestRetryNotFound(t *testing.T) {
+	service, _, opened := newService(t)
+	speaker := Speaker{Owner: "主人", Admin: true}
+	if _, err := service.Retry(t.Context(), speaker, "nope", "act_1", "zh"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("没有这条对话：%v", err)
+	}
+	if _, err := service.Retry(t.Context(), speaker, brain.VoiceThread, "act_9", "zh"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("没有这次操作：%v", err)
+	}
+	if session := <-opened; !session.closed.Load() {
+		t.Error("会话没关")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -28,8 +29,22 @@ const (
 	PhraseOverMonthlyBudgetRaisable = "over_monthly_budget_raisable"
 	PhraseConfirmCapRaise           = "confirm_cap_raise"  // {raise}：问主人要不要临时提高上限
 	PhraseMonthlyCapRaised          = "monthly_cap_raised" // {limit}：上限提高了
-	// {title} {minutes}：日历里的日程提前 {minutes} 分钟在终端响的提醒（提前 0 分钟的直接念标题）
-	PhraseCalendarAlertAhead = "calendar_alert_ahead"
+	// 日历里的日程在终端响的提醒（到点时直接念标题）。有钟点的：{title} {span}（还有多久，下面的 PhraseSpan* 拼成）、晚了补说时已经开始了；
+	// 全天的：{title}，按离那一天还有几天（{days}）
+	PhraseCalendarAlertAhead     = "calendar_alert_ahead"
+	PhraseCalendarAlertStarted   = "calendar_alert_started"
+	PhraseCalendarAlertToday     = "calendar_alert_today"
+	PhraseCalendarAlertTomorrow  = "calendar_alert_tomorrow"
+	PhraseCalendarAlertInTwoDays = "calendar_alert_in_two_days"
+	PhraseCalendarAlertInDays    = "calendar_alert_in_days"
+	// 一段时间怎么念：1 个单位、{count} 个单位，两段连起来（{first} {second}，例如 1 小时 30 分钟）
+	PhraseSpanDay     = "span_day"
+	PhraseSpanDays    = "span_days"
+	PhraseSpanHour    = "span_hour"
+	PhraseSpanHours   = "span_hours"
+	PhraseSpanMinute  = "span_minute"
+	PhraseSpanMinutes = "span_minutes"
+	PhraseSpanPair    = "span_pair"
 	// {spent} {limit}：这个账号这个月的费用到了管理员给它定的上限（不能口头提高）
 	PhraseOverAccountMonthly = "over_account_monthly"
 	// PhraseCardConfirm、PhraseCardCancel：主人在确认卡片上点的（记成主人这一轮说的话）
@@ -37,12 +52,82 @@ const (
 	PhraseCardCancel  = "card_cancel"
 	// {name}：这个人的连接器授权过期了、被撤销了（要在 App 或网页的连接器里重新接入）
 	PhraseConnectorReauthorize = "connector_reauthorize"
+	// 要主人确认的操作念给他听：{action}（工具说明）、{items}（动哪几条）；几条一起时还有 {count}
+	PhraseConfirmAction  = "confirm_action"
+	PhraseConfirmActions = "confirm_actions"
+	// 要确认的一条怎么写（App 的卡片、念给主人听共用）：日期（{year} {month} {day}）、金额、重复的动到哪、外部服务的名字和工具、
+	// 参数的名字、太长的截短（{text} {total}）、一条里几项之间、几条之间的分隔
+	PhraseItemDate        = "item_date"
+	PhraseItemDateYear    = "item_date_year"
+	PhraseItemAmount      = "item_amount"
+	PhraseItemScopeThis   = phraseItemScope + "this"
+	PhraseItemScopeFuture = phraseItemScope + "future"
+	PhraseItemScopeAll    = phraseItemScope + "all"
+	PhraseItemService     = "item_service"
+	PhraseItemServiceTool = "item_service_tool"
+	PhraseItemArgument    = "item_argument"
+	PhraseItemCut         = "item_cut"
+	PhraseItemComma       = "item_comma"
+	PhraseItemSeparator   = "item_separator"
+	// 一项改成了什么（念的）：{field} {value}；去掉了：{field}；几样东西：{count}；几个并列的之间
+	PhraseItemBecomes = "item_becomes"
+	PhraseItemCleared = "item_cleared"
+	PhraseItemCount   = "item_count"
+	PhraseItemEdited  = "item_edited" // 一组东西改过了（还是那么多项）
+	PhraseListComma   = "list_comma"
+	// 重复：不重复、每周的哪几天（{days}）、一共几次（{count}）、到哪天为止（{date}）
+	PhraseRepeatNever    = phraseRepeat + "never"
+	PhraseRepeatWeeklyOn = phraseRepeat + "weekly_on"
+	PhraseRepeatCount    = phraseRepeat + "count"
+	PhraseRepeatUntil    = phraseRepeat + "until"
+	// 提醒：不提醒、到点时、提前多久（{span}）；全天的当天、前一天、前几天（{days}）的几点（{time}）
+	PhraseNoAlert         = "alert_none"
+	PhraseAlertAtStart    = "alert_at_start"
+	PhraseAlertBefore     = "alert_before"
+	PhraseAlertSameDay    = "alert_same_day"
+	PhraseAlertDayBefore  = "alert_day_before"
+	PhraseAlertDaysBefore = "alert_days_before"
+	// 记住的事要不要每次都带着
+	PhraseCarryEssential = "carry_essential"
+	PhraseCarryUsual     = "carry_usual"
+	PhraseCarryNone      = "carry_none"
+	// PhraseExpenseCategory 后面接账目固定分类的键；已删的分类、没分类的也在这里
+	PhraseExpenseCategory = "expense_category."
+)
+
+const (
+	phraseItemScope = "item_scope_" // 后面接 ActionItem.Scope
+	phraseItemField = "item_field_" // 后面接 itemFields 里的一个
+	phraseRepeat    = "repeat_"     // 后面接 RepeatUnit
+	phraseWeekday   = "weekday_"    // 后面接 time.Weekday（0 = 周日）
 )
 
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerDone, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
-	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback}
+	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
+	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
+	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback,
+	PhraseConfirmAction, PhraseConfirmActions, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
+	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
+	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
+	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
+	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone}
+
+// numberedPhraseKeys 是名字由别的清单决定的那些：每一项的名字、重复的单位、星期。
+func numberedPhraseKeys() []string {
+	var keys []string
+	for _, field := range itemFields {
+		keys = append(keys, phraseItemField+field)
+	}
+	for _, unit := range []RepeatUnit{RepeatDaily, RepeatWeekly, RepeatMonthly, RepeatYearly, RepeatCustom} {
+		keys = append(keys, phraseRepeat+string(unit))
+	}
+	for day := range 7 {
+		keys = append(keys, phraseWeekday+strconv.Itoa(day))
+	}
+	return keys
+}
 
 // Phrases 是每种语言的固定的话：语种（识别给的，例如 zh、ja、en）→ 键 → 话。Default 是没有这种语言时用的。
 type Phrases struct {
@@ -79,7 +164,7 @@ func LoadPhrases(path string) (Phrases, error) {
 		return Phrases{}, fmt.Errorf("固定的话 %s：默认语言 %q 不在 languages 里", path, phrases.Default)
 	}
 	for language, texts := range phrases.Languages {
-		for _, key := range phraseKeys {
+		for _, key := range slices.Concat(phraseKeys, numberedPhraseKeys()) {
 			if strings.TrimSpace(texts[key]) == "" {
 				return Phrases{}, fmt.Errorf("固定的话 %s：%s 缺少 %s", path, language, key)
 			}

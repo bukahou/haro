@@ -65,7 +65,7 @@ func TestReconcileFixesStaleReminders(t *testing.T) {
 		"往前改": {func(e *Event) { e.Start, e.End = start.Add(-2*time.Hour), start }, start.Add(-2 * time.Hour), "看牙"},
 		"改标题": {func(e *Event) { e.Title = "看牙（带医保卡）" }, start, "看牙（带医保卡）"},
 		"提前半小时": {func(e *Event) { e.Alerts = []time.Duration{30 * time.Minute} }, start.Add(-30 * time.Minute),
-			"看牙 还有 30 分钟"},
+			"看牙，还有 30 分钟。"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

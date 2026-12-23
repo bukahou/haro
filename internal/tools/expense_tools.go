@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/changeview"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/money"
 )
@@ -36,11 +38,13 @@ type ExpenseBook interface {
 	Expense(ctx context.Context, person, id string) (expenses.Expense, error)
 	Expenses(ctx context.Context, person string, filter expenses.Filter) ([]expenses.Expense, error)
 	Find(ctx context.Context, person, text string, filter expenses.Filter) (matched, related []expenses.Expense, err error)
-	Update(ctx context.Context, person, id string, draft expenses.Draft) (expenses.Expense, error)
+	Amend(ctx context.Context, person, id string, change func(current *expenses.Draft)) (expenses.Expense, error)
+	Preview(ctx context.Context, person, id string, change func(current *expenses.Draft)) (before, after expenses.Expense, err error)
 	Delete(ctx context.Context, person, id string) error
 	Categories(ctx context.Context, person string) ([]expenses.Category, error)
 	CategoryUsed(ctx context.Context, person, key string) (bool, error)
 	CategoryOfMerchant(ctx context.Context, person, merchant string) (string, error)
+	KeepDeleted() time.Duration
 }
 
 // ExpenseMoney 是记账的工具算钱用的：这个人的默认货币（没说币种时用、汇总换成它），换算的汇率。
@@ -49,11 +53,8 @@ type ExpenseMoney struct {
 	Rates      money.Converter
 }
 
-// errExpenseNotVerified：记账、改账、删账只认声纹认出的本人（App 里打字的是登录的本人）。
-var errExpenseNotVerified = errors.New("这句话没认出是登记过的人说的：只有本人的声音能记账、改账。照实告诉主人，请他再说一次")
-
 // ExpenseTools 是记账的四个工具：记一笔（直接记，复述）、查（按时间段、分类汇总，或按内容找）、改（直接改，复述）、
-// 删（会破坏，过确认闸）。分类的键写在说明里（固定的几类）；这个人自己加的分类由 ExpenseCategoryNote 按人补进说明。
+// 删（能找回，有时要先问主人，见 AddRemovalTool）。分类的键写在说明里（固定的几类）；这个人自己加的分类由 ExpenseCategoryNote 按人补进说明。
 func ExpenseTools(book ExpenseBook, cash ExpenseMoney, location *time.Location, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "expenses")
 	desk := expenseDesk{book: book, cash: cash, location: location, logger: logger}
@@ -66,19 +67,19 @@ func ExpenseTools(book ExpenseBook, cash ExpenseMoney, location *time.Location, 
 				"复述时告诉主人可以在 App 里加这个分类。结果里 first_use_of_category 为 true 时顺带说一句这是第一次用这个分类。" +
 				"拍了小票的不用这个：让主人在 App 里交小票。连金额都没说时才问主人。"},
 			desk.add)
-		AddTool(server, &mcp.Tool{Name: FindExpensesTool, Annotations: ReadOnly,
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: FindExpensesTool, Annotations: ReadOnly,
 			Description: "查主人的账：按时间段汇总（from、to，可以只看一个分类）、或按内容找（query，例如「咖啡」「牛肉」「亚马逊」，不限时间、意思相近的也找得到）。" +
 				"主人问「这个月花了多少」「上周吃饭花了多少」「上次买牛肉多少钱」时用；要改、删某一笔时先用它找到 id。合计已换成主人的默认货币，" +
 				"只算写着这几个字的；related_not_counted 是意思可能相近、没算进合计的几笔，你判断是不是主人问的：是的话自己加上并说明，不是就不提。" +
-				"有没换算进去的币种会单独列出。时间按情况说明里现在的日期和时间算；说给主人听时挑重点，不要逐笔念。分类的键：" + keys + "。"},
+				"有没换算进去的币种会单独列出。时间按情况说明里现在的日期和时间算；说给主人听时挑重点，不要逐笔念。分类的键：" + keys + "。"}),
 			desk.find)
-		AddTool(server, &mcp.Tool{Name: UpdateExpenseTool, Annotations: Changes,
+		AddAskedChangeTool(server, &mcp.Tool{Name: UpdateExpenseTool,
 			Description: "改主人的一笔账：只填要改的几项（金额、币种、店或内容、分类、时间、付款方式、说明）。主人说「刚才那笔改成 1500」「那笔算交通」时用，" +
-				"id 用记账、查账结果里的。直接改，改好后一句话复述改成了什么。分类的键：" + keys + "。"},
-			desk.update)
-		AddTool(server, &mcp.Tool{Name: DeleteExpenseTool, Annotations: Destructive,
-			Description: "删主人的一笔账（连原图一起删，删了找不回来）。id 用记账、查账结果里的；先跟主人说清删哪一笔（店、金额、日期）。"},
-			desk.remove)
+				"id 用记账、查账结果里的。改好后一句话复述改成了什么。分类的键：" + keys + "。"},
+			desk.toAmend, desk.update)
+		AddRemovalTool(server, &mcp.Tool{Name: DeleteExpenseTool,
+			Description: "删主人的一笔账（连原图一起）。id 用记账、查账结果里的；" + desk.restorableNote()},
+			desk.toRemove, desk.remove)
 	}
 }
 
@@ -145,9 +146,6 @@ type addExpenseOutput struct {
 
 // add 记一笔：店名没说时用「花在什么上」；说了店名时「花在什么上」记成一行明细。分类认不出、没填时按这家店以前记的补。
 func (d expenseDesk) add(ctx context.Context, in addExpenseInput) (addExpenseOutput, error) {
-	if !brain.VoiceVerifiedFrom(ctx) {
-		return addExpenseOutput{}, errExpenseNotVerified
-	}
 	person := brain.SpeakerFrom(ctx)
 	what, merchant := strings.TrimSpace(in.What), strings.TrimSpace(in.Merchant)
 	spent, err := d.spentAt(in.SpentAt)
@@ -155,7 +153,7 @@ func (d expenseDesk) add(ctx context.Context, in addExpenseInput) (addExpenseOut
 		return addExpenseOutput{}, brain.InvalidArguments(err)
 	}
 	draft := expenses.Draft{Merchant: cmp.Or(merchant, what), SpentAt: &spent, Currency: d.currency(ctx, person, in.Currency),
-		Total: strings.TrimSpace(in.Amount), PaymentMethod: in.PaymentMethod, Note: in.Note}
+		Total: strings.TrimSpace(in.Amount), PaymentMethod: in.PaymentMethod, Note: in.Note, FromOutside: brain.SeesOutsideContent(ctx)}
 	if merchant != "" && what != "" {
 		draft.Items = []expenses.DraftItem{{Name: what, Amount: draft.Total}}
 	}
@@ -298,11 +296,11 @@ func (d expenseDesk) summary(ctx context.Context, person string, found, related 
 		return cmp.Or(cmp.Compare(micros[b.Category], micros[a.Category]), strings.Compare(a.Category, b.Category))
 	})
 	for _, expense := range found[:min(len(found), listedExpenses)] {
-		out.Expenses = append(out.Expenses, d.viewNamed(expense, names))
+		out.Expenses = append(out.Expenses, d.viewNamed(ctx, expense, names))
 	}
 	out.More = max(len(found)-listedExpenses, 0)
 	for _, expense := range related {
-		out.Related = append(out.Related, d.viewNamed(expense, names))
+		out.Related = append(out.Related, d.viewNamed(ctx, expense, names))
 	}
 	return out, nil
 }
@@ -322,57 +320,95 @@ type expenseOutput struct {
 	Expense expenseView `json:"expense"`
 }
 
-// update 只改给了的几项；改金额时，只有一行明细、而且它就是原来的合计（语音记的那种）时这一行跟着改，小票的明细不动。
-func (d expenseDesk) update(ctx context.Context, in updateExpenseInput) (expenseOutput, error) {
-	if !brain.VoiceVerifiedFrom(ctx) {
-		return expenseOutput{}, errExpenseNotVerified
-	}
-	person := brain.SpeakerFrom(ctx)
-	expense, err := d.book.Expense(ctx, person, in.ID)
-	if errors.Is(err, expenses.ErrNotFound) {
-		return expenseOutput{}, brain.InvalidArguments(errors.New("没有这个编号的账：先用 " + FindExpensesTool + " 找到 id"))
-	}
-	if err != nil {
-		return expenseOutput{}, err
-	}
-	draft := expenses.DraftOf(expense)
-	if amount := strings.TrimSpace(in.Amount); amount != "" {
-		if len(draft.Items) == 1 && draft.Items[0].Amount == draft.Total {
-			draft.Items[0].Amount = amount
-		}
-		draft.Total = amount
-	}
-	if category := strings.TrimSpace(in.Category); category != "" {
+// edit 把参数换成怎么改（只改给了的几项）；改金额时，只有一行明细、而且它就是原来的合计（语音记的那种）时这一行跟着改，小票的明细不动。
+func (d expenseDesk) edit(ctx context.Context, person string, in updateExpenseInput) (func(current *expenses.Draft), error) {
+	category := strings.TrimSpace(in.Category)
+	if category != "" {
 		known, _, err := d.category(ctx, person, category, "")
 		if err != nil {
-			return expenseOutput{}, err
+			return nil, err
 		}
 		if known != category {
-			return expenseOutput{}, brain.InvalidArguments(errors.New("没有这个分类：用说明里列的键"))
+			return nil, brain.InvalidArguments(errors.New("没有这个分类：用说明里列的键"))
 		}
-		draft.Category = category
 	}
+	var spent *time.Time
 	if in.SpentAt != "" {
-		spent, err := d.spentAt(in.SpentAt)
+		at, err := d.spentAt(in.SpentAt)
 		if err != nil {
-			return expenseOutput{}, brain.InvalidArguments(err)
+			return nil, brain.InvalidArguments(err)
 		}
-		draft.SpentAt = &spent
+		spent = &at
 	}
-	draft.Currency = cmp.Or(strings.TrimSpace(in.Currency), draft.Currency)
-	draft.Merchant = cmp.Or(strings.TrimSpace(in.Merchant), draft.Merchant)
-	draft.PaymentMethod = cmp.Or(strings.TrimSpace(in.PaymentMethod), draft.PaymentMethod)
-	draft.Note = cmp.Or(strings.TrimSpace(in.Note), draft.Note)
-	updated, err := d.book.Update(ctx, person, in.ID, draft)
-	d.logger.Info("语音改账", "id", in.ID, "err", err)
-	if errors.Is(err, expenses.ErrInvalid) {
-		return expenseOutput{}, brain.InvalidArguments(err)
+	outside := brain.SeesOutsideContent(ctx)
+	return func(current *expenses.Draft) {
+		current.FromOutside = current.FromOutside || outside
+		if amount := strings.TrimSpace(in.Amount); amount != "" {
+			if len(current.Items) == 1 && current.Items[0].Amount == current.Total {
+				current.Items[0].Amount = amount
+			}
+			current.Total = amount
+		}
+		current.SpentAt = cmp.Or(spent, current.SpentAt)
+		current.Category = cmp.Or(category, current.Category)
+		current.Currency = cmp.Or(strings.TrimSpace(in.Currency), current.Currency)
+		current.Merchant = cmp.Or(strings.TrimSpace(in.Merchant), current.Merchant)
+		current.PaymentMethod = cmp.Or(strings.TrimSpace(in.PaymentMethod), current.PaymentMethod)
+		current.Note = cmp.Or(strings.TrimSpace(in.Note), current.Note)
+	}, nil
+}
+
+// toAmend 是给主人看的一次改账：动的是哪一笔，每一项改成什么。
+func (d expenseDesk) toAmend(ctx context.Context, in updateExpenseInput) ([]brain.ActionItem, error) {
+	person := brain.SpeakerFrom(ctx)
+	edit, err := d.edit(ctx, person, in)
+	if err != nil {
+		return nil, err
 	}
+	before, after, err := d.book.Preview(ctx, person, in.ID, edit)
+	if err != nil {
+		return nil, expenseFailure(err)
+	}
+	names, err := d.categoryNames(ctx, person)
+	if err != nil {
+		return nil, err
+	}
+	return append([]brain.ActionItem{changeview.ExpenseItem(before)}, changeview.ExpenseFields(before, after,
+		func(key string) brain.ItemValue { return changeview.CategoryValue(key, names) })...), nil
+}
+
+func (d expenseDesk) update(ctx context.Context, in updateExpenseInput) (expenseOutput, error) {
+	person := brain.SpeakerFrom(ctx)
+	edit, err := d.edit(ctx, person, in)
 	if err != nil {
 		return expenseOutput{}, err
+	}
+	updated, err := d.book.Amend(ctx, person, in.ID, edit)
+	d.logger.Info("语音改账", "id", in.ID, "err", err)
+	if err != nil {
+		return expenseOutput{}, expenseFailure(err)
 	}
 	view, err := d.view(ctx, person, updated)
 	return expenseOutput{Expense: view}, err
+}
+
+// expenseFailure 把记账的错误换成交给模型的：编号不对的叫它先查，内容不合规的叫它改。
+func expenseFailure(err error) error {
+	switch {
+	case errors.Is(err, expenses.ErrNotFound):
+		return brain.InvalidArguments(errors.New("没有这个编号的账：先用 " + FindExpensesTool + " 找到 id"))
+	case errors.Is(err, expenses.ErrInvalid):
+		return brain.InvalidArguments(err)
+	}
+	return err
+}
+
+// restorableNote 写明删了多久以内找得回来（部署的设置）。
+func (d expenseDesk) restorableNote() string {
+	if days := int(d.book.KeepDeleted() / (24 * time.Hour)); days > 0 {
+		return fmt.Sprintf("删了 %d 天内找得回来。", days)
+	}
+	return "删了找得回来。"
 }
 
 type deleteExpenseInput struct {
@@ -383,10 +419,16 @@ type deleteExpenseOutput struct {
 	Deleted expenseView `json:"deleted"`
 }
 
-func (d expenseDesk) remove(ctx context.Context, in deleteExpenseInput) (deleteExpenseOutput, error) {
-	if !brain.VoiceVerifiedFrom(ctx) {
-		return deleteExpenseOutput{}, errExpenseNotVerified
+// toRemove 是要删的那一笔（给主人看的）；没有这个编号时叫模型先查。
+func (d expenseDesk) toRemove(ctx context.Context, in deleteExpenseInput) ([]brain.ActionItem, error) {
+	expense, err := d.book.Expense(ctx, brain.SpeakerFrom(ctx), in.ID)
+	if err != nil {
+		return nil, expenseFailure(err)
 	}
+	return []brain.ActionItem{changeview.ExpenseItem(expense)}, nil
+}
+
+func (d expenseDesk) remove(ctx context.Context, in deleteExpenseInput) (deleteExpenseOutput, error) {
 	person := brain.SpeakerFrom(ctx)
 	expense, err := d.book.Expense(ctx, person, in.ID)
 	if errors.Is(err, expenses.ErrNotFound) {
@@ -447,13 +489,15 @@ func (d expenseDesk) view(ctx context.Context, person string, expense expenses.E
 	if err != nil {
 		return expenseView{}, err
 	}
-	return d.viewNamed(expense, names), nil
+	return d.viewNamed(ctx, expense, names), nil
 }
 
 // viewItems 是交给模型看的明细名称最多几样（小票上百行时只给开头几样，模型说个大概）。
 const viewItems = 5
 
-func (d expenseDesk) viewNamed(expense expenses.Expense, names map[string]string) expenseView {
+// viewNamed 是交给模型的一笔账；上面的字是别人写的，这一轮就算看过。
+func (d expenseDesk) viewNamed(ctx context.Context, expense expenses.Expense, names map[string]string) expenseView {
+	noteFromOutside(ctx, expense.FromOutside)
 	view := expenseView{ID: expense.ID, SpentAt: expense.SpentAt.In(d.location).Format(time.RFC3339), Merchant: expense.Merchant,
 		Total: expense.Total.String(), Category: expense.Category, CategoryName: names[expense.Category], PaymentMethod: expense.PaymentMethod,
 		Note: expense.Note, FromReceipt: len(expense.Images) > 0}

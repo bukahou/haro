@@ -73,6 +73,37 @@ func (s *FrameSize) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// ClockTime 是「时:分」写法的钟点配置（24 小时制，例如 20:00）：从 0 点起多久。
+type ClockTime time.Duration
+
+// UnmarshalText 解析「时:分」；写错时报错（启动失败）。
+func (c *ClockTime) UnmarshalText(text []byte) error {
+	at, err := time.Parse("15:04", string(text))
+	if err != nil {
+		return fmt.Errorf("钟点要写成「时:分」，例如 20:00，现在是 %q", text)
+	}
+	*c = ClockTime(time.Duration(at.Hour())*time.Hour + time.Duration(at.Minute())*time.Minute)
+	return nil
+}
+
+// ClockRange 是「时:分-时:分」写法的一段钟点（可以跨过半夜，例如 23:00-07:00）；写 off = 没有（零值）。
+type ClockRange struct{ Start, End ClockTime }
+
+// UnmarshalText 解析一段钟点；写错、开始和结束一样时报错（启动失败）。
+func (r *ClockRange) UnmarshalText(text []byte) error {
+	if string(text) == "off" {
+		*r = ClockRange{}
+		return nil
+	}
+	start, end, found := strings.Cut(string(text), "-")
+	var parsed ClockRange
+	if !found || parsed.Start.UnmarshalText([]byte(start)) != nil || parsed.End.UnmarshalText([]byte(end)) != nil || parsed.Start == parsed.End {
+		return fmt.Errorf("一段钟点要写成「时:分-时:分」（例如 23:00-07:00），不要的话写 off，现在是 %q", text)
+	}
+	*r = parsed
+	return nil
+}
+
 // Common 是终端和服务端都用的配置。
 type Common struct {
 	// RemovedSettingNotes 是环境里还写着、但已经删掉的配置项的提醒（不从环境变量读；启动时写进日志）
@@ -119,7 +150,9 @@ type ServerSettings struct {
 	// 一份对话闲了这么久（最后一轮之后没人说话），就在后台同样提前压缩（0 = 不按闲置压缩）：和对话的提示词缓存
 	// （HARO_CLOUD_LLM_CACHE_TTL）一样长——缓存过期后再开口，第一次请求不必带着整段旧对话按全价重新处理
 	IdleCompactAfter time.Duration `env:"HARO_CONTEXT_IDLE_COMPACT" envDefault:"1h"`
-	// 会破坏的操作（删记事等）问了主人之后，多久没确认就作废；不设（0）= 程序里的默认值 brain.DefaultConfirmationTimeout
+	// 安静时段（按服务端的时区）：调查查完的提示音不响，等主人下次说话时告诉他；提醒、日程照响。off = 没有
+	QuietHours ClockRange `env:"HARO_QUIET_HOURS" envDefault:"23:00-07:00"`
+	// 要主人确认的操作（提高上限、连接器里会改东西的……）问了主人之后，多久没确认就作废；不设（0）= 程序里的默认值 brain.DefaultConfirmationTimeout
 	ConfirmationTimeout time.Duration `env:"HARO_CONFIRMATION_TIMEOUT"`
 	// 单次工具执行最多多久（所有工具共用，包括远程 MCP）；天气这类工具在这个期限里自己分配主力和备用的时间。
 	// 不设（0）= 程序里的默认值 brain.DefaultToolTimeout
@@ -227,10 +260,13 @@ type ServerSettings struct {
 
 	// App 的接口（/api/v1/...，契约 api/openapi.yaml）：设了 HARO_APP_PUBLIC_URL 才开。登录经 haro 后端代理 akasha（OIDC，机密客户端），
 	// App 不直接调 akasha。下面的地址、凭证都跟部署有关，没有默认值；凭证只来自环境变量（K8s Secret）
-	AppPublicURL      string `env:"HARO_APP_PUBLIC_URL"`                     // 公网上 App 连的根地址（例如 https://haro.example.com），登录回调 = 它 + /api/v1/auth/oidc/callback
-	AccountsDB        string `env:"HARO_ACCOUNTS_DB"`                        // 账号库（SQLite 文件）
-	AttachmentsDir    string `env:"HARO_ATTACHMENTS_DIR"`                    // App 里发的图片、小票的原图存在哪（目录）；空 = 不收图片
-	ExpensesDB        string `env:"HARO_EXPENSES_DB"`                        // 记账（主人自己的账目、小票）：SQLite 文件路径；空 = 没有记账。要 HARO_ATTACHMENTS_DIR 存小票的原图
+	AppPublicURL   string `env:"HARO_APP_PUBLIC_URL"`  // 公网上 App 连的根地址（例如 https://haro.example.com），登录回调 = 它 + /api/v1/auth/oidc/callback
+	AccountsDB     string `env:"HARO_ACCOUNTS_DB"`     // 账号库（SQLite 文件）
+	AttachmentsDir string `env:"HARO_ATTACHMENTS_DIR"` // App 里发的图片、小票的原图存在哪（目录）；空 = 不收图片
+	ExpensesDB     string `env:"HARO_EXPENSES_DB"`     // 记账（主人自己的账目、小票）：SQLite 文件路径；空 = 没有记账。要 HARO_ATTACHMENTS_DIR 存小票的原图
+	// 删掉的东西留多少天再彻底删（这期间能找回）：哪一类:几天，几类用逗号隔开。现在只有账目（expense）会彻底删，连原图；没写在这里的类别一直留着
+	DeletedKeepDays map[string]int `env:"HARO_DELETED_KEEP_DAYS" envDefault:"expense:30"`
+
 	OIDCIssuer        string `env:"HARO_OIDC_ISSUER"`                        // akasha 的 issuer
 	OIDCClientID      string `env:"HARO_OIDC_CLIENT_ID"`                     // 在 akasha 注册的 haro 客户端
 	OIDCClientSecret  string `env:"HARO_OIDC_CLIENT_SECRET"`                 // 凭证
@@ -245,6 +281,15 @@ type ServerSettings struct {
 	NotesDB           string `env:"HARO_NOTES_DB"`                           // 记事与记忆（v10：记事已并进记忆）、提醒的存储：SQLite 文件路径（服务端直接连）
 	// 列出记忆、没法按意思找时交给模型挑的最多条数（新的在前）；超过时结果里写明一共几条、只给了几条
 	NotesListLimit int `env:"HARO_NOTES_LIST_LIMIT" envDefault:"200"`
+
+	// 对话里记日程、主人没说要不要提醒时按默认补（App 手动新建时用同一套）：有钟点的提前多久，不到这么久就开始的改成开始时；
+	// 全天的在前几天的几点
+	DefaultAlertLead       time.Duration `env:"HARO_DEFAULT_ALERT_LEAD" envDefault:"1h"`
+	DefaultAllDayAlertDays int           `env:"HARO_DEFAULT_ALL_DAY_ALERT_DAYS" envDefault:"1"`
+	DefaultAllDayAlertTime ClockTime     `env:"HARO_DEFAULT_ALL_DAY_ALERT_TIME" envDefault:"20:00"`
+	// 记、改日程时找时间撞上的：重复的往后看几天、最多列几条
+	CalendarConflictDays  int `env:"HARO_CALENDAR_CONFLICT_DAYS" envDefault:"60"`
+	CalendarConflictLimit int `env:"HARO_CALENDAR_CONFLICT_LIMIT" envDefault:"3"`
 	// 长期记忆按意思找（v10）：OpenAI 兼容的嵌入接口的根（集群里是 Text Embeddings Inference，例如 http://host/v1）。
 	// 不设 = 不按意思找（照样能记、列、忘、恢复；「查」只给最近记的，以前的对话查不了）。环境相关：没有默认值
 	EmbeddingURL    string `env:"HARO_EMBEDDING_URL"`
@@ -458,7 +503,7 @@ func (settings TerminalSettings) validateTerminal() error {
 // validateBrain 校验服务端的配置。判断说完、唤醒词要用到的模型由服务端（haro-asr）加载，所以也在这里看。
 func (settings ServerSettings) validateBrain() error {
 	for _, validate := range []func() error{settings.validateCommon, settings.validateSpeech, settings.validateModels,
-		settings.validateSpending, settings.validateWeather, settings.validateStorage, settings.validateConversation,
+		settings.validateSpending, settings.validateWeather, settings.validateStorage, settings.validateCalendar, settings.validateConversation,
 		settings.validateResearch, settings.validateListen, settings.validateToolGroups, settings.validateAppAPI, settings.validateConnectors} {
 		if err := validate(); err != nil {
 			return err
@@ -557,6 +602,17 @@ func (settings ServerSettings) validateSpending() error {
 
 // validateStorage 检查记事库、主人资料的目录。
 func (settings ServerSettings) validateStorage() error {
+	for kind, days := range settings.DeletedKeepDays {
+		if kind != KeptExpenses {
+			return fmt.Errorf("HARO_DELETED_KEEP_DAYS 里的 %q 不认得：现在只有 %s 会到期彻底删", kind, KeptExpenses)
+		}
+		if days < 1 {
+			return fmt.Errorf("HARO_DELETED_KEEP_DAYS 里 %s 要至少 1 天，现在是 %d", kind, days)
+		}
+	}
+	if settings.KeepDeleted(KeptExpenses) == 0 {
+		return fmt.Errorf("HARO_DELETED_KEEP_DAYS 要写明删掉的账目留几天（例如 %s:30）", KeptExpenses)
+	}
 	if settings.ExpensesDB != "" && settings.AttachmentsDir == "" {
 		return errors.New("设了 HARO_EXPENSES_DB（记账）就必须设 HARO_ATTACHMENTS_DIR（存小票的原图）")
 	}
@@ -601,6 +657,27 @@ func (settings ServerSettings) validateResearch() error {
 		notNegative("HARO_RESEARCH_RECHECK_TIMEOUT", settings.ResearchRecheckTimeout),
 		notNegative("HARO_RESEARCH_REVIEW_TIMEOUT", settings.ResearchReviewTimeout),
 		notNegative("HARO_RESEARCH_MAX_OUTPUT_TOKENS", settings.ResearchMaxOutputTokens), reviewer)
+}
+
+// validateCalendar 检查默认的提醒（最多提前一周，和日程的上限一样；全天的从那天 0 点往前算，不能写成当天）和找撞车的范围。
+func (settings ServerSettings) validateCalendar() error {
+	switch {
+	case settings.DefaultAlertLead < 0 || settings.DefaultAlertLead > 7*24*time.Hour:
+		return fmt.Errorf("HARO_DEFAULT_ALERT_LEAD 要在 0 到 7 天（168h）之间，现在是 %v", settings.DefaultAlertLead)
+	case settings.DefaultAllDayAlertDays < 1 || settings.DefaultAllDayAlertDays > 7:
+		return fmt.Errorf("HARO_DEFAULT_ALL_DAY_ALERT_DAYS 要在 1 到 7 之间（全天的日程提前几天提醒），现在是 %d", settings.DefaultAllDayAlertDays)
+	case settings.CalendarConflictDays < 1 || settings.CalendarConflictDays > 366:
+		return fmt.Errorf("HARO_CALENDAR_CONFLICT_DAYS 要在 1 到 366 之间，现在是 %d", settings.CalendarConflictDays)
+	}
+	return errors.Join(notNegative("HARO_CALENDAR_CONFLICT_LIMIT", settings.CalendarConflictLimit))
+}
+
+// KeptExpenses 是 HARO_DELETED_KEEP_DAYS 里账目那一类的名字（和改动记录里的类别 changes.KindExpense 同一个写法）。
+const KeptExpenses = "expense"
+
+// KeepDeleted 是 kind 这一类删掉以后留多久再彻底删；没写的是 0（一直留着）。
+func (settings ServerSettings) KeepDeleted(kind string) time.Duration {
+	return time.Duration(settings.DeletedKeepDays[kind]) * 24 * time.Hour
 }
 
 // validateListen 检查服务端的监听地址。

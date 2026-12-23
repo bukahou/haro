@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -31,7 +32,8 @@ func (s *Store) Disable(ctx context.Context, id string) (Account, error) {
 
 // Enable 恢复一个停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。
 func (s *Store) Enable(ctx context.Context, id string) (Account, error) {
-	return s.updateAccount(ctx, id, `status = ?, disabled_at = NULL, deletion_due_at = NULL`, []any{StatusActive},
+	return s.updateAccount(ctx, id, `status = ?, disabled_at = NULL, deletion_due_at = NULL, erasure_failing_since = NULL,
+		erasure_blocked_by = '[]'`, []any{StatusActive},
 		`status = ?`, []any{StatusDisabled})
 }
 
@@ -78,21 +80,54 @@ func (s *Store) updateAccount(ctx context.Context, id, set string, setArgs []any
 
 // DueForDeletion 是软删除到期（到 now 为止）的账号。
 func (s *Store) DueForDeletion(ctx context.Context) ([]Account, error) {
-	rows, err := s.db.QueryContext(ctx, selectAccount+` WHERE deletion_due_at IS NOT NULL AND deletion_due_at <= ? AND role != ?`,
-		s.now().Unix(), RoleAdmin)
+	return s.accountsWhere(ctx, `deletion_due_at IS NOT NULL AND deletion_due_at <= ? AND role != ?`, s.now().Unix(), RoleAdmin)
+}
+
+// accountsWhere 是符合 condition 的账号。
+func (s *Store) accountsWhere(ctx context.Context, condition string, args ...any) ([]Account, error) {
+	rows, err := s.db.QueryContext(ctx, selectAccount+` WHERE `+condition, args...)
 	if err != nil {
-		return nil, fmt.Errorf("读到期的账号: %w", err)
+		return nil, fmt.Errorf("读账号: %w", err)
 	}
 	defer rows.Close()
-	var due []Account
+	var list []Account
 	for rows.Next() {
 		account, err := scanAccount(rows)
 		if err != nil {
 			return nil, err
 		}
-		due = append(due, account)
+		list = append(list, account)
 	}
-	return due, rows.Err()
+	return list, rows.Err()
+}
+
+// ErasureOverdueAfter：彻底删除没成、过了这么久还没成，算「连着几天没删成」，要让管理员看到。定值：每天试一次，
+// 偶尔一次没成（库忙、声纹服务在重启）第二天就好了
+const ErasureOverdueAfter = 2 * 24 * time.Hour
+
+// ErasureOverdue 判断这个账号的彻底删除到 now 为止是不是连着几天没成。
+func (a Account) ErasureOverdue(now time.Time) bool {
+	return !a.ErasureFailingSince.IsZero() && now.Sub(a.ErasureFailingSince) >= ErasureOverdueAfter
+}
+
+// OverdueErasures 是彻底删除连着几天没成的账号（最早的在前）；给管理员看，内容只有哪一处、从什么时候起。
+func (s *Store) OverdueErasures(ctx context.Context) ([]Account, error) {
+	return s.accountsWhere(ctx, `erasure_failing_since IS NOT NULL AND erasure_failing_since <= ? ORDER BY erasure_failing_since, id`,
+		s.now().Add(-ErasureOverdueAfter).Unix())
+}
+
+// erasureFailed 记下一个账号这次彻底删除没成、卡在哪几处；第一次没成的时间不变。
+func (s *Store) erasureFailed(ctx context.Context, id string, blocked []BlockedPlace) error {
+	places, err := json.Marshal(blocked)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE accounts SET erasure_failing_since = COALESCE(erasure_failing_since, ?), erasure_blocked_by = ? WHERE id = ?`,
+		s.now().Unix(), string(places), id)
+	if err != nil {
+		return fmt.Errorf("记下彻底删除没成: %w", err)
+	}
+	return nil
 }
 
 // Purge 彻底删掉一个软删除到期的账号（账号库里的令牌、资料、家、终端随它删）。别的存储里的数据由调用方先删。
@@ -137,20 +172,7 @@ func (s *Store) MonthlyCapOf(ctx context.Context, id string) (money.Amount, erro
 // IdleAnonymous 是 before 之前就再没连过的匿名账号（终端建的、没有 akasha 账号）：它的终端都没在 before 之后连过
 // （没连过的按建的时间算；一台终端都没有的按账号建的时间）。已经软删除的不算。
 func (s *Store) IdleAnonymous(ctx context.Context, before time.Time) ([]Account, error) {
-	rows, err := s.db.QueryContext(ctx, selectAccount+` WHERE joined_via = ? AND subject IS NULL AND deletion_due_at IS NULL AND role != ?
+	return s.accountsWhere(ctx, `joined_via = ? AND subject IS NULL AND deletion_due_at IS NULL AND role != ?
 		AND created_at < ? AND NOT EXISTS (SELECT 1 FROM terminals WHERE terminals.account_id = accounts.id
 			AND COALESCE(terminals.last_seen_at, terminals.created_at) >= ?)`, JoinedViaTerminal, RoleAdmin, before.Unix(), before.Unix())
-	if err != nil {
-		return nil, fmt.Errorf("读久不连接的匿名账号: %w", err)
-	}
-	defer rows.Close()
-	var idle []Account
-	for rows.Next() {
-		account, err := scanAccount(rows)
-		if err != nil {
-			return nil, err
-		}
-		idle = append(idle, account)
-	}
-	return idle, rows.Err()
 }

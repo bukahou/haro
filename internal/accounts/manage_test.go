@@ -3,11 +3,18 @@ package accounts
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
+
+	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
 // 邀请码：带着有效的码登录 = 正常账号（来源 = 邀请），码用过了；再用、撤销了的、过期的、写错的都不行且不建账号；
@@ -126,9 +133,13 @@ func TestManageAccounts(t *testing.T) {
 type fakeData struct {
 	erased  []string
 	failing bool
+	closed  bool
 }
 
 func (f *fakeData) ErasePerson(_ context.Context, person string) error {
+	if f.closed {
+		return fmt.Errorf("这一块关着: %w", ErrPlaceClosed)
+	}
 	if f.failing {
 		return errors.New("盘坏了")
 	}
@@ -171,5 +182,95 @@ func TestPurgeDue(t *testing.T) {
 	}
 	if _, err := store.ByID(ctx, guest.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("账号应删掉：%v", err)
+	}
+}
+
+// 彻底删除没成：记下从什么时候起、卡在哪几处（关着的和出错的分得开），连着几天没成才让管理员看到；起点不随每天重试往后挪；
+// 撤销删除就清掉，删成了就没有这个账号了。
+func TestErasureOverdue(t *testing.T) {
+	store := openTest(t)
+	ctx := t.Context()
+	_, _ = store.EnsureAdmin(ctx, testAdmin)
+	_, _ = store.ResolveLogin(ctx, "sub-guest", "客人", "")
+	guest, _ := store.BySubject(ctx, "sub-guest")
+	now := time.Now().Truncate(time.Second)
+	store.now = func() time.Time { return now }
+	schedule := func() {
+		t.Helper()
+		if _, err := store.ScheduleDeletion(ctx, guest.ID); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(DeletionGrace)
+	}
+	good, bad, closed := &fakeData{}, &fakeData{failing: true}, &fakeData{closed: true}
+	purger := Purger{Store: store, Data: []NamedData{{"好的", good}, {"坏的", bad}, {"关着的", closed}}, Logger: slog.New(slog.DiscardHandler)}
+	overdue := func() []Account {
+		t.Helper()
+		list, err := store.OverdueErasures(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+	schedule()
+	since := now
+	for day := range 3 {
+		if err := purger.PurgeDue(ctx); err == nil {
+			t.Fatal("没删成应报错")
+		}
+		if got := overdue(); (len(got) == 1) != (day == 2) {
+			t.Errorf("第 %d 天：%d 个", day+1, len(got))
+		}
+		now = now.Add(24 * time.Hour)
+	}
+	got := overdue()
+	if len(got) != 1 || got[0].ID != guest.ID || !got[0].ErasureFailingSince.Equal(since) || !got[0].ErasureOverdue(now) ||
+		!slices.Equal(got[0].ErasureBlockedBy, []BlockedPlace{{Place: "坏的"}, {Place: "关着的", Closed: true}}) {
+		t.Fatalf("应写着从哪天起、哪几处：%+v", got)
+	}
+	if enabled, err := store.Enable(ctx, guest.ID); err != nil || !enabled.ErasureFailingSince.IsZero() || len(enabled.ErasureBlockedBy) != 0 || len(overdue()) != 0 {
+		t.Errorf("撤销删除以后不该还写着：%+v %v", enabled, err)
+	}
+	schedule()
+	_ = purger.PurgeDue(ctx)
+	bad.failing, closed.closed = false, false
+	now = now.Add(ErasureOverdueAfter)
+	if err := purger.PurgeDue(ctx); err != nil || len(overdue()) != 0 {
+		t.Errorf("删成了就没有了：%v", err)
+	}
+}
+
+// 旧库升级：原来的账号都在，没有「没删成」这回事。
+func TestUpgradeAddsErasureColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "accounts.db")
+	old := fstest.MapFS{}
+	names, err := fs.Glob(migrationFiles, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if data, err := migrationFiles.ReadFile(name); err != nil {
+			t.Fatal(err)
+		} else if !strings.HasPrefix(name, "migrations/00006") {
+			old[name] = &fstest.MapFile{Data: data}
+		}
+	}
+	db, err := sqliteschema.Open(t.Context(), path, old, sqliteschema.Options{ForeignKeys: true, VersionTable: versionTable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO accounts (id, subject, display_name, role, status, joined_via, owner_person, guest_person, created_at, deletion_due_at)
+		VALUES ('a1', 's1', '客人', 'member', 'disabled', 'invite', 'account:a1', 'account:a1/guest', 1795000000, 1796000000)`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	store, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	account, err := store.ByID(t.Context(), "a1")
+	if err != nil || account.DisplayName != "客人" || account.DeletionDueAt.Unix() != 1796000000 || !account.ErasureFailingSince.IsZero() || len(account.ErasureBlockedBy) != 0 {
+		t.Errorf("升级后：%+v %v", account, err)
 	}
 }

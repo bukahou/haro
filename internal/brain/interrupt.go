@@ -68,6 +68,10 @@ func (s *Session) playbackCutLocked() bool {
 	if s.truncateAtMs < 0 {
 		return false
 	}
+	for _, key := range s.lastAsked { // 问话没听完：主人要确认时先再念一遍
+		delete(s.asked, key)
+	}
+	s.lastAsked = nil
 	if len(s.pendingDelivered) > 0 || len(s.pendingInterrupted) > 0 {
 		cut := s.pendingInterrupted
 		s.pendingDelivered, s.pendingInterrupted = nil, nil
@@ -101,9 +105,6 @@ func (s *Session) truncateLastAnswerLocked(atMs int64) bool {
 		return false
 	}
 	heard := heardText(s.spoken, atMs, s.answerRound)
-	if heard == "" {
-		heard = interruptedBeforeSpeaking
-	}
 	if !s.conversation.replaceAnswer(s.answeredSeq, heard) {
 		return false
 	}

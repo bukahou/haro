@@ -31,7 +31,7 @@ import { ConversationList } from "@/components/chat/ConversationList";
 import { OverlayHost, confirmDialog } from "@/components/overlay";
 import { Avatar, Badge } from "@/components/ui";
 import { useWide } from "@/lib/useWide";
-import { pendingCount, sectionBadge, useAccount } from "@/stores/account";
+import { accountsToHandle, pendingCount, sectionBadge, useAccount } from "@/stores/account";
 import { useClientConfig } from "@/stores/clientConfig";
 import { useConversations } from "@/stores/conversations";
 import { applyTheme, useUI } from "@/stores/ui";
@@ -58,7 +58,7 @@ function MeMenu({ onClose, collapsed }: { onClose: () => void; collapsed: boolea
   const items: { href: string; label: string; icon: LucideIcon; badge?: number }[] = [{ href: "/me/settings", label: t("me.menu.settings"), icon: Settings }];
   const adminItems: { href: string; label: string; icon: LucideIcon; badge?: number }[] = admin
     ? [
-        { href: "/me/admin/accounts", label: t("me.menu.accounts"), icon: Users, badge: admin.pending_accounts },
+        { href: "/me/admin/accounts", label: t("me.menu.accounts"), icon: Users, badge: accountsToHandle(overview) },
         { href: "/me/admin/terminals", label: t("me.menu.pendingTerminals"), icon: MonitorSmartphone, badge: admin.pending_terminals },
         { href: "/me/admin/invites", label: t("me.menu.invites"), icon: KeyRound },
       ]

@@ -103,12 +103,12 @@ func TestActionIDsAreNotReusedAfterRestart(t *testing.T) {
 	_, cards := activity.snapshot()
 	old := cards[0]
 	second := brain.NewConversationBook(store, brain.Options{}, quiet) // 发版重启
-	if second.ActionOpen("主人", "", old.ActionID) {
+	if actionOpen(t, second, "主人", "", old.ActionID) {
 		t.Fatal("刚重启时旧卡片应已失效")
 	}
 	textTurn(t, newTextSession(t, second, braintest.NewModel(t, braintest.Call("delete_calendar_event", map[string]any{"id": 88}), braintest.Say("点卡片。")), "", tools, activity),
 		"把周五的体检删了", "主人")
-	open := second.ActionOpen("主人", "", old.ActionID)
+	open := actionOpen(t, second, "主人", "", old.ActionID)
 	textInput(t, newTextSession(t, second, braintest.NewModel(t, braintest.Say("好了。")), "", tools, activity),
 		brain.TextInput{Person: "主人", Language: "zh", Decision: &brain.Decision{ActionID: old.ActionID, Confirm: true}})
 	if got := tools.snapshot(); open || len(got) > 0 {
@@ -210,8 +210,8 @@ func TestVoiceOnlyDecidesWhatWasAskedByVoice(t *testing.T) {
 		Synthesizer: oneSecondSynth{}, Conversations: book, Tools: tools}, brain.Options{})
 	home.owner("好")
 	home.owner("算了")
-	if got := tools.snapshot(); len(got) != 0 || !book.ActionOpen("主人", "", asked) {
-		t.Fatalf("家里说的动了 App 里等着的操作：执行了 %v，还在等 = %v", got, book.ActionOpen("主人", "", asked))
+	if got := tools.snapshot(); len(got) != 0 || !actionOpen(t, book, "主人", "", asked) {
+		t.Fatalf("家里说的动了 App 里等着的操作：执行了 %v，还在等 = %v", got, actionOpen(t, book, "主人", "", asked))
 	}
 	home.owner("把那个日程删了")
 	home.owner("对")

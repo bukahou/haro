@@ -1,14 +1,17 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/changeview"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/notes"
@@ -16,11 +19,15 @@ import (
 
 // MemoryDesk 是长期记忆的工具要用的（memory.Keeper 实现）。
 type MemoryDesk interface {
-	Remember(ctx context.Context, person, content string, source notes.Source, resident bool) (notes.Note, error)
+	Remember(ctx context.Context, person, content string, source notes.Source, carry memory.Carry) (memory.Outcome, error)
+	Update(ctx context.Context, person string, id int64, content *string, carry *memory.Carry) (memory.Outcome, error)
+	Preview(ctx context.Context, person string, id int64, content *string, carry *memory.Carry) (before, after notes.Note, err error)
 	Recall(ctx context.Context, person, query string) (memory.Recollection, error)
 	List(ctx context.Context, person string, before int64, withForgotten bool) (memory.Listing, error)
+	Notes(ctx context.Context, person string, ids []int64) ([]notes.Note, error)
 	Forget(ctx context.Context, person string, id int64) (notes.Note, error)
 	Restore(ctx context.Context, person string, id int64) (notes.Note, error)
+	Residents(ctx context.Context, person string) (memory.ResidentUsage, error)
 }
 
 // 长期记忆的工具名（只在这里定义一处）。
@@ -28,47 +35,69 @@ const (
 	RememberTool      = "remember"
 	RecallTool        = "recall"
 	ListMemoriesTool  = "list_memories"
+	UpdateMemoryTool  = "update_memory"
 	ForgetTool        = "forget"
 	RestoreMemoryTool = "restore_memory"
 )
 
-// errMemoryNotVerified：这句话的声纹没认出是登记过的人（v10 D6：只有本人的声音能记、恢复；忘掉走确认闸，闸自己会查）。
-var errMemoryNotVerified = errors.New("这句话没认出是登记过的人说的：只有本人的声音能让你记住、恢复。照实告诉主人，请他再说一次")
-
-// MemoryTools 是长期记忆的五个工具（v10，记事已并进来）：记住、按意思找、列出、忘掉（会破坏，过确认闸）、恢复。
-// 来源（主人让记的 / 你觉得该记的）和要不要常驻由模型判断，代码不看内容；找哪一条、相关不相关也由模型判断。
+// MemoryTools 是长期记忆的六个工具（v10，记事已并进来）：记住、按意思找、列出、改、忘掉（能找回，有时要先问主人，见 AddRemovalTool）、恢复。
+// 来源（主人让记的 / 你觉得该记的）和要不要一直带着由模型判断，代码不看内容；找哪一条、相关不相关也由模型判断。
 // 按人：只看得到、只改得了自己的和全家共用的。时间按 location 写给模型看。
 func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "memory")
 	view := func(note notes.Note) memoryJSON { return memoryView(note, location) }
 	return func(server *mcp.Server) {
-		AddTool(server, &mcp.Tool{Name: RememberTool, Annotations: Changes,
-			Description: "记住一件以后用得上的事。主人说「记一下」「你记住」时 source 填 owner；主人顺口说出的、以后用得上的偏好或事实" +
-				"（例如「我不吃香菜」「我周三固定加班」），你觉得该记的，source 填 model（不用先问）。称呼、忌口、作息这类每次说话都该记着的，" +
-				"resident 填 true（会每轮附在情况说明里）。不记密码、银行卡和账户号、证件号码、验证码和密钥这类拿到就能直接用的信息，也不记别人的隐私。" +
-				"记下来不等于会提醒：要到点说出来的事用定提醒的工具；哪天要做什么、几点有什么事这类带日子的安排记进日历（用记日程的工具），不记在这里。" +
-				"记完简短说一句「记住了」。"},
-			func(ctx context.Context, in rememberInput) (memoryOutput, error) {
-				if !brain.VoiceVerifiedFrom(ctx) {
-					return memoryOutput{}, errMemoryNotVerified
-				}
-				source := notes.Source(in.Source)
-				if !source.Valid() {
-					return memoryOutput{}, brain.InvalidArguments(errors.New("source 只能是 owner（主人让记的）或 model（你觉得该记的）"))
-				}
-				note, err := desk.Remember(ctx, brain.SpeakerFrom(ctx), in.Content, source, in.Resident)
-				if errors.Is(err, memory.ErrTooLong) { // 压短了再记就行
-					return memoryOutput{}, brain.InvalidArguments(err)
-				}
+		AddAskedChangeTool(server, &mcp.Tool{Name: RememberTool,
+			Description: "记住一件以后用得上的事：偏好、事实、东西放在哪。主人说「记一下」「你记住」时 source 填 owner；他顺口说出的（「我不吃香菜」）、" +
+				"你觉得该记的，填 model，不用先问。忌口、过敏、怎么称呼他，carry 填 essential；作息、习惯这类每次说话都该记着的填 usual。" +
+				"以前记过、现在变了的，用 " + UpdateMemoryTool + " 改那一条，不要再记一条。" +
+				"哪天要做什么、几点有什么事用记日程的工具，到点要说一句的用定提醒的工具，都不记在这里。" +
+				"不记密码、银行卡和账户号、证件号码、验证码和密钥这类拿到就能直接用的信息，也不记别人的隐私。" + memoryResultNote},
+			func(_ context.Context, in rememberInput) ([]brain.ActionItem, error) {
+				_, carry, err := in.marks()
 				if err != nil {
-					return memoryOutput{}, err
+					return nil, err
 				}
-				return memoryOutput{Memory: view(note)}, nil
+				items := []brain.ActionItem{{Label: in.Content}}
+				if carry != memory.CarryNone {
+					items = append(items, brain.ActionItem{Kind: brain.ItemField, Label: brain.FieldCarry, Now: changeview.CarryValue(carry)})
+				}
+				return items, nil
+			},
+			func(ctx context.Context, in rememberInput) (savedMemoryOutput, error) {
+				source, carry, err := in.marks()
+				if err != nil {
+					return savedMemoryOutput{}, err
+				}
+				outcome, err := desk.Remember(ctx, brain.SpeakerFrom(ctx), in.Content, source, carry)
+				return savedMemory(outcome, err, location)
 			})
-		AddTool(server, &mcp.Tool{Name: RecallTool, Annotations: ReadOnly,
+		AddAskedChangeTool(server, &mcp.Tool{Name: UpdateMemoryTool,
+			Description: "改记住的一条：内容变了（「我现在不吃牛肉了」），或者要不要一直带着。先用 " + RecallTool + " 或 " + ListMemoriesTool + " 找到编号，" +
+				"只填要改的。" + memoryResultNote},
+			func(ctx context.Context, in updateMemoryInput) ([]brain.ActionItem, error) {
+				content, carry, err := in.edit()
+				if err != nil {
+					return nil, err
+				}
+				before, after, err := desk.Preview(ctx, brain.SpeakerFrom(ctx), in.ID, content, carry)
+				if err != nil {
+					return nil, memoryFailure(err)
+				}
+				return append([]brain.ActionItem{changeview.NoteItem(before)}, changeview.NoteFields(before, after)...), nil
+			},
+			func(ctx context.Context, in updateMemoryInput) (savedMemoryOutput, error) {
+				content, carry, err := in.edit()
+				if err != nil {
+					return savedMemoryOutput{}, err
+				}
+				outcome, err := desk.Update(ctx, brain.SpeakerFrom(ctx), in.ID, content, carry)
+				return savedMemory(outcome, err, location)
+			})
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: RecallTool, Annotations: ReadOnly,
 			Description: "按意思找以前记住的事和以前的对话（几天、几周前聊过的也找得到）。主人问以前的事（「我车停哪了」「我上次说的那家店」" +
 				"「我们之前聊过 X 吗」），或者要回答的问题可能和以前记的有关时用，不要凭印象猜。结果里 memories 是记住的事，" +
-				"conversations 是以前的对话（时间、主人说的、你答的）：你自己判断哪些相关，不相关的不要提。"},
+				"conversations 是以前的对话（时间、主人说的、你答的）：你自己判断哪些相关，不相关的不要提。"}),
 			func(ctx context.Context, in recallInput) (recallOutput, error) {
 				if in.Query == "" {
 					return recallOutput{}, brain.InvalidArguments(errors.New("query 不能为空：写要找什么"))
@@ -82,13 +111,16 @@ func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) 
 					out.Memories = append(out.Memories, view(note))
 				}
 				for _, turn := range recollection.Turns {
+					if turn.Outside { // haro 那时说的可能是转述网页、邮件里的话
+						brain.NoteOutsideContent(ctx)
+					}
 					out.Conversations = append(out.Conversations, pastTurnView(turn, location))
 				}
 				logger.Info("按意思找", "memories", len(out.Memories), "conversations", len(out.Conversations), "by_meaning", recollection.ByMeaning)
 				return out, nil
 			})
 		AddTool(server, &mcp.Tool{Name: ListMemoriesTool, Annotations: ReadOnly,
-			Description: "列出记住的事（带编号，新的在前）。主人问「你记得我什么」、要忘掉或找回某一条时用；" +
+			Description: "列出记住的事（带编号，新的在前）。主人问「你记得我什么」、要改、忘掉或找回某一条时用；" +
 				"要找回忘掉的，include_forgotten 填 true。"},
 			func(ctx context.Context, in listMemoriesInput) (memoryListOutput, error) {
 				listing, err := desk.List(ctx, brain.SpeakerFrom(ctx), 0, in.IncludeForgotten)
@@ -110,15 +142,25 @@ func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) 
 				}
 				return out, nil
 			})
-		AddTool(server, &mcp.Tool{Name: ForgetTool, Annotations: Destructive,
+		AddRemovalTool(server, &mcp.Tool{Name: ForgetTool,
 			Description: "按编号忘掉记住的事（可以恢复），一次可以多条。先用 " + RecallTool + " 或 " + ListMemoriesTool + " 找到编号。" +
 				"结果里 not_found 是没有的编号，要如实告诉主人。"},
-			func(ctx context.Context, in forgetInput) (forgetOutput, error) {
+			func(ctx context.Context, in forgetInput) ([]brain.ActionItem, error) {
 				if len(in.IDs) == 0 {
-					return forgetOutput{}, brain.InvalidArguments(errors.New("ids 不能为空：要说清楚忘掉哪几条"))
+					return nil, brain.InvalidArguments(errors.New("ids 不能为空：要说清楚忘掉哪几条"))
 				}
+				found, err := desk.Notes(ctx, brain.SpeakerFrom(ctx), uniqueIDs(in.IDs))
+				var items []brain.ActionItem
+				for _, note := range found {
+					if note.DeletedAt.IsZero() {
+						items = append(items, changeview.NoteItem(note))
+					}
+				}
+				return items, err
+			},
+			func(ctx context.Context, in forgetInput) (forgetOutput, error) {
 				out := forgetOutput{Forgotten: []memoryJSON{}, NotFound: []int64{}}
-				for _, id := range in.IDs {
+				for _, id := range uniqueIDs(in.IDs) {
 					note, err := desk.Forget(ctx, brain.SpeakerFrom(ctx), id)
 					switch {
 					case errors.Is(err, notes.ErrNotFound):
@@ -133,27 +175,69 @@ func MemoryTools(desk MemoryDesk, location *time.Location, logger *slog.Logger) 
 			})
 		AddTool(server, &mcp.Tool{Name: RestoreMemoryTool, Annotations: Changes,
 			Description: "按编号恢复忘掉的事。先用 " + ListMemoriesTool + "（include_forgotten 填 true）找到编号。"},
-			func(ctx context.Context, in restoreMemoryInput) (memoryOutput, error) {
-				if !brain.VoiceVerifiedFrom(ctx) {
-					return memoryOutput{}, errMemoryNotVerified
-				}
-				note, err := desk.Restore(ctx, brain.SpeakerFrom(ctx), in.ID)
+			func(ctx context.Context, in restoreMemoryInput) (savedMemoryOutput, error) {
+				person := brain.SpeakerFrom(ctx)
+				note, err := desk.Restore(ctx, person, in.ID)
 				if errors.Is(err, notes.ErrNotFound) {
-					return memoryOutput{}, brain.InvalidArguments(errors.New("没有这个编号的、忘掉了的记忆"))
+					return savedMemoryOutput{}, brain.InvalidArguments(errors.New("没有这个编号的、忘掉了的记忆"))
 				}
 				if err != nil {
-					return memoryOutput{}, err
+					return savedMemoryOutput{}, err
 				}
-				return memoryOutput{Memory: view(note)}, nil
+				outcome := memory.Outcome{Note: note}
+				if usage, err := desk.Residents(ctx, person); err != nil {
+					logger.Warn("恢复了记忆，没查成它放不放得下", "id", note.ID, "err", err)
+				} else {
+					outcome.NotCarried = slices.Contains(usage.LeftOut, note.ID)
+				}
+				return savedMemory(outcome, nil, location)
 			})
 	}
 }
 
 type rememberInput struct {
-	Content  string `json:"content" jsonschema:"要记住的事（一两句要点）"`
-	Source   string `json:"source" jsonschema:"owner = 主人让记的；model = 你觉得该记的"`
-	Resident bool   `json:"resident,omitempty" jsonschema:"每次说话都该记着的（称呼、忌口、作息这类）：每轮附在情况说明里"`
+	Content string `json:"content" jsonschema:"要记住的事（一两句要点）"`
+	Source  string `json:"source" jsonschema:"owner = 主人让记的；model = 你觉得该记的"`
+	Carry   string `json:"carry,omitempty" jsonschema:"每轮都带着：essential = 永远带着；usual = 放得下就带；用到时再找的不填"`
 }
+
+// marks 核对来源和要不要每轮带着。
+func (in rememberInput) marks() (notes.Source, memory.Carry, error) {
+	source, carry := notes.Source(in.Source), memory.Carry(cmp.Or(in.Carry, string(memory.CarryNone)))
+	switch {
+	case !source.Valid():
+		return source, carry, brain.InvalidArguments(errors.New("source 只能是 owner（主人让记的）或 model（你觉得该记的）"))
+	case !carry.Valid():
+		return source, carry, errUnknownCarry
+	}
+	return source, carry, nil
+}
+
+type updateMemoryInput struct {
+	ID      int64  `json:"id" jsonschema:"要改的编号"`
+	Content string `json:"content,omitempty" jsonschema:"改完以后的整条"`
+	Carry   string `json:"carry,omitempty" jsonschema:"每轮都带着：essential = 永远带着；usual = 放得下就带；none = 用到时再找"`
+}
+
+// edit 把参数换成要改的几项（nil = 不动）；一项都没给时报错。
+func (in updateMemoryInput) edit() (content *string, carry *memory.Carry, err error) {
+	if in.Content != "" {
+		content = &in.Content
+	}
+	if in.Carry != "" {
+		value := memory.Carry(in.Carry)
+		if !value.Valid() {
+			return nil, nil, errUnknownCarry
+		}
+		carry = &value
+	}
+	if content == nil && carry == nil {
+		return nil, nil, brain.InvalidArguments(errors.New("要改什么没有填"))
+	}
+	return content, carry, nil
+}
+
+var errUnknownCarry = brain.InvalidArguments(errors.New("carry 只能是 essential、usual、none"))
 
 type recallInput struct {
 	Query string `json:"query" jsonschema:"要找什么（用一句话说清楚，例如「主人的车停在哪」）"`
@@ -175,9 +259,9 @@ type restoreMemoryInput struct {
 type memoryJSON struct {
 	ID          int64  `json:"id"`
 	Content     string `json:"content"`
-	Source      string `json:"source"`             // owner / model
-	Resident    bool   `json:"resident,omitempty"` // 常驻
-	Shared      bool   `json:"shared,omitempty"`   // 全家共用（以前的记事）
+	Source      string `json:"source"`           // owner / model
+	Carry       string `json:"carry,omitempty"`  // 每轮都带着的：essential / usual
+	Shared      bool   `json:"shared,omitempty"` // 全家共用（以前的记事）
 	CreatedAt   string `json:"created_at"`
 	ForgottenAt string `json:"forgotten_at,omitempty"`
 }
@@ -189,8 +273,49 @@ type pastTurnJSON struct {
 	Answered string `json:"answered,omitempty"`
 }
 
-type memoryOutput struct {
-	Memory memoryJSON `json:"memory"`
+// savedMemoryOutput 是记、改、恢复一条的结果。
+type savedMemoryOutput struct {
+	Saved  bool        `json:"saved"`
+	Memory *memoryJSON `json:"memory,omitempty"`
+	// Note 是要告诉主人的（放不下了）；NoLongerCarried 是给它腾地方、不再每轮带着的
+	Note            string       `json:"note,omitempty"`
+	NoLongerCarried []memoryJSON `json:"no_longer_carried,omitempty"`
+}
+
+// memoryResultNote 是记、改以后怎么跟主人说。
+const memoryResultNote = "办完简短说一句；结果里有 note 的，照实告诉主人。"
+
+// memoryFailure 把记忆的错误换成交给模型的：太长的压短了再记、编号不对的叫它先找。
+func memoryFailure(err error) error {
+	switch {
+	case errors.Is(err, memory.ErrTooLong):
+		return brain.InvalidArguments(err)
+	case errors.Is(err, notes.ErrNotFound):
+		return brain.InvalidArguments(errors.New("没有这个编号的记忆：先用 " + RecallTool + " 或 " + ListMemoriesTool + " 找到编号"))
+	}
+	return err
+}
+
+// savedMemory 是交给模型的结果；放不下不算出错：叫模型照实告诉主人，不是改了参数重来。
+func savedMemory(outcome memory.Outcome, err error, location *time.Location) (savedMemoryOutput, error) {
+	switch {
+	case errors.Is(err, memory.ErrEssentialFull):
+		return savedMemoryOutput{Note: "没存下：" + err.Error() + "。告诉主人，问他现在一直带着的哪条可以不用了，改了、忘了那条再存；不要自己换成放得下就带。"}, nil
+	case err != nil:
+		return savedMemoryOutput{}, memoryFailure(err)
+	}
+	saved := memoryView(outcome.Note, location)
+	out := savedMemoryOutput{Saved: true, Memory: &saved}
+	switch {
+	case outcome.NotCarried:
+		out.Note = "存下了，但每轮带着的满了：这条不会一直带着，用到时要用 " + RecallTool + " 找。"
+	case len(outcome.Demoted) > 0:
+		out.Note = "存下了。每轮带着的满了，给它腾了地方：no_longer_carried 里的不再一直带着（没有忘，用到时找得到）。"
+	}
+	for _, note := range outcome.Demoted {
+		out.NoLongerCarried = append(out.NoLongerCarried, memoryView(note, location))
+	}
+	return out, nil
 }
 
 type recallOutput struct {
@@ -212,8 +337,11 @@ type forgetOutput struct {
 }
 
 func memoryView(note notes.Note, location *time.Location) memoryJSON {
-	view := memoryJSON{ID: note.ID, Content: note.Content, Source: string(note.Source), Resident: note.Resident,
-		Shared: note.Person == "", CreatedAt: note.CreatedAt.In(location).Format(time.RFC3339)}
+	view := memoryJSON{ID: note.ID, Content: note.Content, Source: string(note.Source), Shared: note.Person == "",
+		CreatedAt: note.CreatedAt.In(location).Format(time.RFC3339)}
+	if carry := memory.CarryOf(note); carry != memory.CarryNone {
+		view.Carry = string(carry)
+	}
 	if !note.DeletedAt.IsZero() {
 		view.ForgottenAt = note.DeletedAt.In(location).Format(time.RFC3339)
 	}

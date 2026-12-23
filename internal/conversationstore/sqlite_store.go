@@ -68,7 +68,7 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 			return brain.ConversationRecord{}, false, fmt.Errorf("解析 %s 没收尾的一轮: %w", person, err)
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id, results_withheld FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
+	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id, results_withheld, outside_seen, ending FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
 		person, thread)
 	if err != nil {
 		return brain.ConversationRecord{}, false, err
@@ -78,7 +78,7 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 		var part, messages string
 		var seq, at sql.NullInt64
 		var turn brain.ConversationTurn
-		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID, &turn.ResultsWithheld); err != nil {
+		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID, &turn.ResultsWithheld, &turn.OutsideSeen, &turn.Ending); err != nil {
 			return brain.ConversationRecord{}, false, err
 		}
 		turn.Seq = int(seq.Int64) // NULL（迁移之前没编号的）= 0：大脑读出来时补编号
@@ -147,9 +147,10 @@ func (s *SQLiteStore) SaveConversation(record brain.ConversationRecord) error {
 			if turn.Seq > 0 {
 				seq = sql.NullInt64{Int64: int64(turn.Seq), Valid: true}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, results_withheld)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID, turn.ResultsWithheld); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, results_withheld, outside_seen, ending)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID, turn.ResultsWithheld, turn.OutsideSeen,
+				turn.Ending); err != nil {
 				return err
 			}
 			if !seq.Valid { // 没编号的不进完整记录（大脑读出来时会补编号，下次保存再写）
@@ -158,10 +159,12 @@ func (s *SQLiteStore) SaveConversation(record brain.ConversationRecord) error {
 			// 完整记录：只增不删；同一轮再写一次（被打断、改成主人听到的部分）时跟着更新。
 			// 同一轮 = 说话的时间相同（IS：旧记录里都不知道时间的也算同一轮）；不同时改 0 行
 			// 同一个人的编号所有线程共用：同一编号、同一时间、同一线程才算同一轮
-			result, err := tx.ExecContext(ctx, `INSERT INTO transcript (person, seq, thread, at, messages, via, terminal_id) VALUES (?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (person, seq) DO UPDATE SET messages = excluded.messages
+			result, err := tx.ExecContext(ctx, `INSERT INTO transcript (person, seq, thread, at, messages, via, terminal_id, outside_seen, ending)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (person, seq) DO UPDATE SET messages = excluded.messages,
+					ending = CASE excluded.ending WHEN '' THEN transcript.ending ELSE excluded.ending END
 				WHERE transcript.at IS excluded.at AND transcript.thread = excluded.thread`,
-				record.Person, seq, record.Thread, at, string(messages), turn.Via, turn.TerminalID)
+				record.Person, seq, record.Thread, at, string(messages), turn.Via, turn.TerminalID, turn.OutsideSeen, turn.Ending)
 			if err != nil {
 				return err
 			}
@@ -225,7 +228,7 @@ func (e *TranscriptKeptError) Error() string {
 	return fmt.Sprintf("完整的对话记录里 %s 的第 %v 轮已经是另一轮（说话的时间不同），没有覆盖；这份对话照样存下了", e.Person, e.Seqs)
 }
 
-// ErasePerson 删掉这个人的全部对话（各条线程、完整记录和向量、背景记录池、附件的记录），返回附件的编号（文件由调用方删）。彻底删账号时用。
+// ErasePerson 删掉这个人的全部对话（各条线程、完整记录和向量、背景记录池、等确认的操作、附件的记录），返回附件的编号（文件由调用方删）。彻底删账号时用。
 func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM attachments WHERE person = ?`, person)
 	if err != nil {
@@ -247,6 +250,7 @@ func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) ([]string,
 	err = sqliteschema.ErasePerson(ctx, s.db, person,
 		`DELETE FROM transcript_vectors WHERE person = ?`, `DELETE FROM transcript WHERE person = ?`,
 		`DELETE FROM turns WHERE person = ?`, `DELETE FROM conversations WHERE person = ?`, `DELETE FROM threads WHERE person = ?`,
-		`DELETE FROM attachments WHERE person = ?`, `DELETE FROM backstory_items WHERE person = ?`, `DELETE FROM backstory_state WHERE person = ?`)
+		`DELETE FROM attachments WHERE person = ?`, `DELETE FROM backstory_items WHERE person = ?`, `DELETE FROM backstory_state WHERE person = ?`,
+		`DELETE FROM confirmations WHERE person = ?`)
 	return attachmentIDs, err
 }

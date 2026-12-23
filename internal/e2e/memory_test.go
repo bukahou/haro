@@ -34,7 +34,7 @@ func TestRememberThroughSession(t *testing.T) {
 	}
 	defer box.Close()
 	model := braintest.NewModel(t,
-		braintest.Call(tools.RememberTool, map[string]any{"content": "不吃香菜", "source": "model", "resident": true}), braintest.Say("记住了。"),
+		braintest.Call(tools.RememberTool, map[string]any{"content": "不吃香菜", "source": "model", "carry": "essential"}), braintest.Say("记住了。"),
 		braintest.Call(tools.RememberTool, map[string]any{"content": "车停在 C3", "source": "owner"}), braintest.Say("这句没认出是你。"),
 		braintest.Say("好的。"))
 	voice := braintest.NewVoice()

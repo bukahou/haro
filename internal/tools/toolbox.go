@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/changes"
 )
 
 // Toolbox 实现 brain.Toolbox。
@@ -30,6 +31,8 @@ type Toolbox struct {
 	// confirmed：会破坏的工具（RequiresConfirmation）。执行方自己守门：调用时见不到主人对它的确认
 	// （brain.RequireConfirmation）就拒绝，不假设上游已经问过主人
 	confirmed map[string]bool
+	// readOnly：标了只读的工具。别的都会改东西，只听认出的本人的（Call 核对，没标注的也算会改）
+	readOnly map[string]bool
 	// schemas：每个工具的参数定义（解析好的）。执行前按它校验，不对就交回 brain.ErrInvalidArguments（叫模型改参数重调），
 	// 不交给工具服务：服务那边的校验只给一段文字，分不出是参数不对还是服务出了问题
 	schemas map[string]*jsonschema.Resolved
@@ -51,7 +54,7 @@ type toolCaller interface {
 
 // NewToolbox 建进程内的工具服务（内置工具），汇总工具清单。起不来、或者工具重名，就失败。ctx 是服务端的运行期。
 func NewToolbox(ctx context.Context, logger *slog.Logger, builtins ...Builtin) (*Toolbox, error) {
-	box := &Toolbox{logger: logger, callers: map[string]toolCaller{}, confirmed: map[string]bool{},
+	box := &Toolbox{logger: logger, callers: map[string]toolCaller{}, confirmed: map[string]bool{}, readOnly: map[string]bool{},
 		schemas: map[string]*jsonschema.Resolved{}, personal: map[string]Personalizer{}}
 	builtin, err := startBuiltinServer(ctx, builtins, logger)
 	if err != nil {
@@ -90,14 +93,17 @@ func (b *Toolbox) add(server *MCPServer, caller toolCaller) error {
 			return fmt.Errorf("%s 的工具 %s：%w", server.name, tool.Name, err)
 		}
 		schemas[tool.Name] = resolved
+		sometimes := tool.Meta[metaConfirms] == confirmsSometimes // 要不要问在动手之前判断
 		specs = append(specs, brain.ToolSpec{Name: tool.Name, Title: ToolTitle(tool), Description: tool.Description, Parameters: parameters,
-			RequiresConfirmation: RequiresConfirmation(tool.Annotations)})
+			ReadOnly: MarkedReadOnly(tool.Annotations), RequiresConfirmation: !sometimes && RequiresConfirmation(tool.Annotations),
+			MayRequireConfirmation: sometimes,
+			Outside:                outsideContentOf(tool)})
 	}
 	for _, spec := range specs { // 全部校验过才加：不留下加了一半的服务
 		b.specs = append(b.specs, spec)
 		b.schemas[spec.Name] = schemas[spec.Name]
 		b.callers[spec.Name] = caller
-		b.confirmed[spec.Name] = spec.RequiresConfirmation
+		b.confirmed[spec.Name], b.readOnly[spec.Name] = spec.RequiresConfirmation, spec.ReadOnly
 	}
 	return nil
 }
@@ -188,16 +194,21 @@ func (b *Toolbox) SpecsFor(person string) []brain.ToolSpec {
 	return specs
 }
 
-// Call 执行一次调用。参数先按工具的定义校验，不对就交回 brain.ErrInvalidArguments、不执行。
+// Call 执行一次调用。不是只读的工具，ctx 里没认出是本人（brain.WithVoiceVerified）就不执行、交回 brain.ErrOwnerOnly：
+// 守在这一处，新加的工具自动算进来。参数先按工具的定义校验，不对就交回 brain.ErrInvalidArguments、不执行。
 // 会破坏的工具要 ctx 里带着主人对它的确认（brain.WithConfirmation），没有就不执行、交回
 // brain.ErrNotConfirmed：不管调用来自哪个入口（会话、以后的手机入口、后台代理），都要先问过主人。
 func (b *Toolbox) Call(ctx context.Context, call brain.ToolCall) (string, error) {
 	b.mu.RLock()
 	caller, ok := b.callers[call.Name]
-	schema, confirmed := b.schemas[call.Name], b.confirmed[call.Name]
+	schema, confirmed, readOnly := b.schemas[call.Name], b.confirmed[call.Name], b.readOnly[call.Name]
 	b.mu.RUnlock()
 	if !ok {
 		return "", fmt.Errorf("没有叫 %s 的工具", call.Name)
+	}
+	if !readOnly && !brain.VoiceVerifiedFrom(ctx) {
+		b.logger.Info("没认出是本人：不做", "tool", call.Name)
+		return "", brain.ErrOwnerOnly
 	}
 	if err := CheckArguments(schema, call); err != nil {
 		return "", err
@@ -207,7 +218,35 @@ func (b *Toolbox) Call(ctx context.Context, call brain.ToolCall) (string, error)
 			return "", err
 		}
 	}
-	return caller.call(ctx, call.Name, call.Arguments)
+	made := &changesMade{}
+	result, err := caller.call(changes.Observe(ctx, made.add), call.Name, call.Arguments)
+	made.show(ctx) // 出错的也看：做到一半才出错的，已经改了的照样有卡片
+	return result, err
+}
+
+// changesMade 收一次调用里记下的改动，做完以后各出一张卡片。
+type changesMade struct {
+	mu   sync.Mutex
+	list []changes.Change
+}
+
+// add 收一条；撤掉的是这次调用自己刚做的（定提醒没挂上，把日程撤干净）时，两条都不算。
+func (m *changesMade) add(change changes.Change) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if undone := slices.IndexFunc(m.list, func(made changes.Change) bool { return change.Undoes != "" && made.ID == change.Undoes }); undone >= 0 {
+		m.list = slices.Delete(m.list, undone, undone+1)
+		return
+	}
+	m.list = append(m.list, change)
+}
+
+func (m *changesMade) show(ctx context.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, change := range m.list {
+		brain.ShowCard(ctx, brain.Card{Kind: brain.CardChange, Change: brain.ChangeRef{ID: change.ID, Kind: string(change.Kind), Action: string(change.Action)}})
+	}
 }
 
 // CheckArguments 按工具的参数定义校验这次调用的参数（照 JSON 的样子校验：模型给的参数本来就是 JSON 解出来的）。

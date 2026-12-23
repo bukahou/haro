@@ -10,8 +10,11 @@ import { Suspense, useCallback, useState } from "react";
 import { deleteEvent, getEvent, updateEvent } from "@/api/generated/calendar/calendar";
 import type { CalendarEvent, EditScopeParameter, EventInput } from "@/api/generated/model";
 import { fieldProblemsOf, problemMessage, type FieldProblems } from "@/api/problem";
-import { draftOf, EventForm, inputOf, useAlertLabel } from "@/components/calendar/EventForm";
+import { useAlertLabel } from "@/components/calendar/alerts";
+import { draftOf, EventForm, inputOf } from "@/components/calendar/EventForm";
 import { occurrenceHref, useRepeatLabel } from "@/components/calendar/repeat";
+import { useConflictNotice } from "@/components/calendar/useConflictNotice";
+import { useUndoToast } from "@/components/changes/useUndoToast";
 import { confirmDialog, openDialog, showToast } from "@/components/overlay";
 import { Banner, Button, Failure, KV, KVRow, Loading, Page } from "@/components/ui";
 import { addDays, allDayKeyOf, dateOfKey, timeOf } from "@/lib/calendarDays";
@@ -19,17 +22,14 @@ import { useApi } from "@/lib/useApi";
 
 const shift = (iso: string, millis: number) => new Date(Date.parse(iso) + millis).toISOString();
 
-// 改「全部」时：主人在这一次上挪了多少，整个系列就挪多少（不把系列的开始改成这一次）
-function seriesInput(event: CalendarEvent, input: EventInput, start: string, end: string): EventInput {
-  return { ...input, start: shift(event.start, Date.parse(input.start) - Date.parse(start)), end: shift(event.end, Date.parse(input.end) - Date.parse(end)) };
-}
-
 function EventView({ event, start, end, reload }: { event: CalendarEvent; start: string; end: string; reload: () => Promise<boolean> }) {
   const t = useTranslations();
   const format = useFormatter();
   const router = useRouter();
   const repeatLabel = useRepeatLabel();
   const alertLabel = useAlertLabel();
+  const showWithUndo = useUndoToast();
+  const noticeConflicts = useConflictNotice();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problems, setProblems] = useState<FieldProblems>({});
@@ -38,14 +38,15 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
   const save = async (input: EventInput, scope: EditScopeParameter) => {
     setBusy(true);
     try {
-      const body = scope === "all" ? seriesInput(event, input, start, end) : input;
-      const updated = await updateEvent(event.event_id, body, scope === "all" ? undefined : { scope, occurrence: start });
+      // 重复的都带上改的是哪一次：填的是那一次改完的时间，改「全部」时整个系列挪多少由服务端换算
+      const updated = await updateEvent(event.event_id, input, recurring ? { scope, occurrence: start } : undefined);
       showToast(t(`calendar.savedScope.${recurring ? scope : "all"}`));
       setEditing(false);
       // 规则没变时，整个系列跟着这一次挪了同样多：还停在这一次；规则变了，这一次不一定还在，看后端存的
       const same = scope === "all" && updated.rrule !== null && updated.rrule === event.rrule;
       router.replace(occurrenceHref({ event: updated, start: same ? input.start : updated.start, end: updated.end, recurring: updated.rrule !== null }));
       void reload();
+      void noticeConflicts(updated);
     } catch (failure) {
       setProblems(fieldProblemsOf(failure));
       showToast(problemMessage(failure));
@@ -55,7 +56,7 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
   };
   const remove = async (scope: EditScopeParameter) => {
     await deleteEvent(event.event_id, scope === "all" ? undefined : { scope, occurrence: start });
-    showToast(t(`calendar.deletedScope.${recurring ? scope : "all"}`));
+    showWithUndo(t(`calendar.deletedScope.${recurring ? scope : "all"}`), { kind: ["event", "reminder"], action: ["deleted"] }, event.event_id);
     router.replace("/calendar");
   };
   // 点「改」时重新读一次：这一页可能开着放了很久，之间在终端、手机上改过的不能盖回去
@@ -65,15 +66,20 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
     else showToast(t("calendar.readFailed"));
     setBusy(false);
   };
-  const askScope = (title: string, danger: boolean, run: (scope: EditScopeParameter) => Promise<void>, offerAll = true) =>
+  const askScope = (title: string, danger: boolean, run: (scope: EditScopeParameter) => Promise<void>, note?: string) =>
     openDialog({
       title,
       stacked: true,
-      body: t("calendar.scopeBody", { title: event.title, rule: repeatLabel(event.rrule) }),
+      body: (
+        <>
+          {t("calendar.scopeBody", { title: event.title, rule: repeatLabel(event.rrule) })}
+          {note && <div>{note}</div>}
+        </>
+      ),
       buttons: [
         { label: t("calendar.scope.this"), kind: danger ? "danger" : "outline", run: () => run("this") },
         { label: t("calendar.scope.future"), kind: danger ? "danger" : "outline", run: () => run("future") },
-        ...(offerAll ? [{ label: t("calendar.scope.all"), kind: danger ? ("danger" as const) : ("outline" as const), run: () => run("all") }] : []),
+        { label: t("calendar.scope.all"), kind: danger ? "danger" : "outline", run: () => run("all") },
         { label: t("common.cancel"), kind: "plain" },
       ],
     });
@@ -92,8 +98,7 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
               return;
             }
             const input = inputOf(draft);
-            // 改成「不重复」时不给「全部」：那样整个系列会变成第一次那天的一条，眼前这次和以后的都没了
-            if (recurring) askScope(t("calendar.editScopeTitle"), false, (scope) => save(input, scope), input.rrule !== null);
+            if (recurring) askScope(t("calendar.editScopeTitle"), false, (scope) => save(input, scope), input.rrule === null ? t("calendar.scopeOnce") : undefined);
             else void save(input, "all");
           }}
         />
@@ -142,7 +147,7 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
           </KVRow>
           {event.editable && (
             <>
-              <KVRow label={t("calendar.alertsLabel")}>{event.alerts.length ? event.alerts.map(alertLabel).join("、") : t("calendar.noAlerts")}</KVRow>
+              <KVRow label={t("calendar.alertsLabel")}>{event.alerts.length ? event.alerts.map((seconds) => alertLabel(seconds, event.all_day)).join("、") : t("calendar.noAlerts")}</KVRow>
               {event.alerts.length > 0 && <KVRow label={t("calendar.form.where")}>{where || "—"}</KVRow>}
             </>
           )}
@@ -178,7 +183,7 @@ function EventDetail() {
   const t = useTranslations("calendar");
   const { eventId } = useParams<{ eventId: string }>();
   const occurrence = useSearchParams().get("occurrence");
-  const { data, error, loading, reload } = useApi(useCallback(() => getEvent(eventId), [eventId]));
+  const { data, error, loading, reload } = useApi(useCallback(() => getEvent(eventId), [eventId]), { live: true });
   if (loading) {
     return (
       <Page title={t("event")} back="/calendar">

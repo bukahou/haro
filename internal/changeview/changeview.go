@@ -1,0 +1,224 @@
+// Package changeview 把一次改动（internal/changes 记的）写成给主人看的内容：动到的是哪一条、改了哪几项、每一项改之前和改之后。
+// 只交回数据，写成字由 brain.Phrases 按语言做。App 的卡片、对话里要主人先点头的修改用的是同一套。
+package changeview
+
+import (
+	"slices"
+	"time"
+
+	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/notes"
+)
+
+// EventItem 是给主人看的一条日程：重复的写明动到哪，只动某一次、某一次和以后的写那一次的时间。
+func EventItem(event calendar.Event, scope calendar.Scope) brain.ActionItem {
+	item := brain.ActionItem{Label: event.Title, At: event.Start, AllDay: event.AllDay, FromOutside: event.FromOutside}
+	if event.Rule == "" {
+		return item
+	}
+	item.Scope = scope.Kind
+	if item.Scope == "" {
+		item.Scope = calendar.ScopeAll
+	}
+	if item.Scope != calendar.ScopeAll && !scope.At.IsZero() {
+		item.At = scope.At
+	}
+	return item
+}
+
+// NoteItem 是给主人看的一条记住的事。
+func NoteItem(note notes.Note) brain.ActionItem { return brain.ActionItem{Label: note.Content} }
+
+// ExpenseItem 是给主人看的一笔账。
+func ExpenseItem(expense expenses.Expense) brain.ActionItem {
+	return brain.ActionItem{Label: expense.Merchant, At: expense.SpentAt, Amount: expense.Total, FromOutside: expense.FromOutside}
+}
+
+// CategoryNamer 给账目的分类起名字：固定的给固定的话里的键，自己加的照原样。
+type CategoryNamer func(key string) brain.ItemValue
+
+// CategoryValue 是一个分类的名字；custom 是主人自己加的（键 → 名字）。
+func CategoryValue(key string, custom map[string]string) brain.ItemValue {
+	switch {
+	case key == "":
+		return brain.ItemValue{}
+	case custom[key] != "":
+		return brain.ItemValue{Text: custom[key]}
+	case slices.Contains(expenses.BuiltinCategories, key):
+		return brain.ItemValue{Phrase: brain.PhraseExpenseCategory + key}
+	}
+	return brain.ItemValue{Phrase: brain.PhraseExpenseCategory + "deleted"}
+}
+
+// Fields 是一次修改改了哪几项。不是修改、内容清掉了的没有。
+func Fields(change changes.Change, location *time.Location, categories CategoryNamer) ([]brain.ActionItem, error) {
+	main := change.Items[0]
+	if change.Action != changes.ActionUpdated || main.Cleared {
+		return nil, nil
+	}
+	switch change.Kind {
+	case changes.KindMemory:
+		before, err := notes.NoteInChange(change, main, main.Before)
+		if err != nil {
+			return nil, err
+		}
+		after, err := notes.NoteInChange(change, main, main.After)
+		return NoteFields(before, after), err
+	case changes.KindExpense:
+		before, err := expenses.ExpenseInChange(change, main, main.Before)
+		if err != nil {
+			return nil, err
+		}
+		after, err := expenses.ExpenseInChange(change, main, main.After)
+		return ExpenseFields(before, after, categories), err
+	}
+	sides, err := calendar.SidesOfChange(change)
+	if err != nil || sides.Before == nil || sides.After == nil {
+		return nil, err
+	}
+	return EventFields(*sides.Before, *sides.After, calendar.Scope{Kind: change.Scope, At: change.Occurrence}, location), nil
+}
+
+// fieldList 收集改了的几项；前后一样的不算。
+type fieldList []brain.ActionItem
+
+func (l *fieldList) add(name string, changed bool, was, now brain.ItemValue) {
+	if changed {
+		*l = append(*l, brain.ActionItem{Kind: brain.ItemField, Label: name, Was: was, Now: now})
+	}
+}
+
+func (l *fieldList) text(name, was, now string) {
+	l.add(name, was != now, brain.ItemValue{Text: was}, brain.ItemValue{Text: now})
+}
+
+// count 是一组东西（明细、图片）：多了、少了的写从几项到几项，一样多的只说改过了。
+func (l *fieldList) count(name string, changed bool, was, now int) {
+	if was == now {
+		l.add(name, changed, brain.ItemValue{}, brain.ItemValue{Phrase: brain.PhraseItemEdited})
+		return
+	}
+	l.add(name, changed, brain.ItemValue{Count: was}, brain.ItemValue{Count: now})
+}
+
+// EventFields 是一条日程从 before 改成 after 改了哪几项；scope 是管到哪。
+func EventFields(before, after calendar.Event, scope calendar.Scope, location *time.Location) []brain.ActionItem {
+	var fields fieldList
+	title := brain.FieldTitle
+	if after.Origin == calendar.OriginReminder {
+		title = brain.FieldSays
+	}
+	fields.text(title, before.Title, after.Title)
+	clockOnly := before.Rule != "" && after.Rule != "" && scope.Kind == calendar.ScopeAll && !before.AllDay && !after.AllDay &&
+		sameDay(before.Start.In(location), after.Start.In(location))
+	fields.add(brain.FieldTime, !before.Start.Equal(after.Start) || !before.End.Equal(after.End) || before.AllDay != after.AllDay,
+		timeValue(before, clockOnly), timeValue(after, clockOnly))
+	was, now := calendar.RepetitionOf(before, location), calendar.RepetitionOf(after, location)
+	if !before.Start.Equal(after.Start) || scope.Kind == calendar.ScopeFuture { // 截止、剩下几次跟着时间、跟着从哪次起变的：不算主人改了重复
+		if was.Freq == now.Freq && slices.Equal(was.Days, now.Days) {
+			now = was
+		}
+	}
+	repeats := scope.Kind != calendar.ScopeThis && before.Rule != after.Rule && !sameRepetition(was, now)
+	fields.add(brain.FieldRepeat, repeats, repeatValue(was), repeatValue(now))
+	fields.add(brain.FieldAlerts, before.AllDay != after.AllDay && len(before.Alerts)+len(after.Alerts) > 0 || !sameAlerts(before.Alerts, after.Alerts),
+		AlertsValue(before), AlertsValue(after))
+	fields.text(brain.FieldLocation, before.Location, after.Location)
+	fields.text(brain.FieldNotes, before.Notes, after.Notes)
+	return fields
+}
+
+func sameDay(a, b time.Time) bool { return a.Format(time.DateOnly) == b.Format(time.DateOnly) }
+
+func timeValue(event calendar.Event, clockOnly bool) brain.ItemValue {
+	return brain.ItemValue{Time: &brain.TimeSpan{Start: event.Start, End: event.End, AllDay: event.AllDay, ClockOnly: clockOnly}}
+}
+
+func sameRepetition(a, b calendar.Repetition) bool {
+	return a.Freq == b.Freq && a.Freq != string(brain.RepeatCustom) && slices.Equal(a.Days, b.Days) && a.Count == b.Count && a.Until.Equal(b.Until)
+}
+
+func repeatValue(repeats calendar.Repetition) brain.ItemValue {
+	return brain.ItemValue{Repeat: &brain.Repeat{Unit: brain.RepeatUnit(repeats.Freq), Days: repeats.Days, Count: repeats.Count, Until: repeats.Until}}
+}
+
+func sameAlerts(a, b []time.Duration) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
+// AlertsValue 是一条日程提醒哪几次：早的在前。
+func AlertsValue(event calendar.Event) brain.ItemValue {
+	value := &brain.ItemAlerts{}
+	for _, lead := range slices.Backward(slices.Sorted(slices.Values(event.Alerts))) {
+		alert := brain.ItemAlert{Lead: lead}
+		if event.AllDay {
+			days, clock := calendar.AllDayAlertAt(lead)
+			alert = brain.ItemAlert{AllDay: true, Days: days, Clock: clock}
+		}
+		value.Alerts = append(value.Alerts, alert)
+	}
+	return brain.ItemValue{Alerts: value}
+}
+
+// carryPhrases 是记住的事要不要每次都带着的说法。
+var carryPhrases = map[memory.Carry]string{memory.CarryEssential: brain.PhraseCarryEssential, memory.CarryUsual: brain.PhraseCarryUsual,
+	memory.CarryNone: brain.PhraseCarryNone}
+
+// CarryValue 是要不要每次都带着。
+func CarryValue(carry memory.Carry) brain.ItemValue {
+	return brain.ItemValue{Phrase: carryPhrases[carry]}
+}
+
+// NoteFields 是一条记住的事从 before 改成 after 改了哪几项。
+func NoteFields(before, after notes.Note) []brain.ActionItem {
+	var fields fieldList
+	fields.text(brain.FieldContent, before.Content, after.Content)
+	was, now := memory.CarryOf(before), memory.CarryOf(after)
+	fields.add(brain.FieldCarry, was != now, CarryValue(was), CarryValue(now))
+	return fields
+}
+
+// ExpenseFields 是一笔账从 before 改成 after 改了哪几项。
+func ExpenseFields(before, after expenses.Expense, categories CategoryNamer) []brain.ActionItem {
+	var fields fieldList
+	fields.text(brain.FieldMerchant, before.Merchant, after.Merchant)
+	fields.add(brain.FieldTotal, before.Total != after.Total, brain.ItemValue{Amount: before.Total}, brain.ItemValue{Amount: after.Total})
+	fields.add(brain.FieldTime, !before.SpentAt.Equal(after.SpentAt), brain.ItemValue{Time: &brain.TimeSpan{Start: before.SpentAt}},
+		brain.ItemValue{Time: &brain.TimeSpan{Start: after.SpentAt}})
+	fields.add(brain.FieldCategory, before.Category != after.Category, categories(before.Category), categories(after.Category))
+	fields.text(brain.FieldPayment, before.PaymentMethod, after.PaymentMethod)
+	fields.text(brain.FieldNotes, before.Note, after.Note)
+	fields.add(brain.FieldTax, !sameTax(before, after), taxValue(before), taxValue(after))
+	fields.count(brain.FieldItems, !slices.EqualFunc(before.Items, after.Items, sameLine) && !onlyTheTotal(before, after), len(before.Items), len(after.Items))
+	fields.count(brain.FieldImages, !slices.Equal(before.Images, after.Images), len(before.Images), len(after.Images))
+	return fields
+}
+
+func taxValue(expense expenses.Expense) brain.ItemValue {
+	if expense.Tax == nil {
+		return brain.ItemValue{}
+	}
+	return brain.ItemValue{Amount: *expense.Tax}
+}
+
+func sameTax(before, after expenses.Expense) bool {
+	return (before.Tax == nil) == (after.Tax == nil) && (before.Tax == nil || *before.Tax == *after.Tax)
+}
+
+func sameLine(a, b expenses.Item) bool {
+	if (a.DiscountOf == nil) != (b.DiscountOf == nil) || a.DiscountOf != nil && *a.DiscountOf != *b.DiscountOf {
+		return false
+	}
+	a.DiscountOf, b.DiscountOf = nil, nil
+	return a == b
+}
+
+// onlyTheTotal：只有一行明细、它就是合计的（语音记的那种），改金额时这一行跟着变，不另说明细改了。
+func onlyTheTotal(before, after expenses.Expense) bool {
+	return len(before.Items) == 1 && len(after.Items) == 1 && before.Items[0].Amount == before.Total && after.Items[0].Amount == after.Total &&
+		before.Items[0].Name == after.Items[0].Name
+}

@@ -58,5 +58,5 @@ var _ accounts.PersonData = closedData{}
 
 // ErasePerson 实现 accounts.PersonData。
 func (d closedData) ErasePerson(context.Context, string) error {
-	return fmt.Errorf("%s的库打不开，里面的数据还没删", featureLabels[d.feature])
+	return fmt.Errorf("%s的库打不开，里面的数据还没删: %w", featureLabels[d.feature], accounts.ErrPlaceClosed)
 }

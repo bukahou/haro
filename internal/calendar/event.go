@@ -13,6 +13,7 @@ import (
 	"github.com/teambition/rrule-go"
 
 	"github.com/bukahou/haro/internal/fieldissue"
+	"github.com/bukahou/haro/internal/reminders"
 )
 
 // 来源。
@@ -28,8 +29,16 @@ const (
 	MaxAlerts     = 5
 	MaxAlertLead  = 7 * 24 * time.Hour
 	// maxListed 是查一段时间一共大约给几次：放不下时只截次数多的那几条（见 shareOut）。一条日程一次最多也展开这么多次
-	maxListed        = 1000
-	minRecurrenceGap = 5 * time.Minute
+	maxListed = 1000
+	// maxPastOccurrences：重复的日程从开始到现在最多已经有过几次。每次读日历都要从头数过来：每 5 分钟一次的从五年前开始也就这么多，
+	// 从公元 1000 年开始的话读一次要好几秒
+	maxPastOccurrences = 500_000
+)
+
+// 日程的开始要在这两个日期之间（开始含、结束不含）：写错年份的挡在外面。
+var (
+	earliestStart = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
+	latestStart   = time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
 // AlertChoices 是 App 新建 / 改日程时给主人选的提醒档位（少的在前）；语音定的提醒不限于这几个。
@@ -56,6 +65,9 @@ type Event struct {
 	CalendarName, ExternalID  string
 	Origin                    string // reminder = 语音定提醒时建的
 	Language                  string
+	SplitFrom                 string // 「只改这一次」「这一次和以后」拆出来的：原来那条的编号；空 = 不是
+	AlertsDefaulted           bool   // 提醒是 haro 按默认补的，不是主人定的
+	FromOutside               bool   // 标题、地点、备注是模型看得到别人写的内容（网页、邮件……）时写下的：交给模型时照样当成别人写的
 	CreatedAt, UpdatedAt      time.Time
 	DeletedAt                 *time.Time
 }
@@ -101,7 +113,7 @@ func newExpander(event Event, location *time.Location) (expander, error) {
 	return ex, nil
 }
 
-// parseRule 解析一行 RRULE（不许带 DTSTART：起点是日程的开始），起点本身要是一次，两次之间不能太近。
+// parseRule 解析一行 RRULE（不许带 DTSTART：起点是日程的开始）。
 func parseRule(text string, start time.Time, location *time.Location) (*rrule.RRule, error) {
 	text = strings.TrimSpace(text)
 	if strings.Contains(text, "\n") || strings.Contains(strings.ToUpper(text), "DTSTART") {
@@ -116,14 +128,46 @@ func parseRule(text string, start time.Time, location *time.Location) (*rrule.RR
 	if err != nil {
 		return nil, fieldissue.InBody(ErrInvalid, "rrule", nil, fmt.Sprintf("rrule 不是合法的 RFC 5545 重复规则：%v", err), "rrule")
 	}
-	if !rule.After(start, true).Equal(start.Truncate(time.Second)) {
-		return nil, fieldissue.InBody(ErrInvalid, "rrule_start", nil, "开始时间不符合重复规则（例如规则是每周一，开始却是周二）", "start")
-	}
-	if next := rule.After(start, false); !next.IsZero() && next.Sub(start) < minRecurrenceGap {
-		return nil, fieldissue.InBody(ErrInvalid, "rrule_gap", map[string]string{"minutes": strconv.Itoa(int(minRecurrenceGap.Minutes()))},
-			fmt.Sprintf("重复得太密（两次之间至少 %v）", minRecurrenceGap), "rrule")
-	}
 	return rule, nil
+}
+
+// errStartOffRule：开始时间不是重复规则里的一次（例如规则是每周一，开始却是周二）。
+var errStartOffRule = fieldissue.InBody(ErrInvalid, "rrule_start", nil, "开始时间不符合重复规则（例如规则是每周一，开始却是周二）", "start")
+
+// checkRule 核对要存的重复规则（读的时候不再核对：以前存下的照样看得到）：开始本身要是一次，两次之间不能太近，
+// 从开始到 now 不能已经有过太多次。
+func checkRule(text string, start time.Time, location *time.Location, now time.Time) error {
+	rule, err := parseRule(text, start, location)
+	if err != nil {
+		return err
+	}
+	if !startsRuleAt(rule, start) {
+		return errStartOffRule
+	}
+	if _, ok := reminders.TooClose(rule, start); ok {
+		return fieldissue.InBody(ErrInvalid, "rrule_gap", map[string]string{"minutes": strconv.Itoa(int(reminders.MinRecurrenceGap.Minutes()))},
+			fmt.Sprintf("重复得太密（两次之间至少 %v）", reminders.MinRecurrenceGap), "rrule")
+	}
+	next := rule.Iterator()
+	for count := 0; ; count++ {
+		at, ok := next()
+		if !ok || !at.Before(now) {
+			return nil
+		}
+		if count >= maxPastOccurrences {
+			return fieldissue.InBody(ErrInvalid, "rrule_past", nil, "开始得太早、重复得又密，到现在已经有过太多次：从最近的一次开始", "start")
+		}
+	}
+}
+
+func startsRuleAt(rule *rrule.RRule, start time.Time) bool {
+	return rule.After(start, true).Equal(start.Truncate(time.Second))
+}
+
+// startsRule 判断从 start 开始的话，start 本身是不是这条规则里的一次。
+func startsRule(text string, start time.Time, location *time.Location) bool {
+	rule, err := parseRule(text, start, location)
+	return err == nil && startsRuleAt(rule, start)
 }
 
 // between 是和 [from, to) 有交集的每一次（开始的先后）；最多展开 maxListed 次，展开不完的标在最后一次上。
@@ -168,6 +212,29 @@ func (x expander) after(t time.Time) (time.Time, bool) {
 	return next.UTC(), !next.IsZero()
 }
 
+// has 判断有没有正好在 at 开始的一次。
+func (x expander) has(at time.Time) bool {
+	next, ok := x.after(at.Add(-time.Second))
+	return ok && next.Equal(at)
+}
+
+// startsOn 是 at 那一天（全天的按 UTC 的日期，别的按当地的）开始的每一次。
+func (x expander) startsOn(at time.Time) []time.Time {
+	location := x.local
+	if x.event.AllDay {
+		location = time.UTC
+	}
+	year, month, day := at.In(location).Date()
+	from, to := time.Date(year, month, day, 0, 0, 0, 0, location), time.Date(year, month, day+1, 0, 0, 0, 0, location)
+	if x.set == nil {
+		if start := x.event.Start; !start.Before(from) && start.Before(to) {
+			return []time.Time{start}
+		}
+		return nil
+	}
+	return x.set.Between(from, to.Add(-time.Second), true)
+}
+
 func excluded(event Event, start time.Time) bool {
 	for _, at := range event.Exdates {
 		if at.Equal(start) {
@@ -201,6 +268,51 @@ func parseOption(text string, location *time.Location) (*rrule.ROption, error) {
 		}
 	}
 	return option, nil
+}
+
+// Repetition 是一条重复规则给人看的几件事。Freq 是 daily / weekly / monthly / yearly，写不成一句短话的（隔几周、一天几次、每月第几个
+// 星期几……）是 custom；Days 是每周的哪几天。
+type Repetition struct {
+	Freq  string
+	Days  []time.Weekday
+	Count int
+	Until time.Time
+}
+
+// RepetitionOf 读出 event 怎么重复（有钟点的按 location 的日子算）；不重复的 Freq 为空。
+func RepetitionOf(event Event, location *time.Location) Repetition {
+	if event.Rule == "" {
+		return Repetition{}
+	}
+	if event.AllDay {
+		location = time.UTC
+	}
+	option, err := parseOption(event.Rule, location)
+	if err != nil {
+		return Repetition{Freq: "custom"}
+	}
+	repeats := Repetition{Freq: "custom", Count: option.Count}
+	if !option.Until.IsZero() {
+		repeats.Until = dateOnly(option.Until.In(location))
+	}
+	plain := option.Interval <= 1 && len(option.Bysetpos)+len(option.Bymonth)+len(option.Bymonthday)+len(option.Byyearday)+len(option.Byweekno)+
+		len(option.Byhour)+len(option.Byminute)+len(option.Bysecond)+len(option.Byeaster) == 0
+	switch {
+	case !plain:
+	case option.Freq == rrule.WEEKLY:
+		repeats.Freq = "weekly"
+		for _, day := range option.Byweekday {
+			repeats.Days = append(repeats.Days, time.Weekday((day.Day()+1)%7)) // 库里 0 是周一
+		}
+	case len(option.Byweekday) > 0:
+	case option.Freq == rrule.DAILY:
+		repeats.Freq = "daily"
+	case option.Freq == rrule.MONTHLY:
+		repeats.Freq = "monthly"
+	case option.Freq == rrule.YEARLY:
+		repeats.Freq = "yearly"
+	}
+	return repeats
 }
 
 // floating 是 t 在 location 里的日期和钟点，写成 UTC（只用来和全天的日程比日期）。

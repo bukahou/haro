@@ -335,8 +335,12 @@ func TestResultsWithheldMigration(t *testing.T) {
 		t.Error("记下以后重新打开应还记着")
 	}
 	asOldVersion(saveTurn)
-	if loadTurn(nil).ResultsWithheld {
+	turn := loadTurn(nil)
+	if turn.ResultsWithheld {
 		t.Error("旧版整份存过以后当成还带着")
+	}
+	if turn.OutsideSeen != brain.OutsideUnknown || !turn.SawOutsideContent() {
+		t.Errorf("旧版写的那一轮不知道看没看过别人写的内容：有工具结果的从严，%q", turn.OutsideSeen)
 	}
 }
 
@@ -369,5 +373,39 @@ func TestThreadsShareNumbering(t *testing.T) {
 	}
 	if got := transcriptOf(t, store, "主人"); got[2] != "打字答" {
 		t.Errorf("完整记录没被盖掉：%v", got)
+	}
+}
+
+// 每一轮怎么结束的跟着存：播放中被打断的改成停下；旧版程序写回来的不知道（空），完整记录里原来记的留着。
+func TestTurnEndingIsKept(t *testing.T) {
+	store, _ := openTestStore(t)
+	turn := numberedTurn(1, "讲个故事", "从前有座山")
+	save := func(ending brain.TurnEnding) {
+		t.Helper()
+		turn.Ending = ending
+		if err := store.SaveConversation(brain.ConversationRecord{Person: "主人", TurnCount: 1, UpdatedAt: time.Now(), History: []brain.ConversationTurn{turn}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ saved, history, transcript brain.TurnEnding }{
+		{"", "", ""}, {brain.EndingCompleted, brain.EndingCompleted, brain.EndingCompleted}, {brain.EndingStopped, brain.EndingStopped, brain.EndingStopped},
+		{"", "", brain.EndingStopped},
+	} {
+		save(c.saved)
+		record, _, err := store.LoadConversation("主人", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		turns, err := store.ThreadTurns(t.Context(), "主人", "", 0, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, err := store.SearchTurns(t.Context(), "主人", "有座山", 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if record.History[0].Ending != c.history || turns[0].Ending != c.transcript || found[0].Ending != c.transcript {
+			t.Errorf("存 %q：窗口 %q，完整记录 %q，搜到的 %q", c.saved, record.History[0].Ending, turns[0].Ending, found[0].Ending)
+		}
 	}
 }

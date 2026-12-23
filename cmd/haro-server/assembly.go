@@ -21,6 +21,7 @@ import (
 	"github.com/bukahou/haro/internal/brainserver"
 	"github.com/bukahou/haro/internal/buildinfo"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/conversationstore"
@@ -33,6 +34,7 @@ import (
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/profile"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/readiness"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/research"
@@ -305,11 +307,11 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 				kit.research = runner
 				kit.personData = append(kit.personData, accounts.NamedData{Name: dataResearch, Data: runner})
 				shutdown.add("后台调查", closeRunner)
-				builtins = append(builtins, tools.ResearchTools(runner))
+				quiet := quietHours(settings)
+				builtins = append(builtins, tools.ResearchTools(runner, quiet))
 				kit.briefers = append(kit.briefers, runner)
 				runner.OnFinished(func(task research.Task) { // 查完了：让他最近说话的那台终端响一声，叫醒后任务板会先说结论
-					delivered := kit.notices.Notify(task.Person, realtimeproto.HaroNotice{Kind: realtimeproto.NoticeResearchDone})
-					logger.Info("调查结束：通知终端", "id", task.ID, "status", task.Status, "terminals", delivered)
+					ringResearchDone(kit.notices, quiet, task, time.Now(), logger)
 				})
 			}
 		}
@@ -334,6 +336,9 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			personal = map[string]tools.Personalizer{tools.AddExpenseTool: note, tools.FindExpensesTool: note, tools.UpdateExpenseTool: note}
 		}
 	}
+	if sources := kit.changeSources(settings); len(sources) > 0 {
+		builtins = append(builtins, tools.ChangeTools(changes.NewBook(sources...), time.Local, logger))
+	}
 	if len(builtins) == 0 {
 		logger.Info("工具：内置的一组都没开")
 	} else {
@@ -353,6 +358,49 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		return kit, err
 	}
 	return kit, nil
+}
+
+// quietHours 是安静时段，按服务端的时区（和日程、提醒同一个）。
+func quietHours(settings config.ServerSettings) quiethours.Hours {
+	return quiethours.Hours{Start: time.Duration(settings.QuietHours.Start), End: time.Duration(settings.QuietHours.End), Location: time.Local}
+}
+
+// ringResearchDone 在调查查完时让主人最近说话的那台终端响一声；安静时段里不响，他下次说话时任务板照样先告诉他。
+func ringResearchDone(notices researchNotifier, quiet quiethours.Hours, task research.Task, now time.Time, logger *slog.Logger) {
+	if silent, ends := quiet.At(now); silent {
+		logger.Info("调查结束：安静时段，终端不响，等主人下次说话时告诉他", "id", task.ID, "status", task.Status, "quiet_until", ends)
+		return
+	}
+	delivered := notices.Notify(task.Person, realtimeproto.HaroNotice{Kind: realtimeproto.NoticeResearchDone})
+	logger.Info("调查结束：通知终端", "id", task.ID, "status", task.Status, "terminals", delivered)
+}
+
+// researchNotifier 让终端响一声（brain.NoticeHub 实现）。
+type researchNotifier interface {
+	Notify(person string, notice realtimeproto.HaroNotice) int
+}
+
+// changeSources 是对话里动得了的、有改动记录的几块（那组工具没开、库打不开单独关掉的不在里面）。
+func (kit tooling) changeSources(settings config.ServerSettings) []changes.Source {
+	if !settings.ToolGroupOn(config.ToolGroupExpenses) { // 记账给 App 用时，这组工具可以关着
+		kit.expenses = nil
+	}
+	return kit.appChangeSources()
+}
+
+// appChangeSources 是 App 的接口看得到、撤得了的几块（库打不开单独关掉的不在里面）。
+func (kit tooling) appChangeSources() []changes.Source {
+	var sources []changes.Source
+	if kit.calendar != nil {
+		sources = append(sources, kit.calendar)
+	}
+	if kit.memory != nil {
+		sources = append(sources, kit.memory)
+	}
+	if kit.expenses != nil {
+		sources = append(sources, kit.expenses)
+	}
+	return sources
 }
 
 // openConnectors 打开连接器（设了 HARO_CONNECTOR_KEY 才开）：每个人在 App、网页上自己接的外部服务。
@@ -434,7 +482,15 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	}
 	components.Conversations = brain.NewConversationBook(store, options, logger) // 所有终端连接共用：换终端、重连、服务端重启都接得上
 	shutdown.add("对话簿", components.Conversations.Close)                          // 正在写的摘要停下、记完账
-	if built.summary != nil {                                                    // 滚动摘要：代理「摘要」，按它自己的用途记账
+	if deps.conversations != nil {                                               // 等主人确认的操作存进对话库：发版、重启以后还能点
+		if err := components.Conversations.KeepConfirmationsIn(deps.conversations); err != nil {
+			return brain.Components{}, options, brainExtras{}, err
+		}
+		shutdown.background("清处理完的确认", func() {
+			heldFor(ctx, deps.cleanupHold, func() { components.Conversations.RunConfirmationCleanup(ctx) })
+		})
+	}
+	if built.summary != nil { // 滚动摘要：代理「摘要」，按它自己的用途记账
 		components.Conversations.SummarizeWith(*built.summary)
 	}
 	if options.IdleCompactAfter > 0 { // 闲了一阵的对话在后台提前压缩：随 ctx（服务端的运行期）结束

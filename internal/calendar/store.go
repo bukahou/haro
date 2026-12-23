@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
@@ -26,7 +27,7 @@ type Store struct{ db *sql.DB }
 // OpenStore 打开（没有就建）库文件，把日历的表升到最新。path 为空 = 只在内存里。
 func OpenStore(ctx context.Context, path string) (*Store, error) {
 	db, err := sqliteschema.Open(ctx, path, migrationFiles,
-		sqliteschema.Options{VersionTable: versionTable})
+		sqliteschema.Options{VersionTable: versionTable, Shared: []sqliteschema.Schema{changes.Schema}})
 	if err != nil {
 		return nil, fmt.Errorf("打开日历的数据库 %s: %w", path, err)
 	}
@@ -37,10 +38,12 @@ func OpenStore(ctx context.Context, path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 const eventColumns = `id, person, title, location, notes, starts_at, ends_at, all_day, rrule, exdates, alerts, alert_terminal, alert_phone,
-	source, calendar, calendar_name, external_id, origin, language, created_at, updated_at, deleted_at`
+	source, calendar, calendar_name, external_id, origin, language, split_from, alerts_defaulted, from_outside, created_at, updated_at, deleted_at`
 
 // put 存一条（新的或整条替换）。
-func (s *Store) put(ctx context.Context, event Event) error {
+func (s *Store) put(ctx context.Context, event Event) error { return putEvent(ctx, s.db, event) }
+
+func putEvent(ctx context.Context, db sqliteschema.Querier, event Event) error {
 	exdates, alerts, err := encodeLists(event)
 	if err != nil {
 		return err
@@ -52,14 +55,14 @@ func (s *Store) put(ctx context.Context, event Event) error {
 	if event.DeletedAt != nil {
 		deleted = event.DeletedAt.Unix()
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO events (`+eventColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = db.ExecContext(ctx, `INSERT INTO events (`+eventColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET title = excluded.title, location = excluded.location, notes = excluded.notes,
 			starts_at = excluded.starts_at, ends_at = excluded.ends_at, all_day = excluded.all_day, rrule = excluded.rrule,
 			exdates = excluded.exdates, alerts = excluded.alerts, alert_terminal = excluded.alert_terminal, alert_phone = excluded.alert_phone,
-			calendar_name = excluded.calendar_name, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
+			alerts_defaulted = excluded.alerts_defaulted, from_outside = excluded.from_outside, calendar_name = excluded.calendar_name, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at`,
 		event.ID, event.Person, event.Title, event.Location, event.Notes, event.Start.Unix(), event.End.Unix(), event.AllDay, rule,
 		exdates, alerts, event.AlertTerminal, event.AlertPhone, event.Source, event.Calendar, event.CalendarName, event.ExternalID,
-		event.Origin, event.Language, event.CreatedAt.Unix(), event.UpdatedAt.Unix(), deleted)
+		event.Origin, event.Language, event.SplitFrom, event.AlertsDefaulted, event.FromOutside, event.CreatedAt.Unix(), event.UpdatedAt.Unix(), deleted)
 	if err != nil {
 		return fmt.Errorf("存日程: %w", err)
 	}
@@ -84,8 +87,10 @@ func encodeLists(event Event) (exdates, alerts string, err error) {
 }
 
 // get 是一条日程（删了的也给）。
-func (s *Store) get(ctx context.Context, id string) (Event, error) {
-	events, err := s.query(ctx, `SELECT `+eventColumns+` FROM events WHERE id = ?`, id)
+func (s *Store) get(ctx context.Context, id string) (Event, error) { return getEvent(ctx, s.db, id) }
+
+func getEvent(ctx context.Context, db sqliteschema.Querier, id string) (Event, error) {
+	events, err := queryEvents(ctx, db, `SELECT `+eventColumns+` FROM events WHERE id = ?`, id)
 	if err != nil {
 		return Event{}, err
 	}
@@ -115,6 +120,11 @@ func (s *Store) fromReminder(ctx context.Context, reminder reminders.Reminder) (
 	return s.query(ctx, `SELECT `+eventColumns+` FROM events WHERE person = ? AND origin = ? AND deleted_at IS NULL
 		AND title = ? AND starts_at = ? AND COALESCE(rrule, '') = ? ORDER BY created_at`,
 		reminder.Person, OriginReminder, reminder.Text, reminder.StartsAt.Unix(), reminder.Rule)
+}
+
+// reminderEvents 是这个人语音定的提醒的日程（没删的）的编号。
+func (s *Store) reminderEvents(ctx context.Context, person string) ([]string, error) {
+	return sqliteschema.Strings(ctx, s.db, `SELECT id FROM events WHERE person = ? AND origin = ? AND deleted_at IS NULL`, person, OriginReminder)
 }
 
 // synced 是这个人从一个系统日历同步进来、还在用的日程。
@@ -196,7 +206,11 @@ func (s *Store) syncs(ctx context.Context, person string) ([]Sync, error) {
 }
 
 func (s *Store) query(ctx context.Context, query string, args ...any) ([]Event, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	return queryEvents(ctx, s.db, query, args...)
+}
+
+func queryEvents(ctx context.Context, db sqliteschema.Querier, query string, args ...any) ([]Event, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("读日程: %w", err)
 	}
@@ -210,7 +224,7 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]Event, 
 		var deleted sql.NullInt64
 		if err := rows.Scan(&event.ID, &event.Person, &event.Title, &event.Location, &event.Notes, &starts, &ends, &event.AllDay, &rule,
 			&exdates, &alerts, &event.AlertTerminal, &event.AlertPhone, &event.Source, &event.Calendar, &event.CalendarName, &event.ExternalID,
-			&event.Origin, &event.Language, &created, &updated, &deleted); err != nil {
+			&event.Origin, &event.Language, &event.SplitFrom, &event.AlertsDefaulted, &event.FromOutside, &created, &updated, &deleted); err != nil {
 			return nil, fmt.Errorf("读日程: %w", err)
 		}
 		event.Start, event.End = time.Unix(starts, 0).UTC(), time.Unix(ends, 0).UTC()
@@ -234,7 +248,8 @@ func (s *Store) query(ctx context.Context, query string, args ...any) ([]Event, 
 	return events, rows.Err()
 }
 
-// ErasePerson 删掉这个人的全部日程和同步记录（彻底删账号时用；终端那边的提醒由提醒的调度自己删）。
+// ErasePerson 删掉这个人的全部日程、同步记录和改动记录（彻底删账号时用；终端那边的提醒由提醒的调度自己删）。
 func (s *Store) ErasePerson(ctx context.Context, person string) error {
-	return sqliteschema.ErasePerson(ctx, s.db, person, `DELETE FROM calendar_syncs WHERE person = ?`, `DELETE FROM events WHERE person = ?`)
+	return sqliteschema.ErasePerson(ctx, s.db, person, append([]string{`DELETE FROM calendar_syncs WHERE person = ?`,
+		`DELETE FROM events WHERE person = ?`}, changes.EraseStatements...)...)
 }

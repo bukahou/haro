@@ -16,6 +16,7 @@ import (
 
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/attachments"
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/money"
 )
@@ -45,6 +46,7 @@ type Expenses interface {
 	CategoryUsed(ctx context.Context, person, key string) (bool, error)
 	AddCategory(ctx context.Context, person, name string) (expenses.Category, error)
 	DeleteCategory(ctx context.Context, person, key string) error
+	KeepDeleted() time.Duration
 	ParseMonth(text string) (time.Time, error)
 	MonthFilter(month time.Time) expenses.Filter
 	Summarize(ctx context.Context, person string, month time.Time, currency string, converter money.Converter) (expenses.Summary, error)
@@ -215,13 +217,13 @@ func (s *Server) receiptReply(ctx context.Context, receipt expenses.Receipt) app
 
 // categoryNamer 给分类键起给人看的名字：固定的按语言，自己加的照原样，认不出的（删了的）是「已删的分类」。
 type categoryNamer struct {
-	lang   string
-	texts  *texts
-	custom map[string]string
+	lang    string
+	phrases brain.Phrases
+	custom  map[string]string
 }
 
 func (s *Server) categoryNamer(ctx context.Context, person string) (categoryNamer, error) {
-	namer := categoryNamer{lang: languageFrom(ctx), texts: s.texts, custom: map[string]string{}}
+	namer := categoryNamer{lang: languageFrom(ctx), phrases: s.opts.Phrases, custom: map[string]string{}}
 	categories, err := s.opts.Expenses.Categories(ctx, person)
 	if err != nil {
 		return namer, err
@@ -239,9 +241,9 @@ func (n categoryNamer) category(key string) appapi.ExpenseCategory {
 		return appapi.ExpenseCategory{Key: key, Name: name}
 	}
 	if isBuiltinCategory(key) {
-		return appapi.ExpenseCategory{Key: key, Name: n.texts.say(n.lang, "expense_category."+key, nil), Builtin: true}
+		return appapi.ExpenseCategory{Key: key, Name: n.phrases.Say(n.lang, brain.PhraseExpenseCategory+key, nil), Builtin: true}
 	}
-	return appapi.ExpenseCategory{Key: key, Name: n.texts.say(n.lang, "expense_category.deleted", nil)}
+	return appapi.ExpenseCategory{Key: key, Name: n.phrases.Say(n.lang, brain.PhraseExpenseCategory+"deleted", nil)}
 }
 
 func isBuiltinCategory(key string) bool {
@@ -585,7 +587,7 @@ func (s *Server) SummarizeExpenses(ctx context.Context, request appapi.Summarize
 		return item, err
 	}
 	for _, category := range summary.Categories {
-		name, key := s.texts.say(languageFrom(ctx), "expense_category.none", nil), (*string)(nil)
+		name, key := s.opts.Phrases.Say(languageFrom(ctx), brain.PhraseExpenseCategory+"none", nil), (*string)(nil)
 		if category.Key != "" {
 			name, key = namer.category(category.Key).Name, &category.Key
 		}

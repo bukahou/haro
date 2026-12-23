@@ -1,6 +1,6 @@
 "use client";
 
-// 新建 / 改一条 haro 自己的日程：标题、全天、开始和结束、重复、提醒（档位来自 client-config）、在哪里提醒、地点、备注。
+// 新建 / 改一条 haro 自己的日程：标题、全天、开始和结束、重复、提醒（档位和默认的都来自 client-config）、在哪里提醒、地点、备注。
 // 校验交给服务端（契约 EventInput），这里只把填的东西换成接口要的样子；服务端指出哪一项不对时（problems），说明显示在那一项下面。
 import { Bell, MonitorSmartphone } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -12,6 +12,7 @@ import { Button, Chip, Field, FieldError, Toggle } from "@/components/ui";
 import { addDays, allDayISO, allDayKeyOf, dayKeyOf, timedISO, timeOf, type DayKey } from "@/lib/calendarDays";
 import { useClientConfig } from "@/stores/clientConfig";
 
+import { defaultAlerts, useAlertLabel } from "./alerts";
 import { isCustomRule, repeatChoices, useRepeatLabel } from "./repeat";
 
 export interface EventDraft {
@@ -22,7 +23,7 @@ export interface EventDraft {
   endDay: DayKey;
   endTime: string;
   rule: string | null;
-  alerts: number[];
+  alerts: number[] | null; // null = 还没选过：按服务端给的默认提醒补（存的时候才定下来）
   alertTerminal: boolean;
   alertPhone: boolean;
   location: string;
@@ -30,7 +31,7 @@ export interface EventDraft {
 }
 
 export function newDraft(day: DayKey): EventDraft {
-  return { title: "", allDay: false, startDay: day, startTime: "09:00", endDay: day, endTime: "10:00", rule: null, alerts: [], alertTerminal: true, alertPhone: true, location: "", notes: "" };
+  return { title: "", allDay: false, startDay: day, startTime: "09:00", endDay: day, endTime: "10:00", rule: null, alerts: null, alertTerminal: true, alertPhone: true, location: "", notes: "" };
 }
 
 // 一条日程（的某一次：start / end 是那一次的）→ 表单
@@ -59,21 +60,11 @@ export function inputOf(draft: EventDraft): EventInput {
     start: draft.allDay ? allDayISO(draft.startDay) : timedISO(draft.startDay, draft.startTime),
     end: draft.allDay ? allDayISO(addDays(draft.endDay, 1)) : timedISO(draft.endDay, draft.endTime),
     rrule: draft.rule,
-    alerts: draft.alerts,
+    alerts: draft.alerts ?? [],
     alert_terminal: draft.alertTerminal,
     alert_phone: draft.alertPhone,
     location: draft.location.trim(),
     notes: draft.notes.trim(),
-  };
-}
-
-export function useAlertLabel() {
-  const t = useTranslations("calendar.alerts");
-  return (seconds: number) => {
-    if (seconds === 0) return t("atTime");
-    if (seconds % 86400 === 0) return t("days", { count: seconds / 86400 });
-    if (seconds % 3600 === 0) return t("hours", { count: seconds / 3600 });
-    return t("minutes", { count: Math.round(seconds / 60) });
   };
 }
 
@@ -101,16 +92,19 @@ export function EventForm({
   const repeatLabel = useRepeatLabel();
   const alertLabel = useAlertLabel();
   const options = useClientConfig((state) => state.config?.calendar_alert_options) ?? []; // 补空要在选择器外面：每次给一个新的空数组，React 会一直重画
+  const defaults = useClientConfig((state) => state.config?.calendar_defaults);
   const [draft, setDraft] = useState(initial);
+  const [openedAt] = useState(() => Date.now());
   const set = (change: Partial<EventDraft>) => setDraft((current) => ({ ...current, ...change }));
-  const alertChoices = [...new Set([...options, ...draft.alerts])].sort((a, b) => a - b); // 语音定的、不在档位里的也列出来
+  const alerts = draft.alerts ?? defaultAlerts(defaults, draft, openedAt);
+  const alertChoices = [...new Set([...options, ...alerts])].sort((a, b) => a - b); // 语音定的、默认的不在档位里也列出来
   const keepCustom = isCustomRule(initial.rule);
   return (
     <form
       className="card"
       onSubmit={(event) => {
         event.preventDefault();
-        if (draft.title.trim()) onSave(draft);
+        if (draft.title.trim()) onSave({ ...draft, alerts: draft.alerts ?? defaultAlerts(defaults, draft, Date.now()) });
       }}
     >
       <div className="stack" style={{ gap: 14 }}>
@@ -157,13 +151,18 @@ export function EventForm({
             {alertChoices.map((seconds) => (
               <Chip
                 key={seconds}
-                on={draft.alerts.includes(seconds)}
-                onClick={() => set({ alerts: draft.alerts.includes(seconds) ? draft.alerts.filter((value) => value !== seconds) : [...draft.alerts, seconds].sort((a, b) => a - b) })}
+                on={alerts.includes(seconds)}
+                onClick={() => set({ alerts: alerts.includes(seconds) ? alerts.filter((value) => value !== seconds) : [...alerts, seconds].sort((a, b) => a - b) })}
               >
-                {alertLabel(seconds)}
+                {alertLabel(seconds, draft.allDay)}
               </Chip>
             ))}
           </div>
+          {draft.alerts === null && defaults && (
+            <span className="cap">
+              {alerts.length ? t("calendar.form.defaultAlerts", { alerts: alerts.map((seconds) => alertLabel(seconds, draft.allDay)).join("、") }) : t("calendar.form.noDefaultAlerts")}
+            </span>
+          )}
           <FieldError message={alertProblem(problems)} />
         </div>
         <div className="field">

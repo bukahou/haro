@@ -115,12 +115,22 @@ func (k *Keeper) indexNotes(ctx context.Context, list []notes.Note) error {
 	}
 	model := k.embedder.Model()
 	for i, note := range list {
-		if err := k.notes.SaveVector(ctx, note.ID, model, vectors[i]); err != nil {
+		if err := k.keepVector(ctx, note, model, vectors[i]); err != nil {
 			return fmt.Errorf("%w: %w", errSaveVector, err)
 		}
-		k.index.Put(KindNote, note.Person, note.ID, vectors[i])
 	}
 	return nil
+}
+
+// keepVector 存下一条记事的向量、放进索引；算的这段时间里主人改了、忘掉了它的不存，下一次按新的内容重算。
+func (k *Keeper) keepVector(ctx context.Context, indexed notes.Note, model string, vector []float32) error {
+	k.changing.Lock()
+	defer k.changing.Unlock()
+	saved, err := k.notes.SaveVector(ctx, indexed, model, vector)
+	if err == nil && saved {
+		k.index.Put(KindNote, indexed.Person, indexed.ID, vector)
+	}
+	return err
 }
 
 // indexTurns 算这几轮对话的向量、存下、放进索引。没有文字的轮次（例如什么都没说就被打断）存一个零向量占位：

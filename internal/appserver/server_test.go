@@ -9,16 +9,22 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/bukahou/akasha/pkg/oidcrp"
 	"github.com/getkin/kin-openapi/openapi3"
 
+	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
+
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/realtimeproto"
@@ -63,7 +69,10 @@ type fixture struct {
 	store    *accounts.Store
 	admin    accounts.Account
 	adminKey accounts.TokenPair
-	images   *attachments.Files // 打字对话的图片（newChatFixture 才有）
+	images   *attachments.Files // 打字对话的图片（newChatFixture 才有，下面两个也是）
+	// conversations、conversationsDB：对话库和它的文件
+	conversations   *conversationstore.SQLiteStore
+	conversationsDB string
 }
 
 func newFixture(t *testing.T) fixture {
@@ -113,9 +122,42 @@ func (f fixture) call(t *testing.T, method, path, token, body string, headers ..
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkContract(t, request, response, answer)
 	decoded := map[string]any{}
-	_ = json.NewDecoder(response.Body).Decode(&decoded)
+	_ = json.Unmarshal(answer, &decoded)
 	return response.StatusCode, decoded
+}
+
+// contractRoutes 按契约找一个请求是哪个接口（所有测试共用一份）。
+var contractRoutes = sync.OnceValues(func() (routers.Router, error) {
+	spec, err := appapi.GetSwagger()
+	if err != nil {
+		return nil, err
+	}
+	spec.Servers = nil
+	return gorillamux.NewRouter(spec)
+})
+
+// checkContract 核对真的回答和契约写的对得上（字段、必有的、类型、封闭的枚举）；契约没写的状态（没开那一块的 501……）不看。
+func checkContract(t *testing.T, request *http.Request, response *http.Response, body []byte) {
+	t.Helper()
+	router, err := contractRoutes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	route, parameters, err := router.FindRoute(request)
+	if err != nil || route.Operation.Responses.Status(response.StatusCode) == nil {
+		return
+	}
+	input := &openapi3filter.ResponseValidationInput{Status: response.StatusCode, Header: response.Header,
+		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: request, PathParams: parameters, Route: route}}
+	if err := openapi3filter.ValidateResponse(t.Context(), input.SetBodyBytes(body)); err != nil {
+		t.Errorf("%s %s 的回答和契约对不上：%v", request.Method, request.URL.Path, err)
+	}
 }
 
 // 不用登录的 client-config：服务端版本、契约版本、最低 App 版本；字数上限从契约里取，档位是默认货币。

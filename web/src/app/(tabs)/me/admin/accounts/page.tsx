@@ -63,7 +63,7 @@ function AccountCard({ account, reload }: { account: AccountSummary; reload: () 
       {account.deletion_scheduled_at && (
         <div className="mt-2.5">
           <Banner tone="danger" icon={AlertTriangle}>
-            {t("admin.accounts.deletionAt", { time: time.dateTime(account.deletion_scheduled_at) })}
+            {account.erasure_note ?? t("admin.accounts.deletionAt", { time: time.dateTime(account.deletion_scheduled_at) })}
           </Banner>
         </div>
       )}

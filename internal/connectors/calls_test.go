@@ -37,7 +37,7 @@ func connectTo(t *testing.T, server *mcp.Server, wrap func(http.Handler) http.Ha
 	}
 	service.publicClient = web.Client()
 	t.Cleanup(func() { _ = service.Close() })
-	connector, _, err := service.Add(t.Context(), caller, AddInput{URL: web.URL + "/mcp", Client: ClientWeb})
+	connector, _, err := service.Add(t.Context(), caller, AddInput{AnyAddress: true, URL: web.URL + "/mcp", Client: ClientWeb})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +110,11 @@ func TestWritingToolsNeedConfirmation(t *testing.T) {
 	if _, err := service.SetTools(t.Context(), caller, connector.ID, map[string]bool{"send_mail": true}); err != nil {
 		t.Fatal(err)
 	}
+	for _, spec := range service.SpecsFor(caller) { // 问主人时写的服务名：自己填地址接的写明真正的主机，后面才是它自称的名字
+		if spec.Service != "127.0.0.1 (mail)" || spec.ServiceTool != strings.TrimPrefix(spec.Name, "mcp_") || spec.Outside != brain.OutsideAlways || !spec.OutsideDescription {
+			t.Errorf("%s：%q %q %q", spec.Name, spec.Service, spec.ServiceTool, spec.Outside)
+		}
+	}
 	if _, err := service.CallFor(verified(t.Context()), caller, brain.ToolCall{Name: "mcp_send_mail"}); !errors.Is(err, brain.ErrNotConfirmed) || sent.Load() != 0 {
 		t.Errorf("没确认就发信：执行了 %d 次，%v", sent.Load(), err)
 	}
@@ -133,7 +138,7 @@ func TestResultsAndErrorsForTheModel(t *testing.T) {
 	if text, err := service.CallFor(verified(t.Context()), caller, brain.ToolCall{Name: "mcp_read_file"}); err != nil || !strings.Contains(text, "正文在这里") || !strings.Contains(text, "图片") {
 		t.Errorf("交给模型的：%q %v", text, err)
 	}
-	if _, _, err := service.Add(t.Context(), caller, AddInput{URL: web.URL + "/mcp?key=SECRET-123", Client: ClientWeb}); err != nil {
+	if _, _, err := service.Add(t.Context(), caller, AddInput{AnyAddress: true, URL: web.URL + "/mcp?key=SECRET-123", Client: ClientWeb}); err != nil {
 		t.Fatal(err)
 	}
 	web.CloseClientConnections()

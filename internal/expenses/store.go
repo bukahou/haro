@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/sqliteschema"
@@ -23,7 +24,7 @@ type Store struct{ db *sql.DB }
 
 // OpenStore 打开（没有就建）账目的库并升到最新。库里是主人的消费记录：目录 0700、文件 0600。path 为空 = 只在内存里。
 func OpenStore(ctx context.Context, path string) (*Store, error) {
-	db, err := sqliteschema.Open(ctx, path, migrationFiles, sqliteschema.Options{Private: true})
+	db, err := sqliteschema.Open(ctx, path, migrationFiles, sqliteschema.Options{Private: true, Shared: []sqliteschema.Schema{changes.Schema}})
 	if err != nil {
 		return nil, fmt.Errorf("打开账目的库 %s: %w", path, err)
 	}
@@ -49,13 +50,14 @@ var (
 		insert: `INSERT INTO expense_images (expense_id, position, attachment_id) VALUES (?, ?, ?)`}
 )
 
-// imageIDs 是所有人的小票、账目记着的图片编号。
+// imageIDs 是所有人的小票、账目记着的图片编号（删掉了、还没到期彻底删的账目，从账目里去掉、还没到期的图都算）。
 func (s *Store) imageIDs(ctx context.Context) ([]string, error) {
-	return sqliteschema.Strings(ctx, s.db, `SELECT attachment_id FROM receipt_images UNION SELECT attachment_id FROM expense_images`)
+	return sqliteschema.Strings(ctx, s.db, `SELECT attachment_id FROM receipt_images UNION SELECT attachment_id FROM expense_images
+		UNION SELECT attachment_id FROM removed_images`)
 }
 
 // replace 把一笔的图整组换成 images（按顺序；空 = 都去掉）。
-func (t imageTable) replace(ctx context.Context, db execer, id string, images []string) error {
+func (t imageTable) replace(ctx context.Context, db sqliteschema.Querier, id string, images []string) error {
 	if _, err := db.ExecContext(ctx, t.clear, id); err != nil {
 		return fmt.Errorf("清图片: %w", err)
 	}
@@ -121,18 +123,13 @@ func (s *Store) finishParse(ctx context.Context, receipt Receipt) error {
 	return nil
 }
 
-// confirm 在一个事务里入账、把小票标成已入账、图从小票移到账目：小票已经不是「解析好了」（另一个请求先确认了、
-// 或者刚改了图又在解析：revision 对不上）时报 ErrState、什么都不改。
-func (s *Store) confirm(ctx context.Context, receiptID string, revision int64, draft Draft, expense Expense) error {
+// confirmReceipt 入账、把小票标成已入账、图从小票移到账目：小票已经不是「解析好了」（另一个请求先确认了、或者刚改了图又在解析：
+// revision 对不上）时报 ErrState，调用方回滚事务、什么都不改。
+func confirmReceipt(ctx context.Context, tx *sql.Tx, receiptID string, revision int64, draft Draft, expense Expense) error {
 	data, err := draftJSON(&draft)
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	result, err := tx.ExecContext(ctx, `UPDATE receipts SET status = ?, draft = ?, expense_id = ?, updated_at = ?
 		WHERE id = ? AND status = ? AND revision = ?`, StatusConfirmed, data, expense.ID, expense.UpdatedAt.Unix(), receiptID, StatusReady, revision)
 	if err != nil {
@@ -149,10 +146,7 @@ func (s *Store) confirm(ctx context.Context, receiptID string, revision int64, d
 	if err := expenseImages.replace(ctx, tx, expense.ID, expense.Images); err != nil {
 		return err
 	}
-	if err := receiptImages.replace(ctx, tx, receiptID, nil); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return receiptImages.replace(ctx, tx, receiptID, nil)
 }
 
 // deleteReceipt 删一张还没确认的小票和它的图的记录（不是解析好 / 解析失败的报 ErrState）。
@@ -184,25 +178,30 @@ func (s *Store) pendingCount(ctx context.Context, person string) (int, error) {
 	return count, err
 }
 
-// staleReceipts 是 before 之前交的、已经不在解析的小票（清理用）。
-func (s *Store) staleReceipts(ctx context.Context, before time.Time) ([]Receipt, error) {
-	return s.receipts(ctx, `SELECT `+receiptColumns+` FROM receipts WHERE created_at < ? AND status != ?`, before.Unix(), StatusParsing)
-}
-
-// dropReceipt 删一条小票记录和它的图的记录（清理用，不管状态）。
-func (s *Store) dropReceipt(ctx context.Context, id string) error {
+// dropStaleReceipts 删掉 before 之前交的、不在解析的小票的记录，返回删了几条、它们还带着的图（入账了的，图早就跟着账目走了）。
+// 哪些算、带着哪几张图都在同一个事务里看：这期间主人确认了的，要么先入了账、图已经不在小票上，要么小票已经没了、确认不成。
+func (s *Store) dropStaleReceipts(ctx context.Context, before time.Time) (dropped int64, images []string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM receipts WHERE id = ?`, id); err != nil {
-		return err
+	const stale = `created_at < ? AND status != ?`
+	if images, err = sqliteschema.Strings(ctx, tx, `SELECT attachment_id FROM receipt_images WHERE receipt_id IN (SELECT id FROM receipts WHERE `+stale+`)`,
+		before.Unix(), StatusParsing); err != nil {
+		return 0, nil, fmt.Errorf("读过期小票的图: %w", err)
 	}
-	if err := receiptImages.replace(ctx, tx, id, nil); err != nil {
-		return err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM receipt_images WHERE receipt_id IN (SELECT id FROM receipts WHERE `+stale+`)`, before.Unix(), StatusParsing); err != nil {
+		return 0, nil, fmt.Errorf("删过期小票的图: %w", err)
 	}
-	return tx.Commit()
+	result, err := tx.ExecContext(ctx, `DELETE FROM receipts WHERE `+stale, before.Unix(), StatusParsing)
+	if err != nil {
+		return 0, nil, fmt.Errorf("删过期的小票: %w", err)
+	}
+	if dropped, err = result.RowsAffected(); err != nil {
+		return 0, nil, err
+	}
+	return dropped, images, tx.Commit()
 }
 
 func draftJSON(draft *Draft) (any, error) {
@@ -273,10 +272,13 @@ func (s *Store) receipts(ctx context.Context, query string, args ...any) ([]Rece
 
 // expenseColumns 是存账目的列；读的时候另加图片编号（按顺序合成一个 JSON 数组，见 expenseSelect）。
 const expenseColumns = `id, person, merchant, spent_at, currency, total_micros, subtotal_micros, tax_micros, items_include_tax, payment_method,
-	category, note, items, created_at, updated_at`
+	category, note, items, receipt_id, from_outside, created_at, updated_at`
 
 const expenseSelect = `SELECT ` + expenseColumns + `,
 	(SELECT json_group_array(attachment_id ORDER BY position) FROM expense_images WHERE expense_id = expenses.id) FROM expenses`
+
+// liveExpenses 只读在用的账目，后面接 AND 加条件：删掉的（还没到期彻底删）哪里都不算。
+const liveExpenses = expenseSelect + ` WHERE deleted_at IS NULL`
 
 // storedItem 是存进库的一行明细。
 type storedItem struct {
@@ -289,36 +291,37 @@ type storedItem struct {
 	DiscountOf *int   `json:"discount_of,omitempty"`
 }
 
-// execer 是 *sql.DB 和 *sql.Tx 共有的：存账目在事务里、外都用同一个写法。
-type execer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
-// putExpense 存一笔账（新的或整笔替换），和删掉旧向量在同一个事务里。
-func (s *Store) putExpense(ctx context.Context, expense Expense) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := putExpense(ctx, tx, expense); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func putExpense(ctx context.Context, db execer, expense Expense) error {
-	items := make([]storedItem, 0, len(expense.Items))
-	for _, item := range expense.Items {
-		stored := storedItem{Name: item.Name, PlainName: item.PlainName, Quantity: item.Quantity, Amount: item.Amount.Micros, TaxRate: item.TaxRate,
+// storedItems 是明细存进库的样子；itemsFrom 反过来（金额的币种是合计的币种）。
+func storedItems(items []Item) []storedItem {
+	stored := make([]storedItem, 0, len(items))
+	for _, item := range items {
+		row := storedItem{Name: item.Name, PlainName: item.PlainName, Quantity: item.Quantity, Amount: item.Amount.Micros, TaxRate: item.TaxRate,
 			DiscountOf: item.DiscountOf}
 		if item.UnitPrice.Currency != "" {
 			unit := item.UnitPrice.Micros
-			stored.UnitPrice = &unit
+			row.UnitPrice = &unit
 		}
-		items = append(items, stored)
+		stored = append(stored, row)
 	}
-	data, err := json.Marshal(items)
+	return stored
+}
+
+func itemsFrom(stored []storedItem, currency string) []Item {
+	var items []Item
+	for _, item := range stored {
+		row := Item{Name: item.Name, PlainName: item.PlainName, Quantity: item.Quantity, Amount: money.Amount{Micros: item.Amount, Currency: currency},
+			TaxRate: item.TaxRate, DiscountOf: item.DiscountOf}
+		if item.UnitPrice != nil {
+			row.UnitPrice = money.Amount{Micros: *item.UnitPrice, Currency: currency}
+		}
+		items = append(items, row)
+	}
+	return items
+}
+
+// putExpense 存一笔账（新的或整笔替换；图另外存），连同删掉旧向量，在调用方的事务里。
+func putExpense(ctx context.Context, tx *sql.Tx, expense Expense) error {
+	data, err := json.Marshal(storedItems(expense.Items))
 	if err != nil {
 		return err
 	}
@@ -333,24 +336,37 @@ func putExpense(ctx context.Context, db execer, expense Expense) error {
 		tax = expense.Tax.Micros
 	}
 	// 改过的账先删掉向量（店名、明细、说明可能变了），后台按新的内容重算
-	if _, err := db.ExecContext(ctx, `DELETE FROM expense_vectors WHERE expense_id = ?`, expense.ID); err != nil {
-		return fmt.Errorf("删账目的向量: %w", err)
+	if err := dropVector(ctx, tx, expense.ID); err != nil {
+		return err
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO expenses (`+expenseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO expenses (`+expenseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET merchant = excluded.merchant, spent_at = excluded.spent_at, currency = excluded.currency,
 			total_micros = excluded.total_micros, subtotal_micros = excluded.subtotal_micros, tax_micros = excluded.tax_micros,
 			items_include_tax = excluded.items_include_tax, payment_method = excluded.payment_method, category = excluded.category,
-			note = excluded.note, items = excluded.items, updated_at = excluded.updated_at`,
+			note = excluded.note, items = excluded.items, from_outside = excluded.from_outside, updated_at = excluded.updated_at`,
 		expense.ID, expense.Person, expense.Merchant, expense.SpentAt.Unix(), expense.Total.Currency, expense.Total.Micros, subtotal, tax,
-		includeTax, expense.PaymentMethod, expense.Category, expense.Note, string(data), expense.CreatedAt.Unix(), expense.UpdatedAt.Unix())
+		includeTax, expense.PaymentMethod, expense.Category, expense.Note, string(data), expense.ReceiptID, expense.FromOutside,
+		expense.CreatedAt.Unix(), expense.UpdatedAt.Unix())
 	if err != nil {
 		return fmt.Errorf("存账目: %w", err)
 	}
 	return nil
 }
 
+func dropVector(ctx context.Context, tx *sql.Tx, id string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM expense_vectors WHERE expense_id = ?`, id); err != nil {
+		return fmt.Errorf("删账目的向量: %w", err)
+	}
+	return nil
+}
+
+// expense 是一笔在用的账（删掉了的算没有）。
 func (s *Store) expense(ctx context.Context, id string) (Expense, error) {
-	expenses, err := s.expenses(ctx, expenseSelect+` WHERE id = ?`, id)
+	return liveExpense(ctx, s.db, id)
+}
+
+func liveExpense(ctx context.Context, db sqliteschema.Querier, id string) (Expense, error) {
+	expenses, err := queryExpenses(ctx, db, liveExpenses+` AND id = ?`, id)
 	if err != nil {
 		return Expense{}, err
 	}
@@ -374,7 +390,7 @@ func (f Filter) matches(expense Expense) bool {
 }
 
 func (s *Store) list(ctx context.Context, person string, filter Filter) ([]Expense, error) {
-	query := expenseSelect + ` WHERE person = ? AND spent_at >= ? AND spent_at < ?`
+	query := liveExpenses + ` AND person = ? AND spent_at >= ? AND spent_at < ?`
 	args := []any{person, filter.From.Unix(), filter.To.Unix()}
 	if filter.Category != "" {
 		query += ` AND category = ?`
@@ -390,7 +406,7 @@ func (s *Store) list(ctx context.Context, person string, filter Filter) ([]Expen
 // search 是这个人店名、明细的名称（原文或通俗名）或说明里含有 text、合 filter 的账目（新的在前）；limit 为 0 时不限笔数。
 func (s *Store) search(ctx context.Context, person, text string, filter Filter, limit int) ([]Expense, error) {
 	pattern := sqliteschema.ContainsPattern(text)
-	found, err := s.expenses(ctx, expenseSelect+` WHERE person = ? AND (merchant LIKE ? ESCAPE '\'
+	found, err := s.expenses(ctx, liveExpenses+` AND person = ? AND (merchant LIKE ? ESCAPE '\'
 		OR note LIKE ? ESCAPE '\' OR EXISTS (SELECT 1 FROM json_each(items) WHERE json_extract(value, '$.name') LIKE ? ESCAPE '\'
 			OR json_extract(value, '$.plain_name') LIKE ? ESCAPE '\'))
 		ORDER BY spent_at DESC, created_at DESC`, person, pattern, pattern, pattern, pattern)
@@ -404,30 +420,74 @@ func (s *Store) search(ctx context.Context, person, text string, filter Filter, 
 	return found, nil
 }
 
-// deleteExpense 删一笔账和它来自的那张小票的记录（同一个事务）。
-func (s *Store) deleteExpense(ctx context.Context, id string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+// markExpenseDeleted 把一笔在用的账标成删掉了（图、来自的小票都留着，到期由 purgeDeleted 彻底删）；没有这笔账时 ErrNotFound。
+func markExpenseDeleted(ctx context.Context, tx *sql.Tx, id string, at time.Time) error {
+	result, err := tx.ExecContext(ctx, `UPDATE expenses SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL`, at.Unix(), at.Unix(), id)
 	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM receipts WHERE expense_id = ?`, id); err != nil {
-		return fmt.Errorf("删账目的小票: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM expense_vectors WHERE expense_id = ?`, id); err != nil {
-		return fmt.Errorf("删账目的向量: %w", err)
-	}
-	if err := expenseImages.replace(ctx, tx, id, nil); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM expenses WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("删账目: %w", err)
 	}
-	return tx.Commit()
+	if affected, err := result.RowsAffected(); err != nil {
+		return err
+	} else if affected == 0 {
+		return ErrNotFound
+	}
+	return dropVector(ctx, tx, id)
+}
+
+// purgeDeleted 彻底删掉 before 或更早删掉的账目（恢复过的不在里面，又删了的按最近一次删的时间算）：连同来自的小票、改动记录里的内容，
+// 返回删了几笔。它们的图转成「去掉的图」（去掉的时间 = 删账目的时间，也到期了），文件由 expiredImages 那一步删：
+// 文件一次没删成，下次还记得要删。
+func (s *Store) purgeDeleted(ctx context.Context, before time.Time) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	const due = `SELECT id FROM expenses WHERE deleted_at IS NOT NULL AND deleted_at <= ?`
+	for _, statement := range []string{
+		`INSERT INTO removed_images (attachment_id, expense_id, person, removed_at) SELECT i.attachment_id, e.id, e.person, e.deleted_at
+			FROM expense_images i JOIN expenses e ON e.id = i.expense_id WHERE e.id IN (` + due + `)
+			ON CONFLICT (attachment_id) DO NOTHING`,
+		`DELETE FROM expense_images WHERE expense_id IN (` + due + `)`,
+		`DELETE FROM expense_vectors WHERE expense_id IN (` + due + `)`,
+		`DELETE FROM receipts WHERE expense_id IN (` + due + `)`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement, before.Unix()); err != nil {
+			return 0, fmt.Errorf("彻底删到期的账目: %w", err)
+		}
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM expenses WHERE deleted_at IS NOT NULL AND deleted_at <= ?`, before.Unix())
+	if err != nil {
+		return 0, fmt.Errorf("彻底删到期的账目: %w", err)
+	}
+	purged, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := changes.ClearGone(ctx, tx, expenseItem, "expenses"); err != nil {
+		return 0, err
+	}
+	return purged, tx.Commit()
+}
+
+// expiredImages 是 before 或更早从账目里去掉的图（现在又有账目、小票在用的不算）。
+func (s *Store) expiredImages(ctx context.Context, before time.Time) ([]string, error) {
+	return sqliteschema.Strings(ctx, s.db, `SELECT attachment_id FROM removed_images WHERE removed_at <= ?
+		AND attachment_id NOT IN (SELECT attachment_id FROM expense_images) AND attachment_id NOT IN (SELECT attachment_id FROM receipt_images)`, before.Unix())
+}
+
+// forgetImage 去掉一张图的记录（文件已经删了）。
+func (s *Store) forgetImage(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM removed_images WHERE attachment_id = ?`, id)
+	return err
 }
 
 func (s *Store) expenses(ctx context.Context, query string, args ...any) ([]Expense, error) {
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	return queryExpenses(ctx, s.db, query, args...)
+}
+
+func queryExpenses(ctx context.Context, db sqliteschema.Querier, query string, args ...any) ([]Expense, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("读账目: %w", err)
 	}
@@ -441,7 +501,7 @@ func (s *Store) expenses(ctx context.Context, query string, args ...any) ([]Expe
 		var includeTax sql.NullBool
 		var images string
 		if err := rows.Scan(&expense.ID, &expense.Person, &expense.Merchant, &spent, &currency, &total, &subtotal, &tax, &includeTax,
-			&expense.PaymentMethod, &expense.Category, &expense.Note, &items, &created, &updated, &images); err != nil {
+			&expense.PaymentMethod, &expense.Category, &expense.Note, &items, &expense.ReceiptID, &expense.FromOutside, &created, &updated, &images); err != nil {
 			return nil, fmt.Errorf("读账目: %w", err)
 		}
 		expense.SpentAt, expense.CreatedAt, expense.UpdatedAt = time.Unix(spent, 0).UTC(), time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
@@ -462,27 +522,15 @@ func (s *Store) expenses(ctx context.Context, query string, args ...any) ([]Expe
 		if err := json.Unmarshal([]byte(items), &stored); err != nil {
 			return nil, fmt.Errorf("账目 %s 的明细解不开: %w", expense.ID, err)
 		}
-		for _, item := range stored {
-			row := Item{Name: item.Name, PlainName: item.PlainName, Quantity: item.Quantity, Amount: money.Amount{Micros: item.Amount, Currency: currency},
-				TaxRate: item.TaxRate, DiscountOf: item.DiscountOf}
-			if item.UnitPrice != nil {
-				row.UnitPrice = money.Amount{Micros: *item.UnitPrice, Currency: currency}
-			}
-			expense.Items = append(expense.Items, row)
-		}
+		expense.Items = itemsFrom(stored, currency)
 		expenses = append(expenses, expense)
 	}
 	return expenses, rows.Err()
 }
 
-// setExpenseImages 换掉一笔账的图（整组，按顺序）；没有这笔账时报 ErrNotFound。
-func (s *Store) setExpenseImages(ctx context.Context, id string, images []string, at time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	result, err := tx.ExecContext(ctx, `UPDATE expenses SET updated_at = ? WHERE id = ?`, at.Unix(), id)
+// setExpenseImages 换掉一笔在用的账的图（整组，按顺序）；没有这笔账时报 ErrNotFound。
+func setExpenseImages(ctx context.Context, tx *sql.Tx, id string, images []string, at time.Time) error {
+	result, err := tx.ExecContext(ctx, `UPDATE expenses SET updated_at = ? WHERE id = ? AND deleted_at IS NULL`, at.Unix(), id)
 	if err != nil {
 		return fmt.Errorf("改账目的图: %w", err)
 	}
@@ -491,10 +539,45 @@ func (s *Store) setExpenseImages(ctx context.Context, id string, images []string
 	} else if affected == 0 {
 		return ErrNotFound
 	}
-	if err := expenseImages.replace(ctx, tx, id, images); err != nil {
+	return moveImages(ctx, tx, id, images, at)
+}
+
+// moveImages 把一笔账的图换成 images：换下来的记成去掉了（文件先留着，到期再删），换回来的不再算去掉的。
+func moveImages(ctx context.Context, tx *sql.Tx, id string, images []string, at time.Time) error {
+	keep, err := json.Marshal(append([]string{}, images...))
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO removed_images (attachment_id, expense_id, person, removed_at)
+		SELECT i.attachment_id, e.id, e.person, ? FROM expense_images i JOIN expenses e ON e.id = i.expense_id
+		WHERE e.id = ? AND i.attachment_id NOT IN (SELECT value FROM json_each(?))
+		ON CONFLICT (attachment_id) DO UPDATE SET removed_at = excluded.removed_at`, at.Unix(), id, string(keep)); err != nil {
+		return fmt.Errorf("记下去掉的图: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM removed_images WHERE expense_id = ? AND attachment_id IN (SELECT value FROM json_each(?))`,
+		id, string(keep)); err != nil {
+		return fmt.Errorf("放回去掉的图: %w", err)
+	}
+	return expenseImages.replace(ctx, tx, id, images)
+}
+
+// imagesAvailable 核对 images 都还在这笔账上、或者是它去掉了还没到期的；后者里最早的是什么时候去掉的（零值 = 都在账上）。
+func imagesAvailable(ctx context.Context, tx *sql.Tx, id string, images []string) (ok bool, removed time.Time, err error) {
+	for _, image := range images {
+		var at sql.NullInt64
+		err := tx.QueryRowContext(ctx, `SELECT NULL FROM expense_images WHERE expense_id = ? AND attachment_id = ?
+			UNION ALL SELECT removed_at FROM removed_images WHERE expense_id = ? AND attachment_id = ? LIMIT 1`, id, image, id, image).Scan(&at)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, time.Time{}, nil
+		}
+		if err != nil {
+			return false, time.Time{}, fmt.Errorf("查图还在不在: %w", err)
+		}
+		if at.Valid && (removed.IsZero() || at.Int64 < removed.Unix()) {
+			removed = time.Unix(at.Int64, 0).UTC()
+		}
+	}
+	return true, removed, nil
 }
 
 // --- 按意思找用的向量
@@ -507,26 +590,37 @@ type expenseVector struct {
 
 // unindexed 是还没有这个模型的向量的账目（早记的在前），最多 limit 笔。
 func (s *Store) unindexed(ctx context.Context, model string, limit int) ([]Expense, error) {
-	return s.expenses(ctx, expenseSelect+`
-		WHERE NOT EXISTS (SELECT 1 FROM expense_vectors v WHERE v.expense_id = expenses.id AND v.model = ?)
+	return s.expenses(ctx, liveExpenses+`
+		AND NOT EXISTS (SELECT 1 FROM expense_vectors v WHERE v.expense_id = expenses.id AND v.model = ?)
 		ORDER BY created_at, id LIMIT ?`, model, limit)
 }
 
-// saveVector 存一笔账的向量（再存就替换）。账目已经删了时不存（后台算的时候主人可能刚删掉）。
-func (s *Store) saveVector(ctx context.Context, id, model string, vector []float32) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO expense_vectors (expense_id, model, vector)
-		SELECT id, ?, ? FROM expenses WHERE id = ?
-		ON CONFLICT (expense_id) DO UPDATE SET model = excluded.model, vector = excluded.vector`, model, embedding.EncodeVector(vector), id)
+// saveVector 存一笔账的向量（再存就替换），交回存了没有：indexed 是算的时候的那笔账，现在内容已经不一样了（后台算的时候主人改了）、
+// 或者删了的，不存。
+func (s *Store) saveVector(ctx context.Context, indexed Expense, model string, vector []float32) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("存账目的向量: %w", err)
+		return false, err
 	}
-	return nil
+	defer func() { _ = tx.Rollback() }()
+	current, err := liveExpense(ctx, tx, indexed.ID)
+	if errors.Is(err, ErrNotFound) || (err == nil && meaningText(current) != meaningText(indexed)) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO expense_vectors (expense_id, model, vector) VALUES (?, ?, ?)
+		ON CONFLICT (expense_id) DO UPDATE SET model = excluded.model, vector = excluded.vector`, indexed.ID, model, embedding.EncodeVector(vector)); err != nil {
+		return false, fmt.Errorf("存账目的向量: %w", err)
+	}
+	return true, tx.Commit()
 }
 
-// vectors 是这个模型的全部账目向量。
+// vectors 是在用的账目里这个模型的全部向量。
 func (s *Store) vectors(ctx context.Context, model string) ([]expenseVector, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id, e.person, v.vector FROM expenses e JOIN expense_vectors v ON v.expense_id = e.id
-		WHERE v.model = ?`, model)
+		WHERE e.deleted_at IS NULL AND v.model = ?`, model)
 	if err != nil {
 		return nil, fmt.Errorf("读账目的向量: %w", err)
 	}
@@ -567,7 +661,7 @@ func (s *Store) customCategories(ctx context.Context, person string) ([]Category
 
 func (s *Store) categoryUsed(ctx context.Context, person, key string) (bool, error) {
 	var used bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM expenses WHERE person = ? AND category = ?)`, person, key).Scan(&used)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM expenses WHERE person = ? AND category = ? AND deleted_at IS NULL)`, person, key).Scan(&used)
 	if err != nil {
 		return false, fmt.Errorf("查分类用过没有: %w", err)
 	}
@@ -576,7 +670,7 @@ func (s *Store) categoryUsed(ctx context.Context, person, key string) (bool, err
 
 func (s *Store) categoryOfMerchant(ctx context.Context, person, merchant string) (string, error) {
 	var category string
-	err := s.db.QueryRowContext(ctx, `SELECT category FROM expenses WHERE person = ? AND merchant = ? AND category != ''
+	err := s.db.QueryRowContext(ctx, `SELECT category FROM expenses WHERE person = ? AND merchant = ? AND category != '' AND deleted_at IS NULL
 		ORDER BY spent_at DESC, created_at DESC LIMIT 1`, person, merchant).Scan(&category)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -606,30 +700,18 @@ func (s *Store) deleteCategory(ctx context.Context, person, key string) error {
 	return nil
 }
 
-// erasePerson 删掉这个人的全部账目、小票、自己加的分类，返回原图的编号（文件由调用方删）。
+// erasePerson 删掉这个人的全部账目（删掉了还没到期的也算）、小票、自己加的分类、改动记录，返回原图的编号（文件由调用方删）。
 func (s *Store) erasePerson(ctx context.Context, person string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT i.attachment_id FROM receipt_images i JOIN receipts r ON r.id = i.receipt_id WHERE r.person = ?
-		UNION SELECT i.attachment_id FROM expense_images i JOIN expenses e ON e.id = i.expense_id WHERE e.person = ?`, person, person)
+	images, err := sqliteschema.Strings(ctx, s.db, `SELECT i.attachment_id FROM receipt_images i JOIN receipts r ON r.id = i.receipt_id WHERE r.person = ?
+		UNION SELECT i.attachment_id FROM expense_images i JOIN expenses e ON e.id = i.expense_id WHERE e.person = ?
+		UNION SELECT attachment_id FROM removed_images WHERE person = ?`, person, person, person)
 	if err != nil {
 		return nil, fmt.Errorf("读原图: %w", err)
 	}
-	var images []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		images = append(images, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	err = sqliteschema.ErasePerson(ctx, s.db, person,
+	err = sqliteschema.ErasePerson(ctx, s.db, person, append([]string{
 		`DELETE FROM receipt_images WHERE receipt_id IN (SELECT id FROM receipts WHERE person = ?)`, `DELETE FROM receipts WHERE person = ?`,
-		`DELETE FROM expense_images WHERE expense_id IN (SELECT id FROM expenses WHERE person = ?)`,
+		`DELETE FROM expense_images WHERE expense_id IN (SELECT id FROM expenses WHERE person = ?)`, `DELETE FROM removed_images WHERE person = ?`,
 		`DELETE FROM expense_vectors WHERE expense_id IN (SELECT id FROM expenses WHERE person = ?)`, `DELETE FROM expenses WHERE person = ?`,
-		`DELETE FROM categories WHERE person = ?`)
+		`DELETE FROM categories WHERE person = ?`}, changes.EraseStatements...)...)
 	return images, err
 }

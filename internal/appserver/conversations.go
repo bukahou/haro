@@ -34,7 +34,9 @@ type Chat interface {
 	CheckThread(ctx context.Context, person, thread string) error
 	Send(ctx context.Context, speaker chat.Speaker, thread string, message chat.Message, language string) (*chat.Turn, error)
 	Decide(ctx context.Context, speaker chat.Speaker, thread, actionID string, confirm bool, language string) (*chat.Turn, error)
-	ActionOpen(person, thread, actionID string) bool
+	Confirmation(person, thread, actionID string) (brain.ConfirmationRecord, bool)
+	Retry(ctx context.Context, speaker chat.Speaker, thread, actionID, language string) (brain.ConfirmationRecord, error)
+	Answering(person, thread string) bool
 	Upload(ctx context.Context, person, thread string, data []byte) (conversationstore.Attachment, error)
 	Image(ctx context.Context, person, id string) ([]byte, error)
 	Search(ctx context.Context, person, query string) ([]conversationstore.FoundTurn, error)
@@ -177,10 +179,10 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 	case err != nil:
 		return s.internalError(ctx, "读对话记录", err), nil
 	}
-	names := s.terminalNames(ctx, account)
-	page := appapi.TurnPage{Turns: []appapi.Turn{}}
+	writer := s.turnWriter(ctx, account, request.Params.Blocks)
+	page := appapi.TurnPage{Turns: []appapi.Turn{}, Answering: s.opts.Chat.Answering(account.OwnerPerson, thread)}
 	for _, turn := range recorded {
-		page.Turns = append(page.Turns, s.turnOf(ctx, account.OwnerPerson, thread, turn, names))
+		page.Turns = append(page.Turns, writer.turn(ctx, thread, turn))
 	}
 	switch {
 	case len(recorded) < pageSize:
@@ -194,17 +196,34 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 	return appapi.ListTurns200JSONResponse(page), nil
 }
 
-// turnOf 是给 App 看的一轮：主人说的（系统附注不算）、haro 的回答（文字、调用了的工具和给人看的说明、卡片，按顺序）。
-// names 是这个账号现在的终端的名字（terminalNames）。
-func (s *Server) turnOf(ctx context.Context, person, thread string, turn conversationstore.RecordedTurn, names map[string]string) appapi.Turn {
-	language := languageFrom(ctx)
+// blockChange 是 blocks 里写的「认得改动的卡片」（契约参数 Blocks）。
+const blockChange = "change"
+
+// turnWriter 把 person 的对话记录写成给 App 的样子；一次请求建一个。
+type turnWriter struct {
+	server *Server
+	person string
+	names  map[string]string // 这个账号现在的终端的名字（terminalNames）
+	// cards：客户端写明认得 0.27.0 的卡片（blocks 里有 change）。没写的和以前完全一样：没有改动的卡片，家里说的几轮里也没有卡片
+	cards   bool
+	changes *changeWriter
+}
+
+func (s *Server) turnWriter(ctx context.Context, account accounts.Account, blocks *[]string) *turnWriter {
+	return &turnWriter{server: s, person: account.OwnerPerson, names: s.terminalNames(ctx, account), cards: slices.Contains(deref(blocks), blockChange),
+		changes: s.changeWriter(ctx, account.OwnerPerson)}
+}
+
+// turn 是给 App 看的一轮：主人说的（系统附注不算）、haro 的回答（文字、调用了的工具和给人看的说明、卡片，按顺序）、怎么结束的。
+func (w *turnWriter) turn(ctx context.Context, thread string, turn conversationstore.RecordedTurn) appapi.Turn {
+	s, language := w.server, w.changes.language
 	reply := appapi.Turn{Seq: turn.Seq, Reply: []appapi.ReplyBlock{}}
 	if turn.Via != "" {
 		via := appapi.TurnVia(turn.Via)
 		reply.Via = &via
 	}
 	if turn.TerminalID != "" {
-		reply.Terminal = &appapi.TurnTerminal{TerminalId: turn.TerminalID, Name: optional(names[turn.TerminalID])}
+		reply.Terminal = &appapi.TurnTerminal{TerminalId: turn.TerminalID, Name: optional(w.names[turn.TerminalID])}
 	}
 	if !turn.At.IsZero() {
 		at := turn.At
@@ -221,10 +240,22 @@ func (s *Server) turnOf(ctx context.Context, person, thread string, turn convers
 				reply.Reply = append(reply.Reply, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeTool, Tool: &name, Label: &label})
 			}
 			if text := brain.WithoutEmotionTags(message.Text); text != "" { // 历史里存的是模型的原话（含情绪标记）
-				reply.Reply = append(reply.Reply, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeText, Text: &text})
+				block := appapi.ReplyBlock{Type: appapi.ReplyBlockTypeText, Text: &text}
+				if message.StandIn {
+					block.Placeholder = &message.StandIn
+				}
+				reply.Reply = append(reply.Reply, block)
 			}
-		case message.Role == brain.RoleTool && message.Card != nil:
-			reply.Reply = append(reply.Reply, s.cardBlock(language, person, thread, *message.Card))
+		case message.Role == brain.RoleTool:
+			if message.Card != nil && (w.cards || turn.Via != brain.ViaTerminal) {
+				reply.Reply = append(reply.Reply, s.cardBlock(ctx, w.person, thread, *message.Card))
+			}
+			if w.cards {
+				for _, ref := range message.Changes {
+					change := w.changes.card(ctx, ref)
+					reply.Reply = append(reply.Reply, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeChange, Change: &change})
+				}
+			}
 		}
 	}
 	if len(said) > 0 {
@@ -236,6 +267,10 @@ func (s *Server) turnOf(ctx context.Context, person, thread string, turn convers
 			attachment := message.Attachment
 			reply.Attachment = &attachment
 		}
+	}
+	reply.Ending = optional(string(turn.Ending))
+	if turn.Ending == brain.EndingStopped || turn.Ending == brain.EndingFailed { // 到了输出上限的，回答的最后已经写明
+		reply.EndingNote = optional(s.texts.say(language, "turn.ending."+string(turn.Ending), nil))
 	}
 	return reply
 }
@@ -287,19 +322,41 @@ func (s *Server) StopTurn(ctx context.Context, request appapi.StopTurnRequestObj
 	return appapi.StopTurn204Response{}, nil
 }
 
-// cardBlock 是历史里的一张卡片（确认卡片还能不能点，看那次操作还在不在等确认）。
-func (s *Server) cardBlock(language, person, thread string, card brain.Card) appapi.ReplyBlock {
+// cardBlock 是历史里的一张调查、确认卡片。
+func (s *Server) cardBlock(ctx context.Context, person, thread string, card brain.Card) appapi.ReplyBlock {
 	if card.Kind == brain.CardResearch {
 		return appapi.ReplyBlock{Type: appapi.ReplyBlockTypeResearch, Research: &appapi.ResearchCard{TaskId: card.TaskID, Question: card.Question}}
 	}
-	confirmation := s.confirmationCard(language, card, s.opts.Chat.ActionOpen(person, thread, card.ActionID))
+	action, found := s.opts.Chat.Confirmation(person, thread, card.ActionID)
+	confirmation := s.confirmationCard(ctx, card, action, found)
 	return appapi.ReplyBlock{Type: appapi.ReplyBlockTypeConfirmation, Confirmation: &confirmation}
 }
 
-// confirmationCard 是给 App 的确认卡片：要做什么按这个工具给人看的说明。
-func (s *Server) confirmationCard(language string, card brain.Card, open bool) appapi.ConfirmationCard {
-	return appapi.ConfirmationCard{ActionId: card.ActionID, Label: s.opts.Phrases.ToolLabel(language, brain.ToolCall{Name: card.Tool}, ""),
-		ExpiresAt: card.ExpiresAt, Open: open}
+// RetryConfirmation 实现 appapi.StrictServerInterface。
+func (s *Server) RetryConfirmation(ctx context.Context, request appapi.RetryConfirmationRequestObject) (appapi.RetryConfirmationResponseObject, error) {
+	account, denied := s.me(ctx)
+	if denied != nil {
+		return *denied, nil
+	}
+	if s.opts.Chat == nil {
+		return s.notImplemented(ctx), nil
+	}
+	action, err := s.opts.Chat.Retry(ctx, speakerOf(account), threadOf(request.ConversationId), request.ActionId, s.languageOf(ctx))
+	switch {
+	case errors.Is(err, chat.ErrNotFound):
+		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil), nil
+	case errors.Is(err, brain.ErrCannotRetry):
+		s.logger.Info("过期的操作没能重新提出来", "action", request.ActionId, "err", err)
+		return s.conflict(ctx, s.texts.say(s.languageOf(ctx), "confirmation.cannot_retry", nil)), nil
+	case err != nil:
+		return s.internalError(ctx, "重新提出要确认的操作", err), nil
+	}
+	return appapi.RetryConfirmation200JSONResponse(s.confirmationCard(ctx, brain.Card{ActionID: action.ActionID}, action, true)), nil
+}
+
+// speakerOf 是登录的这个账号在打字。
+func speakerOf(account accounts.Account) chat.Speaker {
+	return chat.Speaker{Owner: account.OwnerPerson, Guest: account.GuestPerson, Admin: account.Role == accounts.RoleAdmin}
 }
 
 // sendMessage 是打字：验令牌（和契约里要登录的接口一样）、按契约校验请求体，开一轮，把回答以 Server-Sent Events 写回去。
@@ -318,7 +375,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "text"})
 		return
 	}
-	speaker := chat.Speaker{Owner: account.OwnerPerson, Guest: account.GuestPerson, Admin: account.Role == accounts.RoleAdmin}
+	speaker := speakerOf(account)
 	language := languageFrom(r.Context())
 	attachment := ""
 	if message.Attachment != nil {
@@ -334,14 +391,14 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
 		return
 	case errors.Is(err, chat.ErrBusy):
-		s.writeProblem(w, r, http.StatusConflict, appapi.ErrorCodeConflict, nil)
+		_ = s.conflict(r.Context(), s.texts.say(s.languageOf(r.Context()), "conversation.answering", nil)).write(w)
 		return
 	case err != nil:
 		s.logger.Error("开一轮打字出错", "err", err)
 		s.writeProblem(w, r, http.StatusInternalServerError, appapi.ErrorCodeInternal, nil)
 		return
 	}
-	s.streamTurn(w, r, turn)
+	s.streamTurn(w, r, turn, eventWriter{server: s, person: account.OwnerPerson, thread: threadOf(r.PathValue("conversationId"))})
 }
 
 // decideConfirmation 是主人在确认卡片上点了确认 / 取消：开一轮（先确认或作废，再由 haro 说结果），回答同样以事件流写回去。
@@ -360,7 +417,7 @@ func (s *Server) decideConfirmation(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "decision"})
 		return
 	}
-	speaker := chat.Speaker{Owner: account.OwnerPerson, Guest: account.GuestPerson, Admin: account.Role == accounts.RoleAdmin}
+	speaker := speakerOf(account)
 	turn, err := s.opts.Chat.Decide(r.Context(), speaker, threadOf(r.PathValue("conversationId")), actionID,
 		decision.Decision == appapi.Confirm, languageFrom(r.Context()))
 	switch {
@@ -368,21 +425,21 @@ func (s *Server) decideConfirmation(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
 		return
 	case errors.Is(err, chat.ErrBusy):
-		s.writeProblem(w, r, http.StatusConflict, appapi.ErrorCodeConflict, nil)
+		_ = s.conflict(r.Context(), s.texts.say(s.languageOf(r.Context()), "conversation.answering", nil)).write(w)
 		return
 	case err != nil:
 		s.logger.Error("开一轮（点确认卡片）出错", "err", err)
 		s.writeProblem(w, r, http.StatusInternalServerError, appapi.ErrorCodeInternal, nil)
 		return
 	}
-	s.streamTurn(w, r, turn)
+	s.streamTurn(w, r, turn, eventWriter{server: s, person: account.OwnerPerson, thread: threadOf(r.PathValue("conversationId"))})
 }
 
 // maxActionIDBytes 是确认卡片上操作编号的上限（和契约 decideConfirmation 的 actionId 的 maxLength 一致）。
 const maxActionIDBytes = 64
 
 // streamTurn 把这一轮的事件以 Server-Sent Events 写回去，直到这一轮结束或 App 断开（断开后这一轮照样答完、存好）。
-func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.Turn) {
+func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.Turn, writer eventWriter) {
 	defer turn.Detach() // App 断开：这一轮照样答完、存好
 	flusher, _ := w.(http.Flusher)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -397,7 +454,7 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.T
 			if !open {
 				return
 			}
-			data, err := json.Marshal(s.chatEventOf(r.Context(), event))
+			data, err := json.Marshal(writer.event(r.Context(), event))
 			if err != nil {
 				return
 			}
@@ -414,8 +471,15 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.T
 // maxMessageRunes 是一句最多几个字（和契约 MessageSend.text 的 maxLength 一致，测试守着）。
 const maxMessageRunes = 4000
 
-// chatEventOf 是给 App 的事件。
-func (s *Server) chatEventOf(ctx context.Context, event chat.Event) appapi.ChatEvent {
+// eventWriter 把 person 在 thread 这条对话里的一轮写成给 App 的事件。
+type eventWriter struct {
+	server         *Server
+	person, thread string
+}
+
+// event 是给 App 的一个事件。
+func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEvent {
+	s := w.server
 	out := appapi.ChatEvent{Type: appapi.ChatEventType(event.Type)}
 	switch event.Type {
 	case chat.EventStarted:
@@ -427,14 +491,13 @@ func (s *Server) chatEventOf(ctx context.Context, event chat.Event) appapi.ChatE
 	case chat.EventToolFinished:
 		out.CallId = &event.CallID
 	case chat.EventCard:
-		if event.Card.Kind == brain.CardResearch {
-			out.Type = appapi.ChatEventTypeResearch
-			out.Research = &appapi.ResearchCard{TaskId: event.Card.TaskID, Question: event.Card.Question}
-		} else {
-			out.Type = appapi.ChatEventTypeConfirmation
-			card := s.confirmationCard(languageFrom(ctx), *event.Card, true)
-			out.Confirmation = &card
+		if event.Card.Kind == brain.CardChange {
+			change := s.changeWriter(ctx, w.person).card(ctx, event.Card.Change)
+			out.Type, out.Change = appapi.ChatEventTypeChange, &change
+			break
 		}
+		block := s.cardBlock(ctx, w.person, w.thread, *event.Card)
+		out.Type, out.Research, out.Confirmation = appapi.ChatEventType(block.Type), block.Research, block.Confirmation
 	case chat.EventDone:
 		status := appapi.ChatEventStatusCompleted
 		switch event.Status {
@@ -454,7 +517,7 @@ func (s *Server) chatEventOf(ctx context.Context, event chat.Event) appapi.ChatE
 			text = "problem.model_refused"
 		}
 		message := s.texts.say(languageFrom(ctx), text, nil)
-		out.Code, out.Message = &code, &message
+		out.Code, out.Message = optional(string(code)), &message
 	}
 	return out
 }
@@ -602,11 +665,11 @@ func (s *Server) SearchTurns(ctx context.Context, request appapi.SearchTurnsRequ
 	for _, thread := range threads {
 		titles[thread.ID] = thread.Title
 	}
-	names := s.terminalNames(ctx, account)
+	writer := s.turnWriter(ctx, account, request.Params.Blocks)
 	reply := appapi.SearchTurns200JSONResponse{}
 	for _, turn := range found {
 		found := appapi.FoundTurn{ConversationId: turn.Thread, Kind: appapi.Chat, Title: optional(titles[turn.Thread]),
-			Turn: s.turnOf(ctx, account.OwnerPerson, turn.Thread, turn.RecordedTurn, names)}
+			Turn: writer.turn(ctx, turn.Thread, turn.RecordedTurn)}
 		if turn.Thread == brain.VoiceThread {
 			found.ConversationId, found.Kind = voiceConversationID, appapi.Voice
 		}

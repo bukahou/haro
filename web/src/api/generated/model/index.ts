@@ -12,12 +12,14 @@
  * - 时间：ISO 8601、UTC；App 按设备时区显示。
  * - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
  * - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
+ * - 写好的字（`title`、`detail`、`reason`、`*_note`、`*_label` 这些）按 `Accept-Language`，直接显示，不用自己拼；里面的时间按服务端的时区（家里的）写。
+ *   要按设备时区显示的，用旁边的原值（例如 `ChangeItem.occurrence.start`）。
  * - 以后会加值的清单写成 `type: string` + `x-extensible-enum`（现在有的值）：客户端按字符串读，不认识的忽略。
  * - App 请求时用 `User-Agent` 带上 App 的版本（例如 `haro-ios/1.0.0`）。
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.26.0
+ * OpenAPI spec version: 0.27.0
  */
 
 export * from './acceptLanguageParameter';
@@ -29,11 +31,23 @@ export * from './backstory';
 export * from './backstoryItem';
 export * from './backstoryItemUpdate';
 export * from './backstoryUpdate';
+export * from './blocksParameter';
+export * from './calendarDefaults';
 export * from './calendarEvent';
 export * from './calendarSource';
 export * from './calendarSync';
 export * from './calendarSyncRequest';
 export * from './calendarSyncResult';
+export * from './change';
+export * from './changeAction';
+export * from './changeConflict';
+export * from './changeField';
+export * from './changeItem';
+export * from './changeKind';
+export * from './changePage';
+export * from './changeScope';
+export * from './changeState';
+export * from './changeUndo';
 export * from './chatEvent';
 export * from './chatEventStatus';
 export * from './chatEventType';
@@ -42,6 +56,8 @@ export * from './clientMetadataDocument';
 export * from './confirmationCard';
 export * from './confirmationDecision';
 export * from './confirmationDecisionDecision';
+export * from './confirmationItem';
+export * from './confirmationState';
 export * from './conflictResponse';
 export * from './connector';
 export * from './connectorAuthorization';
@@ -78,6 +94,7 @@ export * from './expenseItem';
 export * from './expenseItemInput';
 export * from './expenseSummary';
 export * from './features';
+export * from './featureUnavailableResponse';
 export * from './finishConnectorAuthorizationParams';
 export * from './finishLoginParams';
 export * from './forbiddenResponse';
@@ -94,6 +111,7 @@ export * from './inviteInput';
 export * from './inviteStatus';
 export * from './joinedVia';
 export * from './limits';
+export * from './listChangesParams';
 export * from './listExpensesParams';
 export * from './listHolidaysParams';
 export * from './listNotesParams';
@@ -109,6 +127,7 @@ export * from './monthParameter';
 export * from './monthSpending';
 export * from './note';
 export * from './noteList';
+export * from './noteUpdate';
 export * from './notFoundResponse';
 export * from './occurrence';
 export * from './occurrenceStartParameter';
@@ -134,6 +153,7 @@ export * from './problemError';
 export * from './profile';
 export * from './profileUpdate';
 export * from './purposeSpending';
+export * from './quietHours';
 export * from './rateLimitedResponse';
 export * from './receipt';
 export * from './receiptFailure';
@@ -146,6 +166,7 @@ export * from './replyBlockType';
 export * from './researchCard';
 export * from './researchStatus';
 export * from './researchTask';
+export * from './residentUsage';
 export * from './role';
 export * from './searchExpensesParams';
 export * from './searchNotesParams';
@@ -166,6 +187,7 @@ export * from './terminalUpdate';
 export * from './tokenPair';
 export * from './tokenPairTokenType';
 export * from './turn';
+export * from './turnEnding';
 export * from './turnPage';
 export * from './turnRef';
 export * from './turnTerminal';

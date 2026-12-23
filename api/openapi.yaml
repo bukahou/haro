@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.26.0
+  version: 0.27.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -13,6 +13,8 @@ info:
     - 时间：ISO 8601、UTC；App 按设备时区显示。
     - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
     - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
+    - 写好的字（`title`、`detail`、`reason`、`*_note`、`*_label` 这些）按 `Accept-Language`，直接显示，不用自己拼；里面的时间按服务端的时区（家里的）写。
+      要按设备时区显示的，用旁边的原值（例如 `ChangeItem.occurrence.start`）。
     - 以后会加值的清单写成 `type: string` + `x-extensible-enum`（现在有的值）：客户端按字符串读，不认识的忽略。
     - App 请求时用 `User-Agent` 带上 App 的版本（例如 `haro-ios/1.0.0`）。
     - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
@@ -37,6 +39,8 @@ tags:
     description: 聊天：语音那条对话和 App 里新建的对话
   - name: memory
     description: 记录：背景记录池、记过的事、后台调查
+  - name: changes
+    description: 最近的改动：日程、提醒、账目、记住的事的新增、修改、删除，撤销和找回
   - name: calendar
     description: 日历：haro 自己的日程和系统日历同步进来的
   - name: expenses
@@ -452,6 +456,8 @@ paths:
             type: integer
             format: int64
             minimum: 0
+        - $ref: '#/components/parameters/Blocks'
+        - $ref: '#/components/parameters/AcceptLanguage'
       responses:
         '200':
           description: 这一页
@@ -475,7 +481,8 @@ paths:
       description: |
         响应是 `text/event-stream`：每个事件一行 `data: <ChatEvent 的 JSON>`，先是 `started`（带这一轮的 turn_id，停止时用），
         然后按发生的顺序：`text`（回答的文字片段，按顺序拼起来就是 Markdown）、`tool_started` / `tool_finished`（工具在做什么、做完没有）、
-        `research`（派了后台调查：卡片）、`confirmation`（要主人确认的操作：卡片，点了用 decideConfirmation），最后 `done` 或 `failed`。
+        `research`（派了后台调查：卡片）、`confirmation`（要主人确认的操作：卡片，点了用 decideConfirmation）、
+        `change`（新增、改、删、恢复了一样东西：卡片，能撤销），最后 `done` 或 `failed`。一次工具调用可以有几个 `change`。
         不认识的事件类型跳过即可（以后会加）。
         App 断开后这一轮照样做完、存好（重新打开对话时用 `turns` 翻到）；要停止用 `turns/{turnId}/stop`。
         同一条对话同时只答一句：上一句还在答时回 409。
@@ -515,6 +522,9 @@ paths:
       summary: 主人在确认卡片上点了确认 / 取消：按编号执行或作废那次操作，haro 再用一句话说结果（Server-Sent Events，同 sendMessage）
       description: |
         确认的是登录的账号本人（等同语音里「主人的声音 + 有时效的确认」）。过期、已经处理过、不是这条对话的，haro 会照实说没有执行。
+        同一次操作只执行一次：两处同时点时，先到的执行，后到的收到「已经处理过」的回答，不会做两遍。家里提出的（`source` = terminal）
+        在这里也能点。要动的东西在点之前变了的不做，流里另给一张新的 `confirmation` 卡片。做成了的，流里有 `change`。
+        等着确认的存在服务端的库里，服务端重启以后还能点。流断了、没收到结果时，重新读这一页看卡片的 `state`，不要直接再点一次。
         同一条对话同时只答一句：上一句还在答时回 409。
       requestBody:
         required: true
@@ -531,6 +541,37 @@ paths:
                 $ref: '#/components/schemas/ChatEvent'
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/conversations/{conversationId}/confirmations/{actionId}/retry:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - name: actionId
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+    post:
+      tags: [conversations]
+      operationId: retryConfirmation
+      summary: 过期了的一次要确认的操作，用同样的内容重新提出来（卡片上的「再来一次」）；什么都不执行，仍要再点一次确认
+      description: |
+        只有 `can_retry` 是 true 的可以。返回的还是同一个 `action_id`，`state` 变回 open、有新的 `expires_at`；要动的内容变了的，`items` 以现在的为准。
+        不出新的卡片：历史里原来那张跟着变。重复点、已经重新提出来了的、没过期的、内容清掉了的、要动的东西没有了的回 409（重新读那一页看它现在怎样）。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 重新等确认了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmationCard'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -629,6 +670,8 @@ paths:
             type: string
             minLength: 1
             maxLength: 200
+        - $ref: '#/components/parameters/Blocks'
+        - $ref: '#/components/parameters/AcceptLanguage'
       responses:
         '200':
           description: 找到的几轮
@@ -767,6 +810,38 @@ paths:
   /api/v1/memory/notes/{noteId}:
     parameters:
       - $ref: '#/components/parameters/NoteId'
+    patch:
+      tags: [memory]
+      operationId: updateNote
+      summary: 改记住的一条（内容、要不要每次都带着）；没给的不动。返回改后的
+      description: |
+        - `essential` = true：永远带着（忌口、过敏、怎么称呼），连带 `resident` = true。位置满了的不改，回 409（`detail` 写明原因）。
+        - `resident` = true：每次说话都带着。放不下的照样存，`resident` 变成 false，`notice` 写明。
+        - `resident` = false：用到时再找（`essential` 跟着变成 false）；和 `essential` = true 一起给的回 400。
+        改了的记进最近的改动，能撤销。什么都没变的不记。同样的请求发两次，结果一样。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NoteUpdate'
+      responses:
+        '200':
+          description: 改后的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
       tags: [memory]
       operationId: forgetNote
@@ -839,6 +914,137 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/changes:
+    get:
+      tags: [changes]
+      operationId: listChanges
+      summary: 最近的改动（对话里、App 里、网页里改的都算），新的在前，一页 page_size 条
+      description: |
+        「最近改了什么」和「找回删掉的」（`action=deleted`）用。撤销、找回本身不单独列：看原来那一条的 `state` 和 `undo`。
+        不记的：系统日历同步进来的、小票入账之前的改动、账目的分类。
+        账目的库关着时只给别的几块，`unavailable` 里写明。
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: 只看哪几类（可以重复，见 ChangeKind）；不带 = 都看。不认识的值什么都对不上，不回 400
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 20
+            items:
+              type: string
+              maxLength: 64
+        - name: action
+          in: query
+          required: false
+          description: 只看做了什么（可以重复，见 ChangeAction）；不带 = 都看
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 20
+            items:
+              type: string
+              maxLength: 64
+        - name: before
+          in: query
+          required: false
+          description: 接着上一页往前翻（上一页的 next_before）；不带 = 从最新的开始
+          schema:
+            type: string
+            maxLength: 64
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这一页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChangePage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/changes/{changeId}:
+    parameters:
+      - $ref: '#/components/parameters/ChangeId'
+    get:
+      tags: [changes]
+      operationId: getChange
+      summary: 一次改动（现在怎样、能不能撤，都是现算的）
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这次改动
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Change'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
+  /api/v1/changes/{changeId}/undo:
+    parameters:
+      - $ref: '#/components/parameters/ChangeId'
+    post:
+      tags: [changes]
+      operationId: undoChange
+      summary: 撤销一次改动：新增的去掉，改了的改回去，删了的找回来。返回撤完以后的这次改动
+      description: |
+        `undo.available` 是 true 时能撤。和 `redo` 是两个接口：双击、网络重发不会「撤了又找回来」。
+        只成功一次：重复点、两处同时点时，后到的回 409（`code` 是 conflict，`detail` 写明原因，例如已经撤销了、之后又动过、
+        彻底删掉了、提醒的时间过了）。收到 409、或者没收到回答时，重新取这一条（getChange）看它现在怎样。
+        一次改动动到几条的（只改这一次会动原来的系列、另建一条），要么都撤，要么都不撤。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 撤销了（`state` 是 undone）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Change'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
+  /api/v1/changes/{changeId}/redo:
+    parameters:
+      - $ref: '#/components/parameters/ChangeId'
+    post:
+      tags: [changes]
+      operationId: redoChange
+      summary: 撤销了又反悔：把这次改动再找回来（写回改完的样子）。返回找回以后的这次改动
+      description: |
+        `undo.redo_available` 是 true 时能找回。没撤销过的、撤销以后又动过的回 409；重复点、同时点的和 undoChange 一样。
+        找回一次删除 = 再删掉它。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 找回来了（`state` 是 current）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Change'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
   /api/v1/calendar/occurrences:
     get:
       tags: [calendar]
@@ -951,6 +1157,16 @@ paths:
       tags: [calendar]
       operationId: updateEvent
       summary: 改一条 haro 自己的日程（重复的用 scope 说改哪些；返回改后的那条 —— 只改这一次、以后都改时是新拆出来的那条）
+      description: |
+        改整个系列（`scope=all`）的时间，两种交法：
+        - 带 `occurrence`（0.27.0 起）：start / end 写那一次改完的时间，整个系列挪多少由服务端换算（那一次的日期挪几天、钟点换成几点，
+          系列就跟着挪同样多，跨夏令时钟点不变）。挪到别的星期几时，新的 rrule 要一起给，对不上的回 400。
+        - 不带 `occurrence`：start / end 就是系列第一次的时间（以前的写法，照旧）。
+        1. 改成不再重复（rrule 为 null）时不换算：start / end 写什么就是什么，只剩这一条。
+        2. 全天的和有钟点的互换时，`occurrence` 照原来那一次的 start 写（原来是全天的就是那天的 00:00Z），start / end 按新的写法。
+           按日子算挪几天：有钟点的看服务端时区里是哪一天，全天的看写的是哪一天。
+        3. ⚠️ 0.26.0 和更早的服务端收到 `scope=all` 又带 `occurrence` 时会忽略 occurrence，把 start 当成系列的开始（前面几次会不见）：
+           看 client-config 的 `api_version`，到 0.27.0 才能用新写法。
       parameters:
         - $ref: '#/components/parameters/EditScope'
         - $ref: '#/components/parameters/OccurrenceStart'
@@ -1483,6 +1699,7 @@ paths:
       tags: [expenses]
       operationId: deleteExpense
       summary: 删一笔账，原图跟着删
+      description: 删掉以后哪里都不再算它；`limits.expense_keep_deleted_days` 天内能撤销（undoChange），之后连原图彻底删掉
       responses:
         '204':
           description: 删了
@@ -1596,7 +1813,7 @@ paths:
     delete:
       tags: [expenses]
       operationId: removeExpenseImage
-      summary: 从一笔账里去掉一张图（文件跟着删；一张都不剩也行；不重新读）
+      summary: 从一笔账里去掉一张图（一张都不剩也行；不重新读；和删账一样能撤销，过了天数文件彻底删掉）
       responses:
         '200':
           description: 去掉了
@@ -1692,7 +1909,7 @@ paths:
         `preset`、`url` 正好给一个。要授权的服务：返回 `authorize_url`，App 用系统的网页登录框（回调 scheme `haro`）、网页版在当前页打开它，
         主人在对方那里登录、同意后跳回 `finishConnectorAuthorization`，再跳回发起的一方（见那里）。不要授权的服务直接接好，不返回 `authorize_url`。
         填地址的服务要支持自动登记客户端（Client ID Metadata Document 或动态登记）；只认事先登记的客户端的回 422 `connector_unsupported`。
-        同一个常用服务、同一个地址，一个账号只能加一次（409）。
+        同一个常用服务、同一个地址，一个账号只能加一次（409）。自己填地址（`url`）只有管理员能用，别的账号回 403 `forbidden`。
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
       requestBody:
@@ -1712,6 +1929,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -2222,7 +2441,9 @@ components:
       name: scope
       in: query
       required: false
-      description: 重复的日程改、删哪些：all（整个系列，默认）、this（只这一次）、future（这一次和以后）；this、future 要带 occurrence
+      description: |
+        重复的日程改、删哪些：all（整个系列，默认）、this（只这一次）、future（这一次和以后）；this、future 要带 occurrence。
+        改整个系列时，带不带 occurrence 决定 start / end 说的是什么（见 updateEvent）
       schema:
         type: string
         enum: [all, this, future]
@@ -2230,10 +2451,34 @@ components:
       name: occurrence
       in: query
       required: false
-      description: scope 是 this、future 时，是哪一次（那一次的开始时间，occurrences 给的 start）
+      description: 是哪一次（那一次原来的开始时间，occurrences 给的 start）。scope 是 this、future 时必须带；改整个系列（all）时可以带，见 updateEvent
       schema:
         type: string
         format: date-time
+    Blocks:
+      name: blocks
+      in: query
+      required: false
+      description: |
+        客户端认得哪些新的块（可以重复，例如 `blocks=change`）。没写的不给：旧版 App 遇到不认识的 `ReplyBlock.type` 会整页读不出来。
+        滤掉以后 `reply` 可以是空数组。不认识的值忽略，不回 400（App 可以比服务端新）。text / tool / research / confirmation 总是给。
+        - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
+          家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
+      style: form
+      explode: true
+      schema:
+        type: array
+        maxItems: 20
+        items:
+          type: string
+          maxLength: 64
+    ChangeId:
+      name: changeId
+      in: path
+      required: true
+      schema:
+        type: string
+        maxLength: 64
     NoteId:
       name: noteId
       in: path
@@ -2326,6 +2571,12 @@ components:
             $ref: '#/components/schemas/Problem'
     Conflict:
       description: 状态不允许（例如配对码已被用过）
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    FeatureUnavailable:
+      description: 存它的库打不开，这一块关着（`code` 是 feature_unavailable）；别的照常
       content:
         application/problem+json:
           schema:
@@ -2910,11 +3161,69 @@ components:
           items:
             type: integer
             minimum: 0
+        calendar_defaults:
+          nullable: true
+          description: 新建日程时先给主人填上的提醒（和对话里记日程补的同一套）；服务端没开日历时没有
+          allOf:
+            - $ref: '#/components/schemas/CalendarDefaults'
+        quiet_hours:
+          nullable: true
+          description: 安静时段：查完调查的提示音不响，主人自己的日程和提醒照响；没设时没有
+          allOf:
+            - $ref: '#/components/schemas/QuietHours'
+    CalendarDefaults:
+      type: object
+      required: [timed_alerts, all_day_alerts, short_notice_seconds, short_notice_alerts]
+      properties:
+        timed_alerts:
+          type: array
+          description: 有钟点的：提前多少秒（交给 EventInput.alerts 的写法）
+          items:
+            type: integer
+        all_day_alerts:
+          type: array
+          description: 全天的：提前多少秒（从那天 0 点往前算，例如 14400 = 前一天 20:00）。响的时间已经过了的不要填
+          items:
+            type: integer
+        short_notice_seconds:
+          type: integer
+          description: 有钟点的，离开始不到这么多秒时改用 short_notice_alerts
+        short_notice_alerts:
+          type: array
+          items:
+            type: integer
+    QuietHours:
+      type: object
+      required: [start, end, time_zone, label]
+      properties:
+        start:
+          type: string
+          description: 从几点（HH:MM，按 time_zone；含）
+        end:
+          type: string
+          description: 到几点（HH:MM；不含；比 start 小 = 到第二天）
+        time_zone:
+          type: string
+          description: IANA 的时区名
+        label:
+          type: string
+          description: 写好的一段（例如「23:00–07:00」）
     Limits:
       type: object
       required: [profile_max_chars, display_name_max_chars, terminal_name_max_chars, page_size, attachment_max_bytes,
-        calendar_sync_days_back, calendar_sync_days_ahead, calendar_list_days, receipt_keep_days, receipt_max_images]
+        calendar_sync_days_back, calendar_sync_days_ahead, calendar_list_days, receipt_keep_days, receipt_max_images,
+        message_max_chars, note_max_chars]
       properties:
+        message_max_chars:
+          type: integer
+          description: 打字一句最多几个字（和 MessageSend.text 的 maxLength 一样）
+        note_max_chars:
+          type: integer
+          description: 记住的一条最多几个字（NoteUpdate.content）
+        expense_keep_deleted_days:
+          type: integer
+          nullable: true
+          description: 删掉的账目（和从账目里去掉的图）这么多天内能找回，之后彻底删掉；null = 一直留着，或者没开记账
         attachment_max_bytes:
           type: integer
           description: 上传的一张图片最多多少字节
@@ -3263,8 +3572,11 @@ components:
           type: object
           nullable: true
           description: 管理员才有
-          required: [pending_terminals, pending_accounts]
+          required: [pending_terminals, pending_accounts, overdue_erasures]
           properties:
+            overdue_erasures:
+              type: integer
+              description: 有几个账号到期了、连着几天没彻底删成（详情在 listAccounts 的 erasure_note）；平常是 0
             pending_terminals:
               type: integer
             pending_accounts:
@@ -3518,8 +3830,13 @@ components:
           default: false
     TurnPage:
       type: object
-      required: [turns, next_before]
+      required: [turns, next_before, answering]
       properties:
+        answering:
+          type: boolean
+          description: |
+            这条对话现在有一轮正在答（App 里打的、家里说的都算）：重新打开页面时显示「正在答」，隔一会儿带 `after` 再读。
+            false 时，主人刚说的一句要是还不在记录里，就是没收到
         turns:
           type: array
           items:
@@ -3568,6 +3885,19 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ReplyBlock'
+        ending:
+          nullable: true
+          description: 这一轮怎么结束的；null = 不知道（0.27.0 之前的）。不认识的值当成 null
+          allOf:
+            - $ref: '#/components/schemas/TurnEnding'
+        ending_note:
+          type: string
+          nullable: true
+          description: 没说完时给人看的一句（例如「停下了，没有说完」），放在这一轮的最后；说完的、不知道的、incomplete（回答的最后已经写明）是 null
+    TurnEnding:
+      type: string
+      description: completed = 说完了；stopped = 被打断、主人停下的；failed = 出错了；incomplete = 到了输出上限，没说完。以后可能加新的值
+      x-extensible-enum: [completed, stopped, failed, incomplete]
     TurnTerminal:
       type: object
       required: [terminal_id]
@@ -3580,8 +3910,10 @@ components:
           description: 现在的名字；已经移除的终端是 null
     ReplyBlockType:
       type: string
-      description: text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）
-      enum: [text, tool, research, confirmation]
+      description: |
+        text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）；
+        change = 改动的卡片（只给在 `blocks` 里写了 change 的）
+      enum: [text, tool, research, confirmation, change]
     ReplyBlock:
       type: object
       required: [type]
@@ -3601,6 +3933,11 @@ components:
           $ref: '#/components/schemas/ResearchCard'
         confirmation:
           $ref: '#/components/schemas/ConfirmationCard'
+        change:
+          $ref: '#/components/schemas/Change'
+        placeholder:
+          type: boolean
+          description: type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它
     ResearchCard:
       type: object
       description: 派出去的后台调查（进度和结论用 getResearchTask 取）
@@ -3614,20 +3951,253 @@ components:
     ConfirmationCard:
       type: object
       description: 一次要主人确认的操作（会删掉或改掉东西）：主人在卡片上点确认 / 取消（decideConfirmation）
-      required: [action_id, label, expires_at, open]
+      required: [action_id, label, source, state, state_label, reason, can_retry, items, items_note, expires_at, open]
       properties:
         action_id:
           type: string
         label:
           type: string
-          description: 要做什么（给人看的，按 Accept-Language，例如「删除日程」）；具体是哪一个在回答的文字里
+          description: 要做什么（给人看的，按 Accept-Language，例如「删除日程」）；动的是哪几条在 items 里
+        source:
+          type: string
+          nullable: true
+          description: 在哪提出的：terminal = 家里的终端上说的，app = App、网页里打的；null = 不知道（以前的）。家里提出的在这里也能点。不认识的值当成 null
+          x-extensible-enum: [terminal, app]
+        state:
+          $ref: '#/components/schemas/ConfirmationState'
+        state_label:
+          type: string
+          description: 现在怎样，写好的（例如「等你确认」「已确认」「过期了，没有做」）
+        reason:
+          type: string
+          nullable: true
+          description: 为什么没做成、或者结果不确定，写好的一句；没有特别的原因是 null
+        can_retry:
+          type: boolean
+          description: 过期了，能用同样的内容再来一次（retryConfirmation）
+        items:
+          type: array
+          description: 要动哪几条、改成什么，由服务端从现在的数据里取，不是模型转述的。家里提出的念的也是它。内容清掉以后是空的（见 items_note）
+          items:
+            $ref: '#/components/schemas/ConfirmationItem'
+        items_note:
+          type: string
+          nullable: true
+          description: 内容清掉了时的一句说明（处理完满 30 天只留结果）；平常是 null
         expires_at:
           type: string
           format: date-time
           description: 过了这个时间没确认就作废
         open:
           type: boolean
-          description: 现在还能点（还在等确认、没过期）；false = 已经确认、取消或过期了
+          description: 现在还能点（还在等确认、没过期）；false = 已经确认、取消或过期了。能不能点只看它
+    ConfirmationState:
+      type: string
+      description: |
+        open = 等主人确认；confirmed = 确认了、做了（`reason` 不为空 = 没等到结果）；cancelled = 取消、作废了；expired = 过期了，没有做；
+        failed = 确认了，没做成；unknown = 很早以前的，不知道结果。以后可能加新的值，不认识的按 open 是 false 显示
+      x-extensible-enum: [open, confirmed, cancelled, expired, failed, unknown]
+    ConfirmationItem:
+      type: object
+      description: 要动的一条，或者要改的一项。都是写好的字，直接显示（只有一行，太长的截短并写明）
+      required: [label, detail, before, after]
+      properties:
+        label:
+          type: string
+          description: 标题（哪条日程、哪笔账、记住的内容），或者改的是哪一项（例如「时间」）
+        detail:
+          type: string
+          nullable: true
+          description: 时间、金额、动到哪几次这类一行说明
+        before:
+          type: string
+          nullable: true
+          description: 要改的一项：改之前；null = 原来没有
+        after:
+          type: string
+          nullable: true
+          description: 要改的一项：改之后；null = 去掉
+    ChangeKind:
+      type: string
+      description: 改的是哪一类：event 日程、reminder 提醒、expense 账目、memory 记住的事。以后可能加新的值（那时要在 `blocks`、`kind` 里写明才给）
+      x-extensible-enum: [event, reminder, expense, memory]
+    ChangeAction:
+      type: string
+      description: 做了什么：created 新增、updated 改、deleted 删、restored 找回。以后可能加新的值
+      x-extensible-enum: [created, updated, deleted, restored]
+    ChangeScope:
+      type: string
+      description: 重复的日程、提醒动到哪：this 只这一次、future 这一次和以后、all 整个系列。以后可能加新的值
+      x-extensible-enum: [this, future, all]
+    ChangeState:
+      type: string
+      description: |
+        现在和这次改完相比怎样：current = 还是这次改完的样子（删除的：还没找回）；changed = 之后又动过；deleted = 后来删掉了；
+        undone = 撤销了（或者又改回了原来的样子）；unknown = 现在看不到（这一块关着、记录没有了）。以后可能加新的值
+      x-extensible-enum: [current, changed, deleted, undone, unknown]
+    Change:
+      type: object
+      description: |
+        一次改动（卡片、最近的改动用的是同一个）。`item`、`state`、`undo` 都是取的时候现算的：旧对话里的卡片显示的是现在的样子；
+        `fields`、`conflicts` 是当时的，以后不变。
+      required: [change_id, at, kind, action, scope, title, state, state_note, item, before, fields, conflicts, conflicts_note, undo, unavailable]
+      properties:
+        change_id:
+          type: string
+        at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 什么时候改的；unknown 的是 null
+        kind:
+          $ref: '#/components/schemas/ChangeKind'
+        action:
+          $ref: '#/components/schemas/ChangeAction'
+        scope:
+          nullable: true
+          description: 重复的日程、提醒才有
+          allOf:
+            - $ref: '#/components/schemas/ChangeScope'
+        title:
+          type: string
+          description: 卡片的标题（例如「改了日程」「记了一笔账」）
+        state:
+          $ref: '#/components/schemas/ChangeState'
+        state_note:
+          type: string
+          nullable: true
+          description: 现在怎样，写好的一句（例如「之后又改过」「已经撤销了」）；还是这次改完的样子时是 null
+        item:
+          nullable: true
+          description: 动到的那一条现在的样子；现在没有了的（删掉、撤销了新增）是没有之前最后的样子。彻底删掉了、看不到的是 null
+          allOf:
+            - $ref: '#/components/schemas/ChangeItem'
+        before:
+          nullable: true
+          description: 改之前的样子；只有 updated 有
+          allOf:
+            - $ref: '#/components/schemas/ChangeItem'
+        fields:
+          type: array
+          description: 改了哪几项（updated 才有）：每一项改之前、改之后，写好的，直接显示「旧的 → 新的」
+          items:
+            $ref: '#/components/schemas/ChangeField'
+        conflicts:
+          type: array
+          description: 记、改的时候时间撞上的日程，最多 3 条（全天的、提醒不算）
+          items:
+            $ref: '#/components/schemas/ChangeConflict'
+        conflicts_note:
+          type: string
+          nullable: true
+          description: 撞车的一句说明，放在 conflicts 前面；没撞的是 null
+        undo:
+          $ref: '#/components/schemas/ChangeUndo'
+        unavailable:
+          type: boolean
+          description: true = 存它的库现在打不开，内容不知道，也撤不了；`kind`、`action`、`title` 照样有
+    ChangeItem:
+      type: object
+      description: |
+        动到的那一条。`label`、`detail` 写好了，直接显示；要点进去、要按设备时区显示的用下面的原样（按 kind 只有一项）
+      required: [label, detail]
+      properties:
+        label:
+          type: string
+          description: 标题：日程的标题、提醒的话、店名、记住的内容（只有一行，太长的截短并写明）
+        detail:
+          type: string
+          nullable: true
+          description: 时间、重复的动到哪、金额这类一行说明
+        alerts:
+          type: string
+          nullable: true
+          description: 只有日程有：什么时候提醒，写好的（例如「提前 1 小时」「前一天 20:00」「不提醒」）。主人没说、按默认补的也写在这里
+        occurrence:
+          description: kind = event、reminder：日程和这一次的开始、结束；动整个系列的是接下来的一次
+          allOf:
+            - $ref: '#/components/schemas/Occurrence'
+        expense:
+          $ref: '#/components/schemas/Expense'
+        note:
+          $ref: '#/components/schemas/Note'
+    ChangeField:
+      type: object
+      required: [label, before, after]
+      properties:
+        label:
+          type: string
+          description: 哪一项（例如「时间」「地点」「金额」）
+        before:
+          type: string
+          nullable: true
+          description: 改之前；null = 原来没有
+        after:
+          type: string
+          nullable: true
+          description: 改之后；null = 去掉了
+    ChangeConflict:
+      type: object
+      required: [event_id, title, start, end, calendar_name, text]
+      properties:
+        event_id:
+          type: string
+        title:
+          type: string
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        calendar_name:
+          type: string
+          nullable: true
+          description: 从哪个系统日历同步进来的；haro 自己的是 null
+        text:
+          type: string
+          description: 写好的一行：标题和时间
+    ChangeUndo:
+      type: object
+      description: 能不能撤销、找回。两个都是 false 时 `reason` 写明原因
+      required: [available, redo_available, until, until_note, reason]
+      properties:
+        available:
+          type: boolean
+          description: 现在能撤销（undoChange）
+        redo_available:
+          type: boolean
+          description: 撤销了，能再找回来（redoChange）
+        until:
+          type: string
+          format: date-time
+          nullable: true
+          description: 最晚到什么时候；有期限的才给（现在只有删掉的账目），null = 不限
+        until_note:
+          type: string
+          nullable: true
+          description: 写好的期限（例如「1月22日前能找回」）
+        reason:
+          type: string
+          nullable: true
+          description: 为什么撤不了、找不回来
+    ChangePage:
+      type: object
+      required: [changes, next_before, unavailable]
+      properties:
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Change'
+        next_before:
+          type: string
+          nullable: true
+          description: 再往前翻时带的 before；null = 到头了
+        unavailable:
+          type: array
+          description: 现在用不了、没列出来的几块（和 Overview.unavailable 同一个清单）；平常是空的
+          items:
+            $ref: '#/components/schemas/UnavailableFeature'
     MessageSend:
       type: object
       required: [text]
@@ -3650,8 +4220,8 @@ components:
           enum: [confirm, cancel]
     ChatEventType:
       type: string
-      description: started → 若干 text / tool_started / tool_finished / research / confirmation（按发生的顺序）→ done 或 failed
-      enum: [started, text, tool_started, tool_finished, research, confirmation, done, failed]
+      description: started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ done 或 failed
+      enum: [started, text, tool_started, tool_finished, research, confirmation, change, done, failed]
     ChatEvent:
       type: object
       required: [type]
@@ -3674,12 +4244,16 @@ components:
           $ref: '#/components/schemas/ResearchCard'
         confirmation:
           $ref: '#/components/schemas/ConfirmationCard'
+        change:
+          $ref: '#/components/schemas/Change'
         status:
           type: string
           enum: [completed, incomplete, cancelled]
-          description: done：怎么结束的（incomplete = 到了输出上限等没说完）
+          description: done：怎么结束的（incomplete = 到了输出上限，没说完）
         code:
-          $ref: '#/components/schemas/ErrorCode'
+          type: string
+          description: failed：错误码（和 ErrorCode 同样的写法）；以后可能加新的值，不认识的照样显示 message
+          x-extensible-enum: [generation_failed, internal]
         message:
           type: string
           description: failed：给人看的说明（按 Accept-Language）；code 是 generation_failed（模型出错）或 internal
@@ -3766,8 +4340,10 @@ components:
           maxLength: 500
     NoteList:
       type: object
-      required: [notes, total, next_before, forgotten]
+      required: [notes, total, next_before, forgotten, resident_usage]
       properties:
+        resident_usage:
+          $ref: '#/components/schemas/ResidentUsage'
         notes:
           type: array
           items:
@@ -3785,10 +4361,53 @@ components:
           description: 最近忘掉的（找回用；不随 before 变，每页都一样）
           items:
             $ref: '#/components/schemas/Note'
+    ResidentUsage:
+      type: object
+      description: 每次说话都带着的那几条占了多少位置
+      required: [used_chars, max_chars, left_out, note]
+      properties:
+        used_chars:
+          type: integer
+        max_chars:
+          type: integer
+        left_out:
+          type: array
+          description: 放不下、现在没带上的（note_id）
+          items:
+            type: integer
+            format: int64
+        note:
+          type: string
+          nullable: true
+          description: 有放不下的时候的一句说明；平常是 null
+    NoteUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 改完以后的整条
+        essential:
+          type: boolean
+        resident:
+          type: boolean
     Note:
       type: object
-      required: [note_id, content, resident, created_at, forgotten_at]
+      required: [note_id, content, resident, essential, created_at, updated_at, forgotten_at]
       properties:
+        essential:
+          type: boolean
+          description: 永远带着（忌口、过敏、怎么称呼）：排在最前，一般的给它让位
+        updated_at:
+          type: string
+          format: date-time
+          description: 最近一次改；没改过的和 created_at 一样
+        notice:
+          type: string
+          nullable: true
+          description: 只有 updateNote 的回答里可能有：要告诉主人的一句（放不下了、给它让出了几条）
         note_id:
           type: integer
           format: int64
@@ -3796,7 +4415,7 @@ components:
           type: string
         resident:
           type: boolean
-          description: 常驻：主人明说要记住的，每轮都带给 haro
+          description: 常驻：每次说话都带给 haro（放得下的话，见 NoteList.resident_usage）；不是的用到时按意思找
         created_at:
           type: string
           format: date-time
@@ -4168,3 +4787,12 @@ components:
           format: date-time
           nullable: true
           description: 软删除后彻底删掉的时间（30 天后）；没删除时为 null
+        erasure_overdue_since:
+          type: string
+          format: date-time
+          nullable: true
+          description: 到期了、连着几天没彻底删成：从什么时候起；平常是 null。每天会接着试
+        erasure_note:
+          type: string
+          nullable: true
+          description: 写好的一句：从什么时候起、卡在哪几处（按 Accept-Language）；erasure_overdue_since 是 null 时也是 null

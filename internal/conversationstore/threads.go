@@ -106,22 +106,38 @@ func lastAnswer(data string) string {
 
 // SetThreadTitle 给一条对话起标题。
 func (s *SQLiteStore) SetThreadTitle(ctx context.Context, person, id, title string) error {
-	return s.updateThread(ctx, `UPDATE threads SET title = ? WHERE person = ? AND thread = ?`, title, person, id)
+	return updateThread(ctx, s.db, `UPDATE threads SET title = ? WHERE person = ? AND thread = ?`, title, person, id)
 }
 
-// DeleteThread 删一条对话（软删除：能恢复）。
+// DeleteThread 删一条对话（软删除：能恢复），里面还在等确认的操作一起作废（恢复以后也不再等）。
 func (s *SQLiteStore) DeleteThread(ctx context.Context, person, id string, now time.Time) error {
-	return s.updateThread(ctx, `UPDATE threads SET deleted_at = ? WHERE person = ? AND thread = ? AND deleted_at IS NULL`,
-		now.Unix(), person, id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := updateThread(ctx, tx, `UPDATE threads SET deleted_at = ? WHERE person = ? AND thread = ? AND deleted_at IS NULL`,
+		now.Unix(), person, id); err != nil {
+		return err
+	}
+	if err := cancelThreadConfirmations(ctx, tx, person, id, now); err != nil {
+		return fmt.Errorf("作废这条对话里等确认的操作: %w", err)
+	}
+	return tx.Commit()
 }
 
 // RestoreThread 恢复删了的对话。
 func (s *SQLiteStore) RestoreThread(ctx context.Context, person, id string) error {
-	return s.updateThread(ctx, `UPDATE threads SET deleted_at = NULL WHERE person = ? AND thread = ? AND deleted_at IS NOT NULL`, person, id)
+	return updateThread(ctx, s.db, `UPDATE threads SET deleted_at = NULL WHERE person = ? AND thread = ? AND deleted_at IS NOT NULL`, person, id)
 }
 
-func (s *SQLiteStore) updateThread(ctx context.Context, query string, args ...any) error {
-	result, err := s.db.ExecContext(ctx, query, args...)
+// executor 是库或者一个事务。
+type executor interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func updateThread(ctx context.Context, db executor, query string, args ...any) error {
+	result, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("改对话: %w", err)
 	}
@@ -138,11 +154,12 @@ type RecordedTurn struct {
 	Messages []brain.ChatMessage
 	// Via、TerminalID：从哪来、哪台终端（见 brain.ConversationTurn）
 	Via, TerminalID string
+	Ending          brain.TurnEnding // 怎么结束的；空 = 不知道
 }
 
 // ThreadTurns 往前翻一条对话的完整记录：编号小于 before 的最近 limit 轮（before 为 0 = 从最新的开始），旧的在前。
 func (s *SQLiteStore) ThreadTurns(ctx context.Context, person, thread string, before int64, limit int) ([]RecordedTurn, error) {
-	query := `SELECT seq, at, messages, via, terminal_id FROM transcript WHERE person = ? AND thread = ?`
+	query := recordedTurnsQuery + ` WHERE person = ? AND thread = ?`
 	args := []any{person, thread}
 	if before > 0 {
 		query += ` AND seq < ?`
@@ -155,11 +172,14 @@ func (s *SQLiteStore) ThreadTurns(ctx context.Context, person, thread string, be
 
 // ThreadTurnsAfter 是一条对话里编号大于 after 的最早 limit 轮（旧的在前）：看有没有新的一轮。
 func (s *SQLiteStore) ThreadTurnsAfter(ctx context.Context, person, thread string, after int64, limit int) ([]RecordedTurn, error) {
-	return s.recordedTurns(ctx, person, `SELECT seq, at, messages, via, terminal_id FROM transcript WHERE person = ? AND thread = ? AND seq > ?
+	return s.recordedTurns(ctx, person, recordedTurnsQuery+` WHERE person = ? AND thread = ? AND seq > ?
 		ORDER BY seq LIMIT ?`, person, thread, after, limit)
 }
 
-// recordedTurns 读 query 查出的几轮（列：seq, at, messages, via, terminal_id），照查出的顺序。
+// recordedTurnsQuery 是 recordedTurns 要的那几列。
+const recordedTurnsQuery = `SELECT seq, at, messages, via, terminal_id, ending FROM transcript`
+
+// recordedTurns 读 query 查出的几轮（用 recordedTurnsQuery 开头），照查出的顺序。
 func (s *SQLiteStore) recordedTurns(ctx context.Context, person, query string, args ...any) ([]RecordedTurn, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -171,7 +191,7 @@ func (s *SQLiteStore) recordedTurns(ctx context.Context, person, query string, a
 		var turn RecordedTurn
 		var at sql.NullInt64
 		var data string
-		if err := rows.Scan(&turn.Seq, &at, &data, &turn.Via, &turn.TerminalID); err != nil {
+		if err := rows.Scan(&turn.Seq, &at, &data, &turn.Via, &turn.TerminalID, &turn.Ending); err != nil {
 			return nil, fmt.Errorf("读对话记录: %w", err)
 		}
 		if at.Valid {

@@ -1,6 +1,6 @@
 "use client";
 
-// 设置与关于：名字、默认货币（后端校验）、外观（这台浏览器自己的）、版本（服务端、接口、网页）、登出。
+// 设置与关于：名字、默认货币（后端校验）、外观（这台浏览器自己的）、安静时段（服务端定的，只看）、版本（服务端、接口、网页）、登出。
 import { LogOut } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
@@ -89,6 +89,12 @@ export default function SettingsPage() {
         />
         <p className="cap mt-2.5">{t("settings.appearanceHint")}</p>
       </Card>
+      {config && (
+        <Card title={t("settings.quietHours")}>
+          <div className="num">{config.quiet_hours ? `${config.quiet_hours.label}（${config.quiet_hours.time_zone}）` : t("settings.quietHoursOff")}</div>
+          <p className="cap mt-1.5">{t(config.quiet_hours ? "settings.quietHoursHint" : "settings.quietHoursOffHint")}</p>
+        </Card>
+      )}
       <Card title={t("settings.about")}>
         <KV>
           <KVRow label={t("settings.serverVersion")}>

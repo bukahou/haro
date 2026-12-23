@@ -102,6 +102,11 @@ func (s *Session) toolboxSpecs() []ToolSpec {
 	return specs
 }
 
+// hasOutsideDescriptions 判断这一轮交给模型的工具里有没有说明是别人写的。
+func (s *Session) hasOutsideDescriptions() bool {
+	return slices.ContainsFunc(s.toolboxSpecs(), func(spec ToolSpec) bool { return spec.OutsideDescription })
+}
+
 // useConnectorsOf 定这一轮给不给按人的工具（连接器的工具、按人补的工具说明）：verified（声纹认出是登记的人、或 App 里登录的本人）
 // 且不是访客、全家共用时给这个人的；否则不给。每一轮开始时调用（系统提示词里的工具介绍按这一轮的清单生成）。
 func (s *Session) useConnectorsOf(person string, verified bool) {
@@ -280,12 +285,17 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 	ctx, span := tracer.Start(ctx, "brain.tool")
 	defer span.End()
 	timeout := s.toolTimeout()
-	if spec, ok := s.specOf(call.Name); ok && spec.Timeout > 0 {
-		timeout = spec.Timeout
+	if spec, ok := s.specOf(call.Name); ok {
+		if spec.Timeout > 0 {
+			timeout = spec.Timeout
+		}
+		if spec.Outside == OutsideAlways { // 出错时的说明也可能是对方写的：不等结果
+			record.guard.noteOutside()
+		}
 	}
 	person := s.currentConversation().Person()
-	ctx = WithTranscript(ctx, record.transcript)
-	ctx, cancel := context.WithTimeout(WithDeliveries(WithVoiceVerified(WithSpeaker(ctx, person), record.voiceVerified), record), timeout)
+	ctx = WithLanguage(WithTranscript(ctx, record.transcript), s.currentLanguage())
+	ctx, cancel := context.WithTimeout(WithDeliveries(WithTurnGuard(WithVoiceVerified(WithSpeaker(ctx, person), record.voiceVerified), record.guard), record), timeout)
 	defer cancel()
 	started := time.Now()
 	var result string
@@ -305,13 +315,12 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 	return result, err
 }
 
-// callTool 执行一次工具调用，返回交给模型的结果文字；出错时把错误也交给模型，让它如实告诉用户。
-func (s *Session) callTool(ctx context.Context, record *turnRecord, call ToolCall) string {
-	result, err := s.runTool(ctx, record, call)
+// toolResultText 是一次工具调用交给模型的结果文字；出错时把错误也交给模型，让它如实告诉用户。
+func toolResultText(result string, err error) string {
 	if err != nil {
 		var spoken SpokenError
 		switch {
-		case errors.As(err, &spoken): // 例如额度用完：不是暂时的，不提示重试
+		case errors.As(err, &spoken), errors.Is(err, ErrOwnerOnly): // 例如额度用完、没认出本人：不是暂时的，不提示重试
 			return toolFailedPrefix + err.Error()
 		case errors.Is(err, ErrInvalidArguments):
 			return toolFailedPrefix + err.Error() + invalidArgumentsHint

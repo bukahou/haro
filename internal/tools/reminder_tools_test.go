@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
-	"github.com/bukahou/haro/internal/reminders"
 )
 
 // nobody 是没有在线终端的开口的一方（工具的测试不到点）。
@@ -16,29 +15,14 @@ type nobody struct{}
 
 func (nobody) Announce(brain.Announcement) bool { return false }
 
+// newReminderBox 和线上一样：提醒的工具接在日历上。
 func newReminderBox(t *testing.T) *Toolbox {
 	t.Helper()
-	ctx := context.Background()
-	store, err := reminders.OpenSQLite(ctx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	now := time.Date(2026, 11, 27, 7, 0, 0, 0, time.FixedZone("JST", 9*3600))
-	scheduler := reminders.NewScheduler(store, nobody{}, reminders.SchedulerOptions{Location: now.Location(),
-		Now: func() time.Time { return now }}, quietLogger)
-	box, err := NewToolbox(ctx, quietLogger, ReminderTools(scheduler, quietLogger))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(box.Close)
-	return box
+	return newCalendarBoxAt(t, time.Date(2026, 11, 27, 7, 0, 0, 0, time.FixedZone("JST", 9*3600)))
 }
 
 // 主人（声纹认出）在说话的一轮。
-func ownerTurn() context.Context {
-	return brain.WithVoiceVerified(brain.WithSpeaker(context.Background(), "主人"), true)
-}
+func ownerTurn() context.Context { return owner(context.Background()) }
 
 // 定、查：只有声纹认出的这句能定；时间按服务端的时区写给模型，带上离到点还有多少秒；只看得到自己的。
 func TestReminderToolsSetAndList(t *testing.T) {
@@ -82,11 +66,10 @@ func TestReminderToolsCancelAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancel := map[string]any{"ids": []any{created.Reminder.ID, 99}}
-	if _, err := box.Call(ownerTurn(), brain.ToolCall{Name: CancelReminderTool, Arguments: cancel}); !errors.Is(err, brain.ErrNotConfirmed) {
+	if _, err := box.Call(brain.WithTurnGuard(ownerTurn(), nil), brain.ToolCall{Name: CancelReminderTool, Arguments: cancel}); !errors.Is(err, brain.ErrNotConfirmed) {
 		t.Fatalf("没确认不该取消：%v", err)
 	}
-	confirmed := brain.WithSpeaker(confirmedFor(CancelReminderTool), "主人")
-	cancelled, err := callJSONWith[cancelRemindersOutput](t, confirmed, box, CancelReminderTool, cancel)
+	cancelled, err := callJSONWith[cancelRemindersOutput](t, agreed(t, box, CancelReminderTool, cancel), box, CancelReminderTool, cancel)
 	if err != nil || len(cancelled.Cancelled) != 1 || len(cancelled.NotFound) != 1 || cancelled.NotFound[0] != 99 {
 		t.Fatalf("取消：%+v %v", cancelled, err)
 	}
@@ -108,11 +91,70 @@ func TestReminderToolsCancelAndRestore(t *testing.T) {
 	}
 }
 
-// 取消标成会破坏（过确认闸），定、恢复不用确认，查是只读。
+// 改提醒：时间、说的话，编号不变；重复的不带范围退回、叫模型先问主人，只改下一次的另给编号、以后的照旧；日程带的提醒叫模型去改日程。
+func TestUpdateReminder(t *testing.T) {
+	box := newReminderBox(t)
+	set := func(arguments map[string]any) reminderJSON {
+		t.Helper()
+		out, err := callJSONWith[reminderOutput](t, ownerTurn(), box, SetReminderTool, arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Reminder
+	}
+	update := func(arguments map[string]any) (reminderJSON, error) {
+		out, err := callJSONWith[reminderOutput](t, ownerTurn(), box, UpdateReminderTool, arguments)
+		return out.Reminder, err
+	}
+	water := set(map[string]any{"text": "该喝水了。", "after_seconds": 600})
+	if later, err := update(map[string]any{"id": water.ID, "after_seconds": 1800}); err != nil || later.ID != water.ID || later.NextAt != "2026-11-27T07:30:00+09:00" || later.Text != water.Text {
+		t.Errorf("推到半小时后：%+v %v", later, err)
+	}
+	if renamed, err := update(map[string]any{"id": water.ID, "text": "该喝药了。"}); err != nil || renamed.Text != "该喝药了。" || renamed.NextAt != "2026-11-27T07:30:00+09:00" {
+		t.Errorf("只改说的话：%+v %v", renamed, err)
+	}
+	pills := set(map[string]any{"text": "该吃药了。", "at": "2026-11-27T08:00:00+09:00", "rrule": "FREQ=DAILY"})
+	nine := map[string]any{"id": pills.ID, "at": "2026-11-27T09:00:00+09:00"}
+	if _, err := update(nine); !errors.Is(err, brain.ErrInvalidArguments) || !strings.Contains(err.Error(), "先问他") {
+		t.Errorf("没说只改下一次还是以后都改：%v", err)
+	}
+	nine["scope"] = "this"
+	once, err := update(nine)
+	if err != nil || once.ID == pills.ID || once.NextAt != "2026-11-27T09:00:00+09:00" || once.RRule != "" {
+		t.Errorf("只改下一次：%+v %v", once, err)
+	}
+	if every, err := update(map[string]any{"id": pills.ID, "scope": "all", "at": "2026-11-28T10:00:00+09:00"}); err != nil || every.ID != pills.ID ||
+		every.NextAt != "2026-11-28T10:00:00+09:00" || every.RRule != "FREQ=DAILY" {
+		t.Errorf("以后都改到十点（今天那次已经单独改过，不回来）：%+v %v", every, err)
+	}
+	if _, err := callJSONWith[calendarEventOutput](t, ownerTurn(), box, AddCalendarEventTool, map[string]any{"title": "看牙医", "start": "2026-11-30T15:00:00+09:00"}); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := callJSONWith[reminderListOutput](t, ownerTurn(), box, ListRemindersTool, map[string]any{})
+	if err != nil || len(listed.Reminders) != 4 || listed.Reminders[3].EventID == "" || listed.Reminders[0].EventID != "" {
+		t.Fatalf("日程带的标出是哪条日程，语音定的不标：%+v %v", listed.Reminders, err)
+	}
+	for name, c := range map[string]struct {
+		arguments map[string]any
+		want      string
+	}{
+		"日程带的提醒": {map[string]any{"id": listed.Reminders[3].ID, "at": "2026-11-30T10:00:00+09:00"}, UpdateCalendarEventTool},
+		"没有的编号":  {map[string]any{"id": 99, "text": "x"}, ListRemindersTool},
+		"没说改什么":  {map[string]any{"id": water.ID}, "没有填"},
+		"时间过了":   {map[string]any{"id": water.ID, "at": "2026-11-27T06:00:00+09:00"}, "已经过了"},
+		"两种时间都给": {map[string]any{"id": water.ID, "at": "2026-11-27T09:00:00+09:00", "after_seconds": 60}, "只能填一个"},
+	} {
+		if _, err := update(c.arguments); !errors.Is(err, brain.ErrInvalidArguments) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s：%v", name, err)
+		}
+	}
+}
+
+// 取消、改标成有时要先问主人，定、恢复不用确认，查是只读。
 func TestReminderToolAnnotations(t *testing.T) {
 	needs := confirmations(newReminderBox(t))
 	for name, want := range map[string]bool{SetReminderTool: false, ListRemindersTool: false, CancelReminderTool: true,
-		RestoreReminderTool: false} {
+		RestoreReminderTool: false, UpdateReminderTool: true, UpdateCalendarEventTool: true} {
 		if got, ok := needs[name]; !ok || got != want {
 			t.Errorf("%s 要不要确认：%v（有没有这个工具：%v），应为 %v", name, got, ok, want)
 		}

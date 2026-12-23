@@ -377,16 +377,24 @@ func TestExpenseImagesOverHTTP(t *testing.T) {
 	}
 }
 
-// 每个固定的分类、每种失败原因都有文字（名字只在 texts.json 里；loadTexts 守着每种语言都有默认语言的每一项）。
+// 每个固定的分类、每种失败原因都有文字（分类的名字只在大脑那份固定的话里，三种语言都要有；loadTexts 守着每种语言都有默认语言的每一项）。
 func TestBuiltinCategoryNames(t *testing.T) {
 	loaded, err := loadTexts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := []string{"expense_category.deleted", "expense_category.none", "conversion_missing"}
-	for _, key := range expenses.BuiltinCategories {
-		keys = append(keys, "expense_category."+key)
+	phrases, err := brain.LoadPhrases("")
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, key := range append([]string{"deleted", "none"}, expenses.BuiltinCategories...) {
+		for language := range phrases.Languages {
+			if phrases.Say(language, brain.PhraseExpenseCategory+key, nil) == "" {
+				t.Errorf("%s 没有分类 %s 的名字", language, key)
+			}
+		}
+	}
+	keys := []string{"conversion_missing"}
 	for _, failure := range []string{expenses.FailureUnreadable, expenses.FailureUnavailable} {
 		keys = append(keys, "receipt_failure."+failure)
 	}

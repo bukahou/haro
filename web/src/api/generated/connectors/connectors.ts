@@ -12,12 +12,14 @@
  * - 时间：ISO 8601、UTC；App 按设备时区显示。
  * - 金额：`Money`（数值是十进制字符串 + ISO 4217 币种）；汇总类是 `MoneyTotal`（换成默认货币，带换算提示）。
  * - 业务参数（各种上限、可选项）由 `/api/v1/client-config` 下发，App 不写死。
+ * - 写好的字（`title`、`detail`、`reason`、`*_note`、`*_label` 这些）按 `Accept-Language`，直接显示，不用自己拼；里面的时间按服务端的时区（家里的）写。
+ *   要按设备时区显示的，用旁边的原值（例如 `ChangeItem.occurrence.start`）。
  * - 以后会加值的清单写成 `type: string` + `x-extensible-enum`（现在有的值）：客户端按字符串读，不认识的忽略。
  * - App 请求时用 `User-Agent` 带上 App 的版本（例如 `haro-ios/1.0.0`）。
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.26.0
+ * OpenAPI spec version: 0.27.0
  */
 import type {
   ClientMetadataDocument,
@@ -53,7 +55,7 @@ export const listConnectors = (
  * `preset`、`url` 正好给一个。要授权的服务：返回 `authorize_url`，App 用系统的网页登录框（回调 scheme `haro`）、网页版在当前页打开它，
  * 主人在对方那里登录、同意后跳回 `finishConnectorAuthorization`，再跳回发起的一方（见那里）。不要授权的服务直接接好，不返回 `authorize_url`。
  * 填地址的服务要支持自动登记客户端（Client ID Metadata Document 或动态登记）；只认事先登记的客户端的回 422 `connector_unsupported`。
- * 同一个常用服务、同一个地址，一个账号只能加一次（409）。
+ * 同一个常用服务、同一个地址，一个账号只能加一次（409）。自己填地址（`url`）只有管理员能用，别的账号回 403 `forbidden`。
  * @summary 添加一个连接器（常用服务或填地址），返回去对方那里同意的地址
  */
 export const addConnector = (

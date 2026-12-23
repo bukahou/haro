@@ -19,6 +19,7 @@ type fakeConnectors struct {
 	mu       sync.Mutex
 	person   string
 	verified bool
+	language string
 	deadline time.Duration
 }
 
@@ -33,29 +34,29 @@ func (f *fakeConnectors) SpecsFor(person string) []brain.ToolSpec {
 func (f *fakeConnectors) CallFor(ctx context.Context, person string, _ brain.ToolCall) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.person, f.verified = person, brain.VoiceVerifiedFrom(ctx)
+	f.person, f.verified, f.language = person, brain.VoiceVerifiedFrom(ctx), brain.LanguageFrom(ctx)
 	if deadline, ok := ctx.Deadline(); ok {
 		f.deadline = time.Until(deadline)
 	}
 	return `{"threads":[{"from":"银行"}]}`, nil
 }
 
-// 打字的本人：连接器的工具和自带的一起给、系统提示词里也介绍；执行交给连接器（带着这个人、本人、工具自己的期限）。
+// 打字的本人：连接器的工具和自带的一起给、系统提示词里也介绍；执行交给连接器（带着这个人、本人、他说的语言、工具自己的期限）。
 func TestConnectorToolsInTextSession(t *testing.T) {
 	model := braintest.NewModel(t, braintest.Call("gmail_search_threads", map[string]any{}), braintest.Say("这周有一封银行来的。"))
 	connectors := &fakeConnectors{owner: "主人"}
 	session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Tools: &fakeToolbox{},
 		Connectors: connectors, Thread: "t1", TextOnly: true}, brain.Options{MaxHistoryTurn: 6, ToolTimeout: 5 * time.Second}, quiet)
 	t.Cleanup(func() { _ = session.Close() })
-	textInput(t, session, brain.TextInput{Text: "这周有没有银行来的邮件", Person: "主人", Language: "zh"})
+	textInput(t, session, brain.TextInput{Text: "今週、銀行からメールは来てる？", Person: "主人", Language: "ja"})
 	first := model.Requests()[0]
 	if !slices.Contains(first.ToolNames(), "gmail_search_threads") || !strings.Contains(first.System(), "gmail_search_threads") {
 		t.Errorf("给模型的工具：%v", first.ToolNames())
 	}
 	connectors.mu.Lock()
 	defer connectors.mu.Unlock()
-	if connectors.person != "主人" || !connectors.verified || connectors.deadline <= 5*time.Second {
-		t.Errorf("执行：%q %v %v", connectors.person, connectors.verified, connectors.deadline)
+	if connectors.person != "主人" || !connectors.verified || connectors.language != "ja" || connectors.deadline <= 5*time.Second {
+		t.Errorf("执行：%q %v %q %v", connectors.person, connectors.verified, connectors.language, connectors.deadline)
 	}
 }
 

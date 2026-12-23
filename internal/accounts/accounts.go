@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -66,6 +67,16 @@ type Account struct {
 	AppVersion      string
 	DeletionDueAt   time.Time    // 软删除后彻底删的时间；零值 = 没删
 	MonthlyCap      money.Amount // 管理员给它定的月上限；零值 = 不设（管理员自己用全局的上限）
+	// ErasureFailingSince：到期了、彻底删却没删成，从什么时候起；零值 = 没有这回事。ErasureBlockedBy 是最近一次卡在哪几处
+	ErasureFailingSince time.Time
+	ErasureBlockedBy    []BlockedPlace
+}
+
+// BlockedPlace 是彻底删账号时没删成的一处：Place 是哪一处（NamedData.Name），Closed 表示那一块的库现在关着（不是出错），
+// 库好了就能接着删。
+type BlockedPlace struct {
+	Place  string `json:"place"`
+	Closed bool   `json:"closed,omitempty"`
 }
 
 // 出错的种类（errors.Is 判断；接口按它给稳定的错误码）。
@@ -274,16 +285,17 @@ func (s *Store) UpdateProfile(ctx context.Context, id, displayName, currency str
 
 const selectAccount = `SELECT id, COALESCE(subject, ''), display_name, role, status, joined_via, default_currency, owner_person,
 	guest_person, created_at, COALESCE(last_used_at, 0), COALESCE(app_version, ''), COALESCE(deletion_due_at, 0),
-	COALESCE(monthly_cap_micros, 0), COALESCE(monthly_cap_currency, '') FROM accounts`
+	COALESCE(monthly_cap_micros, 0), COALESCE(monthly_cap_currency, ''), COALESCE(erasure_failing_since, 0), erasure_blocked_by FROM accounts`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanAccount(row rowScanner) (Account, error) {
 	var account Account
-	var created, lastUsed, deletionDue int64
+	var created, lastUsed, deletionDue, failingSince int64
+	var blockedBy string
 	err := row.Scan(&account.ID, &account.Subject, &account.DisplayName, &account.Role, &account.Status, &account.JoinedVia,
 		&account.DefaultCurrency, &account.OwnerPerson, &account.GuestPerson, &created, &lastUsed, &account.AppVersion, &deletionDue,
-		&account.MonthlyCap.Micros, &account.MonthlyCap.Currency)
+		&account.MonthlyCap.Micros, &account.MonthlyCap.Currency, &failingSince, &blockedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, ErrNotFound
 	}
@@ -296,6 +308,12 @@ func scanAccount(row rowScanner) (Account, error) {
 	}
 	if deletionDue > 0 {
 		account.DeletionDueAt = time.Unix(deletionDue, 0).UTC()
+	}
+	if failingSince > 0 {
+		account.ErasureFailingSince = time.Unix(failingSince, 0).UTC()
+	}
+	if err := json.Unmarshal([]byte(blockedBy), &account.ErasureBlockedBy); err != nil {
+		return Account{}, fmt.Errorf("账号 %s 彻底删除卡在哪几处解不开: %w", account.ID, err)
 	}
 	return account, nil
 }

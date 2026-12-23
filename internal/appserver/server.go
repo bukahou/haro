@@ -59,11 +59,14 @@ type Spending interface {
 	AccountCap(ctx context.Context, account string) (money.Amount, error)
 }
 
-// Memory 是某个人记着的事（memory.Keeper 实现）：有几条、列出（往前翻）、搜、忘掉、找回。
+// Memory 是某个人记着的事（memory.Keeper 实现）：有几条、列出（往前翻）、搜、改、忘掉、找回，每次都带着的占了多少位置。
 type Memory interface {
 	Counts(ctx context.Context, person string) (resident, notes int, err error)
 	List(ctx context.Context, person string, before int64, withForgotten bool) (memory.Listing, error)
 	Search(ctx context.Context, person, query string) ([]notes.Note, error)
+	Residents(ctx context.Context, person string) (memory.ResidentUsage, error)
+	Notes(ctx context.Context, person string, ids []int64) ([]notes.Note, error)
+	Update(ctx context.Context, person string, id int64, content *string, carry *memory.Carry) (memory.Outcome, error)
 	Forget(ctx context.Context, person string, id int64) (notes.Note, error)
 	Restore(ctx context.Context, person string, id int64) (notes.Note, error)
 }
@@ -110,6 +113,8 @@ type Options struct {
 	Terminals       Terminals        // 现在连着的终端；nil = 不知道（都当成不在线）
 	Registry        TerminalRegistry // 终端的登记和归属；nil = 没有（终端的接口回 501）
 	Chat            Chat             // 打字对话；nil = 没有（对话的接口回 501）
+	Changes         Changes          // 改动记录（每一块开着的）；nil = 一块都没有（改动的接口回 501）
+	QuietHours      *QuietHours      // 安静时段；nil = 没设
 	Backstory       Backstory        // 背景记录池；nil = 没有（那几个接口回 501）
 	Calendar        Calendar         // 日历；nil = 没有（日历的接口回 501）
 	Expenses        Expenses         // 记账；nil = 没有（记账的接口回 501）
@@ -131,6 +136,12 @@ type Options struct {
 
 	// Unavailable 是库打不开、被单独关掉的几块（对应的那个字段是 nil）：它们的接口回 503，概览里列出来
 	Unavailable []appapi.UnavailableFeature
+}
+
+// QuietHours 是每天的安静时段：从几点到几点（从 0 点起多久），按哪个时区。
+type QuietHours struct {
+	Start, End time.Duration
+	TimeZone   string // IANA 的名字
 }
 
 // Server 实现 appapi.StrictServerInterface。

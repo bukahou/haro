@@ -1,7 +1,9 @@
 package config
 
 import (
+	"cmp"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -18,4 +20,18 @@ type TimeZone struct {
 func LocalTimeZone(now time.Time) TimeZone {
 	name, _ := now.Zone()
 	return TimeZone{Name: name, Offset: now.Format("-07:00"), TZ: os.Getenv("TZ")}
+}
+
+// TimeZoneName 是进程用的时区在 IANA 里的名字（例如 Asia/Tokyo），给 App 看：TZ 设了就是它，没设时看系统的 /etc/localtime 指到哪；
+// 都不知道时是 UTC。
+func TimeZoneName() string {
+	name := strings.TrimPrefix(os.Getenv("TZ"), ":")
+	if name == "" {
+		target, _ := os.Readlink("/etc/localtime")
+		_, name, _ = strings.Cut(target, "/zoneinfo/")
+	}
+	if _, err := time.LoadLocation(name); err != nil {
+		return "UTC"
+	}
+	return cmp.Or(name, "UTC")
 }

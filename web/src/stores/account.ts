@@ -23,8 +23,13 @@ export const useAccount = create<AccountState>((set) => ({
   },
 }));
 
+// accountsToHandle 是「账号」一栏等管理员看的：等同意的，和到期了没彻底删成的。
+export function accountsToHandle(overview: Overview | null): number {
+  return overview?.admin ? overview.admin.pending_accounts + (overview.admin.overdue_erasures ?? 0) : 0;
+}
+
 export function pendingCount(overview: Overview | null): number {
-  return overview?.admin ? overview.admin.pending_accounts + overview.admin.pending_terminals : 0;
+  return overview?.admin ? accountsToHandle(overview) + overview.admin.pending_terminals : 0;
 }
 
 // 侧栏一栏上的红点：「我的」是管理员的待处理，「记账」是等主人确认或重交的小票（后端算好的数）。

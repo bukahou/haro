@@ -10,9 +10,11 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 
 import { isPlainEnter } from "@/lib/enterKey";
 import { deleteConversation, restoreConversation } from "@/api/generated/conversations/conversations";
-import type { ConfirmationCard, Conversation, ReplyBlock, ResearchCard, Turn } from "@/api/generated/model";
+import type { Change, ConfirmationCard, Conversation, ReplyBlock, ResearchCard, Turn } from "@/api/generated/model";
+import { ChangeCard } from "@/components/changes/ChangeCard";
 import { openDialog, showToast } from "@/components/overlay";
 import { Banner, Button, Spinner, Tag } from "@/components/ui";
+import { useChanges } from "@/stores/changes";
 import { useChat, type LiveBlock, type LiveTurn } from "@/stores/chat";
 import { useClientConfig } from "@/stores/clientConfig";
 import { useConversations } from "@/stores/conversations";
@@ -30,9 +32,10 @@ type Shown =
   | { type: "text"; text: string; streaming?: boolean }
   | { type: "tools"; tools: { key: string; label: string; done: boolean }[] }
   | { type: "research"; research: ResearchCard }
-  | { type: "confirmation"; confirmation: ConfirmationCard };
+  | { type: "confirmation"; confirmation: ConfirmationCard }
+  | { type: "change"; change: Change };
 
-// 记录里的回答 → 要显示的几块：连着的工具合成一组
+// 记录里的回答 → 要显示的几块：连着的工具合成一组；以后加的、这个版本不认识的块跳过
 function shownOfReply(blocks: ReplyBlock[]): Shown[] {
   const shown: Shown[] = [];
   blocks.forEach((block, index) => {
@@ -47,6 +50,8 @@ function shownOfReply(blocks: ReplyBlock[]): Shown[] {
       shown.push({ type: "research", research: block.research });
     } else if (block.type === "confirmation" && block.confirmation) {
       shown.push({ type: "confirmation", confirmation: block.confirmation });
+    } else if (block.type === "change" && block.change) {
+      shown.push({ type: "change", change: block.change });
     }
   });
   return shown;
@@ -105,7 +110,6 @@ function ToolGroup({ tools }: { tools: { key: string; label: string; done: boole
 }
 
 function ShownBlocks({ shown, conversationId, busy }: { shown: Shown[]; conversationId: string; busy: boolean }) {
-  const decide = useChat((store) => store.decide);
   return (
     <>
       {shown.map((block, index) => {
@@ -121,14 +125,9 @@ function ShownBlocks({ shown, conversationId, busy }: { shown: Shown[]; conversa
           case "research":
             return <ResearchCardView key={index} research={block.research} />;
           case "confirmation":
-            return (
-              <ConfirmationCardView
-                key={index}
-                confirmation={block.confirmation}
-                busy={busy}
-                onDecide={(confirm) => void decide(conversationId, block.confirmation.action_id, confirm)}
-              />
-            );
+            return <ConfirmationCardView key={index} confirmation={block.confirmation} conversationId={conversationId} busy={busy} />;
+          case "change":
+            return <ChangeCard key={block.change.change_id} change={block.change} />;
         }
       })}
     </>
@@ -157,27 +156,38 @@ function CopyReply({ text }: { text: string }) {
   );
 }
 
-// 流回来每一小段都会重画这一页：以前的几轮没变就不重新解析 Markdown
-const TurnView = memo(function TurnView({ turn, conversationId, busy }: { turn: Turn; conversationId: string; busy: boolean }) {
+// 流回来每一小段都会重画这一页：以前的几轮没变就不重新解析 Markdown。explained：下面已经写着出错的说明，这里不再写没答完
+export const TurnView = memo(function TurnView({ turn, conversationId, busy, explained }: { turn: Turn; conversationId: string; busy: boolean; explained: boolean }) {
   const t = useTranslations("chat");
-  const replyText = turn.reply.filter((block) => block.type === "text" && block.text).map((block) => block.text).join("\n\n");
+  const reply = turn.reply.filter((block) => !(block.placeholder && turn.ending_note)); // 没有回答时系统补的那句，和 ending_note 说的是同一件事
+  const replyText = reply.filter((block) => block.type === "text" && block.text && !block.placeholder).map((block) => block.text).join("\n\n");
   return (
     <>
       {turn.attachment && <AttachmentImage attachmentId={turn.attachment} alt={t("sentImage")} />}
       {turn.said && <div className="me-msg">{turn.said}</div>}
       {turn.said && turn.terminal?.name && <p className="cap text-right">{t("saidOn", { name: turn.terminal.name })}</p>}
-      <ShownBlocks shown={shownOfReply(turn.reply)} conversationId={conversationId} busy={busy} />
+      <ShownBlocks shown={shownOfReply(reply)} conversationId={conversationId} busy={busy} />
+      {turn.ending_note && !explained && <p className="cap">{turn.ending_note}</p>}
       {replyText && <CopyReply text={replyText} />}
     </>
   );
 });
 
+// 这一轮没顺利答完时怎么说。说一句和点卡片的说法不一样：卡片还在上面，看它就知道做成没有
+function failureText(t: ReturnType<typeof useTranslations<"chat">>, live: LiveTurn, failure: NonNullable<LiveTurn["failure"]>) {
+  const decision = live.request.kind === "decision";
+  const detail = failure.kind === "problem" ? failure.message : failure.kind === "cut" ? t("cut") : t(decision ? "decisionUnsureHint" : live.notSent ? "notFoundHint" : "unsureHint");
+  if (failure.kind === "unsure") return { title: t(live.notSent ? (decision ? "decisionNotFound" : "notFound") : "unsure"), detail };
+  return { title: t(live.notSent ? (decision ? "decisionNotSent" : "notSent") : "failed"), detail };
+}
+
 function LiveView({ live, conversationId, onResend, onDismiss }: { live: LiveTurn; conversationId: string; onResend: () => void; onDismiss: () => void }) {
   const t = useTranslations("chat");
   const said = live.request.kind === "message" ? live.request.text : t(live.request.confirm ? "card.confirm" : "card.cancel");
+  const failure = live.failure && !live.answering ? failureText(t, live, live.failure) : null;
   return (
     <>
-      {!live.settled && (
+      {live.storedSeq === null && (
         <>
           {live.imageURL && (
             <div className="me-img">
@@ -195,16 +205,16 @@ function LiveView({ live, conversationId, onResend, onDismiss }: { live: LiveTur
           <ShownBlocks shown={shownOfLive(live.blocks, live.answering)} conversationId={conversationId} busy={live.answering} />
         </>
       )}
-      {live.ending && !live.answering && <p className="cap">{t(`ending.${live.ending}`)}</p>}
-      {live.failure && !live.answering && (
+      {live.ending && !live.answering && t.has(`ending.${live.ending}`) && <p className="cap">{t(`ending.${live.ending}`)}</p>}
+      {failure && (
         <div className="max-w-[520px]">
           <Banner tone="danger" icon={AlertTriangle}>
-            <div className="b">{live.failure.kind === "unsure" ? t(live.notSent ? "notFound" : "unsure") : live.notSent ? t("notSent") : t("failed")}</div>
-            <div>{live.failure.kind === "problem" ? live.failure.message : live.failure.kind === "cut" ? t("cut") : t(live.notSent ? "notFoundHint" : "unsureHint")}</div>
+            <div className="b">{failure.title}</div>
+            <div>{failure.detail}</div>
             <div className="mt-2 flex gap-2">
               {live.notSent && (
                 <Button small onClick={onResend}>
-                  {t("resend")}
+                  {t(live.request.kind === "decision" ? "resendDecision" : "resend")}
                 </Button>
               )}
               <Button small kind="plain" onClick={onDismiss}>
@@ -371,34 +381,46 @@ function ThreadHead({ conversation, conversationId }: { conversation: Conversati
   );
 }
 
-// 停在一条对话上时，隔多久看一次别处有没有新说的
+// 停在一条对话上时，隔多久看一次别处有没有新说的；有一轮正在别处答的时候看得勤一点
 const catchUpEveryMillis = 15_000;
+const answeringEveryMillis = 4000;
 
 export function Thread({ conversationId }: { conversationId: string }) {
   const t = useTranslations("chat");
   const conversation = useConversations((state) => state.list?.find((item) => item.conversation_id === conversationId));
   const state = useChat((store) => store.threads[conversationId]);
-  const { load, loadOlder, catchUp, send, retry, stop, dismiss } = useChat.getState();
+  const { load, loadOlder, catchUp, reread, send, retry, stop, dismiss } = useChat.getState();
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true); // 在底部时，新内容进来跟着滚到底
   const olderAnchor = useRef<number | null>(null);
 
-  // 补上别处（终端、手机）新说的几轮：打开这条对话时、回到这个窗口时、停在这里时隔一会儿一次；
-  // 这边正在回答时不读（答完会自己补）
+  const answeringHere = !!state?.live?.answering;
+  const answeringElsewhere = !!state?.answering && !answeringHere;
+
+  // 打开这条对话、回到这个窗口、在别处撤销了东西时：重新读最近一页，卡片上写的是现在的样子
+  const touched = useChanges((changes) => changes.touched);
   useEffect(() => {
     const read = () => {
       const current = useChat.getState().threads[conversationId];
       if (!current?.loaded) void load(conversationId);
-      else if (document.visibilityState === "visible" && !current.live?.answering) void catchUp(conversationId);
+      else if (document.visibilityState === "visible" && !current.live?.answering) void reread(conversationId); // 这边正在回答时不读：答完会自己补
     };
     read();
-    const timer = setInterval(read, catchUpEveryMillis);
     document.addEventListener("visibilitychange", read);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", read);
-    };
-  }, [conversationId, load, catchUp]);
+    return () => document.removeEventListener("visibilitychange", read);
+  }, [conversationId, touched, load, reread]);
+
+  // 停在这里时，隔一会儿补上别处（终端、手机）新说的几轮
+  useEffect(() => {
+    const timer = setInterval(
+      () => {
+        const current = useChat.getState().threads[conversationId];
+        if (document.visibilityState === "visible" && !current?.live?.answering) void catchUp(conversationId);
+      },
+      answeringElsewhere ? answeringEveryMillis : catchUpEveryMillis,
+    );
+    return () => clearInterval(timer);
+  }, [conversationId, answeringElsewhere, catchUp]);
 
   const turns = state?.turns;
   const live = state?.live ?? null;
@@ -469,10 +491,16 @@ export function Thread({ conversationId }: { conversationId: string }) {
               <div className="sk" style={{ width: "65%" }} />
             </div>
           )}
-          {state?.loaded && !turns?.length && !live && <EmptyThread incognito={!!conversation?.incognito} />}
+          {state?.loaded && !turns?.length && !live && !answeringElsewhere && <EmptyThread incognito={!!conversation?.incognito} />}
           {turns?.map((turn) => (
-            <TurnView key={turn.seq} turn={turn} conversationId={conversationId} busy={!!live?.answering} />
+            <TurnView key={turn.seq} turn={turn} conversationId={conversationId} busy={answeringHere} explained={!!live?.failure && live.storedSeq === turn.seq} />
           ))}
+          {answeringElsewhere && (
+            <div className="tool" role="status">
+              <Spinner />
+              {t("answeringElsewhere")}
+            </div>
+          )}
           {live && (
             <LiveView
               live={live}
@@ -484,7 +512,7 @@ export function Thread({ conversationId }: { conversationId: string }) {
         </div>
       </div>
       <Composer
-        busy={!!live?.answering}
+        busy={answeringHere}
         placeholder={t("placeholder")}
         onStop={() => void stop(conversationId)}
         onSend={(text, image) => {

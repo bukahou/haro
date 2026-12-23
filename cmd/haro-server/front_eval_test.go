@@ -48,6 +48,7 @@ import (
 	"github.com/bukahou/haro/internal/agents"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
+	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/memory"
@@ -55,6 +56,7 @@ import (
 	"github.com/bukahou/haro/internal/persona"
 	"github.com/bukahou/haro/internal/pricecatalog"
 	"github.com/bukahou/haro/internal/profile"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/research"
@@ -300,6 +302,12 @@ func newFrontCaseKit(t *testing.T, ctx context.Context, shared frontShared, desk
 	notices := brain.NewNoticeHub()
 	keeper := memory.NewKeeper(store, nil, nil, shared.settings.NotesListLimit, shared.logger)
 	scheduler := reminders.NewScheduler(reminderStore, notices, reminders.SchedulerOptions{}, shared.logger)
+	events, err := calendar.OpenStore(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calendarService := calendar.NewService(events, calendarOptions(shared.settings, scheduler, nil, shared.logger))
+	scheduler.UseEvents(calendarService)
 	runCtx, cancel := context.WithCancel(ctx)
 	running := make(chan struct{})
 	go func() {
@@ -307,9 +315,11 @@ func newFrontCaseKit(t *testing.T, ctx context.Context, shared frontShared, desk
 		scheduler.Run(runCtx)
 	}()
 	meter := &frontSearchMeter{}
-	builtins := []tools.Builtin{tools.MemoryTools(keeper, time.Local, shared.logger), tools.ReminderTools(scheduler, shared.logger),
+	builtins := []tools.Builtin{tools.MemoryTools(keeper, time.Local, shared.logger),
+		tools.ReminderTools(calendar.ReminderDesk{Calendar: calendarService, Scheduler: scheduler}, shared.logger),
+		tools.CalendarTools(calendarService, scheduler.Location(), shared.logger),
 		tools.WeatherTools(shared.openMeteo, shared.forecaster, shared.home, shared.settings.WeatherGeocodingLanguage, shared.logger),
-		tools.WebSearchTools(shared.searcher, meter, shared.logger), tools.ResearchTools(desk)}
+		tools.WebSearchTools(shared.searcher, meter, shared.logger), tools.ResearchTools(desk, quiethours.Hours{})}
 	toolbox, err := tools.NewToolbox(ctx, shared.logger, builtins...)
 	if err != nil {
 		t.Fatal(err)
@@ -320,6 +330,7 @@ func newFrontCaseKit(t *testing.T, ctx context.Context, shared frontShared, desk
 			cancel()
 			<-running
 			_ = reminderStore.Close()
+			_ = events.Close()
 			if closer, ok := store.(io.Closer); ok {
 				_ = closer.Close()
 			}

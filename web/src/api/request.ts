@@ -12,7 +12,8 @@ import { rereadSession, useSession, type Login, type Tokens } from "@/auth/sessi
 import { apiBaseURL } from "./config";
 
 const requestMillis = 30_000;
-const client = axios.create({ baseURL: apiBaseURL, timeout: requestMillis });
+// 可以重复的查询参数按契约写成 blocks=change&blocks=…（axios 默认写成 blocks[]=…，服务端认不出来）
+const client = axios.create({ baseURL: apiBaseURL, timeout: requestMillis, paramsSerializer: { indexes: null } });
 
 // 上传（图片）按大小多给时间：上行每秒只有 50 KB 也传得完；一律 30 秒的话，几张大照片永远交不上
 const slowestUploadBytesPerMilli = 50;

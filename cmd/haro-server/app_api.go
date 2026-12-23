@@ -14,6 +14,7 @@ import (
 	"github.com/bukahou/haro/internal/backstory"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brainserver"
+	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/chat"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/conversationstore"
@@ -172,6 +173,12 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	if kit.calendar != nil {
 		options.Calendar = kit.calendar
+	}
+	if sources := kit.appChangeSources(); len(sources) > 0 {
+		options.Changes = changes.NewBook(sources...)
+	}
+	if quiet := settings.QuietHours; quiet.Start != quiet.End {
+		options.QuietHours = &appserver.QuietHours{Start: time.Duration(quiet.Start), End: time.Duration(quiet.End), TimeZone: config.TimeZoneName()}
 	}
 	if kit.research != nil {
 		options.Research = kit.research

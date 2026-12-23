@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -42,12 +43,24 @@ func (s *SQLiteStore) Close() error { return s.db.Close() }
 const columns = `id, person, text, rrule, starts_at, next_at, created_at, cancelled_at, spoken_at, missed_at, event_id, lead_seconds`
 
 func (s *SQLiteStore) Add(ctx context.Context, r Reminder) (Reminder, error) {
+	return add(ctx, s.db, r)
+}
+
+// complete 核对一条提醒该有的都有，要说的话去掉两头的空白。
+func (r *Reminder) complete() error {
 	r.Text = strings.TrimSpace(r.Text)
 	if r.Person == "" || r.Text == "" || r.StartsAt.IsZero() || r.NextAt.IsZero() {
-		return Reminder{}, errors.New("提醒缺少人、要说的话或时间")
+		return errors.New("提醒缺少人、要说的话或时间")
+	}
+	return nil
+}
+
+func add(ctx context.Context, db sqliteschema.Querier, r Reminder) (Reminder, error) {
+	if err := r.complete(); err != nil {
+		return Reminder{}, err
 	}
 	r.CreatedAt = time.Now().UTC().Truncate(time.Second)
-	result, err := s.db.ExecContext(ctx, `INSERT INTO reminders (person, text, rrule, starts_at, next_at, created_at, event_id, lead_seconds)
+	result, err := db.ExecContext(ctx, `INSERT INTO reminders (person, text, rrule, starts_at, next_at, created_at, event_id, lead_seconds)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, r.Person, r.Text, nullString(r.Rule), r.StartsAt.Unix(), r.NextAt.Unix(), r.CreatedAt.Unix(),
 		nullString(r.EventID), int64(r.Lead.Seconds()))
 	if err != nil {
@@ -61,7 +74,7 @@ func (s *SQLiteStore) Add(ctx context.Context, r Reminder) (Reminder, error) {
 func (s *SQLiteStore) CountActive(ctx context.Context, person string) (int, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM reminders
-		WHERE person = ? AND cancelled_at IS NULL AND next_at IS NOT NULL`, person).Scan(&count)
+		WHERE person = ? AND event_id IS NULL AND cancelled_at IS NULL AND next_at IS NOT NULL`, person).Scan(&count)
 	return count, err
 }
 
@@ -87,8 +100,8 @@ func (s *SQLiteStore) Get(ctx context.Context, person string, id int64) (Reminde
 }
 
 func (s *SQLiteStore) Cancel(ctx context.Context, person string, id int64, at time.Time) (Reminder, error) {
-	return s.change(ctx, person, id, `UPDATE reminders SET cancelled_at = ? WHERE person = ? AND id = ? AND cancelled_at IS NULL`,
-		at.Unix(), person, id)
+	return s.change(ctx, person, id, `UPDATE reminders SET cancelled_at = ? WHERE person = ? AND id = ? AND cancelled_at IS NULL
+		AND next_at IS NOT NULL`, at.Unix(), person, id)
 }
 
 func (s *SQLiteStore) Restore(ctx context.Context, person string, id int64, next time.Time) (Reminder, error) {
@@ -106,22 +119,64 @@ func (s *SQLiteStore) Armed(ctx context.Context) ([]Reminder, error) {
 	return s.query(ctx, `SELECT `+columns+` FROM reminders WHERE event_id IS NOT NULL AND cancelled_at IS NULL AND next_at IS NOT NULL ORDER BY id`)
 }
 
-// DropForEvent 去掉一条日程在用的提醒（日程改了、删了）。
-func (s *SQLiteStore) DropForEvent(ctx context.Context, eventID string) error {
+// ReplaceForEvent 实现 Store。
+func (s *SQLiteStore) ReplaceForEvent(ctx context.Context, eventID string, alerts []Reminder) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, statement := range []string{
-		`UPDATE reminders SET next_at = NULL WHERE event_id = ? AND cancelled_at IS NULL AND missed_at IS NOT NULL`,
-		`DELETE FROM reminders WHERE event_id = ? AND cancelled_at IS NULL AND missed_at IS NULL`,
-	} {
-		if _, err := tx.ExecContext(ctx, statement, eventID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE reminders SET next_at = NULL WHERE event_id = ? AND cancelled_at IS NULL AND missed_at IS NOT NULL`,
+		eventID); err != nil {
+		return err
+	}
+	kept := []int64{0}
+	for _, alert := range alerts {
+		alert.EventID = eventID
+		id, err := reuse(ctx, tx, alert)
+		if err == nil && id == 0 {
+			var added Reminder
+			added, err = add(ctx, tx, alert)
+			id = added.ID
+		}
+		if err != nil {
 			return err
 		}
+		kept = append(kept, id)
+	}
+	keptJSON, err := json.Marshal(kept)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM reminders WHERE event_id = ? AND cancelled_at IS NULL AND missed_at IS NULL
+		AND id NOT IN (SELECT value FROM json_each(?))`, eventID, string(keptJSON)); err != nil {
+		return err
 	}
 	return tx.Commit()
+}
+
+// reuse 把这条日程同一个提前量原来的那条（在用的优先，没有就用最近取消的）换成 alert 的内容，交回它的编号；以前取消过的几条跟着去掉。
+// 没有原来的返回 0。错过了、还没告诉主人的不用：那一条要留着说错过的是哪一次。
+func reuse(ctx context.Context, tx *sql.Tx, alert Reminder) (int64, error) {
+	if err := alert.complete(); err != nil {
+		return 0, err
+	}
+	lead := int64(alert.Lead.Seconds())
+	var id int64
+	err := tx.QueryRowContext(ctx, `SELECT id FROM reminders WHERE event_id = ? AND lead_seconds = ? AND (cancelled_at IS NOT NULL OR missed_at IS NULL)
+		ORDER BY cancelled_at IS NOT NULL, cancelled_at DESC, id DESC LIMIT 1`, alert.EventID, lead).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE reminders SET cancelled_at = NULL, missed_at = NULL, text = ?, rrule = NULL, starts_at = ?, next_at = ?
+		WHERE id = ?`, alert.Text, alert.StartsAt.Unix(), alert.NextAt.Unix(), id); err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM reminders WHERE event_id = ? AND lead_seconds = ? AND cancelled_at IS NOT NULL`, alert.EventID, lead)
+	return id, err
 }
 
 // Unadopted 是还没挂到日程上的在用提醒（旧的；日历启动时收编）。

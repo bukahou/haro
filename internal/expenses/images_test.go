@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/attachments"
+	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
@@ -174,8 +175,10 @@ func TestConfirmAfterImageChangeIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready := waitParsed(t, service, "主人", receipt.ID)
-	if err := service.store.confirm(ctx, receipt.ID, stale.Revision, *stale.Draft, Expense{ID: "x", Person: "主人", Merchant: "旧的",
-		Total: money.Of(100, "JPY"), SpentAt: *ready.Draft.SpentAt}); !errors.Is(err, ErrState) {
+	if err := service.record(ctx, "主人", changes.ActionCreated, "x", func(tx *sql.Tx) error {
+		return confirmReceipt(ctx, tx, receipt.ID, stale.Revision, *stale.Draft, Expense{ID: "x", Person: "主人", Merchant: "旧的",
+			Total: money.Of(100, "JPY"), SpentAt: *ready.Draft.SpentAt})
+	}); !errors.Is(err, ErrState) {
 		t.Errorf("按旧图读的草稿不能入账：%v", err)
 	}
 	if _, err := service.Confirm(ctx, "主人", receipt.ID, *ready.Draft); err != nil {
@@ -229,8 +232,8 @@ func TestExpenseImagesDoNotReparse(t *testing.T) {
 	if left, _ := service.RemoveExpenseImage(ctx, "主人", expense.ID, second.Images[1]); len(left.Images) != 0 {
 		t.Errorf("一张都不剩也行：%v", left.Images)
 	}
-	if _, err := files.Read(first.Images[0]); err == nil {
-		t.Error("去掉的图，文件跟着删")
+	if _, err := files.Read(second.Images[1]); err != nil {
+		t.Errorf("去掉的图，文件先留着（能撤销）：%v", err)
 	}
 }
 

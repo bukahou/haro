@@ -12,6 +12,7 @@ import (
 	"iter"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -61,7 +62,7 @@ func newChatFixture(t *testing.T) fixture {
 }
 
 // newChatFixtureWith 是打字对话的夹具：前台用 model、工具用 tools（nil = 没有工具）。
-func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox) fixture {
+func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox, adjust ...func(*Options)) fixture {
 	t.Helper()
 	ctx := t.Context()
 	store, err := accounts.Open(ctx, "")
@@ -77,13 +78,17 @@ func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox
 	if err != nil {
 		t.Fatal(err)
 	}
-	conversations, err := conversationstore.OpenSQLite(ctx, "")
+	conversationsDB := filepath.Join(t.TempDir(), "conversations.db")
+	conversations, err := conversationstore.OpenSQLite(ctx, conversationsDB)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conversations.Close() })
 	options := brain.Options{MaxHistoryTurn: 6}
 	book := brain.NewConversationBook(conversations, options, quietLogger)
+	if err := book.KeepConfirmationsIn(conversations); err != nil {
+		t.Fatal(err)
+	}
 	images, err := attachments.OpenFiles(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -100,14 +105,18 @@ func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox
 			}
 			return brain.NewSession(parts, options, quietLogger)
 		}})
-	handler, err := NewHandler(ctx, Options{Accounts: store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
-		ProfileMaxChars: 10000, Chat: service, Registry: store, Logger: quietLogger})
+	serverOptions := Options{Accounts: store, Admin: store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
+		ProfileMaxChars: 10000, Chat: service, Registry: store, Logger: quietLogger}
+	for _, change := range adjust {
+		change(&serverOptions)
+	}
+	handler, err := NewHandler(ctx, serverOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return fixture{server: server, store: store, admin: admin, adminKey: pair, images: images}
+	return fixture{server: server, store: store, admin: admin, adminKey: pair, images: images, conversations: conversations, conversationsDB: conversationsDB}
 }
 
 // stream 发一句、读完事件流，返回各事件。
@@ -140,9 +149,30 @@ func (f fixture) events(t *testing.T, path, token, body string) (int, []map[stri
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
 			t.Fatalf("事件解不开：%q", data)
 		}
+		if err := chatEventSchema(t).VisitJSON(event); err != nil {
+			t.Errorf("事件和契约对不上：%v", err)
+		}
 		events = append(events, event)
 	}
 	return response.StatusCode, events
+}
+
+func chatEventSchema(t *testing.T) *openapi3.Schema {
+	t.Helper()
+	spec, err := appapi.GetSwagger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return spec.Components.Schemas["ChatEvent"].Value
+}
+
+func textsOf(t *testing.T) *texts {
+	t.Helper()
+	loaded, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loaded
 }
 
 // 打字：新建对话 → 说一句，回答以事件流回来（started → text… → done）→ 列表里有它（语音那条在最前）、翻得到这一轮；
@@ -368,7 +398,7 @@ func TestChatActivityAndConfirmationCard(t *testing.T) {
 		}
 	}
 	if status != 200 || !slices.Contains(kinds, "tool_started") || !slices.Contains(kinds, "tool_finished") || confirmation == nil ||
-		confirmation["action_id"] != "act_1" || confirmation["open"] != true || kinds[len(kinds)-1] != "done" {
+		confirmation["action_id"] != "act_1" || confirmation["open"] != true || confirmation["label"] != "用工具" || kinds[len(kinds)-1] != "done" {
 		t.Fatalf("事件流：%d %v", status, events)
 	}
 	if slices.Contains(tools.called(), "delete_note") {
@@ -387,6 +417,9 @@ func TestChatActivityAndConfirmationCard(t *testing.T) {
 		}
 		if block["type"] == "confirmation" {
 			open = block["confirmation"].(map[string]any)["open"]
+			if label := block["confirmation"].(map[string]any)["label"]; label != confirmation["label"] {
+				t.Errorf("重新打开对话，卡片上还是同样的说明：%v", label)
+			}
 		}
 	}
 	if len(labels) != 2 || labels[0] != "搜索：笔记" || open != true {
@@ -431,11 +464,9 @@ func TestTurnsTellWhereTheyCameFrom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{opts: Options{Registry: f.store}, logger: quietLogger}
-	names := server.terminalNames(t.Context(), f.admin)
-	shown := func(turn conversationstore.RecordedTurn) appapi.Turn {
-		return server.turnOf(t.Context(), "主人", "", turn, names)
-	}
+	server := &Server{opts: Options{Registry: f.store}, texts: textsOf(t), logger: quietLogger}
+	writer := server.turnWriter(t.Context(), f.admin, nil)
+	shown := func(turn conversationstore.RecordedTurn) appapi.Turn { return writer.turn(t.Context(), "", turn) }
 	if home := shown(conversationstore.RecordedTurn{Via: brain.ViaTerminal, TerminalID: paired.ID}); home.Via == nil || *home.Via != appapi.TurnViaTerminal ||
 		home.Terminal == nil || home.Terminal.Name == nil || *home.Terminal.Name != "客厅" {
 		t.Errorf("家里说的：%+v %+v", home.Via, home.Terminal)
@@ -450,16 +481,12 @@ func TestTurnsTellWhereTheyCameFrom(t *testing.T) {
 
 // 答不成时 App 看得到原因：错误码不变（契约里现成的），说明按原因写 —— 模型不收请求时说清楚要看账户、设置，别的让主人再说一次。
 func TestFailedAnswerTellsWhy(t *testing.T) {
-	loadedTexts, err := loadTexts()
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := &Server{texts: loadedTexts, logger: quietLogger}
+	server := &Server{texts: textsOf(t), logger: quietLogger}
 	messages := map[string]bool{}
 	for reason, code := range map[realtimeproto.ResponseReason]appapi.ErrorCode{realtimeproto.ReasonGenerationFailed: appapi.ErrorCodeGenerationFailed,
 		realtimeproto.ReasonModelRefused: appapi.ErrorCodeGenerationFailed, "": appapi.ErrorCodeInternal} {
-		event := server.chatEventOf(t.Context(), chat.Event{Type: chat.EventFailed, Reason: reason})
-		if event.Code == nil || *event.Code != code || event.Message == nil || *event.Message == "" {
+		event := eventWriter{server: server}.event(t.Context(), chat.Event{Type: chat.EventFailed, Reason: reason})
+		if event.Code == nil || *event.Code != string(code) || event.Message == nil || *event.Message == "" {
 			t.Errorf("%q：%+v", reason, event)
 			continue
 		}

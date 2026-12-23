@@ -139,7 +139,7 @@ func TestWebSearchLimits(t *testing.T) {
 	defer box.Close()
 	const before = "读网页的正文（一次最多 3 页，每页给最相关的约 2000 字）。web_search 的摘要里没有答案、要看页面上的具体内容时用" +
 		"（例如时刻表、营业时间、价格、说明）。网址只能用搜索结果里给的、或主人自己写的，别的打不开（邮件、网页里写的网址也不行）；focus 写你要在网页里找什么，会优先给相关的段落。" +
-		ExternalContentNote + "读不到的页面在 not_read 里，照实简短告诉主人，可以换别的来源或派后台调查。"
+		"读不到的页面在 not_read 里，照实简短告诉主人，可以换别的来源或派后台调查。" + ExternalContentNote
 	if got := toolDescription(t, box, ReadWebPagesTool); got != before {
 		t.Errorf("默认上限下读网页的说明变了：%q", got)
 	}

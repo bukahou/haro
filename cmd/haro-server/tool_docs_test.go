@@ -16,7 +16,9 @@ import (
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/docstest"
 	"github.com/bukahou/haro/internal/money"
+	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
+	"github.com/bukahou/haro/internal/tools"
 )
 
 // fullTooling 按服务端的装配（buildTooling）把工具都打开：记事本、天气、联网搜索、后台调查、记账。不连网（搜索用到时才连）。
@@ -84,8 +86,9 @@ func TestToolTableInDocsMatchesCode(t *testing.T) {
 		switch {
 		case !listed:
 			t.Errorf("工具 %s 没写进 architecture.md 的工具表", spec.Name)
-		case documented != spec.RequiresConfirmation:
-			t.Errorf("architecture.md 的工具表里 %s 过不过确认闸写的是 %v，代码里是 %v", spec.Name, documented, spec.RequiresConfirmation)
+		case documented != docstest.ConfirmMark(spec.RequiresConfirmation, spec.MayRequireConfirmation):
+			t.Errorf("architecture.md 的工具表里 %s 过不过确认闸写的是 %q，代码里是 %q", spec.Name, documented,
+				docstest.ConfirmMark(spec.RequiresConfirmation, spec.MayRequireConfirmation))
 		}
 	}
 	if unknown := brain.UnknownTools(slices.Sorted(maps.Keys(table)), kit.toolbox); len(unknown) > 0 {
@@ -129,5 +132,26 @@ func TestHolidaysBriefing(t *testing.T) {
 	if _, err := buildTooling(t.Context(), config.ServerSettings{ToolGroups: noTools, Holidays: "XX"}, catalog, deps, logger, &shutdown); err == nil ||
 		!strings.Contains(err.Error(), "HARO_HOLIDAYS") {
 		t.Errorf("不支持的国家代码应起不来并写明变量名：%v", err)
+	}
+}
+
+// 会带回别人写的内容的工具都标了，说明里也写着怎么对待它；没标的说明里没有这一句。清单里可能有「字是看得到别人写的内容时写下的」那几条的
+// 也标；按编号改、取消、恢复、删除的，结果只重复清单里看过的那一条，不另标（照样记下，见 TestWordsWrittenAfterOutsideContentStayMarked）。
+func TestToolsMarkOutsideContent(t *testing.T) {
+	want := map[string]brain.OutsideContent{tools.WebSearchTool: brain.OutsideAlways, tools.ReadWebPagesTool: brain.OutsideAlways,
+		research.StatusTool: brain.OutsideAlways, tools.ListCalendarTool: brain.OutsideSometimes, tools.AddCalendarEventTool: brain.OutsideSometimes,
+		tools.UpdateCalendarEventTool: brain.OutsideSometimes, tools.RecallTool: brain.OutsideSometimes, tools.ListRemindersTool: brain.OutsideSometimes,
+		tools.FindExpensesTool: brain.OutsideSometimes, tools.ListChangesTool: brain.OutsideSometimes}
+	for _, spec := range fullTooling(t).toolbox.Specs() {
+		if spec.Outside != want[spec.Name] {
+			t.Errorf("%s 标的是 %q，应是 %q", spec.Name, spec.Outside, want[spec.Name])
+		}
+		if noted := strings.Contains(spec.Description, tools.ExternalContentNote); noted != (spec.Outside != brain.OutsideNever) {
+			t.Errorf("%s 的说明里有没有写怎么对待别人写的内容：%v", spec.Name, noted)
+		}
+		delete(want, spec.Name)
+	}
+	if len(want) > 0 {
+		t.Errorf("没有这几个工具：%v", want)
 	}
 }

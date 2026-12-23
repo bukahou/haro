@@ -60,9 +60,11 @@ type Recaller interface {
 	RecallTurns(ctx context.Context, person, query string) ([]int64, error)
 }
 
-// Actions 判断确认卡片上的那次操作还在不在等确认（brain.ConversationBook 实现）。
+// Actions 给出确认卡片上的那次操作（brain.ConversationBook 实现）。
 type Actions interface {
-	ActionOpen(person, thread, actionID string) bool
+	Confirmation(person, thread, actionID string) (brain.ConfirmationRecord, bool, error)
+	// Answering 判断这条对话现在有没有一轮正在答（家里说的也算）
+	Answering(person, thread string) bool
 }
 
 // Options 是打字对话的部件。Titler、Images、Recall、Actions 可以是 nil（不起标题 / 不收图片 / 只按文字找 / 卡片都当已失效）。
@@ -79,6 +81,8 @@ type Options struct {
 // TextSession 是答一句话的打字会话（brain.Session 实现）。
 type TextSession interface {
 	SubmitText(input brain.TextInput) error
+	// ProposeAgain 把过期的一次操作重新提出来（不答话，什么都不执行）
+	ProposeAgain(ctx context.Context, person, language, actionID string) (brain.ConfirmationRecord, error)
 	Events() <-chan realtimeproto.ServerEvent
 	Send(ctx context.Context, event realtimeproto.ClientEvent) error
 	Close() error
@@ -155,6 +159,7 @@ type Turn struct {
 	detached chan struct{}
 	detach   sync.Once
 	session  TextSession
+	ended    bool // 答完了、存好了，只剩关会话（Service.mu 管着）
 }
 
 // Events 是这一轮的事件。
@@ -231,9 +236,49 @@ func (s *Service) Decide(ctx context.Context, speaker Speaker, thread, actionID 
 	return s.start(speaker, found, input, "")
 }
 
-// ActionOpen 判断确认卡片上的那次操作还在不在等确认（没设 Actions 时都当已失效）。
-func (s *Service) ActionOpen(person, thread, actionID string) bool {
-	return s.actions != nil && s.actions.ActionOpen(person, thread, actionID)
+// Retry 把过期了的一次操作重新提出来（卡片上的「再来一次」）：什么都不执行，返回重新等确认的那次，仍要主人再点一次确认。
+// 没有这条对话、这次操作时 ErrNotFound；不能重新提出来时 brain.ErrCannotRetry。
+func (s *Service) Retry(ctx context.Context, speaker Speaker, thread, actionID, language string) (brain.ConfirmationRecord, error) {
+	found, err := s.threadOf(ctx, speaker.Owner, thread)
+	if err != nil {
+		return brain.ConfirmationRecord{}, err
+	}
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return brain.ConfirmationRecord{}, errClosing
+	}
+	s.work.Add(1)
+	s.mu.Unlock()
+	defer s.work.Done()
+	session := s.newSession(speaker, found, nil)
+	defer session.Close()
+	action, err := session.ProposeAgain(ctx, speaker.Owner, language, actionID)
+	if errors.Is(err, brain.ErrNoSuchAction) {
+		return brain.ConfirmationRecord{}, ErrNotFound
+	}
+	return action, err
+}
+
+// Confirmation 是确认卡片上的那次操作：动哪几条、现在怎样。没有（没设 Actions、很早以前的）、读不出时 ok=false：当成不能点。
+func (s *Service) Confirmation(person, thread, actionID string) (brain.ConfirmationRecord, bool) {
+	if s.actions == nil {
+		return brain.ConfirmationRecord{}, false
+	}
+	action, ok, err := s.actions.Confirmation(person, thread, actionID)
+	if err != nil {
+		s.logger.Warn("读要确认的操作出错：卡片当成不能点", "action", actionID, "err", err)
+	}
+	return action, ok && err == nil
+}
+
+// Answering 判断这条对话现在有没有一轮正在答：这里打的（从收下这一句起），和家里说的。
+func (s *Service) Answering(person, thread string) bool {
+	s.mu.Lock()
+	turn, typed := s.running[turnKey{person: person, thread: thread}]
+	typed = typed && !turn.ended
+	s.mu.Unlock()
+	return typed || s.actions != nil && s.actions.Answering(person, thread)
 }
 
 // start 开一个打字会话答这一句（同一条对话同时只答一句）。said 是起标题用的主人原话（点卡片的没有）。
@@ -289,6 +334,9 @@ func (s *Service) pump(key turnKey, turn *Turn) {
 			answer.WriteString(e.Delta)
 			turn.emit(Event{Type: EventText, Text: e.Delta})
 		case realtimeproto.ResponseDone:
+			s.mu.Lock()
+			turn.ended = true // 先记下再告诉 App：它收到结束就来读记录，不能还说正在答
+			s.mu.Unlock()
 			if e.Status == realtimeproto.StatusFailed {
 				turn.emit(Event{Type: EventFailed, Reason: e.Reason})
 			} else {

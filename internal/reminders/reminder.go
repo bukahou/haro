@@ -29,6 +29,19 @@ type Reminder struct {
 	// EventID：属于日历里的哪条日程（这种提醒没有 Rule，下一次到点问日历）；空 = 还没收编的旧提醒
 	EventID string
 	Lead    time.Duration // 比日程开始提前多久
+	// OfEvent：是一条普通日程带的提醒，不是语音定的那种（要改去改那条日程）。日历列提醒时填
+	OfEvent bool
+	// FromOutside：要说的话是模型看得到别人写的内容时写下的（记在日程上，见 calendar.Event.FromOutside）。日历交回提醒时填
+	FromOutside bool
+}
+
+// Edit 是改一条提醒的其中几项：nil、零值 = 不动。
+type Edit struct {
+	Text *string
+	At   time.Time // 下一次改到什么时候响
+	Rule *string   // 空串 = 不再重复
+	// FromOutside：见 Reminder.FromOutside；只看这次给的 Text
+	FromOutside bool
 }
 
 // Repeats 表示这是重复的提醒。
@@ -45,7 +58,7 @@ const (
 	// CatchUpWindow：到点时说不出来（服务端重启、终端断线）的提醒，这么久以内补说，更晚的只告诉主人错过了。
 	// 来历：用户 2026-11-22 裁定 D6（例子即 30 分钟）
 	CatchUpWindow = 30 * time.Minute
-	// MaxActivePerPerson：每人在用的提醒最多这么多条（表要有上限，G6）。家里一个人远用不到；定值
+	// MaxActivePerPerson：每人语音定的、在用的提醒最多这么多条（表要有上限，G6），日程带的提醒不算。家里一个人远用不到；定值
 	MaxActivePerPerson = 50
 	// MaxAhead：一次性的提醒最远定到这么久以后。再远的事交给日历；定值
 	MaxAhead = 366 * 24 * time.Hour

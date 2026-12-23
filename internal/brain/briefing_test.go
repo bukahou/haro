@@ -193,6 +193,10 @@ func TestBriefingGoesBeforeTheUserTurn(t *testing.T) {
 		situation.Role != brain.RoleUser || !situation.Synthetic || !strings.Contains(situation.Text, "用到 80% 了") {
 		t.Errorf("即时情况应单独一条、标成系统合成，后面是主人的原话：%+v / %+v", situation, model.lastInput)
 	}
+	// 前后都有标记：两条在请求里挨着，没有结束标记时模型常把主人的短句当成附注的一部分（真模型上 20 次里漏看过 19 次）
+	if !strings.HasPrefix(situation.Text, "<situation>\n") || !strings.HasSuffix(situation.Text, "\n</situation>") {
+		t.Errorf("情况说明前后都要有标记：%q", situation.Text)
+	}
 
 	k.ask("你好") // 第二轮：系统提示词不变，历史里的上一句是原话
 	if model.history[0].Text != firstSystem {

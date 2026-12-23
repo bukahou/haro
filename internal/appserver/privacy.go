@@ -14,6 +14,7 @@ import (
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
 )
@@ -44,8 +45,10 @@ var recipientKinds = []string{RecipientLogin, RecipientModel, RecipientWebSearch
 
 // PrivacyFacts 是隐私政策里照实际设置写的事（由组装服务端的地方按设置给出）。
 type PrivacyFacts struct {
-	Contact    string             // 联系邮箱；空 = 没设（正文写请联系管理员）
-	Recipients []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
+	Contact string // 联系邮箱；空 = 没设（正文写请联系管理员）
+	// KeepDeletedExpenses 是删掉的账目留多久再彻底删
+	KeepDeletedExpenses time.Duration
+	Recipients          []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
 }
 
 // PrivacyRecipient 是一个收到数据的外部服务。
@@ -147,6 +150,8 @@ func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *te
 	values := map[string]string{
 		"receipt_keep_days":   strconv.Itoa(int(expenses.ReceiptRetention / (24 * time.Hour))),
 		"deletion_grace_days": strconv.Itoa(int(accounts.DeletionGrace / (24 * time.Hour))),
+		"expense_keep_days":   daysText(facts.KeepDeletedExpenses),
+		"confirmation_days":   daysText(brain.KeepConfirmationContent),
 	}
 	out := appapi.PrivacyPolicy{Language: language, AvailableLanguages: p.languages, UpdatedOn: openapi_types.Date{Time: p.updated},
 		UpdatedLabel: text.UpdatedLabel, Title: text.Title, Intro: text.Intro, Sections: make([]appapi.PrivacySection, 0, len(text.Sections))}
