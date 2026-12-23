@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/agents"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/config"
@@ -62,7 +63,12 @@ func buildTestTooling(t *testing.T, adjust func(*config.ServerSettings), logger 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conversations.Close() })
-	deps := services{conversations: conversations, httpClient: &http.Client{}, modelHTTP: &http.Client{}, ledger: ledger, rates: money.SameCurrencyOnly{},
+	registered, err := accounts.Open(t.Context(), "") // 有它才有改「怎么找主人」的工具
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registered.Close() })
+	deps := services{conversations: conversations, accounts: appAccounts{store: registered}, httpClient: &http.Client{}, modelHTTP: &http.Client{}, ledger: ledger, rates: money.SameCurrencyOnly{},
 		guard:   spending.NewGuard(ledger, spending.Limits{}, money.SameCurrencyOnly{}, logger),
 		pricing: spending.Pricing{Models: map[string]spending.TokenPrice{"base-model": {Free: true}, "hard-model": {Free: true}}}}
 	deps.hard = spending.NewHardTier(deps.guard, true)
