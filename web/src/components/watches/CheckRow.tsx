@@ -10,7 +10,7 @@ import { Tag } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
 import { webLink } from "@/lib/webLink";
 
-import { changeOf } from "./kinds";
+import { changeOf, isArrival } from "./kinds";
 
 export function CheckRow({ check, kind }: { check: WatchCheck; kind: string }) {
   const t = useTranslations("watches.check");
@@ -28,7 +28,7 @@ export function CheckRow({ check, kind }: { check: WatchCheck; kind: string }) {
             <span className={check.changed ? "b" : undefined}>
               <LongText text={check.value ?? t("nothing")} />
             </span>
-            {check.changed && <Tag tone="accent">{t("changed")}</Tag>}
+            {check.changed && <Tag tone="accent">{t(isArrival(kind) ? "arrived" : "changed")}</Tag>}
           </div>
         )}
         {change && (

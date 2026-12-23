@@ -62,9 +62,12 @@ func WatchFields(before, after watches.Watch) []brain.ActionItem {
 	var fields fieldList
 	fields.add(brain.FieldWatching, before.Paused != after.Paused, watchingValue(before), watchingValue(after))
 	fields.text(brain.FieldWhat, before.What, after.What)
-	if before.Kind == watches.KindPage {
+	switch {
+	case before.Kind == watches.KindPage:
 		fields.text(brain.FieldTarget, before.Target.URL, after.Target.URL)
-	} else {
+	case before.Target.Topic != nil && after.Target.Topic != nil:
+		fields.text(brain.FieldTarget, before.Target.Topic.Search, after.Target.Topic.Search)
+	default:
 		fields.add(brain.FieldTarget, before.TargetChanged(after), brain.ItemValue{}, brain.ItemValue{Phrase: brain.PhraseItemEdited})
 	}
 	fields.add(brain.FieldEvery, before.Every != after.Every, everyValue(before), everyValue(after))

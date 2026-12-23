@@ -206,7 +206,7 @@ func TestWatches(t *testing.T) {
 	}
 	_, listed := call("GET", "changes?kind=watch", "")
 	cards := asList(listed["changes"])
-	if len(cards) != 4 {
+	if len(cards) != 5 {
 		t.Fatalf("改动：%v", listed)
 	}
 	paused := cards[1].(map[string]any)

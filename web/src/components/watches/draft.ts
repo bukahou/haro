@@ -48,7 +48,7 @@ export function draftOfWatch(watch: Watch, today: DayKey): WatchDraft {
 }
 
 // 没填网址开头的 https:// 的补上：手机上抄网址常常不带
-const addressOf = (url: string) => (/^[a-z][a-z\d+.-]*:/i.test(url) || !url ? url : `https://${url}`);
+const addressOf = (url: string) => (url.includes("://") || !url ? url : `https://${url}`);
 
 const filled = (values: string[]) => values.map((value) => value.trim()).filter(Boolean);
 

@@ -16,6 +16,10 @@ import { formKinds, iconOfKind } from "./kinds";
 import { ValueList } from "./ValueList";
 import { WeatherFields } from "./WeatherFields";
 
+// 焦点放到第一处不对的地方；都标不上的放在表单上（最上面写着原因）
+const focusProblem = (form: HTMLFormElement | null) =>
+  (form?.querySelector<HTMLElement>('[aria-invalid="true"], label.invalid .input, .mail-fields.invalid input') ?? form)?.focus();
+
 interface WatchFormProps {
   initial: WatchDraft;
   options: WatchOptions;
@@ -45,9 +49,10 @@ export function WatchForm({ initial, options, watch, busy, problems, message, on
   const general = [...unplacedProblems(problems), ...(message && !Object.keys(problems).length ? [message] : [])].join("；");
   const failed = Object.keys(problems).length > 0 || !!message;
   useEffect(() => {
-    if (failed) (box.current?.querySelector<HTMLElement>(".invalid .input, .invalid button") ?? box.current)?.focus();
+    if (failed) focusProblem(box.current);
   }, [failed, problems]);
 
+  const mailProblem = problemUnder(shown, "/mail", true);
   const every = watch && draft.everyHours === null ? watch.every_hours : everyOf(draft, kind);
   const everyChoices = options.every.filter((choice) => choice.every_hours >= (kind?.min_every_hours ?? 0));
   const daysDefault = watch ? t("daysKeep") : draft.kind === "weather" ? t("daysWeather") : null;
@@ -61,7 +66,7 @@ export function WatchForm({ initial, options, watch, busy, problems, message, on
         event.preventDefault();
         setMissing(stillMissing);
         if (!stillMissing.length) return onSave(draft);
-        requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(".invalid .input")?.focus());
+        requestAnimationFrame(() => focusProblem(box.current));
       }}
     >
       <div className="stack" style={{ gap: 16 }}>
@@ -108,7 +113,7 @@ export function WatchForm({ initial, options, watch, busy, problems, message, on
               </Field>
             )}
             {draft.kind === "mail" && (
-              <>
+              <div className={clsx("stack mail-fields", mailProblem && "invalid")} role="group" aria-label={kind?.label} style={{ gap: 16 }}>
                 <p className="sub">{t("mailHint")}</p>
                 {mailFields.map((field) => (
                   <ValueList
@@ -120,8 +125,8 @@ export function WatchForm({ initial, options, watch, busy, problems, message, on
                     onChange={(values) => set({ mail: { ...draft.mail, [field]: values } })}
                   />
                 ))}
-                <FieldError message={problemUnder(shown, "/mail", true)} />
-              </>
+                <FieldError message={mailProblem} />
+              </div>
             )}
             {draft.kind === "weather" && <WeatherFields weather={draft.weather} problems={shown} onChange={(change) => set({ weather: { ...draft.weather, ...change } })} />}
             <Field label={t(`what.${kindText}`)} error={problemUnder(shown, "/what")}>

@@ -42,13 +42,13 @@ export function Looking({ attempt, onCancel }: { attempt: Attempt; onCancel: () 
     <div className="card looking" ref={box} tabIndex={-1}>
       <Spinner large />
       <div role="status">
-        <p className="b">{attempt.stopping ? t("stopping") : text(attempt.draft)}</p>
-        <p className="sub">{t(seconds < slowAfterSeconds ? "usual" : "slow")}</p>
+        <p className="b">{attempt.settling ? t(attempt.settling) : text(attempt.draft)}</p>
+        {!attempt.settling && <p className="sub">{t(seconds < slowAfterSeconds ? "usual" : "slow")}</p>}
       </div>
       <p className="cap num" aria-hidden>
         {t("waited", { seconds })}
       </p>
-      <Button kind="plain" disabled={attempt.stopping} onClick={onCancel}>
+      <Button kind="plain" disabled={attempt.settling !== null} onClick={onCancel}>
         {t("cancel")}
       </Button>
     </div>

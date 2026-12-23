@@ -25,7 +25,7 @@ export interface Attempt {
   draft: WatchDraft;
   waiting: boolean;
   looking: boolean; // 服务端当场去看：等得久，写明在做什么、能取消
-  stopping: boolean; // 点了取消，在查做成了没有
+  settling: "cancelled" | "lost" | null; // 点了取消、连接断了：在查做成了没有
   startedAt: number;
   problems: FieldProblems;
   message: string | null; // 整体的说明
@@ -79,6 +79,20 @@ export function openForm(key: AttemptKey): () => void {
   };
 }
 
+// 连接刚断：网络多半一会儿就回来，隔几秒再问，问几次还不行才说不知道
+const reconnectTries = 3;
+const reconnectMillis = 3000;
+async function afterReconnecting<T>(ask: () => Promise<T>): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await ask();
+    } catch (failure) {
+      if (problemOf(failure) || tries >= reconnectTries) throw failure;
+      await new Promise((resolve) => setTimeout(resolve, reconnectMillis));
+    }
+  }
+}
+
 const texts = messages.watches.attempt;
 const said = (text: string, what: string) => text.replace("{what}", what);
 
@@ -101,7 +115,7 @@ export const useWatches = create<WatchesState>((set, get) => {
     if (get().attempts[key]?.waiting) return; // 连点两下
     const stop = new AbortController();
     stops.set(key, stop);
-    set((state) => ({ attempts: { ...state.attempts, [key]: { draft, waiting: true, looking, stopping: false, startedAt: Date.now(), problems: {}, message: null } } }));
+    set((state) => ({ attempts: { ...state.attempts, [key]: { draft, waiting: true, looking, settling: null, startedAt: Date.now(), problems: {}, message: null } } }));
     let watch: Watch | null = null;
     let message: string | null = null;
     let problems: FieldProblems = {};
@@ -112,20 +126,22 @@ export const useWatches = create<WatchesState>((set, get) => {
         problems = fieldProblemsOf(failure);
         message = problemMessage(failure);
       } else {
+        if (!stop.signal.aborted) patch(key, { settling: "lost" });
         try {
-          watch = await done();
+          watch = await afterReconnecting(done);
           message = stop.signal.aborted ? null : texts.notDone;
-        } catch {
-          message = texts.unsure;
+        } catch (missed) {
+          message = problemOf(missed) ? problemMessage(missed) : texts.unsure;
         }
       }
     }
     stops.delete(key);
     if (!watch) {
-      patch(key, { waiting: false, stopping: false, problems, message });
+      patch(key, { waiting: false, settling: null, problems, message });
       if (stop.signal.aborted && message === null) showToast(texts[key === "new" ? "cancelled" : "changeCancelled"]);
       else if (formOpen !== key) showToast(said(texts[key === "new" ? "failed" : "changeFailed"], draft.what));
       void get().load(); // 能盯哪几种可能变了（授权过期了……）
+      if (key !== "new") void get().read(key); // 在别处删了的
       return;
     }
     learn([watch], nextRead());
@@ -189,7 +205,7 @@ export const useWatches = create<WatchesState>((set, get) => {
 
     cancel: (key) => {
       if (!get().attempts[key]?.waiting) return;
-      patch(key, { stopping: true });
+      patch(key, { settling: "cancelled" });
       stops.get(key)?.abort();
     },
 
