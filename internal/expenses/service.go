@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/embedding"
@@ -50,6 +51,9 @@ type Service struct {
 	keepDeleted time.Duration
 	logger      *slog.Logger
 	slots       chan struct{} // 同时解析几张
+	matcher     Matcher       // 见 Options.Matcher
+	// storeRetries 是存解析结果没存进去时各隔多久再试（见 storeRetries）
+	storeRetries []time.Duration
 	// 在后台解析的小票：编号 → 那一次的 revision 和取消。改了图要重新读时先取消上一次（只按最后一次的图读）
 	parseMu sync.Mutex
 	parses  map[string]parseRun
@@ -70,6 +74,8 @@ type Options struct {
 	Now      func() time.Time
 	Logger   *slog.Logger
 	Embedder Embedder // nil = 没配嵌入服务：搜账目只按文字找
+	// Matcher 认小票和先前记过的哪一笔是同一次消费；nil = 不认，有像的就留给主人
+	Matcher Matcher
 	// PruneAfter：Run 之后隔多久才第一次清到期的（小票、删掉的账目；系统时间看着不对时先等一等）；零值 = 马上
 	PruneAfter time.Duration
 	// KeepDeleted：删掉的账目、从账目里去掉的图留多久再彻底删，这期间能找回；零值 = 一直留着
@@ -85,7 +91,7 @@ func NewService(lifetime context.Context, opts Options) *Service {
 	subject := changes.Subject[expenseState](expenseSubject{keepDeleted: opts.KeepDeleted, now: now})
 	return &Service{log: changes.NewLog(opts.Store.db, now, []changes.Kind{changes.KindExpense}, changes.Register(expenseItem, subject)),
 		keepDeleted: opts.KeepDeleted, lifetime: lifetime, store: opts.Store, images: opts.Images, parser: opts.Parser, location: cmp.Or(opts.Location, time.Local),
-		now: now, pruneAfter: opts.PruneAfter, logger: opts.Logger.With("component", "expenses"), slots: make(chan struct{}, parseConcurrency),
+		now: now, matcher: opts.Matcher, storeRetries: storeRetries, pruneAfter: opts.PruneAfter, logger: opts.Logger.With("component", "expenses"), slots: make(chan struct{}, parseConcurrency),
 		embedder: opts.Embedder, index: newVectorIndex(), wake: make(chan struct{}, 1), parses: map[string]parseRun{}}
 }
 
@@ -132,7 +138,7 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 // Prune 清到期的，一处出错不耽误另一处：
-// 小票 —— 交上来 ReceiptRetention 以后还没确认的连原图一起删；确认过的只删记录（原图跟着账目）。
+// 小票 —— 交上来 ReceiptRetention 以后还没入账的连原图一起删；入了账的跟着账目，账目彻底删了才删。
 // 账目 —— 删掉满 keepDeleted 的连原图、改动记录里的内容一起彻底删；从账目里去掉满 keepDeleted 的图删文件。
 func (s *Service) Prune(ctx context.Context) error {
 	return errors.Join(s.pruneReceipts(ctx), s.pruneDeleted(ctx))
@@ -181,107 +187,211 @@ func (s *Service) pruneDeleted(ctx context.Context) error {
 	return errors.Join(failed...)
 }
 
-// Upload 交一笔：1–MaxImages 张图（JPEG / PNG / WebP，按顺序：一张长小票分几段拍、小票加刷卡单……），存成 JPEG、
-// 开始在后台把几张一起读成一份草稿，返回小票（状态 parsing）。
-func (s *Service) Upload(ctx context.Context, person string, images [][]byte, hint Hint) (Receipt, error) {
-	if len(images) == 0 || len(images) > MaxImages {
-		return Receipt{}, fieldissue.InBody(ErrInvalid, "maxItems", map[string]string{"limit": strconv.Itoa(MaxImages)},
+// Upload 交一笔：1–MaxImages 张图（JPEG / PNG / WebP，按顺序：一张长小票分几段拍、小票加刷卡单……），整理好以后同 File。
+func (s *Service) Upload(ctx context.Context, person string, images [][]byte, hint Hint) (receipt Receipt, again bool, err error) {
+	if err := s.checkHandIn(ctx, person, len(images), hint); err != nil {
+		return Receipt{}, false, err
+	}
+	pictures, err := s.normalizeImages(images)
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	return s.File(ctx, person, pictures, hint)
+}
+
+// File 交一笔：几张整理好的图（attachments.Normalize，例如对话里发的），存下来，在后台把几张一起读成一份草稿，返回小票（状态 parsing）；
+// 读得准的读完直接入账（settle）。同样的几张图以前交过、那张小票还在时，again 为 true、给的是那一张，不另记：没读成的重新读，
+// 入了账、那笔账又删掉了的才另交一张。
+func (s *Service) File(ctx context.Context, person string, pictures []attachments.Picture, hint Hint) (receipt Receipt, again bool, err error) {
+	if err := s.checkHandIn(ctx, person, len(pictures), hint); err != nil {
+		return Receipt{}, false, err
+	}
+	s.changing.Lock() // 同时交两次的，后一次要看得到前一次
+	defer s.changing.Unlock()
+	if receipt, again, err = s.handedInBefore(ctx, person, pictures, hint); err != nil || again {
+		return receipt, again, err
+	}
+	id, err := randomID()
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	stored, err := s.storePictures(pictures)
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	now := s.now().UTC().Truncate(time.Second)
+	receipt = Receipt{ID: id, Person: person, Images: stored.ids, PhotoTimes: stored.times, PhotoDigests: stored.digests, CategoryHint: hint.Category,
+		NoteHint: strings.TrimSpace(hint.Note), Language: hint.Language, Status: StatusParsing, CreatedAt: now, UpdatedAt: now}
+	if err := s.store.insertReceipt(ctx, receipt); err != nil {
+		s.removeImages(stored.ids, "没存成的小票", id)
+		return Receipt{}, false, err
+	}
+	s.work.Go(func() { s.parse(receipt) })
+	return receipt, false, nil
+}
+
+// handedInBefore 看同样的几张图是不是交过、那张小票还算数；没读成的当场重新读。调用方持有 s.changing。
+func (s *Service) handedInBefore(ctx context.Context, person string, pictures []attachments.Picture, hint Hint) (Receipt, bool, error) {
+	digests := make([]string, 0, len(pictures))
+	for _, picture := range pictures {
+		digests = append(digests, digestOf(picture))
+	}
+	receipt, err := s.store.receiptWithPhotos(ctx, person, digests)
+	if errors.Is(err, ErrNotFound) {
+		return Receipt{}, false, nil
+	}
+	if err != nil {
+		return Receipt{}, false, err
+	}
+	switch receipt.Status {
+	case StatusConfirmed:
+		if _, err := s.Expense(ctx, person, receipt.ExpenseID); errors.Is(err, ErrNotFound) {
+			return Receipt{}, false, nil
+		} else if err != nil {
+			return Receipt{}, false, err
+		}
+	case StatusFailed:
+		receipt.CategoryHint = cmp.Or(hint.Category, receipt.CategoryHint)
+		receipt.NoteHint = cmp.Or(strings.TrimSpace(hint.Note), receipt.NoteHint)
+		receipt, err = s.reparse(ctx, receipt, receipt.Images)
+	}
+	s.logger.Info("同样的几张图交过了：给原来那张小票", "receipt", receipt.ID, "status", receipt.Status, "err", err)
+	return receipt, err == nil, err
+}
+
+// checkHandIn 核对交的一笔收不收：几张图、分类、说明，在解析的是不是太多了。
+func (s *Service) checkHandIn(ctx context.Context, person string, images int, hint Hint) error {
+	if images == 0 || images > MaxImages {
+		return fieldissue.InBody(ErrInvalid, "maxItems", map[string]string{"limit": strconv.Itoa(MaxImages)},
 			fmt.Sprintf("一笔要 1 到 %d 张图", MaxImages), "images")
 	}
 	if hint.Category != "" {
 		if ok, err := s.knownCategory(ctx, person, hint.Category); err != nil {
-			return Receipt{}, err
+			return err
 		} else if !ok {
-			return Receipt{}, fieldissue.InQuery(ErrInvalid, "category", "category", nil, "没有这个分类")
+			return fieldissue.InQuery(ErrInvalid, "category", "category", nil, "没有这个分类")
 		}
 	}
 	if utf8.RuneCountInString(hint.Note) > MaxNoteRunes {
-		return Receipt{}, fieldissue.InQuery(ErrInvalid, "note", "maxLength", map[string]string{"limit": strconv.Itoa(MaxNoteRunes)},
+		return fieldissue.InQuery(ErrInvalid, "note", "maxLength", map[string]string{"limit": strconv.Itoa(MaxNoteRunes)},
 			fmt.Sprintf("说明最多 %d 字", MaxNoteRunes))
 	}
 	if pending, err := s.store.pendingCount(ctx, person); err != nil {
-		return Receipt{}, err
+		return err
 	} else if pending >= MaxPending {
-		return Receipt{}, ErrTooMany
+		return ErrTooMany
 	}
-	id, err := randomID()
-	if err != nil {
-		return Receipt{}, err
-	}
-	stored, photoTimes, err := s.storeImages(images)
-	if err != nil {
-		return Receipt{}, err
-	}
-	now := s.now().UTC().Truncate(time.Second)
-	receipt := Receipt{ID: id, Person: person, Images: stored, PhotoTimes: photoTimes, CategoryHint: hint.Category, NoteHint: strings.TrimSpace(hint.Note),
-		Language: hint.Language, Status: StatusParsing, CreatedAt: now, UpdatedAt: now}
-	if err := s.store.insertReceipt(ctx, receipt); err != nil {
-		s.removeImages(stored, "没存成的小票", id)
-		return Receipt{}, err
-	}
-	s.work.Go(func() { s.parse(receipt) })
-	return receipt, nil
+	return nil
 }
 
-// parse 在后台把一张小票的几张图一起读成草稿（同时最多 parseConcurrency 张），结果存回小票。
+// parse 在后台把一张小票的几张图一起读成草稿，存下结果（读得准的直接入账，见 settle）。
 // 同一张小票又改了图（又开始了一次）时这次取消、结果不存：只按最后一次的图读。
 func (s *Service) parse(receipt Receipt) {
 	superseded, stop := context.WithCancel(s.lifetime)
 	defer stop()
 	s.beginParse(receipt, stop)
 	defer s.endParse(receipt)
-	select {
-	case s.slots <- struct{}{}:
-	case <-superseded.Done():
+	draft, failure, err := s.readReceipt(superseded, receipt)
+	if superseded.Err() != nil { // 服务端在停：留着 parsing，重启后接着解析；又改了图：按新的那次读
 		return
 	}
+	receipt.Status, receipt.Draft, receipt.UpdatedAt = StatusReady, draft, s.now().UTC().Truncate(time.Second)
+	if failure != "" {
+		receipt.Status, receipt.Failure = StatusFailed, failure
+		s.logger.Warn("小票没解析成", "receipt", receipt.ID, "failure", failure, "err", err)
+	} else {
+		result, reason := draft.Reconciliation()
+		s.logger.Info("小票解析好了", "receipt", receipt.ID, "items", len(draft.Items), "uncertain", draft.Uncertain,
+			"reconciled", result, "reason", reason, "mismatches", len(draft.Mismatches), "remarks", len(draft.Remarks))
+	}
+	s.keepReading(superseded, receipt)
+}
+
+// readReceipt 读一张小票（同时最多 parseConcurrency 张）；没读成时 failure 是原因（错误码），err 是给日志的。
+func (s *Service) readReceipt(ctx context.Context, receipt Receipt) (draft *Draft, failure string, err error) {
+	select {
+	case s.slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, FailureUnavailable, ctx.Err()
+	}
 	defer func() { <-s.slots }()
-	ctx, cancel := context.WithTimeout(superseded, parseTimeout)
+	ctx, cancel := context.WithTimeout(ctx, parseTimeout)
 	defer cancel()
 	photos := make([]Photo, 0, len(receipt.Images))
 	for _, id := range receipt.Images {
 		image, err := s.images.Read(id)
 		if err != nil {
-			s.finishParse(receipt, nil, FailureUnreadable, err)
-			return
+			return nil, FailureUnreadable, err
 		}
 		photos = append(photos, Photo{JPEG: image, TakenAt: receipt.PhotoTimes[id]})
 	}
 	categories, err := s.Categories(ctx, receipt.Person)
 	if err != nil {
-		s.finishParse(receipt, nil, FailureUnavailable, err)
-		return
+		return nil, FailureUnavailable, err
 	}
 	hint := Hint{Category: receipt.CategoryHint, Note: receipt.NoteHint, Language: receipt.Language}
-	draft, err := s.parser.Parse(brain.WithBillingPerson(ctx, receipt.Person), photos, categories, hint)
+	read, err := s.parser.Parse(brain.WithBillingPerson(ctx, receipt.Person), photos, categories, hint)
 	switch {
-	case s.lifetime.Err() != nil: // 服务端在停：留着 parsing，重启后接着解析
-		return
-	case superseded.Err() != nil: // 又改了图：按新的那次读
-		return
 	case errors.Is(err, ErrUnreadable):
-		s.finishParse(receipt, nil, FailureUnreadable, nil)
+		return nil, FailureUnreadable, nil
 	case err != nil:
-		s.finishParse(receipt, nil, FailureUnavailable, err)
-	default:
-		draft = reconcile(draft)
-		s.finishParse(receipt, &draft, "", nil)
+		return nil, FailureUnavailable, err
+	}
+	read = reconcile(deriveAmount(read))
+	return &read, "", nil
+}
+
+// 存结果没存进去时：先隔 storeRetries 各试一次（库一时忙、磁盘一时写不进，几秒到半分钟多半过去了）；还不成就标成失败，隔 failRetry 一直试到标上
+// ——不能一直停在「在读」，那样主人作废不了、也不知道要重交。定值
+var storeRetries = []time.Duration{0, time.Second, 5 * time.Second, 20 * time.Second}
+
+const failRetry = 30 * time.Second
+
+// keepReading 存下读的结果，没存进去就再试。小票这期间改了图、没有了（ErrState）时不用存。
+func (s *Service) keepReading(ctx context.Context, receipt Receipt) {
+	judged := &judgement{}
+	for _, wait := range s.storeRetries {
+		if !sleep(ctx, wait) {
+			return
+		}
+		err := s.storeReading(ctx, receipt, judged)
+		if err == nil || errors.Is(err, ErrState) {
+			return
+		}
+		s.logger.Error("存小票的解析结果出错", "receipt", receipt.ID, "err", err)
+	}
+	receipt.Status, receipt.Draft, receipt.Matching, receipt.Failure = StatusFailed, nil, Matching{}, FailureUnavailable
+	for {
+		err := s.storeReading(ctx, receipt, judged)
+		if err == nil || errors.Is(err, ErrState) {
+			s.logger.Error("小票读好了却存不进去：标成没读成，要重交", "receipt", receipt.ID)
+			return
+		}
+		s.logger.Error("小票标不成没读成（隔一会儿再试）", "receipt", receipt.ID, "err", err)
+		if !sleep(ctx, failRetry) {
+			return
+		}
 	}
 }
 
-func (s *Service) finishParse(receipt Receipt, draft *Draft, failure string, err error) {
-	receipt.Status, receipt.Draft, receipt.Failure, receipt.UpdatedAt = StatusReady, draft, failure, s.now().UTC().Truncate(time.Second)
-	if failure != "" {
-		receipt.Status = StatusFailed
-		s.logger.Warn("小票没解析成", "receipt", receipt.ID, "failure", failure, "err", err)
-	} else {
-		s.logger.Info("小票解析好了", "receipt", receipt.ID, "items", len(draft.Items), "uncertain", draft.Uncertain,
-			"mismatches", len(draft.Mismatches), "remarks", len(draft.Remarks))
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.lifetime), 10*time.Second)
+func (s *Service) storeReading(ctx context.Context, receipt Receipt, judged *judgement) error {
+	saving, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleAttempts*matchTimeout+10*time.Second) // 正在停的也存完；问模型的另有时限
 	defer cancel()
-	if err := s.store.finishParse(ctx, receipt); err != nil {
-		s.logger.Error("存小票的解析结果出错", "receipt", receipt.ID, "err", err)
+	if receipt.Status == StatusReady {
+		return s.settle(saving, ctx, receipt, judged)
+	}
+	return finishParse(saving, s.store.db, receipt)
+}
+
+// sleep 等 wait 这么久；ctx 先结束时返回 false。
+func sleep(ctx context.Context, wait time.Duration) bool {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -311,29 +421,6 @@ func (s *Service) ReceiptImage(ctx context.Context, person, id, imageID string) 
 		return nil, err
 	}
 	return s.imageIn(receipt.Images, imageID)
-}
-
-// Confirm 交回（可能改过的）草稿：校验后入账，小票标成已入账。解析中、解析失败、已经入账的不行（ErrState）。
-func (s *Service) Confirm(ctx context.Context, person, id string, draft Draft) (Expense, error) {
-	receipt, err := s.Receipt(ctx, person, id)
-	if err != nil {
-		return Expense{}, err
-	}
-	if receipt.Status != StatusReady {
-		return Expense{}, ErrState
-	}
-	expense, err := s.expenseOf(ctx, person, draft)
-	if err != nil {
-		return Expense{}, err
-	}
-	expense.Images, expense.ReceiptID = receipt.Images, receipt.ID
-	if err := s.record(ctx, person, changes.ActionCreated, expense.ID, func(tx *sql.Tx) error {
-		return confirmReceipt(ctx, tx, receipt.ID, receipt.Revision, draft, expense)
-	}); err != nil {
-		return Expense{}, err
-	}
-	s.poke()
-	return expense, nil
 }
 
 // Discard 不要这张小票了（解析好了不想入账、或者解析失败了要重拍）：连原图一起删。还在解析、已经入账的不行（ErrState）。
@@ -629,9 +716,9 @@ func (s *Service) knownCategory(ctx context.Context, person, key string) (bool, 
 	return slices.ContainsFunc(categories, func(category Category) bool { return category.Key == key }), nil
 }
 
-// CategoryUsed 判断这个人有没有记在这个分类里的账（第一次用到某个分类时提醒主人看一眼）。
-func (s *Service) CategoryUsed(ctx context.Context, person, key string) (bool, error) {
-	return s.store.categoryUsed(ctx, person, key)
+// CategoryUsed 判断这个人除了 except 那一笔（空 = 不除）以外，有没有记在这个分类里的账（第一次用到某个分类时提醒主人看一眼）。
+func (s *Service) CategoryUsed(ctx context.Context, person, key, except string) (bool, error) {
+	return s.store.categoryUsed(ctx, person, key, except)
 }
 
 // CategoryOfMerchant 是这个人在这家店最近一笔账的分类（店名整个对上）；没记过、或者都没分类时为空。

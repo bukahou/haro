@@ -319,6 +319,10 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 			if message.Card != nil && (w.blocks.has(blockChange) || via != brain.ViaTerminal) {
 				blocks = append(blocks, s.cardBlock(ctx, w.person, thread, *message.Card))
 			}
+			if message.Receipt != "" && w.blocks.has(blockReceipt) {
+				card := s.receiptCard(ctx, w.person, message.Receipt)
+				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeReceipt, Receipt: &card})
+			}
 			for _, ref := range message.Changes {
 				if !w.blocks.shows(ref) {
 					continue
@@ -577,6 +581,9 @@ func (s *Server) streamEvents(w http.ResponseWriter, ctx context.Context, events
 			if event.Type == chat.EventCard && event.Card.Kind == brain.CardChange && !writer.blocks.shows(event.Card.Change) {
 				continue
 			}
+			if event.Type == chat.EventCard && event.Card.Kind == brain.CardReceipt && !writer.blocks.has(blockReceipt) {
+				continue
+			}
 			if event.Type == chat.EventSources && !writer.blocks.has(blockSources) {
 				continue
 			}
@@ -639,6 +646,11 @@ func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEve
 	case chat.EventToolFinished:
 		out.CallId = &event.CallID
 	case chat.EventCard:
+		if event.Card.Kind == brain.CardReceipt {
+			card := s.receiptCard(ctx, w.person, event.Card.ReceiptID)
+			out.Type, out.Receipt = appapi.ChatEventTypeReceipt, &card
+			break
+		}
 		if event.Card.Kind == brain.CardChange {
 			change := s.changeWriter(ctx, w.person).card(ctx, event.Card.Change)
 			out.Type, out.Change = appapi.ChatEventTypeChange, &change

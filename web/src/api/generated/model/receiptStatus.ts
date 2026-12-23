@@ -24,7 +24,7 @@
  */
 
 /**
- * parsing = 在解析；ready = 解析好了，等确认；failed = 解析失败（看 failure）；confirmed = 已经入账（看 expense_id）
+ * parsing = 在解析；ready = 解析好了，等确认；failed = 解析失败（看 failure）；confirmed = 已经入账（看 expense_id、filing；读得准的会直接变成它）
  */
 export type ReceiptStatus = typeof ReceiptStatus[keyof typeof ReceiptStatus];
 

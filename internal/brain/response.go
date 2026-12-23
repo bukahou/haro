@@ -183,6 +183,9 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 				input.Images = append(input.Images, picture.JPEG)
 			}
 		}
+		if len(input.Images) > 0 {
+			input.Text = withNote(input.Text, pictureNumbers(record.pictures))
+		}
 	}
 	defer func() {
 		for _, round := range record.rounds {

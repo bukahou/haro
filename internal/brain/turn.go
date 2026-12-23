@@ -120,7 +120,8 @@ type toolRound struct {
 	frameShown bool              // 这一段把摄像头画面直接交给了模型（历史里只留一句「当时看了画面」）
 	cards      map[string]Card   // 按调用编号：这次调用在聊天里出的卡片（记在历史里那次结果上）
 	changes    map[string][]ChangeRef
-	cited      *Citations // 调用前说的话里的引用
+	receipts   map[string]string // 按调用编号：这次调用交的小票
+	cited      *Citations        // 调用前说的话里的引用
 }
 
 func newTurnRecord(question string) *turnRecord {
@@ -164,6 +165,13 @@ func (r *turnRecord) attachCard(round int, call ToolCall, card Card) {
 			r.rounds[round].changes = map[string][]ChangeRef{}
 		}
 		r.rounds[round].changes[call.ID] = append(r.rounds[round].changes[call.ID], card.Change)
+		return
+	}
+	if card.Kind == CardReceipt {
+		if r.rounds[round].receipts == nil {
+			r.rounds[round].receipts = map[string]string{}
+		}
+		r.rounds[round].receipts[call.ID] = card.ReceiptID
 		return
 	}
 	if r.rounds[round].cards == nil {
@@ -236,7 +244,7 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 				result = remembered
 			}
 			message := ChatMessage{Role: RoleTool, ToolName: call.Name, ToolCallID: call.ID, Text: result, Changes: round.changes[call.ID],
-				Changed: r.changed[call.ID]}
+				Receipt: round.receipts[call.ID], Changed: r.changed[call.ID]}
 			if card, ok := round.cards[call.ID]; ok {
 				message.Card = &card
 			}

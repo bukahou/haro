@@ -33,6 +33,7 @@ type Changes interface {
 const (
 	blockChange     = "change"      // 0.27.0 的四类
 	blockTodoChange = "change_todo" // 要办的
+	blockReceipt    = "receipt"     // 对话里交的小票
 )
 
 // contractKinds 是契约里有的几类改动，各自要在 blocks 里写哪个值才给卡片。这里没有的（还没写进契约）一律不给。
@@ -152,6 +153,13 @@ func (w *changeWriter) write(ctx context.Context, change changes.Change) (appapi
 		}
 	}
 	title, nextField := w.todoTick(tick)
+	filing, err := expenses.FilingInChange(change)
+	if err != nil {
+		return appapi.Change{}, err
+	}
+	if filing.FiledBy != "" { // 小票入账：写明是直接入的、主人确认的，还是合进了先前记的
+		title = w.say("receipt.change."+filedKey(filing.FiledBy, filing.Merged), nil)
+	}
 	out.Title = cmp.Or(title, out.Title)
 	for _, field := range w.server.opts.Phrases.ConfirmationItems(w.language, fields) {
 		out.Fields = append(out.Fields, appapi.ChangeField{Label: field.Label, Before: optional(field.Before), After: optional(field.After)})

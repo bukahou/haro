@@ -24,7 +24,8 @@
  */
 
 /**
- * started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ sources → done 或 failed。
+ * started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt（按发生的顺序）→ sources → done 或 failed。
+ * receipt 只给在地址里写了 `blocks=receipt` 的（0.32.0）：刚交上去，还在读；读好了不再发事件，照 `ReceiptCard` 说的再取。
  * sources 只给在地址里写了 `blocks=sources` 的，没有资料可列时没有。
  * thinking 只给在地址里写了 `blocks=thinking` 的（0.31.0）：正在想，还没开始写；每隔几秒一次，来了别的事件就是想完了
  */
@@ -43,4 +44,5 @@ export const ChatEventType = {
   sources: 'sources',
   done: 'done',
   failed: 'failed',
+  receipt: 'receipt',
 } as const;

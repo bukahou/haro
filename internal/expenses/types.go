@@ -15,7 +15,13 @@ const (
 	StatusParsing   = "parsing"   // 正在解析
 	StatusReady     = "ready"     // 解析好了，等主人确认
 	StatusFailed    = "failed"    // 解析失败（Failure 是原因）
-	StatusConfirmed = "confirmed" // 主人确认了，已经入账
+	StatusConfirmed = "confirmed" // 已经入账（主人确认的，或者读得准直接入的，见 Receipt.FiledBy）
+)
+
+// 小票是怎么入账的（Receipt.FiledBy）。
+const (
+	FiledByOwner = "owner" // 主人确认的
+	FiledAuto    = "auto"  // 读得准，直接入的（见 holdReason）
 )
 
 // 解析失败的原因（错误码，App 按它显示说明）。
@@ -29,14 +35,21 @@ const (
 	MaxItems         = 200
 	MaxTextRunes     = 200 // 店名、名称、付款方式、分类
 	MaxNoteRunes     = 1000
-	parseConcurrency = 2  // 同时解析几张（所有人一起）
-	MaxPending       = 10 // 一个人同时在解析的小票最多几张
+	parseConcurrency = 2 // 同时解析几张（所有人一起）
+	// matchDays、maxMatches：小票读好以后，找金额一样的账目往前往后各看几天、最多几笔。隔一天：口头说的「昨天」「刚才」记的日子常差一天
+	// （过了零点才说、在别的时区买的）；再多几天，同样金额的午饭、车票就多了。5 笔：同样金额的在三天里超过这么多，看不出是哪一笔，留给主人
+	matchDays    = 1
+	maxMatches   = 5
+	matchTimeout = 30 * time.Second // 让模型认一次最多等多久
+	// futureSlack：读出来的消费时间比现在晚这么多，一定是读错了（留出时区和两边钟表的差）
+	futureSlack = 24 * time.Hour
+	MaxPending  = 10 // 一个人同时在解析的小票最多几张
 	// MaxImages：一笔最多几张图（一张长小票分几段拍、小票加刷卡单、订单页……）。模型一次看的图越多越慢越贵；
 	// App 经 client-config 拿到它。来历：用户 2026-11-29「照推荐」（5 张）
 	MaxImages    = 5
 	SearchLimit  = 50 // 搜账目一次最多给几笔
 	parseTimeout = 2 * time.Minute
-	// ReceiptRetention：交上来以后这么久还没确认的小票连原图一起删；确认过的小票记录也删（原图跟着账目走，留着）。
+	// ReceiptRetention：交上来以后这么久还没入账的小票连原图一起删；入了账的跟着账目留着。
 	// App 经 client-config 拿到它（按天）
 	ReceiptRetention = 30 * 24 * time.Hour
 	pruneEvery       = 24 * time.Hour
@@ -51,6 +64,9 @@ var (
 	// ErrImageLimit：这一笔的图已经到了 MaxImages 张；ErrLastImage：小票至少要留一张图（全不要了就作废这张小票）
 	ErrImageLimit = errors.New("这一笔的图已经够多了")
 	ErrLastImage  = errors.New("小票至少要留一张图")
+	// ErrStaleDraft：交回来的草稿是按以前的图读的（之后又改过图、重新读过）；ErrHasReceipt：要合进去的那笔账已经有小票了
+	ErrStaleDraft = errors.New("这份草稿是旧的：之后又改过图、重新读过了")
+	ErrHasReceipt = errors.New("那笔账已经有小票了，不能再合进去")
 )
 
 // Item 是一行明细。金额是原始币种；数量、税率可以没有（零值）。
@@ -107,6 +123,8 @@ type DraftItem struct {
 	TaxRate    string   `json:"tax_rate,omitempty"`
 	DiscountOf *int     `json:"discount_of,omitempty"`
 	Uncertain  []string `json:"uncertain,omitempty"`
+	// AmountDerived：金额在图上读不出，是用合计减去别的行算出来的（deriveAmount）；这时 Uncertain 里也有 amount
+	AmountDerived bool `json:"amount_derived,omitempty"`
 }
 
 // ItemFields 是明细一行里能标「拿不准」的项（名字只在这里定义一处；契约 ReceiptItemField 同名）。
@@ -131,6 +149,7 @@ type Receipt struct {
 	ID, Person             string
 	Images                 []string          // 原图的编号（按顺序）
 	PhotoTimes             map[string]string // 原图编号 → 照片自带的拍摄时间（见 attachments.Picture.TakenAt）；没有的不在里面
+	PhotoDigests           map[string]string // 原图编号 → 内容的摘要：同一张图再交一次时认得出来；入账以后也留着
 	CategoryHint, NoteHint string
 	Language               string // 交的时候主人用的语言（模型写说明、建议的分类名用）；空 = 不知道
 	Status                 string
@@ -138,8 +157,23 @@ type Receipt struct {
 	Failure                string
 	ExpenseID              string
 	// Revision：图每改一次加一。后台解析带着开始时的号，存结果时号不对（中途又改了图）就不存：只按最后一次的图读
-	Revision             int64
+	Revision int64
+	// FiledBy、Merged、ChangeID：入了账的是怎么入的（FiledByOwner、FiledAuto；空 = 开始记之前入的）、是不是合进了先前记过的一笔、
+	// 是哪一次改动（撤销它就退回来；空 = 开始记之前入的）
+	FiledBy  string
+	Merged   bool
+	ChangeID string
+	// Returned：主人撤销过入账、退回来的：他要自己看，再读得准也不直接入账
+	Returned bool
+	Matching Matching
+	// CreatedAt 是交上来的时间；撤销入账退回来的，是退回来的时间（等主人处理的天数从那时重新算）
 	CreatedAt, UpdatedAt time.Time
+}
+
+// Matching 是小票读好以后，模型看过几笔金额一样的账目怎么说（见 Service.settle）。都空 = 没有这样的账目，或者模型拿不准。
+type Matching struct {
+	Same     string   `json:"same,omitempty"`      // 和哪一笔是同一次消费
+	RuledOut []string `json:"ruled_out,omitempty"` // 看过、说不是同一次的
 }
 
 // AwaitsOwner 表示这张小票在等主人处理：解析好了等确认，或者没解析成、要重拍或重交（还在解析的不算）。

@@ -344,9 +344,16 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		}
 		if service != nil && settings.ToolGroupOn(config.ToolGroupExpenses) {
 			cash := tools.ExpenseMoney{CurrencyOf: personCurrency{accounts: deps.accounts.store, fallback: settings.Currency()}.of, Rates: deps.rates}
-			builtins = append(builtins, tools.ExpenseTools(service, cash, time.Local, logger))
+			pictures, err := conversationPictures(settings, deps.conversations)
+			if err != nil {
+				return kit, err
+			}
+			builtins = append(builtins, tools.ExpenseTools(service, pictures, cash, time.Local, logger))
 			note := tools.ExpenseCategoryNote(service) // 这个人自己加的分类
 			personal = map[string]tools.Personalizer{tools.AddExpenseTool: note, tools.FindExpensesTool: note, tools.UpdateExpenseTool: note}
+			if pictures != nil {
+				personal[tools.FileReceiptTool] = note
+			}
 		}
 	}
 	if sources := kit.changeSources(settings); len(sources) > 0 {

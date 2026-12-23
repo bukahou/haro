@@ -56,4 +56,9 @@ export interface ExpenseItemInput {
   discount_of?: number;
   /** 只在草稿里有：这一行看不清、拿不准的项（App 把这几项标出来请主人核对）。交回时不用带，带了也不存 */
   uncertain?: ReceiptItemField[];
+  /**
+     * 只在草稿里有：true = 金额在图上读不出，是用合计减去别的行算出来的（标明「算出来的」请主人核对，0.32.0）。交回时不用带，带了也不存。
+     * 算不出来的那一行 `amount` 是空字符串，要主人填
+     */
+  amount_derived?: boolean;
 }

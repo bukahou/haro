@@ -67,7 +67,7 @@ func TestPhotoTimesReachTheParser(t *testing.T) {
 		return NewService(ctx, Options{Store: store, Images: files, Parser: parser, Location: time.UTC, Logger: quiet}), store
 	}
 	service, store := open()
-	receipt, err := service.Upload(ctx, "主人", [][]byte{photoTaken(t, "2026:12:20 18:33:05"), pngBytes(t)}, Hint{})
+	receipt, _, err := service.Upload(ctx, "主人", [][]byte{photoTaken(t, "2026:12:20 18:33:05"), pngBytes(t)}, Hint{})
 	if err != nil {
 		t.Fatal(err)
 	}

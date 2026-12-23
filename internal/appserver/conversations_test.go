@@ -100,6 +100,7 @@ func newChatFixtureTiered(t *testing.T, model brain.ChatModel, tools brain.Toolb
 	if err != nil {
 		t.Fatal(err)
 	}
+	book.ShowPicturesFrom(images)
 	service := chat.NewService(ctx, chat.Options{Store: conversations, Images: images, Logger: quietLogger,
 		Titler:  chat.AgentTitler{Agent: brain.Agent{Name: "起标题", Model: titleModel{}}},
 		Actions: book, Tiers: tiers,

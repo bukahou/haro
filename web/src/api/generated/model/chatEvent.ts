@@ -27,6 +27,7 @@ import type { ChatEventStatus } from './chatEventStatus';
 import type { ChatEventType } from './chatEventType';
 import type { CitedSource } from './citedSource';
 import type { ConfirmationCard } from './confirmationCard';
+import type { ReceiptCard } from './receiptCard';
 import type { ResearchCard } from './researchCard';
 import type { SourcesKind } from './sourcesKind';
 
@@ -45,6 +46,7 @@ export interface ChatEvent {
   research?: ResearchCard;
   confirmation?: ConfirmationCard;
   change?: Change;
+  receipt?: ReceiptCard;
   /** done：怎么结束的（incomplete = 到了输出上限，没说完） */
   status?: ChatEventStatus;
   /** failed：错误码（和 ErrorCode 同样的写法）；以后可能加新的值，不认识的照样显示 message */

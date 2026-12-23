@@ -12,7 +12,6 @@ import (
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/expenses"
-	"github.com/bukahou/haro/internal/money"
 )
 
 // 「等你处理」：各处等着主人处理的事合成一个清单。每一类是一个 pendingSource，标题、说明、点了去哪都由它写好；加一类 = 写一个实现，
@@ -277,28 +276,22 @@ func (r receiptsToHandle) list(ctx context.Context, account accounts.Account, li
 		id, dropped := receipt.ID, receipt.CreatedAt.Add(expenses.ReceiptRetention)
 		item := appapi.PendingItem{PendingId: pendingReceipt + ":" + id, Kind: pendingReceipt, At: receipt.CreatedAt, ExpiresAt: &dropped,
 			Target: appapi.PendingTarget{Screen: screenReceipt, ReceiptId: &id}}
+		item.Title, item.Detail = r.s.receiptTitle(ctx, receipt)
 		if receipt.Status == expenses.StatusFailed || receipt.Draft == nil {
-			item.Title = r.s.pendingText(ctx, "receipt.failed", nil)
 			item.Detail = optional(r.s.texts.say(r.s.languageOf(ctx), "receipt_failure."+receipt.Failure, nil))
 		} else {
-			item.Title = r.s.pendingText(ctx, "receipt.ready", nil)
-			item.Detail = r.s.parts(ctx, receipt.Draft.Merchant, r.total(ctx, *receipt.Draft))
-			if receipt.Draft.Unsure() {
+			matches := r.s.receiptMatches(ctx, receipt)
+			notes := r.s.receiptNotes(ctx, receipt, matches)
+			switch {
+			case len(matches) == 0 && receipt.Draft.Unsure():
 				item.Note = optional(r.s.pendingText(ctx, "receipt.unsure", nil))
+			case len(notes) > 0:
+				item.Note = &notes[0]
 			}
 		}
 		items = append(items, item)
 	}
 	return items, nil
-}
-
-// total 是草稿的合计；没读出来的为空。
-func (r receiptsToHandle) total(ctx context.Context, draft expenses.Draft) string {
-	amount, err := money.ParseAmount(draft.Total, draft.Currency)
-	if err != nil {
-		return ""
-	}
-	return r.s.opts.Phrases.ValueText(r.s.languageOf(ctx), brain.ItemValue{Amount: amount})
 }
 
 func isAdmin(account accounts.Account) bool { return account.Role == accounts.RoleAdmin }

@@ -46,7 +46,7 @@ type receiptItem struct {
 	PlainName  string   `json:"plain_name,omitempty" jsonschema:"这一样东西平常的写法：照小票本来的语言，把缩写、半角片假名展开成看得懂的名字（例如 ｷﾞｭｳﾊﾞﾗｷﾘｵﾄｼ 写成 牛バラ切り落とし）；和 name 一样就不填"`
 	Quantity   string   `json:"quantity,omitempty" jsonschema:"数量（十进制数字），写了才填"`
 	UnitPrice  string   `json:"unit_price,omitempty" jsonschema:"单价（十进制数字），写了才填"`
-	Amount     string   `json:"amount" jsonschema:"这一行的金额（十进制数字；折扣、优惠券、积分抵扣写负数）"`
+	Amount     string   `json:"amount,omitempty" jsonschema:"这一行的金额（十进制数字；折扣、优惠券、积分抵扣写负数）。完全读不出来（挡住了、糊成一片）时不填，不要猜、也不要用合计去减"`
 	TaxRate    string   `json:"tax_rate,omitempty" jsonschema:"税率的百分比（例如 8、10），写了才填"`
 	DiscountOf int      `json:"discount_of,omitempty" jsonschema:"折扣这类负数行是给哪一样商品的：那一样在 items 里是第几行（从 1 数）；折整笔的、不是折扣的不填"`
 	Uncertain  []string `json:"uncertain,omitempty" jsonschema:"这一行看不清、拿不准的项（name、quantity、unit_price、amount、tax_rate）；都清楚就不填"`
@@ -127,9 +127,27 @@ func (p AgentParser) Parse(ctx context.Context, photos []Photo, categories []Cat
 		if !input.Readable {
 			return Draft{}, ErrUnreadable
 		}
-		return draftOf(input, keys, hint), nil
+		draft := draftOf(input, keys, hint)
+		if takenFromPhoto(input.SpentAt, photos) && !slices.Contains(draft.Uncertain, "spent_at") {
+			draft.Uncertain = append(draft.Uncertain, "spent_at")
+		}
+		return draft, nil
 	}
 	return Draft{}, errors.New("代理没有交回草稿（没调用 " + saveTool + "）")
+}
+
+// takenFromPhoto 判断消费时间是不是照抄的照片拍摄时间（连秒都一样；按代理写的那个时区比）：单据上的时间不会正好一样，要主人看一眼。
+func takenFromPhoto(spentAt string, photos []Photo) bool {
+	spent, err := time.Parse(time.RFC3339, spentAt)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(photos, func(photo Photo) bool {
+		if taken, err := time.Parse(time.RFC3339, photo.TakenAt); err == nil {
+			return taken.Equal(spent)
+		}
+		return photo.TakenAt == spent.Format("2006-01-02T15:04:05") // 照片没写时差的
+	})
 }
 
 // draftOf 把代理交回的整理成草稿：分类不在清单里的不要（用主人点的）；时间解不开的当成拿不准；折扣的行号换成下标

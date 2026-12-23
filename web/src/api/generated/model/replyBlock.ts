@@ -25,6 +25,7 @@
 import type { Change } from './change';
 import type { CitedSource } from './citedSource';
 import type { ConfirmationCard } from './confirmationCard';
+import type { ReceiptCard } from './receiptCard';
 import type { ReplyBlockType } from './replyBlockType';
 import type { ResearchCard } from './researchCard';
 import type { SourcesKind } from './sourcesKind';
@@ -41,6 +42,7 @@ export interface ReplyBlock {
   research?: ResearchCard;
   confirmation?: ConfirmationCard;
   change?: Change;
+  receipt?: ReceiptCard;
   /** type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它 */
   placeholder?: boolean;
   /**

@@ -24,6 +24,9 @@
  */
 import type { ExpenseDraft } from './expenseDraft';
 import type { ReceiptFailure } from './receiptFailure';
+import type { ReceiptFiling } from './receiptFiling';
+import type { ReceiptMatch } from './receiptMatch';
+import type { ReceiptReconciliation } from './receiptReconciliation';
 import type { ReceiptStatus } from './receiptStatus';
 
 export interface Receipt {
@@ -44,5 +47,30 @@ export interface Receipt {
      * @nullable
      */
   expense_id?: string | null;
+  /** 交上来的时间；撤销入账退回来的，是退回来的时间（没入账的留几天从它算） */
   created_at: string;
+  /** 草稿的版本：图每改一次加一。确认时带上（confirmReceipt 的 `revision`，0.32.0） */
+  revision: number;
+  /** 现在怎样，写好的一句（例如「在读小票」「小票等你核对」「已入账」），直接显示（0.32.0） */
+  title: string;
+  /**
+     * 店名和合计，写好的一行；还没读出来时是 null（0.32.0）
+     * @nullable
+     */
+  detail: string | null;
+  /** 要主人留意的几条，写好的，直接显示：对账对不上、有一行金额是算出来的、可能记过一笔一样的、第一次用到的分类……（0.32.0）。读得准、入了账的多半是空的 */
+  notes: string[];
+  /**
+     * 还在读：隔几秒再取一次；不用再取时是 null（0.32.0）
+     * @nullable
+     */
+  refresh_after_seconds: number | null;
+  /** 对账的结果；只有读好了、等确认的有（0.32.0） */
+  reconciliation: ReceiptReconciliation | null;
+  /** 等确认的，可能和哪几笔账是同一次消费（取的时候现找；0.32.0）。确认时让主人选：合进其中一笔，还是另记 */
+  matches: ReceiptMatch[];
+  /** 怎么入的账；没入账的是 null（0.32.0） */
+  filing: ReceiptFiling | null;
+  /** 只在 uploadReceipt 的回答里有：true = 这几张图以前交过，给的是原来那一张，没有另记（0.32.0） */
+  resubmitted?: boolean;
 }

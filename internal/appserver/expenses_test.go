@@ -2,6 +2,7 @@ package appserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -38,7 +39,9 @@ func (p *scriptedParser) Parse(_ context.Context, _ []expenses.Photo, _ []expens
 		return expenses.Draft{}, expenses.ErrUnreadable
 	}
 	if next := p.next.Load(); next != nil {
-		return *next, nil
+		draft := *next
+		draft.Note = cmp.Or(draft.Note, hint.Note)
+		return draft, nil
 	}
 	spent := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
 	return expenses.Draft{Merchant: "ロピア", SpentAt: &spent, Currency: "JPY", Total: "198", Category: hint.Category,
@@ -223,7 +226,7 @@ func TestExpensesOverHTTP(t *testing.T) {
 	}
 
 	parser.unreadable.Store(true)
-	_, _, body = f.raw(t, "POST", "/api/v1/receipts", "image/png", encoded.Bytes())
+	_, _, body = f.raw(t, "POST", "/api/v1/receipts", "image/png", pngImage(t))
 	_ = json.Unmarshal(body, &uploaded)
 	failed := f.waitReceipt(t, uploaded["receipt_id"].(string))
 	if failed["status"] != "failed" || failed["failure"] != "unreadable" || failed["failure_message"] == nil {
@@ -418,11 +421,10 @@ func TestReceiptDraftForReview(t *testing.T) {
 		Items: []expenses.DraftItem{{Name: "ﾊｸｻｲ", PlainName: "ハクサイ", Amount: "159", TaxRate: "8", Uncertain: []string{"name"}},
 			{Name: "割引 30%", Amount: "-48", DiscountOf: &zero}, {Name: "トマト", Amount: "450"}}}
 	parser.next.Store(&draft)
-	image := pngImage(t)
 
 	upload := func(language string) map[string]any {
 		t.Helper()
-		request, _ := http.NewRequest("POST", f.server.URL+"/api/v1/receipts", bytes.NewReader(image))
+		request, _ := http.NewRequest("POST", f.server.URL+"/api/v1/receipts", bytes.NewReader(pngImage(t)))
 		request.Header.Set("Content-Type", "image/png")
 		request.Header.Set("Authorization", "Bearer "+key)
 		request.Header.Set("Accept-Language", language)
@@ -495,11 +497,14 @@ func TestReceiptDraftForReview(t *testing.T) {
 	}
 }
 
-// pngImage 是一张小的 PNG（交小票用）。
+// drawnImages 数画过几张：每张都不一样（同样的图再交，给的是原来那张小票）。
+var drawnImages atomic.Int64
+
+// pngImage 是一张小的 PNG（交小票用），每次不一样。
 func pngImage(t *testing.T) []byte {
 	t.Helper()
 	var encoded bytes.Buffer
-	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 30, 60))); err != nil {
+	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 30+int(drawnImages.Add(1)), 60))); err != nil {
 		t.Fatal(err)
 	}
 	return encoded.Bytes()

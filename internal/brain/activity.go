@@ -37,6 +37,7 @@ const (
 	CardResearch     CardKind = "research"     // 派了一个后台调查
 	CardConfirmation CardKind = "confirmation" // 一次要主人确认的操作（会删掉或改掉东西）
 	CardChange       CardKind = "change"       // 新增、改、删、恢复了一样东西
+	CardReceipt      CardKind = "receipt"      // 交了一张小票
 )
 
 // ChangeRef 是历史里记下的一次改动：只记编号，内容用的时候按编号取（所以旧对话里的卡片显示的是现在的样子）。
@@ -59,6 +60,8 @@ type Card struct {
 	Items []ActionItem `json:"-"`
 	// Change：change：哪一次改动。不记在 ChatMessage.Card 里，记在 ChatMessage.Changes（一次调用可以有几次改动；旧版程序不认得这种卡片）
 	Change ChangeRef `json:"-"`
+	// ReceiptID：receipt：哪张小票。同样不记在 ChatMessage.Card 里，记在 ChatMessage.Receipt
+	ReceiptID string `json:"-"`
 }
 
 type cardSinkKey struct{}

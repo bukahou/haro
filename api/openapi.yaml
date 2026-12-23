@@ -1860,7 +1860,9 @@ paths:
         一笔的几张图是同一笔消费的单据（一张长小票分几段拍、小票加刷卡单、订单页的几屏），一起读成一份草稿。
         一张图时请求体可以就是图片；几张图用 multipart/form-data，每张一个名为 images 的部分（按顺序，最多 limits.receipt_max_images 张，
         每张最多 limits.attachment_max_bytes 字节）。
-        一个人同时在解析的最多 10 笔（多了回 409）。交上来 30 天还没确认的连原图一起删掉。
+        一个人同时在解析的最多 10 笔（多了回 409）。交上来 30 天还没入账的连原图一起删掉。
+        读得准的（对得上账、必填的齐全、没有拿不准的）读完直接入账（0.32.0）：`status` 从 parsing 变成 confirmed，见 `filing`，能撤销。
+        同样的几张图以前交过、那张小票还在时不另记（0.32.0）：回的是那一张，`resubmitted` 是 true，`status` 是它现在的（没读成的会重新读）。
       parameters:
         - name: category
           in: query
@@ -2077,6 +2079,23 @@ paths:
       tags: [expenses]
       operationId: confirmReceipt
       summary: 交回（可能改过的）草稿，入账；原图都跟着这笔账（Receipt.images 变空）。只有解析好了的（status = ready）能确认，别的回 409
+      description: |
+        撤销用这次改动的 undoChange（`Receipt.filing.change`）：小票回到 ready、图还给它。
+        `merge_into` 是合进先前记过的一笔（口头说的、手记的），不另记：店名、时间、金额、明细以交回的草稿为准；那笔原来的分类留着，
+        说明接在它原来的后面，图接在后面。撤销就是拆开，两边都回到原来的样子。
+      parameters:
+        - name: revision
+          in: query
+          description: 草稿的版本（`Receipt.revision`，0.32.0）。和现在的不一样（别处又改过图、重新读过了）时回 409，`detail` 直接显示，重新取这张小票。不带就不核对
+          schema:
+            type: integer
+            format: int64
+        - name: merge_into
+          in: query
+          description: 合进哪一笔账（`ReceiptMatch.expense_id`，0.32.0）；没有这笔回 404，它已经有小票了回 409
+          schema:
+            type: string
+            maxLength: 64
       requestBody:
         required: true
         content:
@@ -3008,6 +3027,7 @@ components:
         滤掉以后 `reply` 可以是空数组。不认识的值忽略，不回 400（App 可以比服务端新）。text / tool / research / confirmation 总是给。
         - `sources`：回答的出处（0.29.0）：`ReplyBlock.type` = sources 的一块，和文字块上的 `passages`
         - `change_todo`：要办的改动卡片（`ReplyBlock.type` 也是 change，`Change.kind` 是 todo）。和 `change` 各管各的：两样都要就都写
+        - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
           家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
       style: form
@@ -3302,7 +3322,7 @@ components:
           nullable: true
     ReceiptStatus:
       type: string
-      description: parsing = 在解析；ready = 解析好了，等确认；failed = 解析失败（看 failure）；confirmed = 已经入账（看 expense_id）
+      description: parsing = 在解析；ready = 解析好了，等确认；failed = 解析失败（看 failure）；confirmed = 已经入账（看 expense_id、filing；读得准的会直接变成它）
       enum: [parsing, ready, failed, confirmed]
     ReceiptFailure:
       type: string
@@ -3330,9 +3350,85 @@ components:
           items:
             type: string
             maxLength: 64
+    ReceiptReconciliation:
+      type: object
+      description: 对账：明细加起来（加上税）是不是合计
+      required: [result, note]
+      properties:
+        result:
+          type: string
+          description: matched 对上了；mismatched 对不上；unverifiable 没法核对（缺合计、明细没读全……）。以后可能加新的值，不认识的照样显示 `note`
+          x-extensible-enum: [matched, mismatched, unverifiable]
+        note:
+          type: string
+          description: 写好的一句（差多少、缺什么），直接显示
+    ReceiptMatch:
+      type: object
+      description: 可能和这张小票是同一次消费的一笔账（金额、币种一样，日子差一天以内）
+      required: [expense_id, label, detail, likely, can_merge, note]
+      properties:
+        expense_id:
+          type: string
+        label:
+          type: string
+          description: 店名或内容，写好的
+        detail:
+          type: string
+          nullable: true
+          description: 时间和金额，写好的一行
+        likely:
+          type: boolean
+          description: true = 认过，多半就是这一笔
+        can_merge:
+          type: boolean
+          description: 能合进去（confirmReceipt 的 `merge_into`）。false = 那笔已经有小票了：这张多半是又交了一次，不要了就 discardReceipt
+        note:
+          type: string
+          description: 写好的一句，直接显示
+    ReceiptFiling:
+      type: object
+      description: 怎么入的账
+      required: [filed_by, merged, label, undo_label, change]
+      properties:
+        filed_by:
+          type: string
+          description: owner 主人确认的；auto 读得准，直接入的。以后可能加新的值，不认识的照样显示 `label`
+          x-extensible-enum: [owner, auto]
+        merged:
+          type: boolean
+          description: true = 合进了先前记过的一笔（`Receipt.expense_id` 是那一笔）
+        label:
+          type: string
+          description: 写好的一句（例如「读得准，已经入账」「合进了先前记的那笔」），直接显示
+        undo_label:
+          type: string
+          description: 撤销按钮上的字：平常是「撤销」，合并的是「拆开」
+        change:
+          nullable: true
+          description: |
+            入账的那次改动：现在的账目在 `item.expense`，能不能撤看 `undo`，撤销用 undoChange（小票回到 ready、图还给它，再读得准也不会直接入账），
+            后悔了用 redoChange。0.32.0 之前入的账是 null（要撤销到 listChanges 里找）
+          allOf:
+            - $ref: '#/components/schemas/Change'
+    ReceiptCard:
+      type: object
+      description: 对话里的小票卡片。`receipt` 和 getReceipt 给的是同一份；在读的（`refresh_after_seconds` 不是 null）隔那么久用 getReceipt 再取，对话里不会另外说一声
+      required: [receipt_id, receipt, note]
+      properties:
+        receipt_id:
+          type: string
+        receipt:
+          nullable: true
+          description: 现在的样子；null = 看不到了，原因在 `note`
+          allOf:
+            - $ref: '#/components/schemas/Receipt'
+        note:
+          type: string
+          nullable: true
+          description: 看不到的原因，写好的（例如「这张小票已经不在了」）；看得到时是 null
     Receipt:
       type: object
-      required: [receipt_id, status, images, created_at]
+      required: [receipt_id, status, images, created_at, revision, title, detail, notes, refresh_after_seconds, reconciliation, matches, filing]
       properties:
         receipt_id:
           type: string
@@ -3363,6 +3459,45 @@ components:
         created_at:
           type: string
           format: date-time
+          description: 交上来的时间；撤销入账退回来的，是退回来的时间（没入账的留几天从它算）
+        revision:
+          type: integer
+          format: int64
+          description: 草稿的版本：图每改一次加一。确认时带上（confirmReceipt 的 `revision`，0.32.0）
+        title:
+          type: string
+          description: 现在怎样，写好的一句（例如「在读小票」「小票等你核对」「已入账」），直接显示（0.32.0）
+        detail:
+          type: string
+          nullable: true
+          description: 店名和合计，写好的一行；还没读出来时是 null（0.32.0）
+        notes:
+          type: array
+          description: 要主人留意的几条，写好的，直接显示：对账对不上、有一行金额是算出来的、可能记过一笔一样的、第一次用到的分类……（0.32.0）。读得准、入了账的多半是空的
+          items:
+            type: string
+        refresh_after_seconds:
+          type: integer
+          nullable: true
+          description: 还在读：隔几秒再取一次；不用再取时是 null（0.32.0）
+        reconciliation:
+          description: 对账的结果；只有读好了、等确认的有（0.32.0）
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ReceiptReconciliation'
+        matches:
+          type: array
+          description: 等确认的，可能和哪几笔账是同一次消费（取的时候现找；0.32.0）。确认时让主人选：合进其中一笔，还是另记
+          items:
+            $ref: '#/components/schemas/ReceiptMatch'
+        filing:
+          description: 怎么入的账；没入账的是 null（0.32.0）
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ReceiptFiling'
+        resubmitted:
+          type: boolean
+          description: 只在 uploadReceipt 的回答里有：true = 这几张图以前交过，给的是原来那一张，没有另记（0.32.0）
     ExpenseDraft:
       type: object
       description: 解析出的草稿：金额都是十进制写法（不带货币符号），确认时可以改任何一项再交回（ExpenseInput）
@@ -3447,6 +3582,11 @@ components:
           description: 只在草稿里有：这一行看不清、拿不准的项（App 把这几项标出来请主人核对）。交回时不用带，带了也不存
           items:
             $ref: '#/components/schemas/ReceiptItemField'
+        amount_derived:
+          type: boolean
+          description: |
+            只在草稿里有：true = 金额在图上读不出，是用合计减去别的行算出来的（标明「算出来的」请主人核对，0.32.0）。交回时不用带，带了也不存。
+            算不出来的那一行 `amount` 是空字符串，要主人填
     ExpenseInput:
       type: object
       description: 一笔账（手记、确认小票、改账目都用它）：金额是十进制写法，币种 ISO 4217，明细的金额和合计同一种币种
@@ -4855,8 +4995,9 @@ components:
       description: |
         text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）；
         change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）；
-        sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没有资料可列的回答没有）。是引用到的还是只是看过的，见 `sources_kind`
-      enum: [text, tool, research, confirmation, change, sources]
+        sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没有资料可列的回答没有）。是引用到的还是只是看过的，见 `sources_kind`；
+        receipt = 交了一张小票（只给在 `blocks` 里写了 receipt 的，0.32.0）
+      enum: [text, tool, research, confirmation, change, sources, receipt]
     ReplyBlock:
       type: object
       required: [type]
@@ -4878,6 +5019,8 @@ components:
           $ref: '#/components/schemas/ConfirmationCard'
         change:
           $ref: '#/components/schemas/Change'
+        receipt:
+          $ref: '#/components/schemas/ReceiptCard'
         placeholder:
           type: boolean
           description: type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它
@@ -5255,10 +5398,11 @@ components:
     ChatEventType:
       type: string
       description: |
-        started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ sources → done 或 failed。
+        started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt（按发生的顺序）→ sources → done 或 failed。
+        receipt 只给在地址里写了 `blocks=receipt` 的（0.32.0）：刚交上去，还在读；读好了不再发事件，照 `ReceiptCard` 说的再取。
         sources 只给在地址里写了 `blocks=sources` 的，没有资料可列时没有。
         thinking 只给在地址里写了 `blocks=thinking` 的（0.31.0）：正在想，还没开始写；每隔几秒一次，来了别的事件就是想完了
-      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed]
+      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed, receipt]
     ChatEvent:
       type: object
       required: [type]
@@ -5286,6 +5430,8 @@ components:
           $ref: '#/components/schemas/ConfirmationCard'
         change:
           $ref: '#/components/schemas/Change'
+        receipt:
+          $ref: '#/components/schemas/ReceiptCard'
         status:
           type: string
           enum: [completed, incomplete, cancelled]

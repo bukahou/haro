@@ -40,7 +40,7 @@ func (s pictureShelf) sent(ids ...string) []brain.Picture {
 	return pictures
 }
 
-// picturesIn 是这次请求里每条带图的消息：文字、几张图。
+// picturesIn 是这次请求里每条带图的消息：文字、几张图。后面接着的编号要正好是这几张、按顺序（不对的原样留在文字里），对的不列出来。
 func picturesIn(request braintest.Request) []string {
 	var shown []string
 	for _, message := range request.Messages {
@@ -51,7 +51,9 @@ func picturesIn(request braintest.Request) []string {
 		for _, image := range message.Images {
 			images = append(images, string(image))
 		}
-		shown = append(shown, message.Text+"｜"+strings.Join(images, "、"))
+		numbers := "（图的编号，按顺序：" + strings.ReplaceAll(strings.Join(images, "、"), "图", "") + "。只在调用工具时用，不要念给主人）"
+		text := strings.TrimSuffix(strings.TrimSuffix(message.Text, numbers), "\n")
+		shown = append(shown, text+"｜"+strings.Join(images, "、"))
 	}
 	return shown
 }
@@ -91,6 +93,22 @@ func TestHistoryKeepsShowingPictures(t *testing.T) {
 	if want := `{"role":"user","text":"这两张是什么","attachment":"a","attachments":[{"id":"a","width":1176,"height":1568,"bytes":307200},` +
 		`{"id":"b","width":1176,"height":1568,"bytes":307200}]}`; string(data) != want {
 		t.Errorf("存进历史的（第一张照旧写在原来的字段里，旧版读得到）：\n%s\n应为\n%s", data, want)
+	}
+}
+
+// 工具按编号认图：只认这次请求里模型看得到的；没带上图的、编造的认不出来。
+func TestShownPicture(t *testing.T) {
+	long := "3fa9c1d27788aabb3fa9c1d27788aabb"
+	ctx := brain.WithTranscript(t.Context(), []brain.ChatMessage{
+		{Role: brain.RoleUser, Attachments: []brain.Attachment{{ID: long, Width: 10}, {ID: "b"}}, Images: [][]byte{{1}, {2}}},
+		{Role: brain.RoleUser, Attachments: []brain.Attachment{{ID: "withheld"}}}})
+	if picture, ok := brain.ShownPicture(ctx, "3fa9c1d2"); !ok || picture.ID != long || picture.Number() != "3fa9c1d2" {
+		t.Errorf("%+v %v", picture, ok)
+	}
+	for _, number := range []string{"", "withheld", long, "3fa9c1d3"} {
+		if picture, ok := brain.ShownPicture(ctx, number); ok {
+			t.Errorf("%q 不该认得出：%+v", number, picture)
+		}
 	}
 }
 
@@ -264,8 +282,8 @@ func TestOnlyPictures(t *testing.T) {
 		t.Fatalf("没答成：%+v", done)
 	}
 	request := model.LastRequest()
-	if last := request.Last(); last.Text != "" || len(last.Images) != 2 {
-		t.Errorf("主人这句：%q，%d 张图", last.Text, len(last.Images))
+	if last := picturesIn(request); !slices.Equal(last, []string{"｜图a、图b"}) {
+		t.Errorf("主人这句：%q", last)
 	}
 	if note := request.Messages[len(request.Messages)-2]; !note.Synthetic || !strings.Contains(note.Text, "只发了 2 张图") {
 		t.Errorf("附注：%+v", note)

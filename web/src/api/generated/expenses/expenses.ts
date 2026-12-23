@@ -23,6 +23,7 @@
  * OpenAPI spec version: 0.32.0
  */
 import type {
+  ConfirmReceiptParams,
   Expense,
   ExpenseCategory,
   ExpenseCategoryInput,
@@ -56,7 +57,9 @@ export const listReceipts = (
  * 一笔的几张图是同一笔消费的单据（一张长小票分几段拍、小票加刷卡单、订单页的几屏），一起读成一份草稿。
  * 一张图时请求体可以就是图片；几张图用 multipart/form-data，每张一个名为 images 的部分（按顺序，最多 limits.receipt_max_images 张，
  * 每张最多 limits.attachment_max_bytes 字节）。
- * 一个人同时在解析的最多 10 笔（多了回 409）。交上来 30 天还没确认的连原图一起删掉。
+ * 一个人同时在解析的最多 10 笔（多了回 409）。交上来 30 天还没入账的连原图一起删掉。
+ * 读得准的（对得上账、必填的齐全、没有拿不准的）读完直接入账（0.32.0）：`status` 从 parsing 变成 confirmed，见 `filing`，能撤销。
+ * 同样的几张图以前交过、那张小票还在时不另记（0.32.0）：回的是那一张，`resubmitted` 是 true，`status` 是它现在的（没读成的会重新读）。
  * @summary 交一笔：小票、发票、收据或订单页的截图，一张或几张（按顺序）；存好原图，开始在后台读成一份草稿；之后用 getReceipt 看
  */
 export const uploadReceipt = (
@@ -161,16 +164,21 @@ export const removeReceiptImage = (
       );
     }
   /**
+ * 撤销用这次改动的 undoChange（`Receipt.filing.change`）：小票回到 ready、图还给它。
+ * `merge_into` 是合进先前记过的一笔（口头说的、手记的），不另记：店名、时间、金额、明细以交回的草稿为准；那笔原来的分类留着，
+ * 说明接在它原来的后面，图接在后面。撤销就是拆开，两边都回到原来的样子。
  * @summary 交回（可能改过的）草稿，入账；原图都跟着这笔账（Receipt.images 变空）。只有解析好了的（status = ready）能确认，别的回 409
  */
 export const confirmReceipt = (
     receiptId: string,
     expenseInput: ExpenseInput,
+    params?: ConfirmReceiptParams,
  ) => {
       return apiRequest<Expense>(
       {url: `/api/v1/receipts/${receiptId}/confirm`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
-      data: expenseInput
+      data: expenseInput,
+        params
     },
       );
     }

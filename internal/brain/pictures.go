@@ -2,6 +2,7 @@ package brain
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -176,14 +177,46 @@ func (c *Conversation) withholdPictures() int {
 
 // withoutPictures 是没带上图的这条消息：文字后面写明当时有几张。没有图的原样返回。
 func withoutPictures(message ChatMessage) ChatMessage {
-	total := len(message.Pictures())
+	pictures := message.Pictures()
+	total := len(pictures)
 	if total == 0 {
 		return message
 	}
+	message.Text = strings.TrimSuffix(strings.TrimSuffix(message.Text, pictureNumbers(pictures)), "\n") // 图不带了，编号也不留
 	message.attach(nil)
 	message.Images = nil
 	message.Text = withNote(message.Text, fmt.Sprintf("（当时发了 %d 张图，这里没有带上）", total))
 	return message
+}
+
+// pictureNumberLength 是给模型看的编号取附件编号的前几位（随机的十六进制）：八位在一条对话里不会重，又比整个编号（32 位）省得多。定值
+const pictureNumberLength = 8
+
+// Number 是这张图写给模型看的编号，工具的参数里用它说是哪一张（见 ShownPicture）。
+func (a Attachment) Number() string { return a.ID[:min(len(a.ID), pictureNumberLength)] }
+
+// pictureNumbers 是接在带图的一句后面的编号，pictures 是真的带上了的几张。这一句和历史里的都从这里写：每次一模一样，提示词缓存才接得上。
+func pictureNumbers(pictures []Attachment) string {
+	numbers := make([]string, 0, len(pictures))
+	for _, picture := range pictures {
+		numbers = append(numbers, picture.Number())
+	}
+	return "（图的编号，按顺序：" + strings.Join(numbers, "、") + "。只在调用工具时用，不要念给主人）"
+}
+
+// ShownPicture 是这次请求里模型看得到的、编号是 number 的那张图（主人在这条对话里发的）；没有时 ok=false。工具执行时用。
+func ShownPicture(ctx context.Context, number string) (picture Attachment, ok bool) {
+	for _, message := range TranscriptFrom(ctx) {
+		if len(message.Images) == 0 {
+			continue
+		}
+		for _, shown := range message.Pictures() {
+			if number != "" && shown.Number() == number {
+				return shown, true
+			}
+		}
+	}
+	return Attachment{}, false
 }
 
 func withNote(text, note string) string {
@@ -201,6 +234,7 @@ func (b *ConversationBook) showPictures(messages []ChatMessage) {
 			continue
 		}
 		var images [][]byte
+		var shown []Attachment
 		for _, picture := range pictures {
 			if b.pictures == nil {
 				break
@@ -212,7 +246,7 @@ func (b *ConversationBook) showPictures(messages []ChatMessage) {
 				}
 				continue
 			}
-			images = append(images, image)
+			images, shown = append(images, image), append(shown, picture)
 		}
 		switch missing := len(pictures) - len(images); {
 		case len(images) == 0:
@@ -222,6 +256,9 @@ func (b *ConversationBook) showPictures(messages []ChatMessage) {
 			messages[i].Text = withNote(messages[i].Text, fmt.Sprintf("（当时发了 %d 张图，有 %d 张已经没有了）", len(pictures), missing))
 		default:
 			messages[i].Images = images
+		}
+		if len(images) > 0 {
+			messages[i].Text = withNote(messages[i].Text, pictureNumbers(shown))
 		}
 	}
 }

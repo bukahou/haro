@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/bukahou/haro/internal/changes"
@@ -13,6 +14,9 @@ import (
 )
 
 // 账目的改动记录（internal/changes）：入账、手记、改、换图、删都记，和账目在同一个事务里。小票在入账之前的改动、分类不记。
+//
+// 小票自己没有改动记录（旧版的程序不认得，会整张清单读不出来）：它跟着账目走。入账的那次改动撤销时，小票回到「解析好了」、图还给它；
+// 找回时再收回来（withReceipt）。合并也一样：撤销 = 拆开，两边都回到原来的样子。
 
 // expenseItem 是改动记录里账目的名字（存进库里，不能改）。
 const expenseItem = "expense"
@@ -96,7 +100,7 @@ func (expenseSubject) Current(ctx context.Context, tx *sql.Tx, id string) (*expe
 	return stateOf(expense), nil
 }
 
-// Check：账目彻底删了的、要放回的图到期删了的，写不回去。最晚到什么时候 = 删掉（去掉那张图）以后留的天数。
+// Check：账目彻底删了的、要放回的图到期删了的、图还给了小票而小票之后又动过的，写不回去。最晚到什么时候 = 删掉（去掉那张图）以后留的天数。
 func (s expenseSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *expenseState) (time.Time, error) {
 	var deleted sql.NullInt64
 	err := tx.QueryRowContext(ctx, `SELECT deleted_at FROM expenses WHERE id = ?`, id).Scan(&deleted)
@@ -106,12 +110,9 @@ func (s expenseSubject) Check(ctx context.Context, tx *sql.Tx, id string, target
 	if err != nil || target == nil {
 		return time.Time{}, err
 	}
-	ok, removed, err := imagesAvailable(ctx, tx, id, target.Images)
+	removed, err := imagesAvailable(ctx, tx, id, target.ReceiptID, target.Images)
 	if err != nil {
 		return time.Time{}, err
-	}
-	if !ok {
-		return time.Time{}, changes.ErrExpired
 	}
 	if deleted.Valid && (removed.IsZero() || deleted.Int64 < removed.Unix()) {
 		removed = time.Unix(deleted.Int64, 0).UTC()
@@ -157,6 +158,95 @@ func (s *Service) record(ctx context.Context, person string, action changes.Acti
 	return err
 }
 
+// filingNote 是入账的那次改动里一起记下的（changes.About.Extra）。
+type filingNote struct {
+	FiledBy string `json:"filed_by,omitempty"` // FiledByOwner、FiledAuto
+}
+
+// recordFiling 是入账的那次改动：账目 expense 是新的一笔，或者合进去以后的那一笔（receipt.Merged）。改动的编号写在小票上。
+// parsed 为 true 时小票还在「解析中」，先把读出来的草稿存下，和入账一起成、一起不成。
+func (s *Service) recordFiling(ctx context.Context, receipt Receipt, expense Expense, parsed bool) error {
+	about := changes.About{Person: receipt.Person, Actor: receipt.Person, Kind: changes.KindExpense, Action: changes.ActionCreated,
+		Extra: filingNote{FiledBy: receipt.FiledBy}}
+	if receipt.Merged {
+		about.Action = changes.ActionUpdated
+	}
+	_, err := s.log.Do(ctx, func(tx *sql.Tx, recorder *changes.Recorder) (changes.About, error) {
+		if parsed {
+			if err := finishParse(ctx, tx, receipt); err != nil {
+				return about, err
+			}
+		}
+		if err := recorder.Watch(ctx, expenseItem, expense.ID); err != nil {
+			return about, err
+		}
+		var err error
+		if receipt.ChangeID, err = recorder.ChangeID(); err != nil {
+			return about, err
+		}
+		return about, fileReceipt(ctx, tx, receipt, expense)
+	})
+	return err
+}
+
+// Filing 是一次改动里入了哪张小票的账。
+type Filing struct {
+	ReceiptID string // 空 = 这次改动不是入账
+	FiledBy   string // 见 Receipt.FiledBy；开始记之前的为空
+	Merged    bool   // 合进了先前记过的一笔
+	images    []string
+	after     *expenseState
+}
+
+// FilingInChange 看一次改动是不是小票入账：新建的那笔带着小票，或者原来没有小票的一笔有了。
+func FilingInChange(change changes.Change) (Filing, error) {
+	if change.Kind != changes.KindExpense || change.Action != changes.ActionCreated && change.Action != changes.ActionUpdated || len(change.Items) == 0 {
+		return Filing{}, nil
+	}
+	var states [2]*expenseState
+	for i, state := range []json.RawMessage{change.Items[0].Before, change.Items[0].After} {
+		if state == nil {
+			continue
+		}
+		states[i] = &expenseState{}
+		if err := json.Unmarshal(state, states[i]); err != nil {
+			return Filing{}, fmt.Errorf("改动记录里的账目解不开: %w", err)
+		}
+	}
+	before, after := states[0], states[1]
+	if after == nil || after.ReceiptID == "" || before != nil && before.ReceiptID != "" {
+		return Filing{}, nil
+	}
+	filing := Filing{ReceiptID: after.ReceiptID, Merged: before != nil, images: after.Images, after: after}
+	if before != nil {
+		filing.images = slices.DeleteFunc(slices.Clone(after.Images), func(image string) bool { return slices.Contains(before.Images, image) })
+	}
+	if len(change.Extra) > 0 {
+		var note filingNote
+		if err := json.Unmarshal(change.Extra, &note); err != nil {
+			return Filing{}, fmt.Errorf("改动记录里怎么入账的解不开: %w", err)
+		}
+		filing.FiledBy = note.FiledBy
+	}
+	return filing, nil
+}
+
+// withReceipt 在撤销（redo = 找回）一次入账时带上那张小票。
+func (s *Service) withReceipt(redo bool) changes.Along {
+	return func(ctx context.Context, tx *sql.Tx, change changes.Change) error {
+		filing, err := FilingInChange(change)
+		if err != nil || filing.ReceiptID == "" {
+			return err
+		}
+		now, expenseID := s.now().UTC().Truncate(time.Second), change.Items[0].ID
+		if redo {
+			return refileReceipt(ctx, tx, Receipt{ID: filing.ReceiptID, ExpenseID: expenseID, FiledBy: filing.FiledBy, Merged: filing.Merged, ChangeID: change.ID}, now)
+		}
+		draft := DraftOf(filing.after.expense(expenseID, change.Person))
+		return returnReceipt(ctx, tx, Receipt{ID: filing.ReceiptID, Person: change.Person, Draft: &draft}, expenseID, filing.images, now)
+	}
+}
+
 var _ changes.Source = (*Service)(nil)
 
 func viewer(person string) changes.Viewer {
@@ -176,21 +266,21 @@ func (s *Service) Change(ctx context.Context, person, id string) (changes.Change
 	return s.log.Get(ctx, viewer(person), id)
 }
 
-// UndoChange 实现 changes.Source：删掉的账恢复，去掉的图放回；向量由后台按写回去的内容重算。
+// UndoChange 实现 changes.Source：删掉的账恢复，去掉的图放回，入了账的小票退回来；向量由后台按写回去的内容重算。
 func (s *Service) UndoChange(ctx context.Context, person, id string) (changes.Change, error) {
-	return s.rewrite(ctx, person, id, s.log.Undo)
+	return s.rewrite(ctx, person, id, s.log.UndoAlong, s.withReceipt(false))
 }
 
 // RedoChange 实现 changes.Source。
 func (s *Service) RedoChange(ctx context.Context, person, id string) (changes.Change, error) {
-	return s.rewrite(ctx, person, id, s.log.Redo)
+	return s.rewrite(ctx, person, id, s.log.RedoAlong, s.withReceipt(true))
 }
 
 func (s *Service) rewrite(ctx context.Context, person, id string,
-	write func(ctx context.Context, viewer changes.Viewer, id string) (changes.Change, error)) (changes.Change, error) {
+	write func(ctx context.Context, viewer changes.Viewer, id string, along changes.Along) (changes.Change, error), along changes.Along) (changes.Change, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	change, err := write(ctx, viewer(person), id)
+	change, err := write(ctx, viewer(person), id, along)
 	if err != nil {
 		return changes.Change{}, err
 	}
