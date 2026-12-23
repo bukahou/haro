@@ -25,21 +25,37 @@ const (
 
 var _ reminders.Nags = (*Service)(nil)
 
-// nagTimesOn 是 day（那天 00:00 UTC）那天催的几个时刻，早的在前。落在安静时段（quiet）的推到它结束；推到第二天的那次就不催了，
-// 推到同一刻的只算一次。
-func (s *Service) nagTimesOn(day time.Time, quiet quiethours.Hours) []time.Time {
-	var times []time.Time
+// nagTime 是一天里的一次催。
+type nagTime struct {
+	at time.Time // 真要催的时刻
+	// clock 是配置的那个钟点：落在安静时段的比 at 早；几次推到同一刻的是最晚的那个
+	clock time.Time
+}
+
+// nagsOn 是 day（那天 00:00 UTC）那天的几次催，早的在前。落在安静时段（quiet）的推到它结束；推到第二天的那次就不催了，推到同一刻的只算一次。
+func (s *Service) nagsOn(day time.Time, quiet quiethours.Hours) []nagTime {
+	var times []nagTime
 	for _, clock := range s.nagTimes {
-		at := time.Date(day.Year(), day.Month(), day.Day(), int(clock/time.Hour), int(clock%time.Hour/time.Minute), 0, 0, s.location)
+		planned := time.Date(day.Year(), day.Month(), day.Day(), int(clock/time.Hour), int(clock%time.Hour/time.Minute), 0, 0, s.location)
+		at := planned
 		if silent, ends := quiet.At(at); silent {
 			at = ends
 		}
 		if dateOf(at.In(s.location)).Equal(day) {
-			times = append(times, at.UTC())
+			times = append(times, nagTime{at: at.UTC(), clock: planned.UTC()})
 		}
 	}
-	slices.SortFunc(times, time.Time.Compare)
-	return slices.CompactFunc(times, time.Time.Equal)
+	slices.SortFunc(times, func(a, b nagTime) int { return cmp.Or(a.at.Compare(b.at), b.clock.Compare(a.clock)) })
+	return slices.CompactFunc(times, func(a, b nagTime) bool { return a.at.Equal(b.at) })
+}
+
+// nagTimesOn 是 nagsOn 真要催的几个时刻。
+func (s *Service) nagTimesOn(day time.Time, quiet quiethours.Hours) []time.Time {
+	var times []time.Time
+	for _, nag := range s.nagsOn(day, quiet) {
+		times = append(times, nag.at)
+	}
+	return times
 }
 
 // today 是 now 那一天（写成 00:00 UTC）。
@@ -73,7 +89,7 @@ func (s *Service) MissedNags(ctx context.Context, now time.Time) ([]reminders.Na
 // unspokenNags 是今天最近的那次还没说过、有事要催的人；late 只要过了补说的时间的，否则只要还能补说的。
 func (s *Service) unspokenNags(ctx context.Context, now time.Time, late bool) ([]reminders.Nag, error) {
 	if !slices.ContainsFunc(s.quiet.Every(), func(quiet quiethours.Hours) bool {
-		at := s.latestNag(now, quiet)
+		at := s.latestNag(now, quiet).at
 		return !at.IsZero() && now.Sub(at) > reminders.CatchUpWindow == late
 	}) {
 		return nil, nil
@@ -90,11 +106,13 @@ func (s *Service) unspokenNags(ctx context.Context, now time.Time, late bool) ([
 			continue
 		}
 		seen[todo.Person] = true
-		nag := reminders.Nag{Person: todo.Person, At: s.latestNag(now, s.quiet.Of(todo.Person))}
+		latest := s.latestNag(now, s.quiet.Of(todo.Person))
+		nag := reminders.Nag{Person: todo.Person, At: latest.at}
 		if nag.At.IsZero() || now.Sub(nag.At) > reminders.CatchUpWindow != late || s.nagging(open, nag, now).empty() {
 			continue
 		}
-		nagged, err := s.store.nagged(ctx, nag.At)
+		// 从配置的那个钟点起催过就算：刚催过他就改了安静时段，这一次的时刻跟着挪了，同样的话不能再说一遍
+		nagged, err := s.store.nagged(ctx, latest.clock, now)
 		if err != nil {
 			return nil, err
 		}
@@ -106,11 +124,11 @@ func (s *Service) unspokenNags(ctx context.Context, now time.Time, late bool) ([
 }
 
 // latestNag 是 now 那天到了点的最近一次；还没有到点的是零值。
-func (s *Service) latestNag(now time.Time, quiet quiethours.Hours) time.Time {
-	var latest time.Time
-	for _, at := range s.nagTimesOn(s.today(now), quiet) {
-		if !at.After(now) {
-			latest = at
+func (s *Service) latestNag(now time.Time, quiet quiethours.Hours) nagTime {
+	var latest nagTime
+	for _, nag := range s.nagsOn(s.today(now), quiet) {
+		if !nag.at.After(now) {
+			latest = nag
 		}
 	}
 	return latest
@@ -205,7 +223,7 @@ type UpcomingNag struct {
 }
 
 // UpcomingNags 是 person 从现在（不含）到 until（含）的几次催，时间先后；照现在的情况算（之后办完了、改了的要重新问），话用 language 写。
-// 手机上的通知从这里取，和终端那边是同样的几个时刻、同样的话。
+// 手机上的通知从这里取，和终端那边是同样的几个时刻、同样的话；挪到之后的那次已经催过的（unspokenNags）不给。
 func (s *Service) UpcomingNags(ctx context.Context, person string, until time.Time, language string) ([]UpcomingNag, error) {
 	open, err := s.Open(ctx, person)
 	if err != nil {
@@ -218,12 +236,21 @@ func (s *Service) UpcomingNags(ctx context.Context, person string, until time.Ti
 	now, quiet := s.now(), s.quiet.Of(person)
 	var nags []UpcomingNag
 	for day := s.today(now); !day.After(s.today(until)); day = day.AddDate(0, 0, 1) {
-		for _, at := range s.nagTimesOn(day, quiet) {
-			if !at.After(now) || at.After(until) {
+		for _, nag := range s.nagsOn(day, quiet) {
+			if !nag.at.After(now) || nag.at.After(until) {
 				continue
 			}
-			if list := s.nagsAt(open, quiet, at, at); !list.empty() {
-				nags = append(nags, UpcomingNag{At: at, Text: s.nagLine(language, list, quiet, at).Text})
+			if !nag.clock.After(now) {
+				nagged, err := s.store.nagged(ctx, nag.clock, now)
+				if err != nil {
+					return nil, err
+				}
+				if nagged[person] {
+					continue
+				}
+			}
+			if list := s.nagsAt(open, quiet, nag.at, nag.at); !list.empty() {
+				nags = append(nags, UpcomingNag{At: nag.at, Text: s.nagLine(language, list, quiet, nag.at).Text})
 			}
 		}
 	}
