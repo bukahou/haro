@@ -71,7 +71,7 @@ function WatchCard({ watch }: { watch: Watch }) {
         </div>
         <StateTag watch={watch} />
       </div>
-      {watch.state_note && <FixNotice note={watch.state_note} screen={watch.fix_screen} />}
+      {watch.state_note && (watch.state === "done" ? <Banner tone="accent">{watch.state_note}</Banner> : <FixNotice note={watch.state_note} screen={watch.fix_screen} />)}
       <div>
         <div className="cap">{watch.value_at ? t("seenAt", { time: time.moment(watch.value_at) }) : t("now")}</div>
         <div className="watch-value">{watch.value ? <LongText text={watch.value} /> : <span className="mut">{t("noValue")}</span>}</div>

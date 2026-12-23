@@ -625,7 +625,7 @@ Next.js（standalone）+ React + next-intl（先只有中文，文字在 `web/me
   网页的 `/auth/callback`，令牌在 `#` 后面（不发给服务器、不进日志）；回调页存下令牌、擦掉地址栏里的令牌。失败时带着错误码
   （契约的 `OidcError`）回登录页说明。令牌只存在一处（zustand 持久化到 localStorage）。
 - 接口的根地址在构建时写进页面（`NEXT_PUBLIC_API_URL`，没有默认值，缺了构建失败）；服务端只放行 `HARO_APP_WEB_URL` 这一个来源跨域。
-- **红点**：同一件事只在一处数（`web/src/stores/account.ts`）。要确认的操作、小票、新终端、新账号都在「等你处理」（概览的 `pending.total`，
+- **红点**：同一件事只在一处数（`web/src/stores/account.ts`）。要确认的操作、小票、盯到期了的、新终端、新账号都在「等你处理」（概览的 `pending.total`，
   有的时候侧栏才多这一栏），到期了没彻底删成的账号标在「我的」和「账号」上。haro 找过、还没看的在「找你的」（概览的 `outreach`，没看过的、没确认的各数各的），也是有的时候才多一栏。
 - **haro 找你的**（`web/src/stores/outreach.ts`、`web/src/components/outreach/`）：主对话里的卡片（`blocks=outreach`，那一轮的文字画在同一张卡片里）和「找你的」那一页看同一份。
   露出屏幕就算看过，攒一批交（`markOutreachSeen`），没有网络的隔一会儿再交。没确认的用 `unconfirmed=true` 取，放在最上面；能不能点「知道了」、写什么都照接口给的，不认识要去的地方就没有那个按钮。
