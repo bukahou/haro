@@ -319,6 +319,9 @@ func (a agentAssembly) meteredForResearch(definition agents.Definition) (brain.C
 // researchRetries 是后台调查的请求在限流、服务端一时出错、断线时让 SDK 重试几次。
 const researchRetries = 2
 
+// hardRetries 是难题那一档在限流、过载、断线时让 SDK 重试几次：没有别的模型替它答，值得多等几秒（都在等它开始响应的时限之内）。
+const hardRetries = 2
+
 // meteredAs 是 metered、meteredForResearch 共用的部分：background 为 true 时按后台调查的做法接（见 meteredForResearch）。
 func (a agentAssembly) meteredAs(definition agents.Definition, background bool) (brain.ChatModel, string, error) {
 	purpose, err := spending.ParsePurpose(definition.Purpose)
@@ -343,7 +346,7 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 	case definition.Model == agents.TierHard:
 		spec = cloudModelSpec{model: s.HardLLMModel, maxTokens: cmp.Or(definition.MaxOutputTokens, s.HardLLMMaxTokens), effort: s.HardLLMEffort,
 			thinking: llm.ThinkingAdaptive, cacheTTL: s.HardLLMCacheTTL, firstTokenTimeout: s.HardLLMTimeout,
-			firstOutputTimeout: s.HardLLMOutputTimeout, requestTimeout: s.HardLLMRequestTimeout}
+			firstOutputTimeout: s.HardLLMOutputTimeout, requestTimeout: s.HardLLMRequestTimeout, retries: hardRetries}
 		if definition.Name == agents.Hard { // 直接回答主人的：出处标到每一句。平常的那档不开（见 docs/architecture.md「回答的出处」）
 			spec.citable = tools.CitableResults
 		}
