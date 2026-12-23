@@ -7,6 +7,7 @@ import (
 	"iter"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/failsafe-go/failsafe-go/circuitbreaker"
@@ -22,16 +23,24 @@ import (
 //
 // 别的错误（请求有问题、拒答、被截断、主人打断）都算服务通着：半开时拿到的试探名额也要按结果归还。
 //
+// 想得太久（brain.ErrThinkingTimeout）一次算服务通着，只是这一句难；连着 stuckThinkingLimit 次就当成卡死了、连不上：
+// 只看有没有说「开始想」分不出它是真在想，还是之后再没动静，而每次都要等满时限。这时去试的那一次要真的写出东西才算恢复。
+//
 // 同一个模型服务上的几个模型（前台的、接手的）用 Guard 套上同一个熔断器：哪个连不上都算这个服务连不上。
 type UnavailabilityBreaker struct {
 	breaker circuitbreaker.CircuitBreaker[any]
 	logger  *slog.Logger
 	now     func() time.Time
 
+	stuck atomic.Int32 // 连着几次想到时限还没开口；答成过一次、服务回过别的话就清零
+
 	mu        sync.Mutex
 	openedAt  time.Time     // 这次断开从什么时候起；零值 = 现在通着
 	recovered time.Duration // 刚恢复、还没告诉模型的那次断了多久；0 = 没有
 }
+
+// stuckThinkingLimit 是连着几次想得太久就当成连不上。定值：一次可能真是难题，两句不同的话都这样多半是服务的问题
+const stuckThinkingLimit = 2
 
 var _ brain.Briefer = (*UnavailabilityBreaker)(nil)
 
@@ -95,10 +104,20 @@ func (g *guardedModel) StreamReply(ctx context.Context, request brain.ChatReques
 			recordOutcome(b.breaker, failure, answered || ctx.Err() == nil)
 		}()
 		for delta, err := range g.inner.StreamReply(ctx, request) {
-			if err != nil && !errors.Is(err, brain.ErrThinkingTimeout) { // 想得太久：服务通着，只是这一句难，下一句照样去问
+			wrote := delta.Text != "" || len(delta.ToolCalls) > 0
+			suspect := b.stuck.Load() >= stuckThinkingLimit // 刚卡死过：只说「开始想」不算有回音
+			switch {
+			case errors.Is(err, brain.ErrThinkingTimeout):
+				if b.stuck.Add(1) >= stuckThinkingLimit {
+					failure = err
+				}
+			case wrote, err != nil && ctx.Err() == nil: // 写出来了，或者服务回了别的话：没卡死
+				b.stuck.Store(0)
+				failure = err
+			default:
 				failure = err
 			}
-			answered = answered || delta.Thinking || delta.Text != "" || len(delta.ToolCalls) > 0
+			answered = answered || wrote || delta.Thinking && !suspect
 			if answered && !reported && err == nil && b.breaker.IsHalfOpen() { // 去试的这一次有回音就算通了：等它写完，别人要多等几分钟
 				reported = true
 				b.breaker.RecordSuccess()
