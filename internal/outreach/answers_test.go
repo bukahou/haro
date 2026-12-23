@@ -3,6 +3,7 @@ package outreach_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -451,6 +452,32 @@ func TestMissedImportantReminder(t *testing.T) {
 	}
 	brief.Delivered()
 	f.answered("告诉过他了")
+}
+
+// 停机一小时，几个提醒都错过：主对话里按错过的先后；只放 App 的几条同时到点，也是照交来的先后。
+func TestMessagesKeepTheirOrder(t *testing.T) {
+	for _, appOnly := range []bool{false, true} {
+		f := newFamily(t, t.TempDir(), noon)
+		if appOnly {
+			if _, err := f.settings.ChangeOf(t.Context(), "a1", outreach.Change{Routes: map[outreach.Kind]outreach.Route{outreach.KindReminder: outreach.RouteApp}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const count = 8
+		for i := range count {
+			if _, err := f.desk.Set(t.Context(), "主人", reminders.Request{Text: fmt.Sprintf("第%d个", i+1), After: time.Duration(i+1) * time.Minute}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.pass(map[bool]time.Duration{true: count * time.Minute, false: time.Hour}[appOnly])
+		eventually(t, "都放进来", func() bool { list, _ := f.messages(); return len(list) == count })
+		list, _ := f.messages()
+		for i, message := range list { // 新的在前
+			if want := fmt.Sprintf("第%d个", count-i); !strings.Contains(message.Text, want) {
+				t.Errorf("只放 App %v：倒数第 %d 条是 %q，应是%s", appOnly, i+1, message.Text, want)
+			}
+		}
+	}
 }
 
 // 手机上的通知先响、先点了「知道了」：家里不出声，主对话里照样一条、算应过也算看过；还早的、没有的、别人的编号不收；同一次再点不出错。

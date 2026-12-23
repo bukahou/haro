@@ -1,6 +1,7 @@
 package reminders
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -275,8 +276,7 @@ func TestMissedOnesArePostedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass := func() []brain.Announcement {
-		s.handleDue(t.Context())
-		s.handleNags(t.Context())
+		s.handle(t.Context())
 		return poster.taken()
 	}
 	now.advance(2 * time.Hour)
@@ -284,7 +284,7 @@ func TestMissedOnesArePostedOnce(t *testing.T) {
 		t.Fatalf("还能补说的不放：%+v", got)
 	}
 	now.advance(31 * time.Minute)
-	if got := pass(); len(got) != 0 || s.handleNags(t.Context()) != s.retry {
+	if got := pass(); len(got) != 0 || s.handle(t.Context()) != s.retry {
 		t.Error("还放不了的，过一会儿再放")
 	}
 	poster.closed = false
@@ -308,7 +308,7 @@ func TestMissedOnesArePostedOnce(t *testing.T) {
 	}
 	restarted := NewScheduler(s.store, announcer, SchedulerOptions{Location: jst, Now: now.Now}, s.logger)
 	restarted.UseMissedPoster(poster)
-	restarted.handleDue(t.Context())
+	restarted.handle(t.Context())
 	if got := poster.taken(); len(got) != 1 || got[0].Outreach.ID != first[0].Outreach.ID {
 		t.Errorf("重启以后：%+v", got)
 	}
@@ -319,5 +319,44 @@ func TestMissedOnesArePostedOnce(t *testing.T) {
 	}
 	if got := pass(); len(got) != 0 || len(s.posted) != 0 {
 		t.Errorf("告诉过了的：%+v %v", got, s.posted)
+	}
+}
+
+// 停了一上午，提醒、催一起错过：按各自到点的先后放进主对话。错过超过一天的提醒不放（升级时库里可能有几个月前的），照旧在他下次开口时告诉他。
+func TestMissedOnesArePostedInOrderAndNotTooLate(t *testing.T) {
+	s, announcer, now, _ := newNagging(t, "主人") // 两小时以后催
+	poster := &fakePoster{}
+	s.UseMissedPoster(poster)
+	announcer.online = false
+	for _, after := range []time.Duration{150 * time.Minute, 30 * time.Minute, 90 * time.Minute} {
+		if _, err := s.Set(t.Context(), "主人", Request{Text: after.String(), After: after}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now.advance(5 * time.Hour)
+	s.handle(t.Context())
+	var order []string
+	for _, a := range poster.taken() {
+		order = append(order, cmp.Or(a.Text, a.Outreach.Kind))
+	}
+	if want := []string{"30m0s", "1h30m0s", "todo", "2h30m0s"}; !slices.Equal(order, want) {
+		t.Errorf("先后 %v，应是 %v", order, want)
+	}
+
+	old, announcer, now, _ := newNagging(t)
+	old.UseMissedPoster(poster)
+	announcer.online = false
+	for _, after := range []time.Duration{time.Hour, 3 * time.Hour} {
+		if _, err := old.Set(t.Context(), "主人", Request{Text: after.String(), After: after}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now.advance(26 * time.Hour) // 前一条错过了 25 小时，后一条 23 小时
+	old.handle(t.Context())
+	if got := poster.taken(); len(got) != 1 || got[0].Text != "3h0m0s" {
+		t.Errorf("只放不到一天的：%+v", got)
+	}
+	if missed := old.Brief("主人"); len(missed.Lines) != 2 {
+		t.Errorf("两条都还要告诉他：%q", missed.Lines)
 	}
 }

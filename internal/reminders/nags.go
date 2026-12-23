@@ -111,9 +111,6 @@ func (s *Scheduler) handleNags(ctx context.Context) time.Duration {
 			retry = true
 		}
 	}
-	if !s.postMissedNags(ctx, now) {
-		retry = true
-	}
 	sleep := maxSleep
 	if next, ok := source.NextNag(now); ok {
 		sleep = min(sleep, next.Sub(now))
@@ -137,26 +134,32 @@ func (s *Scheduler) nagAnnouncement(nag Nag) brain.Announcement {
 		Done:  func(outcome brain.AnnouncementOutcome) { s.nagFinished(nag, outcome) }}
 }
 
-// postMissedNags 把过了半小时还没催成的放进主对话，记成催过了；还有没放成的返回 false。
-func (s *Scheduler) postMissedNags(ctx context.Context, now time.Time) bool {
-	if s.poster == nil {
-		return true
+// missedNags 是过了半小时还没催成的：放进主对话，记成催过了；没问到返回 false。
+func (s *Scheduler) missedNags(ctx context.Context) ([]missedPost, bool) {
+	if s.nags.source == nil {
+		return nil, true
 	}
-	missed, err := s.nags.source.MissedNags(ctx, now)
+	missed, err := s.nags.source.MissedNags(ctx, s.now())
 	if err != nil {
 		s.logger.Warn("看有没有没催成的失败：过一会儿再看", "err", err)
-		return false
+		return nil, false
 	}
-	done := true
+	var posts []missedPost
 	for _, nag := range missed {
-		if s.nags.begin(nag) && !s.poster.PostMissed(s.nagAnnouncement(nag), nag.At) {
+		if !s.nags.begin(nag) {
+			continue
+		}
+		posts = append(posts, missedPost{due: nag.At, post: func() bool {
+			if s.poster.PostMissed(s.nagAnnouncement(nag), nag.At) {
+				return true
+			}
 			s.nags.mu.Lock()
 			delete(s.nags.inFlight, nag)
 			s.nags.mu.Unlock()
-			done = false
-		}
+			return false
+		}})
 	}
-	return done
+	return posts, true
 }
 
 // announceNag 把这一次交给 Announcer；交不出去返回 false，之后再试。

@@ -59,9 +59,10 @@ type Service struct {
 	// 要紧的提醒等他应（answers.go）
 	events  Events
 	pending PendingReminders
-	started time.Time       // 从什么时候起在看着
-	spoken  map[string]int  // 每个人在终端上说过几次话
-	again   map[string]bool // 正在说第二遍的
+	started time.Time                // 从什么时候起在看着
+	posting map[string]chan struct{} // 每个人正排着放进主对话的最后一条：它放完了关掉
+	spoken  map[string]int           // 每个人在终端上说过几次话
+	again   map[string]bool          // 正在说第二遍的
 	cuts    brain.BriefingCuts[string]
 	seen    func(person string, messages []brain.Outreach)
 }
@@ -74,7 +75,7 @@ func NewService(opts Options) *Service {
 	}
 	lifetime, stop := context.WithCancel(context.Background())
 	return &Service{opts: opts, logger: opts.Logger.With("component", "outreach"), lifetime: lifetime, stop: stop, changed: make(chan struct{}),
-		spoken: map[string]int{}, again: map[string]bool{}}
+		posting: map[string]chan struct{}{}, spoken: map[string]int{}, again: map[string]bool{}}
 }
 
 // Connect 接上主对话；records 为 nil = 没有对话库（不记看没看过，要紧的也不等他应）。
@@ -117,6 +118,30 @@ func (s *Service) begin(work func()) bool {
 		return false
 	}
 	s.running.Go(work)
+	return true
+}
+
+// beginInTurn 同 begin，但同一个人的几件照交来的先后一件做完再做下一件：同时到点、同时错过的几条，主对话里的先后不能是乱的。
+func (s *Service) beginInTurn(person string, work func()) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lifetime.Err() != nil {
+		return false
+	}
+	before, done := s.posting[person], make(chan struct{})
+	s.posting[person] = done
+	s.running.Go(func() {
+		if before != nil {
+			<-before
+		}
+		work()
+		s.mu.Lock()
+		if s.posting[person] == done {
+			delete(s.posting, person)
+		}
+		s.mu.Unlock()
+		close(done)
+	})
 	return true
 }
 
@@ -235,9 +260,9 @@ func messageOf(a brain.Announcement, note, text string) brain.OutreachMessage {
 	return brain.OutreachMessage{Outreach: *a.Outreach, Note: a.About + note, Text: text, FromOutside: a.FromOutside}
 }
 
-// post 不出声，只放进主对话；how 是怎么回事（postNotes 里的一种）。word 换一种写法（nil = 就是那句话）。
+// post 不出声，只放进主对话（几条一起来的照交来的先后）；how 是怎么回事（postNotes 里的一种）。word 换一种写法（nil = 就是那句话）。
 func (s *Service) post(a brain.Announcement, how string, word func(brain.AnnouncementLine) string) bool {
-	return s.begin(func() {
+	return s.beginInTurn(a.Person, func() {
 		a, line, done := s.settle(a)
 		if done {
 			return

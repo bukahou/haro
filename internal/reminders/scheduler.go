@@ -348,8 +348,7 @@ func (s *Scheduler) Now() time.Time { return s.now() }
 // Run 到点开口，直到 ctx 结束。服务端重启后先把到了点的处理掉（CatchUpWindow 以内的补说，更早的记成错过）。
 func (s *Scheduler) Run(ctx context.Context) {
 	for {
-		sleep := min(s.handleDue(ctx), s.handleNags(ctx))
-		timer := time.NewTimer(sleep)
+		timer := time.NewTimer(s.handle(ctx))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -359,6 +358,15 @@ func (s *Scheduler) Run(ctx context.Context) {
 		}
 		timer.Stop()
 	}
+}
+
+// handle 处理到了点的提醒、该催的，再把错过了的放进主对话；返回睡多久再看。
+func (s *Scheduler) handle(ctx context.Context) time.Duration {
+	sleep := min(s.handleDue(ctx), s.handleNags(ctx))
+	if !s.postMissed(ctx) {
+		sleep = min(sleep, s.retry)
+	}
+	return sleep
 }
 
 // handleDue 处理到了点的提醒，返回睡多久再看。读库出错时记警告，过 retry 再试。
@@ -387,9 +395,6 @@ func (s *Scheduler) handleDue(ctx context.Context) time.Duration {
 		if !s.announce(ctx, reminder, occurrence) {
 			waiting = true
 		}
-	}
-	if !s.postMissed(ctx) {
-		waiting = true
 	}
 	// 「说过了」先都写进去，再重新挂：没写进去的那条看着还没说，重新挂会照旧留着它
 	if !s.recordSpoken(ctx) || !s.rearmUnasked(ctx) {
@@ -537,43 +542,71 @@ func (s *Scheduler) Pending(ctx context.Context, person, messageID string) (bool
 	}), nil
 }
 
-// postMissed 把错过了、还没告诉主人的提醒放进主对话（每一次只放一条）；现在还放不了的返回 false。每次都从库里读：放之前重启了也不丢。
+// postMissedWithin：错过了这么久以内的提醒才放进主对话，更早的只在他下次开口时说（Brief）。主对话按放进去的先后排：几天、几个月前该说的
+// 混在今天的话里，看着像刚发生的，「找你的」也一下子多出一堆。一天：昨天这时候以后的事，今天看到还有用。定值
+const postMissedWithin = 24 * time.Hour
+
+// missedPost 是要放进主对话的一件错过了的事。
+type missedPost struct {
+	due  time.Time   // 本该什么时候说
+	post func() bool // 现在还放不了时返回 false
+}
+
+// postMissed 把错过了的提醒、催放进主对话，先该说的在前；现在还放不了的返回 false。
 func (s *Scheduler) postMissed(ctx context.Context) bool {
 	if s.poster == nil {
 		return true
 	}
+	missed, done := s.missedReminders(ctx)
+	nags, nagsRead := s.missedNags(ctx)
+	missed, done = append(missed, nags...), done && nagsRead
+	slices.SortStableFunc(missed, func(a, b missedPost) int { return a.due.Compare(b.due) })
+	for _, one := range missed {
+		if !one.post() {
+			done = false
+		}
+	}
+	return done
+}
+
+// missedReminders 是错过了、还没告诉主人、也没放进主对话的提醒（每一次只放一条）；没读出来返回 false。每次都从库里读：放之前重启了也不丢。
+func (s *Scheduler) missedReminders(ctx context.Context) ([]missedPost, bool) {
 	missed, err := s.store.AllUnannounced(ctx)
 	if err != nil {
 		s.logger.Warn("读错过的提醒失败：过一会儿再放进主对话", "err", err)
-		return false
+		return nil, false
 	}
+	now := s.now()
 	s.mu.Lock()
 	known := make(map[missedAlert]bool, len(missed))
 	var pending []Reminder
 	for _, reminder := range missed {
 		alert := missedAlert{reminder.ID, reminder.MissedAt.Unix()}
-		if known[alert] = true; !s.posted[alert] {
+		if known[alert] = true; !s.posted[alert] && now.Sub(reminder.MissedAt) <= postMissedWithin {
 			pending = append(pending, reminder)
 		}
 	}
 	s.posted = known // 告诉过主人的不用再记着
 	s.mu.Unlock()
-	done := true
+	posts := make([]missedPost, 0, len(pending))
 	for _, reminder := range pending {
-		alert := missedAlert{reminder.ID, reminder.MissedAt.Unix()}
-		announcement := s.announcement(reminder, reminder.MissedAt, s.textNow(ctx, reminder, reminder.MissedAt))
-		announcement.Done = func(outcome brain.AnnouncementOutcome) {
-			if outcome == brain.AnnouncementDropped {
-				s.forgetPosted(alert)
-				time.AfterFunc(s.retry, s.Poke)
+		posts = append(posts, missedPost{due: reminder.MissedAt, post: func() bool {
+			alert := missedAlert{reminder.ID, reminder.MissedAt.Unix()}
+			announcement := s.announcement(reminder, reminder.MissedAt, s.textNow(ctx, reminder, reminder.MissedAt))
+			announcement.Done = func(outcome brain.AnnouncementOutcome) {
+				if outcome == brain.AnnouncementDropped {
+					s.forgetPosted(alert)
+					time.AfterFunc(s.retry, s.Poke)
+				}
 			}
-		}
-		if !s.poster.PostMissed(announcement, reminder.MissedAt) {
+			if s.poster.PostMissed(announcement, reminder.MissedAt) {
+				return true
+			}
 			s.forgetPosted(alert)
-			done = false
-		}
+			return false
+		}})
 	}
-	return done
+	return posts, true
 }
 
 func (s *Scheduler) forgetPosted(alert missedAlert) {
