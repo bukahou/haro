@@ -158,7 +158,16 @@ var serviceFailures = []string{"too_many_requests", "unavailable"}
 
 // Search 实现 WebSearcher：网址、标题是服务商给的，摘要是模型依据它写的那几句。
 func (m *ModelSearcher) Search(ctx context.Context, query string, maxResults int, _ SearchRecorder) ([]SearchResult, error) {
-	reply, err := m.ask(ctx, searching, "现在是 "+brain.DateText(m.outage.clock())+"。\n搜索词："+brain.HeadRunes(query, maxModelQueryRunes))
+	return m.searchOnce(ctx, query, maxResults, "")
+}
+
+// SearchRecent 实现 RecentSearcher：这种搜索没有按时间筛的参数，写给模型。
+func (m *ModelSearcher) SearchRecent(ctx context.Context, query string, maxResults int, _ SearchRecorder) ([]SearchResult, error) {
+	return m.searchOnce(ctx, query, maxResults, fmt.Sprintf("\n只要最近 %d 天发布、更新的网页，早的不写。", recentDays))
+}
+
+func (m *ModelSearcher) searchOnce(ctx context.Context, query string, maxResults int, wish string) ([]SearchResult, error) {
+	reply, err := m.ask(ctx, searching, "现在是 "+brain.DateText(m.outage.clock())+"。\n搜索词："+brain.HeadRunes(query, maxModelQueryRunes)+wish)
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +279,15 @@ func (o *OverflowSearch) with(ctx context.Context, credits int, use func(context
 func (o *OverflowSearch) Search(ctx context.Context, query string, maxResults int, record SearchRecorder) (results []SearchResult, err error) {
 	err = o.with(ctx, o.free.SearchCredits(), func(ctx context.Context, searcher WebSearcher) (err error) {
 		results, err = searcher.Search(ctx, query, maxResults, record)
+		return err
+	})
+	return results, err
+}
+
+// SearchRecent 实现 RecentSearcher。
+func (o *OverflowSearch) SearchRecent(ctx context.Context, query string, maxResults int, record SearchRecorder) (results []SearchResult, err error) {
+	err = o.with(ctx, o.free.SearchCredits(), func(ctx context.Context, searcher WebSearcher) (err error) {
+		results, err = SearchRecentWith(ctx, searcher, query, maxResults, record)
 		return err
 	})
 	return results, err

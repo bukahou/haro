@@ -157,8 +157,11 @@ func insertCheck(ctx context.Context, tx *sql.Tx, watch int64, c Check, first bo
 
 // checks 是一件每次看到了什么，新的在前；before 为 0 = 从最近一次开始。
 func (s *Store) checks(ctx context.Context, watch, before int64, changedOnly bool, limit int) ([]Check, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+checkColumns+` FROM watch_checks c WHERE c.watch_id = ?1 AND (?2 = 0 OR c.id < ?2) AND (NOT ?3 OR c.change <> '')
-		ORDER BY c.id DESC LIMIT ?4`, watch, before, changedOnly, limit)
+	return s.queryChecks(ctx, `WHERE c.watch_id = ?1 AND (?2 = 0 OR c.id < ?2) AND (NOT ?3 OR c.change <> '') ORDER BY c.id DESC LIMIT ?4`, watch, before, changedOnly, limit)
+}
+
+func (s *Store) queryChecks(ctx context.Context, where string, args ...any) ([]Check, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+checkColumns+` FROM watch_checks c `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("读看过的: %w", err)
 	}
@@ -174,6 +177,23 @@ func (s *Store) checks(ctx context.Context, watch, before int64, changedOnly boo
 		list = append(list, c)
 	}
 	return list, rows.Err()
+}
+
+// unsaid 是这一件从上次告诉他以后，有几条他要的新的（到 upTo 为止）。
+func (s *Store) unsaid(ctx context.Context, watch, upTo int64) (count int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM watch_checks WHERE watch_id = ? AND id <= ? AND wanted = 1 AND told_with = 0`, watch, upTo).Scan(&count)
+	return count, err
+}
+
+// markTold 记下到 upTo 为止的几条是一起告诉他的；with 是那条消息的编号里写的是哪一次（outreach.WatchMessage）。
+func markTold(ctx context.Context, tx *sql.Tx, watch, upTo, with int64) error {
+	_, err := tx.ExecContext(ctx, `UPDATE watch_checks SET told_with = ? WHERE watch_id = ? AND id <= ? AND wanted = 1 AND told_with = 0`, with, watch, upTo)
+	return err
+}
+
+// toldTogether 是编号里写着 check 的那条消息告诉他的几条，新的在前；还没来得及记下的，是到它为止没告诉过的。
+func (s *Store) toldTogether(ctx context.Context, watch, check int64, limit int) ([]Check, error) {
+	return s.queryChecks(ctx, `WHERE c.watch_id = ?1 AND c.wanted = 1 AND (c.told_with = ?2 OR c.told_with = 0 AND c.id <= ?2) ORDER BY c.id DESC LIMIT ?3`, watch, check, limit)
 }
 
 // deleteWatch 删掉一件（软删除）；没有这一行时 ErrNotFound。

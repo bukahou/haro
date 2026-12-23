@@ -1861,8 +1861,8 @@ paths:
       summary: 盯一件（当场看一次：看不了的不建，写明原因）
       description: |
         服务端当场去看一次，平常几秒，最多一分钟左右（请求的超时要留够）。网页读不到、页面上找不到要盯的，回 400，`errors` 指到 `page.url` 或 `what`，
-        `detail` 是写好的一句原因，什么都没建。盯着的已经满了（`limits.watches_max`）、今天盯着的钱用完了、这会儿看不了的，回 409，`detail` 写明原因。
-        天气没有模型要问，超出预报范围的日子也能建：先盯着，进了预报范围再看。
+        `detail` 是写好的一句原因，什么都没建。盯邮箱盯不了的（没接谷歌邮箱、授权过期、家里的终端不用凭证也能连……）也回 400，指到 `mail`，`detail` 写着怎么弄好。盯着的已经满了（`limits.watches_max`）、今天盯着的钱用完了、这会儿看不了的，回 409，`detail` 写明原因。
+        话题、邮箱现在还没有符合的，照样建（`value` 是 null），有了会告诉你。天气没有模型要问，超出预报范围的日子也能建：先盯着，进了预报范围再看。
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
       requestBody:
@@ -1910,7 +1910,7 @@ paths:
       summary: 改、停、重开（只填要改的）
       description: |
         `paused: true` 停下，`paused: false` 重开：到期了、读不到停了的也是这样重开；已经过了到期日、又没一起写 `until` 的，从今天起照 `options.default_days` 再盯这么多天。
-        重开以后过一会儿就去看一次。改了盯什么（`what`、`page`、`weather`）的，当场再看一次，看不了的整个不改（错误的写法同 createWatch）。
+        重开以后过一会儿就去看一次。改了盯什么（`what`、`page`、`topic`、`weather`、`mail`）的，当场再看一次，看不了的整个不改（错误的写法同 createWatch）。
         能撤销（最近的改动里，`kind=watch`）。
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
@@ -4850,14 +4850,17 @@ components:
               description: 过期没办的几件
     WatchKind:
       type: string
-      description: 盯的是什么：page = 一个网页；weather = 天气（0.35.0）。以后会加，不认识的照 `what`、`value` 显示
-      x-extensible-enum: [page, weather]
+      description: |
+        盯的是什么：page = 一个网页；topic = 一个话题（隔一阵去网上搜有没有新消息）；weather = 天气；mail = 谷歌邮箱里符合条件的来信（0.35.0）。
+        以后会加，不认识的照 `what`、`value` 显示
+      x-extensible-enum: [page, topic, weather, mail]
     WatchState:
       type: string
       description: |
-        现在怎样：watching = 正在盯；paused = 你停的；expired = 到期了；unreadable = 连着几次读不到，停了；budget_used = 今天盯着的钱用完了，第二天自己接着看。
+        现在怎样：watching = 正在盯；paused = 你停的；expired = 到期了；unreadable = 连着几次读不到，停了；budget_used = 今天盯着的钱（或者搜索次数）用完了，第二天自己接着看；
+        blocked = 要你先弄好才能接着盯，停了（邮箱断开了、授权过期要重新接入……，`state_note` 写着怎么弄），弄好以后重开。
         以后可能加，不认识的照 `state_label` 显示
-      x-extensible-enum: [watching, paused, expired, unreadable, budget_used]
+      x-extensible-enum: [watching, paused, expired, unreadable, budget_used, blocked]
     WatchList:
       type: object
       required: [watches, options]
@@ -4871,11 +4874,16 @@ components:
     WatchOptions:
       type: object
       description: 新建、改的时候能选的几项，名字都写好了
-      required: [every, default_every_hours, days, default_days]
+      required: [kinds, every, default_every_hours, days, default_days]
       properties:
+        kinds:
+          type: array
+          description: 能盯哪几种，照给的顺序列
+          items:
+            $ref: '#/components/schemas/WatchKindOption'
         every:
           type: array
-          description: 多久看一次
+          description: 多久看一次。比这一种的 `min_every_hours` 小的不要给他选
           items:
             type: object
             required: [every_hours, label]
@@ -4899,10 +4907,29 @@ components:
                 type: string
         default_days:
           type: integer
+    WatchKindOption:
+      type: object
+      description: 能盯的一种（0.35.0）
+      required: [kind, label, min_every_hours, available, note]
+      properties:
+        kind:
+          $ref: '#/components/schemas/WatchKind'
+        label:
+          type: string
+          description: 写好的名字（「网页」「话题」「邮箱来信」）
+        min_every_hours:
+          type: integer
+          description: 最密几小时看一次（话题 6，别的 1）
+        available:
+          type: boolean
+          description: false = 现在盯不了，`note` 写着为什么、怎么弄好；标灰、点了显示 `note` 就行。true 的建的时候也可能因为别的原因盯不了（没接邮箱……），照 createWatch 的回答显示
+        note:
+          type: string
+          nullable: true
     Watch:
       type: object
-      description: 盯着的一件（0.35.0）。字都写好了，直接显示；网页上的字是别人写的
-      required: [watch_id, kind, what, url, site, weather, target_label, state, state_label, state_note, value, value_at, change_label, changed_at,
+      description: 盯着的一件（0.35.0）。字都写好了，直接显示；网页上的、搜到的、信里的字是别人写的
+      required: [watch_id, kind, what, url, site, topic, weather, mail, target_label, state, state_label, state_note, value, value_at, change_label, changed_at,
         every_hours, every_label, until, until_label, tell_now, tell_label, next_check_at, last_problem, can_pause, can_resume, created_at, updated_at]
       properties:
         watch_id:
@@ -4921,6 +4948,16 @@ components:
           type: string
           nullable: true
           description: 网站名（主机名去掉 www.）
+        topic:
+          nullable: true
+          description: 盯的话题（kind = topic）；别的是 null
+          allOf:
+            - $ref: '#/components/schemas/WatchTopic'
+        mail:
+          nullable: true
+          description: 看哪些来信（kind = mail）；别的是 null
+          allOf:
+            - $ref: '#/components/schemas/WatchMail'
         weather:
           nullable: true
           description: 盯的天气（kind = weather）；别的是 null
@@ -4928,7 +4965,7 @@ components:
             - $ref: '#/components/schemas/WatchWeather'
         target_label:
           type: string
-          description: 盯的是哪里，写好的一句（「shop.example.com」「家里，12月26日–12月27日，每天都要：降水概率不超过 30%」）
+          description: 盯的是哪里，写好的一句（「shop.example.com」「网上搜「iPhone 18 发售日」」「谷歌邮箱里的信：发件人是「…」、标题里有「…」」「家里，12月26日–12月27日，每天都要：降水概率不超过 30%」）
         state:
           $ref: '#/components/schemas/WatchState'
         state_label:
@@ -4940,7 +4977,8 @@ components:
         value:
           type: string
           nullable: true
-          description: 最近一次看到的（「12,800円」；天气是那几天的预报）；还没看到过的是 null（天气还没进预报范围）
+          description: |
+            最近一次看到的（「12,800円」；天气是那几天的预报；话题是最新一条的标题；邮箱是「发件人：标题」）；还没有的是 null（天气还没进预报范围、现在还没搜到、还没有符合的信），不是出错
         value_at:
           type: string
           format: date-time
@@ -4966,7 +5004,7 @@ components:
           description: 写好的一句（「盯到1月22日」）
         tell_now:
           type: boolean
-          description: true = 有变化马上说出来（家里的终端）；false = 照「怎么找你」里「盯着的有变化」那一类走的路，同一件一天最多告诉一次
+          description: true = 有变化马上说出来（家里的终端；邮箱的只响一声、不念，每次都响）；false = 照「怎么找你」里「盯着的有变化」那一类走的路，同一件一天最多告诉一次
         tell_label:
           type: string
           description: 有变化会怎么告诉你，写好的一句
@@ -4998,6 +5036,43 @@ components:
           minLength: 8
           maxLength: 2000
           description: http / https 的网址；要登录才看得到的、家里网络里的不行
+    WatchTopic:
+      type: object
+      required: [search]
+      properties:
+        search:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 拿什么词去搜（「iPhone 18 发售日」）；每次只搜最近的，不用写「最新」
+    WatchMail:
+      type: object
+      description: 只看符合的来信：写了几样的要同时满足，一样里写了几个的有一个就算；至少写一样
+      properties:
+        from:
+          type: array
+          maxItems: 10
+          description: 发件人：邮箱地址、域名或者名字
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
+        subject:
+          type: array
+          maxItems: 10
+          description: 标题里有的词
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
+        words:
+          type: array
+          maxItems: 10
+          description: 信里有的词
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
     WatchWeather:
       type: object
       description: 盯哪几天、什么样的天气
@@ -5046,7 +5121,7 @@ components:
           maximum: 1000
     WatchInput:
       type: object
-      description: page 和 weather 正好写一项
+      description: page、topic、weather、mail 正好写一项
       required: [what]
       properties:
         what:
@@ -5056,13 +5131,17 @@ components:
           description: 盯什么、什么样的变化要告诉你，用平常的话写（「这副耳机的价格」「有没有新的招聘」）
         page:
           $ref: '#/components/schemas/WatchPageInput'
+        topic:
+          $ref: '#/components/schemas/WatchTopic'
         weather:
           $ref: '#/components/schemas/WatchWeather'
+        mail:
+          $ref: '#/components/schemas/WatchMail'
         every_hours:
           type: integer
           minimum: 1
           maximum: 24
-          description: 几小时看一次（`options.every`）；不写 = 默认
+          description: 几小时看一次（`options.every`）；不写 = 默认。话题最密 6（`options.kinds`）
         days:
           type: integer
           minimum: 1
@@ -5082,8 +5161,12 @@ components:
           maxLength: 200
         page:
           $ref: '#/components/schemas/WatchPageInput'
+        topic:
+          $ref: '#/components/schemas/WatchTopic'
         weather:
           $ref: '#/components/schemas/WatchWeather'
+        mail:
+          $ref: '#/components/schemas/WatchMail'
         every_hours:
           type: integer
           minimum: 1
@@ -5125,7 +5208,7 @@ components:
         value:
           type: string
           nullable: true
-          description: 看到的；没看成的是 null
+          description: 看到的；没看成的、那时还没有的（话题、邮箱）是 null
         changed:
           type: boolean
         change_label:
@@ -5139,11 +5222,11 @@ components:
         evidence:
           type: string
           nullable: true
-          description: 依据：页面上的那一行原文
+          description: 依据的原文：页面上的那一行；话题是摘要；邮箱是信的开头
         url:
           type: string
           nullable: true
-          description: 在哪个网页上看到的
+          description: 在哪个网页上看到的；邮箱是在谷歌邮箱里打开那封信的网址（可能没有）
         problem:
           type: string
           nullable: true
@@ -5360,7 +5443,7 @@ components:
     Outreach:
       type: object
       description: haro 找你的一条消息（说的话在同一轮的 text 块里）
-      required: [outreach_id, kind, kind_label, target, seen, at, important, answer, answer_label, can_acknowledge, said_again_at]
+      required: [outreach_id, kind, kind_label, target, owner_lines, seen, at, important, answer, answer_label, can_acknowledge, said_again_at]
       properties:
         outreach_id:
           type: string
@@ -5372,6 +5455,14 @@ components:
           description: 这一类的名字，写好的（按 Accept-Language，例如「提醒」）
         target:
           $ref: '#/components/schemas/OutreachTarget'
+        owner_lines:
+          type: array
+          nullable: true
+          description: |
+            只给本人看的几行，接在那句话下面显示（0.35.0）：盯邮箱告诉你来信的那条，每封一行「发件人：标题」，新的在前。家里的终端不念，那句话里也没有；
+            锁屏的通知里别放。没有的、那一件已经删了的是 null
+          items:
+            type: string
         seen:
           type: boolean
           description: 看过没有。在家里说出来、播完了的就算看过；别的等 markOutreachSeen

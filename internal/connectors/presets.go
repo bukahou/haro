@@ -2,6 +2,9 @@ package connectors
 
 import "slices"
 
+// PresetGmail 是谷歌邮箱的键。
+const PresetGmail = "gmail"
+
 // Preset 是 haro 列好的常用服务：地址、授权服务器、只申请哪些权限、默认开哪些工具都写在这里（一处）。
 // 只认事先登记的客户端的服务（谷歌）：管理员在对方的开发者后台给 haro 登记一次，客户端编号和密钥写进服务端的配置
 // （Options.Credentials，按 Key）；没配时这个服务不能添加。
@@ -19,6 +22,8 @@ type Preset struct {
 	// DefaultTools 是接好后默认开着的工具（其余的主人自己开）；空 = 服务标了只读的
 	DefaultTools []string
 	ToolPrefix   string // 交给模型的工具名前缀
+	// Unattended 是主人不在场时（盯邮箱到点去看）haro 自己能调的工具，别的一律不行（Service.ReadUnattended）；空 = 都不行
+	Unattended []string
 }
 
 // Credentials 是事先登记的客户端（凭证只来自配置）。
@@ -34,7 +39,7 @@ var Presets = []Preset{gmailPreset}
 // 用不带「中途要主人确认」（MCP elicitation）的那个地址：haro 不支持中途确认。
 // 谷歌要刷新令牌得带 access_type=offline（它不认 offline_access 这个权限），prompt=consent 让每次重新接入都发新的刷新令牌。
 var gmailPreset = Preset{
-	Key:        "gmail",
+	Key:        PresetGmail,
 	Title:      "谷歌邮箱",
 	URL:        "https://gmailmcp.googleapis.com/mcp/v1self",
 	Issuer:     "https://accounts.google.com",
@@ -44,6 +49,7 @@ var gmailPreset = Preset{
 	// 只读的 7 个：搜会话、读会话和邮件、读草稿、读标签、读过滤规则
 	DefaultTools: []string{"search_threads", "get_thread", "get_message", "list_drafts", "get_draft", "list_labels", "list_filters"},
 	ToolPrefix:   "gmail",
+	Unattended:   []string{"search_threads", "get_thread"},
 }
 
 // PresetOf 是键为 key 的常用服务。

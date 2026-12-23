@@ -308,7 +308,7 @@ func (m *pageMemo) learn(lines []webpage.Line, region []int) {
 }
 
 // remember 把下次拿来比的写进 r。
-func (r reading) remember(memo pageMemo) (reading, error) {
+func (r reading) remember(memo any) (reading, error) {
 	data, err := json.Marshal(memo)
 	r.memo = string(data)
 	return r, err

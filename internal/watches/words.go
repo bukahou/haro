@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/mailbox"
 )
 
 // Words 把盯的是什么、看到了什么写成字：告诉他的话、App 里看的、交给模型的都从这里写。字在 internal/brain 的 phrases.json，按语言。
@@ -18,7 +19,12 @@ func (w Words) say(language, key string, values map[string]string) string {
 
 // Value 是看到的值写成的字：网页的照原样；天气是那几天的预报。raw 为空时是空的。
 func (w Words) Value(language string, watch Watch, raw string) string {
-	if raw == "" || watch.Kind != KindWeather {
+	switch {
+	case raw == "":
+		return ""
+	case watch.Kind == KindMail:
+		return w.letter(language, raw)
+	case watch.Kind != KindWeather:
 		return raw
 	}
 	var seen weatherReading
@@ -41,6 +47,21 @@ func (w Words) Value(language string, watch Watch, raw string) string {
 		days = append(days, w.say(language, brain.PhraseWatchDay, map[string]string{"day": w.day(language, day.Date), "facts": w.listed(language, facts)}))
 	}
 	return strings.Join(days, w.say(language, brain.PhraseItemSeparator, nil))
+}
+
+// letter 是一封信：发件人和标题；邮箱没给看内容的说有几封。
+func (w Words) letter(language, raw string) string {
+	var seen mailReading
+	if json.Unmarshal([]byte(raw), &seen) != nil {
+		return ""
+	}
+	if seen.Withheld > 0 {
+		return w.say(language, brain.PhraseWatchWithheld, map[string]string{"count": strconv.Itoa(seen.Withheld)})
+	}
+	if seen.Subject == "" {
+		seen.Subject = w.say(language, brain.PhraseWatchNoSubject, nil)
+	}
+	return w.say(language, brain.PhraseWatchLetter, map[string]string{"sender": seen.Sender, "subject": seen.Subject})
 }
 
 func (w Words) metric(language string, metric Metric) string {
@@ -78,11 +99,16 @@ func (w Words) ChangeLabel(language string, watch Watch, check Check) string {
 	return ""
 }
 
-// Change 是告诉他的那句：从上次告诉他的说到最新的。没有要说的（又变回去了）为空。
-func (w Words) Change(language string, watch Watch) string {
+// Change 是告诉他的那句：从上次告诉他的说到最新的。没有要说的（又变回去了）为空。count 是攒了几条新的；只能跟本人说的（邮箱）只说来了几封。
+func (w Words) Change(language string, watch Watch, count int) string {
 	news := watch.news()
-	if news == ChangeNone {
+	switch {
+	case news == ChangeNone:
 		return ""
+	case watch.Kind.OwnerOnly():
+		return w.say(language, brain.PhraseWatchToldMail, map[string]string{"what": watch.What, "count": strconv.Itoa(max(count, 1))})
+	case watch.Kind == KindTopic && count > 1:
+		return w.say(language, brain.PhraseWatchToldNews, map[string]string{"what": watch.What, "to": watch.Progress.Value, "count": strconv.Itoa(count)})
 	}
 	return w.say(language, brain.PhraseWatchTold+string(news), map[string]string{"what": watch.What, "from": watch.Progress.Baseline,
 		"to": w.Value(language, watch, watch.Progress.Value)})
@@ -102,12 +128,17 @@ func (w Words) Reason(language string, problem Problem) string {
 	return w.say(language, brain.PhraseWatchProblem+string(problem), nil)
 }
 
-// Target 是盯的是哪里、要怎样：网页是网站名（site 由调用的一方给），天气是哪里、哪几天、什么条件。
+// Target 是盯的是哪里、要怎样：网页是网址（网站名由调用的一方给），天气是哪里、哪几天、什么条件，话题是搜什么，邮箱是看哪些信。
 func (w Words) Target(language string, watch Watch) string {
-	target := watch.Target.Weather
-	if target == nil {
+	switch {
+	case watch.Target.Topic != nil:
+		return w.say(language, brain.PhraseWatchTopic, map[string]string{"search": watch.Target.Topic.Search})
+	case watch.Target.Mail != nil:
+		return w.letters(language, *watch.Target.Mail)
+	case watch.Target.Weather == nil:
 		return watch.Target.URL
 	}
+	target := watch.Target.Weather
 	place := w.say(language, brain.PhraseWatchHome, nil)
 	if target.Place != nil {
 		place = target.Place.Name
@@ -123,4 +154,23 @@ func (w Words) Target(language string, watch Watch) string {
 	}
 	return w.say(language, brain.PhraseWatchWeather, map[string]string{"place": place, "days": w.span(language, target.From, target.To),
 		"match": w.say(language, match, nil), "conditions": w.listed(language, conditions)})
+}
+
+// letters 是看哪些信（「谷歌邮箱里发件人是「…」或「…」、标题里有「…」的信」）。
+func (w Words) letters(language string, conditions mailbox.Conditions) string {
+	var parts []string
+	for _, field := range []struct {
+		phrase string
+		values []string
+	}{{brain.PhraseWatchMailFrom, conditions.From}, {brain.PhraseWatchMailSubject, conditions.Subject}, {brain.PhraseWatchMailWords, conditions.Words}} {
+		if len(field.values) == 0 {
+			continue
+		}
+		quoted := make([]string, len(field.values))
+		for i, value := range field.values {
+			quoted[i] = w.say(language, brain.PhraseWatchQuoted, map[string]string{"text": value})
+		}
+		parts = append(parts, w.say(language, field.phrase, map[string]string{"values": strings.Join(quoted, w.say(language, brain.PhraseWatchOr, nil))}))
+	}
+	return w.say(language, brain.PhraseWatchMail, map[string]string{"conditions": w.listed(language, parts)})
 }

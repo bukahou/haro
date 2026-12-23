@@ -22,7 +22,9 @@
  *
  * OpenAPI spec version: 0.35.0
  */
+import type { WatchMail } from './watchMail';
 import type { WatchPageInput } from './watchPageInput';
+import type { WatchTopic } from './watchTopic';
 import type { WatchWeather } from './watchWeather';
 
 /**
@@ -35,7 +37,9 @@ export interface WatchPatch {
      */
   what?: string;
   page?: WatchPageInput;
+  topic?: WatchTopic;
   weather?: WatchWeather;
+  mail?: WatchMail;
   /**
      * @minimum 1
      * @maximum 24

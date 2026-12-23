@@ -30,7 +30,7 @@ export interface WatchCheck {
   check_id: number;
   at: string;
   /**
-     * 看到的；没看成的是 null
+     * 看到的；没看成的、那时还没有的（话题、邮箱）是 null
      * @nullable
      */
   value: string | null;
@@ -46,12 +46,12 @@ export interface WatchCheck {
      */
   note: string | null;
   /**
-     * 依据：页面上的那一行原文
+     * 依据的原文：页面上的那一行；话题是摘要；邮箱是信的开头
      * @nullable
      */
   evidence: string | null;
   /**
-     * 在哪个网页上看到的
+     * 在哪个网页上看到的；邮箱是在谷歌邮箱里打开那封信的网址（可能没有）
      * @nullable
      */
   url: string | null;

@@ -13,6 +13,7 @@ package outreach
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -112,6 +113,15 @@ func ResearchMessage(taskID int64) *brain.Outreach {
 func WatchMessage(watchID, checkID int64) *brain.Outreach {
 	id := strconv.FormatInt(watchID, 10)
 	return &brain.Outreach{ID: "watch-" + id + "-" + strconv.FormatInt(checkID, 10), Kind: string(KindWatch), Target: brain.OutreachTarget{Screen: ScreenWatch, ID: id}}
+}
+
+// WatchCheckIn 从编号里取出是盯着的哪一件、哪一次看到的；不是 WatchMessage 的编号 ok 为 false。
+func WatchCheckIn(messageID string) (watchID, checkID int64, ok bool) {
+	rest, isWatch := strings.CutPrefix(messageID, "watch-")
+	watch, check, both := strings.Cut(rest, "-")
+	watchID, errWatch := strconv.ParseInt(watch, 10, 64)
+	checkID, errCheck := strconv.ParseInt(check, 10, 64)
+	return watchID, checkID, isWatch && both && errWatch == nil && errCheck == nil
 }
 
 // WatchStoppedMessage 是盯着的一件在 at 停下来了（到期、连着几次读不到）。

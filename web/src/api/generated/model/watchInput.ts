@@ -22,11 +22,13 @@
  *
  * OpenAPI spec version: 0.35.0
  */
+import type { WatchMail } from './watchMail';
 import type { WatchPageInput } from './watchPageInput';
+import type { WatchTopic } from './watchTopic';
 import type { WatchWeather } from './watchWeather';
 
 /**
- * page 和 weather 正好写一项
+ * page、topic、weather、mail 正好写一项
  */
 export interface WatchInput {
   /**
@@ -36,9 +38,11 @@ export interface WatchInput {
      */
   what: string;
   page?: WatchPageInput;
+  topic?: WatchTopic;
   weather?: WatchWeather;
+  mail?: WatchMail;
   /**
-     * 几小时看一次（`options.every`）；不写 = 默认
+     * 几小时看一次（`options.every`）；不写 = 默认。话题最密 6（`options.kinds`）
      * @minimum 1
      * @maximum 24
      */

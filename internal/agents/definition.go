@@ -61,6 +61,8 @@ const (
 	Receipt         = "receipt"          // 记账：看小票、订单页的截图，读成账目草稿
 	ReceiptMatch    = "receipt_match"    // 认小票：读好的小票和先前记过的哪一笔账是同一次消费
 	Watch           = "watch"            // 盯网页：要盯的在页面的哪几行，变了的是不是主人要的
+	WatchTopic      = "watch_topic"      // 盯话题：新搜到的几条里哪些是主人要的新消息
+	WatchMail       = "watch_mail"       // 盯邮箱：新来的几封信里哪些是主人要的
 	WebSearch       = "web_search"       // 自带的联网搜索：每天免费的搜索次数用完以后，用模型自己的联网搜索搜一次
 	WebRead         = "web_read"         // 自带的读网页：同上，读一页
 )
@@ -69,7 +71,7 @@ const (
 var known = map[string]Mode{Front: ModePrimary, Strong: ModeHandoff, Hard: ModeHandoff, Vision: ModeSubtask, Summary: ModeSubtask, SummaryTyped: ModeSubtask,
 	OverBudget: ModeSubtask, Research: ModeSubtask, ResearchReview: ModeSubtask, Title: ModeSubtask,
 	Backstory: ModeSubtask, Receipt: ModeSubtask, ReceiptMatch: ModeSubtask, WebSearch: ModeSubtask, WebRead: ModeSubtask,
-	ResearchCareful: ModeSubtask, ResearchWriter: ModeSubtask, Watch: ModeSubtask}
+	ResearchCareful: ModeSubtask, ResearchWriter: ModeSubtask, Watch: ModeSubtask, WatchTopic: ModeSubtask, WatchMail: ModeSubtask}
 
 // agentFields 是只有部分代理认的配置项：值为 true 表示这个代理必须写。写在不认的代理上不会生效，起不来比悄悄不生效好。
 // 调查的时限、搜索次数由配置定（HARO_RESEARCH_*），不写在定义里。

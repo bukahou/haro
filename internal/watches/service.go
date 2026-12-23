@@ -13,6 +13,7 @@ import (
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/mailbox"
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/weather"
@@ -31,10 +32,14 @@ type Options struct {
 	Judge      Judge
 	Home       weather.HomeLocator
 	Forecaster weather.Forecaster // nil = 没开天气：盯不了天气
-	Reach      Reach
-	Quiet      quiethours.Book // 每个人的安静时段：一天看一次的不排在里面
-	Phrases    brain.Phrases
-	Location   *time.Location // 家里的时区
+	Searcher   Searcher           // nil = 没开联网搜索：盯不了话题
+	Mailbox    mailbox.Mailbox    // nil = 没开连接器：盯不了邮箱
+	// CredentialsRequired：家里的终端都要凭证才连得上。不要的时候不盯邮箱：谁的设备都能把自己的声音加进主人的声纹，再来问信里写了什么
+	CredentialsRequired bool
+	Reach               Reach
+	Quiet               quiethours.Book // 每个人的安静时段：一天看一次的不排在里面
+	Phrases             brain.Phrases
+	Location            *time.Location // 家里的时区
 	// Allow 在每次问模型之前判断今天还能不能花；OverBudget 认得出「钱用完了」的错误（Allow 的、模型自己报的）
 	Allow      func(ctx context.Context) error
 	OverBudget func(err error) bool
@@ -54,6 +59,8 @@ type Service struct {
 	words  Words
 	pages  pageEye
 	skies  weatherEye
+	topics topicEye
+	mails  mailEye
 	logger *slog.Logger
 	wake   chan struct{}
 	// looking 是正在看的几件
@@ -86,7 +93,10 @@ func NewService(store *Store, opts Options) *Service {
 	opts.SiteGap, opts.Retry = cmp.Or(opts.SiteGap, defaultSiteGap), cmp.Or(opts.Retry, defaultRetry)
 	s := &Service{opts: opts, store: store, words: Words{Phrases: opts.Phrases}, logger: opts.Logger.With("component", "watches"), wake: make(chan struct{}, 1),
 		busy: map[int64]bool{}, telling: map[int64]bool{}, siteNext: map[string]time.Time{}}
-	s.pages = pageEye{reader: opts.Reader, judge: budgeted{judge: opts.Judge, allow: opts.Allow}}
+	judge := budgeted{judge: opts.Judge, allow: opts.Allow}
+	s.pages = pageEye{reader: opts.Reader, judge: judge}
+	s.topics = topicEye{searcher: opts.Searcher, judge: judge, now: opts.Now, location: opts.Location}
+	s.mails = mailEye{mailbox: opts.Mailbox, homeOpen: !opts.CredentialsRequired, judge: judge, now: opts.Now, logger: s.logger}
 	s.skies = weatherEye{home: opts.Home, forecaster: opts.Forecaster, location: opts.Location, now: opts.Now}
 	s.log = changes.NewLog(store.db, opts.Now, []changes.Kind{changes.KindWatch}, changes.Register(watchItem, changes.Subject[watchState](watchSubject{opts.Now})))
 	return s
@@ -112,21 +122,48 @@ func (b budgeted) Judge(ctx context.Context, request JudgeRequest) (Verdict, err
 	return b.judge.Judge(ctx, request)
 }
 
+func (b budgeted) News(ctx context.Context, request NewsRequest) (Picked, error) {
+	if err := b.allow(ctx); err != nil {
+		return Picked{}, err
+	}
+	return b.judge.News(ctx, request)
+}
+
+func (b budgeted) Letters(ctx context.Context, request LettersRequest) (PickedLetters, error) {
+	if err := b.allow(ctx); err != nil {
+		return PickedLetters{}, err
+	}
+	return b.judge.Letters(ctx, request)
+}
+
+// Closed 是这个服务端现在盯不了这一种的原因；盯得了的为空。还没接邮箱、授权过期的要去看了才知道，不在这里。
+func (s *Service) Closed(kind Kind) Problem {
+	switch {
+	case kind == KindTopic && s.opts.Searcher == nil:
+		return ProblemNoSearch
+	case kind == KindWeather && s.opts.Forecaster == nil:
+		return ProblemWeather
+	case kind == KindMail && s.opts.Mailbox == nil:
+		return ProblemNoConnectors
+	case kind == KindMail && !s.opts.CredentialsRequired:
+		return ProblemHomeOpen
+	}
+	return ""
+}
+
 // Words 把看到的写成字。
 func (s *Service) Words() Words { return s.words }
 
 // Now 是现在几点（判断 Watch.StateAt 用）。
 func (s *Service) Now() time.Time { return s.opts.Now() }
 
-// WeatherOpen 判断盯不盯得了天气。
-func (s *Service) WeatherOpen() bool { return s.opts.Forecaster != nil }
-
 func (s *Service) moment() time.Time { return s.opts.Now().UTC().Truncate(time.Second) }
 
 func (s *Service) today() string { return dayText(s.opts.Now().In(s.opts.Location)) }
 
-// reading 是看了一次看到的。first：这是拿来比的第一次，没有变化可言。
+// reading 是看了一次看到的。first：这是拿来比的第一次，没有变化可言。earlier：这一次一起看到的另外几条新的，旧的在前，各记一条。
 type reading struct {
+	earlier       []reading
 	first         bool
 	value, memo   string
 	previous      string
@@ -143,8 +180,13 @@ const LookTimeout = time.Minute
 func (s *Service) look(ctx context.Context, w Watch) (reading, error) {
 	ctx, cancel := context.WithTimeout(brain.WithBillingPerson(ctx, w.Person), LookTimeout)
 	defer cancel()
-	if w.Kind == KindWeather {
+	switch w.Kind {
+	case KindWeather:
 		return s.skies.look(ctx, w)
+	case KindTopic:
+		return s.topics.look(ctx, w)
+	case KindMail:
+		return s.mails.look(ctx, w)
 	}
 	return s.pages.look(ctx, w)
 }
@@ -160,6 +202,8 @@ func (s *Service) lookNow(ctx context.Context, w Watch) (reading, error) {
 	switch {
 	case problem == ProblemBudget:
 		return reading{}, errors.Join(ErrOverBudget, err)
+	case problem == ProblemSearchesUsed: // 照原因说，不说成钱用完了
+		return reading{}, err
 	case problem.passing():
 		return reading{}, errors.Join(ErrBusy, err)
 	}
@@ -169,11 +213,14 @@ func (s *Service) lookNow(ctx context.Context, w Watch) (reading, error) {
 // problemOf 是没看成的原因：不是 *UnwatchableError 的，都是问模型时出的错。
 func (s *Service) problemOf(err error) Problem {
 	var known *UnwatchableError
+	isKnown := errors.As(err, &known)
 	switch {
-	case errors.As(err, &known):
+	case isKnown && known.Problem == ProblemSearchesUsed: // 也算一种「额度用完了」，说得更具体
 		return known.Problem
 	case s.opts.OverBudget(err):
 		return ProblemBudget
+	case isKnown:
+		return known.Problem
 	}
 	return ProblemModel
 }
@@ -283,9 +330,9 @@ func (s *Service) Checks(ctx context.Context, person string, id, before int64, c
 	return s.store.checks(ctx, id, before, changedOnly, limit)
 }
 
-// differs 判断盯的是不是和 other 不一样了：要从头看。天气的那句话只是标题，网页的是给模型看的要求。
+// differs 判断盯的是不是和 other 不一样了：要从头看。天气的那句话只是标题，别的是给模型看的要求。
 func (w Watch) differs(other Watch) bool {
-	return !w.Target.same(other.Target) || w.Kind == KindPage && w.What != other.What
+	return !w.Target.same(other.Target) || w.Kind != KindWeather && w.What != other.What
 }
 
 // TargetChanged 判断盯的是哪里、什么条件变了没有。

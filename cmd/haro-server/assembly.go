@@ -309,6 +309,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		kit.briefers = append(kit.briefers, brain.BriefLines(weather.LocationNote{Home: kit.household}.Brief)) // 每轮告诉模型主人家大致在哪（城市级）
 	}
 	// 联网搜索服务：设了密钥就有。前台的搜索工具、后台调查各是一组；看画面的专家查资料也用它（不算前台的工具组）
+	var topics watches.Searcher // 盯话题用的联网搜索；没开时为 nil
 	if free := connectWebSearch(settings, deps.httpClient, logger); free != nil {
 		shutdown.add("联网搜索", free.Close)
 		assembly, outage := newAgentAssembly(settings, catalog, deps, logger), &tools.SearchOutage{}
@@ -318,6 +319,13 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		}
 		kit.expertSearch = func(ctx context.Context, query string) (string, error) {
 			return tools.QuickSearch(ctx, searcher, meter, query, logger)
+		}
+		if settings.ToolGroupOn(config.ToolGroupWatches) { // 单独一套：花的算在盯着的上面
+			watchSearcher, watchMeter, err := assembly.webSearch(free, spending.PurposeWatch, outage)
+			if err != nil {
+				return kit, err
+			}
+			topics = topicSearch{searcher: watchSearcher, meter: watchMeter}
 		}
 		if settings.ToolGroupOn(config.ToolGroupSearch) {
 			builtins = append(builtins, tools.WebSearchTools(searcher, meter, logger))
@@ -376,7 +384,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		return kit, err
 	}
 	if settings.ToolGroupOn(config.ToolGroupWatches) {
-		if err := openWatches(ctx, settings, newAgentAssembly(settings, catalog, deps, logger), deps, &kit, forecaster, logger, shutdown); err != nil {
+		if err := openWatches(ctx, settings, newAgentAssembly(settings, catalog, deps, logger), deps, &kit, forecaster, topics, logger, shutdown); err != nil {
 			return kit, err
 		}
 		var places tools.PlaceFinder // 没开天气时是 nil 接口

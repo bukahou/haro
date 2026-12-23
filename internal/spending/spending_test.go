@@ -480,3 +480,33 @@ func TestWarningIsCurrentWhenTold(t *testing.T) {
 		t.Errorf("过了月还在说：%q", lines)
 	}
 }
+
+// 盯话题的搜索：积分和快查、调查合在一起算每天的次数，单独记在 watch 上；今天盯着的钱到了上限先说这个，不去用按钱算的搜索。
+func TestWatchSearchesCount(t *testing.T) {
+	ctx, ledger := t.Context(), openTestLedger(t)
+	guard := NewGuard(ledger, Limits{Currency: "JPY", SearchDailyCredits: 3, WatchDaily: money.Of(100, "JPY")}, fixedRates{}, quietLogger)
+	watch := NewSearchMeter(guard, ledger, Pricing{SearchCreditUSD: 0.01}, PurposeWatch, "tavily")
+	quick := NewSearchMeter(guard, ledger, Pricing{}, PurposeSearch, "tavily")
+	for range 2 {
+		if err := errors.Join(watch.AllowSearch(ctx, 1), watch.RecordSearch(ctx, 1, false)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(quick.AllowSearch(ctx, 1), quick.RecordSearch(ctx, 1, false)); err != nil {
+		t.Fatal(err)
+	}
+	for name, meter := range map[string]*SearchMeter{"盯着的": watch, "快查": quick} {
+		if err := meter.AllowSearch(ctx, 1); !errors.Is(err, brain.ErrFreeSearchesUsed) {
+			t.Errorf("%s：三次都用完了：%v", name, err)
+		}
+	}
+	if spent, err := guard.spent(ctx, guard.startOfDay(), PurposeWatch); err != nil || spent.Total.Amount.Micros == 0 {
+		t.Errorf("记在盯着的上面：%+v %v", spent, err)
+	}
+	if err := ledger.Record(ctx, Charge{Purpose: PurposeWatch, Item: "llm:x", Cost: money.Of(100, "JPY")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := watch.AllowSearch(ctx, 1); !errors.Is(err, ErrOverBudget) || errors.Is(err, brain.ErrFreeSearchesUsed) {
+		t.Errorf("今天盯着的钱到了：%v", err)
+	}
+}

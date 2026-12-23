@@ -329,12 +329,15 @@ func (g *Guard) allowDaily(ctx context.Context, purpose Purpose, limit money.Amo
 	return nil
 }
 
+// searchPurposes 是用搜索积分的几种用途：每天的次数合在一起算。
+var searchPurposes = []Purpose{PurposeSearch, PurposeResearch, PurposeWatch}
+
 // AllowSearch 判断今天还能不能再用 credits 个搜索积分。
 func (g *Guard) AllowSearch(ctx context.Context, credits int) error {
 	if g.limits.SearchDailyCredits <= 0 {
 		return nil
 	}
-	used, err := g.spentSince(ctx, g.startOfDay(), PurposeSearch, PurposeResearch)
+	used, err := g.spentSince(ctx, g.startOfDay(), searchPurposes...)
 	if err != nil {
 		return err
 	}
@@ -523,7 +526,7 @@ func (g *Guard) globalMonth(ctx context.Context) (spent, limit money.Amount, err
 	return spent, limit, err
 }
 
-// SearchMeter 按用途给搜索查额度、记账（实现 tools.SearchMeter、research.Meter）：快查用 PurposeSearch，后台调查用 PurposeResearch。
+// SearchMeter 按用途给搜索查额度、记账（实现 tools.SearchMeter、research.Meter）：快查用 PurposeSearch，后台调查用 PurposeResearch，盯话题用 PurposeWatch。
 type SearchMeter struct {
 	guard   *Guard
 	ledger  Ledger
@@ -537,10 +540,11 @@ func NewSearchMeter(guard *Guard, ledger Ledger, pricing Pricing, purpose Purpos
 	return &SearchMeter{guard: guard, ledger: ledger, pricing: pricing, purpose: purpose, item: item}
 }
 
-// AllowSearch 查搜索积分的每日额度；后台调查还要查调查的每日额度。
+// AllowSearch 查搜索积分的每日额度；后台调查、盯着的还要先查自己的每日上限（免费的次数用完、改用按钱算的之前也要过它）。
 func (m *SearchMeter) AllowSearch(ctx context.Context, credits int) error {
-	if m.purpose == PurposeResearch {
-		if err := m.guard.AllowResearch(ctx); err != nil {
+	daily := map[Purpose]func(context.Context) error{PurposeResearch: m.guard.AllowResearch, PurposeWatch: m.guard.AllowWatch}[m.purpose]
+	if daily != nil {
+		if err := daily(ctx); err != nil {
 			return err
 		}
 	}

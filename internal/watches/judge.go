@@ -9,14 +9,59 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 )
 
-// 看网页的代理：只给它页面上的几行和主人要盯的是什么，它只有交回结果的那一个工具，说的话不直接给主人。
+// 看网页、话题、来信的代理：只给它那几行、那几条和主人要盯的是什么，它只有交回结果的那一个工具，说的话不直接给主人。
 
-// Judge 看页面上的几行（AgentJudge 实现）。
+// Judge 看页面上的几行、搜到的几条、来的几封信（AgentJudge 实现）。
 type Judge interface {
 	// Locate 在整页里找要盯的在哪
 	Locate(ctx context.Context, request LocateRequest) (Location, error)
 	// Judge 看变了的那几行里有没有主人要的变化
 	Judge(ctx context.Context, request JudgeRequest) (Verdict, error)
+	// News 在新搜到的几条里挑出主人要的新消息
+	News(ctx context.Context, request NewsRequest) (Picked, error)
+	// Letters 在新来的几封信里挑出主人要的
+	Letters(ctx context.Context, request LettersRequest) (PickedLetters, error)
+}
+
+// NewsRequest 是盯话题时没见过的几条。
+type NewsRequest struct {
+	Watch Watch
+	Today string
+	First bool     // 第一次看：只要现在最新的是哪一条
+	Seen  []string // 以前见过的标题
+	Items []NewsItem
+	Retry bool
+}
+
+// NewsItem 是一条：Number 是它用来说是哪一条的编号。
+type NewsItem struct {
+	Number               int
+	Title, Site, Snippet string
+}
+
+// Picked 是挑出来的（编号，最新的在前）和一句话。
+type Picked struct {
+	Items []int
+	Note  string
+}
+
+// LettersRequest 是盯邮箱时没见过的几封。
+type LettersRequest struct {
+	Watch   Watch
+	Letters []Letter
+	Retry   bool
+}
+
+// Letter 是一封信；Body 只在看标题拿不准、取了正文时有。
+type Letter struct {
+	Number                         int
+	Sender, Subject, Snippet, Body string
+}
+
+// PickedLetters 是挑出来的：要的、看了拿不准的（编号）和一句话。
+type PickedLetters struct {
+	Wanted, Unsure []int
+	Note           string
 }
 
 // LocateRequest 是第一次看、改版以后重新找。
@@ -63,11 +108,17 @@ type Verdict struct {
 	Note    string // 一句话：变了什么
 }
 
-// 代理「盯网页」交回结果用的两个工具（只在这里定义一处；正文里用 {{.LocateTool}}、{{.JudgeTool}} 引用）。
+// 几个代理交回结果用的工具（只在这里定义一处；「盯网页」的正文里用 {{.LocateTool}}、{{.JudgeTool}} 引用，另外两个用 {{.Tool}}）。
 const (
-	locateTool = "locate_on_page"
-	judgeTool  = "report_change"
+	locateTool  = "locate_on_page"
+	judgeTool   = "report_change"
+	newsTool    = "pick_news"
+	lettersTool = "pick_letters"
 )
+
+// NewsPromptValues、LettersPromptValues 是代理「盯话题」「盯邮箱」正文里引用的值。
+func NewsPromptValues() map[string]any    { return map[string]any{"Tool": newsTool} }
+func LettersPromptValues() map[string]any { return map[string]any{"Tool": lettersTool} }
 
 // JudgePromptValues 是代理「盯网页」正文里引用的值。
 func JudgePromptValues() map[string]any {
@@ -94,13 +145,29 @@ type judgeInput struct {
 	Note    string `json:"note,omitempty" jsonschema:"一句话说变了什么，用主人的语言，不超过四十个字；没变不用写"`
 }
 
+type newsInput struct {
+	Items []int  `json:"items,omitempty" jsonschema:"主人要的几条的编号，最新的在前；一条都没有就不填"`
+	Note  string `json:"note,omitempty" jsonschema:"一句话说这几条里要紧的是什么，用主人的语言，不超过四十个字；一条都没有不用写"`
+}
+
+type lettersInput struct {
+	Wanted []int  `json:"wanted,omitempty" jsonschema:"主人要的几封的编号；一封都没有就不填"`
+	Unsure []int  `json:"unsure,omitempty" jsonschema:"看发件人、标题、开头拿不准、要看了正文才知道的几封的编号"`
+	Note   string `json:"note,omitempty" jsonschema:"一句话说这几封里要紧的是什么，用主人的语言，不超过四十个字；一封都没有不用写"`
+}
+
+var (
+	newsSpec    = brain.ToolSpec{Name: newsTool, Parameters: brain.ParametersFor[newsInput](), Description: "交回主人要的是哪几条。看完一定要调用一次，一条都没有也要。"}
+	lettersSpec = brain.ToolSpec{Name: lettersTool, Parameters: brain.ParametersFor[lettersInput](), Description: "交回主人要的是哪几封。看完一定要调用一次，一封都没有也要。"}
+)
+
 var (
 	locateSpec = brain.ToolSpec{Name: locateTool, Parameters: brain.ParametersFor[locateInput](), Description: "交回要盯的在页面的哪里。看完一定要调用一次。"}
 	judgeSpec  = brain.ToolSpec{Name: judgeTool, Parameters: brain.ParametersFor[judgeInput](), Description: "交回判断。看完一定要调用一次。"}
 )
 
-// AgentJudge 用代理「盯网页」看。
-type AgentJudge struct{ Agent brain.Agent }
+// AgentJudge 用三个代理看：盯网页、盯话题、盯邮箱。
+type AgentJudge struct{ Agent, Topic, Mail brain.Agent }
 
 var _ Judge = AgentJudge{}
 
@@ -141,6 +208,55 @@ func (j AgentJudge) Judge(ctx context.Context, request JudgeRequest) (Verdict, e
 		return verdict, nil
 	}
 	return Verdict{Outcome: OutcomeMissing}, nil // 别的写法当成看不出来
+}
+
+// News 实现 Judge。
+func (j AgentJudge) News(ctx context.Context, request NewsRequest) (Picked, error) {
+	var text strings.Builder
+	fmt.Fprintf(&text, "主人要盯的：%q\n主人的语言：%s\n今天：%s\n", request.Watch.What, request.Watch.Language, request.Today)
+	if request.First {
+		text.WriteString("第一次看：只挑现在最新的那一条。\n")
+	} else {
+		text.WriteString("\n以前见过的标题：\n")
+		for _, title := range request.Seen {
+			fmt.Fprintf(&text, "- %s\n", oneLine(title))
+		}
+	}
+	text.WriteString("\n这次新搜到的：\n")
+	for _, item := range request.Items {
+		fmt.Fprintf(&text, "[%d] %s（%s）\n    %s\n", item.Number, oneLine(item.Title), item.Site, oneLine(item.Snippet))
+	}
+	text.WriteString("\n用 " + newsTool + " 交回来。")
+	writeNumberRetry(&text, request.Retry)
+	input, err := ask[newsInput](ctx, j.Topic, text.String(), newsSpec)
+	return Picked{Items: input.Items, Note: clipped(input.Note, maxNoteRunes)}, err
+}
+
+// Letters 实现 Judge。
+func (j AgentJudge) Letters(ctx context.Context, request LettersRequest) (PickedLetters, error) {
+	var text strings.Builder
+	fmt.Fprintf(&text, "主人要盯的：%q\n主人的语言：%s\n\n新来的信：\n", request.Watch.What, request.Watch.Language)
+	for _, letter := range request.Letters {
+		fmt.Fprintf(&text, "[%d] 发件人：%s\n    标题：%s\n", letter.Number, oneLine(letter.Sender), oneLine(letter.Subject))
+		if letter.Body == "" {
+			fmt.Fprintf(&text, "    开头：%s\n", oneLine(letter.Snippet))
+		} else {
+			fmt.Fprintf(&text, "    正文：%q\n", letter.Body)
+		}
+	}
+	text.WriteString("\n用 " + lettersTool + " 交回来。")
+	writeNumberRetry(&text, request.Retry)
+	input, err := ask[lettersInput](ctx, j.Mail, text.String(), lettersSpec)
+	return PickedLetters{Wanted: input.Wanted, Unsure: input.Unsure, Note: clipped(input.Note, maxNoteRunes)}, err
+}
+
+// oneLine 写成一行：别人写的字里的换行不能把一条伪装成几条。
+func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+func writeNumberRetry(text *strings.Builder, retry bool) {
+	if retry {
+		text.WriteString("上次你交回的编号里有不在上面的：照前面方括号里的写。")
+	}
 }
 
 func ask[T any](ctx context.Context, agent brain.Agent, text string, spec brain.ToolSpec) (T, error) {

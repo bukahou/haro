@@ -48,8 +48,8 @@ export const listWatches = (
     }
   /**
  * 服务端当场去看一次，平常几秒，最多一分钟左右（请求的超时要留够）。网页读不到、页面上找不到要盯的，回 400，`errors` 指到 `page.url` 或 `what`，
- * `detail` 是写好的一句原因，什么都没建。盯着的已经满了（`limits.watches_max`）、今天盯着的钱用完了、这会儿看不了的，回 409，`detail` 写明原因。
- * 天气没有模型要问，超出预报范围的日子也能建：先盯着，进了预报范围再看。
+ * `detail` 是写好的一句原因，什么都没建。盯邮箱盯不了的（没接谷歌邮箱、授权过期、家里的终端不用凭证也能连……）也回 400，指到 `mail`，`detail` 写着怎么弄好。盯着的已经满了（`limits.watches_max`）、今天盯着的钱用完了、这会儿看不了的，回 409，`detail` 写明原因。
+ * 话题、邮箱现在还没有符合的，照样建（`value` 是 null），有了会告诉你。天气没有模型要问，超出预报范围的日子也能建：先盯着，进了预报范围再看。
  * @summary 盯一件（当场看一次：看不了的不建，写明原因）
  */
 export const createWatch = (
@@ -75,7 +75,7 @@ export const getWatch = (
     }
   /**
  * `paused: true` 停下，`paused: false` 重开：到期了、读不到停了的也是这样重开；已经过了到期日、又没一起写 `until` 的，从今天起照 `options.default_days` 再盯这么多天。
- * 重开以后过一会儿就去看一次。改了盯什么（`what`、`page`、`weather`）的，当场再看一次，看不了的整个不改（错误的写法同 createWatch）。
+ * 重开以后过一会儿就去看一次。改了盯什么（`what`、`page`、`topic`、`weather`、`mail`）的，当场再看一次，看不了的整个不改（错误的写法同 createWatch）。
  * 能撤销（最近的改动里，`kind=watch`）。
  * @summary 改、停、重开（只填要改的）
  */

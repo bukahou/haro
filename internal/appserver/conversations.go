@@ -276,7 +276,7 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 			said = append(said, message.Text)
 		}
 	}
-	reply.Reply = w.withOutreach(turn.Seq, w.replyBlocks(ctx, thread, turn.Via, turn.Messages))
+	reply.Reply = w.withOutreach(ctx, turn.Seq, w.replyBlocks(ctx, thread, turn.Via, turn.Messages))
 	if len(said) > 0 {
 		text := strings.Join(said, "\n")
 		reply.Said = &text

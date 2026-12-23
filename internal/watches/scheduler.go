@@ -19,6 +19,7 @@ const (
 	defaultRetry   = 30 * time.Second
 	maxSleep       = time.Hour        // 最长睡这么久就醒来看一眼：系统时间被调过也不会一直睡过头
 	passingRetry   = 30 * time.Minute // 不怪这一件的（模型、天气服务、这边的网络用不了）隔这么久再看
+	topicRetry     = 3 * time.Hour    // 话题的：没搜成的也可能扣一次搜索次数
 	jitterWithin   = 5 * time.Minute  // 每一件的时刻错开几分钟：不整点一起去
 )
 
@@ -170,7 +171,13 @@ func (s *Service) settle(ctx context.Context, tx *sql.Tx, w *Watch, seen reading
 	if seen.value != "" {
 		p.Value, p.ValueAt = seen.value, now
 	}
-	if seen.value != "" { // 天气还没进预报范围的，没有东西可记
+	if seen.value != "" || w.Kind.arrivals() { // 天气还没进预报范围的，没有东西可记；话题、邮箱的看过没有新的也记
+		for _, other := range seen.earlier { // 同一次一起来的另外几条
+			if _, err := insertCheck(ctx, tx, w.ID, Check{At: now, Value: other.value, Previous: other.previous, Change: other.change, Wanted: other.wanted, Note: other.note,
+				Evidence: other.evidence, URL: other.url}, false); err != nil {
+				return err
+			}
+		}
 		id, err := insertCheck(ctx, tx, w.ID, check, seen.first)
 		if err != nil {
 			return err
@@ -193,17 +200,22 @@ func (s *Service) settle(ctx context.Context, tx *sql.Tx, w *Watch, seen reading
 	return saveProgress(ctx, tx, w.ID, *p)
 }
 
-// settleFailure 记下没看成：不怪这一件的过一会儿再看；钱用完了的等到明天；连着 MaxFailures 次读不到就停。
+// settleFailure 记下没看成：不怪这一件的过一会儿再看；今天用完了的等到明天；要主人去弄的马上停；连着 MaxFailures 次读不到就停。
 func (s *Service) settleFailure(ctx context.Context, tx *sql.Tx, w *Watch, problem Problem, failure error, now time.Time) error {
 	p := &w.Progress
 	p.Problem = problem
 	switch {
-	case problem == ProblemBudget:
+	case problem.tomorrow():
 		local := now.In(s.opts.Location)
 		p.HeldUntil = time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, s.opts.Location).UTC()
 		p.NextCheck = s.slotFrom(*w, p.HeldUntil)
 	case problem.passing():
 		p.NextCheck = now.Add(passingRetry)
+		if w.Kind == KindTopic {
+			p.NextCheck = now.Add(topicRetry)
+		}
+	case problem.needsOwner():
+		p.Stopped, p.StoppedAt, p.StopUnsaid, p.NextCheck = StoppedBlocked, now, true, time.Time{}
 	default:
 		p.Failures++
 		p.NextCheck = s.nextCheck(*w, now)
@@ -211,7 +223,7 @@ func (s *Service) settleFailure(ctx context.Context, tx *sql.Tx, w *Watch, probl
 			p.Stopped, p.StoppedAt, p.StopUnsaid, p.NextCheck = StoppedUnreadable, now, true, time.Time{}
 		}
 	}
-	if problem == ProblemBudget || !problem.passing() {
+	if problem.tomorrow() || !problem.passing() {
 		if _, err := insertCheck(ctx, tx, w.ID, Check{At: now, URL: w.Target.URL, Problem: problem}, false); err != nil {
 			return err
 		}

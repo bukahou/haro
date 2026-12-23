@@ -130,6 +130,20 @@ const (
 	PhraseWatchAll     = "watch_all"
 	PhraseWatchWeather = "watch_weather" // {place} {days} {match} {conditions}
 	// 有变化时怎么告诉他；在不在盯；多久看一次（{count} 小时）
+	// 盯话题、盯邮箱
+	PhraseWatchToldNews    = "watch_told_news"    // {what} {to} {count}：话题攒了几条新的
+	PhraseWatchToldMail    = "watch_told_mail"    // {what} {count}：来了几封信，不说内容
+	PhraseWatchTopic       = "watch_topic"        // {search}
+	PhraseWatchMail        = "watch_mail"         // {conditions}
+	PhraseWatchMailFrom    = "watch_mail_from"    // {values}
+	PhraseWatchMailSubject = "watch_mail_subject" // {values}
+	PhraseWatchMailWords   = "watch_mail_words"   // {values}
+	PhraseWatchQuoted      = "watch_quoted"       // {text}
+	PhraseWatchOr          = "watch_or"
+	PhraseWatchLetter      = "watch_letter" // {sender} {subject}
+	PhraseWatchNoSubject   = "watch_no_subject"
+	PhraseWatchWithheld    = "watch_withheld" // {count}
+
 	PhraseWatchTellNow    = "watch_tell_now"
 	PhraseWatchTellDaily  = "watch_tell_daily"
 	PhraseWatchOn         = "watch_on"
@@ -230,6 +244,8 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseBriefingUmbrella, PhraseBriefingUmbrellaAmount, PhraseBriefingDegrees, PhraseBriefingHighLow, PhraseBriefingHigh, PhraseBriefingLow, PhraseBriefingWeatherUnknown,
 	PhraseWatchNoneMet, PhraseWatchFact, PhraseWatchDay, PhraseWatchHome, PhraseWatchAny, PhraseWatchAll, PhraseWatchWeather, PhraseWatchTellNow, PhraseWatchTellDaily,
 	PhraseWatchOn, PhraseWatchOff, PhraseWatchEveryHour, PhraseWatchEveryHours, PhraseWatchEveryDay, PhraseWatchStopped + "expired", PhraseWatchStopped + "unreadable",
+	PhraseWatchStopped + "blocked", PhraseWatchToldNews, PhraseWatchToldMail, PhraseWatchTopic, PhraseWatchMail, PhraseWatchMailFrom, PhraseWatchMailSubject, PhraseWatchMailWords,
+	PhraseWatchQuoted, PhraseWatchOr, PhraseWatchLetter, PhraseWatchNoSubject, PhraseWatchWithheld,
 	PhraseBriefingLeft, PhraseBriefingUnconfirmed, PhraseBriefingLeftCount, PhraseBriefingReceipts, PhraseBriefingClosed, PhraseBriefingComing,
 	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone, PhraseTodoOpen, PhraseTodoDone, PhraseTodoNagTodayOne, PhraseTodoNagTodayMany,
 	PhraseTodoNagTodayMore, PhraseTodoNagLeftOne, PhraseTodoNagLeftMany, PhraseTodoNagLeftMore, PhraseTodoNagBy, PhraseTodoNagSeparator,

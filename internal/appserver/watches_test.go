@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/conversationstore"
+	"github.com/bukahou/haro/internal/mailbox"
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/watches"
 	"github.com/bukahou/haro/internal/weather"
@@ -38,6 +42,18 @@ func (r *shopReader) Locate(_ context.Context, request watches.LocateRequest) (w
 
 func (r *shopReader) Judge(_ context.Context, request watches.JudgeRequest) (watches.Verdict, error) {
 	return watches.Verdict{Outcome: watches.OutcomeChanged, Line: request.Lines[0].Number, Value: request.Lines[0].Text, Note: "便宜了"}, nil
+}
+
+func (r *shopReader) News(context.Context, watches.NewsRequest) (watches.Picked, error) {
+	return watches.Picked{Items: []int{1}}, nil
+}
+
+func (r *shopReader) Letters(_ context.Context, request watches.LettersRequest) (watches.PickedLetters, error) {
+	var all watches.PickedLetters
+	for _, letter := range request.Letters {
+		all.Wanted = append(all.Wanted, letter.Number)
+	}
+	return all, nil
 }
 
 type mildSky struct{ now func() time.Time }
@@ -205,7 +221,9 @@ func TestWatches(t *testing.T) {
 
 	status, all := call("GET", "watches", "")
 	if status != 200 || len(asList(all["watches"])) != 2 || mustJSON(all["options"]) != `{"days":[{"days":7,"label":"7 天"},{"days":14,"label":"14 天"},{"days":30,"label":"30 天"},{"days":60,"label":"60 天"},{"days":90,"label":"90 天"}],`+
-		`"default_days":30,"default_every_hours":24,"every":[{"every_hours":1,"label":"每小时"},{"every_hours":3,"label":"每 3 小时"},{"every_hours":6,"label":"每 6 小时"},{"every_hours":12,"label":"每 12 小时"},{"every_hours":24,"label":"每天"}]}` {
+		`"default_days":30,"default_every_hours":24,"every":[{"every_hours":1,"label":"每小时"},{"every_hours":3,"label":"每 3 小时"},{"every_hours":6,"label":"每 6 小时"},{"every_hours":12,"label":"每 12 小时"},{"every_hours":24,"label":"每天"}],`+
+		`"kinds":[{"available":true,"kind":"page","label":"网页","min_every_hours":1,"note":null},{"available":false,"kind":"topic","label":"话题","min_every_hours":6,"note":"这个服务端没开联网搜索"},`+
+		`{"available":true,"kind":"weather","label":"天气","min_every_hours":1,"note":null},{"available":false,"kind":"mail","label":"邮箱来信","min_every_hours":1,"note":"这个服务端没开连接器，接不了邮箱"}]}` {
 		t.Errorf("清单：%d %s", status, mustJSON(all))
 	}
 	if _, body := f.call(t, "GET", "/api/v1/watches", guest, ""); len(asList(body["watches"])) != 0 {
@@ -243,3 +261,147 @@ func TestWatchesClosed(t *testing.T) {
 }
 
 func asList(value any) []any { list, _ := value.([]any); return list }
+
+// inbox 是假的邮箱。
+type inbox struct {
+	mu      sync.Mutex
+	threads []mailbox.Thread
+	err     error
+}
+
+func (i *inbox) Search(context.Context, string, mailbox.Conditions, time.Time) (mailbox.Found, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return mailbox.Found{Threads: i.threads}, i.err
+}
+
+func (*inbox) Body(context.Context, string, string, int) (string, error) { return "", nil }
+
+type headlines struct{}
+
+func (headlines) Search(context.Context, string, bool) ([]watches.SearchHit, error) {
+	return []watches.SearchHit{{Title: "iPhone 18 発表", URL: "https://news.example.com/a"}}, nil
+}
+
+// intoConversation 把告诉他的放进真的主对话。
+type intoConversation struct {
+	book  *brain.ConversationBook
+	store *conversationstore.SQLiteStore
+}
+
+func (r intoConversation) Tell(a brain.Announcement, _ outreach.Route, _ time.Time) {
+	go func() {
+		line := brain.AnnouncementLine{Text: a.Text}
+		if a.Latest != nil {
+			line, _ = a.Latest()
+		}
+		_ = r.book.PutOutreach(context.Background(), a.Person, brain.OutreachMessage{Outreach: *a.Outreach, Note: a.About, Text: line.Text, FromOutside: line.FromOutside, OwnerOnly: a.OwnerOnly})
+		a.Done(brain.AnnouncementChimed)
+	}()
+}
+
+func (r intoConversation) Posted(person, id string) bool { return r.book.HasOutreach(person, id) }
+
+// 话题、邮箱的接口：能盯哪几种、盯不了的写着怎么弄好；条件原样回来、写好一句；告诉来信的那条里没有内容，另外几行只给本人；要重新接入的停下来。
+func TestTopicAndMailWatches(t *testing.T) {
+	store, err := watches.OpenStore(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	conversations, err := conversationstore.OpenSQLite(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conversations.Close()
+	book := brain.NewConversationBook(conversations, brain.Options{}, quietLogger)
+	book.FindOutreachIn(conversations)
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 12, 24, 10, 0, 0, 0, tokyo).Unix())
+	box := &inbox{}
+	build := func(credentials bool) *watches.Service {
+		return watches.NewService(store, watches.Options{Judge: &shopReader{}, Searcher: headlines{}, Mailbox: box, CredentialsRequired: credentials, Reach: intoConversation{book, conversations}, Phrases: phrasesOf(t),
+			Location: tokyo, Now: func() time.Time { return time.Unix(clock.Load(), 0) }, Logger: quietLogger})
+	}
+	service := build(true)
+	fixture := func(service *watches.Service) func(method, path, body string) (int, map[string]any) {
+		f := newChatFixtureWith(t, echoModel{}, nil, func(options *Options) { options.Watches, options.Outreach = service, conversations })
+		return func(method, path, body string) (int, map[string]any) {
+			t.Helper()
+			return f.call(t, method, "/api/v1/"+path, f.adminKey.AccessToken, body, "Accept-Language", "zh")
+		}
+	}
+	call := fixture(service)
+	kindsOf := func(body map[string]any) string {
+		var out []string
+		for _, kind := range asList(body["options"].(map[string]any)["kinds"]) {
+			kind := kind.(map[string]any)
+			out = append(out, fmt.Sprintf("%v%v%v%v", kind["kind"], kind["label"], kind["min_every_hours"], kind["available"]))
+		}
+		return strings.Join(out, " ")
+	}
+	if _, body := call("GET", "watches", ""); kindsOf(body) != "page网页1true topic话题6true weather天气1false mail邮箱来信1true" {
+		t.Errorf("能盯哪几种：%s", kindsOf(body))
+	}
+	if _, body := fixture(build(false))("GET", "watches", ""); !strings.Contains(kindsOf(body), "mail邮箱来信1false") || !strings.Contains(fmt.Sprint(body), "haro -pair") {
+		t.Errorf("家里的终端不用凭证也能连：%v", body["options"])
+	}
+	const letters = `{"what":"房东来信","mail":{"from":["landlord@example.com"],"subject":["退租","房租"]},"every_hours":1,"tell_now":true}`
+	if status, body := fixture(build(false))("POST", "watches", letters); status != 400 || !strings.Contains(fmt.Sprint(body["errors"]), "#/mail") {
+		t.Errorf("建不了，指到那一项：%d %v", status, body)
+	}
+	status, topic := call("POST", "watches", `{"what":"新 iPhone","topic":{"search":"iPhone 18 発売日"}}`)
+	if status != 201 || topic["value"] != "iPhone 18 発表" || topic["target_label"] != "网上搜「iPhone 18 発売日」" || topic["url"] != nil || topic["mail"] != nil || fmt.Sprint(topic["topic"]) != "map[search:iPhone 18 発売日]" {
+		t.Errorf("话题：%d %v", status, topic)
+	}
+	if status, body := call("POST", "watches", `{"what":"新 iPhone","topic":{"search":"iPhone"},"every_hours":3}`); status != 400 || !strings.Contains(fmt.Sprint(body["errors"]), "#/every_hours") {
+		t.Errorf("话题太密：%d %v", status, body)
+	}
+	status, mail := call("POST", "watches", letters)
+	if status != 201 || mail["value"] != nil || mail["target_label"] != "谷歌邮箱里的信：发件人是「landlord@example.com」、标题里有「退租」或「房租」" || mail["tell_label"] != "有新的家里马上响一声，每次都响，不念内容" ||
+		fmt.Sprint(mail["mail"]) != "map[from:[landlord@example.com] subject:[退租 房租]]" {
+		t.Errorf("邮箱：%d %v", status, mail)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); service.Run(ctx) }()
+	defer func() { cancel(); <-stopped }()
+	path := fmt.Sprintf("watches/%d", int64(mail["watch_id"].(float64)))
+	until := func(what string, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("等不到：%s", what)
+			}
+		}
+	}
+	box.mu.Lock()
+	box.threads = []mailbox.Thread{{ID: "t1", Sender: "landlord@example.com", Subject: "退租的日子", Snippet: "26 号行吗", URL: "https://mail.google.com/mail/#all/t1"}}
+	box.mu.Unlock()
+	clock.Add(int64(2 * time.Hour / time.Second))
+	service.Wake()
+	var items []any
+	until("告诉他", func() bool {
+		_, page := call("GET", "outreach", "")
+		items = asList(page["items"])
+		return len(items) == 1
+	})
+	item := items[0].(map[string]any)
+	if item["text"] != "「房东来信」来了 1 封新的信。" || fmt.Sprint(item["outreach"].(map[string]any)["owner_lines"]) != "[landlord@example.com：退租的日子]" {
+		t.Errorf("告诉他的那条：%v", item)
+	}
+	if _, page := call("GET", path+"/checks?changed=true", ""); len(asList(page["checks"])) != 1 || !strings.Contains(fmt.Sprint(page), "26 号行吗") || !strings.Contains(fmt.Sprint(page), "mail.google.com") {
+		t.Errorf("看过的：%v", page)
+	}
+	box.mu.Lock()
+	box.err = mailbox.ErrReconnect
+	box.mu.Unlock()
+	clock.Add(int64(2 * time.Hour / time.Second))
+	service.Wake()
+	var got map[string]any
+	until("停下", func() bool { _, got = call("GET", path, ""); return got["state"] == "blocked" })
+	if got["can_resume"] != true || !strings.Contains(fmt.Sprint(got["state_note"]), "重新接入") || got["state_label"] != "停了，要弄一下" {
+		t.Errorf("授权过期：%v", got)
+	}
+}

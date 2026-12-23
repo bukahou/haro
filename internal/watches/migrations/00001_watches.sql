@@ -5,7 +5,7 @@ CREATE TABLE watches (
 	id            INTEGER PRIMARY KEY AUTOINCREMENT,
 	person        TEXT    NOT NULL,
 	-- 主人改得了的（记进改动记录）
-	kind          TEXT    NOT NULL,             -- page / weather
+	kind          TEXT    NOT NULL,             -- page / weather / topic / mail
 	what          TEXT    NOT NULL,             -- 盯什么：主人的话
 	target        TEXT    NOT NULL,             -- 盯哪里（JSON，watches.Target）
 	every_seconds INTEGER NOT NULL,
@@ -19,7 +19,7 @@ CREATE TABLE watches (
 	updated_at    INTEGER NOT NULL,
 	deleted_at    INTEGER,
 	-- 看到哪了（不记进改动记录）
-	stopped       TEXT    NOT NULL DEFAULT '',  -- 自己停下来的：expired / unreadable；空 = 没停
+	stopped       TEXT    NOT NULL DEFAULT '',  -- 自己停下来的：expired / unreadable / blocked；空 = 没停
 	stopped_at    INTEGER,
 	stop_unsaid   INTEGER NOT NULL DEFAULT 0,   -- 1 = 停了还没告诉他
 	held_until    INTEGER,                      -- 今天的钱用完了，到这时接着看
@@ -49,7 +49,8 @@ CREATE TABLE watch_checks (
 	evidence TEXT    NOT NULL DEFAULT '',   -- 页面上的那一行
 	url      TEXT    NOT NULL DEFAULT '',
 	problem  TEXT    NOT NULL DEFAULT '',   -- 没看成的原因
-	is_first INTEGER NOT NULL DEFAULT 0     -- 1 = 第一次看到
+	is_first INTEGER NOT NULL DEFAULT 0,    -- 1 = 第一次看到
+	told_with INTEGER NOT NULL DEFAULT 0    -- 哪一次告诉他时说的（那次说到哪一条为止）；0 = 没告诉过
 );
 CREATE INDEX watch_checks_watch ON watch_checks (watch_id, id);
 

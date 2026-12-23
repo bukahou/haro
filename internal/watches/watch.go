@@ -1,8 +1,9 @@
-// Package watches 是「盯着」：主人要 haro 替他盯着一个网页、天气，隔一阵看一次，有他要的变化就告诉他。
+// Package watches 是「盯着」：主人要 haro 替他盯着一个网页、天气、一个话题、邮箱里的来信，隔一阵看一次，有他要的变化就告诉他。
 //
 //   - 建的时候当场看一次（Service.Create）：读不到、页面上找不到要盯的就不建，说清原因；看到的第一个值念给他听。
 //   - 之后由一个调度去看（Service.Run）：网页由 internal/webpage 读，值所在的那几行没变就不问模型（page.go）；变了才把相关的几行交给模型判断是不是
 //     他要的变化，它只能用一个工具交回结果（judge.go）。天气的条件在建的时候就换成了结构，由代码自己比（weather.go）。
+//     话题搜一次，没见过的几条才交给模型（topic.go）；邮箱只搜主人定了条件的，没见过的会话才交给模型（mail.go）。
 //   - 告诉他只走 internal/outreach（tell.go）：没说「马上告诉我」的，同一件一天最多告诉一次，之后又变了的留到第二天合成一条说最新的。
 //   - 花的钱单独一类、每天有上限：到了就停到第二天，第二天自己接着看。连着几次读不到就停，停了也告诉一次。
 //
@@ -14,12 +15,14 @@ package watches
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/bukahou/haro/internal/fieldissue"
+	"github.com/bukahou/haro/internal/mailbox"
 	"github.com/bukahou/haro/internal/weather"
 	"github.com/bukahou/haro/internal/webpage"
 )
@@ -30,7 +33,27 @@ type Kind string
 const (
 	KindPage    Kind = "page"    // 一个网页
 	KindWeather Kind = "weather" // 天气
+	KindTopic   Kind = "topic"   // 一个话题：搜到的新消息
+	KindMail    Kind = "mail"    // 邮箱里符合条件的来信
 )
+
+// Kinds 是全部几种，照给主人看的顺序。
+var Kinds = []Kind{KindPage, KindTopic, KindWeather, KindMail}
+
+// MinEvery 是最密多久看一次。话题每看一次用掉一次搜索，不能每小时一次。
+func (k Kind) MinEvery() time.Duration {
+	if k == KindTopic {
+		return 6 * time.Hour
+	}
+	return MinEvery
+}
+
+// arrivals 判断盯的是不是「来了新的」：每一条都是新的，没有变回去的事。
+func (k Kind) arrivals() bool { return k == KindTopic || k == KindMail }
+
+// Outside 判断看到的值是不是别人写的字；OwnerOnly 判断是不是只能跟本人说。
+func (k Kind) Outside() bool   { return k == KindPage || k == KindTopic || k == KindMail }
+func (k Kind) OwnerOnly() bool { return k == KindMail }
 
 // 上限和默认（来历：D44、D45，用户 2026-12-22 定的；默认 30 天、每天一次是方案替用户选的，改得回来）。
 const (
@@ -74,17 +97,42 @@ const (
 	ProblemWeather Problem = "weather" // 天气没查到
 	ProblemNoHome  Problem = "no_home" // 没设家在哪
 	ProblemBudget  Problem = "budget"  // 今天盯着的钱用完了
+	// 话题
+	ProblemSearch       Problem = "search"        // 这会儿搜不了
+	ProblemSearchesUsed Problem = "searches_used" // 今天的搜索次数用完了
+	ProblemNoSearch     Problem = "no_search"     // 服务端没开联网搜索
+	// 邮箱
+	ProblemNoConnectors Problem = "no_connectors" // 服务端没开连接器
+	ProblemMailbox      Problem = "mailbox"       // 这会儿连不上邮箱
+	ProblemWithheld     Problem = "withheld"      // 有符合条件的信，邮箱不给看，连来没来新的都看不出来
+	ProblemNoMailbox    Problem = "no_mailbox"    // 没接邮箱、断开了
+	ProblemReconnect    Problem = "reconnect"     // 授权过期了，要重新接入
+	ProblemMailTool     Problem = "mail_tool_off" // 主人关掉了搜信、读信的工具
+	ProblemHomeOpen     Problem = "home_open"     // 家里的终端不用凭证也能连：混进声纹的人问得出信的内容
 )
 
 // Problems 是全部的原因（给每种语言写字、测试对照用）。
 var Problems = []Problem{Problem(webpage.ProblemAddress), Problem(webpage.ProblemPrivate), Problem(webpage.ProblemUnreachable), Problem(webpage.ProblemOffline),
 	Problem(webpage.ProblemGone), Problem(webpage.ProblemRefused), Problem(webpage.ProblemNotText), Problem(webpage.ProblemTooLarge), Problem(webpage.ProblemEmpty),
-	ProblemLost, ProblemUnclear, ProblemModel, ProblemWeather, ProblemNoHome, ProblemBudget}
+	ProblemLost, ProblemUnclear, ProblemModel, ProblemWeather, ProblemNoHome, ProblemBudget,
+	ProblemSearch, ProblemSearchesUsed, ProblemNoSearch, ProblemNoConnectors, ProblemMailbox, ProblemWithheld, ProblemNoMailbox, ProblemReconnect, ProblemMailTool, ProblemHomeOpen}
 
 // passing 是过一会儿多半就好、不怪这一件的几种：不算「连着几次读不到」。
 func (p Problem) passing() bool {
 	switch p {
-	case ProblemModel, ProblemWeather, ProblemBudget, Problem(webpage.ProblemOffline):
+	case ProblemModel, ProblemWeather, ProblemBudget, ProblemSearch, ProblemSearchesUsed, ProblemMailbox, Problem(webpage.ProblemOffline):
+		return true
+	}
+	return false
+}
+
+// tomorrow 是今天用完了、明天就好的几种：等到第二天。
+func (p Problem) tomorrow() bool { return p == ProblemBudget || p == ProblemSearchesUsed }
+
+// needsOwner 是等多久都不会自己好、要主人去弄的几种：马上停下来告诉他，不算「读不到」。
+func (p Problem) needsOwner() bool {
+	switch p {
+	case ProblemNoConnectors, ProblemNoMailbox, ProblemReconnect, ProblemMailTool, ProblemHomeOpen, ProblemNoSearch:
 		return true
 	}
 	return false
@@ -105,14 +153,33 @@ func (e *UnwatchableError) Unwrap() error { return e.Err }
 type Target struct {
 	URL     string         `json:"url,omitempty"`
 	Weather *WeatherTarget `json:"weather,omitempty"`
+	Topic   *TopicTarget   `json:"topic,omitempty"`
+	// Mail 是看哪些信：只看符合的
+	Mail *mailbox.Conditions `json:"mail,omitempty"`
 }
+
+// TopicTarget 是盯哪个话题：拿什么去搜。
+type TopicTarget struct {
+	Search string `json:"search"`
+}
+
+// MaxSearchRunes：搜索词最多写几个字。定值
+const MaxSearchRunes = 100
 
 // same 判断盯的是不是同一处、同样的条件。
 func (t Target) same(other Target) bool {
-	if t.URL != other.URL || (t.Weather == nil) != (other.Weather == nil) {
+	if t.URL != other.URL || (t.Weather == nil) != (other.Weather == nil) || (t.Topic == nil) != (other.Topic == nil) || (t.Mail == nil) != (other.Mail == nil) {
 		return false
 	}
-	return t.Weather == nil || t.Weather.same(*other.Weather)
+	switch {
+	case t.Weather != nil:
+		return t.Weather.same(*other.Weather)
+	case t.Topic != nil:
+		return *t.Topic == *other.Topic
+	case t.Mail != nil:
+		return t.Mail.Same(*other.Mail)
+	}
+	return true
 }
 
 // Watch 是盯着的一件。
@@ -142,6 +209,7 @@ type Stopped string
 const (
 	StoppedExpired    Stopped = "expired"    // 盯到期了
 	StoppedUnreadable Stopped = "unreadable" // 连着 MaxFailures 次读不到
+	StoppedBlocked    Stopped = "blocked"    // 要主人去弄好才能接着盯（邮箱断开了、授权过期了……，见 Problem.needsOwner）
 )
 
 // Progress 是看到哪了：只有调度和当场看的那一次写它。
@@ -172,10 +240,11 @@ const (
 	StateExpired    State = "expired"
 	StateUnreadable State = "unreadable"
 	StateBudgetUsed State = "budget_used"
+	StateBlocked    State = "blocked"
 )
 
 // States 是全部几种。
-var States = []State{StateWatching, StatePaused, StateExpired, StateUnreadable, StateBudgetUsed}
+var States = []State{StateWatching, StatePaused, StateExpired, StateUnreadable, StateBudgetUsed, StateBlocked}
 
 // StateAt 是 now 那时怎样。整个程序只有这里判断。
 func (w Watch) StateAt(now time.Time) State {
@@ -251,17 +320,22 @@ func invalid(rule string, values map[string]string, message string, pointer ...s
 	return fieldissue.InBody(ErrInvalid, rule, values, message, pointer...)
 }
 
-// kindOf 是盯的是哪一种：正好写了一项。
+// kind 是盯的是哪一种：正好写了一项。
 func (t Target) kind() (Kind, error) {
-	switch {
-	case t.URL != "" && t.Weather != nil:
-		return "", invalid("exclusive", map[string]string{"other": "page"}, "网页和天气只能写一样", "weather")
-	case t.Weather != nil:
-		return KindWeather, nil
-	case t.URL != "":
-		return KindPage, nil
+	var written []Kind
+	for kind, set := range map[Kind]bool{KindPage: t.URL != "", KindWeather: t.Weather != nil, KindTopic: t.Topic != nil, KindMail: t.Mail != nil} {
+		if set {
+			written = append(written, kind)
+		}
 	}
-	return "", invalid("required", nil, "要写明盯哪个网页，或者盯什么天气", "page")
+	slices.Sort(written)
+	switch len(written) {
+	case 0:
+		return "", invalid("required", nil, "要写明盯什么：网页、话题、天气、邮箱里的来信，正好一样", "page")
+	case 1:
+		return written[0], nil
+	}
+	return "", invalid("exclusive", map[string]string{"other": string(written[0])}, "网页、话题、天气、邮箱只能写一样", string(written[1]))
 }
 
 // normalize 核对主人写的几项，改成存的写法。today 是家里今天（日期写法），天气的那几天不能都过去了。
@@ -281,17 +355,39 @@ func (w *Watch) normalize(today string) error {
 		return invalid("watch_kind", nil, "盯的种类不能换：另建一件", string(kind))
 	}
 	w.Kind = kind
-	if kind == KindPage {
+	switch kind {
+	case KindPage:
 		address, err := webpage.CheckAddress(w.Target.URL)
 		if err != nil {
 			return invalid("web_url", nil, "要是 http 或 https 的网址", "page", "url")
 		}
 		w.Target.URL = address
-	} else if err := w.Target.Weather.check(today); err != nil {
-		return err
+	case KindWeather:
+		if err := w.Target.Weather.check(today); err != nil {
+			return err
+		}
+	case KindTopic:
+		search := strings.Join(strings.Fields(w.Target.Topic.Search), " ")
+		if search == "" {
+			return invalid("required", nil, "要写明拿什么词去搜", "topic", "search")
+		}
+		if utf8.RuneCountInString(search) > MaxSearchRunes {
+			return invalid("maxLength", map[string]string{"limit": strconv.Itoa(MaxSearchRunes)}, fmt.Sprintf("搜索词最多写 %d 个字", MaxSearchRunes), "topic", "search")
+		}
+		w.Target.Topic = &TopicTarget{Search: search}
+	case KindMail:
+		conditions, err := w.Target.Mail.Normalized("mail")
+		if err != nil {
+			return errors.Join(ErrInvalid, err)
+		}
+		w.Target.Mail = &conditions
 	}
-	if w.Every < MinEvery || w.Every > MaxEvery {
-		return invalid("maximum", map[string]string{"limit": strconv.Itoa(int(MaxEvery / time.Hour))}, "最密一小时看一次，最少一天看一次", "every_hours")
+	if w.Every > MaxEvery {
+		return invalid("maximum", map[string]string{"limit": strconv.Itoa(int(MaxEvery / time.Hour))}, "最少一天看一次", "every_hours")
+	}
+	if least := kind.MinEvery(); w.Every < least {
+		hours := strconv.Itoa(int(least / time.Hour))
+		return invalid("minimum", map[string]string{"limit": hours}, "这一种最密 "+hours+" 小时看一次", "every_hours")
 	}
 	return nil
 }

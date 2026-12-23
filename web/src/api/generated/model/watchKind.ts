@@ -24,6 +24,7 @@
  */
 
 /**
- * 盯的是什么：page = 一个网页；weather = 天气（0.35.0）。以后会加，不认识的照 `what`、`value` 显示
+ * 盯的是什么：page = 一个网页；topic = 一个话题（隔一阵去网上搜有没有新消息）；weather = 天气；mail = 谷歌邮箱里符合条件的来信（0.35.0）。
+ * 以后会加，不认识的照 `what`、`value` 显示
  */
 export type WatchKind = string;

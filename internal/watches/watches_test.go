@@ -95,6 +95,29 @@ type scriptedJudge struct {
 	locate func(request LocateRequest) (Location, error)
 	judge  func(request JudgeRequest) (Verdict, error)
 	seen   []JudgeRequest
+	// 话题、邮箱：没写的答「一条都没有」
+	news    func(request NewsRequest) Picked
+	letters func(request LettersRequest) PickedLetters
+}
+
+func (s *scriptedJudge) News(_ context.Context, request NewsRequest) (Picked, error) {
+	s.asked.Add(1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.news == nil {
+		return Picked{}, nil
+	}
+	return s.news(request), nil
+}
+
+func (s *scriptedJudge) Letters(_ context.Context, request LettersRequest) (PickedLetters, error) {
+	s.asked.Add(1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.letters == nil {
+		return PickedLetters{}, nil
+	}
+	return s.letters(request), nil
 }
 
 func (s *scriptedJudge) Locate(_ context.Context, request LocateRequest) (Location, error) {
@@ -179,7 +202,10 @@ func (s *sky) ForecastFor(_ context.Context, _ weather.Place, days int) (weather
 }
 
 // message 是告诉他的一条。
-type message struct{ person, id, text, route string }
+type message struct {
+	person, id, text, route string
+	ownerOnly               bool
+}
 
 // messenger 是告诉他的那一处：照真的那样在别的 goroutine 里问最新的话、记下、交回结果。silentFor 里的只收下、不交回结果（装成说到一半就重启了）。
 type messenger struct {
@@ -207,7 +233,7 @@ func (m *messenger) Tell(announcement brain.Announcement, asked outreach.Route, 
 			}
 		}
 		m.mu.Lock()
-		m.posted = append(m.posted, message{announcement.Person, announcement.Outreach.ID, line.Text, string(asked)})
+		m.posted = append(m.posted, message{announcement.Person, announcement.Outreach.ID, line.Text, string(asked), announcement.OwnerOnly})
 		m.outside = append(m.outside, line.FromOutside)
 		m.mu.Unlock()
 		if !stuck {
@@ -241,6 +267,9 @@ type desk struct {
 	judge     *scriptedJudge
 	messenger *messenger
 	sky       *sky
+	search    *searchService
+	box       *letterBox
+	homeOpen  *atomic.Bool // 家里的终端不用凭证也能连（改了要重启才算）
 	broke     *atomic.Bool // 今天的钱用完了
 	serves    func(ctx context.Context, person string) bool
 	service   *Service
@@ -252,7 +281,8 @@ var errBroke = errors.New("今天的上限到了")
 
 func newDesk(t *testing.T, now time.Time) *desk {
 	d := &desk{t: t, path: filepath.Join(t.TempDir(), "notes.db"), now: &atomic.Int64{}, web: &web{pages: map[string]webpage.Page{}, down: map[string]webpage.Problem{}},
-		judge: priceJudge(), messenger: &messenger{}, broke: &atomic.Bool{}}
+		judge: priceJudge(), messenger: &messenger{}, broke: &atomic.Bool{},
+		search: &searchService{}, box: &letterBox{}, homeOpen: &atomic.Bool{}}
 	d.now.Store(now.Unix())
 	d.sky = &sky{days: map[string]weather.DayCast{}, now: func() time.Time { return time.Unix(d.now.Load(), 0) }}
 	d.start()
@@ -272,6 +302,7 @@ func (d *desk) start() {
 	}
 	d.store = store
 	d.service = NewService(store, Options{Reader: d.web, Judge: d.judge, Home: weather.FixedHome{Place: weather.Place{Name: "家"}}, Forecaster: d.sky, Reach: d.messenger,
+		Searcher: d.search, Mailbox: d.box, CredentialsRequired: !d.homeOpen.Load(),
 		Quiet: quiethours.Hours{Start: 23 * time.Hour, End: 7 * time.Hour, Location: tokyo}, Phrases: phrases, Location: tokyo,
 		Allow: func(context.Context) error {
 			if d.broke.Load() {

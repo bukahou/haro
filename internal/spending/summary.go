@@ -106,7 +106,7 @@ func (g *Guard) Summary(ctx context.Context) (Summary, error) {
 	if summary.TodayWatch, err = g.spent(ctx, g.startOfDay(), PurposeWatch); err != nil {
 		return Summary{}, err
 	}
-	used, err := g.spentSince(ctx, g.startOfDay(), PurposeSearch, PurposeResearch)
+	used, err := g.spentSince(ctx, g.startOfDay(), searchPurposes...)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -195,7 +195,7 @@ func (g *Guard) SummaryFor(ctx context.Context, account string) (Summary, error)
 	if summary.TodayWatch, err = g.spentFor(ctx, &account, g.startOfDay(), PurposeWatch); err != nil {
 		return Summary{}, err
 	}
-	used, err := g.spentOf(ctx, &account, g.startOfDay(), PurposeSearch, PurposeResearch)
+	used, err := g.spentOf(ctx, &account, g.startOfDay(), searchPurposes...)
 	if err != nil {
 		return Summary{}, err
 	}

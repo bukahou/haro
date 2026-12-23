@@ -18,7 +18,9 @@ import (
 //
 //   - 说过「马上告诉我」的（TellNow）：每次有他要的变化都说，说出来。
 //   - 别的：同一件一天最多告诉一次。今天告诉过、又变了的先记着（App 里点开那一件看得到），到第二天、安静时段过了，合成一条，从上次告诉的说到最新的；
-//     又变回上次告诉的那样了就不说。
+//     又变回上次告诉的那样了就不说（话题、邮箱来的每一条都是新的，没有变回去的事）。
+//   - 邮箱的（Kind.OwnerOnly）：家里最多响一声；告诉他的那句只说来了几封，发件人、标题都不写 —— 主对话里谁问起来都说不出内容，要看过这一件
+//     （list_watches，认出本人才给）才知道；App 里另外给（ToldLines）。
 //   - 停下来（到期、连着几次读不到）：告诉一次，只放 App。
 //
 // 恰好一条靠编号：说的是哪一次看到的变化（outreach.WatchMessage）。说完、没来得及记下就重启的，主对话里已经有那一条，不再说。
@@ -50,11 +52,11 @@ func (s *Service) tell(w Watch) {
 		return
 	}
 	s.telling[w.ID] = true
-	done := func(record func(p *Progress)) {
+	done := func(record func(p *Progress), upTo int64) {
 		s.mu.Lock()
 		delete(s.telling, w.ID)
 		s.mu.Unlock()
-		if err := s.record(w.ID, record); err != nil {
+		if err := s.record(w.ID, record, upTo, w.Progress.Unsaid); err != nil {
 			s.logger.Error("盯着的：没记下告诉过他了，会再告诉一次", "id", w.ID, "err", err)
 			time.AfterFunc(s.opts.Retry, s.Wake)
 			return
@@ -69,7 +71,7 @@ func (s *Service) tell(w Watch) {
 }
 
 // tellChange 告诉他有变化：说的是真要说的那一刻最新的。
-func (s *Service) tellChange(w Watch, done func(func(*Progress))) {
+func (s *Service) tellChange(w Watch, done func(func(*Progress), int64)) {
 	message := outreach.WatchMessage(w.ID, w.Progress.Unsaid)
 	said := w
 	told := func(p *Progress) {
@@ -79,18 +81,21 @@ func (s *Service) tellChange(w Watch, done func(func(*Progress))) {
 		p.Baseline, p.ToldAt = said.Progress.Value, s.moment()
 	}
 	if s.opts.Reach.Posted(w.Person, message.ID) {
-		s.looking.Go(func() { done(told) })
+		s.looking.Go(func() { done(told, w.Progress.Unsaid) })
 		return
 	}
 	about := fmt.Sprintf("盯着的 #%d 有变化", w.ID)
+	if w.Kind.OwnerOnly() {
+		about = fmt.Sprintf("盯着的 #%d（邮箱）来了新的信，内容没有写在这里：主人问起来，先看盯着的这一件", w.ID)
+	}
 	asked := outreach.Route("")
 	if w.TellNow {
 		asked = outreach.RouteSpeak
 	}
-	s.opts.Reach.Tell(brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: w.Person, Language: w.Language, Outreach: message,
+	s.opts.Reach.Tell(brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: w.Person, Language: w.Language, Outreach: message, OwnerOnly: w.Kind.OwnerOnly(),
 		About: about, Note: about + "：下面这句是 haro 自己说出来的，不是在回答主人。",
 		Latest: func() (brain.AnnouncementLine, error) {
-			latest, err := s.latest(w.ID)
+			latest, count, err := s.latest(w.ID)
 			if errors.Is(err, ErrNotFound) { // 删了
 				return brain.AnnouncementLine{}, nil
 			}
@@ -98,7 +103,8 @@ func (s *Service) tellChange(w Watch, done func(func(*Progress))) {
 				return brain.AnnouncementLine{}, err
 			}
 			said = latest
-			return brain.AnnouncementLine{Text: s.words.Change(latest.Language, latest), Language: latest.Language, FromOutside: latest.Kind == KindPage || latest.FromOutside}, nil
+			return brain.AnnouncementLine{Text: s.words.Change(latest.Language, latest, count), Language: latest.Language,
+				FromOutside: latest.Kind.Outside() && !latest.Kind.OwnerOnly() || latest.FromOutside}, nil
 		},
 		Done: func(outcome brain.AnnouncementOutcome) {
 			if outcome == brain.AnnouncementMoot { // 又变回去了、删了：不用说
@@ -106,39 +112,69 @@ func (s *Service) tellChange(w Watch, done func(func(*Progress))) {
 					if p.Unsaid <= said.Progress.Unsaid {
 						p.Unsaid = 0
 					}
-				})
+				}, 0)
 				return
 			}
 			s.logger.Info("盯着的有变化，告诉他了", "id", w.ID, "check", said.Progress.Unsaid)
-			done(told)
+			done(told, said.Progress.Unsaid)
 		}}, asked, s.opts.Now().Add(reminders.CatchUpWindow))
 }
 
 // tellStopped 告诉他停下来了，只放 App。
-func (s *Service) tellStopped(w Watch, done func(func(*Progress))) {
+func (s *Service) tellStopped(w Watch, done func(func(*Progress), int64)) {
 	message := outreach.WatchStoppedMessage(w.ID, w.Progress.StoppedAt)
 	told := func(p *Progress) { p.StopUnsaid = p.StopUnsaid && !p.StoppedAt.Equal(w.Progress.StoppedAt) }
 	if s.opts.Reach.Posted(w.Person, message.ID) {
-		s.looking.Go(func() { done(told) })
+		s.looking.Go(func() { done(told, 0) })
 		return
 	}
 	about := fmt.Sprintf("盯着的 #%d 停了", w.ID)
 	s.opts.Reach.Tell(brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: w.Person, Language: w.Language, Outreach: message, About: about,
 		Text: s.words.StoppedNotice(w.Language, w), FromOutside: w.FromOutside,
-		Done: func(brain.AnnouncementOutcome) { done(told) }}, outreach.RouteApp, s.opts.Now())
+		Done: func(brain.AnnouncementOutcome) { done(told, 0) }}, outreach.RouteApp, s.opts.Now())
 }
 
 // recordTimeout：告诉他前后读写库最多等多久。定值
 const recordTimeout = 10 * time.Second
 
-func (s *Service) latest(id int64) (Watch, error) {
+// latest 是这一件现在的样子，和从上次告诉他以后有几条他要的新的。
+func (s *Service) latest(id int64) (w Watch, count int, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 	defer cancel()
-	return watchByID(ctx, s.store.db, id)
+	if w, err = watchByID(ctx, s.store.db, id); err != nil {
+		return w, 0, err
+	}
+	count, err = s.store.unsaid(ctx, id, w.Progress.Unsaid)
+	return w, count, err
 }
 
-// record 改看到哪了的几项；那一件已经没有了的不用记。
-func (s *Service) record(id int64, change func(p *Progress)) error {
+// maxToldLines：一条消息里只在 App 给看的内容最多几行。定值
+const maxToldLines = 10
+
+// ToldLines 是 person 的一条「找你」（编号见 outreach.WatchMessage）里没写出来、只在 App 里给本人看的：盯邮箱告诉他来信的那条，每封的发件人和标题，新的在前。
+// 别的消息没有。
+func (s *Service) ToldLines(ctx context.Context, person, messageID, language string) ([]string, error) {
+	id, check, ok := outreach.WatchCheckIn(messageID)
+	if !ok {
+		return nil, nil
+	}
+	w, err := s.Get(ctx, person, id)
+	if errors.Is(err, ErrNotFound) || err == nil && !w.Kind.OwnerOnly() { // 删了的不再给看
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	checks, err := s.store.toldTogether(ctx, id, check, maxToldLines)
+	lines := make([]string, 0, len(checks))
+	for _, told := range checks {
+		lines = append(lines, s.words.Value(language, w, told.Value))
+	}
+	return lines, err
+}
+
+// record 改看到哪了的几项；那一件已经没有了的不用记。upTo 不为 0 时记下到这一条为止都告诉过了，with 是哪条消息。
+func (s *Service) record(id int64, change func(p *Progress), upTo, with int64) error {
 	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 	defer cancel()
 	return s.within(ctx, func(tx *sql.Tx) error {
@@ -150,6 +186,9 @@ func (s *Service) record(id int64, change func(p *Progress)) error {
 			return err
 		}
 		change(&stored.Progress)
+		if err := markTold(ctx, tx, id, upTo, with); err != nil {
+			return err
+		}
 		return saveProgress(ctx, tx, id, stored.Progress)
 	})
 }
@@ -159,6 +198,9 @@ func (w Watch) news() Change {
 	p := w.Progress
 	if p.Unsaid == 0 || p.Changed == nil {
 		return ChangeNone
+	}
+	if w.Kind.arrivals() {
+		return ChangeEntries
 	}
 	if w.Kind == KindWeather {
 		var now, before weatherReading

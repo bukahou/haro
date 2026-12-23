@@ -23,11 +23,13 @@
  * OpenAPI spec version: 0.35.0
  */
 import type { WatchKind } from './watchKind';
+import type { WatchMail } from './watchMail';
 import type { WatchState } from './watchState';
+import type { WatchTopic } from './watchTopic';
 import type { WatchWeather } from './watchWeather';
 
 /**
- * 盯着的一件（0.35.0）。字都写好了，直接显示；网页上的字是别人写的
+ * 盯着的一件（0.35.0）。字都写好了，直接显示；网页上的、搜到的、信里的字是别人写的
  */
 export interface Watch {
   watch_id: number;
@@ -44,9 +46,13 @@ export interface Watch {
      * @nullable
      */
   site: string | null;
+  /** 盯的话题（kind = topic）；别的是 null */
+  topic: WatchTopic | null;
+  /** 看哪些来信（kind = mail）；别的是 null */
+  mail: WatchMail | null;
   /** 盯的天气（kind = weather）；别的是 null */
   weather: WatchWeather | null;
-  /** 盯的是哪里，写好的一句（「shop.example.com」「家里，12月26日–12月27日，每天都要：降水概率不超过 30%」） */
+  /** 盯的是哪里，写好的一句（「shop.example.com」「网上搜「iPhone 18 发售日」」「谷歌邮箱里的信：发件人是「…」、标题里有「…」」「家里，12月26日–12月27日，每天都要：降水概率不超过 30%」） */
   target_label: string;
   state: WatchState;
   state_label: string;
@@ -56,7 +62,7 @@ export interface Watch {
      */
   state_note: string | null;
   /**
-     * 最近一次看到的（「12,800円」；天气是那几天的预报）；还没看到过的是 null（天气还没进预报范围）
+     * 最近一次看到的（「12,800円」；天气是那几天的预报；话题是最新一条的标题；邮箱是「发件人：标题」）；还没有的是 null（天气还没进预报范围、现在还没搜到、还没有符合的信），不是出错
      * @nullable
      */
   value: string | null;
@@ -75,7 +81,7 @@ export interface Watch {
   until: string;
   /** 写好的一句（「盯到1月22日」） */
   until_label: string;
-  /** true = 有变化马上说出来（家里的终端）；false = 照「怎么找你」里「盯着的有变化」那一类走的路，同一件一天最多告诉一次 */
+  /** true = 有变化马上说出来（家里的终端；邮箱的只响一声、不念，每次都响）；false = 照「怎么找你」里「盯着的有变化」那一类走的路，同一件一天最多告诉一次 */
   tell_now: boolean;
   /** 有变化会怎么告诉你，写好的一句 */
   tell_label: string;

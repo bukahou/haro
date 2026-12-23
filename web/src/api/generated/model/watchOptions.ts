@@ -22,6 +22,7 @@
  *
  * OpenAPI spec version: 0.35.0
  */
+import type { WatchKindOption } from './watchKindOption';
 import type { WatchOptionsDaysItem } from './watchOptionsDaysItem';
 import type { WatchOptionsEveryItem } from './watchOptionsEveryItem';
 
@@ -29,7 +30,9 @@ import type { WatchOptionsEveryItem } from './watchOptionsEveryItem';
  * 新建、改的时候能选的几项，名字都写好了
  */
 export interface WatchOptions {
-  /** 多久看一次 */
+  /** 能盯哪几种，照给的顺序列 */
+  kinds: WatchKindOption[];
+  /** 多久看一次。比这一种的 `min_every_hours` 小的不要给他选 */
   every: WatchOptionsEveryItem[];
   default_every_hours: number;
   /** 盯多少天（换成 WatchInput.days） */

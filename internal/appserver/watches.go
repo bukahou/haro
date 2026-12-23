@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/mailbox"
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/watches"
 	"github.com/bukahou/haro/internal/weather"
@@ -29,6 +29,8 @@ type Watches interface {
 	Checks(ctx context.Context, person string, id, before int64, changedOnly bool, limit int) ([]watches.Check, error)
 	Edit(ctx context.Context, person string, id int64, patch watches.Patch) (watches.Watch, error)
 	Delete(ctx context.Context, person string, id int64) (watches.Watch, error)
+	ToldLines(ctx context.Context, person, messageID, language string) ([]string, error)
+	Closed(kind watches.Kind) watches.Problem
 	Words() watches.Words
 	Now() time.Time
 }
@@ -76,8 +78,13 @@ func (w watchWriter) watch(watch watches.Watch) appapi.Watch {
 		until = until.Add(-time.Second)
 	}
 	tell := "tell." + string(w.route)
-	if watch.TellNow {
+	switch {
+	case watch.TellNow && watch.Kind.OwnerOnly():
+		tell = "tell.now_chime"
+	case watch.TellNow:
 		tell = "tell.now"
+	case watch.Kind.OwnerOnly() && w.route == outreach.RouteSpeak: // 只能跟本人说的最多响一声
+		tell = "tell." + string(outreach.RouteChime)
 	}
 	out := appapi.Watch{WatchId: watch.ID, Kind: string(watch.Kind), What: watch.What, TargetLabel: w.words.Target(w.language, watch), State: string(state),
 		StateLabel: w.say("state."+string(state), nil), StateNote: optional(w.note(state, progress)), Value: optional(w.words.Value(w.language, watch, progress.Value)),
@@ -95,10 +102,40 @@ func (w watchWriter) watch(watch watches.Watch) appapi.Watch {
 	if watch.Kind == watches.KindPage {
 		site := webaddress.Site(watch.Target.URL)
 		out.Url, out.Site, out.TargetLabel = &watch.Target.URL, &site, site
-	} else if target := watch.Target.Weather; target != nil {
+	}
+	if target := watch.Target.Weather; target != nil {
 		out.Weather = weatherOf(*target)
 	}
+	if topic := watch.Target.Topic; topic != nil {
+		out.Topic = &appapi.WatchTopic{Search: topic.Search}
+	}
+	if mail := watch.Target.Mail; mail != nil {
+		out.Mail = &appapi.WatchMail{From: listOrNil(mail.From), Subject: listOrNil(mail.Subject), Words: listOrNil(mail.Words)}
+	}
 	return out
+}
+
+func listOrNil(items []string) *[]string {
+	if len(items) == 0 {
+		return nil
+	}
+	return &items
+}
+
+// kinds 是能盯哪几种；现在盯不了的写明为什么、怎么弄好。
+func (w watchWriter) kinds() []appapi.WatchKindOption {
+	options := make([]appapi.WatchKindOption, 0, len(watches.Kinds))
+	for _, kind := range watches.Kinds {
+		option := appapi.WatchKindOption{Kind: string(kind), Label: w.say("kind."+string(kind), nil), MinEveryHours: int(kind.MinEvery() / time.Hour), Available: true}
+		if closed := w.server.opts.Watches.Closed(kind); closed != "" {
+			option.Available, option.Note = false, optional(w.words.Reason(w.language, closed))
+			if kind == watches.KindWeather {
+				option.Note = optional(w.say("weather_closed", nil))
+			}
+		}
+		options = append(options, option)
+	}
+	return options
 }
 
 // day 是家里的时区里的那一天。
@@ -110,8 +147,11 @@ func (w watchWriter) day(at time.Time) string {
 
 // note 是为什么停了、什么时候接着看；正常盯着的为空。
 func (w watchWriter) note(state watches.State, progress watches.Progress) string {
-	if state == watches.StateWatching {
+	switch {
+	case state == watches.StateWatching:
 		return ""
+	case state == watches.StateBudgetUsed && progress.Problem != "": // 钱用完了、搜索次数用完了，照实说是哪样
+		return w.words.Reason(w.language, progress.Problem)
 	}
 	return w.say("note."+string(state), map[string]string{"count": strconv.Itoa(watches.MaxFailures), "why": w.words.Reason(w.language, progress.Problem)})
 }
@@ -159,10 +199,16 @@ func (s *Server) watchOwner(ctx context.Context) (accounts.Account, *problemRepl
 }
 
 // watchTarget 是请求里盯的是哪里；都没写的是零值。认不出的地名返回那一项不对。
-func (s *Server) watchTarget(ctx context.Context, page *appapi.WatchPageInput, asked *appapi.WatchWeather) (watches.Target, *problemReply) {
+func (s *Server) watchTarget(ctx context.Context, page *appapi.WatchPageInput, topic *appapi.WatchTopic, mail *appapi.WatchMail, asked *appapi.WatchWeather) (watches.Target, *problemReply) {
 	var target watches.Target
 	if page != nil {
 		target.URL = page.Url
+	}
+	if topic != nil {
+		target.Topic = &watches.TopicTarget{Search: topic.Search}
+	}
+	if mail != nil {
+		target.Mail = &mailbox.Conditions{From: deref(mail.From), Subject: deref(mail.Subject), Words: deref(mail.Words)}
 	}
 	if asked == nil {
 		return target, nil
@@ -192,8 +238,12 @@ func (s *Server) watchTarget(ctx context.Context, page *appapi.WatchPageInput, a
 	return target, nil
 }
 
-// notFoundOnPage 是网页打得开、问题出在要盯的东西上的几种：标在「盯什么」那一项上，别的标在网址上。
-var notFoundOnPage = []watches.Problem{watches.ProblemLost, watches.ProblemUnclear}
+// problemPointers 是盯不了的原因标在请求的哪一项上；没写的标在网址上。
+var problemPointers = map[watches.Problem][]string{
+	watches.ProblemLost: {"what"}, watches.ProblemUnclear: {"what"}, // 网页打得开，问题出在要盯的东西上
+	watches.ProblemNoHome: {"weather", "place"}, watches.ProblemNoSearch: {"topic"}, watches.ProblemSearchesUsed: {"topic"},
+	watches.ProblemWithheld: {"mail"}, watches.ProblemNoConnectors: {"mail"}, watches.ProblemNoMailbox: {"mail"}, watches.ProblemReconnect: {"mail"}, watches.ProblemMailTool: {"mail"}, watches.ProblemHomeOpen: {"mail"},
+}
 
 // watchProblem 是盯着的错误对应的回答（按错误的类型分）；认不出的是 500。
 func (s *Server) watchProblem(ctx context.Context, what string, err error) problemReply {
@@ -201,11 +251,9 @@ func (s *Server) watchProblem(ctx context.Context, what string, err error) probl
 	var refused *watches.UnwatchableError
 	switch {
 	case errors.As(err, &refused) && !errors.Is(err, watches.ErrBusy) && !errors.Is(err, watches.ErrOverBudget):
-		pointer := []string{"page", "url"}
-		if slices.Contains(notFoundOnPage, refused.Problem) {
-			pointer = []string{"what"}
-		} else if refused.Problem == watches.ProblemNoHome {
-			pointer = []string{"weather", "place"}
+		pointer, ok := problemPointers[refused.Problem]
+		if !ok {
+			pointer = []string{"page", "url"}
 		}
 		return s.invalid(ctx, fieldIssue{pointer: pointer, rule: "watch_refused", values: map[string]string{"why": s.opts.Watches.Words().Reason(language, refused.Problem)}})
 	case errors.Is(err, watches.ErrNotFound):
@@ -237,7 +285,7 @@ func (s *Server) ListWatches(ctx context.Context, _ appapi.ListWatchesRequestObj
 		return s.watchProblem(ctx, "读盯着的", err), nil
 	}
 	writer := s.watchWriter(ctx, account)
-	out := appapi.WatchList{Watches: make([]appapi.Watch, 0, len(list)), Options: appapi.WatchOptions{DefaultDays: watches.DefaultDays, DefaultEveryHours: int(watches.DefaultEvery / time.Hour)}}
+	out := appapi.WatchList{Watches: make([]appapi.Watch, 0, len(list)), Options: appapi.WatchOptions{Kinds: writer.kinds(), DefaultDays: watches.DefaultDays, DefaultEveryHours: int(watches.DefaultEvery / time.Hour)}}
 	for _, watch := range list {
 		out.Watches = append(out.Watches, writer.watch(watch))
 	}
@@ -262,7 +310,7 @@ func (s *Server) CreateWatch(ctx context.Context, request appapi.CreateWatchRequ
 	if problem != nil {
 		return *problem, nil
 	}
-	target, problem := s.watchTarget(ctx, request.Body.Page, request.Body.Weather)
+	target, problem := s.watchTarget(ctx, request.Body.Page, request.Body.Topic, request.Body.Mail, request.Body.Weather)
 	if problem != nil {
 		return *problem, nil
 	}
@@ -294,12 +342,12 @@ func (s *Server) UpdateWatch(ctx context.Context, request appapi.UpdateWatchRequ
 		return *problem, nil
 	}
 	body := request.Body
-	target, problem := s.watchTarget(ctx, body.Page, body.Weather)
+	target, problem := s.watchTarget(ctx, body.Page, body.Topic, body.Mail, body.Weather)
 	if problem != nil {
 		return *problem, nil
 	}
 	patch := watches.Patch{What: body.What, Days: body.Days, TellNow: body.TellNow, Paused: body.Paused, ByOwner: true}
-	if body.Page != nil || body.Weather != nil {
+	if body.Page != nil || body.Topic != nil || body.Mail != nil || body.Weather != nil {
 		patch.Target = &target
 	}
 	if body.EveryHours != nil {
