@@ -175,6 +175,9 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	if len(record.pictures) > 0 && strings.TrimSpace(job.text) == "" {
 		record.extraNotes = append(record.extraNotes, fmt.Sprintf(onlyPicturesNote, len(record.pictures)))
 	}
+	conversation := s.currentConversation()
+	conversation.answering.Add(1) // 取历史之前就占住：「找你」的一轮要么在这份历史里，要么排在这一轮后面（appendUnlessAnswering）
+	defer conversation.answering.Add(-1)
 	situation, input := s.turnInput(job.text, record)
 	if record.revision == nil || record.revision.Kind == Regenerate { // 接着写时那几张图在历史里
 		input.attach(record.pictures)
@@ -200,9 +203,6 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 		record.guard.noteOutside()
 	}
 	history = append(history, situation...)
-	conversation := s.currentConversation()
-	conversation.answering.Add(1)
-	defer conversation.answering.Add(-1)
 	if s.parts.TextOnly { // 主人打的话先存下：答到一半服务端重启也不丢
 		s.keepOpenTurn(record)
 	}

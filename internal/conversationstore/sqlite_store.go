@@ -7,7 +7,8 @@
 // 一轮有三个地方：
 //   - turns：带给模型的那几轮，跟着对话整份替换；
 //   - transcript：每一轮一行，主人翻到的、搜到的、并进背景记录的都是它；同一编号、同一时间、同一条对话才算同一轮，才更新；
-//   - turn_versions：重新回答以后换掉的回答，只有翻看旧版本时读（见 ReviseTurn）。
+//   - turn_versions：重新回答以后换掉的回答，只有翻看旧版本时读（见 ReviseTurn）；
+//   - outreach：哪几轮是 haro 来找主人的、看没看过（见 outreach.go）。
 //
 // 换掉一轮的回答（重新回答、接着写）只经 ReviseTurn，在一个事务里做完：先核对记录里这个编号还是这一轮，再存旧的、写新的。
 // 写库失败、答到一半被强制结束，都还是原来的样子：新的回答在写成之前不进这几张表。
@@ -200,6 +201,7 @@ func saveConversation(ctx context.Context, tx *sql.Tx, record brain.Conversation
 				ON CONFLICT (person, seq) DO UPDATE SET messages = excluded.messages,
 					pictures = CASE excluded.pictures WHEN '' THEN transcript.pictures ELSE excluded.pictures END,
 					ending = CASE excluded.ending WHEN '' THEN transcript.ending ELSE excluded.ending END,
+					outside_seen = CASE excluded.outside_seen WHEN 'yes' THEN 'yes' ELSE transcript.outside_seen END,
 					answered_at = COALESCE(excluded.answered_at, transcript.answered_at),
 					cost_currency = CASE WHEN excluded.cost_micros IS NULL THEN transcript.cost_currency ELSE excluded.cost_currency END,
 					cost_micros = COALESCE(excluded.cost_micros, transcript.cost_micros),
@@ -217,6 +219,12 @@ func saveConversation(ctx context.Context, tx *sql.Tx, record brain.Conversation
 			}
 			if changed == 0 {
 				kept = append(kept, seq.Int64)
+				continue
+			}
+			if turn.Outreach != nil {
+				if err := saveOutreach(ctx, tx, record.Person, turn); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -265,7 +273,7 @@ func (e *TranscriptKeptError) Error() string {
 	return fmt.Sprintf("完整的对话记录里 %s 的第 %v 轮已经是另一轮（说话的时间不同），没有覆盖；这份对话照样存下了", e.Person, e.Seqs)
 }
 
-// ErasePerson 删掉这个人的全部对话（各条线程、完整记录和向量、换掉的回答、背景记录池、等确认的操作、附件的记录），返回附件的编号（文件由调用方删）。彻底删账号时用。
+// ErasePerson 删掉这个人的全部对话（各条线程、完整记录和向量、换掉的回答、背景记录池、等确认的操作、「找你」的记录、附件的记录），返回附件的编号（文件由调用方删）。彻底删账号时用。
 func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM attachments WHERE person = ?`, person)
 	if err != nil {
@@ -285,7 +293,8 @@ func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) ([]string,
 		return nil, err
 	}
 	err = sqliteschema.ErasePerson(ctx, s.db, person,
-		`DELETE FROM transcript_vectors WHERE person = ?`, `DELETE FROM turn_versions WHERE person = ?`, `DELETE FROM transcript WHERE person = ?`,
+		`DELETE FROM transcript_vectors WHERE person = ?`, `DELETE FROM turn_versions WHERE person = ?`, `DELETE FROM outreach WHERE person = ?`,
+		`DELETE FROM transcript WHERE person = ?`,
 		`DELETE FROM turns WHERE person = ?`, `DELETE FROM conversations WHERE person = ?`, `DELETE FROM threads WHERE person = ?`,
 		`DELETE FROM attachments WHERE person = ?`, `DELETE FROM backstory_items WHERE person = ?`, `DELETE FROM backstory_state WHERE person = ?`,
 		`DELETE FROM confirmations WHERE person = ?`)
