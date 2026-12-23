@@ -88,36 +88,39 @@ func TestSwitchingTiersKeepsRequestsValid(t *testing.T) {
 	}
 }
 
-// 难题开始想时说一声（只说一次，内容不给）；想过了时限停下：错误认得出是想得太久，熔断不打开；阳性对照：平常的熔断照旧打开。
+// 开始想时说一声（只说一次，内容不给）；一直在想、过了时限停下：错误认得出是想得太久，熔断不打开（服务通着，下一句照样去问）。
+// 阳性对照：连上了却没有动静的，是没有回应，熔断照旧打开。
 func TestThinkingIsReportedAndLimited(t *testing.T) {
-	thinking := llmtest.Script{Hang: true, Events: []string{hardStarted,
-		`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`}}
-	server := llmtest.NewClaudeServer(t, thinking)
-	options := hardOptions
-	options.API, options.FirstOutputTimeout = claudeAPIForTest("test-key", server.URL, server.Client()), 50*time.Millisecond
-	request := brain.ChatRequest{Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "难"}}}
-	for _, patient := range []bool{true, false} {
-		breaker := NewUnavailabilityBreaker(time.Minute, quietBreakerLogger)
-		if patient {
-			breaker.AllowSlowThinking()
-		}
-		model, thoughts := breaker.Guard(NewAnthropicChatModel(options)), 0
-		var failure error
-		for delta, err := range model.StreamReply(t.Context(), request) {
-			if delta.Thinking {
-				thoughts++
+	thinking := `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}`
+	for _, c := range []struct {
+		name     string
+		events   []string
+		thoughts int
+		tooLong  bool
+	}{{"一直在想", []string{hardStarted, thinking}, 1, true}, {"连上了没动静", []string{hardStarted}, 0, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			server := llmtest.NewClaudeServer(t, llmtest.Script{Hang: true, Events: c.events})
+			options := hardOptions
+			options.API, options.FirstOutputTimeout = claudeAPIForTest("test-key", server.URL, server.Client()), 50*time.Millisecond
+			request := brain.ChatRequest{Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "难"}}}
+			model, thoughts := NewUnavailabilityBreaker(time.Minute, quietBreakerLogger).Guard(NewAnthropicChatModel(options)), 0
+			var failure error
+			for delta, err := range model.StreamReply(t.Context(), request) {
+				if delta.Thinking {
+					thoughts++
+				}
+				failure = err
 			}
-			failure = err
-		}
-		if thoughts != 1 || !errors.Is(failure, brain.ErrThinkingTimeout) || !errors.Is(failure, brain.ErrModelUnavailable) {
-			t.Errorf("想了 %d 次、错误 %v", thoughts, failure)
-		}
-		before := server.Count()
-		for range model.StreamReply(t.Context(), request) {
-		}
-		if asked := server.Count() > before; asked != patient {
-			t.Errorf("想得太久以后下一句还去不去问 = %v，应为 %v", asked, patient)
-		}
+			if thoughts != c.thoughts || errors.Is(failure, brain.ErrThinkingTimeout) != c.tooLong || !errors.Is(failure, brain.ErrModelUnavailable) {
+				t.Errorf("想了 %d 次、错误 %v", thoughts, failure)
+			}
+			before := server.Count()
+			for range model.StreamReply(t.Context(), request) {
+			}
+			if asked := server.Count() > before; asked != c.tooLong {
+				t.Errorf("下一句还去不去问 = %v，应为 %v", asked, c.tooLong)
+			}
+		})
 	}
 }
 

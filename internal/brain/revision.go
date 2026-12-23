@@ -314,6 +314,8 @@ func (s *Session) finishRevision(ctx context.Context, record *turnRecord, answer
 		case errors.As(err, &spoken): // 额度用完……：说清楚原因
 			key, values := spoken.Phrase()
 			outcome.Said = s.opts.Phrases.Say(s.currentLanguage(), key, values)
+		case errors.Is(err, ErrThinkingTimeout):
+			outcome.Said = s.opts.Phrases.Say(s.currentLanguage(), PhraseThinkingTimeout, nil)
 		case errors.Is(err, ErrModelUnavailable):
 			outcome.Said = s.opts.Phrases.Say(s.currentLanguage(), PhraseModelUnavailable, map[string]string{"time": time.Now().Format("15:04")})
 		}

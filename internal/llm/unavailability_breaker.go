@@ -27,8 +27,6 @@ type UnavailabilityBreaker struct {
 	breaker circuitbreaker.CircuitBreaker[any]
 	logger  *slog.Logger
 	now     func() time.Time
-	// slowThinkingIsUp：想得太久不算连不上（见 AllowSlowThinking）
-	slowThinkingIsUp bool
 
 	mu        sync.Mutex
 	openedAt  time.Time     // 这次断开从什么时候起；零值 = 现在通着
@@ -46,13 +44,6 @@ func NewUnavailabilityBreaker(retryDelay time.Duration, logger *slog.Logger) *Un
 		WithDelay(retryDelay).
 		OnStateChanged(b.stateChanged).
 		Build()
-	return b
-}
-
-// AllowSlowThinking 让「想得太久」（brain.ErrThinkingTimeout）不触发熔断：服务通着，只是这一句难，下一句照样去问。
-// 给等得久的用途；对话等不起，一句没开口就当连不上。建好以后、用之前调用一次。
-func (b *UnavailabilityBreaker) AllowSlowThinking() *UnavailabilityBreaker {
-	b.slowThinkingIsUp = true
 	return b
 }
 
@@ -99,7 +90,7 @@ func (g *guardedModel) StreamReply(ctx context.Context, request brain.ChatReques
 		answered := false // 收到过它的内容
 		defer func() { recordOutcome(b.breaker, failure, answered || ctx.Err() == nil) }()
 		for delta, err := range g.inner.StreamReply(ctx, request) {
-			if err != nil && !(b.slowThinkingIsUp && errors.Is(err, brain.ErrThinkingTimeout)) {
+			if err != nil && !errors.Is(err, brain.ErrThinkingTimeout) { // 想得太久：服务通着，只是这一句难，下一句照样去问
 				failure = err
 			}
 			answered = answered || delta.Thinking || delta.Text != "" || len(delta.ToolCalls) > 0

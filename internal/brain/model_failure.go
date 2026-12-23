@@ -41,6 +41,8 @@ func (s *Session) modelFailed(ctx context.Context, record *turnRecord, nothingSa
 	speakable := errors.As(err, &spoken)
 	if nothingSaid && record.executedTools() == 0 {
 		switch {
+		case errors.Is(err, ErrThinkingTimeout): // 也算 ErrModelUnavailable，先看它：服务通着，不说连不上
+			return s.answerFixed(ctx, record, s.opts.Phrases.Say(s.currentLanguage(), PhraseThinkingTimeout, nil))
 		case errors.Is(err, ErrModelUnavailable):
 			// 最低能力：连不上就不调用任何模型，念一句固定的话：连不上 + 现在的时间（报时是顺带给的，不用判断主人问的是什么）
 			return s.answerFixed(ctx, record, s.opts.Phrases.Say(s.currentLanguage(), PhraseModelUnavailable,

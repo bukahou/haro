@@ -23,6 +23,7 @@ const (
 	PhraseNoAnswer          = "no_answer"           // 模型一个字都没说就结束了
 	PhraseNoAnswerDone      = "no_answer_done"      // 同上，但这一轮调用过工具
 	PhraseModelUnavailable  = "model_unavailable"   // {time}：连不上云端的模型（最低能力：说明状态，顺带报时）
+	PhraseThinkingTimeout   = "thinking_timeout"    // 想得太久还没开口，先停下了
 	PhraseModelRefused      = "model_refused"       // 模型服务不收请求：再说一次也没用，要看账户、设置
 	PhraseAnswerFailed      = "answer_failed"       // 模型出了别的错：没能答完（可能已经说了一半）
 	// {spent} {limit} {raise}：每月总费用到上限，可以口头临时提高 {raise} 日元

@@ -201,7 +201,9 @@ type ServerSettings struct {
 	ResearchEffort string `env:"HARO_RESEARCH_EFFORT" envDefault:"xhigh"`
 	// 等它开始说话或调工具的上限（要大于 0）：开着思考时，「开始响应」之后还可以想很久。前台、强模型各一个
 	CloudLLMOutputTimeout time.Duration `env:"HARO_CLOUD_LLM_OUTPUT_TIMEOUT" envDefault:"20s"`
-	CloudLLMTimeout       time.Duration `env:"HARO_CLOUD_LLM_TIMEOUT" envDefault:"4s"` // 等云端开始响应的上限（要大于 0），超过就当连不上（正常 2 s 内开始响应）
+	// 同上，打字时用（比上面短时按上面的）：屏幕上看得到它在想、随时能停，等得久一些
+	CloudLLMTypedOutputTimeout time.Duration `env:"HARO_CLOUD_LLM_TYPED_OUTPUT_TIMEOUT" envDefault:"2m"`
+	CloudLLMTimeout            time.Duration `env:"HARO_CLOUD_LLM_TIMEOUT" envDefault:"4s"` // 等云端开始响应的上限（要大于 0），超过就当连不上（正常 2 s 内开始响应）
 	// 一次请求从发出到写完的上限（要大于 0）：要放得下输出写满（每秒约 100 个 token）
 	CloudLLMRequestTimeout time.Duration `env:"HARO_CLOUD_LLM_REQUEST_TIMEOUT" envDefault:"5m"`
 	// 每次最多输出多少 token（要大于 0）：开着思考时思考也算在里面；App 里写长文也要装得下（上限只是封顶，按实际输出计费）
@@ -601,7 +603,7 @@ func (settings ServerSettings) validateModels() error {
 	}
 	if err := errors.Join(positive("HARO_LOCAL_LLM_TIMEOUT", settings.LocalLLMTimeout),
 		positive("HARO_CLOUD_LLM_TIMEOUT", settings.CloudLLMTimeout), positive("HARO_CLOUD_LLM_OUTPUT_TIMEOUT", settings.CloudLLMOutputTimeout), positive("HARO_CLOUD_LLM_MAX_TOKENS", settings.CloudMaxTokens),
-		positive("HARO_CLOUD_LLM_REQUEST_TIMEOUT", settings.CloudLLMRequestTimeout),
+		positive("HARO_CLOUD_LLM_REQUEST_TIMEOUT", settings.CloudLLMRequestTimeout), positive("HARO_CLOUD_LLM_TYPED_OUTPUT_TIMEOUT", settings.CloudLLMTypedOutputTimeout),
 		positive("HARO_STRONG_LLM_TIMEOUT", settings.StrongLLMTimeout), positive("HARO_STRONG_LLM_OUTPUT_TIMEOUT", settings.StrongLLMOutputTimeout), positive("HARO_STRONG_LLM_MAX_TOKENS", settings.StrongLLMMaxTokens),
 		positive("HARO_REQUEST_TIMEOUT", settings.RequestTimeout)); err != nil {
 		return err

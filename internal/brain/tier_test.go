@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,5 +225,18 @@ func TestRevisionsKeepTheTier(t *testing.T) {
 	_ = session.Close()
 	if versions := c.versions(1); len(versions) != 1 || versions[0].Tier != brain.TierHard || c.turns()[0].Tier != brain.TierDaily {
 		t.Errorf("旧版本是难题答的、现在是日常：%+v %s", versions, c.turns()[0].Tier)
+	}
+}
+
+// 日常想得太久停下时，说的是想太久了，不说连不上（下一句照样去问）；真的连不上才说连不上。
+func TestDailyThinkingTooLongIsNotUnreachable(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{{fmt.Errorf("%w：%w", brain.ErrModelUnavailable, brain.ErrThinkingTimeout), "想了太久"}, {fmt.Errorf("%w：断了", brain.ErrModelUnavailable), "连不上"}} {
+		chat := newHardChat(t, []braintest.Reply{{Thinks: true, Err: c.err}})
+		if said, _, err := chat.ask("数一数", brain.TierDaily); err != nil || !strings.Contains(said, c.want) {
+			t.Errorf("说的是 %q（%v），应有「%s」", said, err, c.want)
+		}
 	}
 }

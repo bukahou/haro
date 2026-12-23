@@ -108,7 +108,12 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 	if err != nil {
 		return built, err
 	}
+	typedModel, _, err := a.meteredAs(frontDefinition, usedTyped)
+	if err != nil {
+		return built, err
+	}
 	frontText := front
+	frontText.Model = spending.NewBudgetedChatModel(built.breaker.Guard(typedModel), a.guard, a.logger)
 	if frontText.Instructions, err = frontDefinition.RenderPrompt(brain.PromptValuesFor(brain.MediumText)); err != nil {
 		return built, fmt.Errorf("前台（打字）: %w", err)
 	}
@@ -124,7 +129,7 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 			return built, err
 		}
 		// 熔断单独一个：它连不上不影响前台和家里。外面是难题那一档的门（只有管理员、自己的上限、每月总上限），不给用、出错都不换模型
-		alone := llm.NewUnavailabilityBreaker(unavailableRetry, a.logger.With("tier", brain.TierHard)).AllowSlowThinking()
+		alone := llm.NewUnavailabilityBreaker(unavailableRetry, a.logger.With("tier", brain.TierHard))
 		hard, err := a.agent(definition, a.hard.Model(alone.Guard(hardModel), a.logger), nil, toolbox)
 		if err != nil {
 			return built, err
@@ -306,14 +311,14 @@ func unknownNames(names, known []string) []string {
 // metered 是按定义接好的具体模型（模型档换成具体模型，按代理的用途记账；不查额度、不熔断），以及模型 ID（日志用）。
 // 用在对话里等着回答的代理上：力度、等多久按各档的配置，base 档跟着 HARO_LLM_PROVIDER（本地或云端）。
 func (a agentAssembly) metered(definition agents.Definition) (brain.ChatModel, string, error) {
-	return a.meteredAs(definition, false)
+	return a.meteredAs(definition, usedLive)
 }
 
 // meteredForResearch 同 metered，用在后台调查的代理上：只用云端模型（HARO_LLM_PROVIDER=local 时也是），力度用
 // HARO_RESEARCH_EFFORT；在后台、不急：限流 / 服务端一时出错时让 SDK 重试 researchRetries 次，每次请求不另设期限
 // （受调查自己的时限、审查的 timeout 管）。
 func (a agentAssembly) meteredForResearch(definition agents.Definition) (brain.ChatModel, string, error) {
-	return a.meteredAs(definition, true)
+	return a.meteredAs(definition, usedInBackground)
 }
 
 // researchRetries 是后台调查的请求在限流、服务端一时出错、断线时让 SDK 重试几次。
@@ -322,8 +327,18 @@ const researchRetries = 2
 // hardRetries 是难题那一档在限流、过载、断线时让 SDK 重试几次：没有别的模型替它答，值得多等几秒（都在等它开始响应的时限之内）。
 const hardRetries = 2
 
-// meteredAs 是 metered、meteredForResearch 共用的部分：background 为 true 时按后台调查的做法接（见 meteredForResearch）。
-func (a agentAssembly) meteredAs(definition agents.Definition, background bool) (brain.ChatModel, string, error) {
+// modelUse 是模型用在哪：决定等它多久、要不要重试。
+type modelUse int
+
+const (
+	usedLive         modelUse = iota // 主人在等它说话
+	usedTyped                        // 打字：屏幕上看得到它在想、随时能停，等得久一些
+	usedInBackground                 // 后台调查（见 meteredForResearch）
+)
+
+// meteredAs 是 metered、meteredForResearch 和打字用的前台共用的部分。
+func (a agentAssembly) meteredAs(definition agents.Definition, use modelUse) (brain.ChatModel, string, error) {
+	background := use == usedInBackground
 	purpose, err := spending.ParsePurpose(definition.Purpose)
 	if err != nil {
 		return nil, "", fmt.Errorf("代理 %s（%s）：%w", definition.Name, definition.Source, err)
@@ -363,7 +378,9 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 			thinking: s.CloudLLMThinking, cacheTTL: s.CloudLLMCacheTTL, firstTokenTimeout: s.CloudLLMTimeout,
 			requestTimeout: s.CloudLLMRequestTimeout}
 		if definition.Name == agents.Front {
-			spec.firstOutputTimeout = s.CloudLLMOutputTimeout
+			if spec.firstOutputTimeout = s.CloudLLMOutputTimeout; use == usedTyped {
+				spec.firstOutputTimeout = max(s.CloudLLMOutputTimeout, s.CloudLLMTypedOutputTimeout)
+			}
 		}
 	}
 	if definition.NoThinking && spec.thinking == llm.ThinkingAdaptive {

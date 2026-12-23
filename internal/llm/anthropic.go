@@ -314,7 +314,7 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 				cited.begin()
 				if event.ContentBlock.Type != "thinking" && event.ContentBlock.Type != "redacted_thinking" { // 开始说话、开始调工具
 					deadline.speaking()
-				} else if !yield(brain.ReplyDelta{Thinking: true}, nil) {
+				} else if deadline.thinking(); !yield(brain.ReplyDelta{Thinking: true}, nil) {
 					return
 				}
 			case anthropic.ContentBlockDeltaEvent:
