@@ -166,7 +166,7 @@ func nagNoteFor(clocks []time.Duration) string {
 	}
 	first, last := times[0], times[len(times)-1]
 	return "到期那天 " + strings.Join(times, "、") + " 还没办，你会自己提醒他（" + first + " 或更早到期的，前一天 " + last + " 先说），不用再定提醒；" +
-		"前一天 " + last + " 以后才记下、第二天 " + first + " 或更早就到期的赶不上，问他要不要另定一个提醒。"
+		"到期以前赶不上下一次的（现在已经过了 " + last + "，当晚或第二天 " + first + " 以前就到期），问他要不要另定一个提醒。"
 }
 
 var errNoTodoIDs = brain.InvalidArguments(errors.New("ids 不能为空：要说清楚是哪几件"))
