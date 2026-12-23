@@ -145,7 +145,9 @@ type Limits struct {
 	ResearchDaily      money.Amount // 后台调查每天最多花多少
 	Monthly            money.Amount // 每月总费用上限：大模型 + 搜索，不分用途合计
 	SearchDailyCredits int          // 搜索积分每天最多用多少（默认封在 Tavily 免费额度内：每月 1,000 ≈ 每天 30）
-	WarnRatio          float64      // 月度用到这个比例时提醒一次（DefaultWarnRatio）；0 = 不提醒
+	// HardMonthly 是难题那一档每月最多花多少（算在 Monthly 里；口头提高月上限不提高它）；0 = 没有这一档
+	HardMonthly money.Amount
+	WarnRatio   float64 // 月度用到这个比例时提醒一次（DefaultWarnRatio）；0 = 不提醒
 	// MonthlyRaise：主人口头确认一次，这个月的上限临时提高多少；0 = 不能口头提高（到上限就停到下个月）
 	MonthlyRaise money.Amount
 }
@@ -272,6 +274,18 @@ func (g *Guard) spentOf(ctx context.Context, account *string, since time.Time, p
 	return spent, nil
 }
 
+// hardMonth 是难题那一档这个月的花费（先补写没写进账本的，同 spentSince）。
+func (g *Guard) hardMonth(ctx context.Context) (Totals, error) {
+	if err := g.ledger.FlushPending(ctx); err != nil {
+		return Totals{}, &ledgerUnavailable{err: err}
+	}
+	spent, err := g.ledger.TierTotal(ctx, brain.TierHard, g.startOfMonth())
+	if err != nil {
+		return Totals{}, &ledgerUnavailable{err: err}
+	}
+	return spent, nil
+}
+
 // inDefault 把按币种分开的合计换成默认货币。换算不了（没有汇率）时按账本用不了处理：不知道花了多少就不放行。
 func (g *Guard) inDefault(sum money.Sum) (money.Amount, error) {
 	total, err := g.rates.Convert(sum, g.limits.Currency)
@@ -293,7 +307,7 @@ func (g *Guard) AllowResearch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	spent, err := g.inDefault(totals.Spent)
+	spent, err := g.inDefault(totals.Counted())
 	if err != nil {
 		return err
 	}
@@ -345,7 +359,7 @@ func (g *Guard) allowAccountMonthly(ctx context.Context, account string) error {
 	if err != nil {
 		return err
 	}
-	spent, err := g.inDefault(totals.Spent)
+	spent, err := g.inDefault(totals.Counted())
 	if err != nil {
 		return err
 	}
@@ -490,7 +504,7 @@ func (g *Guard) globalMonth(ctx context.Context) (spent, limit money.Amount, err
 	if err != nil {
 		return money.Amount{}, money.Amount{}, err
 	}
-	if spent, err = g.inDefault(totals.Spent); err != nil {
+	if spent, err = g.inDefault(totals.Counted()); err != nil {
 		return money.Amount{}, money.Amount{}, err
 	}
 	limit, err = g.monthlyLimit(ctx)

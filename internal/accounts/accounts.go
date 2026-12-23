@@ -102,6 +102,22 @@ type Store struct {
 	now func() time.Time
 	// anonymousCap 是新建的匿名账号的月上限（SetAnonymousMonthlyCap；零值 = 不设）
 	anonymousCap money.Amount
+	// defaultCap 是没单独定过上限的账号用的月上限（SetDefaultMonthlyCap；零值 = 不设）。不写进库：改了配置马上都跟着变
+	defaultCap money.Amount
+}
+
+// SetDefaultMonthlyCap 定没单独定过上限的账号（受邀的、匿名的）每月最多花多少；管理员用全局的上限，不受它限。零值 = 不设。启动时调用一次。
+func (s *Store) SetDefaultMonthlyCap(cap money.Amount) { s.defaultCap = cap }
+
+// EffectiveMonthlyCap 是一个账号现在用的月上限；byDefault 为 true 是没单独定过、用的默认值。零值 = 不设（管理员的总是零值：用全局的）。
+func (s *Store) EffectiveMonthlyCap(account Account) (cap money.Amount, byDefault bool) {
+	switch {
+	case account.Role == RoleAdmin:
+		return money.Amount{}, false
+	case account.MonthlyCap.Micros > 0:
+		return account.MonthlyCap, false
+	}
+	return s.defaultCap, s.defaultCap.Micros > 0
 }
 
 // SetAnonymousMonthlyCap 定新建的匿名账号（终端批准、终端带邀请码登记时建的）的月上限；零值 = 不设（靠全局的上限兜底）。启动时调用一次。

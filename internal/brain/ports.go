@@ -46,6 +46,9 @@ var ErrModelRefused = errors.New("模型服务不给用（账户或设置的问�
 // 大脑据此进入最低能力：不调用模型，念「连不上」和现在的时间（第 7 段）。
 var ErrModelUnavailable = errors.New("连不上模型服务")
 
+// ErrThinkingTimeout 表示模型一直在想、到了时限还没开口（errors.Is 判断）：同时也算 ErrModelUnavailable，要分开说明的地方先看它。
+var ErrThinkingTimeout = errors.New("想得太久，还没开口")
+
 // ModelWarmer 是需要预热的模型（可选）：按需加载模型的服务（本地 Ollama）在第一轮对话前先把模型装进显存，
 // 免得第一轮等几十秒；云端不用实现。包装别的模型的那几层用 WarmUp 转发。
 type ModelWarmer interface {
@@ -273,6 +276,9 @@ type ChatMessage struct {
 	SystemTail int `json:"system_tail,omitempty"`
 	// Citations：assistant：这段话的哪几处引用了哪些资料；没有引用时为 nil。不交给模型；旧版程序不认得，重写历史时会丢掉
 	Citations *Citations `json:"citations,omitempty"`
+	// Consulted：assistant：这一轮查到、读过的网页（见 ConsultedPages），不是逐句的引用；只在回答的模型自己不标引用时有。
+	// 不交给模型；旧版程序不认得，重写历史时会丢掉
+	Consulted []Source `json:"consulted,omitempty"`
 }
 
 // ReplyDelta 是模型流式输出的一段。
@@ -282,6 +288,7 @@ type ReplyDelta struct {
 	Usage     *ReplyUsage     // 只在最后一段上有
 	Stop      StopReason      // 只在最后一段上有意义（最后一段是 StopUnknown = 没说为什么停）
 	Replay    *ProviderReplay // 只在最后一段上有：要原样带回的内容（没有时为 nil）
+	Thinking  bool            // 开始想了（思考的内容不给）；之后来了文字、工具调用就是想完了
 	Cited     *CitedText      // 刚交出的文字里，一处引用写完了：引用了哪几份资料（只有开着引用的服务有）
 }
 
@@ -359,6 +366,9 @@ type ReplyUsage struct {
 	// 或服务端不报用量）。累加时有一次不知道，合计就不知道
 	Incomplete    bool
 	TokensUnknown bool
+	// Estimated：Incomplete 时，不知道的那部分往多了估以后的整份用量。只用来判断花没花到上限，不当成真的用量，也不累加；
+	// nil = 没有要估的（服务没收下这次请求，不收钱）
+	Estimated *ReplyUsage
 }
 
 // InputKnown 是知不知道输入的 token 数（含缓存读写）；OutputKnown 是知不知道输出的 token 数（请求完整结束才知道）。

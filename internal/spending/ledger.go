@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
@@ -60,12 +61,28 @@ type Charge struct {
 	TokensUnknown bool
 	// Account 是算哪个账号的（空 = 服务端主人，即管理员）。记账时由 WithAttribution 按 ctx 里标的人填。
 	Account string
+	// Tier 是算哪一档模型的（空 = 记账时由 WithAttribution 按 ctx 里标的填）。
+	Tier brain.AnswerTier
+	// Estimate：不完整时，不知道的那部分往多了估是多少（不含 Cost，同一个币种）；nil = 没有要估的。
+	Estimate *money.Amount
 }
 
 // Totals 是一段时间的合计：花费按币种分开（换成默认货币在判断额度、汇总时做）。
 type Totals struct {
-	Spent   money.Sum
-	Credits int
+	Spent     money.Sum // 知道的
+	Estimated money.Sum // 另外往多了估的（被打断、出错的那几次不知道的部分）
+	Credits   int
+}
+
+// Counted 是判断花没花到上限用的：知道的加上估的。
+func (t Totals) Counted() money.Sum {
+	counted := money.Sum{}
+	for _, sum := range []money.Sum{t.Spent, t.Estimated} {
+		for code, micros := range sum {
+			counted.Add(money.Amount{Micros: micros, Currency: code})
+		}
+	}
+	return counted
 }
 
 // Ledger 是用量账本。
@@ -75,6 +92,8 @@ type Ledger interface {
 	Total(ctx context.Context, since time.Time, purposes ...Purpose) (Totals, error)
 	// AccountTotal 合计 since 之后一个账号的花费（account 为空 = 管理员的）；purposes 为空 = 所有用途。
 	AccountTotal(ctx context.Context, account string, since time.Time, purposes ...Purpose) (Totals, error)
+	// TierTotal 合计 since 之后算在一档模型上的花费（不分用途、所有账号）。
+	TierTotal(ctx context.Context, tier brain.AnswerTier, since time.Time) (Totals, error)
 	// FlushPending 把之前写不进、留在内存里的花费补写进去（见 WithBookkeeping）；补写不成时报错：
 	// 这时合计不完整，不能拿来判断额度。不留待补写的实现（SQLite 账本写不进就直接报错）什么都不做。
 	FlushPending(ctx context.Context) error
@@ -125,54 +144,67 @@ func (l *sqliteLedger) Record(ctx context.Context, charge Charge) error {
 	}
 	inputUnknown := charge.TokensUnknown
 	outputUnknown := charge.TokensUnknown || charge.Incomplete
+	var estimate sql.NullInt64
+	if charge.Estimate != nil {
+		estimate = sql.NullInt64{Int64: charge.Estimate.Micros, Valid: true}
+	}
 	_, err := l.db.ExecContext(ctx,
 		`INSERT INTO charges (at, purpose, item, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, credits,
-		 amount_micros, currency, incomplete, account) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 amount_micros, currency, incomplete, account, tier, estimate_micros) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		charge.At.Unix(), string(charge.Purpose), charge.Item, known(charge.InputTokens, inputUnknown),
 		known(charge.OutputTokens, outputUnknown), known(charge.CacheReadTokens, inputUnknown),
 		known(charge.CacheWriteTokens, inputUnknown), charge.Credits, charge.Cost.Micros, charge.Cost.Currency, charge.Incomplete,
-		charge.Account)
+		charge.Account, charge.Tier, estimate)
 	return err
 }
 
 func (l *sqliteLedger) Total(ctx context.Context, since time.Time, purposes ...Purpose) (Totals, error) {
-	return l.total(ctx, nil, since, purposes)
+	where, args := purposeFilter(purposes)
+	return l.total(ctx, since, where, args...)
 }
 
 func (l *sqliteLedger) AccountTotal(ctx context.Context, account string, since time.Time, purposes ...Purpose) (Totals, error) {
-	return l.total(ctx, &account, since, purposes)
+	where, args := purposeFilter(purposes)
+	return l.total(ctx, since, ` AND account = ?`+where, append([]any{account}, args...)...)
 }
 
-// total 合计 since 之后的花费：account 为 nil = 所有账号。
-func (l *sqliteLedger) total(ctx context.Context, account *string, since time.Time, purposes []Purpose) (Totals, error) {
-	query := `SELECT currency, COALESCE(SUM(amount_micros), 0), COALESCE(SUM(credits), 0) FROM charges WHERE at >= ?`
-	args := []any{since.Unix()}
-	if account != nil {
-		query += ` AND account = ?`
-		args = append(args, *account)
+func (l *sqliteLedger) TierTotal(ctx context.Context, tier brain.AnswerTier, since time.Time) (Totals, error) {
+	return l.total(ctx, since, ` AND tier = ?`, tier)
+}
+
+// purposeFilter 是只算这几个用途的条件；空 = 所有用途。
+func purposeFilter(purposes []Purpose) (where string, args []any) {
+	if len(purposes) == 0 {
+		return "", nil
 	}
-	if len(purposes) > 0 {
-		query += ` AND purpose IN (?` + strings.Repeat(",?", len(purposes)-1) + `)`
-		for _, purpose := range purposes {
-			args = append(args, string(purpose))
-		}
+	for _, purpose := range purposes {
+		args = append(args, string(purpose))
 	}
-	rows, err := l.db.QueryContext(ctx, query+` GROUP BY currency`, args...)
+	return ` AND purpose IN (?` + strings.Repeat(",?", len(purposes)-1) + `)`, args
+}
+
+// total 合计 since 之后、符合 where（接在后面的条件）的花费。
+func (l *sqliteLedger) total(ctx context.Context, since time.Time, where string, args ...any) (Totals, error) {
+	rows, err := l.db.QueryContext(ctx, `SELECT currency, COALESCE(SUM(amount_micros), 0), COALESCE(SUM(estimate_micros), 0), COALESCE(SUM(credits), 0)
+		FROM charges WHERE at >= ?`+where+` GROUP BY currency`, append([]any{since.Unix()}, args...)...)
 	if err != nil {
 		return Totals{}, err
 	}
 	defer rows.Close()
-	totals := Totals{Spent: money.Sum{}}
+	totals := Totals{Spent: money.Sum{}, Estimated: money.Sum{}}
 	for rows.Next() {
 		var code string
-		var micros int64
+		var micros, estimated int64
 		var credits int
-		if err := rows.Scan(&code, &micros, &credits); err != nil {
+		if err := rows.Scan(&code, &micros, &estimated, &credits); err != nil {
 			return Totals{}, err
 		}
 		totals.Credits += credits
 		if code != "" { // 不花钱的（例如免费额度内的搜索）没有币种
 			totals.Spent.Add(money.Amount{Micros: micros, Currency: code})
+		}
+		if code != "" && estimated > 0 {
+			totals.Estimated.Add(money.Amount{Micros: estimated, Currency: code})
 		}
 	}
 	return totals, rows.Err()

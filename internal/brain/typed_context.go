@@ -67,11 +67,33 @@ func (t ConversationTurn) estimatedTokens() int {
 		messages, _ = withoutToolResults(messages, 0)
 	}
 	for _, message := range messages {
-		tokens += messageOverheadTokens + EstimateTokens(message.Text)
-		for _, call := range message.ToolCalls {
-			arguments, _ := json.Marshal(call.Arguments)
-			tokens += messageOverheadTokens + EstimateTokens(call.Name) + EstimateTokens(string(arguments))
-		}
+		tokens += EstimateMessageTokens(message)
+	}
+	return tokens
+}
+
+// EstimatedContext 估一个人的一条对话带给模型时大约多少 token（历史和摘要，不含系统提示词、工具定义）；没有这条对话、没设对话库为 0。
+func (b *ConversationBook) EstimatedContext(person, thread string) (int, error) {
+	if b.store == nil {
+		return 0, nil
+	}
+	record, ok, err := b.store.LoadConversation(person, thread)
+	if err != nil || !ok {
+		return 0, err
+	}
+	tokens := EstimateTokens(record.Summary)
+	for _, turn := range record.History {
+		tokens += turn.estimatedTokens()
+	}
+	return tokens, nil
+}
+
+// EstimateMessageTokens 估一条消息的文字和工具调用大约多少 token（图片不算）。
+func EstimateMessageTokens(message ChatMessage) int {
+	tokens := messageOverheadTokens + EstimateTokens(message.Text)
+	for _, call := range message.ToolCalls {
+		arguments, _ := json.Marshal(call.Arguments)
+		tokens += messageOverheadTokens + EstimateTokens(call.Name) + EstimateTokens(string(arguments))
 	}
 	return tokens
 }

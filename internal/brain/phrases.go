@@ -47,6 +47,16 @@ const (
 	PhraseSpanPair    = "span_pair"
 	// {spent} {limit}：这个账号这个月的费用到了管理员给它定的上限（不能口头提高）
 	PhraseOverAccountMonthly = "over_account_monthly"
+	// 难题那一档：{spent} {limit} 到上限；不是管理员；没开、核对没过；连不上；{minutes} 想得太久；想完了没写出来
+	PhraseOverHardMonthly     = "over_hard_monthly"
+	PhraseHardAdminOnly       = "hard_admin_only"
+	PhraseHardClosed          = "hard_closed"
+	PhraseHardUnavailable     = "hard_unavailable"
+	PhraseHardThinkingTimeout = "hard_thinking_timeout"
+	PhraseHardNoAnswer        = "hard_no_answer"
+	PhraseOverMonthlyInHard   = "over_monthly_in_hard" // {spent} {limit} {raise}：难题那一档里碰到每月总上限：要换回日常才能口头提高
+	PhraseHardSwitchCost      = "hard_switch_cost"     // {cost}：换到难题之前，告诉主人第一句大约多少钱
+	PhraseSpendingEstimated   = "spending_estimated"   // {amount}：花费页：另有多少是估计的
 	// PhraseCardConfirm、PhraseCardCancel：主人在确认卡片上点的（记成主人这一轮说的话）
 	PhraseCardConfirm = "card_confirm"
 	PhraseCardCancel  = "card_cancel"
@@ -126,7 +136,9 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
-	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback,
+	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseOverHardMonthly,
+	PhraseHardAdminOnly, PhraseHardClosed, PhraseHardUnavailable, PhraseHardThinkingTimeout, PhraseHardNoAnswer, PhraseOverMonthlyInHard, PhraseHardSwitchCost,
+	PhraseSpendingEstimated, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback,
 	PhraseConfirmAction, PhraseConfirmActions, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -76,7 +77,7 @@ func (m *MeteredChatModel) StreamReply(ctx context.Context, request brain.ChatRe
 func (m *MeteredChatModel) record(ctx context.Context, usage *brain.ReplyUsage) {
 	charge := Charge{Purpose: m.purpose, Item: "llm:" + m.model, InputTokens: usage.PromptTokens, OutputTokens: usage.OutputTokens,
 		CacheReadTokens: usage.CacheReadTokens, CacheWriteTokens: usage.CacheWriteTokens, Cost: m.pricing.LLMCost(m.model, *usage),
-		Incomplete: usage.Incomplete, TokensUnknown: usage.TokensUnknown}
+		Incomplete: usage.Incomplete, TokensUnknown: usage.TokensUnknown, Estimate: m.estimate(usage)}
 	// 不跟着这一轮取消：回答被打断（ctx 取消）时，已经产生的费用照样要记；期限另算（recordTimeout）。
 	// 记上的每一笔由账本那层打日志；写不进的由账本留着补写，补写成功之前不放行有上限的付费调用，见 WithBookkeeping
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
@@ -84,6 +85,18 @@ func (m *MeteredChatModel) record(ctx context.Context, usage *brain.ReplyUsage) 
 	if err := m.ledger.Record(ctx, charge); err != nil {
 		m.logger.Warn("💴 这次的用量没写进账本", "err", err, "item", charge.Item, "cost", charge.Cost.String(), "incomplete", charge.Incomplete)
 	}
+}
+
+// estimate 是没正常结束的那次不知道的部分往多了估是多少；没有要估的（知道全部、服务没收下、不花钱的模型）为 nil。
+func (m *MeteredChatModel) estimate(usage *brain.ReplyUsage) *money.Amount {
+	if !usage.Incomplete || usage.Estimated == nil {
+		return nil
+	}
+	known, whole := m.pricing.LLMCost(m.model, *usage), m.pricing.LLMCost(m.model, *usage.Estimated)
+	if whole.Micros <= known.Micros {
+		return nil
+	}
+	return &money.Amount{Micros: whole.Micros - known.Micros, Currency: whole.Currency}
 }
 
 // Warmup 转发给里面的模型（它需要预热的话）。

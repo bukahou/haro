@@ -145,7 +145,7 @@ func (s *Store) Purge(ctx context.Context, id string) error {
 	return nil
 }
 
-// SetMonthlyCap 定一个账号的月上限（cap 为零值 = 不设）。管理员的账号用全局的上限，报 ErrIsAdmin。
+// SetMonthlyCap 定一个账号的月上限（cap 为零值 = 不单独定，用默认的，见 SetDefaultMonthlyCap）。管理员的账号用全局的上限，报 ErrIsAdmin。
 func (s *Store) SetMonthlyCap(ctx context.Context, id string, cap money.Amount) (Account, error) {
 	if cap.Micros < 0 {
 		return Account{}, errors.New("上限不能是负数")
@@ -157,16 +157,14 @@ func (s *Store) SetMonthlyCap(ctx context.Context, id string, cap money.Amount) 
 	return s.updateAccount(ctx, id, `monthly_cap_micros = ?, monthly_cap_currency = ?`, []any{micros, currency}, `role != ?`, []any{RoleAdmin})
 }
 
-// MonthlyCapOf 实现 spending.AccountCaps：账号的月上限（没有这个账号、没定的为零值）。
+// MonthlyCapOf 实现 spending.AccountCaps：账号现在用的月上限（没单独定的、库里没有的账号用默认的；都没有为零值）。
 func (s *Store) MonthlyCapOf(ctx context.Context, id string) (money.Amount, error) {
 	account, err := s.ByID(ctx, id)
-	if errors.Is(err, ErrNotFound) {
-		return money.Amount{}, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return money.Amount{}, err
 	}
-	return account.MonthlyCap, nil
+	cap, _ := s.EffectiveMonthlyCap(account)
+	return cap, nil
 }
 
 // IdleAnonymous 是 before 之前就再没连过的匿名账号（终端建的、没有 akasha 账号）：它的终端都没在 before 之后连过

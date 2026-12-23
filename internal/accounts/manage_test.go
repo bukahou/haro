@@ -14,6 +14,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -272,5 +273,46 @@ func TestUpgradeAddsErasureColumns(t *testing.T) {
 	account, err := store.ByID(t.Context(), "a1")
 	if err != nil || account.DisplayName != "客人" || account.DeletionDueAt.Unix() != 1796000000 || !account.ErasureFailingSince.IsZero() || len(account.ErasureBlockedBy) != 0 {
 		t.Errorf("升级后：%+v %v", account, err)
+	}
+}
+
+// 没单独定过上限的账号（受邀的、匿名的、库里没有的）都用默认的，定过的用自己的，去掉单独定的又回到默认的；管理员不受限。
+func TestDefaultMonthlyCap(t *testing.T) {
+	store := openTest(t)
+	ctx := t.Context()
+	admin, err := store.EnsureAdmin(ctx, testAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, code, err := store.CreateInvite(ctx, admin.ID, "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := store.ResolveLogin(ctx, "sub-member", "访客", code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capOf := func(id string) money.Amount {
+		t.Helper()
+		cap, err := store.MonthlyCapOf(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cap
+	}
+	if got := capOf(member.ID); got != (money.Amount{}) {
+		t.Errorf("没设默认的就不限：%v", got)
+	}
+	usual, own := money.Of(1000, "JPY"), money.Of(3000, "JPY")
+	store.SetDefaultMonthlyCap(usual)
+	if capOf(member.ID) != usual || capOf("nobody") != usual || capOf(admin.ID) != (money.Amount{}) {
+		t.Errorf("默认的：%v %v %v", capOf(member.ID), capOf("nobody"), capOf(admin.ID))
+	}
+	if _, err := store.SetMonthlyCap(ctx, member.ID, own); err != nil || capOf(member.ID) != own {
+		t.Errorf("单独定了的：%v %v", capOf(member.ID), err)
+	}
+	changed, err := store.SetMonthlyCap(ctx, member.ID, money.Amount{})
+	if cap, byDefault := store.EffectiveMonthlyCap(changed); err != nil || cap != usual || !byDefault {
+		t.Errorf("去掉单独定的：%v %v %v", cap, byDefault, err)
 	}
 }
