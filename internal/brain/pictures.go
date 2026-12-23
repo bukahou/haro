@@ -68,7 +68,7 @@ func OwnerWords(text string, pictures int) string {
 }
 
 // onlyPicturesNote 是主人这句一个字都没写时给模型的附注：不然它前面只有系统附注，看不出主人说了什么。
-const onlyPicturesNote = "主人这句只发了 %d 张图，没有写字：看图回答；看不出他想做什么时，简短说说看到了什么，再问一句。"
+const onlyPicturesNote = "主人这句只发了 %d 张图，没有写字：看图回答，有工具的说明写着这种图该用它的就用；看不出他想做什么时，简短说说看到了什么，再问一句。"
 
 // pictureBudget 是一条对话的历史一次最多带几张图、一共多大。超过 max 时从最早的一轮起整轮不再带，去到 keep 以内；
 // 最近带图的那一轮总是留着（一句最多 MaxPictures 张）。
