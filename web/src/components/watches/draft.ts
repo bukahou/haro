@@ -19,6 +19,7 @@ export interface WatchDraft {
   everyHours: number | null; // null = 没动过：新建照这一种的默认，改的不变
   days: number | null; // 同上；天气的默认是盯到那几天过完
   tellNow: boolean;
+  once: boolean | null; // 等到了就停；null = 没选过：新建的由 haro 按他的话判断，改的不变
 }
 
 export const mailFields = ["from", "subject", "words"] as const satisfies readonly (keyof WatchMail)[];
@@ -29,14 +30,14 @@ export const emptyCondition: ConditionDraft = { metric: "rain_chance", compare: 
 
 export const emptyWatch = (kind: string, from: DayKey, to: DayKey): WatchDraft => ({
   kind, what: "", url: "", search: "", mail: { from: [""], subject: [""], words: [""] },
-  weather: { place: "", from, to, everyDay: false, conditions: [emptyCondition] }, everyHours: null, days: null, tellNow: false,
+  weather: { place: "", from, to, everyDay: false, conditions: [emptyCondition] }, everyHours: null, days: null, tellNow: false, once: null,
 });
 
 export function draftOfWatch(watch: Watch, today: DayKey): WatchDraft {
   const { weather, mail } = watch;
   const listed = (values: string[] | undefined) => (values?.length ? values : [""]);
   return {
-    ...emptyWatch(watch.kind, today, today), what: watch.what, url: watch.url ?? "", search: watch.topic?.search ?? "", tellNow: watch.tell_now,
+    ...emptyWatch(watch.kind, today, today), what: watch.what, url: watch.url ?? "", search: watch.topic?.search ?? "", tellNow: watch.tell_now, once: watch.once,
     mail: { from: listed(mail?.from), subject: listed(mail?.subject), words: listed(mail?.words) },
     ...(weather && {
       weather: {
@@ -99,7 +100,7 @@ export const everyOf = (draft: WatchDraft, kind: WatchKindOption | undefined) =>
 
 export function watchInputOf(draft: WatchDraft, kind: WatchKindOption | undefined): WatchInput {
   return {
-    what: draft.what.trim(), ...targetOf(draft), tell_now: draft.tellNow,
+    what: draft.what.trim(), ...targetOf(draft), tell_now: draft.tellNow, ...(draft.once !== null && { once: draft.once }),
     ...(draft.everyHours !== null && { every_hours: everyOf(draft, kind) }), ...(draft.days !== null && { days: draft.days }),
   };
 }
@@ -113,6 +114,7 @@ export function watchPatchOf(original: WatchDraft, draft: WatchDraft): WatchPatc
     ...(draft.everyHours !== null && { every_hours: draft.everyHours }),
     ...(draft.days !== null && { days: draft.days }),
     ...(draft.tellNow !== original.tellNow && { tell_now: draft.tellNow }),
+    ...(draft.once !== null && draft.once !== original.once && { once: draft.once }),
   };
   return Object.keys(patch).length ? patch : null;
 }
@@ -127,6 +129,6 @@ export function problemUnder(problems: FieldProblems, pointer: string, exact = f
 }
 
 // 表单里有地方标的几项；别的（以后加的）和整体的说明写在一起
-const placed = ["/what", "/page", "/topic", "/weather", "/mail", "/every_hours", "/days", "/tell_now"];
+const placed = ["/what", "/page", "/topic", "/weather", "/mail", "/every_hours", "/days", "/tell_now", "/once"];
 export const unplacedProblems = (problems: FieldProblems): string[] =>
   Object.entries(problems).flatMap(([at, detail]) => (placed.some((pointer) => at === pointer || at.startsWith(`${pointer}/`)) ? [] : [detail]));

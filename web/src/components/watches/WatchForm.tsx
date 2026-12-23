@@ -1,6 +1,6 @@
 "use client";
 
-// 盯一件 / 改一件：盯哪一种（现在盯不了的灰着，点了写明为什么、去哪弄好）、盯什么、多久看一次、到哪天、有变化要不要马上告诉他。
+// 盯一件 / 改一件：盯哪一种（现在盯不了的灰着，点了写明为什么、去哪弄好）、盯什么、多久看一次、到哪天、等到了停不停、有变化要不要马上告诉他。
 // 校验交给服务端（除了还没填的，免得白等），指出哪一项不对时说明显示在那一项下面，焦点移过去。watch 是在改的那一件：种类不能换。
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
@@ -154,6 +154,17 @@ export function WatchForm({ initial, options, watch, busy, problems, message, on
                 </select>
               </Field>
             </div>
+            <Field
+              label={t("once")}
+              note={draft.kind === "weather" && draft.weather.everyDay && draft.once ? t("onceEveryDay") : undefined}
+              error={problemUnder(shown, "/once")}
+            >
+              <select className="input" value={draft.once === null ? "" : String(draft.once)} onChange={(event) => set({ once: event.target.value ? event.target.value === "true" : null })}>
+                {!watch && <option value="">{t("onceAuto")}</option>}
+                <option value="true">{t("onceStop")}</option>
+                <option value="false">{t("onceKeep")}</option>
+              </select>
+            </Field>
             <div className="between">
               <span>
                 {t("tellNow")}

@@ -8,7 +8,7 @@ const { draftOfWatch, emptyWatch, everyOf, looksAgain, missingOf, problemUnder, 
 
 const blank = (kind: string) => emptyWatch(kind, "2026-12-24", "2027-01-23");
 const kindOf = (kind: string, more: Partial<WatchKindOption> = {}): WatchKindOption => ({ kind, label: kind, min_every_hours: 1, default_every_hours: 24, available: true, note: null, fix_screen: null, ...more });
-const watchOf = (more: Partial<Watch>) => ({ watch_id: 1, kind: "page", what: "价格", url: "https://a.example.com/", topic: null, weather: null, mail: null, tell_now: false, every_hours: 24, ...more }) as Watch;
+const watchOf = (more: Partial<Watch>) => ({ watch_id: 1, kind: "page", what: "价格", url: "https://a.example.com/", topic: null, weather: null, mail: null, tell_now: false, once: false, every_hours: 24, ...more }) as Watch;
 
 test("新建：只交这一种要的；没动过多久一次、盯多久的不交，用服务端的默认；没写 https:// 的补上，空的几格不交", () => {
   assert.deepEqual(watchInputOf({ ...blank("page"), what: " 价格 ", url: " a.example.com:8080/x " }, kindOf("page")), { what: "价格", page: { url: "https://a.example.com:8080/x" }, tell_now: false });
@@ -16,6 +16,7 @@ test("新建：只交这一种要的；没动过多久一次、盯多久的不�
   assert.deepEqual(watchInputOf({ ...blank("mail"), what: "房东来信", mail: { from: [" a@example.com ", ""], subject: [""], words: [] } }, kindOf("mail")).mail, { from: ["a@example.com"] });
   const weather = { ...blank("weather").weather, everyDay: true, conditions: [{ metric: "low", compare: "below", number: "-5" }] };
   assert.deepEqual(watchInputOf({ ...blank("weather"), what: "冷", weather }, kindOf("weather")).weather, { place: null, from: "2026-12-24", to: "2027-01-23", match: "all", conditions: [{ metric: "low", compare: "below", number: -5 }] });
+  assert.equal(watchInputOf({ ...blank("page"), what: "价格", url: "a.example.com", once: true }, kindOf("page")).once, true); // 没选过的不交：由 haro 判断
   assert.deepEqual([everyOf(blank("mail"), kindOf("mail", { default_every_hours: 3 })), everyOf(blank("page"), kindOf("page"))], [3, 24]);
 });
 
@@ -28,6 +29,7 @@ test("改：只交改了的几项，换了盯什么的整个交；什么都没�
   const page = draftOfWatch(watchOf({}), "2026-12-24");
   assert.equal(watchPatchOf(page, page), null);
   assert.deepEqual(watchPatchOf(page, { ...page, everyHours: 6, tellNow: true }), { every_hours: 6, tell_now: true });
+  assert.deepEqual([watchPatchOf(page, { ...page, once: true }), watchPatchOf({ ...page, once: true }, { ...page, once: false })], [{ once: true }, { once: false }]);
   assert.deepEqual(watchPatchOf(page, { ...page, url: "https://b.example.com/", days: 30 }), { page: { url: "https://b.example.com/" }, days: 30 });
   const sky = draftOfWatch(watchOf({ kind: "weather", what: "不下雨", url: null, weather: { place: "大阪市", from: "2026-12-26", to: "2026-12-27", match: "all", conditions: [{ metric: "rain_chance", compare: "at_most", number: 30 }] } }), "2026-12-24");
   assert.equal(watchPatchOf(sky, sky), null);

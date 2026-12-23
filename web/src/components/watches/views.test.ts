@@ -18,7 +18,7 @@ after(() => browser.close());
 const watch: Watch = {
   watch_id: 7, kind: "page", what: "耳机的价格", url: "https://shop.example.com/x", site: "shop.example.com", topic: null, weather: null, mail: null, target_label: "shop.example.com", state: "watching", state_label: "在盯",
   state_note: null, fix_screen: null, value: "11,800円", value_at: "2026-12-24T00:00:00Z", change_label: "从「12,800円」变成「11,800円」", changed_at: "2026-12-24T00:00:00Z", every_hours: 24, every_label: "每天",
-  until: "2027-01-23T00:00:00Z", until_label: "盯到1月23日", tell_now: false, tell_label: "有变化家里响一声", next_check_at: null, last_problem: null, can_pause: true, can_resume: false, created_at: "2026-12-24T00:00:00Z", updated_at: "2026-12-24T00:00:00Z",
+  until: "2027-01-23T00:00:00Z", until_label: "盯到1月23日", once: false, tell_now: false, tell_label: "有变化家里响一声", next_check_at: null, last_problem: null, can_pause: true, can_resume: false, created_at: "2026-12-24T00:00:00Z", updated_at: "2026-12-24T00:00:00Z",
 };
 const row = (more: Partial<Watch>) => wordsOf(render(createElement(WatchRow, { watch: { ...watch, ...more } })));
 
@@ -57,6 +57,15 @@ test("新建：能盯哪几种照服务端给的列，不会填的那种不列�
   assert.match(wordsOf(closed), /还没接谷歌邮箱 去连接器/);
   assert.ok(closed.includes('href="/me/connectors"') && !closed.includes('type="submit"') && !wordsOf(closed).includes("发件人"));
   assert.ok(!form("topic").includes('<option value="3"')); // 话题最密 6 小时
+});
+
+test("等到了以后停不停：新建的先由 haro 按他的话判断；改的写现在是哪样；每天都要符合的天气写明看到那几天过完", () => {
+  assert.match(form("page"), /<option value="" selected="">haro 按你说的判断<\/option><option value="true">告诉我一次就停<\/option><option value="false">一直盯到期/);
+  const once = form("page", { watch: { ...watch, once: true }, initial: { ...emptyWatch("page", "2026-12-24", "2026-12-24"), once: true } });
+  assert.ok(once.includes('<option value="true" selected="">') && !once.includes("haro 按你说的判断"));
+  const blank = emptyWatch("weather", "2026-12-24", "2026-12-25");
+  const sky = (more: object) => wordsOf(form("weather", { options: { ...options, kinds: [{ ...kinds[0], kind: "weather", label: "天气" }] }, initial: { ...blank, once: true, weather: { ...blank.weather, ...more } } }));
+  assert.ok(sky({ everyDay: true }).includes("也看到那几天过完") && !sky({ everyDay: false }).includes("也看到那几天过完"));
 });
 
 test("没成的：哪一项不对写在那一项下面，不再另写一遍；整体的、没地方标的写在最上面", () => {

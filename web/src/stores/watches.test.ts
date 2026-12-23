@@ -123,6 +123,8 @@ test("停下、重开：回来的是现在的样子；在别处删了的说得�
   await state().load();
   assert.equal(await state().setPaused(1, true), null);
   assert.ok(asked.includes('PATCH /api/v1/watches/1 {"paused":true}'));
+  assert.equal(await state().letGo(1), null); // 到期了的不盯了
+  assert.ok(asked.includes('PATCH /api/v1/watches/1 {"let_go":true}'));
   watches = [];
   assert.equal(await state().setPaused(1, false), "找不到这项内容。");
   assert.deepEqual([state().known[1], state().missing[1].gone], [undefined, true]);

@@ -44,7 +44,7 @@ interface WatchesState {
   missing: Record<string, { message: string; gone: boolean }>; // 最近一次没读到那一件；gone = 不在了
   attempts: Record<string, Attempt>;
   made: Watch | null; // 刚盯上的那件：给他看一眼盯对了没有
-  acting: Record<string, true>; // 在停、在重开
+  acting: Record<string, true>; // 在停、在重开、在答到期了的
   checks: Record<string, CheckList>; // 按 checksKey
   checkErrors: Record<string, string>;
   loadingOlder: string | null;
@@ -55,6 +55,7 @@ interface WatchesState {
   cancel: (key: AttemptKey) => void;
   forget: (key: AttemptKey) => void;
   setPaused: (watchId: number, paused: boolean) => Promise<string | null>;
+  letGo: (watchId: number) => Promise<string | null>;
   remove: (watchId: number) => Promise<void>;
   loadChecks: (watchId: number, changedOnly: boolean) => Promise<void>;
   loadOlderChecks: (watchId: number, changedOnly: boolean) => Promise<void>;
@@ -151,6 +152,23 @@ export const useWatches = create<WatchesState>((set, get) => {
     void get().load();
   };
 
+  // act 改一件的一小项，交回没做成的说明；done 是没收到回答时看现在这样算不算做成了
+  const act = async (watchId: number, change: WatchPatch, done: (watch: Watch) => boolean): Promise<string | null> => {
+    if (get().acting[watchId]) return null;
+    set((state) => ({ acting: { ...state.acting, [watchId]: true } }));
+    try {
+      learn([await updateWatch(watchId, change)], nextRead());
+      useChanges.getState().announce();
+      return null;
+    } catch (failure) {
+      await get().read(watchId); // 没收到回答的：看看现在怎样；在别处删了的也知道了
+      const now = get().known[watchId]?.watch;
+      return now && done(now) && !problemOf(failure) ? null : problemMessage(failure);
+    } finally {
+      set((state) => ({ acting: without(state.acting, String(watchId)) }));
+    }
+  };
+
   return {
     order: null,
     options: null,
@@ -211,21 +229,9 @@ export const useWatches = create<WatchesState>((set, get) => {
 
     forget: (key) => !get().attempts[key]?.waiting && set((state) => ({ attempts: without(state.attempts, String(key)) })),
 
-    // setPaused 停下、重开；交回没做成的说明
-    setPaused: async (watchId, paused) => {
-      if (get().acting[watchId]) return null;
-      set((state) => ({ acting: { ...state.acting, [watchId]: true } }));
-      try {
-        learn([await updateWatch(watchId, { paused })], nextRead());
-        useChanges.getState().announce();
-        return null;
-      } catch (failure) {
-        await get().read(watchId); // 没收到回答的：看看现在怎样；在别处删了的也知道了
-        return get().known[watchId]?.watch.can_resume === paused && !problemOf(failure) ? null : problemMessage(failure);
-      } finally {
-        set((state) => ({ acting: without(state.acting, String(watchId)) }));
-      }
-    },
+    // setPaused 停下、重开；letGo 到期了的不盯了，不再问。都交回没做成的说明
+    setPaused: (watchId, paused) => act(watchId, { paused }, (watch) => watch.can_resume === paused),
+    letGo: (watchId) => act(watchId, { let_go: true }, () => false), // 从那一件上看不出来：没收到回答就照实说
 
     remove: async (watchId) => {
       await deleteWatch(watchId);

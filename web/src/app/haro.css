@@ -493,6 +493,8 @@ a.brief-line:hover { color: var(--accent-ink); }
 .two-lines { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .break-anywhere { overflow-wrap: anywhere; }
 .row.watch-row { align-items: flex-start; }
+.row + .pending-watch, .pending-watch + .row, .pending-watch + .pending-watch { border-top: 1px solid var(--line2); }
+.pending-acts { padding: 0 16px 12px 62px; } /* 和上面的字对齐 */
 .watch-row .chev { align-self: center; }
 .watch-card { overflow-wrap: anywhere; }
 .check-row { align-items: flex-start; cursor: default; overflow-wrap: anywhere; }
