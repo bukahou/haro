@@ -245,6 +245,8 @@ const (
 	PhraseLedgerReceipts      = "ledger_receipts"
 	PhraseLedgerHabit         = "ledger_habit"
 	PhraseLedgerHabitUnnamed  = "ledger_habit_unnamed"
+	PhraseLedgerHabits        = "ledger_habits"         // {count} {names}
+	PhraseLedgerHabitsUnnamed = "ledger_habits_unnamed" // {count}
 	PhraseLedgerHabitDays     = "ledger_habit_days"
 	PhraseFixedVaries         = "fixed_varies"
 	PhraseFixedOn             = "fixed_on"
@@ -285,7 +287,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseBriefingUmbrella, PhraseBriefingUmbrellaAmount, PhraseBriefingDegrees, PhraseBriefingHighLow, PhraseBriefingHigh, PhraseBriefingLow, PhraseBriefingWeatherUnknown,
 	PhraseWatchNoneMet, PhraseWatchFact, PhraseWatchDay, PhraseWatchHome, PhraseWatchAny, PhraseWatchAll, PhraseWatchWeather, PhraseWatchTellNow, PhraseWatchTellDaily,
 	PhraseLedgerUncategorized, PhraseLedgerOver, PhraseLedgerOverTotal, PhraseLedgerCompared, PhraseLedgerComparedTotal, PhraseLedgerMissing, PhraseLedgerBudgetNear, PhraseLedgerBudgetUsed, PhraseLedgerBudgetNote, PhraseLedgerBudgetOver, PhraseLedgerMonth, PhraseLedgerStatement, PhraseLedgerMore, PhraseLedgerLess, PhraseLedgerSame,
-	PhraseLedgerItem, PhraseLedgerTop, PhraseLedgerBiggest, PhraseLedgerFixed, PhraseLedgerReady, PhraseLedgerReceipts, PhraseLedgerHabit, PhraseLedgerHabitUnnamed, PhraseLedgerHabitDays, PhraseFixedVaries, PhraseFixedNextRecords, PhraseFixedNextAsks, PhraseFixedAsking, PhraseFixedTwoMonths, PhraseFixedThreeMonths, PhraseFixedHalfYear, PhraseFixedTwoWeeks, PhraseFixedMonthEnd,
+	PhraseLedgerItem, PhraseLedgerTop, PhraseLedgerBiggest, PhraseLedgerFixed, PhraseLedgerReady, PhraseLedgerReceipts, PhraseLedgerHabit, PhraseLedgerHabitUnnamed, PhraseLedgerHabits, PhraseLedgerHabitsUnnamed, PhraseLedgerHabitDays, PhraseFixedVaries, PhraseFixedNextRecords, PhraseFixedNextAsks, PhraseFixedAsking, PhraseFixedTwoMonths, PhraseFixedThreeMonths, PhraseFixedHalfYear, PhraseFixedTwoWeeks, PhraseFixedMonthEnd,
 	PhraseFixedOn, PhraseFixedNone, PhraseWatchOnce, PhraseWatchOngoing, PhraseWatchOn, PhraseWatchOff, PhraseWatchEveryHour, PhraseWatchEveryHours, PhraseWatchEveryDay, PhraseWatchStopped + "expired", PhraseWatchStopped + "unreadable",
 	PhraseWatchStopped + "blocked", PhraseWatchToldPassed, PhraseWatchToldDone, PhraseWatchToldNews, PhraseWatchToldMail, PhraseWatchTopic, PhraseWatchMail, PhraseWatchMailFrom, PhraseWatchMailSubject, PhraseWatchMailWords,
 	PhraseWatchQuoted, PhraseWatchOr, PhraseWatchLetter, PhraseWatchNoSubject, PhraseWatchWithheld,

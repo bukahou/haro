@@ -128,7 +128,7 @@ func (s *Store) addHabit(ctx context.Context, habit Habit, pattern string, at ti
 
 // Habits 是 person 还没答的几个规律，早看出来的在前。
 func (s *Service) Habits(ctx context.Context, person string) ([]Habit, error) {
-	return s.store.habits(ctx, `person = ? AND answer = '' ORDER BY created_at, id`, person)
+	return s.store.habits(ctx, `person = ? AND answer = '' ORDER BY created_at, name, id`, person)
 }
 
 func (s *Store) habits(ctx context.Context, where string, args ...any) ([]Habit, error) {

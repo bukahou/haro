@@ -160,6 +160,24 @@ func (w Words) Habit(language string, habit expenses.Habit) string {
 	return w.say(language, key, map[string]string{"name": habit.Name, "amount": w.Money(language, habit.Amount)})
 }
 
+// Habits 是一次认出来的几样；有一样的店名不能写的，都不写。
+func (w Words) Habits(language string, habits []expenses.Habit) string {
+	if len(habits) == 1 {
+		return w.Habit(language, habits[0])
+	}
+	var names []string
+	for _, habit := range habits {
+		if !habit.FromOutside {
+			names = append(names, habit.Name)
+		}
+	}
+	key := brain.PhraseLedgerHabits
+	if len(names) < len(habits) {
+		key = brain.PhraseLedgerHabitsUnnamed
+	}
+	return w.say(language, key, map[string]string{"count": strconv.Itoa(len(habits)), "names": strings.Join(names, w.say(language, brain.PhraseListComma, nil))})
+}
+
 // HabitDays 是看到的是哪几天（App 里的说明）。
 func (w Words) HabitDays(language string, habit expenses.Habit) string {
 	days := make([]string, 0, len(habit.Days))

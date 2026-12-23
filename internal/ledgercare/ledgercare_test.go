@@ -249,10 +249,22 @@ func TestBudgetReceiptsAndHabits(t *testing.T) {
 	h.goTo(on(12, 17, 9))
 	got := h.inbox.texts()[2:]
 	slices.Sort(got)
-	want := []string{"「Netflix」连着三个月都是 1490 日元，要不要当固定支出，以后到日子自动记？在「等你处理」里答。", "有 2 张小票还没处理，12月17日起就会删掉，去核对一下。",
-		"有一家店连着三个月都是 777 日元，要不要当固定支出，以后到日子自动记？在「等你处理」里答。"}
+	want := []string{"有 2 家店连着三个月金额都一样。要不要当固定支出，以后到日子自动记？在「等你处理」里答。", "有 2 张小票还没处理，12月17日起就会删掉，去核对一下。"}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q\n应是 %q", got, want)
+	}
+	h.spend("ジム", "7700", "", on(10, 5, 8), false)
+	h.spend("ジム", "7700", "", on(11, 5, 8), false)
+	h.spend("ジム", "7700", "", on(12, 5, 8), false)
+	h.goTo(on(12, 18, 9))
+	h.goTo(on(12, 19, 9))
+	if got := h.inbox.texts()[4:]; len(got) != 1 || !strings.HasPrefix(got[0], "「ジム」连着三个月都是 7700 日元") {
+		t.Errorf("说过的不再说，只说新的：%q", got)
+	}
+	words := h.care.Words()
+	both := words.Habits("zh", []expenses.Habit{{Name: "Netflix"}, {Name: "ジム"}})
+	if !strings.HasPrefix(both, "有 2 样连着三个月金额都一样：Netflix、ジム。") {
+		t.Errorf("都写得出名字的：%q", both)
 	}
 	jump := newHome(t, on(12, 10, 6))
 	if err := jump.books.SetMonthlyTotal(t.Context(), "主人", &limit); err != nil {

@@ -29,6 +29,7 @@ import (
 type Books interface {
 	RecordDue(ctx context.Context, serves func(person string) bool) (int, error)
 	FindHabits(ctx context.Context, person string) ([]expenses.Habit, error)
+	Habits(ctx context.Context, person string) ([]expenses.Habit, error)
 	CompareMonth(ctx context.Context, person, currency string, converter money.Converter, through time.Time) (*expenses.Comparison, error)
 	BudgetOf(ctx context.Context, person string, month time.Time, converter money.Converter) (*expenses.Budget, error)
 	Summarize(ctx context.Context, person string, month time.Time, currency string, converter money.Converter) (expenses.Summary, error)
@@ -356,18 +357,31 @@ func (s *Service) expiringReceipts(ctx context.Context, person, language string)
 	return s.say(ctx, person, "receipts", s.Words().ExpiringReceipts(language, len(marks), first.In(s.opts.Location)), false, outreach.ScreenReceipts, "", marks...)
 }
 
-// habits 找看着像固定支出的规律，新找到的各说一次（「等你处理」里也有）。
+// habits 找看着像固定支出的规律，没说过的并成一条说一次（「等你处理」里也有）：刚开始记账、刚用上这个的，一下子能认出好几样。
 func (s *Service) habits(ctx context.Context, person, language string) error {
-	found, err := s.opts.Books.FindHabits(ctx, person)
+	if _, err := s.opts.Books.FindHabits(ctx, person); err != nil {
+		return err
+	}
+	asking, err := s.opts.Books.Habits(ctx, person)
 	if err != nil {
 		return err
 	}
-	for _, habit := range found {
-		if err := s.say(ctx, person, "habit", s.Words().Habit(language, habit), false, outreach.ScreenFixedCosts, habit.ID, "habit:"+habit.ID); err != nil {
+	var fresh []expenses.Habit
+	var marks []string
+	for _, habit := range asking {
+		mark := "habit:" + habit.ID
+		told, err := s.told(ctx, person, mark)
+		if err != nil {
 			return err
 		}
+		if !told {
+			fresh, marks = append(fresh, habit), append(marks, mark)
+		}
 	}
-	return nil
+	if len(fresh) == 0 {
+		return nil
+	}
+	return s.say(ctx, person, "habit", s.Words().Habits(language, fresh), false, outreach.ScreenFixedCosts, "", marks...)
 }
 
 // hand 把还没放进主对话的交给「找主人」的那一处。
