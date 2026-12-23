@@ -732,7 +732,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
 		return
 	case errors.Is(err, attachments.ErrUnsupported):
-		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "image"})
+		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, s.imageProblem(r.Context(), "unreadable_image"))
 		return
 	case errors.Is(err, chat.ErrNoImages):
 		s.writeProblem(w, r, http.StatusNotImplemented, appapi.ErrorCodeNotImplemented, nil)
@@ -751,7 +751,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 func (s *Server) readImage(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || !slices.Contains(uploadedTypes, media) {
-		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "Content-Type"})
+		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, s.imageProblem(r.Context(), "unreadable_image"))
 		return nil, false
 	}
 	body, started := meterBody(r), time.Now()
@@ -759,13 +759,18 @@ func (s *Server) readImage(w http.ResponseWriter, r *http.Request) ([]byte, bool
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooLarge):
-		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "size"})
+		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, s.imageProblem(r.Context(), "image_too_large"))
 		return nil, false
 	case err != nil:
 		s.logBrokenBody(r, body, started, err)
 		return nil, false
 	}
 	return data, true
+}
+
+// imageProblem 是传上来的图片为什么不收（写进说明里的一句；App 直接标在那一张上）。
+func (s *Server) imageProblem(ctx context.Context, rule string) map[string]string {
+	return map[string]string{"detail": s.texts.say(s.languageOf(ctx), "field."+rule, map[string]string{"limit": strconv.Itoa(attachmentMaxBytes >> 20)})}
 }
 
 // meteredBody 数请求体读进来多少字节：上传读到一半断了（手机网络断开、卡住）时，日志里要看得出读了多少、用了多久（G5 失败留痕）。

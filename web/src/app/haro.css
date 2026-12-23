@@ -475,6 +475,7 @@ label.match-option { cursor: pointer; }
 .receipt-img { position: relative; overflow: hidden; width: 100%; max-width: 280px; aspect-ratio: 3 / 4; border-radius: 12px; background: repeating-linear-gradient(0deg, var(--tile), var(--tile) 18px, var(--fill) 18px, var(--fill) 19px); border: 1px solid var(--line2); display: flex; align-items: flex-start; justify-content: center; padding: 18px; font-size: 12px; color: var(--muted); overflow: hidden; }
 .image-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; align-items: start; }
 .image-grid .receipt-img { max-width: none; padding: 8px; }
+.image-grid figcaption .cap { white-space: nowrap; }
 .draft-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; }
 .items-table { width: 100%; border-collapse: collapse; }
 .items-table th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 400; padding: 4px 6px; }

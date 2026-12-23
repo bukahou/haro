@@ -35,11 +35,11 @@ export function SentPictures({ ids }: { ids: string[] }) {
   return <Grid photos={photos} />;
 }
 
-// 传了几成：在传的写百分之几；传完了在等服务端收的、还没轮到的转圈
+// 传了几成：在传的写百分之几，传完了在等服务端收的转圈；还没轮到的只是暗着
 export function UploadMark({ picture }: { picture: Picture }) {
   if (picture.attachmentId || picture.trouble) return null;
   const { part } = picture;
-  return <span className="upload-mark">{part !== null && part < 1 ? <span className="num">{Math.floor(part * 100)}%</span> : <Spinner />}</span>;
+  return <span className="upload-mark">{part !== null && (part < 1 ? <span className="num">{Math.floor(part * 100)}%</span> : <Spinner />)}</span>;
 }
 
 const localLoaders = new WeakMap<File, () => Promise<Blob>>();

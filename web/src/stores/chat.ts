@@ -289,8 +289,12 @@ export const useChat = create<ChatState>((set, get) => {
       const lost = failure instanceof StreamCutError || (wasUnsure && code === "conflict");
       if (request.kind === "message" && !accepted && !lost) { // 服务端说不行：这一句放回输入框，照原来选的摆着，不自己换；说了是哪一张图的，标在那一张上
         const problems = fieldProblemsOf(failure);
-        request.pictures.forEach((key, index) => problems[`/attachments/${index}`] && usePictures.getState().reject(key, problems[`/attachments/${index}`]));
-        giveBack(conversationId, request, problemMessage(failure), code);
+        const refused = request.pictures.filter((key, index) => {
+          const why = problems[`/attachments/${index}`];
+          if (why) usePictures.getState().reject(key, why);
+          return why;
+        });
+        giveBack(conversationId, request, refused.length ? messages.chat.pictures.notAllSent : problemMessage(failure), code);
         return null;
       }
       patchLive(conversationId, {

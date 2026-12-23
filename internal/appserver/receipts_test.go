@@ -255,3 +255,16 @@ func TestReceiptListsMatchTheContract(t *testing.T) {
 		}
 	}
 }
+
+// 传上来的图不收时，说明写的是人看得懂的一句（App 直接标在那一张上）。
+func TestRefusedPictureSaysWhy(t *testing.T) {
+	f := newChangesFixture(t, false)
+	for _, path := range []string{"/api/v1/conversations/voice/attachments", "/api/v1/receipts"} {
+		for media, body := range map[string][]byte{"image/png": []byte("不是图片"), "image/heic": pngImage(t)} {
+			status, _, reply := f.raw(t, "POST", path, media, body)
+			if status != 400 || !strings.Contains(string(reply), "打不开这张图片（只收 JPEG、PNG、WebP）") {
+				t.Errorf("%s %s：%d %s", path, media, status, reply)
+			}
+		}
+	}
+}

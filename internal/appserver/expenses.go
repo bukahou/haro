@@ -78,7 +78,7 @@ func (s *Server) expensesProblem(ctx context.Context, what string, err error) pr
 		}
 		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": err.Error()})
 	case errors.Is(err, attachments.ErrUnsupported):
-		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "image"})
+		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, s.imageProblem(ctx, "unreadable_image"))
 	}
 	return s.internalError(ctx, what, err)
 }
