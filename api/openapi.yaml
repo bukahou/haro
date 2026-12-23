@@ -1281,8 +1281,8 @@ paths:
           required: false
           description: |
             日程和提醒（kind = event）总是给；别的类别写明才给（可以重复，例如 `include=todo`，值见 PhoneAlertKind）。不认识的值忽略，不回 400。
-            - `todo`：要办的到期那天催的那几次（几点催见 ClientConfig.todos.nag_times）。几件并成一条；那天没有没办的就没有。按现在的情况算：
-              打了勾、改了期限以后要重新取一遍，不然到时候响的是旧的
+            - `todo`：要办的到期那天催的那几次（几点催见 ClientConfig.todos.nag_times）；有钟点、早于那天第一次催的，前一天最后一次先说。几件并成
+              一条；没有要说的就没有。重复的还没打勾的，以后每次轮到的那天都有。按现在的情况算：打了勾、改了期限以后要重新取一遍，不然到时候响的是旧的
           style: form
           explode: true
           schema:
@@ -3431,13 +3431,14 @@ components:
           description: 家里的时区（IANA 的名字）：只有日期的期限按它算是哪一天，「今天」「过期」也按它
         nag_times:
           type: array
-          description: 到期那天还没办的，几点说一声（HH:MM，按 time_zone）；空 = 不催。落在安静时段的已经挪好了
+          description: |
+            到期那天还没办的，几点说一声（HH:MM，按 time_zone），早的在前；空 = 不催。落在安静时段的已经挪好了。有钟点、早于第一个的，前一天最后一个先说
           items:
             type: string
         nag_note:
           type: string
           nullable: true
-          description: 写好的一句（例如「到期那天 09:00、20:00 还没办会提醒你」）；不催的是 null
+          description: 写好的一句（例如「到期那天 09:00、20:00 还没办，会提醒你；早于 09:00 到期的，前一天 20:00 先提醒」）；不催的是 null
     CalendarDefaults:
       type: object
       required: [timed_alerts, all_day_alerts, short_notice_seconds, short_notice_alerts]
@@ -4964,7 +4965,8 @@ components:
       type: string
       description: |
         现在算哪一种（按家里的时区的日子）：overdue 过期没办（到期那天已经过去了）、today 今天到期（有钟点的，钟点过了也还算今天）、later 以后到期、
-        undated 没有期限、done 办完了。以后可能加新的值：照组的 label 显示就行
+        undated 没有期限、done 办完了。以后可能加新的值：照组的 label 显示就行。重复的忘了打勾、规则又轮到了一次的，这一件就是新的那一次
+        （那天是 today，`due` 跟着换），上一次不另外留着
       x-extensible-enum: [overdue, today, later, undated, done]
     TodoDue:
       type: object
@@ -4994,7 +4996,7 @@ components:
           description: 没有备注的是空字符串
         due:
           nullable: true
-          description: 期限；没有的是 null
+          description: 期限；没有的是 null。重复的是眼下这一次的：过了半夜可能换成新轮到的那一次
           allOf:
             - $ref: '#/components/schemas/TodoDue'
         due_label:
@@ -5122,7 +5124,7 @@ components:
           $ref: '#/components/schemas/Todo'
         next:
           nullable: true
-          description: 重复的：跟着出来的下一次（过期了好几次的，直接是还没过去的那一次）；不重复的、到头了的是 null
+          description: 重复的：下一次（还没轮到的第一次：今天轮到了的，今天那次跟着算办完，不再另外出来）；不重复的、到头了的是 null
           allOf:
             - $ref: '#/components/schemas/Todo'
         message:
@@ -5155,7 +5157,7 @@ components:
           description: 是补休（name 那个节日原本的那天落在周日等，挪到这一天休）
     PhoneAlertKind:
       type: string
-      description: event = 日程、提醒；todo = 要办的到期那天的催（写了 include=todo 才给）。以后可能加新的值，同样要写明才给
+      description: event = 日程、提醒；todo = 要办的催（写了 include=todo 才给）。以后可能加新的值，同样要写明才给
       x-extensible-enum: [event, todo]
     PhoneAlert:
       type: object

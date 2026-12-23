@@ -453,7 +453,7 @@ func TestTodoSettingsAndPhoneAlerts(t *testing.T) {
 	now := wednesday(10, 0)
 	f := newChangesFixture(t, false)
 	if _, config := f.owner(t, "GET", "/api/v1/client-config", ""); fmt.Sprint(config["todos"]) !=
-		"map[nag_note:到期那天 09:00、20:00 还没办，会提醒你 nag_times:[09:00 20:00] time_zone:Asia/Tokyo]" ||
+		"map[nag_note:到期那天 09:00、20:00 还没办，会提醒你；早于 09:00 到期的，前一天 20:00 先提醒 nag_times:[09:00 20:00] time_zone:Asia/Tokyo]" ||
 		config["limits"].(map[string]any)["todo_title_max_chars"] != float64(todos.MaxTitleRunes) {
 		t.Errorf("client-config：%v", config["todos"])
 	}

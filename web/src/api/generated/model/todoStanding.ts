@@ -25,6 +25,7 @@
 
 /**
  * 现在算哪一种（按家里的时区的日子）：overdue 过期没办（到期那天已经过去了）、today 今天到期（有钟点的，钟点过了也还算今天）、later 以后到期、
- * undated 没有期限、done 办完了。以后可能加新的值：照组的 label 显示就行
+ * undated 没有期限、done 办完了。以后可能加新的值：照组的 label 显示就行。重复的忘了打勾、规则又轮到了一次的，这一件就是新的那一次
+ * （那天是 today，`due` 跟着换），上一次不另外留着
  */
 export type TodoStanding = string;
