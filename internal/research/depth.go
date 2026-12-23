@@ -46,7 +46,8 @@ type Careful struct {
 
 // DefaultCarefulLimits 是仔细的那种的上限。
 var DefaultCarefulLimits = Limits{Timeout: 10 * time.Minute, MaxSearches: 20, MaxTokens: 3_000_000, MaxCallTokens: 85_000,
-	WriteUpTimeout: 4 * time.Minute, RecheckTimeout: 3 * time.Minute, slimAtTokens: 60_000, recheckSearches: 4, recheckRounds: 6,
+	// 写满输出上限约要四分半
+	WriteUpTimeout: 6 * time.Minute, RecheckTimeout: 3 * time.Minute, slimAtTokens: 60_000, recheckSearches: 4, recheckRounds: 6,
 	reviewRunes: 24_000}
 
 // check 检查代理和上限（执行的一方自己守门）。

@@ -134,8 +134,8 @@ func TestModelSearchStopsTrying(t *testing.T) {
 	cancel()
 	outage := &SearchOutage{}
 	model := &webModel{answer: func(string) (brain.ReplyDelta, error) { return brain.ReplyDelta{}, context.Canceled }}
-	if _, err := modelSearcherOf(model, outage).Search(cancelled, "q", 3, nil); err == nil || outage.usable() != nil {
-		t.Errorf("打断：%v %v", err, outage.usable())
+	if _, err := modelSearcherOf(model, outage).Search(cancelled, "q", 3, nil); err == nil || outage.usable(searching) != nil {
+		t.Errorf("打断：%v %v", err, outage.usable(searching))
 	}
 }
 
@@ -164,4 +164,50 @@ func TestModelSearchFallbacks(t *testing.T) {
 	if err != nil || len(pages) != 2 || pages[0].Content != "短的正文" || pages[1].Error == "" || pages[1].URL != "https://gone.example" {
 		t.Errorf("%+v %v", pages, err)
 	}
+}
+
+// 一个网页打开得慢，只算那一页没读到；读网页整个用不了，只停读网页、照实说，搜索照样能用。
+func TestReadingTroubleDoesNotStopSearching(t *testing.T) {
+	found := brain.WebFindings{Asked: true, Hits: []brain.WebHit{{URL: "https://a.example", Title: "甲", Text: "有"}}, Pages: []brain.WebPage{{URL: "https://a.example", Text: "正文"}}}
+	for name, c := range map[string]struct {
+		read    func(ctx context.Context, asked string) error
+		reading error // 之后再读
+	}{
+		"一页打开得慢": {read: func(ctx context.Context, asked string) error {
+			if !strings.Contains(asked, "slow.example") {
+				return nil
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}},
+		"读网页被拒": {read: func(context.Context, string) error { return brain.ErrRequestRejected }, reading: errReadUnusable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			model := streamFunc(func(ctx context.Context, request brain.ChatRequest) (brain.ReplyDelta, error) {
+				asked := request.Messages[len(request.Messages)-1].Text
+				if strings.Contains(asked, "要读的网页") {
+					if err := c.read(ctx, asked); err != nil {
+						return brain.ReplyDelta{}, err
+					}
+				}
+				return brain.ReplyDelta{Text: "有", Stop: brain.StopCompleted, Web: &found}, nil
+			})
+			agent := brain.Agent{Name: "搜", Model: model, Instructions: "搜", Timeout: 50 * time.Millisecond}
+			searcher := NewModelSearcher(agent, agent, &SearchOutage{}, quietLogger)
+			_, _ = searcher.ReadPages(t.Context(), []string{"https://slow.example"}, 100, "", nil)
+			if _, err := searcher.Search(t.Context(), "别的", 3, nil); err != nil {
+				t.Errorf("搜索应照样能用：%v", err)
+			}
+			if _, err := searcher.ReadPages(t.Context(), []string{"https://a.example"}, 100, "", nil); !errors.Is(err, c.reading) {
+				t.Errorf("之后再读：%v，应为 %v", err, c.reading)
+			}
+		})
+	}
+}
+
+// streamFunc 是只回一段的假模型。
+type streamFunc func(ctx context.Context, request brain.ChatRequest) (brain.ReplyDelta, error)
+
+func (f streamFunc) StreamReply(ctx context.Context, request brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
+	return func(yield func(brain.ReplyDelta, error) bool) { yield(f(ctx, request)) }
 }

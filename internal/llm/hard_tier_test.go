@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"iter"
 	"net/http"
 	"strings"
 	"testing"
@@ -173,4 +174,49 @@ func TestInterruptedRequestsAreEstimated(t *testing.T) {
 	if usage := run(hardOptions, done, 2*time.Second); usage.Estimated != nil || usage.OutputTokens != 7 {
 		t.Errorf("正常结束的不估：%+v", usage)
 	}
+}
+
+// 断过一次以后去试的那一次，一有回音就算通了：它还在写长回答时，别人的话照样答。
+func TestRecoveryDoesNotWaitForALongAnswer(t *testing.T) {
+	breaker, call := NewUnavailabilityBreaker(20*time.Millisecond, quietBreakerLogger), 0
+	writing, finish := make(chan struct{}), make(chan struct{})
+	model := breaker.Guard(deltaFunc(func(yield func(brain.ReplyDelta, error) bool) {
+		switch call++; call {
+		case 1:
+			yield(brain.ReplyDelta{}, brain.ErrModelUnavailable)
+		case 2:
+			if yield(brain.ReplyDelta{Text: "正在写很长的……"}, nil) {
+				close(writing)
+				<-finish
+				yield(brain.ReplyDelta{Stop: brain.StopCompleted}, nil)
+			}
+		default:
+			yield(brain.ReplyDelta{Text: "好的", Stop: brain.StopCompleted}, nil)
+		}
+	}))
+	ask := func() (failure error) {
+		for _, err := range model.StreamReply(t.Context(), brain.ChatRequest{}) {
+			failure = errors.Join(failure, err)
+		}
+		return failure
+	}
+	_ = ask()
+	time.Sleep(40 * time.Millisecond) // 过了该再试的时候
+	done := make(chan struct{})
+	go func() { _ = ask(); close(done) }()
+	<-writing
+	if err := ask(); err != nil {
+		t.Errorf("已经通了，别的话却：%v", err)
+	}
+	close(finish)
+	<-done
+	if err := ask(); err != nil {
+		t.Errorf("写完以后：%v", err)
+	}
+}
+
+type deltaFunc func(yield func(brain.ReplyDelta, error) bool)
+
+func (f deltaFunc) StreamReply(context.Context, brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
+	return func(yield func(brain.ReplyDelta, error) bool) { f(yield) }
 }

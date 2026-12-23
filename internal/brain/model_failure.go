@@ -74,7 +74,11 @@ var errNoAnswer = errors.New("模型没有写出回答")
 func (s *Session) hardFailed(ctx context.Context, record *turnRecord, err error) realtimeproto.ResponseDone {
 	s.closeTurn(record, turnFailed)
 	if s.parts.Activity != nil {
-		s.parts.Activity.AnswerFailed(HardFailureOf(err, s.opts.Phrases, s.currentLanguage(), s.opts.HardThinkingLimit))
+		failure := HardFailureOf(err, s.opts.Phrases, s.currentLanguage(), s.opts.HardThinkingLimit)
+		if len(record.changed) > 0 { // 记过日程、账目以后才没答成：照原话再发一遍会办两次
+			failure.Said = s.opts.Phrases.Say(s.currentLanguage(), PhraseHardDoneBefore, nil) + " " + failure.Said
+		}
+		s.parts.Activity.AnswerFailed(failure)
 	}
 	return s.failed(failureReason(err), "生成回答（难题）", err)
 }

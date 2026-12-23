@@ -240,3 +240,20 @@ func TestDailyThinkingTooLongIsNotUnreachable(t *testing.T) {
 		}
 	}
 }
+
+// 难题已经改过东西、之后才没答成：说明里先写前面的事办好了、不要重发；没改过东西的不写。
+func TestHardFailureSaysWhatIsAlreadyDone(t *testing.T) {
+	down := braintest.Reply{Err: fmt.Errorf("%w：断了", brain.ErrModelUnavailable)}
+	for name, c := range map[string]struct {
+		replies []braintest.Reply
+		done    bool
+	}{"记好了才断": {[]braintest.Reply{braintest.Call("save", nil), down}, true}, "什么都没做就断": {[]braintest.Reply{down}, false}} {
+		chat := newHardChat(t, []braintest.Reply{braintest.Say("日常的。")}, c.replies...)
+		if _, _, err := chat.ask("帮我记一条明天三点开会", brain.TierHard); err != nil {
+			t.Fatal(err)
+		}
+		if said := chat.activity.failures[0].Said; strings.Contains(said, "已经办好了") != c.done || !strings.Contains(said, "连不上") {
+			t.Errorf("%s：说的是 %q", name, said)
+		}
+	}
+}

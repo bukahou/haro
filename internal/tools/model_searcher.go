@@ -45,12 +45,20 @@ const (
 	searchRetryAfter = 10 * time.Minute
 )
 
-// SearchOutage 记着模型自己的联网搜索现在用不了、到什么时候。零值可用。
+// SearchOutage 记着模型自己的联网搜索、读网页现在用不了、到什么时候（两样分开记：读不了网页时照样能搜）。零值可用。
 type SearchOutage struct {
 	mu    sync.Mutex
-	until time.Time
+	until map[webUse]time.Time
 	now   func() time.Time // 空 = time.Now
 }
+
+// webUse 是联网做哪一样。
+type webUse int
+
+const (
+	searching webUse = iota
+	reading
+)
 
 func (o *SearchOutage) clock() time.Time {
 	if o.now != nil {
@@ -59,28 +67,32 @@ func (o *SearchOutage) clock() time.Time {
 	return time.Now()
 }
 
-// searchUnusable 是免费的次数用完、按钱算的也用不了。它能直接念给主人（brain.SpokenError）：对话那层据此不叫模型过会儿再试。
-type searchUnusable struct{}
+// webUnusable 是免费的次数用完、按钱算的也用不了。它能直接念给主人（brain.SpokenError）：对话那层据此不叫模型过会儿再试。
+type webUnusable struct{ text, phrase string }
 
-func (searchUnusable) Error() string {
-	return "今天免费的搜索次数用完了，改用的联网搜索现在也用不了：照实告诉主人今天搜不了，不要再试"
-}
-func (searchUnusable) Phrase() (string, map[string]string) { return brain.PhraseSearchUnusable, nil }
+func (e webUnusable) Error() string                       { return e.text }
+func (e webUnusable) Phrase() (string, map[string]string) { return e.phrase, nil }
 
-var errSearchUnusable = searchUnusable{}
+var (
+	errSearchUnusable = webUnusable{"今天免费的搜索次数用完了，改用的联网搜索现在也用不了：照实告诉主人今天搜不了，不要再试", brain.PhraseSearchUnusable}
+	errReadUnusable   = webUnusable{"今天免费的搜索次数用完了，改用的读网页现在也用不了：照搜到的摘要回答，说明没有打开网页，不要再读", brain.PhraseReadUnusable}
+)
 
-// usable 判断现在能不能用；不能用时返回照实说的话。
-func (o *SearchOutage) usable() error {
+// usable 判断 use 现在能不能用；不能用时返回照实说的话。
+func (o *SearchOutage) usable(use webUse) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.clock().Before(o.until) {
-		return errSearchUnusable
+	switch {
+	case !o.clock().Before(o.until[use]):
+		return nil
+	case use == reading:
+		return errReadUnusable
 	}
-	return nil
+	return errSearchUnusable
 }
 
 // note 按这次的错误记下多久不再试。主人自己打断的、额度不放行的、只是这一次请求不对的，不记。
-func (o *SearchOutage) note(ctx context.Context, err error) {
+func (o *SearchOutage) note(ctx context.Context, use webUse, err error) {
 	var until time.Time
 	now := o.clock()
 	switch {
@@ -93,15 +105,22 @@ func (o *SearchOutage) note(ctx context.Context, err error) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.until = until
+	if o.until == nil {
+		o.until = map[webUse]time.Time{}
+	}
+	o.until[use] = until
 }
 
 // errOnlyThisSearch 表示只是这一次没搜成、没读到（搜索词不对、那个网页打不开）：下一次照样试。
 var errOnlyThisSearch = errors.New("这一次没做成")
 
 // ask 请求一次代理；服务用不了时记下来。
-func (m *ModelSearcher) ask(ctx context.Context, agent brain.Agent, text string) (brain.Reply, error) {
-	if err := m.outage.usable(); err != nil {
+func (m *ModelSearcher) ask(ctx context.Context, use webUse, text string) (brain.Reply, error) {
+	agent := m.search
+	if use == reading {
+		agent = m.read
+	}
+	if err := m.outage.usable(use); err != nil {
 		return brain.Reply{}, err
 	}
 	askCtx, cancel := context.WithTimeout(ctx, agent.Timeout)
@@ -113,6 +132,8 @@ func (m *ModelSearcher) ask(ctx context.Context, agent brain.Agent, text string)
 	}
 	var blocked brain.SpokenError
 	switch {
+	case use == reading && err != nil && errors.Is(askCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil: // 多半是那个网页慢
+		err = fmt.Errorf("%w：打开得太慢（等了 %v）", errOnlyThisSearch, agent.Timeout)
 	case errors.As(err, &blocked): // 额度到了、账本用不了：不是搜索的问题，照原样说
 		return reply, err
 	case err == nil && (reply.Web == nil || !reply.Web.Asked):
@@ -123,9 +144,9 @@ func (m *ModelSearcher) ask(ctx context.Context, agent brain.Agent, text string)
 		err = fmt.Errorf("%w：%s", errOnlyThisSearch, reply.Web.Failure)
 	}
 	if err != nil {
-		m.outage.note(ctx, err)
+		m.outage.note(ctx, use, err)
 		m.logger.Warn("自带的联网搜索没做成", "agent", agent.Name, "err", brain.LogError(ctx, err))
-		if usable := m.outage.usable(); usable != nil {
+		if usable := m.outage.usable(use); usable != nil {
 			return reply, fmt.Errorf("%w（%w）", usable, err)
 		}
 	}
@@ -137,7 +158,7 @@ var serviceFailures = []string{"too_many_requests", "unavailable"}
 
 // Search 实现 WebSearcher：网址、标题是服务商给的，摘要是模型依据它写的那几句。
 func (m *ModelSearcher) Search(ctx context.Context, query string, maxResults int, _ SearchRecorder) ([]SearchResult, error) {
-	reply, err := m.ask(ctx, m.search, "现在是 "+brain.DateText(m.outage.clock())+"。\n搜索词："+brain.HeadRunes(query, maxModelQueryRunes))
+	reply, err := m.ask(ctx, searching, "现在是 "+brain.DateText(m.outage.clock())+"。\n搜索词："+brain.HeadRunes(query, maxModelQueryRunes))
 	if err != nil {
 		return nil, err
 	}
@@ -162,18 +183,18 @@ const maxModelQueryRunes = 1000
 
 // ReadPages 实现 WebSearcher：每页单独请求，同时读。短的页面用读到的正文；长的、PDF 用模型照要找的内容摘出来的。
 func (m *ModelSearcher) ReadPages(ctx context.Context, urls []string, maxRunesPerPage int, focus string, _ SearchRecorder) ([]PageContent, error) {
-	if err := m.outage.usable(); err != nil {
+	if err := m.outage.usable(reading); err != nil {
 		return nil, err
 	}
 	pages, failures := make([]PageContent, len(urls)), make([]error, len(urls))
-	var reading sync.WaitGroup
+	var underway sync.WaitGroup
 	for i, address := range urls {
-		reading.Go(func() {
+		underway.Go(func() {
 			text := "要读的网页：" + address
 			if focus != "" {
 				text += "\n要找的内容：" + brain.HeadRunes(focus, maxModelQueryRunes)
 			}
-			reply, err := m.ask(ctx, m.read, text)
+			reply, err := m.ask(ctx, reading, text)
 			pages[i], failures[i] = PageContent{URL: address}, err
 			if err != nil {
 				pages[i].Error = "没读到：" + err.Error()
@@ -191,7 +212,7 @@ func (m *ModelSearcher) ReadPages(ctx context.Context, urls []string, maxRunesPe
 			}
 		})
 	}
-	reading.Wait()
+	underway.Wait()
 	for _, err := range failures { // 有一页读到了就照样交；一页都没有、又不是网页本身的问题，整个算没做成
 		if err == nil || errors.Is(err, errOnlyThisSearch) {
 			return pages, nil
@@ -224,7 +245,7 @@ func (o *OverflowSearch) AllowSearch(ctx context.Context, credits int) error {
 	if !errors.Is(err, brain.ErrFreeSearchesUsed) {
 		return err
 	}
-	return o.paid.outage.usable()
+	return o.paid.outage.usable(searching) // 读不了网页的，读的时候自己说
 }
 
 // RecordSearch 实现 SearchRecorder。

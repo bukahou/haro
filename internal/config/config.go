@@ -204,7 +204,7 @@ type ServerSettings struct {
 	// 同上，打字时用（比上面短时按上面的）：屏幕上看得到它在想、随时能停，等得久一些
 	CloudLLMTypedOutputTimeout time.Duration `env:"HARO_CLOUD_LLM_TYPED_OUTPUT_TIMEOUT" envDefault:"2m"`
 	CloudLLMTimeout            time.Duration `env:"HARO_CLOUD_LLM_TIMEOUT" envDefault:"4s"` // 等云端开始响应的上限（要大于 0），超过就当连不上（正常 2 s 内开始响应）
-	// 一次请求从发出到写完的上限（要大于 0）：要放得下输出写满（每秒约 100 个 token）
+	// 打字时一次请求从发出到写完的上限（要大于 0）：要放得下输出写满（每秒约 100 个 token）。家里说话的照 HARO_REQUEST_TIMEOUT
 	CloudLLMRequestTimeout time.Duration `env:"HARO_CLOUD_LLM_REQUEST_TIMEOUT" envDefault:"5m"`
 	// 每次最多输出多少 token（要大于 0）：开着思考时思考也算在里面；App 里写长文也要装得下（上限只是封顶，按实际输出计费）
 	CloudMaxTokens int `env:"HARO_CLOUD_LLM_MAX_TOKENS" envDefault:"16000"`

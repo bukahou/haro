@@ -18,6 +18,7 @@ const (
 	PhraseOverMonthlyBudget = "over_monthly_budget" // {spent} {limit}：每月总费用到上限
 	PhraseOverResearchDaily = "over_research_daily" // {spent} {limit}：今天的调查到上限
 	PhraseOverSearchDaily   = "over_search_daily"   // {used} {limit}：今天的搜索到上限
+	PhraseReadUnusable      = "read_unusable"       // 同上，读网页用不了（搜索还能用）
 	PhraseSearchUnusable    = "search_unusable"     // 免费的用完了，按钱算的也用不了
 	PhraseLedgerUnavailable = "ledger_unavailable"  // 读不出费用账本
 	PhraseRefused           = "refused"             // 模型拒绝回答
@@ -57,6 +58,7 @@ const (
 	PhraseHardUnavailable     = "hard_unavailable"
 	PhraseHardThinkingTimeout = "hard_thinking_timeout"
 	PhraseHardNoAnswer        = "hard_no_answer"
+	PhraseHardDoneBefore      = "hard_done_before"     // 没答成、但这一轮已经改过东西：放在上面那几句前面
 	PhraseOverMonthlyInHard   = "over_monthly_in_hard" // {spent} {limit} {raise}：难题那一档里碰到每月总上限：要换回日常才能口头提高
 	PhraseHardSwitchCost      = "hard_switch_cost"     // {cost}：换到难题之前，告诉主人第一句大约多少钱
 	PhraseSpendingEstimated   = "spending_estimated"   // {amount}：花费页：另有多少是估计的
@@ -134,7 +136,7 @@ const (
 	phraseWeekday   = "weekday_"    // 后面接 time.Weekday（0 = 周日）
 )
 
-var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily, PhraseSearchUnusable,
+var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily, PhraseSearchUnusable, PhraseReadUnusable, PhraseHardDoneBefore,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerTooLong, PhraseNoAnswerDone, PhraseThinkingTimeout, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,

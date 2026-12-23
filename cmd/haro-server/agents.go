@@ -460,7 +460,10 @@ func (a agentAssembly) meteredAs(definition agents.Definition, use modelUse) (br
 	default: // base 档、云端模型
 		spec = cloudModelSpec{model: s.CloudLLMModel, maxTokens: maxTokens, effort: s.CloudLLMEffort,
 			thinking: s.CloudLLMThinking, cacheTTL: s.CloudLLMCacheTTL, firstTokenTimeout: s.CloudLLMTimeout,
-			requestTimeout: s.CloudLLMRequestTimeout}
+			requestTimeout: s.RequestTimeout}
+		if use == usedTyped { // 长文要写几分钟；家里说话的写不了那么长，卡住时早点停
+			spec.requestTimeout = max(s.RequestTimeout, s.CloudLLMRequestTimeout)
+		}
 		if definition.Name == agents.Front {
 			if spec.firstOutputTimeout = s.CloudLLMOutputTimeout; use == usedTyped {
 				spec.firstOutputTimeout = max(s.CloudLLMOutputTimeout, s.CloudLLMTypedOutputTimeout)

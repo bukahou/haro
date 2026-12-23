@@ -87,13 +87,22 @@ func (g *guardedModel) StreamReply(ctx context.Context, request brain.ChatReques
 			return
 		}
 		var failure error
-		answered := false // 收到过它的内容
-		defer func() { recordOutcome(b.breaker, failure, answered || ctx.Err() == nil) }()
+		answered, reported := false, false // 收到过它的内容；已经当成通了记下了
+		defer func() {
+			if reported && failure == nil {
+				return
+			}
+			recordOutcome(b.breaker, failure, answered || ctx.Err() == nil)
+		}()
 		for delta, err := range g.inner.StreamReply(ctx, request) {
 			if err != nil && !errors.Is(err, brain.ErrThinkingTimeout) { // 想得太久：服务通着，只是这一句难，下一句照样去问
 				failure = err
 			}
 			answered = answered || delta.Thinking || delta.Text != "" || len(delta.ToolCalls) > 0
+			if answered && !reported && err == nil && b.breaker.IsHalfOpen() { // 去试的这一次有回音就算通了：等它写完，别人要多等几分钟
+				reported = true
+				b.breaker.RecordSuccess()
+			}
 			if !yield(delta, err) || err != nil {
 				return
 			}
