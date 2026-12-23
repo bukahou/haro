@@ -175,6 +175,7 @@ function AddPanel({ presets, connected, reload }: { presets: ConnectorPreset[]; 
         setUrlError(fields["/url"]);
       } else {
         setRefusal(problemMessage(failure));
+        reload(); // 接满了的：多半是在别处接的，这里的清单也重新读
       }
     } finally {
       setBusy(false);
