@@ -82,7 +82,7 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 	judge := s.parts.OverBudget
 	messages := []ChatMessage{{Role: RoleSystem, Text: judge.Instructions}}
 	if notes := s.pendingActionNotes(); len(notes) > 0 {
-		messages = append(messages, ChatMessage{Role: RoleUser, Text: situationHeading + joinLines(notes), Synthetic: true})
+		messages = append(messages, situationMessage(joinLines(notes)))
 	}
 	messages = append(messages, ChatMessage{Role: RoleUser, Text: record.question})
 	tools := judge.offer(append([]ToolSpec{raiseMonthlyCapSpec}, s.confirmationSpecs()...))
