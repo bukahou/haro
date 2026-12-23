@@ -97,8 +97,10 @@ type Service struct {
 	// producing 是正在做、交出去还没有结果的
 	producing sync.WaitGroup
 
-	mu            sync.Mutex
-	settled       map[issue]bool // 正在出、出过了的（出过了没写进库的也在里面）：不再来一份
+	mu sync.Mutex
+	// settled 是正在出、出过了的（出过了没写进库的也在里面）：不再来一份。值是那时没有要说的、照哪个钟点看的（之后改到更晚，到点再看一次）；
+	// 零值 = 正在出、出过了
+	settled       map[issue]time.Time
 	weatherFailed map[string]time.Time
 	cuts          brain.BriefingCuts[string]
 }
@@ -114,7 +116,7 @@ func NewService(opts Options) *Service {
 	if opts.Location == nil {
 		opts.Location = time.Local
 	}
-	return &Service{opts: opts, logger: opts.Logger.With("component", "briefing"), wake: make(chan struct{}, 1), settled: map[issue]bool{},
+	return &Service{opts: opts, logger: opts.Logger.With("component", "briefing"), wake: make(chan struct{}, 1), settled: map[issue]time.Time{},
 		weatherFailed: map[string]time.Time{}}
 }
 
@@ -182,10 +184,10 @@ func (s *Service) begin(ctx context.Context, person string, day time.Time, editi
 	key := issue{person: person, day: day.Format(time.DateOnly), edition: edition}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.settled[key] {
+	if empty, settled := s.settled[key]; settled && (empty.IsZero() || !empty.Before(due)) {
 		return true
 	}
-	outcome, err := s.opts.Store.outcome(ctx, person, day, edition)
+	outcome, recorded, err := s.opts.Store.outcome(ctx, person, day, edition)
 	if err != nil {
 		s.logger.Warn("简报：没读到出过没有：过一会儿再看", "person", person, "edition", edition, "err", err)
 		return false
@@ -195,8 +197,12 @@ func (s *Service) begin(ctx context.Context, person string, day time.Time, editi
 			delete(s.settled, old)
 		}
 	}
-	s.settled[key] = true
-	if outcome == OutcomeNone {
+	if outcome == OutcomeEmpty && !recorded.Before(due) {
+		s.settled[key] = due
+		return true
+	}
+	s.settled[key] = time.Time{}
+	if outcome == OutcomeNone || outcome == OutcomeEmpty {
 		s.producing.Go(func() { s.produce(ctx, key, day, due) })
 	}
 	return true
@@ -226,6 +232,9 @@ func (s *Service) produce(ctx context.Context, key issue, day, due time.Time) {
 	if !worthSaying(written.sections()) {
 		s.logger.Info("简报：没有要说的，不出", "person", key.person, "edition", key.edition)
 		s.record(ctx, key, day, OutcomeEmpty)
+		s.mu.Lock()
+		s.settled[key] = due
+		s.mu.Unlock()
 		return
 	}
 	about := map[outreach.Edition]string{outreach.EditionMorning: "早上的简报", outreach.EditionEvening: "晚上的简报"}[key.edition]
@@ -290,7 +299,7 @@ func (s *Service) Current(ctx context.Context, person string, edition outreach.E
 	if len(shown.Sections) == 0 {
 		shown.EmptyNote = written.say(brain.PhraseBriefingEmpty+string(edition), nil)
 	}
-	outcome, err := s.opts.Store.outcome(ctx, person, day, edition)
+	outcome, _, err := s.opts.Store.outcome(ctx, person, day, edition)
 	if err != nil {
 		return Shown{}, err
 	}

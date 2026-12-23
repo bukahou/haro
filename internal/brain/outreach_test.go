@@ -182,7 +182,8 @@ func TestCutOutreachKeepsTheWholeSentence(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		synth SpeechSynthesizer
-		plain bool // 不是「找你」
+		plain bool   // 不是「找你」
+		aloud string // 念的和记下的不一样
 		cut   func(s *Session)
 		text  string
 		note  string // 附注的最后
@@ -190,6 +191,19 @@ func TestCutOutreachKeepsTheWholeSentence(t *testing.T) {
 		"播着被打断": {synth: textSynth{}, text: "该吃药了。", note: "主人最多听到：「该吃药了。」。", cut: func(s *Session) {
 			untilDone(s)
 			send(s, realtimeproto.HaroPlaybackStarted{}, realtimeproto.ConversationItemTruncate{AudioEndMs: 1})
+		}},
+		"念的是短的一份": {synth: textSynth{}, aloud: "别人写的标题。", text: "该吃药了。", note: "没有念完就断了，主人只听到前面一点。", cut: func(s *Session) {
+			untilDone(s)
+			send(s, realtimeproto.HaroPlaybackStarted{}, realtimeproto.ConversationItemTruncate{AudioEndMs: 1})
+		}},
+		"短的一份还在合成就被打断": {synth: holdingSynth{}, aloud: "别人写的标题。", text: "该吃药了。", note: "没有念完就断了，主人只听到前面一点。", cut: func(s *Session) {
+			for {
+				if _, audio := nextEvent(t, s).(realtimeproto.ResponseOutputAudioDelta); audio {
+					break
+				}
+			}
+			send(s, realtimeproto.ConversationItemTruncate{AudioEndMs: 1}, realtimeproto.ResponseCancel{})
+			untilDone(s)
 		}},
 		"一个字没听到": {synth: textSynth{}, text: "该吃药了。", note: "主人一个字都没听到。", cut: func(s *Session) {
 			untilDone(s)
@@ -213,7 +227,7 @@ func TestCutOutreachKeepsTheWholeSentence(t *testing.T) {
 			hub := NewNoticeHub()
 			s := newAnnounceSession(t, hub, c.synth)
 			results := make(outcomes, 1)
-			announcement := Announcement{Person: "主人", Text: "[温柔]该吃药了。", Note: "到点提醒 #1", Done: results.done}
+			announcement := Announcement{Person: "主人", Text: "[温柔]该吃药了。", Aloud: c.aloud, Note: "到点提醒 #1", Done: results.done}
 			if !c.plain {
 				announcement.Outreach = &Outreach{ID: "reminder-1", Kind: "reminder"}
 			}

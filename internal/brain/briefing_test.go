@@ -259,3 +259,30 @@ func TestProfileGoesIntoSystemPromptAfterInstructions(t *testing.T) {
 		t.Errorf("顺序应为 内置规矩 → 外部追加 → 主人资料：%d %d %d\n%s", builtin, extra, profile, system)
 	}
 }
+
+// 只在家里的语音上附的（早上的简报），打字的对话里没有；接在别的情况后面。
+func TestVoiceBriefersOnlyOnVoice(t *testing.T) {
+	parts := brain.Components{Synthesizer: fakeSynthesizer{}, Briefers: []brain.Briefer{staticBriefer{[]string{"每轮都有"}}}, VoiceBriefers: []brain.Briefer{staticBriefer{[]string{"早上的简报"}}}}
+	situation := func(model *braintest.Model) string {
+		for _, message := range model.LastRequest().Messages {
+			if message.Synthetic {
+				return message.Text
+			}
+		}
+		return ""
+	}
+	atHome := braintest.NewModel(t, braintest.Say("好。"))
+	parts.Front = brain.Agent{Model: atHome}
+	newTalker(t, parts, brain.Options{MaxHistoryTurn: 6}).say("早")
+	if text := situation(atHome); !strings.Contains(text, "每轮都有\n早上的简报") {
+		t.Errorf("家里：%q", text)
+	}
+	typed := braintest.NewModel(t, braintest.Say("好。"))
+	parts.Front, parts.TextOnly, parts.Thread = withTestSteps(brain.Agent{Model: typed}), true, "t1"
+	session := brain.NewSession(parts, brain.Options{MaxHistoryTurn: 6}, quiet)
+	t.Cleanup(func() { _ = session.Close() })
+	textTurn(t, session, "早", "主人")
+	if text := situation(typed); !strings.Contains(text, "每轮都有") || strings.Contains(text, "早上的简报") {
+		t.Errorf("打字：%q", text)
+	}
+}

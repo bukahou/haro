@@ -48,13 +48,15 @@ const (
 	OutcomeSpoken Outcome = "spoken"
 )
 
-func (s *Store) outcome(ctx context.Context, person string, day time.Time, edition outreach.Edition) (outcome Outcome, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT outcome FROM briefings WHERE person = ? AND day = ? AND edition = ?`,
-		person, day.Format(time.DateOnly), edition).Scan(&outcome)
+// outcome 是这一份出过没有、怎么出的，和什么时候。
+func (s *Store) outcome(ctx context.Context, person string, day time.Time, edition outreach.Edition) (outcome Outcome, at time.Time, err error) {
+	var seconds int64
+	err = s.db.QueryRowContext(ctx, `SELECT outcome, at FROM briefings WHERE person = ? AND day = ? AND edition = ?`,
+		person, day.Format(time.DateOnly), edition).Scan(&outcome, &seconds)
 	if errors.Is(err, sql.ErrNoRows) {
-		return OutcomeNone, nil
+		return OutcomeNone, time.Time{}, nil
 	}
-	return outcome, err
+	return outcome, time.Unix(seconds, 0), err
 }
 
 // record 记下这一份出过了，顺便去掉老的。

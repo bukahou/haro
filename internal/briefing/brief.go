@@ -30,7 +30,7 @@ func (s *Service) Brief(person string) brain.Briefing {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), briefTimeout)
 	defer cancel()
-	outcome, err := s.opts.Store.outcome(ctx, person, day, edition)
+	outcome, _, err := s.opts.Store.outcome(ctx, person, day, edition)
 	if err != nil {
 		s.logger.Warn("简报：没读到出过没有：这一轮不提", "person", person, "err", err)
 		return brain.Briefing{}
@@ -69,6 +69,7 @@ func (s *Service) Brief(person string) brain.Briefing {
 
 // carried 是附给模型的那一行；这会儿没有要说的是空的。
 func (w writer) carried() string {
+	w.outside = "（一件照网页、邮件、手机日历记的，要说是什么先查日程）"
 	var parts, elsewhere []string
 	for _, section := range w.sections() {
 		switch section.Kind {

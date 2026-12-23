@@ -380,7 +380,7 @@ func TestWhatIsInABriefing(t *testing.T) {
 	}
 }
 
-// 哪一节都没有就不出：只有「天气没查到」也不算有。不出的也记下：之后有了东西、重启都不再出这一份；App 里打开看得到现在的样子。
+// 哪一节都没有就不出：只有「天气没查到」也不算有。不出的也记下：之后有了东西、重启都不再出这一份，改到更晚的到点再看一次；App 里打开看得到现在的样子。
 func TestNothingToSay(t *testing.T) {
 	d := newDisk(t)
 	h := d.start(t, at(23, 6, 59), nil)
@@ -398,6 +398,12 @@ func TestNothingToSay(t *testing.T) {
 	if want := []string{"todos：刚记的（今天到期）", "weather：这会儿没查到"}; shown.OutreachID != "" || !slices.Equal(lines, want) || shown.EmptyNote != "" {
 		t.Errorf("App 里打开：%+v %q", shown, lines)
 	}
+	nine := 9 * time.Hour
+	h.change("主人", outreach.Change{Briefings: map[outreach.Edition]outreach.BriefingChange{outreach.EditionMorning: {At: &nine}}})
+	h.goTo(at(23, 8, 59))
+	h.waitFor("主人", 0)
+	h.goTo(at(23, 9, 0))
+	h.waitFor("主人", 1)
 	d.sky.homeOf = func(string) (weather.Place, error) { return weather.Place{}, weather.ErrHomeNotSet } // 没设家的：没有天气那一节
 	if shown, lines := h.shown("邻居", outreach.EditionEvening); len(lines) != 0 || shown.EmptyNote == "" {
 		t.Errorf("都没有时有一句：%+v %q", shown, lines)

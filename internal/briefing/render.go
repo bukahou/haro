@@ -68,6 +68,7 @@ type writer struct {
 	titleWidth int
 	lines      int
 	spoken     bool
+	outside    string // 标题是别人写的时代替标题的；空 = 固定的话里的那句（写给人看的）
 }
 
 func (w writer) say(key string, values map[string]string) string {
@@ -108,7 +109,7 @@ func (w writer) line(key, title string, outside bool, values map[string]string, 
 	}
 	line := Line{Text: fill(w.title(title)), Target: target}
 	if outside {
-		line.Safe = fill(w.say(brain.PhraseBriefingOutside, nil))
+		line.Safe = fill(cmp.Or(w.outside, w.say(brain.PhraseBriefingOutside, nil)))
 	}
 	return line
 }

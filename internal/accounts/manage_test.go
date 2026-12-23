@@ -303,6 +303,23 @@ func TestOutreachSettingsAreKeptPerAccount(t *testing.T) {
 	if err != nil || len(all) != 2 || *all[first].Quiet != *night || all[first].Routes["research"] != "speak" || !all[second].Quiet.Off || all[second].Quiet.Start != night.Start || len(all[second].Routes) != 0 {
 		t.Fatalf("读出来的：%+v %v", all, err)
 	}
+	silence := Silence{From: time.Unix(1000, 0).UTC(), Until: time.Unix(2000, 0).UTC()}
+	if _, err := store.ReplaceOutreachSettings(ctx, first, OutreachSettings{Quiet: night, Silence: silence, Briefings: map[string]BriefingSchedule{"morning": {Off: true, Minutes: 450}}}); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ = store.OutreachSettings(ctx); all[first].Silence != silence || all[first].Briefings["morning"] != (BriefingSchedule{Off: true, Minutes: 450}) ||
+		!all[second].Silence.Until.IsZero() || len(all[second].Briefings) != 0 {
+		t.Errorf("临时安静、简报：%+v", all)
+	}
+	// 旧版改别的几项时不认识这几列：写它写的那一句，临时安静、简报还在
+	if _, err := store.db.Exec(`INSERT INTO outreach_settings (account_id, quiet_off, quiet_start, quiet_end, routes, updated_at) VALUES (?, 0, 0, 60, '{}', 1)
+		ON CONFLICT (account_id) DO UPDATE SET quiet_off = excluded.quiet_off, quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end, routes = excluded.routes,
+		updated_at = excluded.updated_at`, first); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ = store.OutreachSettings(ctx); all[first].Silence != silence || !all[first].Briefings["morning"].Off || all[first].Quiet.End != time.Hour {
+		t.Errorf("旧版改过以后：%+v", all[first])
+	}
 	if _, err := store.ReplaceOutreachSettings(ctx, first, OutreachSettings{}); err != nil {
 		t.Fatal(err)
 	}

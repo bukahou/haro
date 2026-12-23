@@ -27,6 +27,7 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/todos"
@@ -615,10 +616,15 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 	}
 	confirmations := []string{string(brain.ConfirmationOpen), string(brain.ConfirmationConfirmed), string(brain.ConfirmationCancelled), string(brain.ConfirmationExpired),
 		string(brain.ConfirmationFailed), appapi.ConfirmationStateUnknown}
+	var editions []string
+	for _, edition := range outreach.Editions() {
+		editions = append(editions, string(edition))
+	}
 	states := []string{string(changes.StateCurrent), string(changes.StateChanged), string(changes.StateDeleted), string(changes.StateUndone), appapi.ChangeStateUnknown}
 	for name, sent := range map[string][]string{"ChangeKind": kinds, "ChangeAction": actions, "ChangeState": states, "TurnEnding": endings, "ConfirmationState": confirmations,
-		"ChangeScope":  {calendar.ScopeThis, calendar.ScopeFuture, calendar.ScopeAll},
-		"TodoStanding": standings, "PhoneAlertKind": phoneAlertKinds, "PendingKind": pendingKinds,
+		"BriefingEdition": editions,
+		"ChangeScope":     {calendar.ScopeThis, calendar.ScopeFuture, calendar.ScopeAll},
+		"TodoStanding":    standings, "PhoneAlertKind": phoneAlertKinds, "PendingKind": pendingKinds,
 		"PendingScreen": {screenConversation, screenTerminalApprovals, screenAccounts, screenReceipt}} {
 		schema := spec.Components.Schemas[name].Value
 		listed, _ := json.Marshal(schema.Extensions["x-extensible-enum"])
