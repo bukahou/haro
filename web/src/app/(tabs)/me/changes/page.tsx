@@ -49,7 +49,16 @@ function ChangeHistory() {
   const current = list?.filter === filter ? list : null; // 刚换了筛选：旧的不显示
   const shown = (current?.ids ?? []).flatMap((id) => known[id]?.change ?? []);
   return (
-    <Page title={t("title")} back="/me" sub={t("hint")}>
+    <Page
+      title={t("title")}
+      back="/me"
+      sub={t("hint")}
+      actions={
+        <Button small kind="plain" href="/chat/deleted">
+          {t("deletedConversations")}
+        </Button>
+      }
+    >
       <div className="stack mb-3" style={{ alignItems: "flex-start" }}>
         <Seg<"all" | "deleted">
           value={deleted ? "deleted" : "all"}

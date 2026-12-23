@@ -20,7 +20,10 @@ import { WrittenText } from "./WrittenText";
 // 最近新记的：打开时还有没看过的就摊开着，都看过了收成一行；摊开着的这一次不自己收起来
 function Recent({ recent, groups }: { recent: MemoryRecent; groups: GroupName[] }) {
   const t = useTranslations("memory");
-  const [open, setOpen] = useState(recent.unseen > 0);
+  const [fresh, setFresh] = useState(recent.unseen > 0); // 开着的这一次里有过没看过的
+  const [folded, setFolded] = useState<boolean | null>(null); // 他自己收起、打开的
+  if (recent.unseen > 0 && !fresh) setFresh(true); // 先摆着上次读到的，重新读到以后才知道有新的
+  const open = folded === null ? fresh : !folded;
   if (!recent.items.length) {
     return (
       <Card title={recent.title}>
@@ -32,7 +35,7 @@ function Recent({ recent, groups }: { recent: MemoryRecent; groups: GroupName[] 
     <section>
       <div className="between memory-head">
         <SecTitle>{recent.title}</SecTitle>
-        <Button small kind="plain" onClick={() => setOpen(!open)}>
+        <Button small kind="plain" onClick={() => setFolded(open)}>
           {t(open ? "foldRecent" : "openRecent")}
         </Button>
       </div>
@@ -45,7 +48,7 @@ function Recent({ recent, groups }: { recent: MemoryRecent; groups: GroupName[] 
         </>
       ) : (
         <Group>
-          <div className="memory-row sub">{t("recentCount", { count: recent.items.length })}</div>
+          <div className="memory-row sub">{recent.unseen > 0 ? t("recentUnseen", { count: recent.unseen }) : t("recentCount", { count: recent.items.length })}</div>
         </Group>
       )}
     </section>

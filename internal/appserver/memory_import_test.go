@@ -199,6 +199,39 @@ func TestMemoryImportOverHTTP(t *testing.T) {
 	}
 }
 
+// 删掉的对话列得出来、写明什么时候前能找回，恢复了就不在里面；别人的看不到。
+func TestDeletedConversationsCanBeFound(t *testing.T) {
+	m := newMemoryFixture(t)
+	for i, title := range []string{"周末去哪", ""} {
+		if _, err := m.conversations.CreateThread(t.Context(), "主人", fmt.Sprint("t", i), false, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if title != "" {
+			if err := m.conversations.SetThreadTitle(t.Context(), "主人", "t0", title); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m.owner(t, "DELETE", fmt.Sprint("/api/v1/conversations/t", i), "", 204)
+		time.Sleep(1100 * time.Millisecond) // 删的先后按秒认
+	}
+	body := m.owner(t, "GET", "/api/v1/conversations/deleted", "", 200)
+	list := body["conversations"].([]any)
+	if len(list) != 2 || body["note"] != "30 天内能找回，之后彻底删掉。" {
+		t.Fatalf("删掉的：%v", body)
+	}
+	first, second := list[0].(map[string]any), list[1].(map[string]any)
+	if first["conversation_id"] != "t1" || first["title"] != nil || second["title"] != "周末去哪" || !strings.HasSuffix(second["until_note"].(string), "前能找回") || second["restorable_until"] == nil {
+		t.Errorf("新删的在前：%v", list)
+	}
+	m.owner(t, "POST", "/api/v1/conversations/t0/restore", "", 200)
+	if left := m.owner(t, "GET", "/api/v1/conversations/deleted", "", 200)["conversations"].([]any); len(left) != 1 {
+		t.Errorf("恢复以后：%v", left)
+	}
+	if status, _ := m.call(t, "GET", "/api/v1/conversations/deleted", "", ""); status != 401 {
+		t.Errorf("没登录：%d", status)
+	}
+}
+
 // 契约里开放的清单和服务端会发的一样；每种说法三种语言都有字。
 func TestMemoryImportTextsInEveryLanguage(t *testing.T) {
 	spec, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.yaml")

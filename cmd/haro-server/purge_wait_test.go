@@ -151,7 +151,11 @@ func TestTheFirstPurgeWaitsThreeDays(t *testing.T) {
 			t.Fatalf("第 %d 天就删了：%s", day+1, got)
 		}
 	}
-	// 早就满了期限的一样找得回来、撤销得了
+	// 早就满了期限的一样列得出来、找得回来、撤销得了
+	deleted, err := h.chat.Deleted(ctx, "主人")
+	if h.must(err); len(deleted) != 2 || deleted[0].ID != justDue || deleted[1].ID != longAgo || !deleted[1].Until.Equal(began.Add(72*time.Hour)) {
+		t.Errorf("删掉的对话：%+v", deleted)
+	}
 	if _, err := h.chat.Restore(ctx, "主人", longAgo); err != nil {
 		t.Errorf("对话：%v", err)
 	}
@@ -193,6 +197,9 @@ func TestTheFirstPurgeWaitsThreeDays(t *testing.T) {
 	}
 	if _, err := h.chat.Restore(ctx, "主人", justDue); err == nil {
 		t.Error("彻底删了的不该恢复得了")
+	}
+	if deleted, err := h.chat.Deleted(ctx, "主人"); err != nil || len(deleted) != 0 {
+		t.Errorf("恢复了的、彻底删了的都不列：%+v %v", deleted, err)
 	}
 	if page, err = h.book.Page(ctx, "主人"); err != nil || len(page.Removed) != 0 {
 		t.Errorf("去掉的应空了：%+v %v", page.Removed, err)

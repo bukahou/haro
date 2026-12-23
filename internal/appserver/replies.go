@@ -43,6 +43,9 @@ func (p problemReply) VisitReplaceProfileResponse(w http.ResponseWriter) error {
 func (p problemReply) VisitSearchPlacesResponse(w http.ResponseWriter) error   { return p.write(w) }
 func (p problemReply) VisitUpdateMeResponse(w http.ResponseWriter) error       { return p.write(w) }
 
+func (p problemReply) VisitListDeletedConversationsResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
 func (p problemReply) VisitListConversationsResponse(w http.ResponseWriter) error  { return p.write(w) }
 func (p problemReply) VisitCreateConversationResponse(w http.ResponseWriter) error { return p.write(w) }
 func (p problemReply) VisitDeleteConversationResponse(w http.ResponseWriter) error { return p.write(w) }

@@ -49,6 +49,7 @@ type Chat interface {
 	Search(ctx context.Context, person, query string) ([]conversationstore.FoundTurn, error)
 	Stop(ctx context.Context, person, thread, turnID string) error
 	Threads(ctx context.Context, person string) ([]conversationstore.Thread, error)
+	Deleted(ctx context.Context, person string) ([]chat.DeletedThread, error)
 	Create(ctx context.Context, person string, incognito bool, tier brain.AnswerTier) (conversationstore.Thread, error)
 	// Thread 是一条对话；SetTier 定它以后用哪一档
 	Thread(ctx context.Context, person, thread string) (conversationstore.Thread, error)
@@ -72,6 +73,32 @@ func conversationOf(thread conversationstore.Thread) appapi.Conversation {
 	conversation := appapi.Conversation{Tier: &tier, ConversationId: thread.ID, Kind: appapi.Chat, Incognito: thread.Incognito,
 		Title: optional(thread.Title), LastText: optional(brain.WithoutEmotionTags(thread.LastText)), UpdatedAt: &updated}
 	return conversation
+}
+
+// ListDeletedConversations 实现 appapi.StrictServerInterface。
+func (s *Server) ListDeletedConversations(ctx context.Context, _ appapi.ListDeletedConversationsRequestObject) (appapi.ListDeletedConversationsResponseObject, error) {
+	account, denied := s.me(ctx)
+	if denied != nil {
+		return *denied, nil
+	}
+	if s.opts.Chat == nil {
+		return s.notImplemented(ctx), nil
+	}
+	deleted, err := s.opts.Chat.Deleted(ctx, account.OwnerPerson)
+	if err != nil {
+		return s.internalError(ctx, "读删掉的对话", err), nil
+	}
+	language := s.languageOf(ctx)
+	out := appapi.ListDeletedConversations200JSONResponse{Conversations: []appapi.DeletedConversation{},
+		Note: s.texts.say(language, "memory.removed.note", map[string]string{"count": strconv.Itoa(s.opts.KeepRemovedDays)})}
+	for _, thread := range deleted {
+		one := appapi.DeletedConversation{ConversationId: thread.ID, Title: optional(thread.Title), Incognito: thread.Incognito, DeletedAt: *thread.DeletedAt, RestorableUntil: moment(thread.Until)}
+		if !thread.Until.IsZero() {
+			one.UntilNote = optional(s.texts.say(language, "change.until", map[string]string{"date": s.opts.Phrases.TimeText(language, dayOf(thread.Until), dayOf(thread.Until).AddDate(0, 0, 1), true)}))
+		}
+		out.Conversations = append(out.Conversations, one)
+	}
+	return out, nil
 }
 
 // ListConversations 实现 appapi.StrictServerInterface：语音那条在最前。

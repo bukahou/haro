@@ -372,7 +372,11 @@
     "voiceBanner": "终端上说的都在这一条里；在这里打字也接着这一条。",
     "more": "更多",
     "deleteTitle": "删除这条对话？",
-    "deleteBody": "「{title}」会从列表里去掉。",
+    "deleteBody": "「{title}」会从列表里去掉，只从它记下的背景也跟着去掉。能在「我的 → 最近的改动 → 删掉的对话」里找回，过了期限就彻底删掉。",
+    "deletedTitle": "删掉的对话",
+    "deletedNone": "没有删掉的对话",
+    "deletedAt": "{time} 删的",
+    "restore": "找回",
     "deleted": "删掉了",
     "undo": "撤销",
     "card": {
@@ -449,6 +453,7 @@
     "hint": "日程、提醒、要办的、账目、固定支出、记住的事、盯着的：加了、改了、删了什么都在这里。弄错了可以撤销，删掉的可以找回。",
     "all": "全部",
     "deleted": "删掉的",
+    "deletedConversations": "删掉的对话",
     "anyKind": "都看",
     "kinds": {
       "event": "日程",
@@ -523,6 +528,7 @@
     "foldRecent": "收起来",
     "openRecent": "看这几条",
     "recentCount": "{count} 条，都看过了",
+    "recentUnseen": "有 {count} 条还没看过",
     "openRemoved": "看去掉的 {count} 条",
     "foldRemoved": "收起来",
     "searchPlaceholder": "在 haro 记得的里面搜",

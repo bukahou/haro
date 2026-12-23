@@ -186,8 +186,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	if kit.memory != nil {
 		options.Memory = kit.memory
 	}
+	options.KeepRemovedDays = int(settings.KeepRemoved() / (24 * time.Hour))
 	if kit.memoryBook != nil {
-		options.MemoryBook, options.KeepRemovedDays = kit.memoryBook, int(settings.KeepRemoved()/(24*time.Hour))
+		options.MemoryBook = kit.memoryBook
 	}
 	if assembled.backstory != nil {
 		options.Backstory = assembled.backstory

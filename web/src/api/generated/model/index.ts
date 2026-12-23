@@ -96,6 +96,8 @@ export * from './conversationUpdate';
 export * from './country';
 export * from './createdInvite';
 export * from './decideConfirmationParams';
+export * from './deletedConversation';
+export * from './deletedConversations';
 export * from './deleteEventParams';
 export * from './editScopeParameter';
 export * from './errorCode';

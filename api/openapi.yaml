@@ -632,6 +632,22 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/conversations/deleted:
+    get:
+      tags: [conversations]
+      operationId: listDeletedConversations
+      summary: 删掉了、还能恢复的对话（0.37.0）；恢复用 restoreConversation
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 最近删的在前，最多 100 条
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeletedConversations'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/v1/conversations/{conversationId}:
     parameters:
       - $ref: '#/components/parameters/ConversationId'
@@ -7002,6 +7018,41 @@ components:
           description: 这条对话用哪一档回答（0.31.0）；语音那条总是 daily
           allOf:
             - $ref: '#/components/schemas/AnswerTier'
+    DeletedConversations:
+      type: object
+      required: [note, conversations]
+      properties:
+        note:
+          type: string
+          description: 写好的一句（「30 天内能找回，之后彻底删掉」），直接显示
+        conversations:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeletedConversation'
+    DeletedConversation:
+      type: object
+      required: [conversation_id, title, incognito, deleted_at, restorable_until, until_note]
+      properties:
+        conversation_id:
+          type: string
+        title:
+          type: string
+          nullable: true
+          description: 同 `Conversation.title`；null = 还没起标题
+        incognito:
+          type: boolean
+        deleted_at:
+          type: string
+          format: date-time
+        restorable_until:
+          type: string
+          format: date-time
+          nullable: true
+          description: 到什么时候彻底删；null = 一直留着
+        until_note:
+          type: string
+          nullable: true
+          description: 写好的（「1月22日前能找回」），直接显示
     ConversationCreate:
       type: object
       properties:

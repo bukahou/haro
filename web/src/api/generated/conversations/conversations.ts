@@ -33,6 +33,7 @@ import type {
   ConversationCreate,
   ConversationUpdate,
   DecideConfirmationParams,
+  DeletedConversations,
   FoundTurn,
   ListAnswerTiersParams,
   ListTurnVersionsParams,
@@ -88,6 +89,17 @@ export const listAnswerTiers = (
       return apiRequest<AnswerTierList>(
       {url: `/api/v1/answer-tiers`, method: 'GET',
         params
+    },
+      );
+    }
+  /**
+ * @summary 删掉了、还能恢复的对话（0.37.0）；恢复用 restoreConversation
+ */
+export const listDeletedConversations = (
+
+ ) => {
+      return apiRequest<DeletedConversations>(
+      {url: `/api/v1/conversations/deleted`, method: 'GET'
     },
       );
     }
@@ -335,6 +347,7 @@ export const searchTurns = (
   export type ListConversationsResult = NonNullable<Awaited<ReturnType<typeof listConversations>>>
 export type CreateConversationResult = NonNullable<Awaited<ReturnType<typeof createConversation>>>
 export type ListAnswerTiersResult = NonNullable<Awaited<ReturnType<typeof listAnswerTiers>>>
+export type ListDeletedConversationsResult = NonNullable<Awaited<ReturnType<typeof listDeletedConversations>>>
 export type UpdateConversationResult = NonNullable<Awaited<ReturnType<typeof updateConversation>>>
 export type DeleteConversationResult = NonNullable<Awaited<ReturnType<typeof deleteConversation>>>
 export type RestoreConversationResult = NonNullable<Awaited<ReturnType<typeof restoreConversation>>>

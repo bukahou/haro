@@ -616,6 +616,31 @@ func (s *Service) Threads(ctx context.Context, person string) ([]conversationsto
 	return s.store.Threads(ctx, person, false)
 }
 
+// maxDeletedThreads：删掉了的一次最多列几条。定值
+const maxDeletedThreads = 100
+
+// DeletedThread 是删掉了、还能恢复的一条对话；Until 是什么时候彻底删（零值 = 一直留着）。
+type DeletedThread struct {
+	conversationstore.Thread
+	Until time.Time
+}
+
+// Deleted 是删掉了、还能恢复的对话，最近删的在前。
+func (s *Service) Deleted(ctx context.Context, person string) ([]DeletedThread, error) {
+	threads, err := s.store.Threads(ctx, person, true)
+	if err != nil {
+		return nil, err
+	}
+	var deleted []DeletedThread
+	for _, thread := range threads {
+		if thread.DeletedAt != nil && !s.kept.Expired(*thread.DeletedAt) {
+			deleted = append(deleted, DeletedThread{Thread: thread, Until: s.kept.Until(*thread.DeletedAt)})
+		}
+	}
+	slices.SortFunc(deleted, func(a, b DeletedThread) int { return b.DeletedAt.Compare(*a.DeletedAt) })
+	return deleted[:min(len(deleted), maxDeletedThreads)], nil
+}
+
 // SetTier 定这条对话以后用哪一档。语音那条固定平常的（ErrVoiceThread）；选难题时核对是不是管理员、开没开（*brain.TierError）。
 func (s *Service) SetTier(ctx context.Context, person, thread string, tier brain.AnswerTier) (conversationstore.Thread, error) {
 	if thread == brain.VoiceThread {
