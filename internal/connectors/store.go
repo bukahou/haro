@@ -369,11 +369,23 @@ func (c storedClient) expired(now time.Time) bool {
 	return !c.ExpiresAt.IsZero() && !now.Before(c.ExpiresAt)
 }
 
+const clientColumns = `client_id, client_secret, auth_style, expires_at`
+
+// oauthClient 是在这个授权服务器登记过、新接入用的那个客户端。
 func (s *store) oauthClient(ctx context.Context, issuer, redirect string) (storedClient, bool, error) {
+	return scanClient(s.db.QueryRowContext(ctx, `SELECT `+clientColumns+` FROM oauth_clients WHERE issuer = ? AND redirect_uri = ?`, issuer, redirect))
+}
+
+// oauthClientByID 是编号为 clientID 的那个客户端（新接入用的，或者被换下来、还有连接器在用的）。
+func (s *store) oauthClientByID(ctx context.Context, issuer, redirect, clientID string) (storedClient, bool, error) {
+	return scanClient(s.db.QueryRowContext(ctx, `SELECT `+clientColumns+` FROM oauth_clients WHERE issuer = ?1 AND redirect_uri = ?2 AND client_id = ?3
+		UNION ALL SELECT `+clientColumns+` FROM replaced_oauth_clients WHERE issuer = ?1 AND redirect_uri = ?2 AND client_id = ?3`, issuer, redirect, clientID))
+}
+
+func scanClient(row *sql.Row) (storedClient, bool, error) {
 	var client storedClient
 	var expires sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT client_id, client_secret, auth_style, expires_at FROM oauth_clients WHERE issuer = ? AND redirect_uri = ?`,
-		issuer, redirect).Scan(&client.ClientID, &client.Secret, &client.AuthStyle, &expires)
+	err := row.Scan(&client.ClientID, &client.Secret, &client.AuthStyle, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedClient{}, false, nil
 	}
@@ -383,19 +395,46 @@ func (s *store) oauthClient(ctx context.Context, issuer, redirect string) (store
 	return client, err == nil, err
 }
 
+// replacedClientKept 是换下来的客户端没有连接器用了以后再留多久：正在接入的（授权信息还没存进库）可能刚拿到它。
+const replacedClientKept = time.Hour
+
+// saveOAuthClient 存下刚登记的客户端，之后新接入的都用它；原来那个换下来留着（已经接好的连接器接着用），顺带删掉早就没人用的。
 func (s *store) saveOAuthClient(ctx context.Context, issuer, redirect string, client storedClient, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
 	expires := sql.NullInt64{Int64: client.ExpiresAt.Unix(), Valid: !client.ExpiresAt.IsZero()}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO oauth_clients (issuer, redirect_uri, client_id, client_secret, auth_style, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (issuer, redirect_uri) DO UPDATE SET client_id = excluded.client_id,
-		client_secret = excluded.client_secret, auth_style = excluded.auth_style, created_at = excluded.created_at, expires_at = excluded.expires_at`,
-		issuer, redirect, client.ClientID, client.Secret, client.AuthStyle, at.Unix(), expires)
-	return err
+	for _, statement := range []struct {
+		query     string
+		arguments []any
+	}{
+		{`INSERT OR REPLACE INTO replaced_oauth_clients (issuer, redirect_uri, client_id, client_secret, auth_style, created_at, expires_at, replaced_at)
+			SELECT issuer, redirect_uri, client_id, client_secret, auth_style, created_at, expires_at, ? FROM oauth_clients
+			WHERE issuer = ? AND redirect_uri = ? AND client_id <> ?`, []any{at.Unix(), issuer, redirect, client.ClientID}},
+		{`INSERT OR REPLACE INTO oauth_clients (issuer, redirect_uri, client_id, client_secret, auth_style, created_at, expires_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, []any{issuer, redirect, client.ClientID, client.Secret, client.AuthStyle, at.Unix(), expires}},
+		{`DELETE FROM replaced_oauth_clients WHERE issuer = ? AND redirect_uri = ? AND client_id = ?`, []any{issuer, redirect, client.ClientID}},
+		{`DELETE FROM replaced_oauth_clients WHERE replaced_at < ? AND client_id NOT IN
+			(SELECT coalesce(json_extract(auth, '$.client_id'), '') FROM connectors UNION SELECT coalesce(json_extract(auth, '$.client_id'), '') FROM oauth_flows)`,
+			[]any{at.Add(-replacedClientKept).Unix()}},
+	} {
+		if _, err := tx.ExecContext(ctx, statement.query, statement.arguments...); err != nil {
+			return fmt.Errorf("存登记的客户端: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
-// forgetOAuthClient 删掉对方不认了的客户端（已经换成别的编号时不动）。
+// forgetOAuthClient 删掉对方不认了的客户端；同一家的别的登记不动。
 func (s *store) forgetOAuthClient(ctx context.Context, issuer, redirect, clientID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM oauth_clients WHERE issuer = ? AND redirect_uri = ? AND client_id = ?`, issuer, redirect, clientID)
-	return err
+	for _, table := range []string{"oauth_clients", "replaced_oauth_clients"} {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE issuer = ? AND redirect_uri = ? AND client_id = ?`, issuer, redirect, clientID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // --- 进行中的授权

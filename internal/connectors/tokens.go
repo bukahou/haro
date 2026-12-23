@@ -55,7 +55,7 @@ func (s *Service) storedToken(ctx context.Context, connectorID string) (*oauth2.
 // tokenKeeper 管一个连接器的令牌，实现 MCP SDK 的 auth.OAuthHandler（每个请求带上令牌；服务回 401 时来换一次，SDK 把请求重发一次）。
 //
 //   - 快过期时、服务回 401 时用刷新令牌换新的，换来的先存进库再用。几处同时来换只换一次：排着队，轮到时已经换过的直接用新的。
-//   - 对方一时出错（连不上、5xx）：令牌留着，下次再换。明说刷新令牌不行了（invalid_grant）、登记的客户端没了、存着的解不开、换来的新令牌
+//   - 对方一时出错（连不上、5xx）：令牌留着，下次再换。明说刷新令牌不行了（invalid_grant）、不收这个客户端、存着的解不开、换来的新令牌
 //     服务也不认：标成「授权过期」，交回 errAuthorizationExpired。
 //   - 存不下（库一时写不了）：先用着，之后每次用到、每分钟的检查、关闭时再存；连接闲置断开也不丢（按连接器留在 livePool 里）。
 //   - 写库前核对库里还是换之前的那一份：主人这时重新接入了的，改用新的授权，不盖掉它、也不把它标成过期。
@@ -159,11 +159,16 @@ func (k *tokenKeeper) renew(ctx context.Context) error {
 	case err == nil:
 	case oauthErrorCode(err) == "invalid_grant":
 		return k.end(ctx, "刷新令牌不能用了")
-	case k.connector.auth.Registration == registrationDynamic && clientRejected(err):
+	case refused(err) && k.connector.auth.Registration == registrationPreset: // 重新同意也没用：是服务端的配置
+		k.service.logger.Error("对方不认服务端配的客户端：核对它的编号和密钥", "connector", k.connector.ID, "service", k.connector.Title(), "err", tokenError(err))
+		return fmt.Errorf("%w：对方不认服务端配的客户端：%w", tools.ErrNotAuthorized, tokenError(err))
+	case clientGone(err) && k.connector.auth.Registration == registrationDynamic:
 		if err := k.service.store.forgetOAuthClient(ctx, k.connector.auth.Issuer, k.service.callbackURL, k.connector.auth.ClientID); err != nil {
 			k.service.logger.Error("删掉对方不认的客户端出错", "connector", k.connector.ID, "err", err)
 		}
 		return k.end(ctx, "对方不认动态登记的客户端了")
+	case refused(err):
+		return k.end(ctx, "对方不收这份授权了")
 	default:
 		return fmt.Errorf("%w：换令牌没成（多半是一时的）：%w", tools.ErrNotAuthorized, tokenError(err))
 	}
@@ -271,9 +276,12 @@ func oauthErrorCode(err error) string {
 	return ""
 }
 
-// clientRejected 判断授权服务器是不是不认这个客户端：invalid_client（没有这个客户端、密钥不对）、unauthorized_client（不许它这样用），
-// 或者只回了 401、没写错误码。
-func clientRejected(err error) bool {
+// clientGone 判断授权服务器是不是明说没有这个客户端了（invalid_client）。只有这一种才删登记、重新登记；别的说法不一定是客户端的问题。
+func clientGone(err error) bool { return oauthErrorCode(err) == "invalid_client" }
+
+// refused 判断授权服务器是不是不收这个客户端、这份授权：invalid_client、unauthorized_client（不许它这样用），或者只回了 401、没写错误码。
+// 再试也一样，要重新接入。
+func refused(err error) bool {
 	var retrieve *oauth2.RetrieveError
 	if !errors.As(err, &retrieve) {
 		return false

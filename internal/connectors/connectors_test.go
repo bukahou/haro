@@ -39,6 +39,7 @@ type fakeService struct {
 	issued        int    // 发过几个访问令牌
 	firstExpires  int    // 第一次换到的访问令牌几秒过期
 	refuseRefresh bool
+	bare401       bool // 授权码、刷新令牌不对时只回 401，不写错误码（不照规范的服务）
 	revoked       []string
 	resources     []string          // 换令牌时带的 resource
 	clientSecret  string            // 动态登记发出去的密钥
@@ -124,6 +125,10 @@ func newFakeService(t *testing.T) *fakeService {
 		f.tokenForms = append(f.tokenForms, r.Form)
 		f.secretsSeen = append(f.secretsSeen, r.Form.Get("client_secret"))
 		fail := func(code string) {
+			if f.bare401 {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": code})

@@ -36,11 +36,11 @@ func (s *Service) oauthConfig(ctx context.Context, connector Connector) (*oauth2
 		}
 		config.ClientID, config.ClientSecret = credentials.ClientID, credentials.ClientSecret
 	case registrationDynamic:
-		stored, ok, err := s.store.oauthClient(ctx, auth.Issuer, s.callbackURL)
+		stored, ok, err := s.store.oauthClientByID(ctx, auth.Issuer, s.callbackURL, auth.ClientID)
 		switch {
 		case err != nil:
 			return nil, err
-		case !ok || stored.ClientID != auth.ClientID || stored.expired(s.now()):
+		case !ok || stored.expired(s.now()):
 			return nil, errClientGone
 		}
 		if stored.Secret != nil {
@@ -121,7 +121,7 @@ func (s *Service) FinishAuthorization(ctx context.Context, query url.Values) Out
 func (s *Service) finish(ctx context.Context, connector Connector, state string, taken flow, query url.Values) Result {
 	log := s.logger.With("connector", connector.ID, "person", connector.Person, "service", connector.Title())
 	if code := query.Get("error"); code != "" { // OAuth 的错误码（RFC 6749 §4.1.2.1）
-		log.Warn("对方说没授权", "error", code)
+		log.Warn("对方说没授权", "error", firstRunes(code, 64))
 		if code != "access_denied" {
 			return ResultFailed
 		}
@@ -150,7 +150,7 @@ func (s *Service) finish(ctx context.Context, connector Connector, state string,
 		oauth2.SetAuthURLParam("resource", connector.auth.Resource))
 	if err != nil {
 		log.Warn("用授权码换令牌没成", "err", tokenError(err))
-		if connector.auth.Registration == registrationDynamic && clientRejected(err) { // 下次点接入时重新登记
+		if connector.auth.Registration == registrationDynamic && clientGone(err) { // 下次点接入时重新登记
 			if err := s.store.forgetOAuthClient(ctx, connector.auth.Issuer, s.callbackURL, connector.auth.ClientID); err != nil {
 				log.Error("删掉对方不认的客户端出错", "err", err)
 			}
@@ -184,7 +184,7 @@ func checkIssuer(iss string, auth authorization) error {
 	case auth.IssParameter && iss == "":
 		return errors.New("授权服务器声明会带 iss，回调里却没有")
 	case iss != "" && iss != auth.Issuer:
-		return fmt.Errorf("回调里的 iss %q 和授权服务器 %q 对不上", iss, auth.Issuer)
+		return fmt.Errorf("回调里的 iss %.200q 和授权服务器 %q 对不上", iss, auth.Issuer)
 	}
 	return nil
 }

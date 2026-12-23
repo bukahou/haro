@@ -52,6 +52,17 @@ func TestUpgradeKeepsConnectors(t *testing.T) {
 		VALUES ('g1', ?, 'gmail', 'Gmail', 'gmail', ?, 'connected', ?, ?, 1, 1, 1)`, caller, preset.URL, string(auth), sealer.seal(token, tokenPurpose("g1")))
 	run(insertTool, 0, "search", `{"properties":{"query":{"type":"string"}},"type":"object"}`, true)
 	run(insertTool, 1, "get_thread", `{"type":"object"}`, false)
+	// 动态登记过客户端的服务（自己填地址的）
+	const person = "丁"
+	secret := sealer.seal([]byte("configured"), clientSecretPurpose(fake.server.URL))
+	run(`INSERT INTO oauth_clients (issuer, redirect_uri, client_id, client_secret, auth_style, created_at) VALUES (?, ?, 'client-1', ?, ?, 1)`,
+		fake.server.URL, testCallback, secret, oauth2.AuthStyleInParams)
+	dynamic, _ := json.Marshal(authorization{Issuer: fake.server.URL, AuthURL: fake.server.URL + "/authorize", TokenURL: fake.server.URL + "/token",
+		Resource: preset.URL, Registration: registrationDynamic, ClientID: "client-1", AuthStyle: oauth2.AuthStyleInParams})
+	run(`INSERT INTO connectors (id, person, preset, name, prefix, url, status, auth, token, connected_at, created_at, updated_at)
+		VALUES ('d1', ?, '', 'Mail', 'mcp', ?, 'connected', ?, ?, 1, 1, 1)`, person, preset.URL, string(dynamic), sealer.seal(token, tokenPurpose("d1")))
+	run(`INSERT INTO connector_tools (connector_id, position, name, title, description, read_only, requires_confirmation, parameters, enabled)
+		VALUES ('d1', 0, 'search', '', '说明', 1, 0, '{"properties":{"query":{"type":"string"}},"type":"object"}', 1)`)
 	verifier := oauth2.GenerateVerifier()
 	run(`INSERT INTO oauth_flows (state, connector_id, verifier, client, expires_at) VALUES ('web.old', 'g1', ?, 'web', ?)`,
 		sealer.seal([]byte(verifier), verifierPurpose("web.old")), time.Now().Add(time.Minute).Unix())
@@ -70,6 +81,17 @@ func TestUpgradeKeepsConnectors(t *testing.T) {
 	if text, err := service.CallFor(verified(t.Context()), caller, brain.ToolCall{Name: "gmail_search", Arguments: map[string]any{"query": "银行"}}); err != nil || text != "找到 2 封" || fake.refreshes != 1 {
 		t.Errorf("照旧能用：%q %v，刷新了 %d 次", text, err, fake.refreshes)
 	}
+	service.publicClient = fake.server.Client()
+	if _, err := service.CallFor(verified(t.Context()), person, searchCall); err != nil || fake.refreshes != 2 {
+		t.Errorf("以前登记的客户端照旧能刷新：%v，刷新了 %d 次", err, fake.refreshes)
+	}
+	if err := service.store.saveOAuthClient(t.Context(), fake.server.URL, testCallback, storedClient{ClientID: "client-2", AuthStyle: oauth2.AuthStyleInParams}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	fake.set(func() { fake.access = "gone" })
+	if _, err := service.CallFor(verified(t.Context()), person, searchCall); err != nil || fake.refreshes != 3 {
+		t.Errorf("登记被换下来以后照旧能刷新：%v，刷新了 %d 次", err, fake.refreshes)
+	}
 	fake.challenge = oauth2.S256ChallengeFromVerifier(verifier)
 	if outcome := service.FinishAuthorization(t.Context(), url.Values{"code": {"code-1"}, "state": {"web.old"}}); outcome.Result != ResultConnected {
 		t.Errorf("升级时没走完的：%+v", outcome)
@@ -81,7 +103,21 @@ func TestUpgradeKeepsConnectors(t *testing.T) {
 	if db, err = sqliteschema.Open(t.Context(), path, before, options); err != nil { // 退回旧版
 		t.Fatalf("旧版打不开：%v", err)
 	}
-	defer db.Close()
 	run(insertTool, 9, "extra", `{"type":"object"}`, false)
-	run(`INSERT INTO oauth_clients (issuer, redirect_uri, client_id, client_secret, auth_style, created_at) VALUES ('i', 'r', 'c', NULL, 1, 1)`)
+	// 旧版存登记的写法：新的一家、已经有的一家都写得进
+	for _, issuer := range []string{"https://new.example", fake.server.URL} {
+		run(`INSERT INTO oauth_clients (issuer, redirect_uri, client_id, client_secret, auth_style, created_at)
+			VALUES (?, ?, 'client-3', NULL, 1, 1) ON CONFLICT (issuer, redirect_uri) DO UPDATE SET client_id = excluded.client_id,
+			client_secret = excluded.client_secret, auth_style = excluded.auth_style, created_at = excluded.created_at`, issuer, testCallback)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if service, err = Open(t.Context(), Options{DB: path, Key: key, CallbackURL: testCallback, Logger: quiet}); err != nil { // 再升上来
+		t.Fatalf("退回以后再升级：%v", err)
+	}
+	defer service.Close()
+	if connectors, err := service.List(t.Context(), person); err != nil || len(connectors) != 1 || connectors[0].Tools[0].Issue != "" {
+		t.Errorf("退回以后再升级：%+v %v", connectors, err)
+	}
 }

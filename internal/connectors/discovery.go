@@ -209,7 +209,7 @@ func (s *Service) dynamicClient(ctx context.Context, client *http.Client, metada
 
 // stillRegistered 判断存着的客户端还能不能用。对方清掉了登记时，去同意的那一页只对主人显示出错、不跳回来（RFC 6749 §4.1.2.1），haro 收不到
 // 消息，所以先问换令牌的地址：拿一个随便写的授权码去换，它要先认客户端（§5.2），不认就回 invalid_client；认得的回 invalid_grant。
-// 别的回答（一时出错、连不上）看不出来，照旧用存着的。
+// 别的回答（一时出错、连不上、只回 401 不写原因）看不出来，照旧用存着的。
 func (s *Service) stillRegistered(ctx context.Context, client *http.Client, metadata *oauthex.AuthServerMeta, stored storedClient) bool {
 	auth := authorization{Issuer: metadata.Issuer, AuthURL: metadata.AuthorizationEndpoint, TokenURL: metadata.TokenEndpoint,
 		Registration: registrationDynamic, ClientID: stored.ClientID, AuthStyle: stored.AuthStyle}
@@ -221,7 +221,7 @@ func (s *Service) stillRegistered(ctx context.Context, client *http.Client, meta
 		return true
 	}
 	_, err = config.Exchange(context.WithValue(ctx, oauth2.HTTPClient, client), "haro-check-"+rand.Text(), oauth2.VerifierOption(oauth2.GenerateVerifier()))
-	return !clientRejected(err)
+	return !clientGone(err)
 }
 
 // styleOf 是登记结果里的 token_endpoint_auth_method 对应的带法（RFC 7591 的默认是 client_secret_basic）。

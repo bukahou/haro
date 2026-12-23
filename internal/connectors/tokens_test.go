@@ -6,8 +6,11 @@ import (
 	"crypto/rand"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -198,6 +201,135 @@ func TestForgottenClientIsRegisteredAgain(t *testing.T) {
 	}
 }
 
+// connectAs 让 person 接好假服务上的 path，返回连接器。
+func connectAs(t *testing.T, service *Service, fake *fakeService, person string) Connector {
+	t.Helper()
+	connector, authorizeURL, err := service.Add(t.Context(), person, AddInput{AnyAddress: true, URL: fake.server.URL + "/mcp", Client: ClientWeb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome := agree(t, service, fake, authorizeURL); outcome.Result != ResultConnected {
+		t.Fatalf("%s 接入：%+v", person, outcome)
+	}
+	return connector
+}
+
+// 不照规范、只回 401 的授权服务器：别人接入时探一下，不把好好的登记当成没了；一个人的刷新令牌不行了，只有他自己要重新接入。
+func TestBare401DoesNotDropTheRegistration(t *testing.T) {
+	fake := newFakeService(t)
+	fake.bare401 = true
+	service := openTestService(t, fake, nil)
+	first, second := connectAs(t, service, fake, "甲"), connectAs(t, service, fake, "乙")
+	if fake.registered != 1 {
+		t.Errorf("登记了 %d 次", fake.registered)
+	}
+	fake.set(func() { fake.access, fake.refuseRefresh = "gone", true })
+	_, err := service.CallFor(verified(t.Context()), "甲", searchCall)
+	if reauthorize := (*ReauthorizeError)(nil); !errors.As(err, &reauthorize) || statusOf(t, service, first.ID) != StatusExpired {
+		t.Errorf("甲的刷新令牌不行了：%v，%s", err, statusOf(t, service, first.ID))
+	}
+	fake.set(func() { fake.refuseRefresh = false })
+	if _, err := service.CallFor(verified(t.Context()), "乙", searchCall); err != nil || statusOf(t, service, second.ID) != StatusConnected {
+		t.Errorf("乙的没坏：%v，%s", err, statusOf(t, service, second.ID))
+	}
+}
+
+// 同一家授权服务器可以有几个登记：新登记了一个以后，用着旧的那个的连接器照旧能刷新、能撤销；对方不认其中一个时，别的不受影响；
+// 没有连接器用了的，过一阵删掉。
+func TestReplacedRegistrationKeepsWorking(t *testing.T) {
+	fake := newFakeService(t)
+	fake.secretExpires = time.Now().Add(9 * time.Hour).Unix()
+	service := openTestService(t, fake, nil)
+	first := connectAs(t, service, fake, "甲")
+	register := func(at time.Duration) { // 直接再登记一个，不等旧的到期
+		t.Helper()
+		if err := service.store.saveOAuthClient(t.Context(), fake.server.URL, testCallback, storedClient{ClientID: "client-x", AuthStyle: oauth2.AuthStyleInParams}, time.Now().Add(at)); err != nil {
+			t.Fatal(err)
+		}
+		metadata, err := serverMetadata(t.Context(), fake.server.Client(), fake.server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.dynamicClient(t.Context(), fake.server.Client(), metadata); err != nil { // 对方没有 client-x：重新登记
+			t.Fatal(err)
+		}
+	}
+	register(0)
+	second := connectAs(t, service, fake, "乙")
+	if fake.registered != 2 || fake.clientID != "client-2" {
+		t.Fatalf("登记了 %d 次，乙用的 %s", fake.registered, fake.clientID)
+	}
+	fake.set(func() { fake.access = "gone" })
+	if _, err := service.CallFor(verified(t.Context()), "甲", searchCall); err != nil {
+		t.Errorf("甲用旧的登记刷新：%v", err)
+	}
+	fake.set(func() { fake.access = "gone"; delete(fake.clients, "client-1") })
+	if _, err := service.CallFor(verified(t.Context()), "甲", searchCall); err == nil || statusOf(t, service, first.ID) != StatusExpired {
+		t.Errorf("甲的登记对方不认了：%v，%s", err, statusOf(t, service, first.ID))
+	}
+	if _, err := service.CallFor(verified(t.Context()), "乙", searchCall); err != nil || statusOf(t, service, second.ID) != StatusConnected {
+		t.Errorf("乙的登记还在：%v，%s", err, statusOf(t, service, second.ID))
+	}
+	replaced := func() (ids []string) {
+		rows, err := service.store.db.Query(`SELECT client_id FROM replaced_oauth_clients ORDER BY client_id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			_ = rows.Scan(&id)
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	register(2 * replacedClientKept)
+	if left := replaced(); !slices.Equal(left, []string{"client-2", "client-x"}) {
+		t.Errorf("乙还用着的、刚换下来的留着：%v", left)
+	}
+	if err := service.Remove(t.Context(), "乙", second.ID); err != nil || !slices.Contains(fake.revoked, "refresh-1") {
+		t.Errorf("用旧的登记撤销：%v %v", err, fake.revoked)
+	}
+	register(5 * replacedClientKept)
+	if left := replaced(); slices.Contains(left, "client-2") {
+		t.Errorf("没人用了的：%v", left)
+	}
+}
+
+// 不是动态登记的客户端被对方拒绝：用公开身份的标成授权过期（页面上才有「重新接入」）；常用服务的是服务端没配对，重新同意没用，记成错误。
+func TestRefusedClientsThatWereNotRegistered(t *testing.T) {
+	for _, registration := range []registration{registrationMetadata, registrationPreset} {
+		t.Run(string(registration), func(t *testing.T) {
+			fake := newFakeService(t)
+			service := openTestService(t, fake, nil)
+			var logged bytes.Buffer
+			service.logger = slog.New(slog.NewTextHandler(&logged, nil))
+			connector := connectFake(t, service, fake)
+			stored, err := service.store.connector(t.Context(), "", connector.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored.auth.Registration = registration
+			if err := service.store.setAuthorization(t.Context(), connector.ID, stored.auth, service.now()); err != nil {
+				t.Fatal(err)
+			}
+			if registration == registrationPreset {
+				service.credentials[""] = Credentials{ClientID: "client-9", ClientSecret: "wrong"}
+			}
+			service.live.forget(connector.ID)
+			fake.set(func() { fake.access = "gone"; delete(fake.clients, "client-1") })
+			_, err = service.CallFor(verified(t.Context()), caller, searchCall)
+			want := StatusExpired
+			if registration == registrationPreset {
+				want = StatusConnected
+			}
+			if err == nil || statusOf(t, service, connector.ID) != want || strings.Contains(logged.String(), "level=ERROR") != (registration == registrationPreset) {
+				t.Errorf("%v，%s\n%s", err, statusOf(t, service, connector.ID), logged.String())
+			}
+		})
+	}
+}
+
 // 登记时说了密钥的期限：到期的不再用，重新登记。
 func TestExpiredClientSecretIsRegisteredAgain(t *testing.T) {
 	fake := newFakeService(t)
@@ -309,6 +441,21 @@ func TestSecretsStayOutOfErrorsAndLogs(t *testing.T) {
 	if _, _, err := service.Add(t.Context(), caller, AddInput{AnyAddress: true, URL: "https://127.0.0.1:1/PATH-KEY/mcp?key=QUERY-KEY", Client: ClientWeb}); !errors.Is(err, ErrUnreachable) ||
 		strings.Contains(err.Error()+logged.String(), "-KEY") {
 		t.Errorf("接不上：%v %s", err, logged.String())
+	}
+	// 要授权、找不到授权信息的：去找元数据的地址只带着路径，跳转以后的地址里只剩一节
+	refusing := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/.well-known/") {
+			http.Redirect(w, r, "https://127.0.0.1:1/v2/PATH-KEY-123", http.StatusFound)
+			return
+		}
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer refusing.Close()
+	service.publicClient = refusing.Client()
+	if _, _, err := service.Add(t.Context(), caller, AddInput{AnyAddress: true, URL: refusing.URL + "/mcp/PATH-KEY-123?team=5&key=QUERY%2DKEY", Client: ClientWeb}); err == nil ||
+		strings.Contains(err.Error()+logged.String(), "-KEY") || strings.Contains(err.Error(), "team=5") || !strings.Contains(err.Error(), "127.0.0.1") {
+		t.Errorf("找不到授权信息：%v %s", err, logged.String())
 	}
 	metadata := &oauthex.AuthServerMeta{Issuer: "https://as.example", RegistrationEndpoint: fake.server.URL + "/garbled"}
 	fake.garbled = `{"client_secret":"BODY-KEY",`
