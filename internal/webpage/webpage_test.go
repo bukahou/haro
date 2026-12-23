@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/text/encoding/japanese"
 
 	"github.com/bukahou/haro/internal/publicnet"
@@ -92,7 +93,7 @@ func TestContainer(t *testing.T) {
 	if list != " html body ul.news.top" || !page.Lines[1].Within(list) || page.Lines[3].Within(list) {
 		t.Errorf("共同在的那一块：%q", list)
 	}
-	if one := Container(paths(2)); one != " html body ul.news.top li#x3" {
+	if one := Container(paths(2)); one != " html body ul.news.top" {
 		t.Errorf("只有一行：%q", one)
 	}
 	if shared := Container(paths(0, 3)); shared != " html body" || Container(nil) != "" {
@@ -193,11 +194,13 @@ func (f failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, 
 // 这边的网络断了的，和网站连不上的分得开；一直不回的到时间就算连不上。
 func TestOfflineIsNotTheSitesFault(t *testing.T) {
 	for want, errs := range map[Problem][]error{
-		ProblemOffline:     {&net.DNSError{Err: "server misbehaving", IsTemporary: true}, &net.OpError{Op: "dial", Err: syscall.ENETUNREACH}},
+		ProblemOffline:     {&net.DNSError{Err: "server misbehaving", Name: "site.example", IsTemporary: true}, &net.OpError{Op: "dial", Err: syscall.ENETUNREACH}},
 		ProblemUnreachable: {&net.DNSError{Err: "no such host", IsNotFound: true}, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, context.DeadlineExceeded},
 	} {
 		for _, err := range errs {
-			if _, got := NewReaderWith(&http.Client{Transport: failing{err}}).Read(t.Context(), "https://site.example/"); problemOf(got) != want {
+			reader := NewReaderWith(&http.Client{Transport: failing{err}})
+			reader.resolver = names(t, map[string]dnsmessage.RCode{"example.": dnsmessage.RCodeServerFailure})
+			if _, got := reader.Read(t.Context(), "https://site.example/"); problemOf(got) != want {
 				t.Errorf("%v：%v，应是 %s", err, got, want)
 			}
 		}
@@ -208,5 +211,75 @@ func TestOfflineIsNotTheSitesFault(t *testing.T) {
 	defer cancel()
 	if _, err := NewReaderWith(server.Client()).Read(ctx, server.URL); problemOf(err) != ProblemUnreachable {
 		t.Errorf("一直不回：%v", err)
+	}
+}
+
+// 跳到别的网站时不说是从哪一页来的，也不带 cookie。
+func TestRedirectsTellNothing(t *testing.T) {
+	var got http.Header
+	_, err := readerOf(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/a" {
+			http.SetCookie(w, &http.Cookie{Name: "x", Value: "1"})
+			http.Redirect(w, r, "/b", http.StatusFound)
+			return
+		}
+		got = r.Header
+		_, _ = io.WriteString(w, "<p>到了</p>")
+	}).Read(t.Context(), "https://site.example/a?patient=1")
+	if err != nil || got.Get("Referer")+got.Get("Cookie") != "" || got.Get("User-Agent") != userAgent {
+		t.Errorf("%v %q", err, got)
+	}
+}
+
+// names 是假的域名服务器：照 answer 给的回，没写的说没有这个域名。
+func names(t *testing.T, answer map[string]dnsmessage.RCode) *net.Resolver {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	go func() {
+		buffer := make([]byte, 1500)
+		for {
+			n, from, err := conn.ReadFrom(buffer)
+			if err != nil {
+				return
+			}
+			var message dnsmessage.Message
+			if message.Unpack(buffer[:n]) != nil || len(message.Questions) != 1 {
+				continue
+			}
+			code, ok := answer[message.Questions[0].Name.String()]
+			if !ok {
+				code = dnsmessage.RCodeNameError
+			}
+			message.Response, message.RCode, message.Additionals = true, code, nil
+			packed, _ := message.Pack()
+			_, _ = conn.WriteTo(packed, from)
+		}
+	}()
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "udp", conn.LocalAddr().String())
+	}}
+}
+
+// 网站的域名服务器坏了，这边别的域名都查得到：是网站的事；什么都查不到的才是这边的网络。
+func TestBrokenNamesAreTheSitesFault(t *testing.T) {
+	const shop, zone = "shop.example.co.jp.", "co.jp."
+	for name, c := range map[string]struct {
+		answer map[string]dnsmessage.RCode
+		want   Problem
+	}{
+		"网站的坏了":  {map[string]dnsmessage.RCode{shop: dnsmessage.RCodeServerFailure}, ProblemUnreachable},
+		"什么都查不到": {map[string]dnsmessage.RCode{shop: dnsmessage.RCodeServerFailure, zone: dnsmessage.RCodeServerFailure}, ProblemOffline},
+		"没有这个域名": {nil, ProblemUnreachable},
+	} {
+		resolver := names(t, c.answer)
+		reader := NewReaderWith(&http.Client{Transport: &http.Transport{DialContext: (&net.Dialer{Resolver: resolver}).DialContext}})
+		reader.resolver = resolver
+		if _, err := reader.Read(t.Context(), "http://shop.example.co.jp/"); problemOf(err) != c.want {
+			t.Errorf("%s：%v，应是 %s", name, err, c.want)
+		}
 	}
 }
