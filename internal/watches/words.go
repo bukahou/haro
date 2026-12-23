@@ -99,16 +99,18 @@ func (w Words) ChangeLabel(language string, watch Watch, check Check) string {
 	return ""
 }
 
-// Change 是告诉他的那句：从上次告诉他的说到最新的。没有要说的（又变回去了）为空。count 是攒了几条新的；只能跟本人说的（邮箱）只说来了几封。
-func (w Words) Change(language string, watch Watch, count int) string {
+// Change 是告诉他的那句：从上次告诉他的说到最新的。没有要说的（又变回去了）为空。只能跟本人说的（邮箱）只说来了几封。
+func (w Words) Change(language string, watch Watch, unsaid Unsaid) string {
 	news := watch.news()
 	switch {
 	case news == ChangeNone:
 		return ""
 	case watch.Kind.OwnerOnly():
-		return w.say(language, brain.PhraseWatchToldMail, map[string]string{"what": watch.What, "count": strconv.Itoa(max(count, 1))})
-	case watch.Kind == KindTopic && count > 1:
-		return w.say(language, brain.PhraseWatchToldNews, map[string]string{"what": watch.What, "to": watch.Progress.Value, "count": strconv.Itoa(count)})
+		return w.say(language, brain.PhraseWatchToldMail, map[string]string{"what": watch.What, "count": strconv.Itoa(max(unsaid.Count, 1))})
+	case watch.Kind == KindTopic && unsaid.Count > 1:
+		return w.say(language, brain.PhraseWatchToldNews, map[string]string{"what": watch.What, "to": watch.Progress.Value, "count": strconv.Itoa(unsaid.Count)})
+	case news == ChangeValue && !watch.Progress.Changed.Wanted: // 他要的那次过去了，现在又不是了
+		return w.say(language, brain.PhraseWatchToldPassed, map[string]string{"what": watch.What, "wanted": unsaid.Latest, "to": watch.Progress.Value})
 	}
 	return w.say(language, brain.PhraseWatchTold+string(news), map[string]string{"what": watch.What, "from": watch.Progress.Baseline,
 		"to": w.Value(language, watch, watch.Progress.Value)})

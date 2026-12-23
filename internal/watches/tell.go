@@ -18,7 +18,7 @@ import (
 //
 //   - 说过「马上告诉我」的（TellNow）：每次有他要的变化都说，说出来。
 //   - 别的：同一件一天最多告诉一次。今天告诉过、又变了的先记着（App 里点开那一件看得到），到第二天、安静时段过了，合成一条，从上次告诉的说到最新的；
-//     又变回上次告诉的那样了就不说（话题、邮箱来的每一条都是新的，没有变回去的事）。
+//     又变回上次告诉的那样了就不说（话题、邮箱来的每一条都是新的，没有变回去的事）；说之前又变成他不要的样子了的（降到过 9,500，又涨回去了），两样都说。
 //   - 邮箱的（Kind.OwnerOnly）：家里最多响一声；告诉他的那句只说来了几封，发件人、标题都不写 —— 主对话里谁问起来都说不出内容，要看过这一件
 //     （list_watches，认出本人才给）才知道；App 里另外给（ToldLines）。
 //   - 停下来（到期、连着几次读不到）：告诉一次，只放 App。
@@ -79,6 +79,9 @@ func (s *Service) tellChange(w Watch, done func(func(*Progress), int64)) {
 			p.Unsaid = 0
 		}
 		p.Baseline, p.ToldAt = said.Progress.Value, s.moment()
+		if w.anyDay() {
+			p.Memo = withTold(p.Memo, daysIn(said.Progress.Value))
+		}
 	}
 	if s.opts.Reach.Posted(w.Person, message.ID) {
 		s.looking.Go(func() { done(told, w.Progress.Unsaid) })
@@ -95,7 +98,7 @@ func (s *Service) tellChange(w Watch, done func(func(*Progress), int64)) {
 	s.opts.Reach.Tell(brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: w.Person, Language: w.Language, Outreach: message, OwnerOnly: w.Kind.OwnerOnly(),
 		About: about, Note: about + "：下面这句是 haro 自己说出来的，不是在回答主人。",
 		Latest: func() (brain.AnnouncementLine, error) {
-			latest, count, err := s.latest(w.ID)
+			latest, unsaid, err := s.latest(w.ID)
 			if errors.Is(err, ErrNotFound) { // 删了
 				return brain.AnnouncementLine{}, nil
 			}
@@ -103,7 +106,7 @@ func (s *Service) tellChange(w Watch, done func(func(*Progress), int64)) {
 				return brain.AnnouncementLine{}, err
 			}
 			said = latest
-			return brain.AnnouncementLine{Text: s.words.Change(latest.Language, latest, count), Language: latest.Language,
+			return brain.AnnouncementLine{Text: s.words.Change(latest.Language, latest, unsaid), Language: latest.Language,
 				FromOutside: latest.Kind.Outside() && !latest.Kind.OwnerOnly() || latest.FromOutside}, nil
 		},
 		Done: func(outcome brain.AnnouncementOutcome) {
@@ -137,15 +140,21 @@ func (s *Service) tellStopped(w Watch, done func(func(*Progress), int64)) {
 // recordTimeout：告诉他前后读写库最多等多久。定值
 const recordTimeout = 10 * time.Second
 
-// latest 是这一件现在的样子，和从上次告诉他以后有几条他要的新的。
-func (s *Service) latest(id int64) (w Watch, count int, err error) {
+// Unsaid 是从上次告诉他以后他要的变化：一共几条，最新的那条看到的是什么（Check.Value）。
+type Unsaid struct {
+	Count  int
+	Latest string
+}
+
+// latest 是这一件现在的样子，和还没告诉他的。
+func (s *Service) latest(id int64) (w Watch, unsaid Unsaid, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 	defer cancel()
 	if w, err = watchByID(ctx, s.store.db, id); err != nil {
-		return w, 0, err
+		return w, unsaid, err
 	}
-	count, err = s.store.unsaid(ctx, id, w.Progress.Unsaid)
-	return w, count, err
+	unsaid, err = s.store.unsaid(ctx, id, w.Progress.Unsaid)
+	return w, unsaid, err
 }
 
 // maxToldLines：一条消息里只在 App 给看的内容最多几行。定值
@@ -209,7 +218,7 @@ func (w Watch) news() Change {
 		}
 		_ = json.Unmarshal([]byte(p.Baseline), &before) // 还没告诉过、那时没有预报的是空的：当成不符合
 		switch {
-		case !w.Target.Weather.All && !now.Met, w.Target.Weather.All && now.Met == before.Met: // 说之前又不符合了、又和上次告诉的一样了
+		case w.anyDay() && !(now.Met && p.untold()), !w.anyDay() && now.Met == before.Met: // 说之前又不符合了、又和上次告诉的一样了
 			return ChangeNone
 		case now.Met:
 			return ChangeMet

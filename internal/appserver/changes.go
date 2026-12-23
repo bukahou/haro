@@ -337,7 +337,7 @@ var undoRefusals = []struct {
 	err  error
 	text string
 }{{changes.ErrChanged, "change.reason.changed"}, {changes.ErrUndone, "change.reason.undone"}, {changes.ErrNotUndone, "change.reason.not_undone"},
-	{changes.ErrExpired, "change.reason.expired"}, {changes.ErrPast, "change.reason.past"}}
+	{changes.ErrExpired, "change.reason.expired"}, {changes.ErrPast, "change.reason.past"}, {changes.ErrFull, "change.reason.full"}}
 
 // reason 是撤不了的原因；不是那几种的（问模块的时候出错了）是「现在撤不了」。
 func (w *changeWriter) reason(err error) string {

@@ -44,7 +44,9 @@ type Options struct {
 	Allow      func(ctx context.Context) error
 	OverBudget func(err error) bool
 	// Serves 判断这个人现在还给不给看：账号停用了、等着彻底删的不去看、不告诉，恢复了再接着；nil = 都看
-	Serves  func(ctx context.Context, person string) bool
+	Serves func(ctx context.Context, person string) bool
+	// Private 判断这个人盯的是什么写不写进日志：别的账号的不写（盯的网址、没看成的原因里可能有）；nil = 都写
+	Private func(person string) bool
 	Now     func() time.Time
 	SiteGap time.Duration // 同一个网站两次之间至少隔多久；零值 = defaultSiteGap
 	Retry   time.Duration // 库读不出来的隔多久再来；零值 = defaultRetry
@@ -69,6 +71,7 @@ type Service struct {
 	mu       sync.Mutex
 	busy     map[int64]bool       // 正在看的
 	telling  map[int64]bool       // 交给「找主人」的那一处、还没有结果的
+	alone    bool                 // 正在单独看一件上次没看完的：这会儿不看别的
 	siteNext map[string]time.Time // 每个网站最早什么时候能再去
 }
 
@@ -85,6 +88,9 @@ func NewService(store *Store, opts Options) *Service {
 	}
 	if opts.Serves == nil {
 		opts.Serves = func(context.Context, string) bool { return true }
+	}
+	if opts.Private == nil {
+		opts.Private = func(string) bool { return false }
 	}
 	if opts.OverBudget == nil {
 		opts.OverBudget = func(error) bool { return false }
@@ -181,6 +187,14 @@ type reading struct {
 // LookTimeout：看一次最多等多久（读网页加上问模型），建、改盯什么的时候要等这么久。定值：读网页最多 20 秒，问一次模型平常几秒
 const LookTimeout = time.Minute
 
+// forLog 标明 person 的内容写不写进日志。
+func (s *Service) forLog(ctx context.Context, person string) context.Context {
+	if s.opts.Private(person) {
+		return brain.WithPrivateLog(ctx)
+	}
+	return ctx
+}
+
 // look 去看一次。盯不了的返回 *UnwatchableError，别的错误是模型那边的。
 func (s *Service) look(ctx context.Context, w Watch) (reading, error) {
 	ctx, cancel := context.WithTimeout(brain.WithBillingPerson(ctx, w.Person), LookTimeout)
@@ -198,6 +212,7 @@ func (s *Service) look(ctx context.Context, w Watch) (reading, error) {
 
 // lookNow 是建、改的时候当场看的那一次：不怪这一件的换成 ErrBusy、ErrOverBudget。
 func (s *Service) lookNow(ctx context.Context, w Watch) (reading, error) {
+	ctx = s.forLog(ctx, w.Person)
 	seen, err := s.look(ctx, w)
 	if err == nil {
 		return seen, nil
@@ -226,6 +241,8 @@ func (s *Service) problemOf(err error) Problem {
 		return ProblemBudget
 	case isKnown:
 		return known.Problem
+	case errors.Is(err, brain.ErrAnswerRefused), errors.Is(err, brain.ErrTruncated), errors.Is(err, brain.ErrUnusableAnswer):
+		return ProblemUnanswered
 	}
 	return ProblemModel
 }
@@ -345,7 +362,7 @@ func (w Watch) TargetChanged(other Watch) bool { return !w.Target.same(other.Tar
 
 // reopened 是重开以后：停下来的、连着几次没看成的都不算了。
 func (p Progress) reopened() Progress {
-	p.Stopped, p.StoppedAt, p.StopUnsaid, p.HeldUntil, p.Failures, p.Problem = "", time.Time{}, false, time.Time{}, 0, ""
+	p.Stopped, p.StoppedAt, p.StopUnsaid, p.HeldUntil, p.Failures, p.Unfinished, p.Problem = "", time.Time{}, false, time.Time{}, 0, 0, ""
 	return p
 }
 

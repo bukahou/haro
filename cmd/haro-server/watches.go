@@ -56,7 +56,7 @@ func openWatches(ctx context.Context, settings config.ServerSettings, assembly a
 		OverBudget: func(err error) bool { return errors.Is(err, spending.ErrOverBudget) },
 		Serves: func(ctx context.Context, person string) bool {
 			return watchesServed(ctx, deps.accounts.store, person, logger)
-		}, Logger: logger})
+		}, Private: func(person string) bool { return accounts.BillingAccountOf(person) != "" }, Logger: logger})
 	kit.personData = append(kit.personData, accounts.NamedData{Name: dataWatches, Data: kit.watches})
 	return nil
 }

@@ -77,6 +77,13 @@ func (s *Service) tick(ctx context.Context) time.Duration {
 				}
 			case w.Progress.NextCheck.After(now):
 				until(earlier(w.Progress.NextCheck, w.Until))
+			case w.Progress.Unfinished >= MaxFailures:
+				if err := s.giveUp(ctx, w); err != nil {
+					s.logger.Warn("盯着的：没记下不看了，过一会儿再来", "id", w.ID, "err", err)
+					sleep = min(sleep, s.opts.Retry)
+				} else {
+					s.Wake()
+				}
 			default:
 				if wait := s.start(ctx, w, now); wait > 0 {
 					sleep = min(sleep, wait)
@@ -95,10 +102,14 @@ func (s *Service) tick(ctx context.Context) time.Duration {
 }
 
 // start 交出去看一次；这会儿轮不上的返回还要等多久（正在看的、名额满了的等看完了叫醒，返回 0）。
+//
+// 去看之前先在库里记一笔（beginLook）：有一页能把服务端弄停的话，起来以后不会马上又去看它，也认得出是它 —— 上次没看完的单独看（别的都看完了才去，
+// 看着它的时候不看别的），连着 MaxFailures 次都没看完的就算读不到。
 func (s *Service) start(ctx context.Context, w Watch, now time.Time) time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.busy[w.ID] || len(s.busy) >= maxAtOnce || ctx.Err() != nil {
+	suspect := w.Progress.Unfinished > 0
+	if s.busy[w.ID] || s.alone || len(s.busy) >= maxAtOnce || suspect && len(s.busy) > 0 || ctx.Err() != nil {
 		return 0
 	}
 	if site := webaddress.Site(w.Target.URL); site != "" {
@@ -112,38 +123,66 @@ func (s *Service) start(ctx context.Context, w Watch, now time.Time) time.Durati
 		}
 		s.siteNext[site] = now.Add(s.opts.SiteGap)
 	}
-	s.busy[w.ID] = true
+	s.busy[w.ID], s.alone = true, suspect
 	s.looking.Go(func() {
-		seen, err := s.look(ctx, w)
-		if ctx.Err() == nil { // 正在关：这一次不算，重启以后再看
-			s.keep(ctx, w, seen, err)
-		}
+		s.lookOnce(s.forLog(ctx, w.Person), w)
 		s.mu.Lock()
 		delete(s.busy, w.ID)
+		s.alone = s.alone && !suspect
 		s.mu.Unlock()
 		s.Wake()
 	})
 	return 0
 }
 
+// lookOnce 看一次、存下来。
+func (s *Service) lookOnce(ctx context.Context, w Watch) {
+	again := s.moment().Add(passingRetry)
+	if err := s.store.beginLook(ctx, w.ID, again); err != nil {
+		if ctx.Err() == nil && !errors.Is(err, ErrNotFound) { // ErrNotFound：刚停了、删了
+			s.logger.Error("盯着的：没记下要去看，先不看", "id", w.ID, "err", err)
+			s.pause(ctx)
+		}
+		return
+	}
+	seen, err := s.look(ctx, w)
+	if ctx.Err() == nil {
+		s.keep(ctx, w, seen, err)
+		return
+	}
+	late, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout) // 正在关：这一次不算，重启以后再看
+	defer cancel()
+	if err := s.store.cancelLook(late, w.ID, w.Progress, again); err != nil {
+		s.logger.Warn("盯着的：没记下这一次不算，重启以后晚一点再看", "id", w.ID, "err", err)
+	}
+}
+
+// pause 占着名额等一会儿：库写不进时，不接着一遍遍去看同一页。
+func (s *Service) pause(ctx context.Context) {
+	select {
+	case <-time.After(s.opts.Retry):
+	case <-ctx.Done():
+	}
+}
+
 // keep 存下看到的。看的这会儿主人停了、删了、换了要盯的，这一次不算。
 func (s *Service) keep(ctx context.Context, w Watch, seen reading, failure error) {
 	err := s.within(ctx, func(tx *sql.Tx) error {
 		stored, err := watchByID(ctx, tx, w.ID)
-		if errors.Is(err, ErrNotFound) || err == nil && (!stored.Active() || stored.differs(w)) {
+		switch {
+		case errors.Is(err, ErrNotFound):
 			return nil
-		}
-		if err != nil {
+		case err != nil:
 			return err
+		case !stored.Active() || stored.differs(w):
+			stored.Progress.Unfinished = 0
+			return saveProgress(ctx, tx, stored.ID, stored.Progress)
 		}
 		return s.settle(ctx, tx, &stored, seen, failure)
 	})
 	if err != nil && ctx.Err() == nil {
 		s.logger.Error("盯着的：看到的没存下来", "id", w.ID, "err", err)
-		select { // 占着名额等一会儿：库写不进时，不接着一遍遍去看同一页
-		case <-time.After(s.opts.Retry):
-		case <-ctx.Done():
-		}
+		s.pause(ctx)
 	}
 }
 
@@ -163,8 +202,12 @@ func (s *Service) within(ctx context.Context, run func(tx *sql.Tx) error) error 
 func (s *Service) settle(ctx context.Context, tx *sql.Tx, w *Watch, seen reading, failure error) error {
 	now := s.moment()
 	p := &w.Progress
+	p.Unfinished = 0
 	if failure != nil {
 		return s.settleFailure(ctx, tx, w, s.problemOf(failure), failure, now)
+	}
+	if w.anyDay() { // 看的这会儿刚告诉过他的也算
+		seen.memo = withTold(seen.memo, toldDays(p.Memo))
 	}
 	check := Check{At: now, Value: seen.value, Previous: seen.previous, Change: seen.change, Wanted: seen.wanted, Note: seen.note, Evidence: seen.evidence, URL: seen.url}
 	p.Failures, p.Problem, p.HeldUntil, p.Memo = 0, "", time.Time{}, seen.memo
@@ -190,6 +233,9 @@ func (s *Service) settle(ctx context.Context, tx *sql.Tx, w *Watch, seen reading
 	case seen.change != ChangeNone:
 		p.Changed = &check
 		if seen.wanted {
+			if seen.change == ChangeValue && p.Unsaid == 0 && sameText(seen.value, p.Baseline) { // 中间变成过他不要的样子（卖完了，又到货了）：从那时说起，不当成「又变回去了」
+				p.Baseline = seen.previous
+			}
 			p.Unsaid = check.ID
 		}
 	}
@@ -234,22 +280,45 @@ func (s *Service) settleFailure(ctx context.Context, tx *sql.Tx, w *Watch, probl
 
 // expire 记下盯到期了。
 func (s *Service) expire(ctx context.Context, w Watch) error {
-	err := s.within(ctx, func(tx *sql.Tx) error {
+	return s.whileActive(ctx, w, func(tx *sql.Tx, stored Watch) error {
+		if stored.Until.After(s.opts.Now()) {
+			return nil
+		}
+		s.logger.Info("盯到期了", "id", w.ID)
+		p := stored.Progress
+		p.Stopped, p.StoppedAt, p.StopUnsaid, p.NextCheck = StoppedExpired, s.moment(), true, time.Time{}
+		return saveProgress(ctx, tx, w.ID, p)
+	})
+}
+
+// giveUp 停掉连着几次都没看完的。
+func (s *Service) giveUp(ctx context.Context, w Watch) error {
+	return s.whileActive(ctx, w, func(tx *sql.Tx, stored Watch) error {
+		p, now := stored.Progress, s.moment()
+		if p.Unfinished < MaxFailures {
+			return nil
+		}
+		s.logger.Error("盯着的：连着几次看到一半服务端就停了，不再看它", "id", w.ID, "kind", w.Kind, "times", p.Unfinished)
+		if _, err := insertCheck(ctx, tx, w.ID, Check{At: now, URL: stored.Target.URL, Problem: ProblemUnfinished}, false); err != nil {
+			return err
+		}
+		p.Stopped, p.StoppedAt, p.StopUnsaid, p.NextCheck, p.Problem = StoppedUnreadable, now, true, time.Time{}, ProblemUnfinished
+		return saveProgress(ctx, tx, w.ID, p)
+	})
+}
+
+// whileActive 在一个事务里改还在盯的一件（没有了、停了的不动）。
+func (s *Service) whileActive(ctx context.Context, w Watch, change func(tx *sql.Tx, stored Watch) error) error {
+	return s.within(ctx, func(tx *sql.Tx) error {
 		stored, err := watchByID(ctx, tx, w.ID)
-		if errors.Is(err, ErrNotFound) || err == nil && (!stored.Active() || stored.Until.After(s.opts.Now())) {
+		if errors.Is(err, ErrNotFound) || err == nil && !stored.Active() {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		p := stored.Progress
-		p.Stopped, p.StoppedAt, p.StopUnsaid, p.NextCheck = StoppedExpired, s.moment(), true, time.Time{}
-		return saveProgress(ctx, tx, w.ID, p)
+		return change(tx, stored)
 	})
-	if err == nil {
-		s.logger.Info("盯到期了", "id", w.ID)
-	}
-	return err
 }
 
 // nextCheck 是 now 看过以后，下一次什么时候：从建的时候数起每隔 Every 一次（睡过头的那几次不补）；离现在太近的往后一次。

@@ -37,7 +37,7 @@ func (s *Store) Close() error { return s.db.Close() }
 
 const watchColumns = `w.id, w.person, w.kind, w.what, w.target, w.every_seconds, w.until_at, w.tell_now, w.paused, w.source, w.language, w.from_outside, w.created_at,
 	w.updated_at, w.stopped, w.stopped_at, w.stop_unsaid, w.held_until, w.next_check_at, w.failures, w.problem, w.memo, w.value, w.value_at, w.baseline, w.told_at,
-	w.unsaid_check, w.changed_check, `
+	w.unsaid_check, w.changed_check, w.unfinished, `
 
 const checkColumns = `c.id, c.at, c.value, c.previous, c.change, c.wanted, c.note, c.evidence, c.url, c.problem`
 
@@ -64,7 +64,7 @@ func queryWatches(ctx context.Context, db sqliteschema.Querier, where string, ar
 		p := &w.Progress
 		if err := rows.Scan(&w.ID, &w.Person, &w.Kind, &w.What, &target, &every, &until, &w.TellNow, &w.Paused, &w.Source, &w.Language, &w.FromOutside, &created,
 			&updated, &p.Stopped, &stoppedAt, &p.StopUnsaid, &held, &next, &p.Failures, &p.Problem, &p.Memo, &p.Value, &valueAt, &p.Baseline, &told, &p.Unsaid,
-			&changedID, &changed.ID, &changedAt, &changed.Value, &changed.Previous, &changed.Change, &changed.Wanted, &changed.Note, &changed.Evidence, &changed.URL,
+			&changedID, &p.Unfinished, &changed.ID, &changedAt, &changed.Value, &changed.Previous, &changed.Change, &changed.Wanted, &changed.Note, &changed.Evidence, &changed.URL,
 			&changed.Problem); err != nil {
 			return nil, fmt.Errorf("读盯着的: %w", err)
 		}
@@ -141,8 +141,21 @@ func saveProgress(ctx context.Context, tx *sql.Tx, id int64, p Progress) error {
 		changed = p.Changed.ID
 	}
 	return changedOne(tx.ExecContext(ctx, `UPDATE watches SET stopped = ?, stopped_at = ?, stop_unsaid = ?, held_until = ?, next_check_at = ?, failures = ?, problem = ?,
-		memo = ?, value = ?, value_at = ?, baseline = ?, told_at = ?, unsaid_check = ?, changed_check = ? WHERE id = ?`, p.Stopped, nullTime(p.StoppedAt), p.StopUnsaid,
-		nullTime(p.HeldUntil), nullTime(p.NextCheck), p.Failures, p.Problem, p.Memo, p.Value, nullTime(p.ValueAt), p.Baseline, nullTime(p.ToldAt), p.Unsaid, changed, id))
+		memo = ?, value = ?, value_at = ?, baseline = ?, told_at = ?, unsaid_check = ?, changed_check = ?, unfinished = ? WHERE id = ?`, p.Stopped, nullTime(p.StoppedAt), p.StopUnsaid,
+		nullTime(p.HeldUntil), nullTime(p.NextCheck), p.Failures, p.Problem, p.Memo, p.Value, nullTime(p.ValueAt), p.Baseline, nullTime(p.ToldAt), p.Unsaid, changed, p.Unfinished, id))
+}
+
+// beginLook 记下要去看这一件了：没看完就停了的，到 again 再看。这一件不在盯了的返回 ErrNotFound。
+func (s *Store) beginLook(ctx context.Context, id int64, again time.Time) error {
+	return changedOne(s.db.ExecContext(ctx, `UPDATE watches SET unfinished = unfinished + 1, next_check_at = ? WHERE id = ? AND deleted_at IS NULL AND paused = 0 AND stopped = ''`,
+		again.Unix(), id))
+}
+
+// cancelLook 是好好地关掉、没看完的：当没去看过（before 是去看之前的样子）。这会儿主人改过的不动。
+func (s *Store) cancelLook(ctx context.Context, id int64, before Progress, again time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE watches SET unfinished = ?, next_check_at = ? WHERE id = ? AND unfinished = ? AND next_check_at = ?`, before.Unfinished,
+		nullTime(before.NextCheck), id, before.Unfinished+1, again.Unix())
+	return err
 }
 
 // insertCheck 记下看了一次，返回编号。
@@ -179,10 +192,11 @@ func (s *Store) queryChecks(ctx context.Context, where string, args ...any) ([]C
 	return list, rows.Err()
 }
 
-// unsaid 是这一件从上次告诉他以后，有几条他要的新的（到 upTo 为止）。
-func (s *Store) unsaid(ctx context.Context, watch, upTo int64) (count int, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM watch_checks WHERE watch_id = ? AND id <= ? AND wanted = 1 AND told_with = 0`, watch, upTo).Scan(&count)
-	return count, err
+// unsaid 是这一件从上次告诉他以后他要的变化（到 upTo 为止，upTo 是最新的那条）。
+func (s *Store) unsaid(ctx context.Context, watch, upTo int64) (out Unsaid, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE((SELECT value FROM watch_checks WHERE id = ?2 AND watch_id = ?1), '')
+		FROM watch_checks WHERE watch_id = ?1 AND id <= ?2 AND wanted = 1 AND told_with = 0`, watch, upTo).Scan(&out.Count, &out.Latest)
+	return out, err
 }
 
 // markTold 记下到 upTo 为止的几条是一起告诉他的；with 是那条消息的编号里写的是哪一次（outreach.WatchMessage）。

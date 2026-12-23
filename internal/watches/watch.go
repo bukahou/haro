@@ -101,9 +101,13 @@ const (
 	ProblemLost    Problem = "lost"    // 页面打得开，上面找不到要盯的了
 	ProblemUnclear Problem = "unclear" // 看了，交回的依据在页面上对不上
 	ProblemModel   Problem = "model"   // 模型这会儿用不了
-	ProblemWeather Problem = "weather" // 天气没查到
-	ProblemNoHome  Problem = "no_home" // 没设家在哪
-	ProblemBudget  Problem = "budget"  // 今天盯着的钱用完了
+	// ProblemUnanswered：模型看了，答不成（不肯答、写到了上限、没照要求交回）：钱花了，再看多半也一样
+	ProblemUnanswered Problem = "unanswered"
+	// ProblemUnfinished：每次看到一半服务端就停了（见 Progress.Unfinished）
+	ProblemUnfinished Problem = "unfinished"
+	ProblemWeather    Problem = "weather" // 天气没查到
+	ProblemNoHome     Problem = "no_home" // 没设家在哪
+	ProblemBudget     Problem = "budget"  // 今天盯着的钱用完了
 	// 话题
 	ProblemSearch       Problem = "search"        // 这会儿搜不了
 	ProblemSearchesUsed Problem = "searches_used" // 今天的搜索次数用完了
@@ -120,14 +124,14 @@ const (
 
 // Problems 是全部的原因（给每种语言写字、测试对照用）。
 var Problems = []Problem{Problem(webpage.ProblemAddress), Problem(webpage.ProblemPrivate), Problem(webpage.ProblemUnreachable), Problem(webpage.ProblemOffline),
-	Problem(webpage.ProblemGone), Problem(webpage.ProblemRefused), Problem(webpage.ProblemNotText), Problem(webpage.ProblemTooLarge), Problem(webpage.ProblemEmpty),
-	ProblemLost, ProblemUnclear, ProblemModel, ProblemWeather, ProblemNoHome, ProblemBudget,
+	Problem(webpage.ProblemGone), Problem(webpage.ProblemRefused), Problem(webpage.ProblemNotText), Problem(webpage.ProblemTooLarge), Problem(webpage.ProblemEmpty), Problem(webpage.ProblemBusy),
+	ProblemLost, ProblemUnclear, ProblemModel, ProblemUnanswered, ProblemUnfinished, ProblemWeather, ProblemNoHome, ProblemBudget,
 	ProblemSearch, ProblemSearchesUsed, ProblemNoSearch, ProblemNoConnectors, ProblemMailbox, ProblemWithheld, ProblemNoMailbox, ProblemReconnect, ProblemMailTool, ProblemHomeOpen}
 
 // passing 是过一会儿多半就好、不怪这一件的几种：不算「连着几次读不到」。
 func (p Problem) passing() bool {
 	switch p {
-	case ProblemModel, ProblemWeather, ProblemBudget, ProblemSearch, ProblemSearchesUsed, ProblemMailbox, Problem(webpage.ProblemOffline):
+	case ProblemModel, ProblemWeather, ProblemBudget, ProblemSearch, ProblemSearchesUsed, ProblemMailbox, Problem(webpage.ProblemOffline), Problem(webpage.ProblemBusy):
 		return true
 	}
 	return false
@@ -227,9 +231,11 @@ type Progress struct {
 	HeldUntil  time.Time // 今天的钱用完了：到这时接着看
 	NextCheck  time.Time // 下一次什么时候看；停了的是零值
 	Failures   int       // 连着几次读不到
-	Problem    Problem   // 最近一次没看成的原因；最近一次看成了的为空
-	Memo       string    // 下次拿来比的（各种类自己的写法，JSON）；空 = 还没看成过、换了要盯的
-	Value      string    // 最近一次看到的（天气是 JSON，见 weatherReading）；空 = 还没看到过
+	// Unfinished 是连着几次开始看了、没看完服务端就停了：看之前先记一笔，看完（没看成也算）清掉。不为 0 的可能就是把它弄停的那一件
+	Unfinished int
+	Problem    Problem // 最近一次没看成的原因；最近一次看成了的为空
+	Memo       string  // 下次拿来比的（各种类自己的写法，JSON）；空 = 还没看成过、换了要盯的
+	Value      string  // 最近一次看到的（天气是 JSON，见 weatherReading）；空 = 还没看到过
 	ValueAt    time.Time
 	Baseline   string    // 上次告诉他时的值；没告诉过的是第一次看到的
 	ToldAt     time.Time // 上次告诉他有变化是什么时候
@@ -412,6 +418,9 @@ func checkDays(days int) error {
 
 // dayText 是一天的写法（YYYY-MM-DD），在 t 自己的时区。
 func dayText(t time.Time) string { return t.Format(time.DateOnly) }
+
+// anyDay 判断盯的是不是「有哪一天符合就算」的天气：每多一天说一次，说过的那天不再说。
+func (w Watch) anyDay() bool { return w.Target.Weather != nil && !w.Target.Weather.All }
 
 // weatherPlace 是盯的天气在哪；家里的是 nil。
 func (w Watch) weatherPlace() *weather.Place {

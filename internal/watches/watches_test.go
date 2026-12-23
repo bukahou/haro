@@ -47,6 +47,7 @@ type web struct {
 	mu    sync.Mutex
 	pages map[string]webpage.Page
 	down  map[string]webpage.Problem
+	fails map[string]error // 打不开、连错误一起写明的
 	reads []string
 	hold  chan struct{} // 不为 nil 时，等它关了才给
 }
@@ -54,7 +55,7 @@ type web struct {
 func (w *web) Read(ctx context.Context, address string) (webpage.Page, error) {
 	w.mu.Lock()
 	w.reads = append(w.reads, address)
-	page, problem, hold := w.pages[address], w.down[address], w.hold
+	page, problem, failure, hold := w.pages[address], w.down[address], w.fails[address], w.hold
 	w.mu.Unlock()
 	if hold != nil {
 		select {
@@ -62,6 +63,9 @@ func (w *web) Read(ctx context.Context, address string) (webpage.Page, error) {
 		case <-ctx.Done():
 			return webpage.Page{}, ctx.Err()
 		}
+	}
+	if failure != nil {
+		return webpage.Page{}, failure
 	}
 	if problem != "" {
 		return webpage.Page{}, &webpage.ReadError{Problem: problem, Err: errors.New("打不开")}
@@ -80,6 +84,12 @@ func (w *web) breakWith(address string, problem webpage.Problem) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.down[address] = problem
+}
+
+func (w *web) breakWithError(address string, failure error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.fails = map[string]error{address: failure}
 }
 
 func (w *web) count() int {
@@ -274,6 +284,7 @@ type desk struct {
 	serves    func(ctx context.Context, person string) bool
 	service   *Service
 	store     *Store
+	cancel    context.CancelFunc // 只叫它停，不等
 	stop      func()
 }
 
@@ -313,6 +324,7 @@ func (d *desk) start() {
 		Now: func() time.Time { return time.Unix(d.now.Load(), 0) }, SiteGap: -1, // 测试里钟是停着的
 		Retry: 10 * time.Millisecond, Logger: silent})
 	ctx, cancel := context.WithCancel(context.Background())
+	d.cancel = cancel
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); d.service.Run(ctx) }()
 	d.stop = sync.OnceFunc(func() {

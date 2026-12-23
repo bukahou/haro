@@ -90,7 +90,7 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 				if errors.Is(err, changes.ErrNotFound) {
 					return undoChangeOutput{}, errNoSuchChange
 				}
-				for _, reason := range []error{changes.ErrChanged, changes.ErrUndone, changes.ErrNotUndone, changes.ErrExpired, changes.ErrPast} {
+				for _, reason := range []error{changes.ErrChanged, changes.ErrUndone, changes.ErrNotUndone, changes.ErrExpired, changes.ErrPast, changes.ErrFull} {
 					if errors.Is(err, reason) {
 						return undoChangeOutput{Reason: reason.Error()}, nil
 					}

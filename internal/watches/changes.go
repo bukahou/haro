@@ -72,40 +72,41 @@ func (watchSubject) Current(ctx context.Context, tx *sql.Tx, id string) (*watchS
 	return stateOf(w), nil
 }
 
-// Check：删了的在彻底清掉以前找得回来。
-func (watchSubject) Check(ctx context.Context, tx *sql.Tx, id string, _ *watchState) (time.Time, error) {
+// Check：删了的在彻底清掉以前找得回来；写回去就又在盯了的，要还有名额。
+func (s watchSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *watchState) (time.Time, error) {
 	var deleted sql.NullInt64
 	err := tx.QueryRowContext(ctx, `SELECT deleted_at FROM watches WHERE id = ?`, id).Scan(&deleted)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, changes.ErrExpired
-	case err != nil || !deleted.Valid:
+	}
+	if err != nil {
 		return time.Time{}, err
 	}
-	return time.Unix(deleted.Int64, 0).UTC().Add(KeepDeleted), nil
+	var until time.Time
+	if deleted.Valid {
+		until = time.Unix(deleted.Int64, 0).UTC().Add(KeepDeleted)
+	}
+	if target == nil {
+		return until, nil
+	}
+	stored, err := oneWatch(queryWatches(ctx, tx, `w.id = ?`, id))
+	if err != nil {
+		return time.Time{}, err
+	}
+	if back := s.back(stored, *target); !back.Active() || stored.Active() && !deleted.Valid {
+		return until, nil
+	}
+	active, err := activeWatches(ctx, tx, stored.Person)
+	if err == nil && active >= MaxPerPerson {
+		err = changes.ErrFull
+	}
+	return until, err
 }
 
-// Write 写回某个样子。盯的不是原来那样了的，下次从头看；还在盯的马上看一次。
-func (s watchSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *watchState) error {
-	number, err := strconv.ParseInt(id, 10, 64)
-	if err != nil {
-		return fmt.Errorf("改动记录里盯着的编号 %q: %w", id, err)
-	}
+// back 是把 stored 写回 target 的样子。
+func (s watchSubject) back(stored Watch, target watchState) Watch {
 	now := s.now().UTC().Truncate(time.Second)
-	if target == nil {
-		if err = deleteWatch(ctx, tx, number, now); errors.Is(err, ErrNotFound) {
-			return changes.ErrExpired
-		}
-		return err
-	}
-	stored, err := oneWatch(queryWatches(ctx, tx, `w.id = ?`, number)) // 删了的也要
-	if errors.Is(err, ErrNotFound) {
-		return changes.ErrExpired
-	}
-	if err != nil {
-		return err
-	}
-	back := target.watch(number, stored.Person, now)
+	back := target.watch(stored.ID, stored.Person, now)
 	back.Progress = stored.Progress
 	if back.Progress.Stopped == StoppedExpired && back.Until.After(now) {
 		back.Progress = back.Progress.reopened()
@@ -117,6 +118,29 @@ func (s watchSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *
 	if back.Active() {
 		back.Progress.NextCheck = now
 	}
+	return back
+}
+
+// Write 写回某个样子。盯的不是原来那样了的，下次从头看；还在盯的马上看一次。
+func (s watchSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *watchState) error {
+	number, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return fmt.Errorf("改动记录里盯着的编号 %q: %w", id, err)
+	}
+	if target == nil {
+		if err = deleteWatch(ctx, tx, number, s.now().UTC().Truncate(time.Second)); errors.Is(err, ErrNotFound) {
+			return changes.ErrExpired
+		}
+		return err
+	}
+	stored, err := oneWatch(queryWatches(ctx, tx, `w.id = ?`, number)) // 删了的也要
+	if errors.Is(err, ErrNotFound) {
+		return changes.ErrExpired
+	}
+	if err != nil {
+		return err
+	}
+	back := s.back(stored, *target)
 	if err := saveSettings(ctx, tx, back); err != nil {
 		return err
 	}

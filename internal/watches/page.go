@@ -21,7 +21,10 @@ import (
 //   - 一个值（价格、有没有货、开没开始）：那几行的字和位置都还在，就是没变，页面上别处怎么变都不管。变了才把那一带的几行交给模型看。
 //   - 一串会多出来的东西（公告、招聘、新商品）：清单所在的那一块里没有没见过的行，就是没变，广告、推荐在别的块里的都不管。有没见过的才把它们交给模型看。
 //
-// 那几行、那一块在页面上都没有了（改版）：整页交给模型重新找一次；还是找不到的算没看成。
+// 位置里有编号、类名，有的网站每次打开都不一样：照原来的位置找不到时，再只按一层层的标签找一遍（webpage.Shape）。值要连同前后几行都一字没变才算没变
+// —— 打折时常常是原来的价格换个类名划掉、旁边多一行新的；清单认见过的行最多的那一块。
+//
+// 这样也找不到（改版）：整页交给模型重新找一次；还是找不到的算没看成。
 
 // Reader 读一页（webpage.Reader 实现）。
 type Reader interface {
@@ -48,6 +51,9 @@ type anchor struct {
 	Path  string `json:"path"`
 	At    int    `json:"at"`
 	Count int    `json:"count"`
+	// 位置只按标签比时用的：同样的标签、同样的字一共几行，和前后几行的摘要
+	Alike int    `json:"alike,omitempty"`
+	Near  string `json:"near,omitempty"`
 }
 
 // 给模型看多少、记多少（定值）。
@@ -55,7 +61,8 @@ const (
 	locateRunes  = 24000 // 第一次、改版以后：整页最多这么多字，再长的只给前面的
 	judgeLines   = 80    // 平常：变了的那一带最多这么多行
 	nearLines    = 3     // 值那一行的前后各给几行
-	maxKnown     = 3000  // 一串东西最多记着见过的这么多行，旧的先去掉
+	movedLines   = 10    // 只按标签找到的，前后多给几行：不知道是类名每次都变，还是真的改了版
+	maxKnown     = 3000  // 一串东西里，已经不在页面上的最多记着这么多行，旧的先去掉
 	evidenceRune = 200   // 依据那一行、给模型看的每一行最多这么多字
 	maxAnchors   = 5
 )
@@ -96,7 +103,7 @@ func (e pageEye) compare(ctx context.Context, w Watch, page webpage.Page) (readi
 	}
 	unchanged := reading{value: w.Progress.Value, memo: w.Progress.Memo}
 	if memo.Mode == modeEntries {
-		region := within(page.Lines, memo.Region)
+		region := memo.region(page.Lines)
 		fresh := memo.unknown(page.Lines, region)
 		switch {
 		case len(region) == 0:
@@ -118,7 +125,14 @@ func (e pageEye) compare(ctx context.Context, w Watch, page webpage.Page) (readi
 	if memo.standing(page.Lines) {
 		return unchanged, nil
 	}
-	around := memo.around(page.Lines)
+	around := memo.around(page.Lines, nearLines, func(a anchor, line webpage.Line) bool { return a.Path == line.Path })
+	if len(around) == 0 {
+		if memo.moved(page.Lines) {
+			return unchanged.remember(memo)
+		}
+		shapes := shapesOf(page.Lines)
+		around = memo.around(page.Lines, movedLines, func(a anchor, line webpage.Line) bool { return shapes[line.Path] == webpage.Shape(a.Path) })
+	}
 	if len(around) == 0 {
 		return e.relocate(ctx, w, page)
 	}
@@ -198,7 +212,7 @@ func (e pageEye) relocate(ctx context.Context, w Watch, page webpage.Page) (read
 	if memo.Mode == modeEntries { // 清单整个换了样子，哪些是新的说不清：从这次起重新数
 		return out, nil
 	}
-	verdict, err := e.verdict(ctx, w, page, memo.Mode, memo.around(page.Lines))
+	verdict, err := e.verdict(ctx, w, page, memo.Mode, memo.around(page.Lines, nearLines, func(a anchor, line webpage.Line) bool { return a.Path == line.Path }))
 	if err != nil || verdict.Outcome == OutcomeMissing || verdict.Outcome == OutcomeSame {
 		return out, err
 	}
@@ -252,12 +266,58 @@ func (m pageMemo) standing(lines []webpage.Line) bool {
 	return !slices.ContainsFunc(m.Anchors, func(a anchor) bool { return countLines(lines, a.Text, a.Path) != a.Count })
 }
 
-// around 是值所在的那一带：在页面结构里位置和原来一样的那几行（一张大表里有很多行时，离原来最近的先要），和它们的前后几行。都没有了的是空的。
-func (m pageMemo) around(lines []webpage.Line) []int {
+// moved 判断值所在的几行是不是只换了编号、类名：标签一层层一样，连同前后几行一个字没变，同样的字也没有多、没有少。是的话记下新的位置。
+func (m *pageMemo) moved(lines []webpage.Line) bool {
+	shapes, now := shapesOf(lines), slices.Clone(m.Anchors)
+	for k, a := range m.Anchors {
+		shape, found, alike := webpage.Shape(a.Path), -1, 0
+		for i, line := range lines {
+			if line.Text != a.Text || shapes[line.Path] != shape {
+				continue
+			}
+			alike++
+			if nearOf(lines, i) == a.Near && (found < 0 || max(i-a.At, a.At-i) < max(found-a.At, a.At-found)) {
+				found = i
+			}
+		}
+		if found < 0 || alike != a.Alike {
+			return false
+		}
+		now[k] = anchorAt(lines, found)
+	}
+	m.Anchors = now
+	return true
+}
+
+// region 是清单在页面的哪一块（第几行）。照原来的位置没有的，在标签一层层一样的几块里认见过的行最多的那一块，记下它的位置；都没见过的是空的。
+func (m *pageMemo) region(lines []webpage.Line) []int {
+	if at := within(lines, m.Region); len(at) > 0 {
+		return at
+	}
+	known, shape, depth := setOf(m.Known), webpage.Shape(m.Region), webpage.Depth(m.Region)
+	seen, best := map[string]int{}, ""
+	for _, line := range lines {
+		container, ok := line.Outer(depth)
+		if !ok || !known[digestOf(line.Text)] || webpage.Shape(container) != shape {
+			continue
+		}
+		if seen[container]++; seen[container] > seen[best] {
+			best = container
+		}
+	}
+	if best == "" {
+		return nil
+	}
+	m.Region = best
+	return within(lines, best)
+}
+
+// around 是值所在的那一带：和原来是同一处（same）的那几行（一张大表里有很多行时，离原来最近的先要），和它们的前后各 near 行。都没有了的是空的。
+func (m pageMemo) around(lines []webpage.Line, near int, same func(a anchor, line webpage.Line) bool) []int {
 	distance := map[int]int{} // 位置一样的是哪几行，离原来多远
 	for i, line := range lines {
 		for _, a := range m.Anchors {
-			if away := max(i-a.At, a.At-i); a.Path == line.Path {
+			if away := max(i-a.At, a.At-i); same(a, line) {
 				if known, ok := distance[i]; !ok || away < known {
 					distance[i] = away
 				}
@@ -265,24 +325,21 @@ func (m pageMemo) around(lines []webpage.Line) []int {
 		}
 	}
 	closest := slices.SortedFunc(maps.Keys(distance), func(a, b int) int { return cmp.Or(cmp.Compare(distance[a], distance[b]), cmp.Compare(a, b)) })
-	near := map[int]bool{}
+	shown := map[int]bool{}
 	for _, i := range closest {
-		if len(near) >= judgeLines {
+		if len(shown) >= judgeLines {
 			break
 		}
-		for j := max(0, i-nearLines); j <= min(len(lines)-1, i+nearLines); j++ {
-			near[j] = true
+		for j := max(0, i-near); j <= min(len(lines)-1, i+near); j++ {
+			shown[j] = true
 		}
 	}
-	return slices.Sorted(maps.Keys(near))
+	return slices.Sorted(maps.Keys(shown))
 }
 
 // unknown 是 region（第几行）里没见过的，最多 judgeLines 行。
 func (m pageMemo) unknown(lines []webpage.Line, region []int) []int {
-	known := map[string]bool{}
-	for _, digest := range m.Known {
-		known[digest] = true
-	}
+	known := setOf(m.Known)
 	var fresh []int
 	for _, i := range region {
 		if !known[digestOf(lines[i].Text)] && len(fresh) < judgeLines {
@@ -292,19 +349,26 @@ func (m pageMemo) unknown(lines []webpage.Line, region []int) []int {
 	return fresh
 }
 
-// learn 记下 region 里的行都见过了；太多时去掉最早记的。
+// learn 记下 region 里的行都见过了。现在还在上面的一条都不能忘（忘了就天天当成新的），已经不在的最多留 maxKnown 条，去掉最早记的。
 func (m *pageMemo) learn(lines []webpage.Line, region []int) {
-	known := map[string]bool{}
-	for _, digest := range m.Known {
-		known[digest] = true
-	}
+	here := map[string]bool{}
+	var now []string
 	for _, i := range region {
-		if digest := digestOf(lines[i].Text); !known[digest] {
-			known[digest] = true
-			m.Known = append(m.Known, digest)
+		if digest := digestOf(lines[i].Text); !here[digest] {
+			here[digest] = true
+			now = append(now, digest)
 		}
 	}
-	m.Known = m.Known[max(0, len(m.Known)-maxKnown):]
+	gone := slices.DeleteFunc(slices.Clone(m.Known), func(digest string) bool { return here[digest] })
+	m.Known = append(lastOf(gone, maxKnown), now...)
+}
+
+func setOf(items []string) map[string]bool {
+	set := make(map[string]bool, len(items))
+	for _, item := range items {
+		set[item] = true
+	}
+	return set
 }
 
 // remember 把下次拿来比的写进 r。
@@ -315,7 +379,34 @@ func (r reading) remember(memo any) (reading, error) {
 }
 
 func anchorAt(lines []webpage.Line, i int) anchor {
-	return anchor{Text: lines[i].Text, Path: lines[i].Path, At: i, Count: countLines(lines, lines[i].Text, lines[i].Path)}
+	at := anchor{Text: lines[i].Text, Path: lines[i].Path, At: i, Count: countLines(lines, lines[i].Text, lines[i].Path), Near: nearOf(lines, i)}
+	shape := webpage.Shape(at.Path)
+	for _, line := range lines {
+		if line.Text == at.Text && webpage.Shape(line.Path) == shape {
+			at.Alike++
+		}
+	}
+	return at
+}
+
+// nearOf 是第 i 行和它前后几行的摘要。
+func nearOf(lines []webpage.Line, i int) string {
+	var near strings.Builder
+	for _, line := range lines[max(0, i-nearLines):min(len(lines), i+nearLines+1)] {
+		near.WriteString(line.Text + "\n")
+	}
+	return digestOf(near.String())
+}
+
+// shapesOf 是每一行的位置只看标签的样子，按位置存（同一处的只算一遍）。
+func shapesOf(lines []webpage.Line) map[string]string {
+	shapes := map[string]string{}
+	for _, line := range lines {
+		if _, done := shapes[line.Path]; !done {
+			shapes[line.Path] = webpage.Shape(line.Path)
+		}
+	}
+	return shapes
 }
 
 func countLines(lines []webpage.Line, text, path string) (count int) {

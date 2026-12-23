@@ -148,7 +148,7 @@ type weatherReading struct {
 	Met  bool         `json:"met"`
 }
 
-// weatherMemo 是下次拿来比的：All 的只看上次符不符合，不然看哪几天符合、哪几天已经告诉过。
+// weatherMemo 是下次拿来比的：All 的只看上次符不符合，不然看哪几天符合、哪几天已经告诉过（Told，真的告诉了才记，见 withTold）。
 type weatherMemo struct {
 	Met  bool     `json:"met,omitempty"`
 	Days []string `json:"days,omitempty"`
@@ -238,7 +238,9 @@ func (t WeatherTarget) compare(days []weatherDay, whole bool, before Progress) (
 				out.change = ChangeUnmet
 			}
 		}
-		memo.Days, memo.Told = dates, append(memo.Told, fresh...)
+		if memo.Days = dates; first { // 建的时候看到的，那时就告诉他了
+			memo.Told = dates
+		}
 	}
 	value, err := json.Marshal(seen)
 	if err != nil {
@@ -247,6 +249,46 @@ func (t WeatherTarget) compare(days []weatherDay, whole bool, before Progress) (
 	next, err := json.Marshal(memo)
 	out.value, out.memo = string(value), string(next)
 	return out, err
+}
+
+// untold 是看到的值（weatherReading）里，有没有哪一天符合、还没告诉过他。
+func (p Progress) untold() bool {
+	var seen weatherReading
+	var memo weatherMemo
+	if json.Unmarshal([]byte(p.Value), &seen) != nil || json.Unmarshal([]byte(p.Memo), &memo) != nil {
+		return false
+	}
+	return slices.ContainsFunc(seen.Days, func(day weatherDay) bool { return !slices.Contains(memo.Told, day.Date) })
+}
+
+// withTold 在 memo 里记下 dates 这几天都告诉过他了。
+func withTold(memo string, dates []string) string {
+	var known weatherMemo
+	if json.Unmarshal([]byte(memo), &known) != nil {
+		return memo
+	}
+	known.Told = append(known.Told, slices.DeleteFunc(slices.Clone(dates), func(date string) bool { return slices.Contains(known.Told, date) })...)
+	data, err := json.Marshal(known)
+	if err != nil {
+		return memo
+	}
+	return string(data)
+}
+
+// toldDays 是 memo 里已经告诉过的几天；daysIn 是看到的值里写着的几天。
+func toldDays(memo string) []string {
+	var known weatherMemo
+	_ = json.Unmarshal([]byte(memo), &known) // 空的、坏了的：都没告诉过
+	return known.Told
+}
+
+func daysIn(value string) (dates []string) {
+	var seen weatherReading
+	_ = json.Unmarshal([]byte(value), &seen)
+	for _, day := range seen.Days {
+		dates = append(dates, day.Date)
+	}
+	return dates
 }
 
 // forecastFrom 是从哪一天起查得到 t 要看的第一天（家里的日子，00:00）。

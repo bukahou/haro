@@ -131,6 +131,7 @@ const (
 	PhraseWatchWeather = "watch_weather" // {place} {days} {match} {conditions}
 	// 有变化时怎么告诉他；在不在盯；多久看一次（{count} 小时）
 	// 盯话题、盯邮箱
+	PhraseWatchToldPassed  = "watch_told_passed"  // {what} {wanted} {to}：到过他要的那样，说之前又变了
 	PhraseWatchToldNews    = "watch_told_news"    // {what} {to} {count}：话题攒了几条新的
 	PhraseWatchToldMail    = "watch_told_mail"    // {what} {count}：来了几封信，不说内容
 	PhraseWatchTopic       = "watch_topic"        // {search}
@@ -244,7 +245,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseBriefingUmbrella, PhraseBriefingUmbrellaAmount, PhraseBriefingDegrees, PhraseBriefingHighLow, PhraseBriefingHigh, PhraseBriefingLow, PhraseBriefingWeatherUnknown,
 	PhraseWatchNoneMet, PhraseWatchFact, PhraseWatchDay, PhraseWatchHome, PhraseWatchAny, PhraseWatchAll, PhraseWatchWeather, PhraseWatchTellNow, PhraseWatchTellDaily,
 	PhraseWatchOn, PhraseWatchOff, PhraseWatchEveryHour, PhraseWatchEveryHours, PhraseWatchEveryDay, PhraseWatchStopped + "expired", PhraseWatchStopped + "unreadable",
-	PhraseWatchStopped + "blocked", PhraseWatchToldNews, PhraseWatchToldMail, PhraseWatchTopic, PhraseWatchMail, PhraseWatchMailFrom, PhraseWatchMailSubject, PhraseWatchMailWords,
+	PhraseWatchStopped + "blocked", PhraseWatchToldPassed, PhraseWatchToldNews, PhraseWatchToldMail, PhraseWatchTopic, PhraseWatchMail, PhraseWatchMailFrom, PhraseWatchMailSubject, PhraseWatchMailWords,
 	PhraseWatchQuoted, PhraseWatchOr, PhraseWatchLetter, PhraseWatchNoSubject, PhraseWatchWithheld,
 	PhraseBriefingLeft, PhraseBriefingUnconfirmed, PhraseBriefingLeftCount, PhraseBriefingReceipts, PhraseBriefingClosed, PhraseBriefingComing,
 	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone, PhraseTodoOpen, PhraseTodoDone, PhraseTodoNagTodayOne, PhraseTodoNagTodayMany,
