@@ -27,6 +27,7 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/todos"
 	"github.com/bukahou/haro/internal/tools"
@@ -94,7 +95,7 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 	t.Cleanup(func() { _ = kept.Close() })
 	f.todos = todos.NewService(kept, todos.Options{Location: time.Local, Logger: quietLogger, Phrases: phrases.Say, NagTimes: []time.Duration{9 * time.Hour, 20 * time.Hour}})
 	box, err := tools.NewToolbox(ctx, quietLogger, tools.CalendarTools(f.calendar, time.Local, quietLogger), tools.MemoryTools(f.memory, time.Local, quietLogger),
-		tools.TodoTools(f.todos, f.todos.NagClocks(), quietLogger), tools.ExpenseTools(f.expenses, pictures, cash, time.Local, quietLogger),
+		tools.TodoTools(f.todos, f.todos.NagClocks(quiethours.Hours{}), quietLogger), tools.ExpenseTools(f.expenses, pictures, cash, time.Local, quietLogger),
 		tools.ReminderTools(calendar.ReminderDesk{Calendar: f.calendar, Scheduler: scheduler}, quietLogger))
 	must(err)
 	t.Cleanup(box.Close)

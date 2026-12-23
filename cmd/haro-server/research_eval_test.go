@@ -282,7 +282,7 @@ func runResearchCase(shared researchShared, settings config.ServerSettings, arm 
 	finished := make(chan research.Task, 1)
 	runner.OnFinished(func(task research.Task) { finished <- task })
 	started := time.Now()
-	if _, _, err := runner.Start(ctx, speaker, testCase.Question, research.DepthNormal); err != nil {
+	if _, _, err := runner.Start(ctx, research.NewTask{Person: speaker, Question: testCase.Question, Depth: research.DepthNormal}); err != nil {
 		run.Error = err.Error()
 		return run
 	}

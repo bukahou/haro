@@ -13,6 +13,7 @@ import (
 
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/changeview"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/todos"
 )
 
@@ -36,7 +37,7 @@ type Todos interface {
 	DaysLeft(todo todos.Todo) int
 	Today() time.Time
 	Location() *time.Location
-	NagClocks() []time.Duration
+	NagClocks(quiet quiethours.Hours) []time.Duration
 	UpcomingNags(ctx context.Context, person string, until time.Time, language string) ([]todos.UpcomingNag, error)
 }
 
@@ -446,20 +447,22 @@ func (s *Server) todoCounts(ctx context.Context, person string) (open, today, ov
 	return len(list), today, overdue, err
 }
 
-// todoSettings 是 client-config 里的那一块；没开时为 nil。
+// defaultQuiet 是服务端默认的安静时段；没设的是零值。
+func (s *Server) defaultQuiet() quiethours.Hours {
+	quiet := s.opts.QuietHours
+	if quiet == nil {
+		return quiethours.Hours{}
+	}
+	return quiethours.Hours{Start: quiet.Start, End: quiet.End, Location: s.opts.Todos.Location()}
+}
+
+// todoSettings 是 client-config 里的那一块（服务端的默认）；没开时为 nil。
 func (s *Server) todoSettings(ctx context.Context) *appapi.TodoSettings {
 	if s.opts.Todos == nil {
 		return nil
 	}
-	settings := appapi.TodoSettings{TimeZone: s.opts.TimeZone, NagTimes: []string{}}
-	for _, clock := range s.opts.Todos.NagClocks() {
-		settings.NagTimes = append(settings.NagTimes, clockText(clock))
-	}
-	if len(settings.NagTimes) > 0 {
-		language := s.languageOf(ctx)
-		settings.NagNote = optional(s.texts.say(language, "todo.nag_note", map[string]string{"times": s.joined(language, settings.NagTimes),
-			"first": settings.NagTimes[0], "last": settings.NagTimes[len(settings.NagTimes)-1]}))
-	}
+	settings := appapi.TodoSettings{TimeZone: s.opts.TimeZone}
+	settings.NagTimes, settings.NagNote = s.nagTimes(s.languageOf(ctx), s.defaultQuiet())
 	return &settings
 }
 

@@ -14,7 +14,7 @@ import (
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
-	"github.com/bukahou/haro/internal/quiethours"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/tools"
 )
@@ -71,7 +71,14 @@ func (d *fakeDesk) AddCondition(ctx context.Context, person string, id int64, co
 	return task, nil
 }
 
-func (d *fakeDesk) Start(context.Context, string, string, research.Depth) (research.Task, int, error) {
+// alwaysChime：查完都响一声。
+type alwaysChime struct{}
+
+func (alwaysChime) PlanAt(string, outreach.Kind, outreach.Route, time.Time) outreach.Plan {
+	return outreach.Plan{Route: outreach.RouteChime}
+}
+
+func (d *fakeDesk) Start(context.Context, research.NewTask) (research.Task, int, error) {
 	return research.Task{}, 0, nil
 }
 
@@ -231,7 +238,7 @@ func TestResearchDepth(t *testing.T) {
 // 接着一个调查问：先取出它的结论和来源再请模型答（记成这一轮的一次工具往来）；重新回答时照样先取。没有的调查回 400，什么都不开始。
 func TestAskAboutResearch(t *testing.T) {
 	desk := newDesk(oldTasks())
-	box, err := tools.NewToolbox(t.Context(), quietLogger, tools.ResearchTools(desk, quiethours.Hours{}))
+	box, err := tools.NewToolbox(t.Context(), quietLogger, tools.ResearchTools(desk, alwaysChime{}))
 	if err != nil {
 		t.Fatal(err)
 	}

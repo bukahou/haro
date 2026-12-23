@@ -349,6 +349,15 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 		}{OverdueErasures: overdue, PendingAccounts: pending, PendingTerminals: terminals}
 	}
 	overview.Pending.Total, overview.Pending.Partial = s.pendingTotal(ctx, account)
+	if s.opts.Outreach != nil {
+		unseen, err := s.opts.Outreach.UnseenOutreach(ctx, account.OwnerPerson)
+		if err != nil {
+			return s.internalError(ctx, "数没看过的「找你」", err), nil
+		}
+		overview.Outreach = &struct {
+			Unseen int `json:"unseen"`
+		}{Unseen: unseen}
+	}
 	if s.opts.Todos != nil {
 		open, today, overdue, err := s.todoCounts(ctx, account.OwnerPerson)
 		if err != nil {

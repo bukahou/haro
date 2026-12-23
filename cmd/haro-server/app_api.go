@@ -184,6 +184,10 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	if sources := kit.appChangeSources(); len(sources) > 0 {
 		options.Changes = changes.NewBook(sources...)
 	}
+	options.OutreachSettings = kit.preferences
+	if deps.conversations != nil {
+		options.Outreach = deps.conversations
+	}
 	if quiet := settings.QuietHours; quiet.Start != quiet.End {
 		options.QuietHours = &appserver.QuietHours{Start: time.Duration(quiet.Start), End: time.Duration(quiet.End), TimeZone: config.TimeZoneName()}
 	}
