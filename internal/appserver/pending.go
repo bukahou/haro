@@ -300,10 +300,10 @@ func (r receiptsToHandle) list(ctx context.Context, account accounts.Account, li
 		if receipt.Status == expenses.StatusFailed || receipt.Draft == nil {
 			item.Detail = optional(r.s.texts.say(r.s.languageOf(ctx), "receipt_failure."+receipt.Failure, nil))
 		} else {
-			matches := r.s.receiptMatches(ctx, receipt)
-			notes := r.s.receiptNotes(ctx, receipt, matches)
+			matches, fixed := r.s.receiptMatches(ctx, receipt), r.s.receiptFixedCosts(ctx, receipt)
+			notes := r.s.receiptNotes(ctx, receipt, matches, fixed)
 			switch {
-			case len(matches) == 0 && receipt.Draft.Unsure():
+			case len(matches)+len(fixed) == 0 && receipt.Draft.Unsure():
 				item.Note = optional(r.s.pendingText(ctx, "receipt.unsure", nil))
 			case len(notes) > 0:
 				item.Note = &notes[0]

@@ -25,7 +25,7 @@
 import type { Money } from './money';
 
 /**
- * 正好写一样
+ * amount、expense_id、skip 正好写一样，另加是哪一次（due_on）
  */
 export interface FixedCostRecord {
   amount?: Money;
@@ -36,4 +36,6 @@ export interface FixedCostRecord {
   expense_id?: string;
   /** true = 这次没有 */
   skip?: boolean;
+  /** 哪一次（`FixedCostAsk.due_on`、`PendingTarget.due_on` 或 `FixedCost.next`，原样交回）；和现在的对不上回 409。不写 = 最近在等的那次，没有在等的是下一次 */
+  due_on?: string;
 }

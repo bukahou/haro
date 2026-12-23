@@ -37,10 +37,15 @@ func clearDraft() Draft {
 type matching struct {
 	calls atomic.Int32
 	say   func(call int, recorded []Expense) Matching
+	bill  func(asks []Ask) Matching // 有在等的固定支出时怎么说；nil = 照 say
 }
 
-func (m *matching) Match(_ context.Context, _ Draft, recorded []Expense) (Matching, error) {
-	return m.say(int(m.calls.Add(1)), recorded), nil
+func (m *matching) Match(_ context.Context, _ Draft, recorded []Expense, asks []Ask) (Matching, error) {
+	call := int(m.calls.Add(1))
+	if len(asks) > 0 && m.bill != nil {
+		return m.bill(asks), nil
+	}
+	return m.say(call, recorded), nil
 }
 
 func first(_ int, recorded []Expense) Matching { return Matching{Same: recorded[0].ID} }
@@ -517,10 +522,11 @@ func (m answering) StreamReply(_ context.Context, request brain.ChatRequest) ite
 func TestAgentMatcher(t *testing.T) {
 	spent := time.Date(2026, 12, 20, 3, 30, 0, 0, time.UTC)
 	recorded := []Expense{{ID: "a", Merchant: "午饭", SpentAt: spent, ReceiptID: ""}, {ID: "b", Merchant: "麺屋", SpentAt: spent, ReceiptID: "r"}}
+	asks := []Ask{{Fixed: FixedCost{ID: "f", Name: "电费", Note: "合同在她名下"}, Day: time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)}}
 	ask := func(calls ...brain.ToolCall) (Matching, brain.ChatRequest, error) {
 		var asked brain.ChatRequest
 		model := answering(func(request brain.ChatRequest) []brain.ToolCall { asked = request; return calls })
-		result, err := AgentMatcher{Agent: brain.Agent{Model: model, Instructions: "说明"}, Location: time.FixedZone("JST", 9*3600)}.Match(t.Context(), clearDraft(), recorded)
+		result, err := AgentMatcher{Agent: brain.Agent{Model: model, Instructions: "说明"}, Location: time.FixedZone("JST", 9*3600)}.Match(t.Context(), clearDraft(), recorded, asks)
 		return result, asked, err
 	}
 	verdict := func(arguments map[string]any) brain.ToolCall {
@@ -531,13 +537,17 @@ func TestAgentMatcher(t *testing.T) {
 		!strings.Contains(text, "口头说的") || !strings.Contains(text, "照另一张小票记的") || !strings.Contains(text, "味玉") {
 		t.Errorf("%+v %v\n%s", same, err, text)
 	}
-	if different, _, _ := ask(verdict(map[string]any{"verdict": "different"})); !slices.Equal(different.RuledOut, []string{"a", "b"}) || different.Same != "" {
+	if different, _, _ := ask(verdict(map[string]any{"verdict": "different"})); !slices.Equal(different.RuledOut, []string{"a", "b", "fixed:f"}) || different.Same != "" {
 		t.Errorf("都不是：%+v", different)
 	}
-	for _, unclear := range []map[string]any{{"verdict": "unsure", "number": 1}, {"verdict": "same", "number": 3}, {"verdict": "same"}, {"verdict": "也许"}} {
+	for _, unclear := range []map[string]any{{"verdict": "unsure", "number": 1}, {"verdict": "same", "number": 4}, {"verdict": "same"}, {"verdict": "也许"}} {
 		if got, _, err := ask(verdict(unclear)); err != nil || got.Same != "" || got.RuledOut != nil {
 			t.Errorf("%v：%+v %v", unclear, got, err)
 		}
+	}
+	bill, request, _ := ask(verdict(map[string]any{"verdict": "same", "number": 3}))
+	if text := request.Messages[1].Text; bill.Same != "fixed:f" || !strings.Contains(text, `3. "电费"，2026-12-27 该付的那次，说明 "合同在她名下"`) {
+		t.Errorf("固定支出的单据：%+v\n%s", bill, text)
 	}
 	if _, _, err := ask(); err == nil {
 		t.Error("没交回判断应报错")

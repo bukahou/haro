@@ -35,6 +35,7 @@ type Books interface {
 	Summarize(ctx context.Context, person string, month time.Time, currency string, converter money.Converter) (expenses.Summary, error)
 	OpenReceipts(ctx context.Context, person string) ([]expenses.Receipt, error)
 	AskingFixed(ctx context.Context, person string) ([]expenses.FixedCost, error)
+	Unrecorded(ctx context.Context, person string, month time.Time) ([]expenses.Unrecorded, error)
 	NoteMentioned(ctx context.Context, ids []string, day time.Time) error
 	Categories(ctx context.Context, person string) ([]expenses.Category, error)
 }
@@ -226,7 +227,11 @@ func (s *Service) statement(ctx context.Context, person, language string, today 
 	if err != nil {
 		return err
 	}
-	text, err := s.Words().Statement(language, summary, s.opts.CurrencyOf(ctx, person), s.opts.Rates, name, s.opts.Location)
+	unrecorded, err := s.opts.Books.Unrecorded(ctx, person, month)
+	if err != nil {
+		return err
+	}
+	text, err := s.Words().Statement(language, summary, unrecorded, s.opts.CurrencyOf(ctx, person), s.opts.Rates, name, s.opts.Location)
 	if err != nil {
 		return err
 	}
@@ -294,9 +299,9 @@ func (s *Service) overspending(ctx context.Context, person, language string, tod
 	var lines []string
 	for i, row := range over {
 		if overall && i == 0 {
-			lines = append(lines, s.Words().OverTotal(language, *found, row))
+			lines = append(lines, s.Words().OverTotal(language, *found, row, s.opts.Location))
 		} else {
-			lines = append(lines, s.Words().OverCategory(language, *found, row, name(row.Category)))
+			lines = append(lines, s.Words().OverCategory(language, *found, row, name(row.Category), s.opts.Location))
 		}
 	}
 	target := month

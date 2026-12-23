@@ -23,6 +23,7 @@
  * OpenAPI spec version: 0.36.0
  */
 import type { ExpenseCategory } from './expenseCategory';
+import type { ExpenseComparedItem } from './expenseComparedItem';
 import type { Money } from './money';
 
 export interface ExpenseComparedRow {
@@ -35,4 +36,6 @@ export interface ExpenseComparedRow {
   over: boolean;
   /** 写好的一句（「外食 18400 日元，前三个月同期一般是 11200 日元」） */
   note: string;
+  /** 这个月最大的几笔（最多三笔，多的在前；固定支出不在里面）。花多了的把它们列在下面，点了看那一笔 */
+  biggest: ExpenseComparedItem[];
 }

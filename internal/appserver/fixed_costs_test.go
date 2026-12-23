@@ -29,7 +29,7 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 	const path = "/api/v1/fixed-costs"
 	status, rent := f.owner(t, "POST", path, fmt.Sprintf(`{"name":"房租","category":"housing","payment_method":"银行转账","amount":{"amount":"80000","currency":"JPY"},"rrule":"FREQ=MONTHLY","start":%q}`, localDay(0)), "Accept-Language", "zh")
 	if status != 201 || rent["amount_label"] != "80000 日元" || rent["repeat_label"] != "每月" || rent["state"] != "active" || rent["state_label"] != "在记" ||
-		rent["next"] != localDay(0) || !strings.HasSuffix(fmt.Sprint(rent["next_label"]), "自动记") || rent["last"] != nil || rent["asking"] != nil || rent["can_pause"] != true || rent["can_resume"] != false {
+		rent["next"] != localDay(0) || !strings.HasSuffix(fmt.Sprint(rent["next_label"]), "自动记") || rent["last"] != nil || len(rent["asking"].([]any)) != 0 || rent["currency_symbol"] != "¥" || rent["can_pause"] != true || rent["can_resume"] != false {
 		t.Fatalf("%d %v", status, rent)
 	}
 	id := rent["fixed_cost_id"].(string)
@@ -41,7 +41,7 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 	}
 	month := time.Now().Format("2006-01")
 	entry := f.list(t, "/api/v1/expenses?month="+month, "zh")[0]
-	if entry["merchant"] != "房租" || entry["fixed_cost_id"] != id || entry["payment_method"] != "银行转账" {
+	if entry["merchant"] != "房租" || entry["fixed_cost_id"] != id || entry["payment_method"] != "银行转账" || !strings.HasPrefix(fmt.Sprint(entry["fixed_cost_note"]), "固定支出，") || !strings.HasSuffix(fmt.Sprint(entry["fixed_cost_note"]), "到日子自动记的") {
 		t.Errorf("自动记的那笔：%v", entry)
 	}
 	_, page := f.owner(t, "GET", "/api/v1/changes?kind=expense", "", "Accept-Language", "zh")
@@ -69,6 +69,13 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 
 	if status, body := f.owner(t, "PATCH", path+"/"+id, `{"amount":{"amount":"85000","currency":"JPY"},"clear_amount":true}`); status != 400 {
 		t.Errorf("自相矛盾：%d %v", status, body)
+	}
+	if status, body := f.owner(t, "POST", path, fmt.Sprintf(`{"name":" 房租","amount":{"amount":"80000","currency":"JPY"},"rrule":"FREQ=MONTHLY;BYMONTHDAY=%d","start":%q}`, time.Now().Day(), localDay(0)), "Accept-Language", "zh"); status != 409 ||
+		!strings.Contains(fmt.Sprint(body["detail"]), "已经有一样的了：「房租」，80000 日元，每月") {
+		t.Errorf("一样的不再加：%d %v", status, body)
+	}
+	if _, list := f.owner(t, "GET", path, "", "Accept-Language", "zh"); list["monthly_note"] != "一个月大约 80000 日元" && time.Now().Day() <= 28 {
+		t.Errorf("一个月合计：%v", list["monthly_note"])
 	}
 	if status, body := f.owner(t, "PATCH", path+"/"+id, `{"amount":{"amount":"85000","currency":"JPY"}}`, "Accept-Language", "zh"); status != 200 || body["amount_label"] != "85000 日元" {
 		t.Errorf("涨价：%d %v", status, body)
@@ -153,24 +160,34 @@ func TestAskingHowMuchOverHTTP(t *testing.T) {
 	}
 	kinds, item := pending()
 	target, _ := item["target"].(map[string]any)
-	if fmt.Sprint(kinds) != "[fixed_cost/电费]" || item["title"] != "固定支出：这次多少" || !strings.HasSuffix(fmt.Sprint(item["note"]), "这一次") || target["screen"] != "fixed_cost" || target["fixed_cost_id"] != power {
+	if fmt.Sprint(kinds) != "[fixed_cost/电费]" || item["title"] != "固定支出：这次多少" || !strings.HasSuffix(fmt.Sprint(item["note"]), "这一次") || target["screen"] != "fixed_cost" || target["fixed_cost_id"] != power ||
+		target["due_on"] != localDay(0) || target["currency"] != "JPY" || target["currency_symbol"] != "¥" {
 		t.Fatalf("等你处理：%v %v", kinds, item)
 	}
 	if _, me := f.owner(t, "GET", "/api/v1/me/overview", ""); fmt.Sprint(me["pending"].(map[string]any)["total"]) != "1" {
 		t.Errorf("总览里的件数：%v", me["pending"])
 	}
 	path := "/api/v1/fixed-costs/" + power
-	if status, body := f.owner(t, "POST", path+"/record", `{"amount":{"amount":"8123","currency":"JPY"}}`); status != 200 || body["asking"] != nil || body["last"] != localDay(0) {
+	if status, body := f.owner(t, "POST", path+"/record", fmt.Sprintf(`{"amount":{"amount":"8123","currency":"JPY"},"due_on":%q}`, target["due_on"])); status != 200 || len(body["asking"].([]any)) != 0 || body["last"] != localDay(0) {
 		t.Errorf("说了多少：%d %v", status, body)
+	}
+	for _, again := range []string{`{"amount":{"amount":"8123","currency":"JPY"},"due_on":%q}`, `{"skip":true,"due_on":%q}`} { // 清单放久了、连点两下：不记到下一次
+		if status, body := f.owner(t, "POST", path+"/record", fmt.Sprintf(again, target["due_on"]), "Accept-Language", "zh"); status != 409 || !strings.Contains(fmt.Sprint(body["detail"]), "已经答过了") {
+			t.Errorf("那一次答过了：%d %v", status, body)
+		}
+	}
+	if status, body := f.owner(t, "POST", path+"/record", `{"amount":{"amount":"9000","currency":"JPY"}}`, "Accept-Language", "zh"); status != 200 || body["next_amount"].(map[string]any)["amount"] != "9000" ||
+		!strings.HasSuffix(fmt.Sprint(body["next_label"]), "照你说的记 9000 日元") {
+		t.Errorf("还没到日子就说了：%d %v", status, body)
 	}
 	if kinds, _ := pending(); len(kinds) != 0 {
 		t.Errorf("说过了还列着：%v", kinds)
 	}
 	// 还没到的也能先说；再说一次又往后一次
-	if status, body := f.owner(t, "POST", path+"/record", `{"skip":true}`); status != 200 || body["asking"] != nil {
+	if status, body := f.owner(t, "POST", path+"/record", `{"skip":true}`); status != 200 || len(body["asking"].([]any)) != 0 || body["next_amount"] != nil {
 		t.Errorf("下次没有：%d %v", status, body)
 	}
-	for _, wrong := range []string{`{}`, `{"skip":false}`, `{"skip":true,"amount":{"amount":"1","currency":"JPY"}}`, `{"amount":{"amount":"0","currency":"JPY"}}`} {
+	for _, wrong := range []string{`{}`, `{"skip":false}`, `{"skip":true,"amount":{"amount":"1","currency":"JPY"}}`, `{"due_on":"2026-01-01"}`, `{"expense_id":"x","amount":{"amount":"1","currency":"JPY"}}`, `{"amount":{"amount":"0","currency":"JPY"}}`} {
 		if status, body := f.owner(t, "POST", path+"/record", wrong); status != 400 {
 			t.Errorf("%s：%d %v", wrong, status, body)
 		}
@@ -195,10 +212,10 @@ func TestAskingHowMuchOverHTTP(t *testing.T) {
 		t.Errorf("日子对不上：%d %v", status, body)
 	}
 	bill := paid(time.Now())
-	if status, body := f.owner(t, "POST", "/api/v1/fixed-costs/"+water+"/record", fmt.Sprintf(`{"expense_id":%q}`, bill)); status != 200 || body["asking"] != nil {
+	if status, body := f.owner(t, "POST", "/api/v1/fixed-costs/"+water+"/record", fmt.Sprintf(`{"expense_id":%q}`, bill)); status != 200 || len(body["asking"].([]any)) != 0 {
 		t.Errorf("认成同一笔：%d %v", status, body)
 	}
-	if _, entry := f.owner(t, "GET", "/api/v1/expenses/"+bill, ""); entry["fixed_cost_id"] != water || entry["merchant"] != "水道局" {
+	if _, entry := f.owner(t, "GET", "/api/v1/expenses/"+bill, ""); entry["fixed_cost_id"] != water || entry["merchant"] != "水道局" || !strings.HasSuffix(fmt.Sprint(entry["fixed_cost_note"]), "那一次的") {
 		t.Errorf("那笔账上：%v", entry)
 	}
 	if status, _ := f.owner(t, "PATCH", path, `{"paused":true}`); status != 200 {
@@ -206,6 +223,63 @@ func TestAskingHowMuchOverHTTP(t *testing.T) {
 	}
 	if status, body := f.owner(t, "POST", path+"/record", `{"skip":true}`, "Accept-Language", "zh"); status != 409 || !strings.Contains(fmt.Sprint(body["detail"]), "没有要记的那次") {
 		t.Errorf("停了的：%d %v", status, body)
+	}
+}
+
+// 没说的一次一条，各带是哪一次；交了账单、拿不准的让他选是哪一次，选了就算答过，撤销以后接着等。
+func TestUnansweredFixedCostsOverHTTP(t *testing.T) {
+	f := newChangesFixture(t, false)
+	earlier := localDay(-14)
+	f.shift.Store(int64(-14 * 24 * time.Hour))
+	status, power := f.owner(t, "POST", "/api/v1/fixed-costs", fmt.Sprintf(`{"name":"电费","currency":"USD","rrule":"FREQ=WEEKLY;INTERVAL=2","start":%q}`, earlier))
+	if status != 201 {
+		t.Fatal(status, power)
+	}
+	id := power["fixed_cost_id"].(string)
+	f.recordDue(t)
+	f.shift.Store(0)
+	f.recordDue(t)
+	pending := func() (days []string) {
+		t.Helper()
+		_, page := f.owner(t, "GET", "/api/v1/pending", "")
+		for _, item := range page["items"].([]any) {
+			if target := item.(map[string]any)["target"].(map[string]any); target["fixed_cost_id"] == id {
+				days = append(days, fmt.Sprint(target["due_on"], target["currency_symbol"]))
+			}
+		}
+		return days
+	}
+	if got := pending(); fmt.Sprint(got) != fmt.Sprintf("[%s$ %s$]", localDay(0), earlier) {
+		t.Errorf("一次一条，最近的在前：%v", got)
+	}
+	spent := time.Now()
+	yes := true
+	f.receipts.next.Store(&expenses.Draft{Merchant: "电力公司", SpentAt: &spent, Currency: "USD", Total: "81", ItemsIncludeTax: &yes, Items: []expenses.DraftItem{{Name: "electricity", Amount: "81"}}})
+	receipt := f.waitReceipt(t, f.hand(t, pngImage(t))["receipt_id"].(string))
+	matches := receipt["fixed_cost_matches"].([]any)
+	if receipt["status"] != "ready" || len(matches) != 2 || matches[0].(map[string]any)["due_on"] != localDay(0) || matches[0].(map[string]any)["fixed_cost_id"] != id {
+		t.Fatalf("拿不准的让他选：%v", receipt)
+	}
+	confirm := func(query string) (int, map[string]any) {
+		return f.owner(t, "POST", "/api/v1/receipts/"+receipt["receipt_id"].(string)+"/confirm?"+query, fmt.Sprintf(`{"merchant":"电力公司","spent_at":%q,"currency":"USD","total":"81"}`, spent.UTC().Format(time.RFC3339)), "Accept-Language", "zh")
+	}
+	if status, _ := confirm("merge_into=x&fixed_cost_id=" + id); status != 400 {
+		t.Errorf("只能选一样：%d", status)
+	}
+	if status, _ := confirm("fixed_cost_id=" + id + "&due_on=" + localDay(3)); status != 409 {
+		t.Errorf("没有那一次：%d", status)
+	}
+	status, filed := confirm("fixed_cost_id=" + id + "&due_on=" + localDay(0))
+	if status != 201 || filed["fixed_cost_id"] != id || len(pending()) != 1 {
+		t.Fatalf("选了就算答过：%d %v，还在等 %v", status, filed, pending())
+	}
+	_, done := f.owner(t, "GET", "/api/v1/receipts/"+receipt["receipt_id"].(string), "", "Accept-Language", "zh")
+	if !strings.HasPrefix(fmt.Sprint(done["title"]), "记上了，是固定支出「电费」") {
+		t.Errorf("小票上写着是哪一次的：%v", done["title"])
+	}
+	change := done["filing"].(map[string]any)["change"].(map[string]any)["change_id"].(string)
+	if status, _ := f.owner(t, "POST", "/api/v1/changes/"+change+"/undo", ""); status != 200 || len(pending()) != 2 {
+		t.Errorf("撤销以后接着等：%d %v", status, pending())
 	}
 }
 
@@ -309,7 +383,8 @@ func TestBudgetAndComparisonOverHTTP(t *testing.T) {
 		!strings.Contains(fmt.Sprint(comparison["note"]), "一般是 30000 日元") {
 		t.Errorf("和前三个月比：%v", this["comparison"])
 	}
-	if rows := comparison["categories"].([]any); len(rows) != 1 || rows[0].(map[string]any)["category"].(map[string]any)["key"] != "dining" {
+	if rows := comparison["categories"].([]any); len(rows) != 1 || rows[0].(map[string]any)["category"].(map[string]any)["key"] != "dining" ||
+		len(rows[0].(map[string]any)["biggest"].([]any)) == 0 || rows[0].(map[string]any)["biggest"].([]any)[0].(map[string]any)["expense_id"] == nil {
 		t.Errorf("按分类：%v", comparison["categories"])
 	}
 	before := month(first.AddDate(0, 0, -1))

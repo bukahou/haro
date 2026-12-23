@@ -98,6 +98,11 @@ const (
 	PhraseRepeatWeeklyOn = phraseRepeat + "weekly_on"
 	PhraseRepeatCount    = phraseRepeat + "count"
 	PhraseRepeatUntil    = phraseRepeat + "until"
+	// 每几个月（{count}）、每月的哪几天（{days}，一天是 {day} 号或者最后一天）
+	phraseRepeatEvery     = phraseRepeat + "every_" // 后面接 RepeatUnit
+	PhraseRepeatMonthDays = phraseRepeat + "month_days"
+	PhraseRepeatMonthDay  = phraseRepeat + "month_day"
+	PhraseRepeatMonthLast = phraseRepeat + "month_last"
 	// 提醒：不提醒、到点时、提前多久（{span}）；全天的当天、前一天、前几天（{days}）的几点（{time}）
 	PhraseNoAlert         = "alert_none"
 	PhraseAlertAtStart    = "alert_at_start"
@@ -228,6 +233,14 @@ const (
 	PhraseLedgerCompared      = "ledger_compared"
 	PhraseLedgerComparedTotal = "ledger_compared_total"
 	PhraseLedgerMissing       = "ledger_missing"
+	PhraseLedgerBiggestFew    = "ledger_biggest_few"          // {items}
+	PhraseLedgerItemOn        = "ledger_item_on"              // {day} {amount}：不写店名的
+	PhraseLedgerUnrecorded    = "ledger_unrecorded"           // {items}
+	PhraseLedgerMissedDays    = "ledger_unrecorded_days"      // {what} {days}
+	PhraseLedgerMissedMore    = "ledger_unrecorded_more"      // {what} {days} {count}
+	PhraseLedgerMonthly       = "ledger_monthly"              // {total}
+	PhraseLedgerMonthlyVaries = "ledger_monthly_varying"      // {total} {count}
+	PhraseLedgerOnlyVarying   = "ledger_monthly_only_varying" // {count}
 	PhraseLedgerBudgetNear    = "ledger_budget_near"
 	PhraseLedgerBudgetUsed    = "ledger_budget_used"
 	PhraseLedgerBudgetNote    = "ledger_budget_note"
@@ -253,6 +266,7 @@ const (
 	PhraseFixedNone           = "fixed_none"
 	PhraseFixedNextRecords    = "fixed_next_records"
 	PhraseFixedNextAsks       = "fixed_next_asks"
+	PhraseFixedNextSaid       = "fixed_next_said" // {day} {amount}
 	PhraseFixedAsking         = "fixed_asking"
 	PhraseFixedTwoMonths      = "fixed_two_months"
 	PhraseFixedThreeMonths    = "fixed_three_months"
@@ -280,6 +294,8 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseConfirmAction, PhraseConfirmActions, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
+	PhraseRepeatMonthDays, PhraseRepeatMonthDay, PhraseRepeatMonthLast, PhraseLedgerBiggestFew, PhraseLedgerItemOn, PhraseLedgerUnrecorded, PhraseLedgerMissedDays, PhraseLedgerMissedMore,
+	PhraseLedgerMonthly, PhraseLedgerMonthlyVaries, PhraseLedgerOnlyVarying, PhraseFixedNextSaid,
 	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
 	PhraseImportant, PhraseNotImportant, PhraseReachRoute + "speak", PhraseReachRoute + "chime", PhraseReachRoute + "app", PhraseQuietNone, PhraseBriefingOff,
 	PhraseBriefingHeading, PhraseBriefingRow, PhraseBriefingSeparator, PhraseBriefingMore, PhraseBriefingAloud, PhraseBriefingAloudRow, PhraseBriefingAllDay,
@@ -319,6 +335,9 @@ func numberedPhraseKeys() []string {
 	}
 	for _, unit := range []RepeatUnit{RepeatDaily, RepeatWeekly, RepeatMonthly, RepeatYearly, RepeatCustom} {
 		keys = append(keys, phraseRepeat+string(unit))
+		if unit != RepeatCustom {
+			keys = append(keys, phraseRepeatEvery+string(unit))
+		}
 	}
 	for day := range 7 {
 		keys = append(keys, phraseWeekday+strconv.Itoa(day))

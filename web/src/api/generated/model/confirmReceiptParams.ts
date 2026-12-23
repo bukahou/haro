@@ -31,4 +31,11 @@ export type ConfirmReceiptParams = {
    * @maxLength 64
    */
   merge_into?: string;
+  /**
+   * 是哪条固定支出的单据（`ReceiptFixedCostMatch.fixed_cost_id`，0.36.0），和 `due_on` 一起写：记上以后那一次就算答过了。不能和 `merge_into` 一起写；没有这一条回 404
+   * @maxLength 64
+   */
+  fixed_cost_id?: string;
+  /** 哪一次（`ReceiptFixedCostMatch.due_on`，0.36.0）；那一次已经答过了回 409 */
+  due_on?: string;
 };

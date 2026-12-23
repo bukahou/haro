@@ -14,7 +14,7 @@ const storeTimeout = 2 * time.Second
 
 var _ brain.Briefer = (*Service)(nil)
 
-// Brief 实现 brain.Briefer：每次不一样的固定支出到日子了，他下次在家里开口时让模型顺便问一句这次多少，一天最多问一次。
+// Brief 实现 brain.Briefer：每次不一样的固定支出到日子了，他下次在家里开口时让模型顺便问一句最近的那次多少（之前还有几次没说的带一句），一天最多问一次。
 func (s *Service) Brief(person string) brain.Briefing {
 	if person == "" {
 		return brain.Briefing{}
@@ -38,7 +38,12 @@ func (s *Service) Brief(person string) brain.Briefing {
 		if f.FromOutside { // 情况说明每轮都给：写了的话每轮都算看过别人写的内容
 			name = "（照网页、邮件之类记的，要说是什么先查）"
 		}
-		texts = append(texts, fmt.Sprintf("%s %s（%d月%d日那次）", f.ID, name, f.Asking.Month(), f.Asking.Day()))
+		latest := f.Asks[len(f.Asks)-1]
+		text := fmt.Sprintf("%s %s（%d月%d日那次，due_on %s", f.ID, name, latest.Month(), latest.Day(), latest.Format(time.DateOnly))
+		if earlier := len(f.Asks) - 1; earlier > 0 {
+			text += fmt.Sprintf("；之前还有 %d 次没说", earlier)
+		}
+		texts = append(texts, text+"）")
 		if ids = append(ids, f.ID); s.cuts.Count(f.ID) > 0 {
 			cut = brain.CutNote
 		}
@@ -47,7 +52,7 @@ func (s *Service) Brief(person string) brain.Briefing {
 		return brain.Briefing{}
 	}
 	return brain.Briefing{Lines: []string{"固定支出到日子了，金额每次不一样，还不知道这次多少：" + strings.Join(texts, "、") +
-		"。先答主人这一句，最后顺便问一句这次多少；他说了多少、说这次没有，用 record_fixed_cost 记（id 是前面那串）。他不接就算了，今天不再问。" + cut},
+		"。先答主人这一句，最后顺便问一句最近的那次多少，之前还有没说的带一句；他说了多少、说这次没有，用 record_fixed_cost 记（id 是前面那串，due_on 是哪次）。他不接就算了，今天不再问。" + cut},
 		Delivered: func() {
 			late, cancel := context.WithTimeout(context.Background(), storeTimeout)
 			defer cancel()

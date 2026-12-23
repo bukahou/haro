@@ -670,7 +670,7 @@ func (s *Service) amended(ctx context.Context, person, id string, change func(cu
 		return Expense{}, Expense{}, err
 	}
 	after.ID, after.Images, after.ReceiptID, after.CreatedAt = before.ID, before.Images, before.ReceiptID, before.CreatedAt
-	after.FixedCostID, after.FixedDay = before.FixedCostID, before.FixedDay
+	after.FixedCostID, after.FixedDay, after.FixedAuto = before.FixedCostID, before.FixedDay, before.FixedAuto
 	if sameWords(before, after) {
 		after.FromOutside = before.FromOutside // 字没动，是谁写的照旧。主人在 App 的表单里改过字的，就是他自己的了
 	}

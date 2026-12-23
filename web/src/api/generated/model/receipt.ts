@@ -25,6 +25,7 @@
 import type { ExpenseDraft } from './expenseDraft';
 import type { ReceiptFailure } from './receiptFailure';
 import type { ReceiptFiling } from './receiptFiling';
+import type { ReceiptFixedCostMatch } from './receiptFixedCostMatch';
 import type { ReceiptMatch } from './receiptMatch';
 import type { ReceiptReconciliation } from './receiptReconciliation';
 import type { ReceiptStatus } from './receiptStatus';
@@ -69,6 +70,8 @@ export interface Receipt {
   reconciliation: ReceiptReconciliation | null;
   /** 等确认的，可能和哪几笔账是同一次消费（取的时候现找；0.32.0）。确认时让主人选：合进其中一笔，还是另记 */
   matches: ReceiptMatch[];
+  /** 等确认的，可能是哪条固定支出哪一次的单据（在等他说这次多少的；取的时候现找，0.36.0）。确认时和 `matches` 一起让主人选：是其中一次（`fixed_cost_id` + `due_on`），还是另记 */
+  fixed_cost_matches: ReceiptFixedCostMatch[];
   /** 怎么入的账；没入账的是 null（0.32.0） */
   filing: ReceiptFiling | null;
   /** 只在 uploadReceipt 的回答里有：true = 这几张图以前交过，给的是原来那一张，没有另记（0.32.0） */

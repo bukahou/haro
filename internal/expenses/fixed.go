@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,10 +27,16 @@ import (
 //     月底用 BYMONTHDAY=-1。
 //   - 一条固定支出的同一天只记一次，看账目里有没有「这一条、这一天」的（删掉的也算：撤销了的不再记）；记账和挪到下一次在同一个事务里，中间断了、
 //     重启几次都一样。停机错过的，起来以后照该记的日子补。
+//   - 每次不一样的，没说的每一次都留着等（MaxAsks 次以内），见 fixed_slots.go。
 //   - 改金额、改日子只管以后的。怎么到日子记、怎么和主人自己记的对上，见 fixed_due.go。
+//   - 重复规则存最简单的写法（recurrence.Simplest）：一样的意思只有一种写法，认得出一样的两条，名字也写得出来。
 
 // MaxFixedCosts：每人最多几条（停了的也算）。定值：平常的家里十几条
 const MaxFixedCosts = 100
+
+// FixedRules 是常用的几种多久一次（RRULE 一行）：表单里能选的，和存之前先往这几种上靠。
+var FixedRules = []string{"FREQ=MONTHLY", "FREQ=MONTHLY;BYMONTHDAY=-1", "FREQ=MONTHLY;INTERVAL=2", "FREQ=MONTHLY;INTERVAL=3", "FREQ=MONTHLY;INTERVAL=6", "FREQ=YEARLY",
+	"FREQ=WEEKLY", "FREQ=WEEKLY;INTERVAL=2"}
 
 // 固定支出从哪来的。
 const (
@@ -43,9 +50,27 @@ var (
 	ErrFixedCostsFull = fmt.Errorf("固定支出已经有 %d 条，放不下了：先删掉一些", MaxFixedCosts)
 	// ErrNotThisOne：说是固定支出的这一次，可是日子离得太远，对不上
 	ErrNotThisOne = errors.New("这笔账的日子和这条固定支出对不上")
+	// ErrNotDue：说的那一次没有在等：答过了、说过没有了，或者不是这条固定支出的日子
+	ErrNotDue = errors.New("这条固定支出的那一次没有在等人说：已经答过了，或者没有那一次")
 )
 
-// FixedCost 是一条固定支出。Start、Next、Last、Asking 都是日子（00:00 UTC），零值 = 没有。
+// alreadyFixed 是已经有一样的一条了，不再加。
+type alreadyFixed struct{ have FixedCost }
+
+func (e *alreadyFixed) Error() string {
+	return fmt.Sprintf("已经有一样的固定支出「%s」了（编号 %s）", e.have.Name, e.have.ID)
+}
+
+// AlreadyFixed 判断 err 是不是「已经有一样的一条」，是哪一条。
+func AlreadyFixed(err error) (have FixedCost, ok bool) {
+	var already *alreadyFixed
+	if errors.As(err, &already) {
+		return already.have, true
+	}
+	return FixedCost{}, false
+}
+
+// FixedCost 是一条固定支出。Start、Next、Last、Asks 都是日子（00:00 UTC），零值 = 没有。
 type FixedCost struct {
 	ID, Person           string
 	Name                 string // 记账时写在店名那一项
@@ -60,9 +85,12 @@ type FixedCost struct {
 	FromOutside          bool
 	CreatedAt, UpdatedAt time.Time
 
-	Next   time.Time // 下一次；停了的也留着，重开时重新算
-	Last   time.Time // 最近轮到的一次
-	Asking time.Time // 正在问哪天的那次
+	Next time.Time // 下一次；停了的也留着，重开时重新算
+	Last time.Time // 最近轮到的一次
+	// Asks 是到日子了、还在等主人说这次多少的几次，早的在前。停了的也留着，只是先不问
+	Asks []time.Time
+	// Said 是主人先说好的下一次（Next）多少；nil = 没说
+	Said *money.Amount
 	// MentionedOn 是哪天在对话里顺便问过了（YYYY-MM-DD）
 	MentionedOn string
 }
@@ -154,6 +182,7 @@ func (s *Service) normalizeFixed(ctx context.Context, f *FixedCost, current stri
 	if err := fixedRule.CheckTime(f.Start); err != nil {
 		return err
 	}
+	f.Rule = strings.ToUpper(f.Rule)
 	if err := fixedRule.Check(f.Rule, f.Start, time.UTC, s.now()); err != nil {
 		return err
 	}
@@ -164,6 +193,7 @@ func (s *Service) normalizeFixed(ctx context.Context, f *FixedCost, current stri
 	if second := rule.After(f.Start, false); !second.IsZero() && second.Sub(f.Start) < 24*time.Hour {
 		return invalid("rrule_gap_day", nil, "最密一天一次", "rrule")
 	}
+	f.Rule = recurrence.Simplest(f.Rule, f.Start, time.UTC, FixedRules...)
 	return nil
 }
 
@@ -213,8 +243,10 @@ func (f FixedCost) upcoming(today time.Time) (time.Time, error) {
 	return next, nil
 }
 
-// CreateFixed 加一条。从今天起记，以前的不补。
+// CreateFixed 加一条。从今天起记，以前的不补。已经有一样的在记了的不加（AlreadyFixed）：不然每次都记两遍。
 func (s *Service) CreateFixed(ctx context.Context, person string, input FixedInput) (FixedCost, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	created, err := s.newFixed(ctx, person, input)
 	if err != nil {
 		return FixedCost{}, err
@@ -238,6 +270,7 @@ func (s *Service) insertFixed(ctx context.Context, tx *sql.Tx, f FixedCost) erro
 	return putFixed(ctx, tx, f)
 }
 
+// newFixed 是照 input 新建的一条，还没存；已经有一样的（名字、金额、币种、多久一次）在记的，返回 AlreadyFixed 认得的错误。
 func (s *Service) newFixed(ctx context.Context, person string, input FixedInput) (FixedCost, error) {
 	id, err := randomID()
 	if err != nil {
@@ -252,8 +285,27 @@ func (s *Service) newFixed(ctx context.Context, person string, input FixedInput)
 	if err := s.normalizeFixed(ctx, &f, ""); err != nil {
 		return FixedCost{}, err
 	}
-	f.Next, err = f.upcoming(s.today())
-	return f, err
+	if f.Next, err = f.upcoming(s.today()); err != nil {
+		return FixedCost{}, err
+	}
+	named, err := s.SameNamed(ctx, f)
+	if err != nil {
+		return FixedCost{}, err
+	}
+	for _, have := range named {
+		if have.Currency == f.Currency && have.Rule == f.Rule && (have.Amount == nil) == (f.Amount == nil) && (f.Amount == nil || *have.Amount == *f.Amount) {
+			return FixedCost{}, &alreadyFixed{have}
+		}
+	}
+	return f, nil
+}
+
+// SameNamed 是和 f 同名、在记的另外几条（名字不看空白、标点、大小写）。
+func (s *Service) SameNamed(ctx context.Context, f FixedCost) ([]FixedCost, error) {
+	list, err := s.FixedCosts(ctx, f.Person)
+	return slices.DeleteFunc(list, func(other FixedCost) bool {
+		return other.ID == f.ID || other.Paused || other.Ended() || !sameName(other.Name, f.Name)
+	}), err
 }
 
 // FixedCosts 是 person 的全部：还在记的在前，照下一次的先后。
@@ -313,14 +365,16 @@ func (s *Service) patchedFixed(ctx context.Context, before FixedCost, patch Fixe
 	if patch.Paused != nil {
 		f.Paused = *patch.Paused
 	}
-	if f.Rule != before.Rule || !f.Start.Equal(before.Start) || before.Paused && !f.Paused {
+	moved := f.Rule != before.Rule || !f.Start.Equal(before.Start)
+	if moved || before.Paused && !f.Paused {
 		var err error
 		if f.Next, err = f.upcoming(s.today()); err != nil {
 			return FixedCost{}, err
 		}
 	}
-	if f.Paused || f.Amount != nil { // 不问了
-		f.Asking = time.Time{}
+	// 先说好了的下一次：之后又改了金额的，照新的；只是换了日子的，还是那个数；停过、重开以后下一次不是那次了的，不算数
+	if patch.Amount != nil || !moved && !f.Next.Equal(before.Next) {
+		f.Said = nil
 	}
 	f.UpdatedAt = s.now().UTC().Truncate(time.Second)
 	return f, nil
@@ -368,10 +422,17 @@ func (s *Service) recordFixed(ctx context.Context, person string, action changes
 // --- 存取
 
 const fixedColumns = `id, person, name, category, payment_method, note, currency, amount_micros, rule, start_day, paused, source, language, from_outside, created_at, updated_at,
-	next_day, last_day, asking_day, mentioned_on`
+	next_day, last_day, mentioned_on`
+
+// fixedSelect 另外读出在等的几次、下一次先说好的数（见 fixed_slots.go）。
+const fixedSelect = `SELECT ` + fixedColumns + `,
+	(SELECT json_group_array(day ORDER BY day) FROM fixed_cost_slots AS slot WHERE slot.fixed_cost_id = fixed_costs.id AND ` + openSlot + `),
+	(SELECT amount_micros FROM fixed_cost_slots WHERE fixed_cost_id = fixed_costs.id AND state = '` + slotSaid + `' AND day = next_day),
+	COALESCE((SELECT currency FROM fixed_cost_slots WHERE fixed_cost_id = fixed_costs.id AND state = '` + slotSaid + `' AND day = next_day), '')
+	FROM fixed_costs`
 
 func queryFixed(ctx context.Context, db sqliteschema.Querier, where string, args ...any) ([]FixedCost, error) {
-	rows, err := db.QueryContext(ctx, `SELECT `+fixedColumns+` FROM fixed_costs WHERE `+where, args...)
+	rows, err := db.QueryContext(ctx, fixedSelect+` WHERE `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("读固定支出: %w", err)
 	}
@@ -379,20 +440,27 @@ func queryFixed(ctx context.Context, db sqliteschema.Querier, where string, args
 	var list []FixedCost
 	for rows.Next() {
 		var f FixedCost
-		var amount sql.NullInt64
+		var amount, said sql.NullInt64
 		var created, updated int64
-		var days [4]string // start、next、last、asking
+		var days [3]string // start、next、last
+		var asks, saidCurrency string
 		if err := rows.Scan(&f.ID, &f.Person, &f.Name, &f.Category, &f.PaymentMethod, &f.Note, &f.Currency, &amount, &f.Rule, &days[0], &f.Paused, &f.Source, &f.Language,
-			&f.FromOutside, &created, &updated, &days[1], &days[2], &days[3], &f.MentionedOn); err != nil {
+			&f.FromOutside, &created, &updated, &days[1], &days[2], &f.MentionedOn, &asks, &said, &saidCurrency); err != nil {
 			return nil, fmt.Errorf("读固定支出: %w", err)
 		}
 		if amount.Valid {
 			f.Amount = &money.Amount{Micros: amount.Int64, Currency: f.Currency}
 		}
-		for i, into := range []*time.Time{&f.Start, &f.Next, &f.Last, &f.Asking} {
+		for i, into := range []*time.Time{&f.Start, &f.Next, &f.Last} {
 			if *into, err = parseDay(days[i]); err != nil {
 				return nil, fmt.Errorf("固定支出 %s 的日子: %w", f.ID, err)
 			}
+		}
+		if f.Asks, err = parseDays(asks); err != nil {
+			return nil, fmt.Errorf("固定支出 %s 在等的几次: %w", f.ID, err)
+		}
+		if said.Valid {
+			f.Said = &money.Amount{Micros: said.Int64, Currency: saidCurrency}
 		}
 		f.CreatedAt, f.UpdatedAt = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
 		list = append(list, f)
@@ -414,23 +482,23 @@ func liveFixed(ctx context.Context, db sqliteschema.Querier, person, id string) 
 	return oneFixed(queryFixed(ctx, db, `deleted_at IS NULL AND id = ? AND person = ?`, id, person))
 }
 
-// putFixed 存一条（新的，或整条替换；删掉的恢复）。
+// putFixed 存一条（新的，或整条替换；删掉的恢复），连同下一次先说好的数；在等的几次不在这里动（fixed_slots.go）。
 func putFixed(ctx context.Context, tx *sql.Tx, f FixedCost) error {
 	var amount any
 	if f.Amount != nil {
 		amount = f.Amount.Micros
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO fixed_costs (`+fixedColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO fixed_costs (`+fixedColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET name = excluded.name, category = excluded.category, payment_method = excluded.payment_method, note = excluded.note,
 			currency = excluded.currency, amount_micros = excluded.amount_micros, rule = excluded.rule, start_day = excluded.start_day, paused = excluded.paused,
 			from_outside = excluded.from_outside, updated_at = excluded.updated_at, next_day = excluded.next_day, last_day = excluded.last_day,
-			asking_day = excluded.asking_day, mentioned_on = excluded.mentioned_on, deleted_at = NULL`, f.ID, f.Person, f.Name, f.Category, f.PaymentMethod, f.Note,
+			mentioned_on = excluded.mentioned_on, deleted_at = NULL`, f.ID, f.Person, f.Name, f.Category, f.PaymentMethod, f.Note,
 		f.Currency, amount, f.Rule, dayText(f.Start), f.Paused, f.Source, f.Language, f.FromOutside, f.CreatedAt.Unix(), f.UpdatedAt.Unix(), dayText(f.Next), dayText(f.Last),
-		dayText(f.Asking), f.MentionedOn)
+		f.MentionedOn)
 	if err != nil {
 		return fmt.Errorf("存固定支出: %w", err)
 	}
-	return nil
+	return putSaid(ctx, tx, f)
 }
 
 func markFixedDeleted(ctx context.Context, tx *sql.Tx, id string, at time.Time) error {

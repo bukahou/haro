@@ -198,8 +198,10 @@ type Expense struct {
 	ReceiptID       string   // 来自哪张小票；空 = 手记的（或者不知道）
 	// FixedCostID、FixedDay：是哪条固定支出、哪天的那次（YYYY-MM-DD）；空 = 不是。不进改动记录（见 linkFixed）
 	FixedCostID, FixedDay string
-	FromOutside           bool // 店名、明细、说明是模型看得到别人写的内容（网页、邮件……）时写下的：交给模型时照样当成别人写的。小票入账的不标
-	CreatedAt, UpdatedAt  time.Time
+	// FixedAuto：是到日子自动记的（不是主人说了多少、交了单据才记的）
+	FixedAuto            bool
+	FromOutside          bool // 店名、明细、说明是模型看得到别人写的内容（网页、邮件……）时写下的：交给模型时照样当成别人写的。小票入账的不标
+	CreatedAt, UpdatedAt time.Time
 }
 
 // Category 是一个分类：固定的几类 Builtin 为 true（名字按语言给），主人加的名字照原样。

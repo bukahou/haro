@@ -94,6 +94,9 @@ func TestOverspending(t *testing.T) {
 	if row.Spent.Decimal() != "18200" || row.Usual.Decimal() != "10500" || !row.Over || !row.Lasting {
 		t.Errorf("外食：%+v", row)
 	}
+	if len(row.Biggest) != biggestListed || row.Biggest[0].Total.Decimal() != "2600" || row.Biggest[0].SpentAt.Before(on(2026, 12, 1, 0)) {
+		t.Errorf("是哪几笔：%+v", row.Biggest)
+	}
 	if early := l.compare(date(2026, 12, 14)).of("dining"); early.Over { // 10,400 对 6,000，多出 4,400，可是到 12 号才够四笔
 		if early.Lasting {
 			t.Errorf("才两三天，先不说：%+v", early)
@@ -114,7 +117,7 @@ func TestOverspending(t *testing.T) {
 		}
 	}
 	got := l.compare(date(2026, 12, 23))
-	if got.of("housing") != (Compared{}) || got.Total.Spent.Decimal() != "18200" {
+	if got.of("housing").Category != "" || got.Total.Spent.Decimal() != "18200" {
 		t.Errorf("固定支出不算进来：%+v", got)
 	}
 	for currency, amount := range map[string]string{"USD": "10", "EUR": "10"} {

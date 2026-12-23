@@ -50,10 +50,15 @@ export interface Expense {
   /** 原图编号（按顺序，取图用 getExpenseImageById）；手记的可以没有 */
   images: string[];
   /**
-     * 是哪一条固定支出的（0.36.0）：到日子自动记的、答了这次多少的、认出来就是这一次的；不是的为 null。那一条可能已经删了
+     * 是哪一条固定支出的（0.36.0）：到日子自动记的、答了这次多少的、交了单据的、认出来就是这一次的；不是的为 null。那一条可能已经删了
      * @nullable
      */
   fixed_cost_id: string | null;
+  /**
+     * 写好的一句：是哪一次的，是不是自动记的（「固定支出，12月27日到日子自动记的」，0.36.0）；不是固定支出的为 null。自动记的删了、撤销了只管这一次，以后的照常记
+     * @nullable
+     */
+  fixed_cost_note: string | null;
   created_at: string;
   updated_at: string;
 }

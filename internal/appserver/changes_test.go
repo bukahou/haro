@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,6 +45,7 @@ type changesFixture struct {
 	todos    *todos.Service
 	receipts *scriptedParser // 读小票读出什么
 	guest    string          // 另一个账号的令牌
+	shift    *atomic.Int64   // 记账那边的钟往后拨多久（time.Duration）
 }
 
 // scriptedModel 每一轮照 next 里的回答。
@@ -80,9 +82,9 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 	t.Cleanup(func() { _ = books.Close() })
 	images, err := attachments.OpenFiles(t.TempDir())
 	must(err)
-	f.receipts = &scriptedParser{}
+	f.receipts, f.shift = &scriptedParser{}, &atomic.Int64{}
 	f.expenses = expenses.NewService(ctx, expenses.Options{Store: books, Images: images, Parser: f.receipts, Location: time.Local, Logger: quietLogger,
-		KeepDeleted: 30 * 24 * time.Hour})
+		KeepDeleted: 30 * 24 * time.Hour, Now: func() time.Time { return time.Now().Add(time.Duration(f.shift.Load())) }})
 	pictures := func(_ context.Context, _ string, ids []string) (found []attachments.Picture, err error) {
 		for _, id := range ids {
 			_, _, data := f.raw(t, "GET", "/api/v1/attachments/"+id, "", nil)

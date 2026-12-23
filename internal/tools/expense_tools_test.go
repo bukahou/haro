@@ -55,7 +55,7 @@ func newExpenseBox(t *testing.T) (*Toolbox, *expenses.Service) {
 	}
 	service := expenses.NewService(ctx, expenses.Options{Store: store, Images: images, Parser: noReceipts{}, Location: time.UTC, Logger: quietLogger})
 	cash := ExpenseMoney{CurrencyOf: func(context.Context, string) string { return "JPY" }, Rates: fixedRates{}}
-	box, err := NewToolbox(ctx, quietLogger, ExpenseTools(service, nil, cash, time.FixedZone("JST", 9*3600), quietLogger), FixedCostTools(service, cash, time.UTC, func() {}, quietLogger))
+	box, err := NewToolbox(ctx, quietLogger, ExpenseTools(service, nil, cash, time.FixedZone("JST", 9*3600), quietLogger), FixedCostTools(service, cash, time.UTC, time.Now, func() {}, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}

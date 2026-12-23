@@ -1,6 +1,7 @@
 package expenses
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -62,12 +63,16 @@ func (s *Service) recordNext(ctx context.Context, f *FixedCost) (added int, err 
 	if err != nil {
 		return 0, err
 	}
-	day, after := f.Next, *f
-	after.Last, after.Next, after.UpdatedAt = day, rule.After(day, false), f.UpdatedAt // 自己往后挪不算改动
-	expense, err := s.fixedExpense(ctx, *f, day)
+	day, due, after := f.Next, *f, *f
+	if f.Said != nil { // 他先说好了这次多少
+		due.Amount, due.Currency = f.Said, f.Said.Currency
+	}
+	after.Last, after.Next, after.Said, after.UpdatedAt = day, rule.After(day, false), nil, f.UpdatedAt // 自己往后挪不算改动
+	expense, err := s.fixedExpense(ctx, due, day)
 	if err != nil {
 		return 0, err
 	}
+	expense.FixedAuto = true
 	about := changes.About{Person: f.Person, Actor: f.Person, Kind: changes.KindExpense, Action: changes.ActionCreated, Extra: filingNote{FiledBy: FiledFixed}}
 	_, err = s.log.Do(ctx, func(tx *sql.Tx, recorder *changes.Recorder) (changes.About, error) {
 		if err := recorder.Watch(ctx, expenseItem, expense.ID); err != nil { // 没记成新的一笔时不留改动记录
@@ -78,26 +83,28 @@ func (s *Service) recordNext(ctx context.Context, f *FixedCost) (added int, err 
 			return about, err
 		}
 		if !settled {
-			if settled, err = s.adoptRecorded(ctx, tx, *f, day); err != nil {
+			if settled, err = s.adoptRecorded(ctx, tx, due, day); err != nil {
 				return about, err
 			}
 		}
-		switch {
-		case settled: // 记过了（早就说了这次多少，或者主人自己记的就是它）
-		case f.Amount == nil:
-			after.Asking, after.MentionedOn = day, "" // 上一次一直没答的，只留最新的
-		default:
+		if !settled && due.Amount != nil {
 			if err := putExpense(ctx, tx, expense); err != nil {
 				return about, err
 			}
 			added = 1
+		}
+		if f.Amount == nil { // 每次不一样的：没记上的在等他说；照先说好的记了的，那笔撤销了也接着等
+			after.MentionedOn = ""
+			if err := s.ask(ctx, tx, &after, day); err != nil {
+				return about, err
+			}
 		}
 		return about, putFixed(ctx, tx, after)
 	})
 	if err != nil {
 		return 0, err
 	}
-	s.logger.Info("固定支出到日子了", "id", f.ID, "day", dayText(day), "recorded", added == 1, "asking", !after.Asking.IsZero(), "next", dayText(after.Next))
+	s.logger.Info("固定支出到日子了", "id", f.ID, "day", dayText(day), "recorded", added == 1, "asking", len(after.Asks), "next", dayText(after.Next))
 	*f = after
 	return added, nil
 }
@@ -145,7 +152,7 @@ func (s *Service) startOf(day time.Time) time.Time {
 
 // linkFixed 记下这笔账是哪条固定支出哪天的那次。不算改动：账目上写的什么都没变。
 func linkFixed(ctx context.Context, tx *sql.Tx, expenseID, fixedID string, day time.Time) error {
-	_, err := tx.ExecContext(ctx, `UPDATE expenses SET fixed_cost_id = ?, fixed_day = ? WHERE id = ?`, fixedID, dayText(day), expenseID)
+	_, err := tx.ExecContext(ctx, `UPDATE expenses SET fixed_cost_id = ?, fixed_day = ?, fixed_auto = 0 WHERE id = ?`, fixedID, dayText(day), expenseID)
 	if err != nil {
 		return fmt.Errorf("记下是哪条固定支出: %w", err)
 	}
@@ -164,103 +171,80 @@ func nameKey(name string) string {
 	}, name)
 }
 
-// slotFor 是现在说「这次多少」说的是哪一次：正在问的；没在问的是下一次。到头了、都记过了的 ErrState。
-func (s *Service) slotFor(f FixedCost) (time.Time, error) {
-	switch {
-	case !f.Asking.IsZero():
-		return f.Asking, nil
-	case !f.Next.IsZero() && !f.Paused:
-		return f.Next, nil
-	}
-	return time.Time{}, ErrState
+// Answered 是说了「这次多少」以后。
+type Answered struct {
+	Fixed   FixedCost // 记好以后的
+	Day     time.Time // 说的是哪一次
+	Expense *Expense  // 记下的那一笔；nil = 这次没有，或者还没到日子（先记着这个数，到那天照它记）
 }
 
-// AnswerFixed 说这次多少（十进制写法；currency 空 = 这一条的币种），记一笔账。说的是还没到的那次时，到了那天不再问、不再记。
-func (s *Service) AnswerFixed(ctx context.Context, person, id, amount, currency string) (Expense, error) {
+// AnswerFixed 说一次多少（十进制写法；currency 空 = 这一条的币种；dueOn 见 slotFor）。到了日子的记一笔账，日子是那一次的日子；还没到的先记着这个数，
+// 到那天照它记。
+func (s *Service) AnswerFixed(ctx context.Context, person, id string, dueOn time.Time, amount, currency string) (Answered, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	f, err := s.FixedCost(ctx, person, id)
 	if err != nil {
-		return Expense{}, err
+		return Answered{}, err
 	}
-	day, err := s.slotFor(f)
+	day, err := s.slotFor(f, dueOn)
 	if err != nil {
-		return Expense{}, err
+		return Answered{}, err
 	}
-	if currency == "" {
-		currency = f.Currency
-	}
-	paid, err := positiveAmount(amount, currency)
+	paid, err := positiveAmount(amount, cmp.Or(currency, f.Currency))
 	if err != nil {
-		return Expense{}, err
+		return Answered{}, err
+	}
+	if day.After(s.today()) {
+		f.Said = &paid
+		err = s.within(ctx, func(tx *sql.Tx) error { return putFixed(ctx, tx, f) })
+		return Answered{Fixed: f, Day: day}, err
 	}
 	answered := f
 	answered.Amount, answered.Currency = &paid, paid.Currency
 	expense, err := s.fixedExpense(ctx, answered, day)
 	if err != nil {
-		return Expense{}, err
+		return Answered{}, err
 	}
-	if now := s.now().UTC().Truncate(time.Second); expense.SpentAt.After(now) { // 提前说的：算现在花的
+	if now := s.now().UTC().Truncate(time.Second); expense.SpentAt.After(now) { // 当天上午说的：不写成还没到的中午
 		expense.SpentAt = now
 	}
 	err = s.record(ctx, person, changes.ActionCreated, expense.ID, func(tx *sql.Tx) error {
-		if settled, err := settledOn(ctx, tx, f.ID, day); err != nil || settled {
-			return errors.Join(err, stateIf(settled))
-		}
 		if err := putExpense(ctx, tx, expense); err != nil {
 			return err
 		}
-		return s.settleSlot(ctx, tx, f, day)
+		return s.settleSlot(ctx, tx, f, day, false)
 	})
 	if err != nil {
-		return Expense{}, err
+		return Answered{}, err
 	}
 	s.poke()
-	return expense, nil
+	f, err = s.FixedCost(ctx, person, id)
+	return Answered{Fixed: f, Day: day, Expense: &expense}, err
 }
 
-func stateIf(wrong bool) error {
-	if wrong {
-		return ErrState
-	}
-	return nil
-}
-
-// SkipFixed 是这次没有：正在问的不再问；没在问的，下一次跳过去。
-func (s *Service) SkipFixed(ctx context.Context, person, id string) (FixedCost, error) {
+// SkipFixed 是那一次没有（dueOn 见 slotFor）：在等的不再等；下一次的跳过去。
+func (s *Service) SkipFixed(ctx context.Context, person, id string, dueOn time.Time) (Answered, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	f, err := s.FixedCost(ctx, person, id)
 	if err != nil {
-		return FixedCost{}, err
+		return Answered{}, err
 	}
-	day, err := s.slotFor(f)
+	day, err := s.slotFor(f, dueOn)
 	if err != nil {
-		return FixedCost{}, err
+		return Answered{}, err
 	}
-	if err := s.within(ctx, func(tx *sql.Tx) error { return s.settleSlot(ctx, tx, f, day) }); err != nil {
-		return FixedCost{}, err
+	if err := s.within(ctx, func(tx *sql.Tx) error { return s.settleSlot(ctx, tx, f, day, true) }); err != nil {
+		return Answered{}, err
 	}
-	return s.FixedCost(ctx, person, id)
+	f, err = s.FixedCost(ctx, person, id)
+	return Answered{Fixed: f, Day: day}, err
 }
 
-// settleSlot 记下 day 那次有着落了：不再问；是还没到的下一次的，挪到再下一次。
-func (s *Service) settleSlot(ctx context.Context, tx *sql.Tx, f FixedCost, day time.Time) error {
-	if f.Asking.Equal(day) {
-		f.Asking = time.Time{}
-	}
-	if f.Next.Equal(day) {
-		rule, err := f.rule()
-		if err != nil {
-			return err
-		}
-		f.Last, f.Next = day, rule.After(day, false)
-	}
-	return putFixed(ctx, tx, f)
-}
-
-// SettleWith 是「这笔账就是这条固定支出的这一次」：认下来，那次不再问、不再记；已经自动记过的，自动的那笔删掉（能撤销）。日子离得太远的 ErrNotThisOne。
-func (s *Service) SettleWith(ctx context.Context, person, id, expenseID string) (FixedCost, error) {
+// SettleWith 是「这笔账就是这条固定支出的一次」：认下来，那次不再等、不再记；已经自动记过的，自动的那笔删掉（能撤销）。dueOn 是哪一次；
+// 零值 = 日子最近的那次，离得太远的 ErrNotThisOne。
+func (s *Service) SettleWith(ctx context.Context, person, id, expenseID string, dueOn time.Time) (FixedCost, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	f, err := s.FixedCost(ctx, person, id)
@@ -275,48 +259,65 @@ func (s *Service) SettleWith(ctx context.Context, person, id, expenseID string) 
 		return f, nil
 	}
 	spent := dayOf(expense.SpentAt.In(s.location))
-	near := func(day time.Time) bool {
+	fits := func(day time.Time) bool {
+		if !dueOn.IsZero() {
+			return day.Equal(dueOn)
+		}
 		return !day.IsZero() && spent.Sub(day).Abs() <= fixedNearDays*24*time.Hour
 	}
-	recorded, err := s.store.expenses(ctx, liveExpenses+` AND person = ? AND fixed_cost_id = ? ORDER BY fixed_day DESC LIMIT 3`, person, f.ID)
+	recorded, err := s.store.expenses(ctx, liveExpenses+` AND person = ? AND fixed_cost_id = ? ORDER BY fixed_day DESC LIMIT ?`, person, f.ID, MaxAsks)
 	if err != nil {
 		return FixedCost{}, err
 	}
-	now := s.now().UTC().Truncate(time.Second)
-	for _, already := range recorded {
-		day, err := parseDay(already.FixedDay)
+	type slot struct {
+		day     time.Time
+		already *Expense // 已经记过的那笔；nil = 还没有
+	}
+	var slots []slot
+	for i := range recorded {
+		day, err := parseDay(recorded[i].FixedDay)
 		if err != nil {
 			return FixedCost{}, err
 		}
-		if !near(day) {
-			continue
+		slots = append(slots, slot{day, &recorded[i]})
+	}
+	for _, day := range f.Asks {
+		slots = append(slots, slot{day: day})
+	}
+	if !f.Paused {
+		slots = append(slots, slot{day: f.Next})
+	}
+	slots = slices.DeleteFunc(slots, func(s slot) bool { return !fits(s.day) })
+	if len(slots) == 0 {
+		if !dueOn.IsZero() {
+			return FixedCost{}, ErrNotDue
 		}
-		err = s.record(ctx, person, changes.ActionDeleted, already.ID, func(tx *sql.Tx) error {
-			if err := markExpenseDeleted(ctx, tx, already.ID, now); err != nil {
+		return FixedCost{}, ErrNotThisOne
+	}
+	this := slices.MinFunc(slots, func(a, b slot) int { return cmp.Compare(spent.Sub(a.day).Abs(), spent.Sub(b.day).Abs()) })
+	if this.already == nil {
+		if err := s.within(ctx, func(tx *sql.Tx) error {
+			if err := linkFixed(ctx, tx, expense.ID, f.ID, this.day); err != nil {
 				return err
 			}
-			return linkFixed(ctx, tx, expense.ID, f.ID, day)
-		})
-		if err == nil {
-			s.logger.Info("固定支出：自动记的和主人记的是同一笔，留主人记的", "id", f.ID, "day", dayText(day), "kept", expense.ID, "dropped", already.ID)
-			s.index.Remove(vectorKey{person, already.ID})
+			return s.settleSlot(ctx, tx, f, this.day, false)
+		}); err != nil {
+			return FixedCost{}, err
 		}
-		return f, err
+		return s.FixedCost(ctx, person, id)
 	}
-	for _, day := range []time.Time{f.Asking, f.Next} {
-		if near(day) {
-			if err := s.within(ctx, func(tx *sql.Tx) error {
-				if err := linkFixed(ctx, tx, expense.ID, f.ID, day); err != nil {
-					return err
-				}
-				return s.settleSlot(ctx, tx, f, day)
-			}); err != nil {
-				return FixedCost{}, err
-			}
-			return s.FixedCost(ctx, person, id)
+	now := s.now().UTC().Truncate(time.Second)
+	if err := s.record(ctx, person, changes.ActionDeleted, this.already.ID, func(tx *sql.Tx) error {
+		if err := markExpenseDeleted(ctx, tx, this.already.ID, now); err != nil {
+			return err
 		}
+		return linkFixed(ctx, tx, expense.ID, f.ID, this.day)
+	}); err != nil {
+		return FixedCost{}, err
 	}
-	return FixedCost{}, ErrNotThisOne
+	s.logger.Info("固定支出：自动记的和主人记的是同一笔，留主人记的", "id", f.ID, "day", dayText(this.day), "kept", expense.ID, "dropped", this.already.ID)
+	s.index.Remove(vectorKey{person, this.already.ID})
+	return s.FixedCost(ctx, person, id)
 }
 
 // Likely 是一笔刚记的账可能就是哪条固定支出的哪一次。
@@ -341,10 +342,15 @@ func (s *Service) MaybeFixed(ctx context.Context, person string, expense Expense
 		if f.Paused || !sameName(f.Name, expense.Merchant) && (f.Amount == nil || *f.Amount != expense.Total) {
 			continue
 		}
-		for _, slot := range []struct {
+		type slot struct {
 			day      time.Time
 			recorded bool
-		}{{f.Asking, false}, {f.Last, true}, {f.Next, false}} {
+		}
+		var slots []slot
+		for _, day := range slices.Backward(f.Asks) {
+			slots = append(slots, slot{day, false})
+		}
+		for _, slot := range append(slots, slot{f.Last, true}, slot{f.Next, false}) {
 			if slot.day.IsZero() || spent.Sub(slot.day).Abs() > fixedNearDays*24*time.Hour {
 				continue
 			}
@@ -362,11 +368,6 @@ func (s *Service) MaybeFixed(ctx context.Context, person string, expense Expense
 func (s *Store) liveOn(ctx context.Context, id string, day time.Time) (live bool, err error) {
 	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM expenses WHERE fixed_cost_id = ? AND fixed_day = ? AND deleted_at IS NULL)`, id, dayText(day)).Scan(&live)
 	return live, err
-}
-
-// AskingFixed 是 person 正在问「这次多少」的几条，先到日子的在前。
-func (s *Service) AskingFixed(ctx context.Context, person string) ([]FixedCost, error) {
-	return queryFixed(ctx, s.store.db, `deleted_at IS NULL AND paused = 0 AND asking_day <> '' AND person = ? ORDER BY asking_day, id`, person)
 }
 
 // NoteMentioned 记下 day 那天在对话里顺便问过这几条了。

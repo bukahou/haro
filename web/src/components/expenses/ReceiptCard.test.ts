@@ -16,7 +16,7 @@ after(() => browser.close());
 
 const receiptOf = (more: Partial<Receipt> = {}): Receipt => ({
   receipt_id: "r1", images: ["i1"], status: "ready", created_at: "2026-12-23T00:00:00Z", revision: 1, title: "小票等你核对", detail: "麺屋，1200 日元", notes: [], refresh_after_seconds: null,
-  reconciliation: null, matches: [], filing: null, ...more,
+  reconciliation: null, matches: [], fixed_cost_matches: [], filing: null, ...more,
 });
 const change = (undo: Partial<Change["undo"]>) => ({ change_id: "c1", undo: { available: false, redo_available: false, reason: null, ...undo } }) as Change;
 const html = (receipt: Receipt | null, more: Partial<ReceiptCard> = {}) => render(createElement(ReceiptCardView, { card: { receipt_id: "r1", receipt, note: null, ...more } }));

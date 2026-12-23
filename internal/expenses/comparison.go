@@ -28,6 +28,7 @@ const (
 	overCount      = 4   // 这段日子里至少几笔（以前几个月平均也要这么多）：一两笔的，一次买得多就翻倍
 	overFromDay    = 8   // 每月从几号起看：月初几天花了几笔，说明不了什么
 	overLasting    = 5   // 连着几天都这样才说：刚好赶上一次大采购的，过几天就回到平常
+	biggestListed  = 3   // 说清是哪几笔时最多列几笔
 	fullFromDay    = 3   // 第一笔账在几号以前（含）的那个月算完整的月
 )
 
@@ -44,6 +45,7 @@ type Compared struct {
 	Usual    money.Amount // 前几个月同期一般多少
 	Over     bool         // 花多了（只看比到的这一天）
 	Lasting  bool         // 连着 overLasting 天都这样：该说一声了
+	Biggest  []Expense    // 这个月花得最多的几笔（biggestListed 笔以内），多的在前；固定支出不在里面
 }
 
 // Comparison 是这个月和前几个月同期比。
@@ -60,6 +62,7 @@ type dated struct {
 	month, day int // 离这个月几个月（0 = 这个月）、几号
 	category   string
 	micros     int64
+	expense    *Expense
 }
 
 // CompareMonth 拿 through（日子）所在的那个月到这一天为止和前几个月同期比；还不满 leastMonths 个完整的月时返回 nil。
@@ -77,7 +80,8 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 	out := Comparison{Through: through}
 	var all []dated
 	recorded := map[int]bool{} // 哪几个月记过账：一笔没有的多半是没在记，不当成花了 0
-	for _, expense := range list {
+	for i := range list {
+		expense := &list[i]
 		day := dayOf(expense.SpentAt.In(s.location))
 		month := (first.Year()-day.Year())*12 + int(first.Month()) - int(day.Month())
 		recorded[month] = true
@@ -92,7 +96,7 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 			rates[expense.Total.Currency] = rate
 		}
 		if rate > 0 {
-			all = append(all, dated{month, day.Day(), expense.Category, int64(float64(expense.Total.Micros) * rate)})
+			all = append(all, dated{month, day.Day(), expense.Category, int64(float64(expense.Total.Micros) * rate), expense})
 		}
 	}
 	var months []int
@@ -121,6 +125,7 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 			}
 			row.Lasting = row.Lasting && over
 		}
+		row.Biggest = biggestOf(all, category)
 		return row
 	}
 	out.Total = compare(nil, total)
@@ -162,6 +167,19 @@ func sumsThrough(all []dated, months []int, day int, category *string) (spent, u
 		usual = (before[middle-1] + before[middle]) / 2
 	}
 	return sums[0], usual, counts[0] >= overCount && count >= overCount*len(months)
+}
+
+// biggestOf 是这个月花得最多的几笔；category 为 nil 是全部。
+func biggestOf(all []dated, category *string) []Expense {
+	mine := slices.DeleteFunc(slices.Clone(all), func(one dated) bool {
+		return one.month != 0 || one.micros <= 0 || category != nil && one.category != *category
+	})
+	slices.SortStableFunc(mine, func(a, b dated) int { return cmp.Compare(b.micros, a.micros) })
+	var biggest []Expense
+	for _, one := range mine[:min(len(mine), biggestListed)] {
+		biggest = append(biggest, *one.expense)
+	}
+	return biggest
 }
 
 // firstDay 是 person 的第一笔账在哪天；一笔都没有是零值。

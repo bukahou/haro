@@ -64,18 +64,19 @@ const (
 	FieldOnce     = "once"
 	FieldWatching = "watching"
 	// 固定支出
-	FieldFixedName   = "fixed_name"
-	FieldFixedOn     = "fixed_on"
-	FieldFixedAmount = "fixed_amount"
-	FieldFixedStart  = "fixed_start"
-	FieldFixedThis   = "fixed_this" // 这次多少、这次没有
+	FieldFixedName    = "fixed_name"
+	FieldFixedOn      = "fixed_on"
+	FieldFixedAmount  = "fixed_amount"
+	FieldFixedStart   = "fixed_start"
+	FieldFixedThis    = "fixed_this"    // 这次多少、这次没有
+	FieldMonthlyTotal = "monthly_total" // 每月总额
 )
 
 // itemFields 是全部（启动时核对每种语言都有名字）。
 var itemFields = []string{FieldTitle, FieldSays, FieldTime, FieldLocation, FieldNotes, FieldRepeat, FieldAlerts, FieldImportant, FieldContent, FieldCarry,
 	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages, FieldDue, FieldDone,
 	FieldReach + "reminder", FieldReach + "todo", FieldReach + "research", FieldReach + "briefing", FieldReach + "watch", FieldQuietHours, FieldQuietUntil,
-	FieldBriefing + "morning", FieldBriefing + "evening", FieldWhat, FieldTarget, FieldEvery, FieldUntil, FieldTellNow, FieldOnce, FieldWatching, FieldFixedName, FieldFixedOn, FieldFixedAmount, FieldFixedStart, FieldFixedThis}
+	FieldBriefing + "morning", FieldBriefing + "evening", FieldWhat, FieldTarget, FieldEvery, FieldUntil, FieldTellNow, FieldOnce, FieldWatching, FieldFixedName, FieldFixedOn, FieldFixedAmount, FieldFixedStart, FieldFixedThis, FieldMonthlyTotal}
 
 // ActionItem 是一次要确认的操作要动的一条。
 type ActionItem struct {

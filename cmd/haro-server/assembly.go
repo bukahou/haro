@@ -377,7 +377,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			if err != nil {
 				return kit, err
 			}
-			builtins = append(builtins, tools.ExpenseTools(service, pictures, cash, time.Local, logger), tools.FixedCostTools(service, cash, time.Local, kit.ledgerCare.Wake, logger))
+			builtins = append(builtins, tools.ExpenseTools(service, pictures, cash, time.Local, logger), tools.FixedCostTools(service, cash, time.Local, time.Now, kit.ledgerCare.Wake, logger))
 			note := tools.ExpenseCategoryNote(service) // 这个人自己加的分类
 			for _, name := range []string{tools.AddExpenseTool, tools.FindExpensesTool, tools.UpdateExpenseTool, tools.AddFixedCostTool, tools.ChangeFixedCostTool} {
 				personal[name] = note

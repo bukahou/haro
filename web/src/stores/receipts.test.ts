@@ -15,7 +15,7 @@ after(() => browser.close());
 const change = (undo: Partial<Change["undo"]>) => ({ change_id: "c1", title: "小票自动入账", kind: "expense", undo: { available: false, redo_available: false, reason: null, ...undo } }) as Change;
 const receiptOf = (more: Partial<Receipt> = {}): Receipt => ({
   receipt_id: "r1", images: ["i1"], status: "parsing", created_at: "2026-12-23T00:00:00Z", revision: 1, title: "在读小票", detail: null, notes: [], refresh_after_seconds: 3,
-  reconciliation: null, matches: [], filing: null, ...more,
+  reconciliation: null, matches: [], fixed_cost_matches: [], filing: null, ...more,
 });
 const filed = (undo: Partial<Change["undo"]> = { available: true }) =>
   receiptOf({ status: "confirmed", title: "读得准，已经入账", refresh_after_seconds: null, expense_id: "e1", filing: { filed_by: "auto", merged: false, label: "读得准，已经入账", undo_label: "撤销", change: change(undo) } });

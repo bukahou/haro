@@ -128,8 +128,8 @@ func (s fixedSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *
 	if back.Next, err = back.upcoming(s.service.today()); err != nil {
 		return err
 	}
-	if back.Paused || back.Amount != nil {
-		back.Asking = time.Time{}
+	if !back.Next.Equal(stored.Next) { // 先说好的数说的是原来的下一次
+		back.Said = nil
 	}
 	back.UpdatedAt = s.service.now().UTC().Truncate(time.Second)
 	return putFixed(ctx, tx, back)

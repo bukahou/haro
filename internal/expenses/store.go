@@ -388,7 +388,7 @@ func (s *Store) receipts(ctx context.Context, query string, args ...any) ([]Rece
 
 // expenseColumns 是存账目的列；读的时候另加图片编号（按顺序合成一个 JSON 数组，见 expenseSelect）。
 const expenseColumns = `id, person, merchant, spent_at, currency, total_micros, subtotal_micros, tax_micros, items_include_tax, payment_method,
-	category, note, items, receipt_id, from_outside, created_at, updated_at, fixed_cost_id, fixed_day`
+	category, note, items, receipt_id, from_outside, created_at, updated_at, fixed_cost_id, fixed_day, fixed_auto`
 
 const expenseSelect = `SELECT ` + expenseColumns + `,
 	(SELECT json_group_array(attachment_id ORDER BY position) FROM expense_images WHERE expense_id = expenses.id) FROM expenses`
@@ -455,7 +455,7 @@ func putExpense(ctx context.Context, tx *sql.Tx, expense Expense) error {
 	if err := dropVector(ctx, tx, expense.ID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO expenses (`+expenseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = tx.ExecContext(ctx, `INSERT INTO expenses (`+expenseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET merchant = excluded.merchant, spent_at = excluded.spent_at, currency = excluded.currency,
 			total_micros = excluded.total_micros, subtotal_micros = excluded.subtotal_micros, tax_micros = excluded.tax_micros,
 			items_include_tax = excluded.items_include_tax, payment_method = excluded.payment_method, category = excluded.category,
@@ -463,7 +463,7 @@ func putExpense(ctx context.Context, tx *sql.Tx, expense Expense) error {
 			updated_at = excluded.updated_at`,
 		expense.ID, expense.Person, expense.Merchant, expense.SpentAt.Unix(), expense.Total.Currency, expense.Total.Micros, subtotal, tax,
 		includeTax, expense.PaymentMethod, expense.Category, expense.Note, string(data), expense.ReceiptID, expense.FromOutside,
-		expense.CreatedAt.Unix(), expense.UpdatedAt.Unix(), expense.FixedCostID, expense.FixedDay) // 是哪条固定支出的只在新建时写，改账不动它
+		expense.CreatedAt.Unix(), expense.UpdatedAt.Unix(), expense.FixedCostID, expense.FixedDay, expense.FixedAuto) // 是哪条固定支出的只在新建时写，改账不动它
 	if err != nil {
 		return fmt.Errorf("存账目: %w", err)
 	}
@@ -584,6 +584,9 @@ func (s *Store) purgeDeleted(ctx context.Context, before time.Time) (int64, erro
 	if _, err := tx.ExecContext(ctx, `DELETE FROM fixed_costs WHERE deleted_at IS NOT NULL AND deleted_at <= ?`, before.Unix()); err != nil {
 		return 0, fmt.Errorf("彻底删到期的固定支出: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fixed_cost_slots WHERE fixed_cost_id NOT IN (SELECT id FROM fixed_costs)`); err != nil {
+		return 0, fmt.Errorf("清掉不在了的固定支出的哪几次: %w", err)
+	}
 	if err := errors.Join(changes.ClearGone(ctx, tx, expenseItem, "expenses"), changes.ClearGone(ctx, tx, fixedItem, "fixed_costs")); err != nil {
 		return 0, err
 	}
@@ -622,7 +625,7 @@ func queryExpenses(ctx context.Context, db sqliteschema.Querier, query string, a
 		var images string
 		if err := rows.Scan(&expense.ID, &expense.Person, &expense.Merchant, &spent, &currency, &total, &subtotal, &tax, &includeTax,
 			&expense.PaymentMethod, &expense.Category, &expense.Note, &items, &expense.ReceiptID, &expense.FromOutside, &created, &updated,
-			&expense.FixedCostID, &expense.FixedDay, &images); err != nil {
+			&expense.FixedCostID, &expense.FixedDay, &expense.FixedAuto, &images); err != nil {
 			return nil, fmt.Errorf("读账目: %w", err)
 		}
 		expense.SpentAt, expense.CreatedAt, expense.UpdatedAt = time.Unix(spent, 0).UTC(), time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
@@ -855,7 +858,8 @@ func (s *Store) erasePerson(ctx context.Context, person string) ([]string, error
 		`DELETE FROM receipt_images WHERE receipt_id IN (SELECT id FROM receipts WHERE person = ?)`, `DELETE FROM receipts WHERE person = ?`,
 		`DELETE FROM expense_images WHERE expense_id IN (SELECT id FROM expenses WHERE person = ?)`, `DELETE FROM removed_images WHERE person = ?`,
 		`DELETE FROM expense_vectors WHERE expense_id IN (SELECT id FROM expenses WHERE person = ?)`, `DELETE FROM expenses WHERE person = ?`,
-		`DELETE FROM categories WHERE person = ?`, `DELETE FROM fixed_costs WHERE person = ?`, `DELETE FROM fixed_cost_hints WHERE person = ?`,
+		`DELETE FROM categories WHERE person = ?`, `DELETE FROM fixed_costs WHERE person = ?`, `DELETE FROM fixed_cost_slots WHERE person = ?`,
+		`DELETE FROM fixed_cost_hints WHERE person = ?`,
 		`DELETE FROM expense_settings WHERE person = ?`}, changes.EraseStatements...)...)
 	return images, err
 }

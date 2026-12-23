@@ -13,6 +13,7 @@ import (
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/ledgercare"
 	"github.com/bukahou/haro/internal/money"
 )
 
@@ -27,6 +28,7 @@ type Expenses interface {
 	RemoveReceiptImage(ctx context.Context, person, id, imageID string) (expenses.Receipt, error)
 	ReorderReceiptImages(ctx context.Context, person, id string, order []string) (expenses.Receipt, error)
 	Matches(ctx context.Context, receipt expenses.Receipt) ([]expenses.Match, error)
+	Asked(ctx context.Context, receipt expenses.Receipt) ([]expenses.AskMatch, error)
 	Confirm(ctx context.Context, person, id string, draft expenses.Draft, options expenses.ConfirmOptions) (expenses.Expense, error)
 	Discard(ctx context.Context, person, id string) error
 	Create(ctx context.Context, person string, draft expenses.Draft) (expenses.Expense, error)
@@ -134,11 +136,12 @@ func draftReply(draft expenses.Draft, note string) appapi.ExpenseDraft {
 type categoryNamer struct {
 	lang    string
 	phrases brain.Phrases
+	texts   *texts
 	custom  map[string]string
 }
 
 func (s *Server) categoryNamer(ctx context.Context, person string) (categoryNamer, error) {
-	namer := categoryNamer{lang: languageFrom(ctx), phrases: s.opts.Phrases, custom: map[string]string{}}
+	namer := categoryNamer{lang: languageFrom(ctx), phrases: s.opts.Phrases, texts: s.texts, custom: map[string]string{}}
 	categories, err := s.opts.Expenses.Categories(ctx, person)
 	if err != nil {
 		return namer, err
@@ -170,10 +173,23 @@ func isBuiltinCategory(key string) bool {
 	return false
 }
 
+// fixedCostNote 是这笔账是固定支出哪一次的、是不是自动记的，写好的一句；不是固定支出的为 nil。
+func (n categoryNamer) fixedCostNote(expense expenses.Expense) *string {
+	day, err := time.Parse(time.DateOnly, expense.FixedDay)
+	if expense.FixedCostID == "" || err != nil {
+		return nil
+	}
+	key := "fixed_cost.noted.answered"
+	if expense.FixedAuto && expense.ReceiptID == "" { // 后来交了小票合进去的，写的是小票上的
+		key = "fixed_cost.noted.auto"
+	}
+	return optional(n.texts.say(n.lang, key, map[string]string{"day": ledgercare.Words{Phrases: n.phrases}.Day(n.lang, day)}))
+}
+
 func (n categoryNamer) expense(expense expenses.Expense) appapi.Expense {
 	reply := appapi.Expense{ExpenseId: expense.ID, Merchant: expense.Merchant, SpentAt: expense.SpentAt, Total: moneyOf(expense.Total),
 		ItemsIncludeTax: expense.ItemsIncludeTax, PaymentMethod: optional(expense.PaymentMethod), Note: optional(expense.Note), Items: []appapi.ExpenseItem{},
-		HasImage: len(expense.Images) > 0, Images: nonNil(expense.Images), FixedCostId: optional(expense.FixedCostID), CreatedAt: expense.CreatedAt, UpdatedAt: expense.UpdatedAt}
+		HasImage: len(expense.Images) > 0, Images: nonNil(expense.Images), FixedCostId: optional(expense.FixedCostID), FixedCostNote: n.fixedCostNote(expense), CreatedAt: expense.CreatedAt, UpdatedAt: expense.UpdatedAt}
 	if expense.Subtotal != nil {
 		subtotal := moneyOf(*expense.Subtotal)
 		reply.Subtotal = &subtotal
@@ -325,10 +341,13 @@ func (s *Server) ConfirmReceipt(ctx context.Context, request appapi.ConfirmRecei
 	if denied != nil {
 		return *denied, nil
 	}
+	if request.Params.MergeInto != nil && request.Params.FixedCostId != nil {
+		return s.invalid(ctx, fieldIssue{parameter: "fixed_cost_id", rule: "exclusive", values: map[string]string{"other": "merge_into"}}), nil
+	}
 	expense, err := s.opts.Expenses.Confirm(ctx, person, request.ReceiptId, draftOf(*request.Body),
-		expenses.ConfirmOptions{Revision: request.Params.Revision, MergeInto: deref(request.Params.MergeInto)})
+		expenses.ConfirmOptions{Revision: request.Params.Revision, MergeInto: deref(request.Params.MergeInto), FixedCostID: deref(request.Params.FixedCostId), DueOn: dateOf(request.Params.DueOn)})
 	if err != nil {
-		return s.expensesProblem(ctx, "确认小票", err), nil
+		return s.fixedCostProblem(ctx, "确认小票", err), nil
 	}
 	reply, err := s.expenseReply(ctx, person, expense)
 	if err != nil {

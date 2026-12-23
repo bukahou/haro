@@ -14,10 +14,11 @@ import (
 	"github.com/bukahou/haro/internal/money"
 )
 
-// 小票读好以后：读得准的直接入账，像是口头记过的合进去，别的留给主人看。
+// 小票读好以后：读得准的直接入账，像是口头记过的合进去，是在等他说多少的固定支出的单据就算答过那一次，别的留给主人看。
 //
 //   - 准不准只由 HeldBecause 判断：记账页交的、对话里交的都走这里。
 //   - 金额一样、日子差不多的账目由代码找（sameAmount），是不是同一次消费由模型说（Matcher）；它拿不准、像的已经有小票了的，都留给主人。
+//   - 在等他说「这次多少」的固定支出也交给模型认：是哪一条由它说，哪一次由代码按单据的日子对，对不准的留给主人选（Asked）。
 //   - 读完到入账之间主人可能改了图、把小票作废、删了账号，也可能另外记了一笔：小票的状态和 revision 在入账的事务里核对，
 //     像的账目在锁里再找一遍，和给模型看的不一样就重新来。
 
@@ -59,19 +60,20 @@ func (s *Service) settle(ctx, asking context.Context, receipt Receipt, judged *j
 		if hold != "" {
 			break
 		}
-		candidates, err := s.sameAmount(ctx, receipt.Person, *receipt.Draft)
+		recorded, asks, err := s.candidates(ctx, receipt)
 		if err != nil {
 			return err
 		}
-		receipt.Matching = judged.of(candidates, func() Matching { return s.judge(asking, receipt, candidates) })
+		seen := candidateIDs(recorded, asks)
+		receipt.Matching = judged.of(seen, func() Matching { return s.judge(asking, receipt, recorded, asks) })
 		s.changing.Lock()
-		current, err := s.sameAmount(ctx, receipt.Person, *receipt.Draft)
-		if err == nil && !slices.Equal(expenseIDsOf(current), expenseIDsOf(candidates)) {
+		recorded, asks, err = s.candidates(ctx, receipt)
+		if err == nil && !slices.Equal(candidateIDs(recorded, asks), seen) {
 			s.changing.Unlock()
 			continue
 		}
 		if err == nil {
-			hold, err = s.fileUnasked(ctx, receipt, current)
+			hold, err = s.fileUnasked(ctx, receipt, recorded, asks)
 		}
 		s.changing.Unlock()
 		if err != nil || hold == "" {
@@ -82,8 +84,18 @@ func (s *Service) settle(ctx, asking context.Context, receipt Receipt, judged *j
 	return finishParse(ctx, s.store.db, receipt)
 }
 
-// fileUnasked 不问主人直接入账；hold 不为空时没入，是为什么。similar 是金额一样、日子差不多的账目（现在的样子）。调用方持有 s.changing。
-func (s *Service) fileUnasked(ctx context.Context, receipt Receipt, similar []Expense) (hold string, err error) {
+// candidates 是可能和这张小票是一回事的：金额一样、日子差不多的账目，在等主人说多少的固定支出（每条只给日子最近的一次）。
+func (s *Service) candidates(ctx context.Context, receipt Receipt) ([]Expense, []Ask, error) {
+	recorded, err := s.sameAmount(ctx, receipt.Person, *receipt.Draft)
+	if err != nil {
+		return nil, nil, err
+	}
+	asks, err := s.asksFor(ctx, receipt.Person, *receipt.Draft, 1)
+	return recorded, asks, err
+}
+
+// fileUnasked 不问主人直接入账；hold 不为空时没入，是为什么。similar、asks 见 candidates（现在的样子）。调用方持有 s.changing。
+func (s *Service) fileUnasked(ctx context.Context, receipt Receipt, similar []Expense, asks []Ask) (hold string, err error) {
 	draft := *receipt.Draft
 	draft.FromOutside = true // 店名、明细是照着小票写的，没有人看过
 	filed, err := s.expenseOf(ctx, receipt.Person, draft)
@@ -94,12 +106,20 @@ func (s *Service) fileUnasked(ctx context.Context, receipt Receipt, similar []Ex
 		return "", err
 	}
 	filed.ReceiptID, filed.Images, receipt.FiledBy = receipt.ID, receipt.Images, FiledAuto
-	open := slices.DeleteFunc(slices.Clone(similar), func(expense Expense) bool { return slices.Contains(receipt.Matching.RuledOut, expense.ID) })
-	if len(open) > 0 {
+	ruledOut := func(id string) bool { return slices.Contains(receipt.Matching.RuledOut, id) }
+	open := slices.DeleteFunc(slices.Clone(similar), func(expense Expense) bool { return ruledOut(expense.ID) })
+	waiting := slices.DeleteFunc(slices.Clone(asks), func(ask Ask) bool { return ruledOut(ask.id()) })
+	if at := slices.IndexFunc(waiting, func(ask Ask) bool { return ask.id() == receipt.Matching.Same }); at >= 0 {
+		if !waiting[at].Sure {
+			return "是固定支出的单据，拿不准是哪一次", nil
+		}
+		filed.FixedCostID, filed.FixedDay = waiting[at].Fixed.ID, dayText(waiting[at].Day)
+		filed.Category = cmp.Or(receipt.CategoryHint, waiting[at].Fixed.Category, filed.Category)
+	} else if len(open)+len(waiting) > 0 {
 		same := slices.IndexFunc(open, func(expense Expense) bool { return expense.ID == receipt.Matching.Same })
 		switch {
 		case same < 0:
-			return "可能记过，拿不准是哪一笔", nil
+			return "可能记过、可能是固定支出的，拿不准", nil
 		case open[same].ReceiptID != "":
 			return "像是交过的", nil
 		}
@@ -126,7 +146,8 @@ func (s *Service) filed(receipt Receipt, expense Expense) {
 // （chosen 是交小票时又点过的分类，它在前），图接在原来的后面。
 func mergeExpense(recorded, filed Expense, chosen string) (Expense, error) {
 	merged := filed
-	merged.ID, merged.CreatedAt, merged.FixedCostID, merged.FixedDay = recorded.ID, recorded.CreatedAt, recorded.FixedCostID, recorded.FixedDay
+	merged.ID, merged.CreatedAt = recorded.ID, recorded.CreatedAt
+	merged.FixedCostID, merged.FixedDay, merged.FixedAuto = recorded.FixedCostID, recorded.FixedDay, recorded.FixedAuto
 	merged.Category = cmp.Or(chosen, recorded.Category, filed.Category)
 	merged.PaymentMethod = cmp.Or(filed.PaymentMethod, recorded.PaymentMethod)
 	merged.FromOutside = recorded.FromOutside || filed.FromOutside
@@ -183,12 +204,41 @@ func (s *Service) Matches(ctx context.Context, receipt Receipt) ([]Match, error)
 	return matches, nil
 }
 
+// AskMatch 是一张等主人确认的单据可能是哪条固定支出的哪一次。
+type AskMatch struct {
+	Ask
+	Likely bool // 模型看过，认为就是这一条，日子也最近
+}
+
+// Asked 是一张等主人确认的单据，可能是在等他说多少的哪几次（现找的；模型说过不是的那几条不算）。
+func (s *Service) Asked(ctx context.Context, receipt Receipt) ([]AskMatch, error) {
+	if receipt.Status != StatusReady || receipt.Draft == nil {
+		return nil, nil
+	}
+	asks, err := s.asksFor(ctx, receipt.Person, *receipt.Draft, asksPerFixed)
+	if err != nil {
+		return nil, err
+	}
+	var matches []AskMatch
+	seen := map[string]bool{}
+	for _, ask := range asks {
+		if !slices.Contains(receipt.Matching.RuledOut, ask.id()) {
+			matches = append(matches, AskMatch{Ask: ask, Likely: ask.id() == receipt.Matching.Same && !seen[ask.id()]})
+			seen[ask.id()] = true
+		}
+	}
+	return matches, nil
+}
+
 // ConfirmOptions 是确认小票时另外说的。
 type ConfirmOptions struct {
 	// Revision：交回的草稿是按哪一次的图读的（Receipt.Revision）；和现在的不一样时 ErrStaleDraft。nil = 客户端没说（旧版的），核对不了
 	Revision *int64
 	// MergeInto：合进先前记过的这一笔，不另记；它已经有小票时 ErrHasReceipt。空 = 新记一笔
 	MergeInto string
+	// FixedCostID、DueOn：是这条固定支出那一天的那次（在等他说多少的），和 MergeInto 只写一样；DueOn 零值 = 最近在等的那次。没在等的 ErrNotDue
+	FixedCostID string
+	DueOn       time.Time
 }
 
 // Confirm 交回（可能改过的）草稿：校验后入账，小票标成已入账。解析中、解析失败、已经入账的不行（ErrState）。
@@ -210,6 +260,20 @@ func (s *Service) Confirm(ctx context.Context, person, id string, draft Draft, o
 		return Expense{}, err
 	}
 	expense.Images, expense.ReceiptID = receipt.Images, receipt.ID
+	if options.FixedCostID != "" {
+		f, err := s.FixedCost(ctx, person, options.FixedCostID)
+		if err != nil {
+			return Expense{}, err
+		}
+		day, err := s.slotFor(f, options.DueOn)
+		if err != nil {
+			return Expense{}, err
+		}
+		if !slices.ContainsFunc(f.Asks, day.Equal) { // 还没到日子的
+			return Expense{}, ErrNotDue
+		}
+		expense.FixedCostID, expense.FixedDay = f.ID, dayText(day)
+	}
 	receipt.Draft, receipt.FiledBy = &draft, FiledByOwner
 	if options.MergeInto != "" {
 		recorded, err := s.Expense(ctx, person, options.MergeInto)

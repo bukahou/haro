@@ -23,6 +23,7 @@
  * OpenAPI spec version: 0.36.0
  */
 import type { ExpenseCategory } from './expenseCategory';
+import type { FixedCostAsk } from './fixedCostAsk';
 import type { FixedCostState } from './fixedCostState';
 import type { Money } from './money';
 
@@ -38,6 +39,10 @@ export interface FixedCost {
   payment_method: string | null;
   /** @nullable */
   note: string | null;
+  /** 币种（ISO 4217）；每次不一样的，问的时候按它 */
+  currency: string;
+  /** 币种的符号，写好的（「¥」「CN¥」「$」），填金额的框旁边写它 */
+  currency_symbol: string;
   /** 每次多少；每次不一样、到时候问的是 null */
   amount: Money | null;
   /** 写好的（「80000 日元」「每次不一样，到时候问你」） */
@@ -52,25 +57,19 @@ export interface FixedCost {
      */
   next: string | null;
   /**
-     * 写好的一句（「12月27日自动记」「12月27日问你多少」）
+     * 写好的一句（「12月27日自动记」「12月27日问你多少」「12月27日照你说的记 8123 日元」）
      * @nullable
      */
   next_label: string | null;
+  /** 主人先说好了的下一次多少（recordFixedCost 在到日子以前写的 `amount`），到那天照它记；没说的是 null */
+  next_amount: Money | null;
   /**
      * 最近一次是哪天；还没轮到过的是 null
      * @nullable
      */
   last: string | null;
-  /**
-     * 正在问的是哪一天的那次（recordFixedCost）；没有在问的是 null
-     * @nullable
-     */
-  asking: string | null;
-  /**
-     * 写好的一句（「12月25日这次多少？」）
-     * @nullable
-     */
-  asking_label: string | null;
+  /** 到日子了、在等主人说多少的几次（recordFixedCost），最近的在前；没有的是空的，停了的先不问、也是空的。最多留最近的 12 次，再早的不等了，写进那个月的小结 */
+  asking: FixedCostAsk[];
   state: FixedCostState;
   state_label: string;
   can_pause: boolean;

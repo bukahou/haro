@@ -43,6 +43,12 @@ export interface PendingTarget {
   watch_id?: number;
   /** screen = fixed_cost：哪一条固定支出（getFixedCost、recordFixedCost，0.36.0） */
   fixed_cost_id?: string;
+  /** screen = fixed_cost：哪一次；答的时候（多少、这次没有都一样）原样写进 `FixedCostRecord.due_on`（0.36.0） */
+  due_on?: string;
+  /** screen = fixed_cost：填金额按哪个币种（ISO 4217，0.36.0） */
+  currency?: string;
+  /** screen = fixed_cost：币种的符号，写好的（「¥」「CN¥」「$」，0.36.0） */
+  currency_symbol?: string;
   /** screen = fixed_costs：哪一个规律（FixedCostHint.hint_id，0.36.0） */
   hint_id?: string;
 }

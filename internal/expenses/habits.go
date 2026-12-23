@@ -141,19 +141,11 @@ func (s *Store) habits(ctx context.Context, where string, args ...any) ([]Habit,
 	for rows.Next() {
 		var habit Habit
 		var days string
-		var texts []string
 		if err := rows.Scan(&habit.ID, &habit.Person, &habit.Name, &habit.Category, &habit.PaymentMethod, &habit.Amount.Currency, &habit.Amount.Micros, &days, &habit.FromOutside); err != nil {
 			return nil, fmt.Errorf("读像固定支出的规律: %w", err)
 		}
-		if err := json.Unmarshal([]byte(days), &texts); err != nil {
+		if habit.Days, err = parseDays(days); err != nil {
 			return nil, fmt.Errorf("规律 %s 的日子解不开: %w", habit.ID, err)
-		}
-		for _, text := range texts {
-			day, err := parseDay(text)
-			if err != nil {
-				return nil, err
-			}
-			habit.Days = append(habit.Days, day)
 		}
 		list = append(list, habit)
 	}
@@ -178,7 +170,10 @@ func (s *Service) DismissHabit(ctx context.Context, person, id string) error {
 }
 
 // AcceptHabit 照规律加成固定支出：每月一次，从最近那次的下个月起，日子照最近那次；都在月底的是每月最后一天，29、30 号的记在 28 号（没有那天的月份会跳过）。
+// 已经有一样的一条了，就是它。
 func (s *Service) AcceptHabit(ctx context.Context, person, id, language string) (FixedCost, error) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	list, err := s.store.habits(ctx, `person = ? AND id = ? AND answer = ''`, person, id)
 	if err != nil {
 		return FixedCost{}, err
@@ -200,6 +195,9 @@ func (s *Service) AcceptHabit(ctx context.Context, person, id, language string) 
 	}
 	created, err := s.newFixed(ctx, person, FixedInput{Name: habit.Name, Category: category, PaymentMethod: habit.PaymentMethod, Currency: habit.Amount.Currency, Amount: habit.Amount.Decimal(),
 		Rule: rule, Start: start, Source: SourceHint, Language: language, FromOutside: habit.FromOutside})
+	if have, already := AlreadyFixed(err); already {
+		return have, s.within(ctx, func(tx *sql.Tx) error { return answerHabit(ctx, tx, person, id, habitAccepted) })
+	}
 	if err != nil {
 		return FixedCost{}, err
 	}

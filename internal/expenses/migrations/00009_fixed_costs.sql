@@ -23,14 +23,27 @@ CREATE TABLE fixed_costs (
 	-- 记到哪了（不记进改动记录）
 	next_day       TEXT    NOT NULL DEFAULT '', -- 下一次是哪天；到头了的为空
 	last_day       TEXT    NOT NULL DEFAULT '', -- 最近轮到的是哪天
-	asking_day     TEXT    NOT NULL DEFAULT '', -- 正在问哪天的那次
 	mentioned_on   TEXT    NOT NULL DEFAULT ''  -- 哪天在对话里顺便问过了
 );
 CREATE INDEX fixed_costs_person ON fixed_costs (person, deleted_at);
 CREATE INDEX fixed_costs_next ON fixed_costs (next_day) WHERE next_day <> '' AND paused = 0 AND deleted_at IS NULL;
--- 一笔账是哪条固定支出哪一天的那次。同一条同一天的只会有一笔（删掉的也算：撤销了的不再记）
+-- 固定支出的某一次（day）。asked = 到日子了，问过这次多少：没有一笔在用的账是它的那次，就还在等主人说（账删了、撤销了，又回到在等）；
+-- said = 还没到日子，主人先说了这次多少；dropped = 一直没说，攒得太多去掉了（since 是哪天去掉的，写进那个月的小结）
+CREATE TABLE fixed_cost_slots (
+	fixed_cost_id TEXT    NOT NULL,
+	person        TEXT    NOT NULL,
+	day           TEXT    NOT NULL,
+	state         TEXT    NOT NULL,
+	amount_micros INTEGER,
+	currency      TEXT    NOT NULL DEFAULT '',
+	since         TEXT    NOT NULL,
+	PRIMARY KEY (fixed_cost_id, day)
+);
+CREATE INDEX fixed_cost_slots_person ON fixed_cost_slots (person, state);
+-- 一笔账是哪条固定支出哪一天的那次。同一条同一天的在用的只会有一笔；自动记的撤销了不再记
 ALTER TABLE expenses ADD COLUMN fixed_cost_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE expenses ADD COLUMN fixed_day TEXT NOT NULL DEFAULT '';
+ALTER TABLE expenses ADD COLUMN fixed_auto INTEGER NOT NULL DEFAULT 0; -- 1 = 到日子自动记的（不是主人说了多少、交了单据才记的）
 CREATE INDEX expenses_fixed ON expenses (fixed_cost_id, fixed_day) WHERE fixed_cost_id <> '';
 -- 看着像固定支出的规律：同一家店、同样金额只问一次
 CREATE TABLE fixed_cost_hints (
@@ -58,7 +71,9 @@ CREATE TABLE expense_settings (
 -- +goose Down
 DROP TABLE expense_settings;
 DROP TABLE fixed_cost_hints;
+DROP TABLE fixed_cost_slots;
 DROP INDEX expenses_fixed;
+ALTER TABLE expenses DROP COLUMN fixed_auto;
 ALTER TABLE expenses DROP COLUMN fixed_day;
 ALTER TABLE expenses DROP COLUMN fixed_cost_id;
 DROP TABLE fixed_costs;

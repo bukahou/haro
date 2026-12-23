@@ -114,6 +114,13 @@ func (s expenseSubject) Check(ctx context.Context, tx *sql.Tx, id string, target
 	if err != nil {
 		return time.Time{}, err
 	}
+	if deleted.Valid {
+		if taken, err := slotTaken(ctx, tx, id); err != nil {
+			return time.Time{}, err
+		} else if taken { // 固定支出的那一次已经另外记过了：放回去就记两遍
+			return time.Time{}, changes.ErrChanged
+		}
+	}
 	if deleted.Valid && (removed.IsZero() || deleted.Int64 < removed.Unix()) {
 		removed = time.Unix(deleted.Int64, 0).UTC()
 	}

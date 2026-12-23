@@ -46,6 +46,11 @@ export interface FixedCostPatch {
   /** true = 改成每次不一样，到日子问；不能和 amount 一起写。false 和没写一样 */
   clear_amount?: boolean;
   /**
+     * 每次不一样的，问的时候按哪个币种；不能和 amount 一起写
+     * @pattern ^[A-Z]{3}$
+     */
+  currency?: string;
+  /**
      * @minLength 1
      * @maxLength 500
      */

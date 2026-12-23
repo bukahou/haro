@@ -29,6 +29,11 @@ import type { FixedCostListRepeatsItem } from './fixedCostListRepeatsItem';
 export interface FixedCostList {
   fixed_costs: FixedCost[];
   hints: FixedCostHint[];
+  /**
+     * 写好的一句：一个月合计大约多少（「一个月大约 92000 日元，另有 2 项每次不一样」）。每年、每周的摊到每个月，外币换成默认货币（没有汇率的写明没算进来），停了的不算；一条在记的都没有时为 null
+     * @nullable
+     */
+  monthly_note: string | null;
   /** 新建、改的时候能选的多久一次（写进 `rrule`），名字都写好了；现在的不在里面的（对 haro 说的）照 `repeat_label` 显示 */
   repeats: FixedCostListRepeatsItem[];
 }

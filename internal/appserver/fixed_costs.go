@@ -3,9 +3,13 @@ package appserver
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
+	"golang.org/x/text/currency"
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
@@ -26,9 +30,10 @@ type FixedCosts interface {
 	FixedCost(ctx context.Context, person, id string) (expenses.FixedCost, error)
 	AmendFixed(ctx context.Context, person, id string, patch expenses.FixedPatch) (expenses.FixedCost, error)
 	DeleteFixed(ctx context.Context, person, id string) (expenses.FixedCost, error)
-	AnswerFixed(ctx context.Context, person, id, amount, currency string) (expenses.Expense, error)
-	SkipFixed(ctx context.Context, person, id string) (expenses.FixedCost, error)
-	SettleWith(ctx context.Context, person, id, expenseID string) (expenses.FixedCost, error)
+	AnswerFixed(ctx context.Context, person, id string, dueOn time.Time, amount, currency string) (expenses.Answered, error)
+	SkipFixed(ctx context.Context, person, id string, dueOn time.Time) (expenses.Answered, error)
+	SettleWith(ctx context.Context, person, id, expenseID string, dueOn time.Time) (expenses.FixedCost, error)
+	MonthlyFixed(ctx context.Context, person, currency string, converter money.Converter) (expenses.MonthlyFixed, error)
 	AskingFixed(ctx context.Context, person string) ([]expenses.FixedCost, error)
 	Habits(ctx context.Context, person string) ([]expenses.Habit, error)
 	AcceptHabit(ctx context.Context, person, id, language string) (expenses.FixedCost, error)
@@ -46,6 +51,25 @@ func dateOrNil(day time.Time) *openapi_types.Date {
 		return nil
 	}
 	return &openapi_types.Date{Time: day}
+}
+
+func dateOf(day *openapi_types.Date) time.Time {
+	if day == nil {
+		return time.Time{}
+	}
+	return day.Time
+}
+
+// symbolPrinter 写币种的符号：用国际通用的写法（¥ 是日元、CN¥ 是人民币），不随界面语言变，和网页、App 写金额的一样。
+var symbolPrinter = message.NewPrinter(language.English)
+
+// currencySymbol 是币种的符号；没有符号的就是代码。
+func currencySymbol(code string) string {
+	unit, err := currency.ParseISO(code)
+	if err != nil {
+		return code
+	}
+	return symbolPrinter.Sprint(currency.Symbol(unit))
 }
 
 // fixedCostWriter 把固定支出写成给 App 的样子。
@@ -77,8 +101,8 @@ func (w fixedCostWriter) fixedCost(f expenses.FixedCost) appapi.FixedCost {
 	case f.Ended():
 		state = "ended"
 	}
-	out := appapi.FixedCost{FixedCostId: f.ID, Name: f.Name, PaymentMethod: optional(f.PaymentMethod), Note: optional(f.Note), AmountLabel: w.say(brain.PhraseFixedVaries, nil), Rrule: f.Rule,
-		RepeatLabel: w.server.opts.Phrases.ValueText(w.language, changeview.FixedRepeat(f.Rule)), Start: openapi_types.Date{Time: f.Start}, Last: dateOrNil(f.Last), Asking: dateOrNil(f.Asking), State: state,
+	out := appapi.FixedCost{FixedCostId: f.ID, Name: f.Name, PaymentMethod: optional(f.PaymentMethod), Note: optional(f.Note), Currency: f.Currency, CurrencySymbol: currencySymbol(f.Currency), Asking: []appapi.FixedCostAsk{}, AmountLabel: w.say(brain.PhraseFixedVaries, nil), Rrule: f.Rule,
+		RepeatLabel: w.server.opts.Phrases.ValueText(w.language, changeview.FixedRepeat(f.Rule)), Start: openapi_types.Date{Time: f.Start}, Last: dateOrNil(f.Last), State: state,
 		StateLabel: w.server.texts.say(w.language, "fixed_cost.state."+state, nil), CanPause: !f.Paused, CanResume: f.Paused, CreatedAt: f.CreatedAt, UpdatedAt: f.UpdatedAt}
 	if f.Category != "" {
 		category := w.names.category(f.Category)
@@ -94,9 +118,16 @@ func (w fixedCostWriter) fixedCost(f expenses.FixedCost) appapi.FixedCost {
 			key = brain.PhraseFixedNextAsks
 		}
 		out.Next, out.NextLabel = dateOrNil(f.Next), w.onDay(key, f.Next)
+		if f.Said != nil {
+			said := moneyOf(*f.Said)
+			out.NextAmount = &said
+			out.NextLabel = optional(w.say(brain.PhraseFixedNextSaid, map[string]string{"day": w.words.Day(w.language, f.Next), "amount": w.words.Money(w.language, *f.Said)}))
+		}
 	}
-	if !f.Asking.IsZero() {
-		out.AskingLabel = w.onDay(brain.PhraseFixedAsking, f.Asking)
+	if !f.Paused {
+		for _, day := range slices.Backward(f.Asks) {
+			out.Asking = append(out.Asking, appapi.FixedCostAsk{DueOn: openapi_types.Date{Time: day}, Label: *w.onDay(brain.PhraseFixedAsking, day)})
+		}
 	}
 	return out
 }
@@ -124,10 +155,18 @@ func (s *Server) fixedCostProblem(ctx context.Context, what string, err error) p
 	for _, conflict := range []struct {
 		err error
 		key string
-	}{{expenses.ErrFixedCostsFull, "fixed_cost.full"}, {expenses.ErrState, "fixed_cost.nothing_due"}, {expenses.ErrNotThisOne, "fixed_cost.not_this_one"}} {
+	}{{expenses.ErrFixedCostsFull, "fixed_cost.full"}, {expenses.ErrState, "fixed_cost.nothing_due"}, {expenses.ErrNotDue, "fixed_cost.not_due"}, {expenses.ErrNotThisOne, "fixed_cost.not_this_one"}} {
 		if errors.Is(err, conflict.err) {
 			return s.conflict(ctx, s.texts.say(s.languageOf(ctx), conflict.key, nil))
 		}
+	}
+	if have, already := expenses.AlreadyFixed(err); already {
+		language, amount := s.languageOf(ctx), s.opts.Phrases.Say(s.languageOf(ctx), brain.PhraseFixedVaries, nil)
+		if have.Amount != nil {
+			amount = s.ledgerWords().Money(language, *have.Amount)
+		}
+		return s.conflict(ctx, s.texts.say(language, "fixed_cost.exists", map[string]string{"name": have.Name, "amount": amount,
+			"repeat": s.opts.Phrases.ValueText(language, changeview.FixedRepeat(have.Rule))}))
 	}
 	return s.expensesProblem(ctx, what, err)
 }
@@ -140,6 +179,10 @@ func (s *Server) fixedCostsMoved() {
 
 // ListFixedCosts 实现 appapi.StrictServerInterface。
 func (s *Server) ListFixedCosts(ctx context.Context, _ appapi.ListFixedCostsRequestObject) (appapi.ListFixedCostsResponseObject, error) {
+	account, denied := s.me(ctx)
+	if denied != nil {
+		return *denied, nil
+	}
 	person, writer, denied := s.fixedCostsFor(ctx)
 	if denied != nil {
 		return *denied, nil
@@ -152,14 +195,18 @@ func (s *Server) ListFixedCosts(ctx context.Context, _ appapi.ListFixedCostsRequ
 	if err != nil {
 		return s.fixedCostProblem(ctx, "读像固定支出的规律", err), nil
 	}
-	out := appapi.FixedCostList{FixedCosts: []appapi.FixedCost{}, Hints: []appapi.FixedCostHint{}}
+	monthly, err := s.opts.FixedCosts.MonthlyFixed(ctx, person, s.currencyOf(account), s.rates())
+	if err != nil {
+		return s.fixedCostProblem(ctx, "算固定支出一个月多少", err), nil
+	}
+	out := appapi.FixedCostList{FixedCosts: []appapi.FixedCost{}, Hints: []appapi.FixedCostHint{}, MonthlyNote: optional(writer.words.MonthlyFixed(writer.language, monthly))}
 	for _, f := range list {
 		out.FixedCosts = append(out.FixedCosts, writer.fixedCost(f))
 	}
 	for _, habit := range habits {
 		out.Hints = append(out.Hints, writer.hint(habit))
 	}
-	for _, rule := range changeview.FixedRules() {
+	for _, rule := range expenses.FixedRules {
 		out.Repeats = append(out.Repeats, struct {
 			Label string `json:"label"`
 			Rrule string `json:"rrule"`
@@ -219,10 +266,14 @@ func (s *Server) UpdateFixedCost(ctx context.Context, request appapi.UpdateFixed
 	switch {
 	case body.Amount != nil && deref(body.ClearAmount):
 		return s.invalid(ctx, fieldIssue{pointer: []string{"clear_amount"}, rule: "exclusive", values: map[string]string{"other": "amount"}}), nil
+	case body.Amount != nil && body.Currency != nil:
+		return s.invalid(ctx, fieldIssue{pointer: []string{"currency"}, rule: "exclusive", values: map[string]string{"other": "amount"}}), nil
 	case body.Amount != nil:
 		patch.Amount, patch.Currency = &body.Amount.Amount, &body.Amount.Currency
 	case deref(body.ClearAmount):
-		patch.Amount = new("")
+		patch.Amount, patch.Currency = new(""), body.Currency
+	default:
+		patch.Currency = body.Currency
 	}
 	if body.Start != nil {
 		patch.Start = &body.Start.Time
@@ -253,15 +304,19 @@ func (s *Server) RecordFixedCost(ctx context.Context, request appapi.RecordFixed
 	if denied != nil {
 		return *denied, nil
 	}
-	body, id := request.Body, request.FixedCostId
+	body, id, dueOn := request.Body, request.FixedCostId, dateOf(request.Body.DueOn)
 	var err error
 	switch {
+	case body.Amount != nil && body.ExpenseId != nil:
+		return s.invalid(ctx, fieldIssue{pointer: []string{"expense_id"}, rule: "exclusive", values: map[string]string{"other": "amount"}}), nil
+	case deref(body.Skip) && (body.Amount != nil || body.ExpenseId != nil):
+		return s.invalid(ctx, fieldIssue{pointer: []string{"skip"}, rule: "exclusive", values: map[string]string{"other": "amount"}}), nil
 	case body.Amount != nil:
-		_, err = s.opts.FixedCosts.AnswerFixed(ctx, person, id, body.Amount.Amount, body.Amount.Currency)
+		_, err = s.opts.FixedCosts.AnswerFixed(ctx, person, id, dueOn, body.Amount.Amount, body.Amount.Currency)
 	case body.ExpenseId != nil:
-		_, err = s.opts.FixedCosts.SettleWith(ctx, person, id, *body.ExpenseId)
+		_, err = s.opts.FixedCosts.SettleWith(ctx, person, id, *body.ExpenseId, dueOn)
 	case deref(body.Skip):
-		_, err = s.opts.FixedCosts.SkipFixed(ctx, person, id)
+		_, err = s.opts.FixedCosts.SkipFixed(ctx, person, id, dueOn)
 	default:
 		return s.invalid(ctx, fieldIssue{pointer: []string{"amount"}, rule: "required"}), nil
 	}
@@ -378,7 +433,11 @@ func (s *Server) comparison(ctx context.Context, person, currency string, summar
 	}
 	words, language := s.ledgerWords(), s.languageOf(ctx)
 	row := func(compared expenses.Compared, note string) appapi.ExpenseComparedRow {
-		return appapi.ExpenseComparedRow{Spent: moneyOf(compared.Spent), Usual: moneyOf(compared.Usual), Over: compared.Over, Note: note}
+		biggest := []appapi.ExpenseComparedItem{}
+		for _, expense := range compared.Biggest {
+			biggest = append(biggest, appapi.ExpenseComparedItem{ExpenseId: expense.ID, Merchant: expense.Merchant, SpentAt: expense.SpentAt, Total: moneyOf(expense.Total)})
+		}
+		return appapi.ExpenseComparedRow{Spent: moneyOf(compared.Spent), Usual: moneyOf(compared.Usual), Over: compared.Over, Note: note, Biggest: biggest}
 	}
 	note := words.ComparedTotal(language, *found)
 	out := &appapi.ExpenseComparison{Months: found.Months, Through: openapi_types.Date{Time: found.Through}, Note: note, Total: row(found.Total, note), Categories: []appapi.ExpenseComparedRow{}}
@@ -416,7 +475,11 @@ func (fixedCostsAsking) seenBy(accounts.Account) bool { return true }
 
 func (f fixedCostsAsking) count(ctx context.Context, account accounts.Account) (int, error) {
 	list, err := f.s.opts.FixedCosts.AskingFixed(ctx, account.OwnerPerson) // 每人没几条
-	return len(list), err
+	count := 0
+	for _, asking := range list {
+		count += len(asking.Asks)
+	}
+	return count, err
 }
 
 func (f fixedCostsAsking) list(ctx context.Context, account accounts.Account, limit int) ([]appapi.PendingItem, error) {
@@ -426,13 +489,16 @@ func (f fixedCostsAsking) list(ctx context.Context, account accounts.Account, li
 	}
 	words, language := f.s.ledgerWords(), f.s.languageOf(ctx)
 	var items []appapi.PendingItem
-	for _, asking := range list[:min(len(list), limit)] {
-		id := asking.ID
-		items = append(items, appapi.PendingItem{PendingId: pendingFixedCost + ":" + id + ":" + asking.Asking.Format(time.DateOnly), Kind: pendingFixedCost, Title: f.s.pendingText(ctx, "fixed_cost.title", nil),
-			Detail: &asking.Name, Note: optional(f.s.pendingText(ctx, "fixed_cost.note", map[string]string{"day": words.Day(language, asking.Asking)})), At: asking.Asking,
-			Target: appapi.PendingTarget{Screen: screenFixedCost, FixedCostId: &id}})
+	for _, asking := range list {
+		id, code, symbol := asking.ID, asking.Currency, currencySymbol(asking.Currency)
+		for _, day := range slices.Backward(asking.Asks) { // 最近的在前
+			items = append(items, appapi.PendingItem{PendingId: pendingFixedCost + ":" + id + ":" + day.Format(time.DateOnly), Kind: pendingFixedCost, Title: f.s.pendingText(ctx, "fixed_cost.title", nil),
+				Detail: &asking.Name, Note: optional(f.s.pendingText(ctx, "fixed_cost.note", map[string]string{"day": words.Day(language, day)})), At: day,
+				Target: appapi.PendingTarget{Screen: screenFixedCost, FixedCostId: &id, DueOn: &openapi_types.Date{Time: day}, Currency: &code, CurrencySymbol: &symbol}})
+		}
 	}
-	return items, nil
+	slices.SortStableFunc(items, func(a, b appapi.PendingItem) int { return b.At.Compare(a.At) })
+	return items[:min(len(items), limit)], nil
 }
 
 type fixedCostHints struct{ s *Server }

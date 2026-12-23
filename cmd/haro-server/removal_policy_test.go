@@ -103,6 +103,9 @@ var askedChangeCases = map[string]func(t *testing.T, owner context.Context, kit 
 	tools.SetOutreachTool: func(*testing.T, context.Context, tooling) map[string]any {
 		return map[string]any{"kind": "reminder", "route": "app"}
 	},
+	tools.SetMonthlyTotalTool: func(*testing.T, context.Context, tooling) map[string]any {
+		return map[string]any{"amount": "200000", "currency": "JPY"}
+	},
 }
 
 // unaskedChanges 是会改东西、看过别人写的内容也不问的工具，和为什么不用问。新加的会改东西的工具，要么动手之前先核对（AddAskedChangeTool、
@@ -197,8 +200,8 @@ func TestRemovalToolsAskOnlyWhenNeeded(t *testing.T) {
 	}
 }
 
-// askedItems 是问主人时写几条；没列的是两条：动哪一条、哪一项改成什么。记住的只有内容；怎么找主人的只有哪一项改成什么。
-var askedItems = map[string]int{tools.RememberTool: 1, tools.SetOutreachTool: 1}
+// askedItems 是问主人时写几条；没列的是两条：动哪一条、哪一项改成什么。记住的只有内容；怎么找主人的、每月总额只有哪一项改成什么。
+var askedItems = map[string]int{tools.RememberTool: 1, tools.SetOutreachTool: 1, tools.SetMonthlyTotalTool: 1}
 
 // 不删东西的这几个（记住、改）：平常直接做，删得多不多都不影响；看过别人写的内容的先问（写明动哪一条、改成什么），什么都没做；
 // 没认出本人的不做。记日程、定提醒、记账、记要办的、恢复看过了也不问（unaskedChanges）。

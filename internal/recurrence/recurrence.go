@@ -1,5 +1,5 @@
 // Package recurrence 是重复规则（RFC 5545 的 RRULE 一行）的解析、能不能存的核对、给人看的几件事。日程（internal/calendar）和要办的
-// （internal/todos）共用；提醒的（internal/reminders）只用这里的间隔检查。解析和推算交给 rrule-go，代码不理解「每周一」这样的话。
+// （internal/todos）、固定支出（internal/expenses）共用；提醒的（internal/reminders）只用这里的间隔检查。解析和推算交给 rrule-go，代码不理解「每周一」这样的话。
 package recurrence
 
 import (
@@ -139,6 +139,89 @@ func ParseOption(text string, location *time.Location) (*rrule.ROption, error) {
 		}
 	}
 	return option, nil
+}
+
+// sameSamples：两条规则从第一次起这么多次都一样，就当成同一个意思。定值：每年一次的也看到几十年以后，月底、闰年的差别早就出来了
+const sameSamples = 64
+
+// Simplest 把一行规则换成同一个意思里最简单的写法：和开始那天一致的「几号」「星期几」「几月」、INTERVAL=1 去掉（FREQ=MONTHLY;BYMONTHDAY=27 从 27 号起
+// 就是 FREQ=MONTHLY）；和 known 里的哪一条是一回事的，用那一条。共几次、到哪天为止照原样留着。start 要是规则里的一次；规则不对的照原样返回。
+func Simplest(text string, start time.Time, location *time.Location, known ...string) string {
+	var parts, limits []string
+	for part := range strings.SplitSeq(strings.ToUpper(strings.TrimSpace(text)), ";") {
+		if strings.HasPrefix(part, "COUNT=") || strings.HasPrefix(part, "UNTIL=") {
+			limits = append(limits, part)
+		} else if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	wanted := samples(parts, start, location)
+	if len(wanted) == 0 {
+		return text
+	}
+	same := func(candidate []string) bool {
+		return slices.EqualFunc(samples(candidate, start, location), wanted, time.Time.Equal)
+	}
+	for _, rule := range known {
+		if candidate := strings.Split(rule, ";"); same(candidate) {
+			return strings.Join(append(candidate, limits...), ";")
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for i, part := range parts {
+			if without := slices.Delete(slices.Clone(parts), i, i+1); !strings.HasPrefix(part, "FREQ=") && same(without) {
+				parts, changed = without, true
+				break
+			}
+		}
+	}
+	return strings.Join(append(parts, limits...), ";")
+}
+
+// samples 是规则从 start 起的前 sameSamples 次；规则不对的没有。
+func samples(parts []string, start time.Time, location *time.Location) (times []time.Time) {
+	option, err := ParseOption(strings.Join(parts, ";"), location)
+	if err != nil {
+		return nil
+	}
+	option.Dtstart = start.In(location)
+	rule, err := rrule.NewRRule(*option)
+	if err != nil {
+		return nil
+	}
+	next := rule.Iterator()
+	for range sameSamples {
+		at, ok := next()
+		if !ok {
+			break
+		}
+		times = append(times, at)
+	}
+	return times
+}
+
+// Regular 是「每几个月」「每月几号」这样的规则：每 Every 个 Unit（daily / weekly / monthly / yearly）一次；Unit 是 monthly 时 MonthDays 写明是哪几号
+// （-1 = 最后一天）。
+type Regular struct {
+	Unit      string
+	Every     int
+	MonthDays []int
+}
+
+// RegularOf 读出 text 是不是 Regular 说得清的；别的（每月第几个星期几……）ok 为 false。
+func RegularOf(text string, location *time.Location) (regular Regular, ok bool) {
+	option, err := ParseOption(text, location)
+	if err != nil || len(option.Bysetpos)+len(option.Bymonth)+len(option.Byyearday)+len(option.Byweekno)+len(option.Byweekday)+len(option.Byhour)+len(option.Byminute)+
+		len(option.Bysecond)+len(option.Byeaster) > 0 || len(option.Bymonthday) > 0 && option.Freq != rrule.MONTHLY {
+		return Regular{}, false
+	}
+	units := map[rrule.Frequency]string{rrule.DAILY: "daily", rrule.WEEKLY: "weekly", rrule.MONTHLY: "monthly", rrule.YEARLY: "yearly"}
+	regular = Regular{Unit: units[option.Freq], Every: max(option.Interval, 1), MonthDays: slices.Sorted(slices.Values(option.Bymonthday))}
+	if len(regular.MonthDays) > 0 && regular.MonthDays[0] < -1 { // 倒数第几天：说不清楚
+		return Regular{}, false
+	}
+	return regular, regular.Unit != ""
 }
 
 // Repetition 是一条重复规则给人看的几件事。Freq 是 daily / weekly / monthly / yearly，写不成一句短话的（隔几周、一天几次、每月第几个

@@ -172,36 +172,197 @@ func TestFixedCostDays(t *testing.T) {
 	}
 }
 
-// 每次不一样的：到日子问；一直没答的只留最新的；说了数记在那天，提前说的到了那天不再问；这次没有的跳过。
+// 每次不一样的：到日子问，没说的一次一次留着，各说各的；说了数记在那一次的日子；这次没有的不再等；说过的、没有的那次再说是 ErrNotDue。
 func TestVaryingFixedCost(t *testing.T) {
 	l := newCashbook(t, on(2026, 10, 1, 9))
 	power := l.add("电费", "", "FREQ=MONTHLY", date(2026, 10, 25))
-	asking := func() string { return dayText(l.fixed(power.ID).Asking) }
-	l.goTo(on(2026, 10, 25, 1))
-	l.goTo(on(2026, 11, 25, 1))
-	if asking() != "2026-11-25" {
-		t.Errorf("只留最新的：%s", asking())
+	asks := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, day := range l.fixed(power.ID).Asks {
+			got = append(got, dayText(day))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("在等的是 %v，应是 %v", got, want)
+		}
 	}
-	if _, err := l.AnswerFixed(t.Context(), "主人", power.ID, "8123", ""); err != nil || asking() != "" {
-		t.Errorf("说了数：%v，还在问 %s", err, asking())
+	answer := func(dueOn time.Time, amount string) Answered {
+		t.Helper()
+		answered, err := l.AnswerFixed(t.Context(), "主人", power.ID, dueOn, amount, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return answered
 	}
-	l.now = on(2026, 12, 20, 9)
-	if _, err := l.AnswerFixed(t.Context(), "主人", power.ID, "9000", ""); err != nil {
+	for month := time.October; month <= time.December; month++ {
+		l.goTo(on(2026, month, 25, 1))
+	}
+	l.now = on(2026, 12, 26, 20)
+	asks("2026-10-25", "2026-11-25", "2026-12-25")
+	if answered := answer(time.Time{}, "8123"); answered.Day != date(2026, 12, 25) || answered.Expense == nil || answered.Expense.FixedAuto {
+		t.Errorf("没说哪次的，记最近的：%+v", answered)
+	}
+	answer(date(2026, 10, 25), "7000")
+	if _, err := l.SkipFixed(t.Context(), "主人", power.ID, date(2026, 11, 25)); err != nil {
 		t.Fatal(err)
 	}
-	l.goTo(on(2026, 12, 25, 1))
-	if asking() != "" || l.fixed(power.ID).Next != date(2027, 1, 25) {
-		t.Errorf("提前说了的不再问：%+v", l.fixed(power.ID))
+	asks()
+	l.expect("电费", "10-25 7000", "12-25 8123")
+	for name, gone := range map[string]time.Time{"答过的": date(2026, 10, 25), "说过没有的": date(2026, 11, 25), "没有这一天": date(2026, 12, 1)} {
+		if _, err := l.AnswerFixed(t.Context(), "主人", power.ID, gone, "1", ""); !errors.Is(err, ErrNotDue) {
+			t.Errorf("%s：%v", name, err)
+		}
+		if _, err := l.SkipFixed(t.Context(), "主人", power.ID, gone); !errors.Is(err, ErrNotDue) {
+			t.Errorf("%s，说没有：%v", name, err)
+		}
 	}
-	l.goTo(on(2027, 1, 25, 1))
-	if f, err := l.SkipFixed(t.Context(), "主人", power.ID); err != nil || !f.Asking.IsZero() {
-		t.Errorf("这次没有：%+v %v", f, err)
-	}
-	l.expect("电费", "11-25 8123", "12-20 9000")
 	for _, wrong := range []string{"0", "-5", "八千", ""} {
-		if _, err := l.AnswerFixed(t.Context(), "主人", power.ID, wrong, ""); !errors.Is(err, ErrInvalid) {
+		if _, err := l.AnswerFixed(t.Context(), "主人", power.ID, time.Time{}, wrong, ""); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%q：%v", wrong, err)
 		}
+	}
+	// 答过的那笔删了、撤销了：又回到在等；另外答过以后，原来那笔放不回去（不然记两遍）
+	latest := func() changes.Change {
+		t.Helper()
+		list, err := l.Changes(t.Context(), "主人", changes.Query{Limit: 1, Kinds: []changes.Kind{changes.KindExpense}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return list[0]
+	}
+	wrong := latest()
+	if _, err := l.UndoChange(t.Context(), "主人", wrong.ID); err != nil {
+		t.Fatal(err)
+	}
+	asks("2026-10-25")
+	answer(date(2026, 10, 25), "7100")
+	if _, err := l.RedoChange(t.Context(), "主人", wrong.ID); !errors.Is(err, changes.ErrChanged) {
+		t.Errorf("那一次另外记过了，放不回去：%v", err)
+	}
+	l.expect("电费", "10-25 7100", "12-25 8123")
+	// 停了的先不问，重开以后还在；改成固定金额的，以前没说的照样等
+	l.goTo(on(2027, 1, 25, 1))
+	for _, patch := range []FixedPatch{{Paused: new(true)}, {Paused: new(false)}, {Amount: new("9000")}} {
+		if _, err := l.AmendFixed(t.Context(), "主人", power.ID, patch); err != nil {
+			t.Fatal(err)
+		}
+		asking, err := l.AskingFixed(t.Context(), "主人")
+		if paused := patch.Paused != nil && *patch.Paused; err != nil || (len(asking) == 0) != paused {
+			t.Errorf("在问的：%v %v（停了 %v）", asking, err, paused)
+		}
+	}
+	asks("2027-01-25")
+	if recorded := l.goTo(on(2027, 2, 25, 1)); recorded != 1 {
+		t.Errorf("改成固定金额以后自动记：%d", recorded)
+	}
+	asks("2027-01-25")
+}
+
+// 没说的最多留 MaxAsks 次，最早的去掉；没记上的写得出来：那个月没说的，和那个月里去掉的。
+func TestUnansweredFixedCostsPileUp(t *testing.T) {
+	l := newCashbook(t, on(2026, 1, 1, 9))
+	power := l.add("电费", "", "FREQ=MONTHLY", date(2026, 1, 25))
+	l.goTo(on(2027, 2, 26, 1)) // 停机一年多，一次补上：十四次，去掉最早的两次
+	f := l.fixed(power.ID)
+	if len(f.Asks) != MaxAsks || f.Asks[0] != date(2026, 3, 25) || f.Next != date(2027, 3, 25) {
+		t.Errorf("留着的：%v，下一次 %s", f.Asks, dayText(f.Next))
+	}
+	missed := func(month time.Time) (days []string) {
+		list, err := l.Unrecorded(t.Context(), "主人", month)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, one := range list {
+			for _, day := range one.Days {
+				days = append(days, one.Fixed.Name+dayText(day))
+			}
+		}
+		return days
+	}
+	if got := missed(on(2027, 2, 1, 0)); !slices.Equal(got, []string{"电费2026-01-25", "电费2026-02-25", "电费2027-02-25"}) {
+		t.Errorf("2 月没记上的：%v", got)
+	}
+	if got := missed(on(2027, 1, 1, 0)); !slices.Equal(got, []string{"电费2027-01-25"}) {
+		t.Errorf("1 月没记上的：%v", got)
+	}
+	if _, err := l.AnswerFixed(t.Context(), "主人", power.ID, date(2027, 1, 25), "5000", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := missed(on(2027, 1, 1, 0)); len(got) != 0 {
+		t.Errorf("说了就不算：%v", got)
+	}
+}
+
+// 没到日子先说了这次多少：现在不记账，到那天照它记、日子写那天；再说一次以后面的为准；改了金额照新的；换了日子还是那个数；停过一阵的不算数。
+func TestSayingHowMuchBeforeTheDay(t *testing.T) {
+	l := newCashbook(t, on(2026, 12, 24, 10))
+	rent := l.add("房租", "80000", "FREQ=MONTHLY", date(2026, 12, 27))
+	power := l.add("电费", "", "FREQ=MONTHLY", date(2026, 12, 27))
+	say := func(f FixedCost, amount string) {
+		t.Helper()
+		if answered, err := l.AnswerFixed(t.Context(), "主人", f.ID, time.Time{}, amount, ""); err != nil || answered.Expense != nil || answered.Day != l.fixed(f.ID).Next || answered.Fixed.Said.Decimal() != amount {
+			t.Fatalf("还没到日子：%+v %v", answered, err)
+		}
+	}
+	say(rent, "79000")
+	say(rent, "78000")
+	say(power, "8123")
+	l.expect("房租")
+	l.open() // 重启也记得
+	if _, err := l.AmendFixed(t.Context(), "主人", power.ID, FixedPatch{Start: new(date(2026, 12, 28))}); err != nil {
+		t.Fatal(err)
+	}
+	l.goTo(on(2026, 12, 28, 1))
+	l.expect("房租", "12-27 78000")
+	l.expect("电费", "12-28 8123")
+	if f := l.fixed(power.ID); len(f.Asks) != 0 || f.Said != nil {
+		t.Errorf("记上了，不用再问：%+v", f)
+	}
+	list, _ := l.Changes(t.Context(), "主人", changes.Query{Limit: 1, Kinds: []changes.Kind{changes.KindExpense}})
+	if _, err := l.UndoChange(t.Context(), "主人", list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if f := l.fixed(power.ID); len(f.Asks) != 1 {
+		t.Errorf("照先说的记的撤销了：接着等 %+v", f)
+	}
+	say(rent, "70000")
+	if f, err := l.AmendFixed(t.Context(), "主人", rent.ID, FixedPatch{Amount: new("85000")}); err != nil || f.Said != nil {
+		t.Errorf("之后又改了金额，照新的：%+v %v", f, err)
+	}
+	say(rent, "70000")
+	for _, paused := range []bool{true, false} {
+		l.now = l.now.AddDate(0, 2, 0)
+		if _, err := l.AmendFixed(t.Context(), "主人", rent.ID, FixedPatch{Paused: &paused}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f := l.fixed(rent.ID); f.Said != nil {
+		t.Errorf("停过一阵：%+v", f)
+	}
+}
+
+// 一个月合计：每年、每两个月、每周的摊到每个月，每月 31 号的只算有 31 号的月份；每次不一样的只数几条；停了的不算；没有汇率的写明。
+func TestMonthlyFixed(t *testing.T) {
+	l := newCashbook(t, on(2026, 12, 1, 9))
+	l.add("房租", "80000", "FREQ=MONTHLY", date(2026, 12, 27))
+	l.add("会费", "12000", "FREQ=YEARLY;COUNT=2", date(2026, 12, 27))
+	l.add("水费", "6000", "FREQ=MONTHLY;INTERVAL=2", date(2026, 12, 27))
+	l.add("月底的", "1200", "FREQ=MONTHLY", date(2026, 12, 31))
+	l.add("保洁", "1000", "FREQ=WEEKLY", date(2026, 12, 7))
+	l.add("电费", "", "FREQ=MONTHLY", date(2026, 12, 27))
+	stopped := l.add("健身房", "9999", "FREQ=MONTHLY", date(2026, 12, 27))
+	if _, err := l.AmendFixed(t.Context(), "主人", stopped.ID, FixedPatch{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.CreateFixed(t.Context(), "主人", FixedInput{Name: "云", Amount: "20", Currency: "USD", Rule: "FREQ=MONTHLY", Start: date(2026, 12, 5)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := l.MonthlyFixed(t.Context(), "主人", "JPY", money.SameCurrencyOnly{})
+	if err != nil || got.Counted != 6 || got.Varying != 1 || !slices.Equal(got.Missing, []string{"USD"}) {
+		t.Fatalf("合计：%+v %v", got, err)
+	}
+	if yen := got.Total.Value(); yen < 80000+1000+3000+700+4340 || yen > 80000+1000+3000+700+4355 { // 每周的一个月 4.35 次上下
+		t.Errorf("合计 %v 日元", yen)
 	}
 }
 
@@ -230,7 +391,7 @@ func TestAmendingFixedCosts(t *testing.T) {
 		t.Errorf("停的那段不补：下一次 %s", f.Next)
 	}
 	// 说了下次没有，再停、重开：那次照样没有
-	if _, err := l.SkipFixed(t.Context(), "主人", rent.ID); err != nil {
+	if _, err := l.SkipFixed(t.Context(), "主人", rent.ID, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	amend(FixedPatch{Paused: new(true)})
@@ -282,7 +443,7 @@ func TestFixedCostMeetsTheOwnersEntry(t *testing.T) {
 	if err != nil || !ok || !likely.Recorded {
 		t.Fatalf("自动记过了：%+v %v %v", likely, ok, err)
 	}
-	if _, err := l.SettleWith(t.Context(), "主人", rent.ID, said.ID); err != nil {
+	if _, err := l.SettleWith(t.Context(), "主人", rent.ID, said.ID, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	l.expect("房租", "12-25 80000")
@@ -292,7 +453,7 @@ func TestFixedCostMeetsTheOwnersEntry(t *testing.T) {
 	if likely, ok, _ := l.MaybeFixed(t.Context(), "主人", l.spend("午饭", "1200", on(2027, 2, 27, 12))); ok {
 		t.Errorf("不像的不提：%+v", likely)
 	}
-	if _, err := l.SettleWith(t.Context(), "主人", rent.ID, l.spend("别的", "80000", on(2027, 3, 10, 12)).ID); !errors.Is(err, ErrNotThisOne) {
+	if _, err := l.SettleWith(t.Context(), "主人", rent.ID, l.spend("别的", "80000", on(2027, 3, 10, 12)).ID, time.Time{}); !errors.Is(err, ErrNotThisOne) {
 		t.Errorf("离得太远：%v", err)
 	}
 	// 小票找像的那笔时，固定支出的多看几天
@@ -359,8 +520,8 @@ func TestFixedCostsSurviveCrashes(t *testing.T) {
 		for day := date(2026, 1, 6); day.Before(date(2026, 7, 1)); day = day.AddDate(0, 0, 7) {
 			weeks = append(weeks, dayText(day))
 		}
-		if !slices.Equal(got[rent.ID], months) || !slices.Equal(got[weekly.ID], weeks) || len(got[power.ID]) != 0 || dayText(l.fixed(power.ID).Asking) != "2026-06-20" {
-			t.Errorf("种子 %d（断了 %d 次）：房租 %q\n会费 %q\n在问 %s", seed, dropped, got[rent.ID], got[weekly.ID], dayText(l.fixed(power.ID).Asking))
+		if !slices.Equal(got[rent.ID], months) || !slices.Equal(got[weekly.ID], weeks) || len(got[power.ID]) != 0 || len(l.fixed(power.ID).Asks) != 6 {
+			t.Errorf("种子 %d（断了 %d 次）：房租 %q\n会费 %q\n在问 %v", seed, dropped, got[rent.ID], got[weekly.ID], l.fixed(power.ID).Asks)
 		}
 	}
 }

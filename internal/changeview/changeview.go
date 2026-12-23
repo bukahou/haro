@@ -4,7 +4,6 @@ package changeview
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -12,6 +11,7 @@ import (
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/recurrence"
@@ -90,28 +90,13 @@ func dayValue(day time.Time) brain.ItemValue {
 	return brain.ItemValue{Time: &brain.TimeSpan{Start: day, End: day.AddDate(0, 0, 1), AllDay: true}}
 }
 
-// fixedRepeats 是固定支出常用的几种多久一次、写不成平常那几句的怎么说；表单里能选的也是这些。
-var fixedRepeats = []struct{ rule, phrase string }{{"FREQ=MONTHLY", ""}, {"FREQ=MONTHLY;BYMONTHDAY=-1", brain.PhraseFixedMonthEnd}, {"FREQ=MONTHLY;INTERVAL=2", brain.PhraseFixedTwoMonths},
-	{"FREQ=MONTHLY;INTERVAL=3", brain.PhraseFixedThreeMonths}, {"FREQ=MONTHLY;INTERVAL=6", brain.PhraseFixedHalfYear}, {"FREQ=YEARLY", ""}, {"FREQ=WEEKLY", ""},
-	{"FREQ=WEEKLY;INTERVAL=2", brain.PhraseFixedTwoWeeks}}
-
-// FixedRules 是新建、改固定支出时能选的多久一次（RRULE 一行）。
-func FixedRules() []string {
-	rules := make([]string, 0, len(fixedRepeats))
-	for _, known := range fixedRepeats {
-		rules = append(rules, known.rule)
-	}
-	return rules
-}
-
-// FixedRepeat 是一条固定支出多久一次。
+// FixedRepeat 是一条固定支出多久一次：每几个月、每月哪几号的也说得清。
 func FixedRepeat(rule string) brain.ItemValue {
-	for _, known := range fixedRepeats {
-		if known.phrase != "" && strings.EqualFold(known.rule, rule) {
-			return brain.ItemValue{Phrase: known.phrase}
-		}
+	value := repeatValue(recurrence.Describe(rule, time.UTC))
+	if regular, ok := recurrence.RegularOf(rule, time.UTC); ok {
+		value.Repeat.Unit, value.Repeat.Every, value.Repeat.MonthDays = brain.RepeatUnit(regular.Unit), regular.Every, regular.MonthDays
 	}
-	return repeatValue(recurrence.Describe(rule, time.UTC))
+	return value
 }
 
 // TodoItem 是给主人看的一件要办的；scope 是重复的动到哪（calendar.ScopeAll 整个系列、ScopeThis 只这一次，空 = 不写），办完了的、
@@ -359,6 +344,19 @@ func TodoFields(before, after todos.Todo, location *time.Location) []brain.Actio
 func TodoReopened() brain.ActionItem {
 	return brain.ActionItem{Kind: brain.ItemField, Label: brain.FieldDone, Was: brain.ItemValue{Phrase: brain.PhraseTodoDone},
 		Now: brain.ItemValue{Phrase: brain.PhraseTodoOpen}}
+}
+
+// MonthlyTotalFields 是每月总额从 before 改成 after；nil = 没定。
+func MonthlyTotalFields(before, after *money.Amount) []brain.ActionItem {
+	value := func(total *money.Amount) (value brain.ItemValue) {
+		if total != nil {
+			value.Amount = *total
+		}
+		return value
+	}
+	var fields fieldList
+	fields.add(brain.FieldMonthlyTotal, value(before) != value(after), value(before), value(after))
+	return fields
 }
 
 // OutreachFields 是怎么找主人从 before 改成 after 改了哪几项：每一类走哪条路、安静时段、临时安静、早晚的简报。
