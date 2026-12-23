@@ -24,7 +24,23 @@ type activityRecorder struct {
 	events    []string
 	cards     []brain.Card
 	revisions []brain.RevisionOutcome
-	sources   [][]brain.Source
+	sources   []brain.TurnSources
+	failures  []brain.AnswerFailure
+	thinking  []bool // 开始想 = true，不想了 = false（连着一样的只记一次）
+}
+
+func (a *activityRecorder) Thinking(since time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if last := len(a.thinking) - 1; (last < 0 && !since.IsZero()) || (last >= 0 && a.thinking[last] == since.IsZero()) {
+		a.thinking = append(a.thinking, !since.IsZero())
+	}
+}
+
+func (a *activityRecorder) AnswerFailed(failure brain.AnswerFailure) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.failures = append(a.failures, failure)
 }
 
 func (a *activityRecorder) ToolStarted(callID, label string) {
@@ -39,7 +55,7 @@ func (a *activityRecorder) ToolFinished(callID string) {
 	a.events = append(a.events, "finish "+callID)
 }
 
-func (a *activityRecorder) SourcesCited(sources []brain.Source) {
+func (a *activityRecorder) SourcesCited(sources brain.TurnSources) {
 	a.sources = append(a.sources, sources)
 }
 

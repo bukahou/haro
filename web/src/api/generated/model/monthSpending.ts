@@ -20,15 +20,16 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.30.0
+ * OpenAPI spec version: 0.31.0
  */
+import type { HardSpending } from './hardSpending';
 import type { Money } from './money';
 import type { MoneyTotal } from './moneyTotal';
 import type { SpendingStatus } from './spendingStatus';
 
 export interface MonthSpending {
   /**
-     * 用了上限的几成（0–1，超过上限时是 1；进度条直接用）；不设上限时为 null
+     * 用了上限的几成（0–1，超过上限时是 1；进度条直接用；估计的也算）；不设上限时为 null
      * @minimum 0
      * @maximum 1
      * @nullable
@@ -37,7 +38,17 @@ export interface MonthSpending {
   spent: MoneyTotal;
   /** 这个月的上限（含口头提高的）；null = 不设上限 */
   cap?: Money | null;
+  /** 离上限还有多少（估计的也减掉） */
   remaining?: Money | null;
+  /** 另有多少是估计的（0.31.0）：回答没写完就停了的那几次，拿不到准确的数，往多了估。不含在 spent 里，判断上限时加上；null = 没有 */
+  estimated?: Money | null;
+  /**
+     * 上面那个数的说明，写好的一句，直接显示在花费下面；没有估计的是 null
+     * @nullable
+     */
+  estimated_note?: string | null;
+  /** 难题那一档这个月花了多少（0.31.0；已经算在 spent 里）；不是管理员、没有这一档是 null */
+  hard?: HardSpending | null;
   status: SpendingStatus;
   /** 到上限后能不能口头临时提高 */
   can_raise: boolean;

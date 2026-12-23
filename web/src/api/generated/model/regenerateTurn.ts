@@ -20,10 +20,14 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.30.0
+ * OpenAPI spec version: 0.31.0
  */
+import type { AnswerTier } from './answerTier';
 
 /**
- * 重新回答的选项。现在没有可选的，可以不带；以后加（例如换一档更强的模型来答），不认识的字段忽略
+ * 重新回答的选项，可以不带；以后会加，不认识的字段忽略
  */
-export interface RegenerateTurn { [key: string]: unknown }
+export interface RegenerateTurn {
+  /** 换哪一档来答（0.31.0）；不填照这一轮原来的 */
+  tier?: AnswerTier;
+}

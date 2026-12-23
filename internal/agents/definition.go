@@ -40,12 +40,14 @@ const (
 const (
 	TierBase   = "base"   // 云端的模型（HARO_CLOUD_LLM_*；HARO_LLM_PROVIDER=local 时是本地模型）
 	TierStrong = "strong" // 更强的模型（HARO_STRONG_LLM_*）
+	TierHard   = "hard"   // 难题那一档（HARO_HARD_LLM_*）：没配、核对没过时用不了，花费另有每月的上限
 )
 
 // 程序用到的代理（文件名，不含 .md）。
 const (
 	Front          = "front"           // 前台：主对话
 	Strong         = "strong"          // 强模型：主人纠正时（或看画面接手时）接手这一轮
+	Hard           = "hard"            // 难题：App 里选了难题的那一轮从头到尾由它回答
 	Vision         = "vision"          // 看画面：幕后专家
 	Summary        = "summary"         // 摘要：滚动摘要
 	SummaryTyped   = "summary_typed"   // 打字对话的摘要：App 里的话题放不下时压缩
@@ -58,7 +60,7 @@ const (
 )
 
 // known 是程序认识的代理，以及每个该用的调用方式（程序按这个方式调用它）。
-var known = map[string]Mode{Front: ModePrimary, Strong: ModeHandoff, Vision: ModeSubtask, Summary: ModeSubtask, SummaryTyped: ModeSubtask,
+var known = map[string]Mode{Front: ModePrimary, Strong: ModeHandoff, Hard: ModeHandoff, Vision: ModeSubtask, Summary: ModeSubtask, SummaryTyped: ModeSubtask,
 	OverBudget: ModeSubtask, Research: ModeSubtask, ResearchReview: ModeSubtask, Title: ModeSubtask,
 	Backstory: ModeSubtask, Receipt: ModeSubtask}
 
@@ -236,7 +238,10 @@ func (d Definition) validate() error {
 	if want := known[d.Name]; d.Mode != want {
 		problems = append(problems, fmt.Sprintf("mode 要是 %s（程序按这个方式调用它），现在是 %q", want, d.Mode))
 	}
-	if d.Model != TierBase && d.Model != TierStrong {
+	switch hard := d.Name == Hard; {
+	case hard && d.Model != TierHard: // 换成别的档就成了悄悄用平常的模型答，花费也不进难题的上限
+		problems = append(problems, fmt.Sprintf("难题的代理 model 只能是 %s，现在是 %q", TierHard, d.Model))
+	case !hard && d.Model != TierBase && d.Model != TierStrong:
 		problems = append(problems, fmt.Sprintf("model 只能是 %s 或 %s，现在是 %q", TierBase, TierStrong, d.Model))
 	}
 	if strings.TrimSpace(d.Purpose) == "" {

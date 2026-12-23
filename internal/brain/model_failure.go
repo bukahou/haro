@@ -3,6 +3,7 @@ package brain
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/bukahou/haro/internal/realtimeproto"
@@ -33,6 +34,9 @@ func (s *Session) synthesisUnavailable() error {
 // modelFailed 收尾一次模型出了错的回答。nothingSaid = 模型这一轮一个字都没说。
 func (s *Session) modelFailed(ctx context.Context, record *turnRecord, nothingSaid bool, err error) realtimeproto.ResponseDone {
 	s.logger.Warn("模型没答成", "nothing_said", nothingSaid, "tools_done", record.executedTools(), "err", LogModelError(ctx, err))
+	if record.tier == TierHard {
+		return s.hardFailed(ctx, record, err)
+	}
 	var spoken SpokenError
 	speakable := errors.As(err, &spoken)
 	if nothingSaid && record.executedTools() == 0 {
@@ -49,12 +53,8 @@ func (s *Session) modelFailed(ctx context.Context, record *turnRecord, nothingSa
 		}
 	}
 	if s.parts.TextOnly && !speakable {
-		reason := realtimeproto.ReasonGenerationFailed
-		if refusedByService(err) {
-			reason = realtimeproto.ReasonModelRefused
-		}
 		s.closeTurn(record, turnFailed)
-		return s.failed(reason, "生成回答", err)
+		return s.failed(failureReason(err), "生成回答", err)
 	}
 	key, values := failurePhrase(err, record.executedTools() > 0)
 	done, ending := s.speakFixedReply(ctx, record.finalRound(), s.opts.Phrases.Say(s.currentLanguage(), key, values)), turnFailed
@@ -63,6 +63,61 @@ func (s *Session) modelFailed(ctx context.Context, record *turnRecord, nothingSa
 	}
 	s.closeTurn(record, ending) // 历史里记说出来的：已经说了的那一半 + 这句说明
 	return done
+}
+
+// errNoAnswer 是难题那档想完了却一个字都没写（多半是输出上限都用在思考上了）。
+var errNoAnswer = errors.New("模型没有写出回答")
+
+// hardFailed 收尾难题那档没答成的一轮：照失败记（已经写出来的留着），把原因交给 App。⛔ 不念固定的话当成回答，也不换前台的模型答。
+func (s *Session) hardFailed(ctx context.Context, record *turnRecord, err error) realtimeproto.ResponseDone {
+	s.closeTurn(record, turnFailed)
+	if s.parts.Activity != nil {
+		s.parts.Activity.AnswerFailed(HardFailureOf(err, s.opts.Phrases, s.currentLanguage(), s.opts.HardThinkingLimit))
+	}
+	return s.failed(failureReason(err), "生成回答（难题）", err)
+}
+
+// HardFailureOf 是难题那档没答成（或者还没答就不给用，见 TierGate）的原因：错误码和给人看的一句。thinkingLimit 是最多想多久。
+func HardFailureOf(err error, phrases Phrases, language string, thinkingLimit time.Duration) AnswerFailure {
+	say := func(key string, values map[string]string) string { return phrases.Say(language, key, values) }
+	var blocked *TierError
+	var spoken SpokenError
+	switch {
+	case errors.As(err, &blocked):
+		key, values := blocked.Phrase()
+		if blocked.Block == TierBudgetReached {
+			return AnswerFailure{Code: FailureHardBudget, Said: say(key, values)}
+		}
+		return AnswerFailure{Code: FailureHardUnavailable, Said: say(key, values)}
+	case errors.Is(err, ErrThinkingTimeout):
+		return AnswerFailure{Code: FailureThinkingTimeout, Said: say(PhraseHardThinkingTimeout,
+			map[string]string{"minutes": strconv.Itoa(max(int(thinkingLimit.Round(time.Minute).Minutes()), 1))})}
+	case errors.As(err, &spoken): // 每月总上限、账本用不了、模型拒绝回答
+		key, values := spoken.Phrase()
+		code := FailureGeneration
+		if errors.Is(err, ErrMonthlyCapReached) {
+			code = FailureMonthlyBudget
+			if key == PhraseOverMonthlyBudgetRaisable { // 在这里说「提高上限」也会被拦下
+				key = PhraseOverMonthlyInHard
+			}
+		}
+		return AnswerFailure{Code: code, Said: say(key, values)}
+	case errors.Is(err, ErrModelUnavailable):
+		return AnswerFailure{Code: FailureHardUnavailable, Said: say(PhraseHardUnavailable, nil)}
+	case refusedByService(err):
+		return AnswerFailure{Code: FailureGeneration, Said: say(PhraseModelRefused, nil)}
+	case errors.Is(err, errNoAnswer):
+		return AnswerFailure{Code: FailureGeneration, Said: say(PhraseHardNoAnswer, nil)}
+	}
+	return AnswerFailure{Code: FailureGeneration, Said: say(PhraseAnswerFailed, nil)}
+}
+
+// failureReason 是模型出错的一轮的原因码。
+func failureReason(err error) realtimeproto.ResponseReason {
+	if refusedByService(err) {
+		return realtimeproto.ReasonModelRefused
+	}
+	return realtimeproto.ReasonGenerationFailed
 }
 
 // failurePhrase 选答到一半（或做完了工具）模型出错时念哪一句。连不上在这里不单独说：已经说过话、做过事，

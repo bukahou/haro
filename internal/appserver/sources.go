@@ -43,6 +43,21 @@ func (s *Server) citedSources(language string, sources []brain.Source) []appapi.
 	return list
 }
 
+// sourcesHeading 是一份清单是哪一种（引用到的、只是看过的）和它的标题。
+func (s *Server) sourcesHeading(language string, sources brain.TurnSources) (kind, label string) {
+	kind = sourcesConsulted
+	if sources.Cited {
+		kind = sourcesCited
+	}
+	return kind, s.texts.say(language, "sources."+kind, nil)
+}
+
+// 清单的两种（契约 SourcesKind 列的，测试守着）。
+const (
+	sourcesCited     = "cited"
+	sourcesConsulted = "consulted"
+)
+
 // webSource 是一个网页（回答的出处、调查的来源都用它）：没有标题的写网站名；不是 http / https 的网址不给点（写成标题）。
 func webSource(title, address string) appapi.WebSource {
 	site := sourceText(webaddress.Site(address))

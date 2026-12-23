@@ -20,6 +20,7 @@ import (
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/household"
 	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/profile"
 )
 
@@ -123,7 +124,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	shutdown.background("清过期的令牌", func() { heldFor(ctx, deps.cleanupHold, func() { pruneTokens(ctx, store, logger) }) })
 	options := appserver.Options{Accounts: store, Admin: store, Spending: deps.guard, Terminals: online, Registry: store, DefaultCurrency: settings.Currency(),
-		MinAppVersion: settings.AppMinVersion, CapOptions: settings.MonthlyCapOptions(), ProfileMaxChars: profile.MaxRunes,
+		MinAppVersion: settings.AppMinVersion, CapOptions: settings.MonthlyCapOptions(), DefaultMemberCap: money.Of(settings.MemberMonthlyCap, settings.Currency()), ProfileMaxChars: profile.MaxRunes,
 		TimeZone: config.TimeZoneName(), Unavailable: kit.closed, Household: kit.household, WebURL: settings.AppWebURL, Phrases: assembled.options.Phrases, Privacy: privacyFacts(settings),
 		Logger: logger.With("component", "app-api"),
 		Login: &appserver.LoginOptions{Issuer: settings.OIDCIssuer, ClientID: settings.OIDCClientID,
@@ -140,7 +141,10 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		reportOrphanImages(ctx, images, deps.conversations, kit.expenses, slices.Contains(kit.closed, appapi.UnavailableFeatureExpenses), logger)
 	}
 	if deps.conversations != nil { // 打字对话要对话库（线程、完整记录）
-		chatOptions := chat.Options{Store: deps.conversations, Sessions: assembled.textSessions(logger), Logger: logger}
+		chatOptions := chat.Options{Store: deps.conversations, Sessions: assembled.textSessions(logger), Tiers: deps.hard, Logger: logger}
+		if settings.HardLLMModel != "" { // 关着的也给：App 里看得到为什么用不了
+			options.Hard = newHardTierView(deps, settings.HardLLMModel, assembled.components)
+		}
 		if assembled.components.Conversations != nil { // 确认卡片还能不能点：看对话簿里那次操作还在不在等确认
 			chatOptions.Actions = assembled.components.Conversations
 		}

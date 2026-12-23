@@ -36,11 +36,12 @@ type transcriptionJob struct {
 
 	speakerCheckFailed bool // 开着声纹、这句却算不出声纹（声纹的第三种结果，和没比对分开）
 
-	image      []byte    // 打字会话：这句带的图片（JPEG）；只交给这一轮的模型
-	attachment string    // 打字会话：图片的附件编号（记进历史）
-	lookup     *ToolCall // 打字会话：这句是接着什么问的
-	decision   *Decision // 打字会话：主人在确认卡片上点的
-	revision   *revision // 打字会话：主人要换哪一轮的回答
+	image      []byte     // 打字会话：这句带的图片（JPEG）；只交给这一轮的模型
+	attachment string     // 打字会话：图片的附件编号（记进历史）
+	lookup     *ToolCall  // 打字会话：这句是接着什么问的
+	decision   *Decision  // 打字会话：主人在确认卡片上点的
+	revision   *revision  // 打字会话：主人要换哪一轮的回答
+	tier       AnswerTier // 打字会话：用哪一档回答；空 = 平常的
 }
 
 // speakerFor 决定这句接谁的对话：认出是谁就接这个人的（对话跟人走），并记作这次醒着期间最近认出的人；
@@ -164,7 +165,11 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	s.useConnectorsOf(speaker, record.voiceVerified) // 连接器的工具只给声纹认出的本人（系统提示词里的工具介绍跟着这一轮的清单）
 	record.lookup, record.decision, record.revision = job.lookup, job.decision, job.revision
 	record.extraNotes = s.wakeNotes(job)
-	ctx = WithTurnSpending(ctx, record.cost)
+	record.tier = cmp.Or(job.tier, TierDaily)
+	if record.tier == TierDaily { // 难题那档由模型自己标到每一句
+		record.consulted = s.parts.Consulted
+	}
+	ctx = WithTier(WithTurnSpending(ctx, record.cost), record.tier)
 	situation, input := s.turnInput(job.text, record)
 	if len(job.image) > 0 { // 打字时发的图片：只交给这一轮，历史里记附件编号
 		input.Image, input.Attachment, record.attachment = job.image, job.attachment, job.attachment
@@ -215,6 +220,9 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 		return s.failed(realtimeproto.ReasonSynthesisFailed, "生成回答", err)
 	case err != nil:
 		return s.modelFailed(ctx, record, answer == "", err)
+	}
+	if answer == "" && record.tier == TierHard {
+		return s.hardFailed(ctx, record, errNoAnswer)
 	}
 	if answer == "" && !record.endConversation { // 思考把输出上限用完了，或者模型给了空的回答：不能让主人干等一场什么都听不到
 		s.logger.Warn("模型一个字都没说就结束了：告诉主人没答上来", "truncated", record.truncated, "tools_done", record.executedTools())
@@ -413,8 +421,11 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		baseRound = len(record.rounds)
 	}
 	specs := s.toolSpecs()
-	// 这一轮先由前台回答；交给接手的代理后，剩下的请求都由它回答（带着同样的历史和系统提示词），步数从交接时重新算
+	// 这一轮先由前台回答（选了难题的，从头到尾由难题那档）；交给接手的代理后，剩下的请求都由它回答（带着同样的历史和系统提示词），步数从交接时重新算
 	agent, handedOver, firstRound := s.parts.Front, false, 0
+	if record.tier == TierHard {
+		agent = *s.parts.Hard
+	}
 	accepted := false // 现在这个代理收下过这一轮的请求：之前的历史它收得下
 	ctx = startAgent(ctx, agent.Name)
 	span.SetAttributes(semconv.GenAIOperationNameInvokeAgent, semconv.GenAIAgentName(agent.Name))
@@ -434,11 +445,18 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		stop := StopUnknown             // 这次请求为什么停：最后一段说了算
 		// receive 发一次请求，边收边交出去
 		receive := func(request ChatRequest) error {
+			asked := time.Now()
+			defer s.showThinking(time.Time{})
 			for delta, err := range agent.Model.StreamReply(ctx, request) {
 				if err != nil {
 					return err
 				}
 				accepted = true
+				if delta.Thinking {
+					s.showThinking(asked)
+				} else if delta.Text != "" || len(delta.ToolCalls) > 0 {
+					s.showThinking(time.Time{})
+				}
 				if delta.Text != "" {
 					if !sawToken {
 						sawToken = true

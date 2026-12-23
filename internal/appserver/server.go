@@ -108,32 +108,34 @@ type Backstory interface {
 
 // Options 是接口服务的依赖和设置。Memory、Research 可以是 nil（没开那组工具）。
 type Options struct {
-	Accounts        Accounts
-	Spending        Spending
-	Memory          Memory
-	Research        Research
-	Terminals       Terminals        // 现在连着的终端；nil = 不知道（都当成不在线）
-	Registry        TerminalRegistry // 终端的登记和归属；nil = 没有（终端的接口回 501）
-	Chat            Chat             // 打字对话；nil = 没有（对话的接口回 501）
-	Changes         Changes          // 改动记录（每一块开着的）；nil = 一块都没有（改动的接口回 501）
-	QuietHours      *QuietHours      // 安静时段；nil = 没设
-	Backstory       Backstory        // 背景记录池；nil = 没有（那几个接口回 501）
-	Todos           Todos            // 要办的；nil = 没有（那几个接口回 501，client-config 的 todos 没有）
-	TimeZone        string           // 家里的时区（IANA 的名字；和 Calendar、Todos 用的是同一个）
-	Calendar        Calendar         // 日历；nil = 没有（日历的接口回 501）
-	Expenses        Expenses         // 记账；nil = 没有（记账的接口回 501）
-	Connectors      Connectors       // 连接器；nil = 没开（那几个接口回 501，client-config 的 features.connectors 是 false）
-	Admin           AccountAdmin     // 管理员管账号、邀请码；nil = 没有（那几个接口回 501）
-	Rates           money.Converter  // 汇总记账时换成默认货币用的汇率；nil = 只认同一种币种
-	DefaultCurrency string           // 服务端的默认货币（账号没改时用）
-	MinAppVersion   string           // 支持的最低 App 版本
-	CapOptions      []float64        // 管理员定月上限的可选档位（默认货币）
-	ProfileMaxChars int              // 主人资料最多多少字
-	Login           *LoginOptions    // nil = 不开登录（测试）
-	Household       Household        // 每个账号的主人资料和家；nil = 没有（那几个接口回 501）
-	Places          PlaceFinder      // 搜地名；nil = 没有（天气的工具组关着）
-	WebURL          string           // 网页版的公开根地址：放行它跨域调接口、登录完回它的回调页；空 = 没有网页版
-	Privacy         PrivacyFacts     // 隐私政策里照实际设置写的事（联系邮箱、收到数据的外部服务）
+	Accounts         Accounts
+	Spending         Spending
+	Memory           Memory
+	Research         Research
+	Terminals        Terminals        // 现在连着的终端；nil = 不知道（都当成不在线）
+	Registry         TerminalRegistry // 终端的登记和归属；nil = 没有（终端的接口回 501）
+	Chat             Chat             // 打字对话；nil = 没有（对话的接口回 501）
+	Hard             HardTier         // 难题那一档；nil = 没有（只有日常）
+	Changes          Changes          // 改动记录（每一块开着的）；nil = 一块都没有（改动的接口回 501）
+	QuietHours       *QuietHours      // 安静时段；nil = 没设
+	Backstory        Backstory        // 背景记录池；nil = 没有（那几个接口回 501）
+	Todos            Todos            // 要办的；nil = 没有（那几个接口回 501，client-config 的 todos 没有）
+	TimeZone         string           // 家里的时区（IANA 的名字；和 Calendar、Todos 用的是同一个）
+	Calendar         Calendar         // 日历；nil = 没有（日历的接口回 501）
+	Expenses         Expenses         // 记账；nil = 没有（记账的接口回 501）
+	Connectors       Connectors       // 连接器；nil = 没开（那几个接口回 501，client-config 的 features.connectors 是 false）
+	Admin            AccountAdmin     // 管理员管账号、邀请码；nil = 没有（那几个接口回 501）
+	Rates            money.Converter  // 汇总记账时换成默认货币用的汇率；nil = 只认同一种币种
+	DefaultCurrency  string           // 服务端的默认货币（账号没改时用）
+	MinAppVersion    string           // 支持的最低 App 版本
+	CapOptions       []float64        // 管理员定月上限的可选档位（默认货币）
+	DefaultMemberCap money.Amount     // 没单独定过上限的账号每月最多花多少；零值 = 不设
+	ProfileMaxChars  int              // 主人资料最多多少字
+	Login            *LoginOptions    // nil = 不开登录（测试）
+	Household        Household        // 每个账号的主人资料和家；nil = 没有（那几个接口回 501）
+	Places           PlaceFinder      // 搜地名；nil = 没有（天气的工具组关着）
+	WebURL           string           // 网页版的公开根地址：放行它跨域调接口、登录完回它的回调页；空 = 没有网页版
+	Privacy          PrivacyFacts     // 隐私政策里照实际设置写的事（联系邮箱、收到数据的外部服务）
 	// Phrases：每种语言的固定的话（工具给人看的说明在这里，和大脑同一份）；零值 = 程序里带的那份
 	Phrases brain.Phrases
 	Logger  *slog.Logger

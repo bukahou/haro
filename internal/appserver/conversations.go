@@ -39,7 +39,7 @@ type Chat interface {
 	Confirmation(person, thread, actionID string) (brain.ConfirmationRecord, bool)
 	Retry(ctx context.Context, speaker chat.Speaker, thread, actionID, language string) (brain.ConfirmationRecord, error)
 	// Revise 换掉最后一轮的回答（重新回答、接着写）；RevisionBlocks 是那一轮现在为什么不能（空 = 能）；Versions 是换掉了的回答
-	Revise(ctx context.Context, speaker chat.Speaker, thread string, request brain.RevisionRequest, language string) (*chat.Turn, error)
+	Revise(ctx context.Context, speaker chat.Speaker, thread string, request brain.RevisionRequest, tier brain.AnswerTier, language string) (*chat.Turn, error)
 	RevisionBlocks(person, thread string, turn conversationstore.RecordedTurn) (regenerate, continueAnswer brain.RevisionBlock)
 	Versions(ctx context.Context, person, thread string, seq int64) ([]conversationstore.TurnVersion, error)
 	AwaitingConfirmations(person string) ([]brain.ConfirmationRecord, error)
@@ -49,7 +49,10 @@ type Chat interface {
 	Search(ctx context.Context, person, query string) ([]conversationstore.FoundTurn, error)
 	Stop(ctx context.Context, person, thread, turnID string) error
 	Threads(ctx context.Context, person string) ([]conversationstore.Thread, error)
-	Create(ctx context.Context, person string, incognito bool) (conversationstore.Thread, error)
+	Create(ctx context.Context, person string, incognito bool, tier brain.AnswerTier) (conversationstore.Thread, error)
+	// Thread 是一条对话；SetTier 定它以后用哪一档
+	Thread(ctx context.Context, person, thread string) (conversationstore.Thread, error)
+	SetTier(ctx context.Context, person, thread string, tier brain.AnswerTier) (conversationstore.Thread, error)
 	Delete(ctx context.Context, person, thread string) error
 	Restore(ctx context.Context, person, thread string) (conversationstore.Thread, error)
 	Turns(ctx context.Context, person, thread string, before int64, limit int) ([]conversationstore.RecordedTurn, error)
@@ -65,8 +68,8 @@ func threadOf(conversationID string) string {
 }
 
 func conversationOf(thread conversationstore.Thread) appapi.Conversation {
-	updated := thread.UpdatedAt
-	conversation := appapi.Conversation{ConversationId: thread.ID, Kind: appapi.Chat, Incognito: thread.Incognito,
+	updated, tier := thread.UpdatedAt, string(thread.Tier)
+	conversation := appapi.Conversation{Tier: &tier, ConversationId: thread.ID, Kind: appapi.Chat, Incognito: thread.Incognito,
 		Title: optional(thread.Title), LastText: optional(brain.WithoutEmotionTags(thread.LastText)), UpdatedAt: &updated}
 	return conversation
 }
@@ -80,7 +83,8 @@ func (s *Server) ListConversations(ctx context.Context, _ appapi.ListConversatio
 	if s.opts.Chat == nil {
 		return s.notImplemented(ctx), nil
 	}
-	voice := appapi.Conversation{ConversationId: voiceConversationID, Kind: appapi.Voice}
+	daily := string(brain.TierDaily)
+	voice := appapi.Conversation{ConversationId: voiceConversationID, Kind: appapi.Voice, Tier: &daily}
 	latest, err := s.opts.Chat.Turns(ctx, account.OwnerPerson, brain.VoiceThread, 0, 1)
 	if err != nil {
 		return s.internalError(ctx, "读语音的对话", err), nil
@@ -113,8 +117,18 @@ func (s *Server) CreateConversation(ctx context.Context, request appapi.CreateCo
 		return s.notImplemented(ctx), nil
 	}
 	incognito := request.Body != nil && request.Body.Incognito != nil && *request.Body.Incognito
-	thread, err := s.opts.Chat.Create(ctx, account.OwnerPerson, incognito)
+	var tier brain.AnswerTier
+	if request.Body != nil {
+		var known bool
+		if tier, known = tierOf(request.Body.Tier); !known {
+			return s.unknownTier(ctx), nil
+		}
+	}
+	thread, err := s.opts.Chat.Create(ctx, account.OwnerPerson, incognito, tier)
 	if err != nil {
+		if reply := s.tierProblem(ctx, err); reply != nil {
+			return *reply, nil
+		}
 		return s.internalError(ctx, "建对话", err), nil
 	}
 	return appapi.CreateConversation201JSONResponse(conversationOf(thread)), nil
@@ -259,6 +273,7 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 		}
 	}
 	reply.Ending, reply.EndingNote = w.ending(turn.Ending)
+	reply.Tier, reply.TierLabel = w.server.tierLabels(w.changes.language, turn.Tier)
 	return reply
 }
 
@@ -273,9 +288,9 @@ func (w *turnWriter) ending(ending brain.TurnEnding) (value, note *string) {
 // replyBlocks 是一份回答里的文字、调用了的工具、卡片，按顺序；via 是这一轮从哪来。
 func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messages []brain.ChatMessage) []appapi.ReplyBlock {
 	s, language, blocks := w.server, w.changes.language, []appapi.ReplyBlock{}
-	var sources []brain.Source // 引用到的资料；客户端没写认得出处时是空的
+	var sources brain.TurnSources // 下面要列的资料；客户端没写认得出处时是空的
 	if w.blocks.has(blockSources) {
-		sources = brain.CitedSources(messages)
+		sources = brain.SourcesOf(messages)
 	}
 	for _, message := range messages {
 		switch {
@@ -290,8 +305,8 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 					block.Placeholder = &message.StandIn
 				}
 				block.TailNote = optional(message.Text[len(message.Text)-message.SystemTail:])
-				if len(sources) > 0 {
-					block.Passages = textPassages(message, text, sources)
+				if sources.Cited {
+					block.Passages = textPassages(message, text, sources.List)
 				}
 				blocks = append(blocks, block)
 			}
@@ -308,9 +323,10 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 			}
 		}
 	}
-	if len(sources) > 0 {
-		list := s.citedSources(language, sources)
-		blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeSources, Sources: &list})
+	if len(sources.List) > 0 {
+		list := s.citedSources(language, sources.List)
+		kind, label := s.sourcesHeading(language, sources)
+		blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeSources, Sources: &list, SourcesKind: &kind, SourcesLabel: &label})
 	}
 	return blocks
 }
@@ -432,8 +448,13 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		_ = denied.write(w)
 		return
 	}
+	tier, known := tierOf(message.Tier)
+	if !known {
+		_ = s.unknownTier(r.Context()).write(w)
+		return
+	}
 	turn, err := s.opts.Chat.Send(r.Context(), speaker, threadOf(r.PathValue("conversationId")),
-		chat.Message{Text: message.Text, Attachment: attachment, Lookup: lookup}, language)
+		chat.Message{Text: message.Text, Attachment: attachment, Lookup: lookup, Tier: tier}, language)
 	switch {
 	case errors.Is(err, chat.ErrAttachmentNotFound), errors.Is(err, chat.ErrNoImages):
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "attachment"})
@@ -445,6 +466,10 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		_ = s.conflict(r.Context(), s.texts.say(s.languageOf(r.Context()), "conversation.answering", nil)).write(w)
 		return
 	case err != nil:
+		if reply := s.tierProblem(r.Context(), err); reply != nil {
+			_ = reply.write(w)
+			return
+		}
 		s.logger.Error("开一轮打字出错", "err", err)
 		s.writeProblem(w, r, http.StatusInternalServerError, appapi.ErrorCodeInternal, nil)
 		return
@@ -492,16 +517,21 @@ const maxActionIDBytes = 64
 // streamTurn 把这一轮的事件以 Server-Sent Events 写回去，直到这一轮结束或 App 断开（断开后这一轮照样答完、存好）。
 func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.Turn, writer eventWriter) {
 	defer turn.Detach() // App 断开：这一轮照样答完、存好
-	flusher, _ := w.(http.Flusher)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
+	s.streamEvents(w, r.Context(), turn.Events(), writer)
+}
+
+// streamEvents 把事件一个个写出去，直到事件完了、ctx 结束或写不出去。
+func (s *Server) streamEvents(w http.ResponseWriter, ctx context.Context, events <-chan chat.Event, writer eventWriter) {
+	flusher, _ := w.(http.Flusher)
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
-		case event, open := <-turn.Events():
+		case event, open := <-events:
 			if !open {
 				return
 			}
@@ -511,11 +541,20 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.T
 			if event.Type == chat.EventSources && !writer.blocks.has(blockSources) {
 				continue
 			}
-			data, err := json.Marshal(writer.event(r.Context(), event))
-			if err != nil {
-				return
+			var line string
+			if event.Type == chat.EventThinking && !writer.blocks.has(blockThinking) {
+				if event.Elapsed < quietStreamAfter {
+					continue
+				}
+				line = ":\n\n" // 注释行：客户端按规范跳过，只是不让中间的代理当成断了
+			} else {
+				data, err := json.Marshal(writer.event(ctx, event))
+				if err != nil {
+					return
+				}
+				line = "data: " + string(data) + "\n\n"
 			}
-			if _, err := w.Write([]byte("data: " + string(data) + "\n\n")); err != nil {
+			if _, err := w.Write([]byte(line)); err != nil {
 				return
 			}
 			if flusher != nil {
@@ -524,6 +563,10 @@ func (s *Server) streamTurn(w http.ResponseWriter, r *http.Request, turn *chat.T
 		}
 	}
 }
+
+// quietStreamAfter：想了这么久还没写，而客户端不认得 thinking 事件：改发注释行，免得长时间没有数据被中间的代理断开。
+// 定值：平常那档最多想 20 秒，走不到这里
+const quietStreamAfter = 25 * time.Second
 
 // maxMessageRunes 是一句最多几个字（和契约 MessageSend.text 的 maxLength 一致，测试守着）。
 const maxMessageRunes = 30_000
@@ -565,8 +608,12 @@ func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEve
 		block := s.cardBlock(ctx, w.person, w.thread, *event.Card)
 		out.Type, out.Research, out.Confirmation = appapi.ChatEventType(block.Type), block.Research, block.Confirmation
 	case chat.EventSources:
-		list := s.citedSources(s.languageOf(ctx), event.Sources)
-		out.Sources = &list
+		list := s.citedSources(s.languageOf(ctx), event.Sources.List)
+		kind, label := s.sourcesHeading(s.languageOf(ctx), event.Sources)
+		out.Sources, out.SourcesKind, out.SourcesLabel = &list, &kind, &label
+	case chat.EventThinking:
+		label, elapsed := s.texts.say(s.languageOf(ctx), "thinking", nil), int(event.Elapsed.Seconds())
+		out.Label, out.ElapsedSeconds = &label, &elapsed
 	case chat.EventDone:
 		status := appapi.ChatEventStatusCompleted
 		switch event.Status {
@@ -588,6 +635,12 @@ func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEve
 		message := s.texts.say(languageFrom(ctx), text, nil)
 		if event.Revision != nil && event.Reason != realtimeproto.ReasonModelRefused {
 			message = s.revisionFailure(languageFrom(ctx), *event.Revision)
+		}
+		if event.Failure != nil { // 难题那一档：原因分得更细，照它的错误码和说明
+			code = appapi.ErrorCode(event.Failure.Code)
+			if event.Revision == nil {
+				message = event.Failure.Said
+			}
 		}
 		out.Code, out.Message = optional(string(code)), &message
 	}

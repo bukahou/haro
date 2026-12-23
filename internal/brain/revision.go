@@ -304,12 +304,11 @@ func (s *Session) finishRevision(ctx context.Context, record *turnRecord, answer
 	switch {
 	case ctx.Err() != nil:
 		ending, done = turnInterrupted, realtimeproto.ResponseDone{Status: realtimeproto.StatusCancelled}
+	case err != nil && record.tier == TierHard:
+		s.logger.Warn("换回答：难题那档没答成", "kind", record.revision.Kind, "tools_done", record.executedTools(), "err", LogModelError(ctx, err))
+		outcome.Said, ending, done = s.reviseHardFailed(err), turnFailed, s.failed(failureReason(err), "换回答（难题）", err)
 	case err != nil:
 		s.logger.Warn("换回答：模型没答成", "kind", record.revision.Kind, "tools_done", record.executedTools(), "err", LogModelError(ctx, err))
-		reason := realtimeproto.ReasonGenerationFailed
-		if refusedByService(err) {
-			reason = realtimeproto.ReasonModelRefused
-		}
 		var spoken SpokenError
 		switch {
 		case errors.As(err, &spoken): // 额度用完……：说清楚原因
@@ -318,7 +317,10 @@ func (s *Session) finishRevision(ctx context.Context, record *turnRecord, answer
 		case errors.Is(err, ErrModelUnavailable):
 			outcome.Said = s.opts.Phrases.Say(s.currentLanguage(), PhraseModelUnavailable, map[string]string{"time": time.Now().Format("15:04")})
 		}
-		ending, done = turnFailed, s.failed(reason, "换回答", err)
+		ending, done = turnFailed, s.failed(failureReason(err), "换回答", err)
+	case answer == "" && record.tier == TierHard:
+		s.logger.Warn("换回答：难题那档一个字都没写就结束了", "kind", record.revision.Kind, "truncated", record.truncated)
+		outcome.Said, ending, done = s.reviseHardFailed(errNoAnswer), turnFailed, s.failed(realtimeproto.ReasonGenerationFailed, "换回答（难题）", errNoAnswer)
 	case answer == "":
 		s.logger.Warn("换回答：模型一个字都没说就结束了", "kind", record.revision.Kind, "truncated", record.truncated)
 		outcome.Said = s.opts.Phrases.Say(s.currentLanguage(), PhraseNoAnswer, nil)
@@ -344,6 +346,15 @@ func (s *Session) finishRevision(ctx context.Context, record *turnRecord, answer
 	s.logger.Info("换回答结束", "kind", record.revision.Kind, "seq", record.revision.Seq, "ending", endingLabel(ending), "changed", changed,
 		"block", outcome.Block)
 	return done
+}
+
+// reviseHardFailed 告诉 App 难题那档没答成的原因，返回给人看的那句（后面由接口那层接上现在存着的是哪份）。
+func (s *Session) reviseHardFailed(err error) string {
+	failure := HardFailureOf(err, s.opts.Phrases, s.currentLanguage(), s.opts.HardThinkingLimit)
+	if s.parts.Activity != nil {
+		s.parts.Activity.AnswerFailed(failure)
+	}
+	return failure.Said
 }
 
 // settleRevision 按这次怎么结束换上新的（changed = true）或者留着原来的。err 不为空 = 该换却没换上：已经改了东西的另记成一轮
@@ -440,5 +451,5 @@ func (r *turnRecord) turnAnswered(ending turnEnding, said string) ConversationTu
 		standIn = failedBeforeSpeaking
 	}
 	return ConversationTurn{Messages: r.messages(ending, answer+standIn, standIn != ""), ResultsWithheld: r.resultsWithheld,
-		OutsideSeen: r.guard.seen(), Ending: ending.stored(), Cost: r.cost.total()}
+		OutsideSeen: r.guard.seen(), Ending: ending.stored(), Cost: r.cost.total(), Tier: r.tier}
 }

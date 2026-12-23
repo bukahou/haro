@@ -18,6 +18,12 @@ type Components struct {
 	Streaming StreamingRecognizer // 流式识别：服务端判断说完、唤醒词都靠它
 	// Front 是前台：主对话的代理（模型、基础规则、能用的工具、步数）
 	Front Agent
+	// Hard 是难题那一档（可选）：打字会话里选了它的那一轮从头到尾由它回答（TextInput.Tier）；nil = 没有这一档。
+	// HardGate 判断这个人现在能不能用它；没有它时谁都不能用
+	Hard     *Agent
+	HardGate TierGate
+	// Consulted 从一轮的消息里列出查到、读过的网页（可选）：回答的模型自己不标引用时，跟着回答存下来（ChatMessage.Consulted）
+	Consulted func(turn []ChatMessage) []Source
 	// Handoff 是接手（可选）：哪些情况把这一轮剩下的部分交给更强的代理回答
 	Handoff     Handoff
 	Synthesizer SpeechSynthesizer
@@ -73,6 +79,8 @@ type Options struct {
 	ToolTimeout time.Duration
 	// Phrases：不经模型、直接念的固定的话（每种语言一份）；零值 = 程序里带的那份
 	Phrases Phrases
+	// HardThinkingLimit：难题那档最多想多久（和模型那一层用同一个配置）：想得太久停下时告诉主人想了多久
+	HardThinkingLimit time.Duration
 	// MonthlyRaise：口头提高月度上限时每次加多少（默认货币；念给主人听的数，和额度那一层用同一个配置）
 	MonthlyRaise money.Amount
 

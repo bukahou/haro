@@ -62,6 +62,8 @@ type ConversationTurn struct {
 	AnsweredAt time.Time `json:"answered_at,omitzero"`
 	// Cost：现在这份回答花了多少；nil = 不知道（开始记之前的、旧版写的）
 	Cost *money.Amount `json:"cost,omitempty"`
+	// Tier：现在这份回答是哪一档答的；空 = 不知道（开始记之前的、旧版写的：都是平常的那档）
+	Tier AnswerTier `json:"tier,omitempty"`
 	// Continued：接着写过几次
 	Continued int `json:"continued,omitempty"`
 	// Revises：只有没收尾的那份（OpenTurns）才有：这是在重新回答第几轮。编号留空，旧版读到时当成单独的一轮，不会和原来的撞上

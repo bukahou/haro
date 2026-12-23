@@ -10,6 +10,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
+	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/quiethours"
@@ -103,7 +104,7 @@ func TestSourcesInReplies(t *testing.T) {
 		t.Errorf("结束之前应有出处：%s", mustJSON(events))
 	}
 	stream("/turns/1/regenerate?blocks=sources", "")
-	want := `[{"passages":[{"sources":[],"text":"%"},{"sources":[1,2],"text":"依据是甲。"}],"tail_note":null,"text":"%依据是甲。","type":"text"},{"sources":` + list + `,"tail_note":null,"type":"sources"}]`
+	want := `[{"passages":[{"sources":[],"text":"%"},{"sources":[1,2],"text":"依据是甲。"}],"tail_note":null,"text":"%依据是甲。","type":"text"},{"sources":` + list + `,"sources_kind":"cited","sources_label":"引用的资料","tail_note":null,"type":"sources"}]`
 	_, page := f.call(t, "GET", base+"/turns?blocks=sources", f.adminKey.AccessToken, "")
 	if got := mustJSON(page["turns"].([]any)[0].(map[string]any)["reply"]); got != strings.ReplaceAll(want, "%", "新的。") {
 		t.Errorf("这一轮 = %s", got)
@@ -200,10 +201,17 @@ func TestSourceEnumsMatchTheContract(t *testing.T) {
 	for _, c := range []struct {
 		schema, field string
 		sent          any
-	}{{"CitedSource", "kind", sourceKinds}, {"ResearchProgress", "step", research.Steps}} {
+	}{{"CitedSource", "kind", sourceKinds}, {"ResearchProgress", "step", research.Steps},
+		{"ChatEvent", "code", append([]string{string(brain.FailureGeneration), string(appapi.ErrorCodeInternal)}, failureCodesAfterFirst()...)}} {
 		property := spec.Components.Schemas[c.schema].Value.Properties[c.field].Value
 		if listed := mustJSON(property.Extensions["x-extensible-enum"]); listed != mustJSON(c.sent) || len(property.Enum) != 0 {
 			t.Errorf("%s.%s：契约 %s，服务端会发 %s", c.schema, c.field, listed, mustJSON(c.sent))
+		}
+	}
+	for schema, sent := range map[string]any{"AnswerTier": brain.AnswerTiers, "SourcesKind": []string{sourcesCited, sourcesConsulted}} {
+		value := spec.Components.Schemas[schema].Value
+		if listed := mustJSON(value.Extensions["x-extensible-enum"]); listed != mustJSON(sent) || len(value.Enum) != 0 {
+			t.Errorf("%s：契约 %s，服务端会发 %s", schema, listed, mustJSON(sent))
 		}
 	}
 	if limit := spec.Components.Schemas["ResearchCondition"].Value.Properties["text"].Value.MaxLength; *limit != research.MaxConditionRunes {
@@ -217,6 +225,15 @@ func TestSourceEnumsMatchTheContract(t *testing.T) {
 	if !reflect.DeepEqual(sourceKinds, []brain.SourceKind{"web", "research"}) {
 		t.Error(sourceKinds)
 	}
+}
+
+// failureCodesAfterFirst 是难题那一档另有的错误码（generation_failed 之后的）。
+func failureCodesAfterFirst() []string {
+	var codes []string
+	for _, code := range brain.FailureCodes[1:] {
+		codes = append(codes, string(code))
+	}
+	return codes
 }
 
 // 出处、调查的来源：标题是别的网站写的，网站名取自它的网址 —— 换行、看不见的字、改变显示方向的字去掉，太长的截短；

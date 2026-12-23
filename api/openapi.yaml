@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.30.0
+  version: 0.31.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -420,11 +420,80 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Conversation'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/answer-tiers:
+    get:
+      tags: [conversations]
+      operationId: listAnswerTiers
+      summary: 能选哪几档来回答（日常、难题）、现在能不能选、换过去第一句大约多少钱（0.31.0）
+      description: |
+        画「日常 / 难题」的开关用。`choices` 只有一项时不显示开关（不是管理员的账号只有日常）。
+        带上 `conversation_id` 时，`current` 是那条对话选的，难题那一项的 `switch_note` 按那条对话有多长来估；不带是还没建的新对话。
+        到了上限、花了多少会变：打开开关时重新取。
+      parameters:
+        - name: conversation_id
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 64
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 能选的几档
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnswerTierList'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/conversations/{conversationId}:
     parameters:
       - $ref: '#/components/parameters/ConversationId'
+    patch:
+      tags: [conversations]
+      operationId: updateConversation
+      summary: 改一条对话：以后用哪一档回答（0.31.0）
+      description: |
+        只填要改的。换档只影响之后说的话，已经答好的不动。
+        出错：不是管理员选难题 403（`forbidden`）；难题现在没开 409（`hard_unavailable`）；语音那条固定日常，不能改，409（`conflict`）。
+        难题到了上限也选得了（下个月就能用），说话时才拦。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationUpdate'
+      responses:
+        '200':
+          description: 改好的对话
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
       tags: [conversations]
       operationId: deleteConversation
@@ -512,13 +581,18 @@ paths:
         不认识的事件类型跳过即可（以后会加）。
         App 断开后这一轮照样做完、存好（重新打开对话时用 `turns` 翻到）；要停止用 `turns/{turnId}/stop`。
         同一条对话同时只答一句：上一句还在答时回 409。
+
+        用难题那一档时（这条对话选了，或者这一句的 `tier` 写了 hard），还没开始答就知道不行的，回错误、什么都没记，主人打的字留在输入框里：
+        403 `forbidden` 不是管理员；409 `hard_budget_reached` 难题这个月到上限了；409 `monthly_budget_reached` 这个月的总花费到上限了；
+        409 `hard_unavailable` 难题现在用不了。`detail` 是写好的一句。⛔ 服务端不会自己换成日常：由 App 问主人要不要换（这一句带 `tier: daily`，或者改这条对话）。
+        答到一半才出的错在流的 `failed` 里，`code` 同样这几个。
       parameters:
         - name: blocks
           in: query
           required: false
           description: |
             客户端认得哪些后来加的（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件；
-            写了 `sources` 的，流里才有 `sources` 事件（0.29.0）。
+            写了 `sources` 的，流里才有 `sources` 事件（0.29.0）；写了 `thinking` 的，流里才有 `thinking` 事件（0.31.0）。
             别的几类的 `change` 事件不写也给。不认识的值忽略
           style: form
           explode: true
@@ -543,6 +617,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -645,6 +721,7 @@ paths:
         流和 sendMessage 的一样（`started` 里的 turn_id 照样用来停止）。最后的 `done` / `failed` 带 `turn_changed`：
         true = 换成新的了；false = 停下了、没答成，原来的回答还在（`failed` 的 `message` 写明原因）。不管哪种，结束以后重新取这一轮
         （`listTurns` 带 `after` = seq - 1）；断线的也这样取。很少见的一种：没换上、但这一次已经改了东西，那一次另记成后面新的一轮，一起取得到。
+        默认用这一轮原来那一档答（0.31.0）；要换一档，请求体里写 `tier`。难题不给用时的错误同 sendMessage。
       parameters:
         - name: blocks
           in: query
@@ -670,8 +747,12 @@ paths:
             text/event-stream:
               schema:
                 $ref: '#/components/schemas/ChatEvent'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -689,6 +770,7 @@ paths:
         流里的 `text` 接在这一轮最后一段文字后面（先从末尾去掉 `ReplyBlock.tail_note`），从断开的地方直接往下写，要换行的自己带着换行。
         `done` 的 `status`：completed = 写完了；incomplete = 又到了上限，还能再接（次数有上限）；cancelled = 停下了。停下、`failed` 时已经写出来的留着，
         还能再接；`turn_changed` 是 false = 一个字都没写出来，和原来一样。结束以后重新取这一轮。
+        用这一轮原来那一档接着写（0.31.0），不能换；难题不给用时的错误同 sendMessage。
       parameters:
         - name: blocks
           in: query
@@ -710,6 +792,8 @@ paths:
                 $ref: '#/components/schemas/ChatEvent'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3043,7 +3127,9 @@ components:
       type: string
       description: |
         稳定的错误码（App 按它判断，不看文字）。not_implemented = 这个接口契约里有、服务端还没做（HTTP 501；分批上线时出现）；
-        feature_unavailable = 这一块的库打不开，服务端关掉了它，别的照常（HTTP 503；要管理员在服务端还原，重试没有用。现在关掉了哪几块见 Overview.unavailable）
+        feature_unavailable = 这一块的库打不开，服务端关掉了它，别的照常（HTTP 503；要管理员在服务端还原，重试没有用。现在关掉了哪几块见 Overview.unavailable）；
+        hard_budget_reached = 难题这个月到它自己的上限了；monthly_budget_reached = 这个月的总花费到上限了；hard_unavailable = 难题现在用不了
+        （这三个 0.31.0 加的，HTTP 409；照样显示 `detail`）
       enum:
         - unauthorized
         - token_expired
@@ -3064,6 +3150,9 @@ components:
         - generation_failed
         - connector_unsupported
         - connector_unreachable
+        - hard_budget_reached
+        - monthly_budget_reached
+        - hard_unavailable
         - internal
     OidcError:
       type: string
@@ -3510,7 +3599,9 @@ components:
       required: [monthly_cap]
       properties:
         monthly_cap:
-          description: 月上限（币种必须是服务端的默认货币，大于 0；可选的档位在 client-config 的 monthly_cap_options）；null = 不设
+          description: |
+            月上限（币种必须是服务端的默认货币，大于 0；可选的档位在 client-config 的 monthly_cap_options）；
+            null = 不单独定，用默认的（ClientConfig.default_monthly_cap；0.31.0 之前是不设上限）
           nullable: true
           allOf:
             - $ref: '#/components/schemas/Money'
@@ -3589,6 +3680,11 @@ components:
           description: 管理员给账号 / 终端定月上限时的可选档位（默认货币）
           items:
             $ref: '#/components/schemas/Money'
+        default_monthly_cap:
+          nullable: true
+          description: 没单独定过上限的账号每月最多花多少（0.31.0；管理员不受限）；null = 不设
+          allOf:
+            - $ref: '#/components/schemas/Money'
         calendar_alert_options:
           type: array
           description: 新建 / 改日程时给主人选的提醒档位（提前多少秒，0 = 到点时；少的在前）。EventInput.alerts 不限于这几个
@@ -4311,7 +4407,7 @@ components:
           nullable: true
           minimum: 0
           maximum: 1
-          description: 用了上限的几成（0–1，超过上限时是 1；进度条直接用）；不设上限时为 null
+          description: 用了上限的几成（0–1，超过上限时是 1；进度条直接用；估计的也算）；不设上限时为 null
         spent:
           $ref: '#/components/schemas/MoneyTotal'
         cap:
@@ -4323,6 +4419,22 @@ components:
           allOf:
             - $ref: '#/components/schemas/Money'
           nullable: true
+          description: 离上限还有多少（估计的也减掉）
+        estimated:
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          nullable: true
+          description: |
+            另有多少是估计的（0.31.0）：回答没写完就停了的那几次，拿不到准确的数，往多了估。不含在 spent 里，判断上限时加上；null = 没有
+        estimated_note:
+          type: string
+          nullable: true
+          description: 上面那个数的说明，写好的一句，直接显示在花费下面；没有估计的是 null
+        hard:
+          nullable: true
+          description: 难题那一档这个月花了多少（0.31.0；已经算在 spent 里）；不是管理员、没有这一档是 null
+          allOf:
+            - $ref: '#/components/schemas/HardSpending'
         status:
           $ref: '#/components/schemas/SpendingStatus'
         can_raise:
@@ -4332,6 +4444,32 @@ components:
           allOf:
             - $ref: '#/components/schemas/Money'
           nullable: true
+    HardSpending:
+      type: object
+      description: 难题那一档每月另有上限：到了只停难题，日常照常；口头提高月上限不提高它
+      required: [label, spent, cap, remaining, used_ratio, status]
+      properties:
+        label:
+          type: string
+          description: 这一档的名字（按 Accept-Language）
+        spent:
+          $ref: '#/components/schemas/MoneyTotal'
+        estimated:
+          allOf:
+            - $ref: '#/components/schemas/Money'
+          nullable: true
+          description: 同 MonthSpending.estimated，只算难题的
+        cap:
+          $ref: '#/components/schemas/Money'
+        remaining:
+          $ref: '#/components/schemas/Money'
+        used_ratio:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        status:
+          $ref: '#/components/schemas/SpendingStatus'
     PurposeSpending:
       type: object
       required: [purpose, label, spent, share]
@@ -4415,12 +4553,66 @@ components:
           type: string
           format: date-time
           nullable: true
+        tier:
+          description: 这条对话用哪一档回答（0.31.0）；语音那条总是 daily
+          allOf:
+            - $ref: '#/components/schemas/AnswerTier'
     ConversationCreate:
       type: object
       properties:
         incognito:
           type: boolean
           default: false
+        tier:
+          description: 一开始就用哪一档（0.31.0）；不填是 daily。选 hard 时的错误同 updateConversation
+          allOf:
+            - $ref: '#/components/schemas/AnswerTier'
+    ConversationUpdate:
+      type: object
+      properties:
+        tier:
+          $ref: '#/components/schemas/AnswerTier'
+    AnswerTier:
+      type: string
+      description: 用哪一档来回答：daily 日常；hard 难题（想得更久、花得更多，只有管理员能用）。以后可能加新的值，不认识的当成 daily 显示
+      x-extensible-enum: [daily, hard]
+    AnswerTierList:
+      type: object
+      required: [current, choices]
+      properties:
+        current:
+          $ref: '#/components/schemas/AnswerTier'
+        can_change:
+          type: boolean
+          description: false = 这条对话不能换（语音那条固定日常）；单独一句、重新回答照样能写 tier
+        choices:
+          type: array
+          description: 能选的，按显示的顺序；只有一项时不显示开关
+          items:
+            $ref: '#/components/schemas/AnswerTierChoice'
+    AnswerTierChoice:
+      type: object
+      required: [tier, label, description, available, reason, switch_note]
+      properties:
+        tier:
+          $ref: '#/components/schemas/AnswerTier'
+        label:
+          type: string
+          description: 名字（日常、难题），直接显示
+        description:
+          type: string
+          description: 一句说明，直接显示在名字下面
+        available:
+          type: boolean
+          description: 现在用不用得了
+        reason:
+          type: string
+          nullable: true
+          description: 用不了的原因，写好的一句；用得了是 null
+        switch_note:
+          type: string
+          nullable: true
+          description: 换过去之前给主人看的一句：第一句大约多少钱（长对话要整段重新读一遍）。已经是这一档、日常、算不出来的是 null
     TurnPage:
       type: object
       required: [turns, next_before, answering]
@@ -4497,6 +4689,15 @@ components:
         versions:
           type: integer
           description: 留着几份换掉的回答（用 listTurnVersions 取）；没有是 0
+        tier:
+          nullable: true
+          description: 现在这份回答是哪一档答的（0.31.0）；null = 不知道（以前的，都是日常）
+          allOf:
+            - $ref: '#/components/schemas/AnswerTier'
+        tier_label:
+          type: string
+          nullable: true
+          description: 要标在回答旁边的字（例如「难题」）；日常的、不知道的是 null，不用标
         regenerate:
           nullable: true
           description: 「重新回答」这个按钮；null = 不显示（不是这条对话的最后一轮，或者家里说的）。搜索的结果里总是 null
@@ -4521,7 +4722,12 @@ components:
           description: 不能点的原因，写好的一句；能点是 null
     RegenerateTurn:
       type: object
-      description: 重新回答的选项。现在没有可选的，可以不带；以后加（例如换一档更强的模型来答），不认识的字段忽略
+      description: 重新回答的选项，可以不带；以后会加，不认识的字段忽略
+      properties:
+        tier:
+          description: 换哪一档来答（0.31.0）；不填照这一轮原来的
+          allOf:
+            - $ref: '#/components/schemas/AnswerTier'
     TurnVersions:
       type: object
       required: [versions, kept_max]
@@ -4565,6 +4771,15 @@ components:
           type: string
           nullable: true
           description: 花了多少，写好的（例如「约 0.05 JPY」）；不知道的是 null
+        tier:
+          nullable: true
+          description: 同 Turn.tier（0.31.0）
+          allOf:
+            - $ref: '#/components/schemas/AnswerTier'
+        tier_label:
+          type: string
+          nullable: true
+          description: 同 Turn.tier_label
     TurnEnding:
       type: string
       description: completed = 说完了；stopped = 被打断、主人停下的；failed = 出错了；incomplete = 到了输出上限，没说完。以后可能加新的值
@@ -4584,7 +4799,7 @@ components:
       description: |
         text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）；
         change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）；
-        sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没引用资料的回答没有）
+        sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没有资料可列的回答没有）。是引用到的还是只是看过的，见 `sources_kind`
       enum: [text, tool, research, confirmation, change, sources]
     ReplyBlock:
       type: object
@@ -4625,9 +4840,20 @@ components:
             $ref: '#/components/schemas/TextPassage'
         sources:
           type: array
-          description: type = sources：引用到的资料，按第一次引用的先后，同一个网址一条
+          description: type = sources：列出的资料，同一个网址一条（引用到的按第一次引用的先后；看过的网页，读过正文的在前）
           items:
             $ref: '#/components/schemas/CitedSource'
+        sources_kind:
+          $ref: '#/components/schemas/SourcesKind'
+        sources_label:
+          type: string
+          description: type = sources：这份清单的标题，写好的（例如「这次看过的网页」），直接显示（0.31.0）
+    SourcesKind:
+      type: string
+      description: |
+        cited = 回答里真引用到的，文字块有 `passages`，标得到每一句（难题那一档）；
+        consulted = 这一轮搜到、读过的网页，不是逐句的，没有 `passages`（日常那一档，0.31.0）。以后可能加新的值，照样按 `sources_label` 显示
+      x-extensible-enum: [cited, consulted]
     TextPassage:
       type: object
       required: [text, sources]
@@ -4641,7 +4867,7 @@ components:
             type: integer
     CitedSource:
       type: object
-      description: 回答里真引用到的一份资料（由模型服务的引用信息得出，不是从文字里找的）
+      description: 列在回答下面的一份资料（引用到的由模型服务的引用信息得出，看过的由工具的结果得出，都不是从文字里找的）
       required: [number, kind, title, site, url, research_task_id]
       properties:
         number:
@@ -4951,6 +5177,10 @@ components:
           description: |
             这一句是接着哪个调查问的（0.29.0）：haro 先取出它的结论和来源再答（还没查完的，取出查到哪一步），之后也能打开来源里的网址。
             没有这个调查回 400（`detail` 是 research_task_id）
+        tier:
+          description: 只有这一句用哪一档（0.31.0）；不填照这条对话选的
+          allOf:
+            - $ref: '#/components/schemas/AnswerTier'
     ConfirmationDecision:
       type: object
       required: [decision]
@@ -4962,8 +5192,9 @@ components:
       type: string
       description: |
         started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ sources → done 或 failed。
-        sources 只给在地址里写了 `blocks=sources` 的，回答没引用资料时没有
-      enum: [started, text, tool_started, tool_finished, research, confirmation, change, sources, done, failed]
+        sources 只给在地址里写了 `blocks=sources` 的，没有资料可列时没有。
+        thinking 只给在地址里写了 `blocks=thinking` 的（0.31.0）：正在想，还没开始写；每隔几秒一次，来了别的事件就是想完了
+      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed]
     ChatEvent:
       type: object
       required: [type]
@@ -4981,7 +5212,10 @@ components:
           description: tool_started、tool_finished：这次工具调用的编号（对上开始和结束；成没成由回答的文字说）
         label:
           type: string
-          description: tool_started：在做什么（给人看的，按 Accept-Language，例如「在搜索：横滨 天气」）
+          description: tool_started：在做什么（给人看的，按 Accept-Language，例如「在搜索：横滨 天气」）；thinking：「正在想」
+        elapsed_seconds:
+          type: integer
+          description: thinking：已经想了多少秒（两次之间 App 自己接着数，来了新的以新的为准）
         research:
           $ref: '#/components/schemas/ResearchCard'
         confirmation:
@@ -4995,16 +5229,23 @@ components:
         code:
           type: string
           description: failed：错误码（和 ErrorCode 同样的写法）；以后可能加新的值，不认识的照样显示 message
-          x-extensible-enum: [generation_failed, internal]
+          x-extensible-enum: [generation_failed, internal, hard_budget_reached, monthly_budget_reached, hard_unavailable, thinking_timeout]
         message:
           type: string
-          description: failed：给人看的说明（按 Accept-Language）；code 是 generation_failed（模型出错）或 internal
+          description: |
+            failed：给人看的说明（按 Accept-Language），直接显示。code：generation_failed 模型出错；internal；难题那一档另有（0.31.0）
+            hard_budget_reached、monthly_budget_reached、hard_unavailable（同 ErrorCode）、thinking_timeout 想得太久停下了
         sources:
           type: array
           description: |
             sources：这份回答引用到的资料（接着写的，连原来那部分的一起）。哪一段引用了哪几条，答完后重新取这一轮，在文字块的 `passages` 里
           items:
             $ref: '#/components/schemas/CitedSource'
+        sources_kind:
+          $ref: '#/components/schemas/SourcesKind'
+        sources_label:
+          type: string
+          description: sources：同 ReplyBlock.sources_label
         turn_changed:
           type: boolean
           description: |
@@ -5769,10 +6010,13 @@ components:
           allOf:
             - $ref: '#/components/schemas/MoneyTotal'
         cap:
-          description: 管理员给它定的月上限；没定、管理员自己（用全局的上限）为 null
+          description: 它现在用的月上限：管理员给它定的，没定的是默认的（见 cap_is_default）；管理员自己（用全局的上限）、都没有为 null
           allOf:
             - $ref: '#/components/schemas/Money'
           nullable: true
+        cap_is_default:
+          type: boolean
+          description: true = 没单独定过，cap 是默认的（0.31.0）
         terminals_online:
           type: integer
         last_used_at:

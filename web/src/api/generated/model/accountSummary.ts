@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.30.0
+ * OpenAPI spec version: 0.31.0
  */
 import type { AccountStatus } from './accountStatus';
 import type { JoinedVia } from './joinedVia';
@@ -36,8 +36,10 @@ export interface AccountSummary {
   joined_via: JoinedVia;
   /** 这个账号自己这个月的花费（管理员那一行是管理员自己的；所有账号一起的在花费页） */
   spent_this_month: MoneyTotal;
-  /** 管理员给它定的月上限；没定、管理员自己（用全局的上限）为 null */
+  /** 它现在用的月上限：管理员给它定的，没定的是默认的（见 cap_is_default）；管理员自己（用全局的上限）、都没有为 null */
   cap?: Money | null;
+  /** true = 没单独定过，cap 是默认的（0.31.0） */
+  cap_is_default?: boolean;
   terminals_online: number;
   /** @nullable */
   last_used_at?: string | null;

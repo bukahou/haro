@@ -54,13 +54,14 @@ type agentAssembly struct {
 	pricing  spending.Pricing
 	ledger   spending.Ledger
 	guard    *spending.Guard
+	hard     *spending.HardTier
 	logger   *slog.Logger
 }
 
 // newAgentAssembly 由配置、代理定义和已经连好的外部服务（模型的客户端、费用的账本与额度）得到 agentAssembly。
 func newAgentAssembly(settings config.ServerSettings, catalog agents.Catalog, deps services, logger *slog.Logger) agentAssembly {
 	return agentAssembly{settings: settings, catalog: catalog, claude: deps.claude, client: deps.modelHTTP, pricing: deps.pricing,
-		ledger: deps.ledger, guard: deps.guard, logger: logger}
+		ledger: deps.ledger, guard: deps.guard, hard: deps.hard, logger: logger}
 }
 
 // receiptAgent 是记账时看小票读成草稿的代理（不用工具箱：只交回一份草稿）。
@@ -78,6 +79,7 @@ type conversationAgents struct {
 	front brain.Agent
 	// frontText 是打字会话用的前台：同一个模型和工具，说话格式按打字渲染（能用 Markdown、不用情绪标记）
 	frontText brain.Agent
+	hard      *brain.Agent      // 难题那一档；没有这一档时为 nil
 	handoff   brain.Handoff     // 主人纠正时（或看画面接手时）接手的强模型；没配时为零值
 	expert    brain.FrameExpert // 看画面的专家；没配时为 nil
 	summary   *brain.Agent      // 写滚动摘要；没开时为 nil
@@ -115,8 +117,21 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 		frontText.Instructions += "\n\n" + s.ExtraSystemPrompt
 	}
 	built.front, built.frontText = front, frontText
-	if s.Citations {
-		a.logger.Info("回答的出处：开着", "supported", s.UsesCloudLLM() && s.CloudLLMAPI == config.CloudAPIAnthropic)
+	if a.hard.Open() {
+		definition := a.catalog[agents.Hard]
+		hardModel, model, err := a.metered(definition)
+		if err != nil {
+			return built, err
+		}
+		// 熔断单独一个：它连不上不影响前台和家里。外面是难题那一档的门（只有管理员、自己的上限、每月总上限），不给用、出错都不换模型
+		alone := llm.NewUnavailabilityBreaker(unavailableRetry, a.logger.With("tier", brain.TierHard)).AllowSlowThinking()
+		hard, err := a.agent(definition, a.hard.Model(alone.Guard(hardModel), a.logger), nil, toolbox)
+		if err != nil {
+			return built, err
+		}
+		built.hard = &hard
+		a.logger.Info("代理：App 里能选难题那一档（只有管理员）", "agent", hard.Name, "model", model, "effort", s.HardLLMEffort,
+			"max_tokens", s.HardLLMMaxTokens, "thinking_timeout", s.HardLLMOutputTimeout)
 	}
 
 	if correction, frames := s.StrongLLMFor(config.StrongForCorrection), s.VisionTakeover(); correction || frames {
@@ -325,6 +340,13 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 		if definition.Name == agents.Strong { // 主人在等它开口
 			spec.firstOutputTimeout = s.StrongLLMOutputTimeout
 		}
+	case definition.Model == agents.TierHard:
+		spec = cloudModelSpec{model: s.HardLLMModel, maxTokens: cmp.Or(definition.MaxOutputTokens, s.HardLLMMaxTokens), effort: s.HardLLMEffort,
+			thinking: llm.ThinkingAdaptive, cacheTTL: s.HardLLMCacheTTL, firstTokenTimeout: s.HardLLMTimeout,
+			firstOutputTimeout: s.HardLLMOutputTimeout, requestTimeout: s.HardLLMRequestTimeout}
+		if definition.Name == agents.Hard { // 直接回答主人的：出处标到每一句。平常的那档不开（见 docs/architecture.md「回答的出处」）
+			spec.citable = tools.CitableResults
+		}
 	case s.LLMProvider == config.LLMLocal && !background: // base 档、本地模型
 		local, err := llm.NewOllamaChatModel(s.OllamaURL, s.Model, maxTokens, localModelOptions(s, a.client))
 		if err != nil {
@@ -335,18 +357,18 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 			a.pricing, a.ledger, logger), s.Model, nil
 	default: // base 档、云端模型
 		spec = cloudModelSpec{model: s.CloudLLMModel, maxTokens: maxTokens, effort: s.CloudLLMEffort,
-			thinking: s.CloudLLMThinking, cacheTTL: s.CloudLLMCacheTTL, firstTokenTimeout: s.CloudLLMTimeout, requestTimeout: s.RequestTimeout}
+			thinking: s.CloudLLMThinking, cacheTTL: s.CloudLLMCacheTTL, firstTokenTimeout: s.CloudLLMTimeout,
+			requestTimeout: s.CloudLLMRequestTimeout}
 		if definition.Name == agents.Front {
 			spec.firstOutputTimeout = s.CloudLLMOutputTimeout
 		}
 	}
-	if s.Citations && (definition.Name == agents.Front || definition.Name == agents.Strong) { // 回答主人的两个
-		spec.citable = tools.CitableResults
-	}
 	if definition.NoThinking && spec.thinking == llm.ThinkingAdaptive {
 		spec.thinking = llm.ThinkingDisabled
 	}
-	if background {
+	if background && definition.Model == agents.TierHard { // 力度、输出上限照难题那一档的，思考关不掉
+		spec.retries, spec.firstTokenTimeout, spec.firstOutputTimeout, spec.requestTimeout, spec.cacheTTL = researchRetries, 0, 0, 0, ""
+	} else if background {
 		spec.effort, spec.retries, spec.firstTokenTimeout, spec.firstOutputTimeout, spec.requestTimeout = s.ResearchEffort, researchRetries, 0, 0, 0
 		spec.cacheTTL = "" // 一步接一步地请求：5 分钟的缓存就够，1 小时的写缓存贵
 		spec.thinking = cmp.Or(s.ResearchThinking, spec.thinking)
@@ -356,12 +378,12 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 		spec.model, nil
 }
 
-// checkModelSettings 启动后在后台核对一次：前台、更强的模型收不收现在的设置（名字、思考的写法）。不收的话每次请求都会失败，
-// 更强的模型还会一直由前台悄悄顶替，听不出来，所以在日志里报错。只数 token，不花钱；一时连不上的不在这里报（就绪检查管）。
+// checkModelSettings 启动后在后台核对一次：前台、更强的模型、难题那一档收不收现在的设置（名字、思考的写法）。不收的话每次请求都会失败，
+// 更强的模型还会一直由前台悄悄顶替，听不出来，所以在日志里报错；难题那一档不收时关掉它（选它的人会被告知），别的照常。只数 token，不花钱；一时连不上的不在这里报（就绪检查管）。
 func (a agentAssembly) checkModelSettings(ctx context.Context) {
 	s := a.settings
 	if s.CloudLLMAPI != config.CloudAPIAnthropic {
-		return
+		return // OpenAI 兼容的接口没有不花钱的核对办法
 	}
 	specs := map[string]cloudModelSpec{}
 	if s.UsesCloudLLM() {
@@ -370,12 +392,20 @@ func (a agentAssembly) checkModelSettings(ctx context.Context) {
 	if s.StrongLLMModel != "" {
 		specs["更强的模型"] = cloudModelSpec{model: s.StrongLLMModel, thinking: s.StrongLLMThinking}
 	}
+	const hardName = "难题"
+	if a.hard.Open() {
+		specs[hardName] = cloudModelSpec{model: s.HardLLMModel, thinking: llm.ThinkingAdaptive}
+	}
 	for name, spec := range specs {
 		checkCtx, cancel := context.WithTimeout(ctx, readinessTimeout)
 		err := llm.NewAnthropicChatModel(llm.AnthropicOptions{API: a.claude, Model: spec.model, Thinking: spec.thinking}).CheckSettings(checkCtx)
 		cancel()
 		if errors.Is(err, brain.ErrRequestRejected) || errors.Is(err, llm.ErrModelNotFound) {
 			a.logger.Error("模型不收现在的设置：用到它的每次请求都会失败，改配置", "use", name, "model", spec.model, "thinking", spec.thinking, "err", err)
+			if name == hardName {
+				a.hard.Close()
+				a.logger.Error("难题这一档关掉了：改好设置后重启才会再开", "model", spec.model)
+			}
 		}
 	}
 }

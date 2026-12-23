@@ -32,6 +32,8 @@ type typedChat struct {
 	activity *activityRecorder
 	opts     brain.Options
 	thread   string
+	// adjust 改会话的部件（例如加上难题那一档）；可以为 nil
+	adjust func(*brain.Components)
 }
 
 // typedTools：look 只读、带回别人写的内容；save 会改东西；risky 每次都要先问主人。
@@ -76,9 +78,13 @@ func (c *typedChat) open() {
 }
 
 func (c *typedChat) session() *brain.Session {
-	session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: pricedModel{c.model}}), Conversations: c.book, Thread: c.thread,
+	parts := brain.Components{Front: withTestSteps(brain.Agent{Model: pricedModel{c.model}}), Conversations: c.book, Thread: c.thread,
 		TextOnly: true, Tools: c.tools, Activity: c.activity,
-		NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(4, 40) }}, c.opts, quiet)
+		NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(4, 40) }}
+	if c.adjust != nil {
+		c.adjust(&parts)
+	}
+	session := brain.NewSession(parts, c.opts, quiet)
 	c.t.Cleanup(func() { _ = session.Close() })
 	return session
 }
