@@ -358,6 +358,10 @@ func TestLookAtCameraFallsBackWhenExpertFails(t *testing.T) {
 	if last := model.LastRequest().Last(); last.Role != brain.RoleUser || string(bytes.Join(last.Images, nil)) != "手机" {
 		t.Fatalf("专家出错时应把画面直接交给前台：%+v", last)
 	}
+	messages := model.LastRequest().Messages
+	if result := messages[len(messages)-2]; result.Role != brain.RoleTool || !strings.Contains(result.Text, "没核对") {
+		t.Errorf("要让前台照实说没核对过：%+v", result)
+	}
 }
 
 // 终端能拍时才给模型 look_at_camera：没有摄像头（普通客户端）、或终端的工具清单里没有「拍一帧」都不给；
