@@ -115,7 +115,7 @@ func TestAnnouncementSpeaksWhenIdle(t *testing.T) {
 	}
 	messages := s.parts.Conversations.Conversation("主人").messages()
 	n := len(messages)
-	if n < 2 || !messages[n-2].Synthetic || messages[n-2].Text != situationHeading+"到点提醒 #1" ||
+	if n < 2 || messages[n-2].Text != situationMessage("到点提醒 #1").Text || !messages[n-2].Synthetic ||
 		messages[n-1].Role != RoleAssistant || messages[n-1].Text != "该喝水了。" {
 		t.Errorf("应记进主人的对话（说明 + 说出的话）：%+v", messages)
 	}
