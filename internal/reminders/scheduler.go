@@ -30,9 +30,11 @@ type Announcer interface {
 }
 
 // MissedPoster 把 due 那时该说、一直没说成的放进主对话（internal/outreach 实现）：不出声，结果经 Done 交回；现在还放不了时返回 false。
-// MissedTold 是放进去的这几条，之后在对话里告诉过他了。
+// EarlierMisses 是同一个提醒在这一次之前也没说成、还没告诉他的，写成接在后面的半句（没有时为空）；MissedTold 是错过的这几条，之后在对话里
+// 告诉过他了（之前的那几次一起算）。
 type MissedPoster interface {
 	PostMissed(announcement brain.Announcement, due time.Time) bool
+	EarlierMisses(person string, missed *brain.Outreach) string
 	MissedTold(person string, messages []*brain.Outreach)
 }
 
@@ -762,8 +764,12 @@ func (s *Scheduler) Brief(person string) brain.Briefing {
 		if s.textNow(ctx, reminder, reminder.MissedAt).FromOutside {
 			words = "（照网页、邮件之类定的，要说是什么先查那时候的日程）"
 		}
-		line := fmt.Sprintf("提醒 #%d%s本该在 %s 说，那时没有在线的终端，没能说出来。先回答主人这次说的话，再顺便告诉他一声。",
-			reminder.ID, words, reminder.MissedAt.In(s.location).Format("1月2日 15:04"))
+		earlier := ""
+		if s.poster != nil {
+			earlier = s.poster.EarlierMisses(person, message)
+		}
+		line := fmt.Sprintf("提醒 #%d%s本该在 %s 说，那时没有在线的终端，没能说出来%s。先回答主人这次说的话，再顺便告诉他一声。",
+			reminder.ID, words, reminder.MissedAt.In(s.location).Format("1月2日 15:04"), earlier)
 		if s.cuts.Count(reminder.ID) > 0 {
 			line += brain.CutNote
 		}

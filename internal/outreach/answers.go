@@ -3,7 +3,6 @@ package outreach
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -220,79 +219,6 @@ func (s *Service) record(what, about string, write func(ctx context.Context) err
 		case <-time.After(s.opts.Retry):
 		case <-s.lifetime.Done():
 			return false
-		}
-	}
-}
-
-// Brief 实现 brain.Briefer：说过、一直没人应的要紧提醒，附在他下次开口的情况说明里；他听完那一轮就算应过了。附上的那一轮被打断，最多再附上一次
-// （brain.BriefingCuts）。那时没能说成的由提醒的调度说（reminders.Scheduler.Brief 的「错过了」），这里不重复。
-func (s *Service) Brief(person string) brain.Briefing {
-	_, records, _ := s.connected()
-	if records == nil {
-		return brain.Briefing{}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
-	defer cancel()
-	unconfirmed, err := records.UnconfirmedOutreach(ctx, person, howMissed)
-	if err != nil {
-		s.logger.Warn("读没确认的提醒失败：这一轮不提", "person", person, "err", err)
-		return brain.Briefing{}
-	}
-	var lines, keys []string
-	var told []conversationstore.OutreachMessage
-	for _, message := range unconfirmed {
-		key := answerKey(message)
-		if s.cuts.Exhausted(key) {
-			if err := s.settled(ctx, records, message, true, "附上了几次都被打断，当告诉过了"); err == nil {
-				s.cuts.Forget([]string{key})
-			}
-			continue
-		}
-		words := "「" + brain.WithoutEmotionTags(message.Text) + "」"
-		if message.FromOutside {
-			words = "（照网页、邮件之类定的，要说是什么先查那时候的日程）"
-		}
-		how := "主人一直没应"
-		if !message.Answer.SaidAgainAt.IsZero() {
-			how = "说了两遍，" + how
-		}
-		line := fmt.Sprintf("要紧的提醒%s（%s 的）%s，不知道他听到没有。先回答主人这次说的话，再顺便告诉他一声。", words,
-			message.Due.Local().Format("1月2日 15:04"), how)
-		if s.cuts.Count(key) > 0 {
-			line += brain.CutNote
-		}
-		lines, keys, told = append(lines, line), append(keys, key), append(told, message)
-	}
-	if len(lines) == 0 {
-		return brain.Briefing{}
-	}
-	return brain.Briefing{Lines: lines, Interrupted: func() { s.cuts.Add(keys) }, Delivered: func() {
-		ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
-		defer cancel()
-		for _, message := range told {
-			if err := s.settled(ctx, records, message, true, "他开口时告诉过他了"); err != nil {
-				s.logger.Warn("记没确认的提醒告诉过了失败：之后会再说一次", "id", message.ID, "err", err)
-			}
-		}
-		s.cuts.Forget(keys)
-	}}
-}
-
-// MissedTold 实现 reminders.MissedPoster：错过的这几条在对话里告诉过他了，里面要紧的不用再标着没确认。
-func (s *Service) MissedTold(person string, messages []*brain.Outreach) {
-	_, records, _ := s.connected()
-	if records == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
-	defer cancel()
-	for _, missed := range messages {
-		message, ok, err := records.OutreachMessageOf(ctx, person, missed.ID)
-		if err == nil && ok && message.Important {
-			err = s.settled(ctx, records, message, true, "他开口时告诉过他了")
-		}
-		if err != nil {
-			s.logger.Warn("记错过的提醒告诉过了失败：App 里还标着没确认", "id", missed.ID, "err", err)
 		}
 	}
 }

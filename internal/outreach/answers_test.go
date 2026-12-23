@@ -24,6 +24,7 @@ type family struct {
 	calendar  *calendar.Service
 	scheduler *reminders.Scheduler
 	desk      calendar.ReminderDesk
+	reminders *reminders.SQLiteStore
 	stop      func() // 服务端停下（库都关掉），之后可以在同一个目录再起一个
 }
 
@@ -44,7 +45,7 @@ func newFamily(t *testing.T, dir string, at time.Time) *family {
 		t.Fatal(err)
 	}
 	clock := func() time.Time { return time.Unix(h.now.Load(), 0).UTC() }
-	f := &family{home: h}
+	f := &family{home: h, reminders: store}
 	f.scheduler = reminders.NewScheduler(store, h.reach, reminders.SchedulerOptions{Location: time.UTC, Now: clock, Retry: 20 * time.Millisecond}, silent)
 	f.scheduler.UseMissedPoster(h.reach)
 	f.calendar = calendar.NewService(events, calendar.Options{Scheduler: f.scheduler, Phrases: phrases.Say, Location: time.UTC, Now: clock, Logger: silent,
@@ -452,6 +453,87 @@ func TestMissedImportantReminder(t *testing.T) {
 	}
 	brief.Delivered()
 	f.answered("告诉过他了")
+}
+
+// 每天的要紧提醒连着几天错过：回来开口时说最后那一次，带上前面还有几次；听完以后，前几天的也算应过、看过，App 上不留没确认。别的提醒没确认的
+// 不跟着算。
+func TestEarlierMissesOfTheSameReminderAreSettledTogether(t *testing.T) {
+	f := newFamily(t, t.TempDir(), noon)
+	other := f.remind("该出门了。", true)
+	f.pass(time.Minute + outreach.CatchUpWindow + time.Minute)
+	eventually(t, "另一条也错过了", func() bool { list, _ := f.messages(); return len(list) == 1 && list[0].Answer.Unconfirmed() })
+	if err := f.reminders.MissTold(t.Context(), other.ID); err != nil { // 只留着「没确认」，这次开口不说它
+		t.Fatal(err)
+	}
+	if _, err := f.desk.Set(t.Context(), "主人", reminders.Request{Text: "该吃药了。", After: time.Minute, Rule: "FREQ=DAILY", Important: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.pass(time.Minute)
+	for day := range 3 {
+		f.pass(outreach.CatchUpWindow + time.Minute)
+		eventually(t, "标成没确认", func() bool {
+			_, unconfirmed, _ := f.store.CountOutreach(t.Context(), "主人")
+			return unconfirmed == day+2
+		})
+		f.pass(24*time.Hour - outreach.CatchUpWindow - time.Minute)
+	}
+	brief := f.scheduler.Brief("主人")
+	if len(brief.Lines) != 1 || !strings.Contains(brief.Lines[0], "在这之前还有 2 次也没说成（最早 12月23日") {
+		t.Fatalf("附上的：%q", brief.Lines)
+	}
+	if lines := f.reach.Brief("主人").Lines; len(lines) != 0 {
+		t.Errorf("没说成的只在一处说：%q", lines)
+	}
+	brief.Delivered()
+	unseen, unconfirmed, err := f.store.CountOutreach(t.Context(), "主人")
+	if err != nil || unseen != 1 || unconfirmed != 1 {
+		t.Errorf("听完以后只剩另一条：没看过 %d，没确认 %d（%v）", unseen, unconfirmed, err)
+	}
+}
+
+// 名下没有终端、又一直不点「知道了」的：每天一条没确认。下次开口时同一个提醒只说一句（一共几次、从什么时候起），不同的最多说三件，
+// 其余只说还有几件，留到下一次再说；说过的那几件整个算应过。
+func TestUnconfirmedBriefingIsCapped(t *testing.T) {
+	f := newFamily(t, t.TempDir(), noon)
+	f.terminal = false
+	texts := []string{"该吃药了。", "该量血压了。", "该出门了。", "该接人了。", "该打针了。"}
+	for i, text := range texts {
+		if _, err := f.desk.Set(t.Context(), "主人", reminders.Request{Text: text, After: time.Duration(i+1) * time.Minute, Rule: "FREQ=DAILY", Important: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const days = 3
+	for day := range days {
+		f.pass(10 * time.Minute)
+		eventually(t, "都放进来、在等", func() bool {
+			waiting, _ := f.store.AwaitingOutreach(t.Context())
+			return len(waiting) == len(texts)
+		})
+		f.pass(3 * outreach.AnswerWait)
+		eventually(t, "标成没确认", func() bool {
+			_, unconfirmed, _ := f.store.CountOutreach(t.Context(), "主人")
+			return unconfirmed == (day+1)*len(texts)
+		})
+		f.pass(24*time.Hour - 10*time.Minute - 3*outreach.AnswerWait)
+	}
+	brief := f.reach.Brief("主人")
+	joined := strings.Join(brief.Lines, "\n")
+	if len(brief.Lines) != 4 || strings.Count(joined, "在这之前还有 2 次也没应") != 3 || !strings.Contains(brief.Lines[3], "还有 2 件") || strings.Contains(joined, "吃药") ||
+		!strings.Contains(joined, "打针") {
+		t.Fatalf("附上的：%q", brief.Lines)
+	}
+	brief.Delivered()
+	if _, unconfirmed, _ := f.store.CountOutreach(t.Context(), "主人"); unconfirmed != 2*days {
+		t.Errorf("说过的三件都算应过，还剩 %d 条", unconfirmed)
+	}
+	if again := f.reach.Brief("主人"); len(again.Lines) != 2 || !strings.Contains(strings.Join(again.Lines, ""), "吃药") {
+		t.Errorf("下一次说剩下的两件：%q", again.Lines)
+	} else {
+		again.Delivered()
+	}
+	if left := f.reach.Brief("主人"); len(left.Lines) != 0 {
+		t.Errorf("都说过了：%q", left.Lines)
+	}
 }
 
 // 停机一小时，几个提醒都错过：主对话里按错过的先后；只放 App 的几条同时到点，也是照交来的先后。
