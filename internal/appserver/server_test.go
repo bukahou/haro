@@ -40,7 +40,7 @@ func (f fakeSpending) SummaryFor(ctx context.Context, account string) (spending.
 	if account != "" {
 		spent, _ := f.AccountSpent(ctx, account)
 		return spending.Summary{Currency: "JPY", Month: spent, MonthCap: money.Of(1000, "JPY"), Status: spending.StatusOK,
-			TodayResearch: spent}, nil
+			TodayResearch: spent, TodayWatch: spent}, nil
 	}
 	return f.summary()
 }
@@ -61,7 +61,8 @@ func (fakeSpending) summary() (spending.Summary, error) {
 		Total: money.Total{Amount: money.Of(420, "JPY"), Converted: []string{"USD"}}}
 	return spending.Summary{Currency: "JPY", Month: month, MonthCap: money.Of(3000, "JPY"), Status: spending.StatusOK,
 		CanRaise: true, Raise: money.Of(500, "JPY"), TodayResearch: spending.Spent{ByCurrency: money.Sum{},
-			Total: money.Total{Amount: money.Amount{Currency: "JPY"}}}, ResearchCap: money.Of(100, "JPY"), SearchCap: 30}, nil
+			Total: money.Total{Amount: money.Amount{Currency: "JPY"}}}, ResearchCap: money.Of(100, "JPY"), SearchCap: 30,
+		TodayWatch: spending.Spent{ByCurrency: money.Sum{}, Total: money.Total{Amount: money.Amount{Currency: "JPY"}}}, WatchCap: money.Of(100, "JPY")}, nil
 }
 
 type fixture struct {

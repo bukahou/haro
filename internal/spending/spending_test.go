@@ -8,6 +8,7 @@ import (
 	"iter"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -136,12 +137,59 @@ func TestGuardLimits(t *testing.T) {
 	}
 }
 
+// 盯着的单独一类：到了每天的上限只停它，不动调查和聊天；第二天自己又行；花的钱照样算在每月的里面，每月的到了它也停。
+func TestWatchDailyCap(t *testing.T) {
+	ctx, now := context.Background(), time.Date(2026, 12, 23, 20, 0, 0, 0, time.Local)
+	ledger := openTestLedger(t)
+	guard := NewGuard(ledger, Limits{Currency: "JPY", ResearchDaily: jpy(100), WatchDaily: jpy(100), Monthly: jpy(1000)}, fixedRates{}, quietLogger)
+	guard.now = func() time.Time { return now }
+	spend := func(purpose Purpose, amount float64) {
+		t.Helper()
+		if err := ledger.Record(ctx, Charge{At: now, Purpose: purpose, Item: "llm:x", Cost: jpy(amount)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spend(PurposeResearch, 100)
+	spend(PurposeWatch, 99)
+	if err := guard.AllowWatch(ctx); err != nil {
+		t.Errorf("还没到上限：%v", err)
+	}
+	spend(PurposeWatch, 1)
+	err := guard.AllowWatch(ctx)
+	var spoken brain.SpokenError
+	if !errors.Is(err, ErrOverBudget) || !errors.As(err, &spoken) {
+		t.Fatalf("到了每天的上限：%v", err)
+	}
+	if key, values := spoken.Phrase(); key != brain.PhraseOverWatchDaily || values["spent"] != "100" || values["limit"] != "100" {
+		t.Errorf("念给主人的：%s %v", key, values)
+	}
+	if err := guard.AllowPaidLLM(ctx); err != nil {
+		t.Errorf("聊天不受影响：%v", err)
+	}
+	summary, err := guard.Summary(ctx)
+	if err != nil || summary.TodayWatch.Total.Amount != jpy(100) || summary.WatchCap != jpy(100) || summary.Month.Total.Amount != jpy(200) {
+		t.Errorf("花费页：%+v %v", summary, err)
+	}
+	if !slices.ContainsFunc(summary.ByPurpose, func(p PurposeSpent) bool { return p.Purpose == PurposeWatch && p.Spent.Total.Amount == jpy(100) }) {
+		t.Errorf("按用途分得出来：%+v", summary.ByPurpose)
+	}
+	now = now.Add(5 * time.Hour)
+	if err := guard.AllowWatch(ctx); err != nil {
+		t.Errorf("第二天：%v", err)
+	}
+	spend(PurposeChat, 800)
+	if err := guard.AllowWatch(ctx); !errors.Is(err, ErrOverBudget) {
+		t.Errorf("每月的到了：%v", err)
+	}
+}
+
 func TestGuardWithoutLimits(t *testing.T) {
 	ctx := context.Background()
 	ledger := openTestLedger(t)
 	guard := NewGuard(ledger, Limits{Currency: "JPY"}, fixedRates{}, quietLogger)
 	_ = ledger.Record(ctx, Charge{Purpose: PurposeResearch, Item: "llm:x", Credits: 999, Cost: jpy(99999)})
-	if guard.AllowResearch(ctx) != nil || guard.AllowSearch(ctx, 1) != nil || guard.AllowPaidLLM(ctx) != nil {
+	_ = ledger.Record(ctx, Charge{Purpose: PurposeWatch, Item: "llm:x", Cost: jpy(99999)})
+	if guard.AllowWatch(ctx) != nil || guard.AllowResearch(ctx) != nil || guard.AllowSearch(ctx, 1) != nil || guard.AllowPaidLLM(ctx) != nil {
 		t.Error("上限为 0 = 不限")
 	}
 }
