@@ -125,6 +125,11 @@ const (
 	PhraseTodoNagByTomorrow    = "todo_nag_by_tomorrow"
 	PhraseTodoNagByMidnight    = "todo_nag_by_midnight"
 	PhraseTodoNagTodayAndEarly = "todo_nag_today_and_early"
+	// haro 来找主人的：{time} {text} 那时该说、家里没说成的；调查（{question}）查完了、只查了一部分、没查成（念出来，和写在主对话里是同一句）
+	PhraseOutreachMissed  = "outreach_missed"
+	PhraseResearchDone    = "research_done"
+	PhraseResearchPartial = "research_partial"
+	PhraseResearchFailed  = "research_failed"
 	// PhraseExpenseCategory 后面接账目固定分类的键；已删的分类、没分类的也在这里
 	PhraseExpenseCategory = "expense_category."
 )
@@ -138,6 +143,7 @@ const (
 
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily, PhraseSearchUnusable, PhraseReadUnusable, PhraseHardDoneBefore,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerTooLong, PhraseNoAnswerDone, PhraseThinkingTimeout, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
+	PhraseOutreachMissed, PhraseResearchDone, PhraseResearchPartial, PhraseResearchFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,

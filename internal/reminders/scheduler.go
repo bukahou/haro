@@ -18,14 +18,20 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/telemetry"
 )
 
-// Announcer 把一句话交给这个人最近说话的那台终端说出来（brain.NoticeHub 实现）。交出去了返回 true，
-// 之后恰好调用一次 Done；没有在线的终端时返回 false。
+// Announcer 把一句话告诉这个人（internal/outreach 实现：说出来、响一声还是只放 App 由它定）。交出去了返回 true，
+// 之后恰好调用一次 Done；要出声而没有在线的终端时返回 false。
 type Announcer interface {
 	Announce(announcement brain.Announcement) bool
+}
+
+// MissedPoster 把 due 那时该说、一直没说成的放进主对话（internal/outreach 实现）：不出声，结果经 Done 交回；现在还放不了时返回 false。
+type MissedPoster interface {
+	PostMissed(announcement brain.Announcement, due time.Time) bool
 }
 
 // EventAlerts 是日历（internal/calendar 实现）：挂在日程上的提醒，下一次到点由它按日程的重复规则算
@@ -61,9 +67,18 @@ type Scheduler struct {
 	// unrecorded：说出来了、「说过了」还没写进库的（盘满、库只读）：之后只补写，不再开口
 	unrecorded map[int64]spokenRecord
 
+	poster MissedPoster         // 错过了的放进主对话；nil = 不放（只在主人下次开口时告诉他）
+	posted map[missedAlert]bool // 错过了、正在放或放好了的：还没告诉主人的几条每次都会读到，不反复放
+
 	nags nagDesk // 要办的到期那天催（UseNags 之后才有）
 
 	cuts brain.BriefingCuts // 附上「错过了」的那一轮被主人打断了几次：被打断后最多再附上一次
+}
+
+// missedAlert 是错过了的哪一条、哪一次。
+type missedAlert struct {
+	id int64
+	at int64 // 那一次到点（Unix 秒）
 }
 
 // spokenRecord 是一次还没写进库的「说过了」。
@@ -98,6 +113,9 @@ func NewScheduler(store Store, announcer Announcer, opts SchedulerOptions, logge
 		logger: logger.With("component", "reminders"), wake: make(chan struct{}, 1),
 		inFlight: map[int64]time.Time{}, waiting: map[int64]bool{}, unasked: map[string]bool{}, unrecorded: map[int64]spokenRecord{}}
 }
+
+// UseMissedPoster 接上主对话：错过了的提醒、催，在里面留一条。Run 之前调用。
+func (s *Scheduler) UseMissedPoster(poster MissedPoster) { s.poster = poster }
 
 // UseEvents 接上日历：挂在日程上的提醒之后问它要下一次到点。
 func (s *Scheduler) UseEvents(events EventAlerts) {
@@ -367,6 +385,9 @@ func (s *Scheduler) handleDue(ctx context.Context) time.Duration {
 			waiting = true
 		}
 	}
+	if !s.postMissed(ctx) {
+		waiting = true
+	}
 	// 「说过了」先都写进去，再重新挂：没写进去的那条看着还没说，重新挂会照旧留着它
 	if !s.recordSpoken(ctx) || !s.rearmUnasked(ctx) {
 		waiting = true
@@ -460,13 +481,9 @@ func (s *Scheduler) announce(ctx context.Context, reminder Reminder, occurrence 
 	s.mu.Lock()
 	s.inFlight[reminder.ID] = occurrence
 	s.mu.Unlock()
-	delivered := s.announcer.Announce(brain.Announcement{
-		Reason: realtimeproto.UnpromptedReminder, Person: reminder.Person, Text: line.Text, FromOutside: line.FromOutside,
-		Note: fmt.Sprintf("到点提醒 #%d（定的时间是 %s）：下面这句是 haro 自己说出来的提醒，不是在回答主人。",
-			reminder.ID, occurrence.In(s.location).Format("1月2日 15:04")),
-		Done: func(outcome brain.AnnouncementOutcome) { s.finished(reminder, occurrence, outcome) },
-	})
-	if delivered {
+	announcement := s.announcement(reminder, occurrence, line)
+	announcement.Done = func(outcome brain.AnnouncementOutcome) { s.finished(reminder, occurrence, outcome) }
+	if s.announcer.Announce(announcement) {
 		return true
 	}
 	s.mu.Lock()
@@ -479,6 +496,64 @@ func (s *Scheduler) announce(ctx context.Context, reminder Reminder, occurrence 
 			"due", occurrence.In(s.location), "catch_up_until", occurrence.Add(CatchUpWindow).In(s.location))
 	}
 	return false
+}
+
+// announcement 是这一次要告诉他的。
+func (s *Scheduler) announcement(reminder Reminder, occurrence time.Time, line brain.AnnouncementLine) brain.Announcement {
+	about := fmt.Sprintf("到点提醒 #%d（定的时间是 %s）", reminder.ID, occurrence.In(s.location).Format("1月2日 15:04"))
+	event := reminder.EventID
+	if event == "" { // 没挂在日程上的（日历没接上时定的）
+		event = fmt.Sprintf("r%d", reminder.ID)
+	}
+	outreach := outreach.ReminderMessage(event, reminder.Lead, occurrence)
+	outreach.Target.ID = reminder.EventID
+	return brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: reminder.Person, Text: line.Text, Language: line.Language,
+		FromOutside: line.FromOutside, Outreach: outreach, About: about, Note: about + "：下面这句是 haro 自己说出来的提醒，不是在回答主人。"}
+}
+
+// postMissed 把错过了、还没告诉主人的提醒放进主对话（每一次只放一条）；现在还放不了的返回 false。每次都从库里读：放之前重启了也不丢。
+func (s *Scheduler) postMissed(ctx context.Context) bool {
+	if s.poster == nil {
+		return true
+	}
+	missed, err := s.store.AllUnannounced(ctx)
+	if err != nil {
+		s.logger.Warn("读错过的提醒失败：过一会儿再放进主对话", "err", err)
+		return false
+	}
+	s.mu.Lock()
+	known := make(map[missedAlert]bool, len(missed))
+	var pending []Reminder
+	for _, reminder := range missed {
+		alert := missedAlert{reminder.ID, reminder.MissedAt.Unix()}
+		if known[alert] = true; !s.posted[alert] {
+			pending = append(pending, reminder)
+		}
+	}
+	s.posted = known // 告诉过主人的不用再记着
+	s.mu.Unlock()
+	done := true
+	for _, reminder := range pending {
+		alert := missedAlert{reminder.ID, reminder.MissedAt.Unix()}
+		announcement := s.announcement(reminder, reminder.MissedAt, s.textNow(ctx, reminder, reminder.MissedAt))
+		announcement.Done = func(outcome brain.AnnouncementOutcome) {
+			if outcome == brain.AnnouncementDropped {
+				s.forgetPosted(alert)
+				time.AfterFunc(s.retry, s.Poke)
+			}
+		}
+		if !s.poster.PostMissed(announcement, reminder.MissedAt) {
+			s.forgetPosted(alert)
+			done = false
+		}
+	}
+	return done
+}
+
+func (s *Scheduler) forgetPosted(alert missedAlert) {
+	s.mu.Lock()
+	delete(s.posted, alert)
+	s.mu.Unlock()
 }
 
 // textNow 是现在说的话：挂在日程上的问日历（「还有多久」按现在算）；问不到时用挂的时候存下的那句，总比不说好。
@@ -497,7 +572,7 @@ func (s *Scheduler) textNow(ctx context.Context, reminder Reminder, occurrence t
 	return line
 }
 
-// finished 是一次开口的结果（在会话的 goroutine 里调用）：说出来了（或改播了提示音）就记下、算下一次；
+// finished 是一次开口的结果（在会话的 goroutine 里调用）：说出来了（或响了一声、照他定的只放进主对话）就记下、算下一次；
 // 没能说就留着，调度循环之后再试（还在 CatchUpWindow 以内的话）。
 func (s *Scheduler) finished(reminder Reminder, occurrence time.Time, outcome brain.AnnouncementOutcome) {
 	s.mu.Lock()
@@ -530,6 +605,10 @@ func (s *Scheduler) finished(reminder Reminder, occurrence time.Time, outcome br
 		s.mu.Unlock()
 	} else {
 		s.forgetUnrecorded(reminder.ID)
+	}
+	if outcome == brain.AnnouncementPosted {
+		s.logger.Info("提醒没出声，放进了主对话", "id", reminder.ID, "next", formatNext(next, s.location))
+		return
 	}
 	spoken.Add(ctx, 1, metric.WithAttributes(attribute.Bool("haro.reminder.chimed", outcome == brain.AnnouncementChimed),
 		attribute.Bool("haro.reminder.caught_up", caughtUp)))

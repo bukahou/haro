@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 type NoticeHub struct {
 	mu       sync.Mutex
 	sessions map[*Session]*hubTerminal
-	joined   func() // 有终端连上时调用（例如让提醒的调度看看有没有等着终端的提醒）；可以为 nil
+	joined   []func() // 有终端连上时逐个调用（例如让提醒的调度看看有没有等着终端的提醒）
 	// accountOf 是这个人所在的账号（空 = 管理员家）；nil = 不分账号
 	accountOf func(person string) string
 }
@@ -40,32 +41,32 @@ func (h *NoticeHub) servesLocked(s *Session, person string) bool {
 	return h.accountOf == nil || h.accountOf(s.parts.Residents.Owner) == h.accountOf(person)
 }
 
-// OnTerminalJoined 登记「有终端连上了」时要做的事（在连上的那个 goroutine 里调用，不能阻塞）。只登记一个，组装时调用。
+// OnTerminalJoined 登记一件「有终端连上了」时要做的事（在连上的那个 goroutine 里调用，不能阻塞）。组装时调用。
 func (h *NoticeHub) OnTerminalJoined(joined func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.joined = joined
+	h.joined = append(h.joined, joined)
 }
 
 func (h *NoticeHub) join(s *Session) {
 	h.mu.Lock()
 	h.sessions[s] = &hubTerminal{joinedAt: time.Now(), spoke: map[string]time.Time{}}
-	joined := h.joined
 	h.mu.Unlock()
-	if joined != nil {
-		joined()
+	h.tellJoined()
+}
+
+// tellJoined 告诉登记过的几处：现在有终端能用了。
+func (h *NoticeHub) tellJoined() {
+	h.mu.Lock()
+	joined := slices.Clone(h.joined)
+	h.mu.Unlock()
+	for _, tell := range joined {
+		tell()
 	}
 }
 
 // becameAudible 在一台终端报了有音箱之后调用：等着有终端说的提醒可以交出去了（刚连上时还没报设备，那时交不了）。
-func (h *NoticeHub) becameAudible() {
-	h.mu.Lock()
-	joined := h.joined
-	h.mu.Unlock()
-	if joined != nil {
-		joined()
-	}
-}
+func (h *NoticeHub) becameAudible() { h.tellJoined() }
 
 func (h *NoticeHub) leave(s *Session) {
 	h.mu.Lock()

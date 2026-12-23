@@ -235,6 +235,10 @@ func (s *SQLiteStore) Unannounced(ctx context.Context, person string) ([]Reminde
 		ORDER BY missed_at, id`, person)
 }
 
+func (s *SQLiteStore) AllUnannounced(ctx context.Context) ([]Reminder, error) {
+	return s.query(ctx, `SELECT `+columns+` FROM reminders WHERE cancelled_at IS NULL AND missed_at IS NOT NULL ORDER BY missed_at, id`)
+}
+
 func (s *SQLiteStore) MissTold(ctx context.Context, ids ...int64) error {
 	for _, id := range ids {
 		if _, err := s.db.ExecContext(ctx, `UPDATE reminders SET missed_at = NULL WHERE id = ?`, id); err != nil {

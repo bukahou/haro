@@ -31,6 +31,8 @@ type Store interface {
 	Missed(ctx context.Context, id int64, missedAt, next time.Time) error
 	// Unannounced 是这个人错过了、还没告诉他的提醒（没取消的）。
 	Unannounced(ctx context.Context, person string) ([]Reminder, error)
+	// AllUnannounced 是所有人错过了、还没告诉的提醒（没取消的）。
+	AllUnannounced(ctx context.Context) ([]Reminder, error)
 	// MissTold 记下错过的这几条已经告诉主人了。
 	MissTold(ctx context.Context, ids ...int64) error
 	// ForEvent 是一条日程在用的提醒；ReplaceForEvent 把它们换成 alerts（日程建了、改了、删了；空 = 只去掉），要么都换成、要么

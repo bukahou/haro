@@ -41,7 +41,7 @@ func TestNagTimes(t *testing.T) {
 	} {
 		s, _ := newTodos(t, c.day.In(c.location), c.adjust...)
 		var got []string
-		for _, at := range s.nagTimesOn(c.day) {
+		for _, at := range s.nagTimesOn(c.day, s.quiet.Of("")) {
 			if !dateOf(at.In(c.location)).Equal(c.day) {
 				t.Errorf("%s：%v 不在那一天", c.name, at.In(c.location))
 			}
@@ -186,7 +186,7 @@ func TestUpcomingNagsMatchWhatIsSaid(t *testing.T) {
 		opts.NagTimes = []time.Duration{6 * time.Hour, 9 * time.Hour, 23 * time.Hour}
 		opts.Quiet = quiethours.Hours{Start: 22 * time.Hour, End: 7 * time.Hour, Location: tokyo}
 	})
-	if clocks := s.NagClocks(); !slices.Equal(clocks, []time.Duration{7 * time.Hour, 9 * time.Hour}) {
+	if clocks := s.NagClocks(s.quiet.Of("")); !slices.Equal(clocks, []time.Duration{7 * time.Hour, 9 * time.Hour}) {
 		t.Errorf("几点催：%v", clocks)
 	}
 	add(t, s, "今天的", OnDate(day(2026, 12, 23)), "")
@@ -392,7 +392,7 @@ func TestNagsGoThroughTheScheduler(t *testing.T) {
 	defer store.Close()
 	terminal := &speaker{}
 	scheduler := reminders.NewScheduler(store, terminal, reminders.SchedulerOptions{Location: tokyo, Now: now}, quiet)
-	scheduler.UseNags(s, nil)
+	scheduler.UseNags(s)
 	ctx, stop := context.WithCancel(t.Context())
 	stopped := make(chan struct{})
 	go func() { scheduler.Run(ctx); close(stopped) }()

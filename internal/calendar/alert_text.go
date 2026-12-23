@@ -21,7 +21,7 @@ func (s *Service) AlertText(ctx context.Context, eventID string, lead time.Durat
 	if err != nil {
 		return brain.AnnouncementLine{}, false, err
 	}
-	return brain.AnnouncementLine{Text: s.alertText(event, lead, at, s.now()), FromOutside: event.FromOutside}, true, nil
+	return brain.AnnouncementLine{Text: s.alertText(event, lead, at, s.now()), FromOutside: event.FromOutside, Language: event.Language}, true, nil
 }
 
 // alertText 是 at 该响的那次提醒（提前 lead）在 now 说的话。有钟点的：还有多久、到点了（只念标题）、已经开始了；
