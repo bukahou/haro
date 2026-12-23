@@ -1,6 +1,7 @@
 package expenses
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -34,11 +35,14 @@ type receiptInput struct {
 	Total    string        `json:"total,omitempty" jsonschema:"合计、实付金额（十进制数字）"`
 	// ItemsTax 用两个词而不是可空的布尔值：「看不出」（不填）和「不含税」要分得开，参数定义里也不出现可空的类型
 	ItemsTax          string   `json:"items_tax,omitempty" jsonschema:"明细的金额含不含税：标着外税、每行是税前价、底下另加税的填 excluded；内税、每行是含税价的填 included；看不出不填"`
+	TaxRate           string   `json:"tax_rate,omitempty" jsonschema:"整张只写了一个税率时：百分比（例如 8、10）；各行不一样的写在各行"`
 	PaymentMethod     string   `json:"payment_method,omitempty" jsonschema:"付款方式（现金、信用卡、电子支付的名字等），小票上写了才填"`
 	Category          string   `json:"category,omitempty" jsonschema:"从给的分类清单里选一个最合适的键；都不合适时不填"`
 	SuggestedCategory string   `json:"suggested_category,omitempty" jsonschema:"分类清单里都不合适时：建议加的新分类名（用主人的语言，几个字）；清单里有合适的就不填"`
 	Uncertain         []string `json:"uncertain,omitempty" jsonschema:"看不清、拿不准的字段名（merchant、spent_at、currency、subtotal、tax、total、payment_method）；明细整体有问题（可能漏了行、重复了行）写 items，只是某一行拿不准写在那一行的 uncertain"`
-	Remarks           []string `json:"remarks,omitempty" jsonschema:"主人核对时要留意、又不是某一项看不清的情况（例如有几行被手指挡住、几张图对不上、一张图里有两笔），一条一句，用主人的语言；没有就不填"`
+	Remarks           []string `json:"remarks,omitempty" jsonschema:"读出来的可能是错的、可能缺了的情况，主人不核对就会记错（例如有几行被手指挡住、几张图对不上、一张图里有两笔）。一条一句，用主人的语言。读得清楚、对得上的不要写在这里"`
+	// Comments 只给模型一个放别的话的地方（不放在这里就会写进 Remarks，那里有话就要主人核对）：不存、不显示
+	Comments []string `json:"comments,omitempty" jsonschema:"别的想说的，不影响记对的（找零多少、没印税额、税率的标记……），一条一句；没有就不填"`
 }
 
 type receiptItem struct {
@@ -112,28 +116,18 @@ func (p AgentParser) Parse(ctx context.Context, photos []Photo, categories []Cat
 	for i, photo := range photos {
 		messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: photo.caption(i + 1), Images: [][]byte{photo.JPEG}})
 	}
-	reply, err := brain.CollectReply(ctx, p.Agent.Model, brain.ChatRequest{Messages: messages, Tools: []brain.ToolSpec{saveSpec}})
+	input, err := brain.AskTool[receiptInput](ctx, p.Agent.Model, messages, saveSpec)
 	if err != nil {
 		return Draft{}, err
 	}
-	for _, call := range reply.ToolCalls {
-		if call.Name != saveTool { // 执行方自己守门：只认给了它的工具
-			continue
-		}
-		input, err := brain.DecodeArguments[receiptInput](call.Arguments)
-		if err != nil {
-			return Draft{}, fmt.Errorf("代理交回的草稿不对: %w", err)
-		}
-		if !input.Readable {
-			return Draft{}, ErrUnreadable
-		}
-		draft := draftOf(input, keys, hint)
-		if takenFromPhoto(input.SpentAt, photos) && !slices.Contains(draft.Uncertain, "spent_at") {
-			draft.Uncertain = append(draft.Uncertain, "spent_at")
-		}
-		return draft, nil
+	if !input.Readable {
+		return Draft{}, ErrUnreadable
 	}
-	return Draft{}, errors.New("代理没有交回草稿（没调用 " + saveTool + "）")
+	draft := draftOf(input, keys, hint)
+	if takenFromPhoto(input.SpentAt, photos) && !slices.Contains(draft.Uncertain, "spent_at") {
+		draft.Uncertain = append(draft.Uncertain, "spent_at")
+	}
+	return draft, nil
 }
 
 // takenFromPhoto 判断消费时间是不是照抄的照片拍摄时间（连秒都一样；按代理写的那个时区比）：单据上的时间不会正好一样，要主人看一眼。
@@ -178,7 +172,7 @@ func draftOf(input receiptInput, categories []string, hint Hint) Draft {
 		draft.Category = input.Category
 	}
 	for i, item := range input.Items {
-		row := DraftItem{Name: item.Name, Quantity: item.Quantity, UnitPrice: item.UnitPrice, Amount: item.Amount, TaxRate: item.TaxRate}
+		row := DraftItem{Name: item.Name, Quantity: item.Quantity, UnitPrice: item.UnitPrice, Amount: item.Amount, TaxRate: cmp.Or(item.TaxRate, input.TaxRate)}
 		if plain := strings.TrimSpace(item.PlainName); plain != strings.TrimSpace(item.Name) {
 			row.PlainName = plain
 		}

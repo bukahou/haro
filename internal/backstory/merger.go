@@ -2,7 +2,6 @@ package backstory
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -54,25 +53,15 @@ func (m AgentMerger) Merge(ctx context.Context, kept, current []Entry, turns []c
 
 // ask 请代理整理一次，取它用工具交回的清单。
 func (m AgentMerger) ask(ctx context.Context, messages []brain.ChatMessage) ([]Entry, error) {
-	reply, err := brain.CollectReply(ctx, m.Agent.Model, brain.ChatRequest{Messages: messages, Tools: []brain.ToolSpec{saveSpec}})
+	input, err := brain.AskTool[saveInput](ctx, m.Agent.Model, messages, saveSpec)
 	if err != nil {
 		return nil, err
 	}
-	for _, call := range reply.ToolCalls {
-		if call.Name != saveTool { // 执行方自己守门：只认给了它的工具
-			continue
-		}
-		input, err := brain.DecodeArguments[saveInput](call.Arguments)
-		if err != nil {
-			return nil, fmt.Errorf("代理交回的清单不对: %w", err)
-		}
-		entries := make([]Entry, 0, len(input.Items))
-		for _, item := range input.Items {
-			entries = append(entries, Entry{Text: item.Text, SourceSeq: item.FromTurn})
-		}
-		return entries, nil
+	entries := make([]Entry, 0, len(input.Items))
+	for _, item := range input.Items {
+		entries = append(entries, Entry{Text: item.Text, SourceSeq: item.FromTurn})
 	}
-	return nil, errors.New("代理没有交回清单（没调用 " + saveTool + "）")
+	return entries, nil
 }
 
 // describe 是交给代理的材料：主人改过的（只读）、现在后台整理的、新的几轮对话（带轮次编号）。
