@@ -531,3 +531,52 @@ func TestPicturesMigration(t *testing.T) {
 		}
 	})
 }
+
+// 退回旧版：它只认得第一张图，重存窗口里的几轮时把其余的从消息里丢掉了。再升回来，历史、完整的记录、搜索里几张都还在。
+func TestSeveralPicturesSurviveTheOldVersion(t *testing.T) {
+	ctx := t.Context()
+	file := filepath.Join(t.TempDir(), "conversations.db")
+	pictures := []brain.Attachment{{ID: "a", Width: 40, Height: 20, Bytes: 9}, {ID: "b"}, {ID: "c"}}
+	at := time.Unix(100, 0)
+	store, err := OpenSQLite(ctx, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := brain.ConversationTurn{Seq: 1, At: at, Via: brain.ViaApp, Messages: []brain.ChatMessage{
+		{Role: brain.RoleUser, Text: "三张", Attachment: "a", Attachments: pictures}, {Role: brain.RoleAssistant, Text: "好。"}}}
+	if err := store.SaveConversation(brain.ConversationRecord{Person: "主人", TurnCount: 1, UpdatedAt: at, History: []brain.ConversationTurn{turn}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Close()
+	db, err := sqliteschema.Open(ctx, file, migrationsBefore(t, "00015_pictures_withheld.sql"), sqliteschema.Options{ForeignKeys: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rewritten = `[{"role":"user","text":"三张","attachment":"a"},{"role":"assistant","text":"好。"}]`
+	if _, err := db.ExecContext(ctx, `DELETE FROM turns; INSERT INTO turns (person, thread, part, position, seq, at, messages) VALUES ('主人', '', 'history', 0, 1, 100, ?);
+		UPDATE transcript SET messages = ? WHERE person = '主人' AND seq = 1`, rewritten, rewritten); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if store, err = OpenSQLite(ctx, file); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	record, _, err := store.LoadConversation("主人", brain.VoiceThread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded, err := store.ThreadTurns(ctx, "主人", brain.VoiceThread, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.SearchTurns(ctx, "主人", "三张", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for where, messages := range map[string][]brain.ChatMessage{"历史": record.History[0].Messages, "完整的记录": recorded[0].Messages, "搜索": found[0].Messages} {
+		if got := messages[0].Pictures(); !slices.Equal(got, pictures) {
+			t.Errorf("%s里的图：%+v", where, got)
+		}
+	}
+}
