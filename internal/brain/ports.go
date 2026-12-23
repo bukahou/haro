@@ -287,13 +287,15 @@ type ReplyDelta struct {
 
 // ToolSpec 描述一个可以给模型用的工具。
 type ToolSpec struct {
-	Name                 string
-	Title                string // 给人看的名字（外部 MCP 服务声明的；没有时为空）：App 显示工具在做什么时，固定的话里没配说明就用它
-	Description          string
-	Parameters           json.RawMessage // 参数的 JSON Schema
-	RequiresConfirmation bool            // 会删除或修改数据（MCP destructiveHint）：执行前要用户口头确认
-	ReadOnly             bool            // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
-	Outside              OutsideContent  // 结果会不会带回别人写的内容
+	Name        string
+	Title       string // 给人看的名字（外部 MCP 服务声明的；没有时为空）：App 显示工具在做什么时，固定的话里没配说明就用它
+	Description string
+	Parameters  json.RawMessage // 参数的 JSON Schema
+	// CheckArguments 核对参数对不对（问主人之前就核对）；nil = 按 Parameters。Parameters 换过写法、比原来的松时（连接器的）才要给
+	CheckArguments       func(arguments map[string]any) error
+	RequiresConfirmation bool           // 会删除或修改数据（MCP destructiveHint）：执行前要用户口头确认
+	ReadOnly             bool           // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
+	Outside              OutsideContent // 结果会不会带回别人写的内容
 	// MayRequireConfirmation：有时要先问主人（能找回的删除、取消）：要不要问由工具在动手之前判断（AllowRemoval），要问时交回
 	// *ConfirmationNeeded。和 RequiresConfirmation（每次都问，工具不用自己说）只会有一个
 	MayRequireConfirmation bool

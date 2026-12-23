@@ -161,7 +161,7 @@ func TestOddToolsAreAdaptedOrExplained(t *testing.T) {
 	}
 	tools := listedTools(t, service)
 	for name, issue := range map[string]ToolIssue{"lookahead": IssueParameters, "old_style": IssueParameters, "boolean": IssueParameters, "a_list": IssueParameters,
-		"huge": IssueTooLarge, strings.Repeat("x", 129): IssueName} {
+		"huge": IssueTooLarge, storedToolName(strings.Repeat("x", 129)): IssueName} {
 		if tools[name].Issue != issue || tools[name].Enabled {
 			t.Errorf("%.20s：%q，开着 = %v", name, tools[name].Issue, tools[name].Enabled)
 		}
@@ -313,5 +313,23 @@ func TestRememberedAddressesDoNotCount(t *testing.T) {
 	}
 	if err := fetch(t.Context(), "https://docs.example.org/a"); err != nil {
 		t.Errorf("服务自己给的：%v", err)
+	}
+}
+
+// 展开过、换过参数名的工具：问主人之前就按服务原来的定义核对，不让主人点了头才说参数不对。
+func TestArgumentsAreCheckedAgainstTheOriginal(t *testing.T) {
+	tool := toolNamed("send", `{"type":"object","anyOf":[{"properties":{"$to":{"type":"string"}},"required":["$to"]},{"properties":{"group":{"type":"string"}},"required":["group"]}]}`)
+	service, _ := toolServer(t, &[]map[string]any{tool})
+	specs := service.SpecsFor(caller)
+	if len(specs) != 1 || specs[0].CheckArguments == nil {
+		t.Fatalf("%+v", specs)
+	}
+	for _, c := range []struct {
+		arguments map[string]any
+		ok        bool
+	}{{nil, false}, {map[string]any{"to": 5}, false}, {map[string]any{"to": "a@example.com"}, true}, {map[string]any{"group": "g"}, true}} {
+		if err := specs[0].CheckArguments(c.arguments); (err == nil) != c.ok {
+			t.Errorf("%v：%v", c.arguments, err)
+		}
 	}
 }

@@ -149,7 +149,7 @@ func (s *Service) refreshTools(ctx context.Context, connector Connector) error {
 		if current, readErr := s.store.connector(ctx, "", connector.ID); readErr == nil && current.Status != StatusExpired {
 			_ = s.store.setStatus(ctx, connector.ID, StatusUnreachable, s.now())
 		}
-		return withoutAddress(fmt.Errorf("%w: %w", ErrUnreachable, err), connector.URL)
+		return shortenedError(withoutAddress(fmt.Errorf("%w: %w", ErrUnreachable, err), connector.URL), maxLoggedRunes)
 	}
 	return s.adoptTools(ctx, connector, server)
 }
@@ -157,19 +157,23 @@ func (s *Service) refreshTools(ctx context.Context, connector Connector) error {
 // maxTitleRunes 是工具、服务自己报的名字最多存多少字。
 const maxTitleRunes = 200
 
-// listTools 是服务现在报的工具（最多 maxListedTools 个，常用服务的全列），和没列出来的有几个。照服务报的存；太长的说明只存开头、
+// listTools 是服务现在报的工具（最多 maxListedTools 个、一共 maxListedBytes，常用服务的全列），和没列出来的至少有几个。照服务报的存；太长的说明只存开头、
 // 太大的参数定义不存（常用服务的照存）。名字重复的只留第一个。
 func (s *Service) listTools(connector Connector, server *tools.MCPServer) (listed []Tool, unlisted int) {
 	preset, known := PresetOf(connector.Preset)
 	names := map[string]bool{}
-	on := 0
+	on, size := 0, 0
+	if server.Unread() {
+		unlisted++
+	}
 	for _, tool := range server.Tools() {
-		if names[tool.Name] {
-			s.logger.Warn("服务报了两个同名的工具：只留第一个", "connector", connector.ID, "tool", tool.Name)
+		name := storedToolName(tool.Name)
+		if names[name] {
+			s.logger.Warn("服务报了两个同名的工具：只留第一个", "connector", connector.ID, "tool", name)
 			continue
 		}
-		names[tool.Name] = true
-		if !known && len(listed) == maxListedTools {
+		names[name] = true
+		if !known && (len(listed) == maxListedTools || size >= maxListedBytes) {
 			unlisted++
 			continue
 		}
@@ -177,17 +181,21 @@ func (s *Service) listTools(connector Connector, server *tools.MCPServer) (liste
 		if err != nil {
 			parameters = []byte("null")
 		}
-		found := Tool{Name: tool.Name, Title: tools.ToolTitle(tool), Description: tool.Description, ReadOnly: tools.MarkedReadOnly(tool.Annotations),
+		found := Tool{Name: name, Title: tools.ToolTitle(tool), Description: tool.Description, ReadOnly: tools.MarkedReadOnly(tool.Annotations),
 			RequiresConfirmation: tools.RequiresConfirmation(tool.Annotations), Parameters: parameters}
 		if !known {
 			found.Title, found.Description = firstRunes(found.Title, maxTitleRunes), firstRunes(strings.TrimSpace(found.Description), maxDescriptionRunes+1)
 			if len(parameters) > maxParameterBytes {
 				found.Parameters = nil
 			}
+			if size += len(found.Parameters); size > maxListedBytes {
+				unlisted++
+				continue
+			}
 		}
 		found.shape(connector.prefix, s.reserved, map[string]bool{}, known)
 		if found.Issue != "" {
-			s.logger.Warn("服务的这个工具用不了：列出来、不提供", "connector", connector.ID, "tool", tool.Name, "issue", found.Issue)
+			s.logger.Warn("服务的这个工具用不了：列出来、不提供", "connector", connector.ID, "tool", name, "issue", found.Issue)
 		}
 		found.Enabled = preset.defaultEnabled(tool.Name, found.ReadOnly) && (known || found.Issue == "" && on < defaultOnTools)
 		if found.Enabled {
@@ -196,6 +204,16 @@ func (s *Service) listTools(connector Connector, server *tools.MCPServer) (liste
 		listed = append(listed, found)
 	}
 	return listed, unlisted
+}
+
+// storedToolName 是存下来的工具名：太长的（用不了，见 IssueName）只留开头，接上原名的摘要 —— 还是超过 maxServiceToolName，不会指到别的
+// 工具，开头一样的几个也分得开。
+func storedToolName(name string) string {
+	if utf8.RuneCountInString(name) <= maxServiceToolName {
+		return name
+	}
+	suffix := "…" + shortDigest(name)
+	return firstRunes(name, maxServiceToolName+1-utf8.RuneCountInString(suffix)) + suffix
 }
 
 func firstRunes(text string, limit int) string {

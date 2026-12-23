@@ -110,7 +110,7 @@ func (s *Service) buildOffered(connectors []Connector) []offeredTool {
 			}
 			offered = append(offered, offeredTool{connectorID: connector.ID, tool: tool,
 				spec: brain.ToolSpec{Name: tool.model.name, Title: tool.Title, Description: description + fmt.Sprintf(untrustedNote, connector.Title()),
-					Parameters: tool.model.parameters, RequiresConfirmation: tool.NeedsConfirmation(), Timeout: callTimeout,
+					Parameters: tool.model.parameters, CheckArguments: tool.model.checkArguments, RequiresConfirmation: tool.NeedsConfirmation(), Timeout: callTimeout,
 					ReadOnly: !tool.NeedsConfirmation(), Outside: brain.OutsideAlways,
 					Service: ownerLabel(connector), ServiceTool: tool.Name, OutsideDescription: !listed}})
 		}
@@ -241,7 +241,24 @@ func (s *Service) callFailure(ctx context.Context, connector Connector, err erro
 	if errors.Is(err, errAuthorizationExpired) || readErr == nil && current.Status == StatusExpired {
 		return &ReauthorizeError{Service: connector.Title()}
 	}
-	return withoutAddress(err, connector.URL)
+	return shortenedError(withoutAddress(err, connector.URL), resultMaxChars)
+}
+
+// describedError 是换过说明的错误（遮掉了密钥、截短了）；种类照旧认得出来。
+type describedError struct {
+	text string
+	err  error
+}
+
+func (e *describedError) Error() string { return e.text }
+func (e *describedError) Unwrap() error { return e.err }
+
+// shortenedError 把说明截到 limit 个字以内：对方在里面写什么都行，会交给模型、写进日志。
+func shortenedError(err error, limit int) error {
+	if err == nil || utf8.RuneCountInString(err.Error()) <= limit {
+		return err
+	}
+	return &describedError{text: firstRunes(err.Error(), limit) + "……（太长，后面的没有写）", err: err}
 }
 
 // wroteHost 判断模型以前是不是把这个网站写进参数、发给过这个服务；查不了时当成写过（宁可让主人贴一下网址）。
@@ -253,26 +270,42 @@ func (s *Service) wroteHost(ctx context.Context, connectorID, host string) bool 
 	return wrote || err != nil
 }
 
-// addressedError 是去掉了服务地址里的查询参数的错误：有的服务把密钥写在地址里，错误会进日志、交给模型。
-type addressedError struct {
-	text string
-	err  error
-}
-
-func (e *addressedError) Error() string { return e.text }
-func (e *addressedError) Unwrap() error { return e.err }
-
-// withoutAddress 把错误说明里 address 主机名后面的部分遮掉（路径、查询参数里都可能写着密钥）。
+// withoutAddress 把错误说明里 address 主机名后面的部分遮掉：路径、查询参数里都可能写着密钥。各段分开遮：去找元数据的地址只带着路径，
+// 跳转以后的地址里可能只剩一段。
 func withoutAddress(err error, address string) error {
 	parsed, parseErr := url.Parse(address)
 	if err == nil || parseErr != nil || parsed.Host == "" {
 		return err
 	}
-	_, secret, _ := strings.Cut(address, parsed.Host)
-	if strings.Trim(secret, "/") == "" || !strings.Contains(err.Error(), secret) {
+	text := err.Error()
+	for _, secret := range addressParts(parsed) {
+		text = strings.ReplaceAll(text, secret, "…")
+	}
+	if text == err.Error() {
 		return err
 	}
-	return &addressedError{text: strings.ReplaceAll(err.Error(), secret, "/…"), err: err}
+	return &describedError{text: text, err: err}
+}
+
+// minSecretLength 是一段多长才遮：短的（/mcp、v1、5）当不了密钥，遮了会把说明遮得看不懂。跟在 ? 后面的整段参数多短都遮。
+const minSecretLength = 8
+
+// addressParts 是地址里要遮的各段，长的在前：整段参数、整段路径，路径的各节、参数的各个值（照地址里写的、解开转义的两种写法）。
+func addressParts(address *url.URL) []string {
+	parts := []string{address.EscapedPath(), address.Path}
+	parts = slices.Concat(parts, strings.Split(parts[0], "/"), strings.Split(parts[1], "/"))
+	for pair := range strings.SplitSeq(address.RawQuery, "&") {
+		name, value, _ := strings.Cut(pair, "=")
+		plainName, _ := url.QueryUnescape(name)
+		plainValue, _ := url.QueryUnescape(value)
+		parts = append(parts, name, value, plainName, plainValue)
+	}
+	parts = slices.DeleteFunc(parts, func(part string) bool { return len(part) < minSecretLength })
+	if address.RawQuery != "" {
+		parts = append(parts, "?"+address.RawQuery)
+	}
+	slices.SortStableFunc(parts, func(a, b string) int { return len(b) - len(a) })
+	return parts
 }
 
 // sameTool 核对服务现在的这个工具和给主人、模型看过的是不是同一个：接入之后服务可能改了它（只读的变成会改东西的、参数改了名）。

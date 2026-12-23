@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/bukahou/haro/internal/toolschema"
 )
 
 // 确认闸：找不回来的、发给别人的、要花钱的操作（ToolSpec.RequiresConfirmation）每次都先问主人；能找回的删除、取消
@@ -245,9 +245,9 @@ func (s *Session) requiresConfirmation(name string) bool {
 	return ok && spec.RequiresConfirmation
 }
 
-// validateArguments 按工具的参数定义（JSON Schema）校验模型给的参数，交回编成 JSON 的参数。和执行时那一层同一个定义：
-// 问主人之前就知道参数对不对，不让主人确认一个执行不了的操作。
-func validateArguments(parameters json.RawMessage, arguments map[string]any) (json.RawMessage, error) {
+// validateArguments 按工具的参数定义校验模型给的参数，交回编成 JSON 的参数。和执行时那一层同一个定义（交给模型的那份换过写法的，按
+// ToolSpec.CheckArguments）：问主人之前就知道参数对不对，不让主人确认一个执行不了的操作。
+func validateArguments(spec ToolSpec, arguments map[string]any) (json.RawMessage, error) {
 	if arguments == nil {
 		arguments = map[string]any{}
 	}
@@ -255,23 +255,18 @@ func validateArguments(parameters json.RawMessage, arguments map[string]any) (js
 	if err != nil {
 		return nil, fmt.Errorf("参数格式不对: %w", err)
 	}
-	if len(parameters) == 0 {
-		return raw, nil
+	check := spec.CheckArguments
+	if check == nil && len(spec.Parameters) > 0 {
+		parameters, err := toolschema.ParseParameters(spec.Parameters)
+		if err != nil {
+			return nil, err
+		}
+		check = parameters.CheckArguments
 	}
-	var schema jsonschema.Schema
-	if err := json.Unmarshal(parameters, &schema); err != nil {
-		return nil, fmt.Errorf("工具的参数定义读不出: %w", err)
-	}
-	resolved, err := schema.Resolve(nil)
-	if err != nil {
-		return nil, fmt.Errorf("工具的参数定义: %w", err)
-	}
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil, fmt.Errorf("参数格式不对: %w", err)
-	}
-	if err := resolved.Validate(value); err != nil {
-		return nil, fmt.Errorf("参数不对: %w", err)
+	if check != nil {
+		if err := check(arguments); err != nil {
+			return nil, fmt.Errorf("参数不对: %w", err)
+		}
 	}
 	return raw, nil
 }
@@ -307,7 +302,7 @@ func (s *Session) holdForConfirmation(ctx context.Context, record *turnRecord, c
 			Note: "这件事只有登记过声纹的人能让你做，这句话没认出是谁，所以没有做。照实告诉对方。"}.text()
 	}
 	spec, _ := s.specOf(call.Name)
-	arguments, err := validateArguments(spec.Parameters, call.Arguments)
+	arguments, err := validateArguments(spec, call.Arguments)
 	if err != nil {
 		s.logger.Info("要确认的操作：参数不对，没有存下", "tool", call.Name, "err", err)
 		return confirmationResult{Status: "invalid_arguments", Tool: call.Name,
@@ -493,7 +488,7 @@ func (s *Session) storedCall(action ConfirmationRecord) (ToolCall, error) {
 	if err != nil {
 		return ToolCall{}, err
 	}
-	if _, err := validateArguments(spec.Parameters, arguments); err != nil {
+	if _, err := validateArguments(spec, arguments); err != nil {
 		return ToolCall{}, err
 	}
 	return ToolCall{Name: action.Tool, Arguments: arguments}, nil

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
+
+	"github.com/bukahou/haro/internal/toolschema"
 )
 
 // 外部服务的只读工具不问主人就执行，里面可能有「按网址抓内容」的：参数里的网址要是给过的（见 web_addresses.go）。参数是交给别人的
@@ -68,11 +70,11 @@ func (g *GivenAddresses) allowsBareHost(text string) bool {
 
 // Unseen 找参数里没给过的网址，返回找到的第一个（照模型写的原样）。schema 是这个工具的参数定义：标了 format: uri 的字段整个当网址看；
 // 别的字段，整段就是一个网址的、整段只有主机名的、话里夹着网址的都看。
-func (g *GivenAddresses) Unseen(arguments map[string]any, schema *jsonschema.Resolved) (address string, found bool) {
+func (g *GivenAddresses) Unseen(arguments map[string]any, schema *toolschema.Parameters) (address string, found bool) {
 	allowed := func(candidates []string) bool { return slices.ContainsFunc(candidates, g.known().allows) }
 	definition := argumentSchema{}
 	if schema != nil {
-		definition = argumentSchema{root: schema.Schema(), schemas: []*jsonschema.Schema{schema.Schema()}}
+		definition = argumentSchema{parameters: schema, schemas: []*jsonschema.Schema{schema.Schema()}}
 	}
 	definition.walk(arguments, func(value string, isAddress bool) bool {
 		if whole, ok := wholeAddress(value, isAddress); ok {
@@ -177,10 +179,10 @@ func withTrimmed(addresses []string) []string {
 	return all
 }
 
-// argumentSchema 是一个参数对应的定义（anyOf 这类可能有好几份）；root 是整份定义（$ref 从它里面找）。
+// argumentSchema 是一个参数对应的定义（anyOf 这类可能有好几份）；parameters 是整份定义（$ref 指着哪里问它）。
 type argumentSchema struct {
-	root    *jsonschema.Schema
-	schemas []*jsonschema.Schema
+	parameters *toolschema.Parameters
+	schemas    []*jsonschema.Schema
 }
 
 // walk 把参数里的每个字符串（对象的键也算）交给 visit，连同定义里说没说它是网址；visit 返回 false 就停下。
@@ -201,7 +203,7 @@ func (a argumentSchema) walk(value any, visit func(text string, isAddress bool) 
 					items = append(items, schema.Items, schema.AdditionalItems)
 				}
 			}
-			if !(argumentSchema{root: a.root, schemas: items}).walk(item, visit) {
+			if !(argumentSchema{parameters: a.parameters, schemas: items}).walk(item, visit) {
 				return false
 			}
 		}
@@ -221,7 +223,7 @@ func (a argumentSchema) walk(value any, visit func(text string, isAddress bool) 
 					properties = append(properties, property)
 				}
 			}
-			if !(argumentSchema{root: a.root, schemas: properties}).walk(item, visit) {
+			if !(argumentSchema{parameters: a.parameters, schemas: properties}).walk(item, visit) {
 				return false
 			}
 		}
@@ -232,32 +234,21 @@ func (a argumentSchema) walk(value any, visit func(text string, isAddress bool) 
 // expanded 把 $ref、allOf、anyOf、oneOf、then、else 展开成一份份定义（同一份只算一次）。
 func (a argumentSchema) expanded() []*jsonschema.Schema {
 	var all []*jsonschema.Schema
-	pending := slices.Clone(a.schemas)
-	for len(pending) > 0 {
-		schema := pending[0]
-		pending = pending[1:]
-		if schema == nil || slices.Contains(all, schema) {
-			continue
+	taken := map[*jsonschema.Schema]bool{nil: true}
+	take := func(schemas ...*jsonschema.Schema) {
+		for _, schema := range schemas {
+			if !taken[schema] {
+				taken[schema], all = true, append(all, schema)
+			}
 		}
-		all = append(all, schema)
-		pending = append(slices.Concat(pending, schema.AllOf, schema.AnyOf, schema.OneOf), schema.Then, schema.Else, a.referenced(schema.Ref))
+	}
+	take(a.schemas...)
+	for next := 0; next < len(all); next++ {
+		schema := all[next]
+		take(schema.AllOf...)
+		take(schema.AnyOf...)
+		take(schema.OneOf...)
+		take(schema.Then, schema.Else, a.parameters.Target(schema))
 	}
 	return all
-}
-
-// referenced 是 $ref 指着的那份定义（只认同一份文件里的）。
-func (a argumentSchema) referenced(ref string) *jsonschema.Schema {
-	if a.root == nil || ref == "" {
-		return nil
-	}
-	if ref == "#" {
-		return a.root
-	}
-	if name, ok := strings.CutPrefix(ref, "#/$defs/"); ok {
-		return a.root.Defs[name]
-	}
-	if name, ok := strings.CutPrefix(ref, "#/definitions/"); ok {
-		return a.root.Definitions[name]
-	}
-	return nil
 }

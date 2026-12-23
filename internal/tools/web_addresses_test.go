@@ -11,6 +11,7 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/research"
+	"github.com/bukahou/haro/internal/toolschema"
 )
 
 // invented 是对话里没人给过、模型照着外面的内容拼出来的网址（主人的信息拼在里面）。
@@ -196,7 +197,7 @@ const serviceSchema = `{"type":"object","$defs":{"Link":{"type":"string","format
 // 交给外部服务的参数里的网址，换哪种写法（大小写、不写协议、// 开头、斜杠写反、少写、夹着换行、后面接着别的字、带 # 的）都要是给过的；
 // 说了是网址的字段怎么写都核对，没说的只看写成网址样子的。给过的、不是网址的照常。
 func TestArgumentAddressesMustBeGiven(t *testing.T) {
-	schema, err := ResolveParameters(json.RawMessage(serviceSchema))
+	schema, err := toolschema.ParseParameters(json.RawMessage(serviceSchema))
 	if err != nil {
 		t.Fatal(err)
 	}

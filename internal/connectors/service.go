@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -244,8 +245,20 @@ func (s *Service) Add(ctx context.Context, person string, input AddInput) (Conne
 // discover 找这个服务要不要授权、去哪里授权、客户端怎么来。出错时遮掉地址里可能带着的密钥（错误要写日志）。
 func (s *Service) discover(ctx context.Context, connector Connector, preset Preset) (authorization, error) {
 	auth, err := s.findAuthorization(ctx, connector, preset)
-	return auth, withoutAddress(err, connector.URL)
+	if err == nil && preset.Key == "" {
+		if stored, _ := json.Marshal(auth); len(stored) > maxAuthorizationBytes {
+			auth, err = authorization{}, fmt.Errorf("%w: 它的授权信息太长（%d 字节）", ErrUnsupported, len(stored))
+		}
+	}
+	return auth, shortenedError(withoutAddress(err, connector.URL), maxLoggedRunes)
 }
+
+const (
+	// maxAuthorizationBytes 是一个服务的授权信息（端点、权限……）最多多大：平常不到 1 KB，权限特别多的几 KB。它存进库、写进去授权的地址
+	maxAuthorizationBytes = 16 << 10
+	// maxLoggedRunes 是写进日志的错误最多多少字（里面有对方写的话）
+	maxLoggedRunes = 1000
+)
 
 // findAuthorization：常用服务的授权服务器写在代码里、客户端来自配置；
 // 填地址的按 MCP 规范去找，客户端按 registerClient 的顺序定。

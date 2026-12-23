@@ -15,9 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/google/jsonschema-go/jsonschema"
-
-	"github.com/bukahou/haro/internal/tools"
+	"github.com/bukahou/haro/internal/toolschema"
 )
 
 // 别人的服务报的工具换成模型接口认的样子：名字、参数名、参数定义的写法、个数和长短。换不了的不提供，写明为什么（ToolIssue）；换过、截短的
@@ -32,6 +30,9 @@ const (
 	maxServiceToolName = 128
 	// maxListedTools 是一个服务最多列出多少个工具（契约里一次最多改 200 个开关）
 	maxListedTools = 200
+	// maxListedBytes 是一个服务列出来的工具，参数定义一共最多多大：平常的服务几十到两百 KB，能给模型的一共才 maxOfferedBytes。
+	// 每次打开连接器页、清掉缓存以后的下一句话都要把它们解析一遍（写到上限的约半秒）
+	maxListedBytes = 512 << 10
 	// maxOfferedTools、maxOfferedBytes 是一个人自己填地址接的服务，一共最多给模型多少个工具、定义一共多大（约 2 万 token）
 	maxOfferedTools = 40
 	maxOfferedBytes = 64 << 10
@@ -72,8 +73,8 @@ type modelTool struct {
 	name        string
 	description string // 服务自己写的说明
 	parameters  json.RawMessage
-	renamed     map[string]string    // 换过名字的参数：模型那边的 → 服务的
-	schema      *jsonschema.Resolved // 服务原来的定义：执行前按它校验
+	renamed     map[string]string      // 换过名字的参数：模型那边的 → 服务的
+	schema      *toolschema.Parameters // 服务原来的定义：问主人之前、执行前按它校验
 }
 
 // toolLimits 是一个人还能给模型几个工具、多少字节（只算自己填地址的服务的）。
@@ -124,7 +125,7 @@ func (t *Tool) shape(prefix string, reserved, taken map[string]bool, listed bool
 		t.Issue = IssueTooLarge
 		return
 	}
-	schema, err := tools.ResolveParameters(t.Parameters)
+	schema, err := toolschema.ParseParameters(t.Parameters) // 展开以后太大的、自己套着自己的在这里就挡住，下面不展开
 	if err != nil {
 		t.Issue = IssueParameters
 		return
@@ -210,8 +211,8 @@ func modelParameters(raw json.RawMessage) (parameters json.RawMessage, renamed m
 		return raw, nil, "", nil
 	}
 	if flatten {
-		merged := &mergedParameters{root: schema, properties: map[string]any{}, required: map[string]bool{}}
-		merged.add(schema, true, 0)
+		merged := &mergedParameters{root: schema, properties: map[string]any{}, required: map[string]bool{}, added: map[addedDefinition]bool{}}
+		merged.add(schema, true)
 		properties, note = merged.properties, merged.note()
 		schema = map[string]any{"type": "object", "$defs": schema["$defs"], "definitions": schema["definitions"], "description": schema["description"],
 			"required": slices.Sorted(maps.Keys(merged.required))}
@@ -258,7 +259,7 @@ func modelParameters(raw json.RawMessage) (parameters json.RawMessage, renamed m
 	if err != nil {
 		return nil, nil, "", err
 	}
-	if _, err := tools.ResolveParameters(encoded); err != nil { // 例如里面用 $ref 指着换了名字的参数
+	if _, err := toolschema.ParseParameters(encoded); err != nil { // 例如里面用 $ref 指着换了名字的参数
 		return nil, nil, "", err
 	}
 	return encoded, renamed, note, nil
@@ -270,16 +271,22 @@ type mergedParameters struct {
 	properties map[string]any
 	required   map[string]bool // 不管哪种给法都要给的
 	choices    []string        // 每种给法要给哪几个
+	added      map[addedDefinition]bool
 }
 
-// maxMergeDepth 是最外层一层套一层最多展开几层（自己指着自己的到此为止）。
-const maxMergeDepth = 8
+// addedDefinition 是收过的一份定义；同一份从几处指过来，收一次就够。
+type addedDefinition struct {
+	schema uintptr
+	always bool
+}
 
 // add 收一份定义里的参数；always：这份一定要满足（不是几种给法里的一种）。
-func (m *mergedParameters) add(schema map[string]any, always bool, depth int) {
-	if depth > maxMergeDepth {
+func (m *mergedParameters) add(schema map[string]any, always bool) {
+	this := addedDefinition{reflect.ValueOf(schema).Pointer(), always}
+	if m.added[this] {
 		return
 	}
+	m.added[this] = true
 	properties, _ := schema["properties"].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(properties)) {
 		m.property(name, properties[name])
@@ -290,19 +297,21 @@ func (m *mergedParameters) add(schema map[string]any, always bool, depth int) {
 		}
 	}
 	if target := m.referenced(schema["$ref"]); target != nil {
-		m.add(target, always, depth+1)
+		m.add(target, always)
 	}
 	for _, branch := range branches(schema, "allOf") {
-		m.add(branch, always, depth+1)
+		m.add(branch, always)
 	}
 	for _, key := range []string{"anyOf", "oneOf"} {
 		for _, branch := range branches(schema, key) {
 			if target := m.referenced(branch["$ref"]); target != nil {
 				branch = target
 			}
-			m.add(branch, false, depth+1)
+			m.add(branch, false)
 			if names := requiredNames(branch); len(names) > 0 {
-				m.choices = append(m.choices, "`"+strings.Join(names, "`、`")+"`")
+				if choice := "`" + strings.Join(names, "`、`") + "`"; !slices.Contains(m.choices, choice) {
+					m.choices = append(m.choices, choice)
+				}
 			}
 		}
 	}
@@ -335,7 +344,7 @@ func (m *mergedParameters) note() string {
 	if len(m.choices) < 2 {
 		return ""
 	}
-	return "（参数有几种给法，选一种，那一种要给全：" + strings.Join(slices.Compact(m.choices), "；或者 ") + "。）"
+	return "（参数有几种给法，选一种，那一种要给全：" + strings.Join(m.choices, "；或者 ") + "。）"
 }
 
 // referenced 是 $ref 指着的那份定义（只认同一份里的 #/$defs/…、#/definitions/…）。
@@ -371,6 +380,11 @@ func requiredNames(schema map[string]any) []string {
 		}
 	}
 	return names
+}
+
+// checkArguments 按服务原来的定义核对模型给的参数（给模型的那份换过写法，可能松一些）。
+func (m modelTool) checkArguments(arguments map[string]any) error {
+	return m.schema.CheckArguments(m.serviceArguments(arguments))
 }
 
 // serviceArguments 把模型给的参数换回服务的名字。
