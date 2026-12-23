@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.32.0
+ * OpenAPI spec version: 0.33.0
  */
 import type { CalendarDefaults } from './calendarDefaults';
 import type { Features } from './features';
@@ -48,7 +48,10 @@ export interface ClientConfig {
   calendar_alert_options: number[];
   /** 新建日程时先给主人填上的提醒（和对话里记日程补的同一套）；服务端没开日历时没有 */
   calendar_defaults?: CalendarDefaults | null;
-  /** 安静时段：查完调查的提示音不响，主人自己的日程和提醒照响；没设时没有 */
+  /**
+     * 安静时段，服务端的默认（每个账号可以自己改）：查完调查的提示音不响，主人自己的日程和提醒照响；没设时没有。
+     * 这个账号实际用的是 OutreachSettings.quiet_hours（0.33.0），认得它的客户端别再用这一项
+     */
   quiet_hours?: QuietHours | null;
   /** 要办的：几点催、按哪个时区；服务端没开时没有（App 不显示入口） */
   todos?: TodoSettings | null;
