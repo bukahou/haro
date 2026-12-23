@@ -227,6 +227,9 @@ func (s *Session) finishAnswer(ctx context.Context, record *turnRecord, answer s
 	if answer == "" && !record.endConversation { // 思考把输出上限用完了，或者模型给了空的回答：不能让主人干等一场什么都听不到
 		s.logger.Warn("模型一个字都没说就结束了：告诉主人没答上来", "truncated", record.truncated, "tools_done", record.executedTools())
 		phrase := PhraseNoAnswer
+		if record.truncated {
+			phrase = PhraseNoAnswerTooLong
+		}
 		if record.executedTools() > 0 {
 			phrase = PhraseNoAnswerDone
 		}

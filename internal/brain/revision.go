@@ -325,7 +325,11 @@ func (s *Session) finishRevision(ctx context.Context, record *turnRecord, answer
 		outcome.Said, ending, done = s.reviseHardFailed(errNoAnswer), turnFailed, s.failed(realtimeproto.ReasonGenerationFailed, "换回答（难题）", errNoAnswer)
 	case answer == "":
 		s.logger.Warn("换回答：模型一个字都没说就结束了", "kind", record.revision.Kind, "truncated", record.truncated)
-		outcome.Said = s.opts.Phrases.Say(s.currentLanguage(), PhraseNoAnswer, nil)
+		phrase := PhraseNoAnswer
+		if record.truncated {
+			phrase = PhraseNoAnswerTooLong
+		}
+		outcome.Said = s.opts.Phrases.Say(s.currentLanguage(), phrase, nil)
 		ending, done = turnFailed, s.failed(realtimeproto.ReasonGenerationFailed, "换回答", errors.New("模型没有给出回答"))
 	case record.truncated:
 		ending, done = turnTruncated, realtimeproto.ResponseDone{Status: realtimeproto.StatusIncomplete, Reason: realtimeproto.ReasonMaxOutputTokens}

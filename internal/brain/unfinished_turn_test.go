@@ -226,7 +226,7 @@ func TestSilentAnswerIsExplained(t *testing.T) {
 		braintest.Reply{Chunks: []string{"我看看。"}, ToolCalls: braintest.Call("search_notes", map[string]any{}).ToolCalls}, braintest.Reply{})
 	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model}, Synthesizer: fakeSynthesizer{}, Tools: &fakeToolbox{}},
 		brain.Options{Phrases: phrases})
-	for _, c := range []struct{ name, phrase string }{{"用完输出上限", brain.PhraseNoAnswer}, {"空的回答", brain.PhraseNoAnswer},
+	for _, c := range []struct{ name, phrase string }{{"用完输出上限", brain.PhraseNoAnswerTooLong}, {"空的回答", brain.PhraseNoAnswer},
 		{"调过工具", brain.PhraseNoAnswerDone}, {"调工具前说过话", ""}} {
 		spoken := braintest.Spoken(k.ask("帮我想一道难题"))
 		want := phrases.Say("zh", c.phrase, nil)
