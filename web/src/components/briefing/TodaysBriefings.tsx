@@ -68,7 +68,7 @@ export function BriefingView({ setting, opened }: { setting: BriefingSetting; op
   const box = useRef<HTMLElement>(null);
   const wanted = isRead(setting, opened);
   const briefing = useBriefings((state) => (wanted ? state.today[setting.edition] : undefined));
-  const error = useBriefings((state) => (wanted ? state.errors[setting.edition] : undefined));
+  const failed = useBriefings((state) => setting.edition in state.errors); // 原因写在下面，几份一样的只写一遍
   const chosen = useBriefings((state) => (briefing ? state.unfolded[foldKeyOf(briefing)] : undefined));
   const unseen = useOutreach((state) => !!briefing?.outreach_id && state.known[briefing.outreach_id]?.outreach.seen === false);
   const foldable = !!briefing?.sections.length; // 没有要说的只有一句，不用收
@@ -107,14 +107,9 @@ export function BriefingView({ setting, opened }: { setting: BriefingSetting; op
         )}
       </h2>
       {briefing && unfolded && <BriefingContent briefing={briefing} id={contentId} />}
-      {wanted && !briefing && !error && (
+      {wanted && !briefing && !failed && (
         <div className="brief-body" aria-busy="true">
           <div className="sk" style={{ width: "60%" }} />
-        </div>
-      )}
-      {error && (
-        <div className="brief-body">
-          <Failure message={error} />
         </div>
       )}
     </section>
@@ -124,6 +119,7 @@ export function BriefingView({ setting, opened }: { setting: BriefingSetting; op
 // asked 是地址里点名要看哪一份；failure 是这一页别处已经写着的出错说明：同一句不写两遍
 export function TodaysBriefings({ asked, failure }: { asked: string | null; failure?: string }) {
   const { settings, error, load } = useOutreachSettings();
+  const errors = useBriefings((state) => state.errors);
   const touched = useChanges((changes) => changes.touched); // 日程、要办的在别处改了
   const listed = settings?.briefings ?? []; // 没开简报的、以前的服务端没有
   const opened = listed.some((setting) => setting.edition === asked) ? asked : null; // 不认得的当成没点名
@@ -144,11 +140,17 @@ export function TodaysBriefings({ asked, failure }: { asked: string | null; fail
   }, [opened]);
   if (!settings) return error ? <Failure message={error === failure ? null : error} /> : <Loading lines={2} />;
   if (!listed.length) return null;
+  const troubles = new Set(listed.filter((setting) => isRead(setting, opened)).flatMap((setting) => errors[setting.edition] ?? []));
   return (
-    <Group className="mb-3">
-      {listed.map((setting) => (
-        <BriefingView key={setting.edition} setting={setting} opened={opened} />
+    <div className="stack mb-3">
+      <Group>
+        {listed.map((setting) => (
+          <BriefingView key={setting.edition} setting={setting} opened={opened} />
+        ))}
+      </Group>
+      {[...troubles].map((trouble) => (
+        <Failure key={trouble} message={trouble === failure ? null : trouble} />
       ))}
-    </Group>
+    </div>
   );
 }

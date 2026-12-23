@@ -46,15 +46,12 @@ test("还没出的收着；自己点开、收起过的照他的；点名要看�
   assert.ok(words(early, { enabled: false }, "morning").endsWith(body));
 });
 
-test("没有要说的写服务端的那一句，不用点开；关着的写一句、不画内容；还没读到、没读成也说得出", () => {
+test("没有要说的写服务端的那一句，不用点开；关着的写一句、不画内容；还没读到的占着位", () => {
   const empty = html(briefingOf({ sections: [], empty_note: "今天没有要特别说的", outreach_id: null }));
   assert.equal(wordsOf(empty), "早上的简报 12月23日 · 每天 07:00 出 今天没有要特别说的");
   assert.doesNotMatch(empty, /<button/);
   assert.equal(words(briefingOf(), { enabled: false }), "早上的简报 关着，不会自动出");
   assert.match(html(null), /aria-busy="true"/);
-  initial.errors = { morning: "连接断了，没收到回答" };
-  assert.equal(words(null), "早上的简报 每天 07:00 出 连接断了，没收到回答");
-  assert.ok(words(briefingOf()).endsWith(`${body} 连接断了，没收到回答`));
 });
 
 test("收着的、还没看过的标出来；展开着的不用标", () => {
@@ -82,6 +79,12 @@ test("只取开着的和点名要看的；没开简报的、以前的服务端�
   assert.match(wordsOf(panel(both)), /^早上的简报 .* 看牙医 .* 中午的简报 12月23日 · 每天 12:00 出 没有$/); // 以后加的一份照样列
   assert.ok(!wordsOf(panel(both, undefined, "noon")).includes("看牙医"));
   assert.equal(panel(both, undefined, "不认得的"), panel(both));
+  initial.errors = { morning: "连接断了", noon: "连接断了" }; // 没读成：原因只写一遍，读到过的还在
+  assert.match(wordsOf(panel(both)), /看牙医 .* 没有 连接断了$/);
+  assert.ok(!wordsOf(panel(both, "连接断了")).includes("连接断了"));
+  initial.today = {};
+  assert.equal(wordsOf(panel(both)), "早上的简报 每天 07:00 出 中午的简报 每天 12:00 出 连接断了");
+  assert.ok(!panel(both).includes("aria-busy"));
 });
 
 test("主对话里简报的那一条：今天的能打开；以前某一天的（没有给是哪一份）、页面开着过了零点的只有文字", () => {
