@@ -51,7 +51,7 @@ const form = (kind: string, more: object = {}) =>
 
 test("新建：能盯哪几种照服务端给的列，不会填的那种不列；盯不了的写明原因、给去弄好的那一页，不给交", () => {
   const page = form("page");
-  assert.ok(["网页", "话题", "邮箱来信", "网页的地址", "去看一眼，盯上"].every((part) => wordsOf(page).includes(part)) && !page.includes("股价"));
+  assert.ok(["网页", "话题", "邮箱来信", "网页的地址", "开始盯"].every((part) => wordsOf(page).includes(part)) && !page.includes("股价"));
   assert.match(page, /<option value="24" selected="">24 小时/);
   const closed = form("mail");
   assert.match(wordsOf(closed), /还没接谷歌邮箱 去连接器/);
