@@ -11,12 +11,13 @@ import (
 
 // 任务板与状态：每轮告诉主对话的模型调查的情况（Brief），以及主对话的 research_status 查到的内容（Status）。
 
-// 主对话里四个调查工具的名字（工具注册在 internal/tools；任务板、说明里提到它们时引用这里）。
+// 主对话里几个调查工具的名字（工具注册在 internal/tools；任务板、说明里提到它们时引用这里）。
 const (
 	StartTool     = "start_research"
 	StatusTool    = "research_status"
 	ConditionTool = "add_research_condition"
 	CancelTool    = "cancel_research"
+	DepthTool     = "change_research_depth" // 有仔细的那种时才有
 )
 
 // statusRecent 是 research_status 不给编号时列出最近几个调查。不开放成配置：是给模型挑的，盖得住同时进行的上限
@@ -98,6 +99,9 @@ func (r *Runner) Brief(person string) brain.Briefing {
 			step := task.Status.Label()
 			if task.ProgressText != "" { // 和 App 里显示的是同一句
 				step = task.ProgressText
+			}
+			if task.DepthText != "" {
+				step = task.DepthText + "，" + step
 			}
 			lines = append(lines, fmt.Sprintf("后台调查 #%d「%s」还没查完（%s；派出 %s 了），不用主动提。",
 				task.ID, task.FullQuestion(), step, since(task.CreatedAt)))

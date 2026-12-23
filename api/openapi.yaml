@@ -1158,6 +1158,50 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/research/tasks/{taskId}/depth:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    put:
+      tags: [memory]
+      operationId: changeResearchDepth
+      summary: 把一个在排队、在查的调查换成普通的或者仔细的（0.31.0）；返回换好以后的样子
+      description: |
+        从下一步起照新的查，查到的都留着。换之前先给主人看 `ResearchTask.change_depth.note`（大约多久、多少钱）。
+        已经在写结论、核对，或者结束了的来不及：回 409 `conflict`，调查照原来的查完。
+        换成仔细的还要现在用得了：不是管理员 403 `forbidden`；难题这个月到上限了 409 `hard_budget_reached`；
+        每月总花费到上限了 409 `monthly_budget_reached`；没开 409 `hard_unavailable`。`detail` 都直接显示，没换成的照原来的查。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResearchDepthChange'
+      responses:
+        '200':
+          description: 换好了（本来就是这一种的也回 200）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchTask'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
   /api/v1/research/tasks/{taskId}/cancel:
     parameters:
       - name: taskId
@@ -5473,6 +5517,50 @@ components:
           description: 来源，和 `sources` 是同样的几条，多了标题和网站名（0.29.0）
           items:
             $ref: '#/components/schemas/WebSource'
+        depth:
+          $ref: '#/components/schemas/ResearchDepth'
+        depth_label:
+          type: string
+          nullable: true
+          description: 要标在旁边的字（0.31.0）：仔细的是「仔细查」；普通的是 null，不用标
+        estimate:
+          type: string
+          nullable: true
+          description: 大约多久、多少钱（0.31.0），写好的一句，在排队、在查时显示；结束了是 null
+        change_depth:
+          description: 「改成仔细查 / 改成普通」这个按钮（0.31.0，changeResearchDepth）；null = 不显示（结束了、不是管理员、服务端没有仔细的那种）
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ResearchDepthOption'
+    ResearchDepth:
+      type: string
+      description: 查得多细（0.31.0）：normal 普通（几分钟、搜几次）；careful 仔细（十几分钟、搜二十次左右，更强的模型写结论，花费算在难题里）。以后可能加新的值，不认识的当成 normal
+      x-extensible-enum: [normal, careful]
+    ResearchDepthChange:
+      type: object
+      required: [depth]
+      properties:
+        depth:
+          $ref: '#/components/schemas/ResearchDepth'
+    ResearchDepthOption:
+      type: object
+      required: [to, label, note, available, reason]
+      properties:
+        to:
+          $ref: '#/components/schemas/ResearchDepth'
+        label:
+          type: string
+          description: 按钮上的字，例如「改成仔细查」
+        note:
+          type: string
+          description: 换之前给主人看的一句：换过去大约多久、多少钱
+        available:
+          type: boolean
+          description: 现在换不换得了
+        reason:
+          type: string
+          nullable: true
+          description: 换不了的原因（在写结论了、难题这个月到上限了……），写好的一句；换得了是 null
     WebSource:
       type: object
       required: [title, site, url]

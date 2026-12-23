@@ -47,7 +47,7 @@ var searchedByClaude = llmtest.Script{Events: []string{
 // 后台调查用的记在调查上，难题的那一轮、仔细的调查里搜的算难题。
 func TestFreeSearchesRunOutThenClaudeSearches(t *testing.T) {
 	settings := hardSettings()
-	settings.SearchOverflow = true
+	settings.SearchOverflow, settings.SearchDailyCredits = true, 1
 	server := llmtest.NewClaudeServer(t, searchedByClaude)
 	assembly := hardAssembly(t, settings, claudeAt(t, server.Server))
 	assembly.pricing.Models["base-model"] = spending.TokenPrice{InputUSDPerMillion: 1, OutputUSDPerMillion: 5}
@@ -105,7 +105,7 @@ func TestNoModelSearchWhenUnavailable(t *testing.T) {
 		"不是 Claude 的": func(a *agentAssembly) { a.settings.CloudLLMAPI = "openai" },
 	} {
 		settings := hardSettings()
-		settings.SearchOverflow = true
+		settings.SearchOverflow, settings.SearchDailyCredits = true, 1
 		assembly := hardAssembly(t, settings, claudeAt(t, llmtest.NewClaudeServer(t, searchedByClaude).Server))
 		assembly.guard = spending.NewGuard(assembly.ledger, spending.Limits{SearchDailyCredits: 1}, money.SameCurrencyOnly{}, assembly.logger)
 		change(&assembly)

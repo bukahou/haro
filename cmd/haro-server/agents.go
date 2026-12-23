@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bukahou/haro/internal/agents"
 	"github.com/bukahou/haro/internal/backstory"
@@ -281,7 +282,7 @@ func (a agentAssembly) researchAgents(limits research.Limits) (research.Agents, 
 // modelSearcher 是免费的搜索次数用完以后接着用的：模型自己的联网搜索、读网页，花费记在 purpose 上。用不了这种工具（不是 Claude 的接口）、
 // 关掉了时为 nil。
 func (a agentAssembly) modelSearcher(purpose spending.Purpose, outage *tools.SearchOutage) (*tools.ModelSearcher, error) {
-	if !a.settings.SearchOverflow || a.settings.CloudLLMAPI != config.CloudAPIAnthropic || a.claude == nil {
+	if !a.settings.OwnWebSearch() || a.claude == nil {
 		return nil, nil
 	}
 	build := func(name string) (brain.Agent, error) {
@@ -317,6 +318,47 @@ func (a agentAssembly) webSearch(free webSearchService, purpose spending.Purpose
 	overflow := tools.NewOverflowSearch(free, meter, paid, cmp.Or(a.settings.ToolTimeout, brain.DefaultToolTimeout))
 	return overflow, overflow, nil
 }
+
+// carefulResearch 是仔细的调查：便宜的模型查资料，难题那一档的模型写结论、核对（每次请求前都过难题那道门）。没配难题那一档时为 nil。
+func (a agentAssembly) carefulResearch() (*research.Careful, error) {
+	if !a.hard.Open() {
+		return nil, nil
+	}
+	careful := research.Careful{Gate: a.hard, Limits: research.DefaultCarefulLimits}
+	definition := a.catalog[agents.ResearchCareful]
+	model, investigator, err := a.meteredForResearch(definition)
+	if err != nil {
+		return nil, err
+	}
+	if careful.Investigator, err = a.agentChecked(definition, model, research.CarefulPromptValues(definition.Tools, definition.MaxSteps, careful.Limits),
+		unknownNames(definition.Tools, research.InvestigationTools())); err != nil {
+		return nil, err
+	}
+	writer := a.catalog[agents.ResearchWriter]
+	model, strong, err := a.meteredForResearch(writer)
+	if err != nil {
+		return nil, err
+	}
+	if careful.Writer, err = a.agentChecked(writer, a.hard.Model(model, a.logger), research.WriterPromptValues(writer.Tools),
+		unknownNames(writer.Tools, research.WriterTools())); err != nil {
+		return nil, err
+	}
+	review := a.catalog[agents.ResearchReview]
+	review.Model, review.Timeout = agents.TierHard, max(review.Timeout, carefulReviewTimeout)
+	if model, _, err = a.meteredForResearch(review); err != nil {
+		return nil, err
+	}
+	if careful.Reviewer, err = a.agentChecked(review, a.hard.Model(model, a.logger), research.ReviewPromptValues(review.Tools),
+		unknownNames(review.Tools, research.ReviewTools())); err != nil {
+		return nil, err
+	}
+	a.logger.Info("代理：仔细的后台调查（只有管理员）", "investigator", investigator, "writer", strong, "max_rounds", careful.Investigator.MaxSteps,
+		"max_searches", careful.Limits.MaxSearches, "timeout", careful.Limits.Timeout)
+	return &careful, nil
+}
+
+// carefulReviewTimeout 是仔细的调查核对一次最多多久：来源多、模型想得久。定值
+const carefulReviewTimeout = 3 * time.Minute
 
 // agent 按定义组装一个代理：model 是已经套好额度（和熔断）的模型，正文按 values 填好；定义里的工具名都要是会话或工具箱提供的。
 func (a agentAssembly) agent(definition agents.Definition, model brain.ChatModel, values map[string]any, toolbox brain.Toolbox) (brain.Agent, error) {

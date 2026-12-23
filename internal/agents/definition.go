@@ -45,26 +45,29 @@ const (
 
 // 程序用到的代理（文件名，不含 .md）。
 const (
-	Front          = "front"           // 前台：主对话
-	Strong         = "strong"          // 强模型：主人纠正时（或看画面接手时）接手这一轮
-	Hard           = "hard"            // 难题：App 里选了难题的那一轮从头到尾由它回答
-	Vision         = "vision"          // 看画面：幕后专家
-	Summary        = "summary"         // 摘要：滚动摘要
-	SummaryTyped   = "summary_typed"   // 打字对话的摘要：App 里的话题放不下时压缩
-	OverBudget     = "over_budget"     // 额度判断：月度上限到了以后判断主人要不要临时提高
-	Research       = "research"        // 调查：后台调查查资料、交结论草稿
-	ResearchReview = "research_review" // 调查审查：核对调查的结论草稿，交回通过或疑点
-	Title          = "title"           // 起标题：App 里新建的对话第一轮答完后起标题
-	Backstory      = "backstory"       // 背景记录池：把主人的对话压成几条背景
-	Receipt        = "receipt"         // 记账：看小票、订单页的截图，读成账目草稿
-	WebSearch      = "web_search"      // 自带的联网搜索：每天免费的搜索次数用完以后，用模型自己的联网搜索搜一次
-	WebRead        = "web_read"        // 自带的读网页：同上，读一页
+	Front           = "front"            // 前台：主对话
+	Strong          = "strong"           // 强模型：主人纠正时（或看画面接手时）接手这一轮
+	Hard            = "hard"             // 难题：App 里选了难题的那一轮从头到尾由它回答
+	Vision          = "vision"           // 看画面：幕后专家
+	Summary         = "summary"          // 摘要：滚动摘要
+	SummaryTyped    = "summary_typed"    // 打字对话的摘要：App 里的话题放不下时压缩
+	OverBudget      = "over_budget"      // 额度判断：月度上限到了以后判断主人要不要临时提高
+	Research        = "research"         // 调查：后台调查查资料、交结论草稿
+	ResearchReview  = "research_review"  // 调查审查：核对调查的结论草稿，交回通过或疑点
+	ResearchCareful = "research_careful" // 仔细调查：仔细的那种查资料、交要点
+	ResearchWriter  = "research_writer"  // 写调查结论：仔细的那种由更强的模型照资料写
+	Title           = "title"            // 起标题：App 里新建的对话第一轮答完后起标题
+	Backstory       = "backstory"        // 背景记录池：把主人的对话压成几条背景
+	Receipt         = "receipt"          // 记账：看小票、订单页的截图，读成账目草稿
+	WebSearch       = "web_search"       // 自带的联网搜索：每天免费的搜索次数用完以后，用模型自己的联网搜索搜一次
+	WebRead         = "web_read"         // 自带的读网页：同上，读一页
 )
 
 // known 是程序认识的代理，以及每个该用的调用方式（程序按这个方式调用它）。
 var known = map[string]Mode{Front: ModePrimary, Strong: ModeHandoff, Hard: ModeHandoff, Vision: ModeSubtask, Summary: ModeSubtask, SummaryTyped: ModeSubtask,
 	OverBudget: ModeSubtask, Research: ModeSubtask, ResearchReview: ModeSubtask, Title: ModeSubtask,
-	Backstory: ModeSubtask, Receipt: ModeSubtask, WebSearch: ModeSubtask, WebRead: ModeSubtask}
+	Backstory: ModeSubtask, Receipt: ModeSubtask, WebSearch: ModeSubtask, WebRead: ModeSubtask,
+	ResearchCareful: ModeSubtask, ResearchWriter: ModeSubtask}
 
 // agentFields 是只有部分代理认的配置项：值为 true 表示这个代理必须写。写在不认的代理上不会生效，起不来比悄悄不生效好。
 // 调查的时限、搜索次数由配置定（HARO_RESEARCH_*），不写在定义里。
@@ -242,9 +245,9 @@ func (d Definition) validate() error {
 	if want := known[d.Name]; d.Mode != want {
 		problems = append(problems, fmt.Sprintf("mode 要是 %s（程序按这个方式调用它），现在是 %q", want, d.Mode))
 	}
-	switch hard := d.Name == Hard; {
+	switch hard := d.Name == Hard || d.Name == ResearchWriter; {
 	case hard && d.Model != TierHard: // 换成别的档就成了悄悄用平常的模型答，花费也不进难题的上限
-		problems = append(problems, fmt.Sprintf("难题的代理 model 只能是 %s，现在是 %q", TierHard, d.Model))
+		problems = append(problems, fmt.Sprintf("这个代理 model 只能是 %s，现在是 %q", TierHard, d.Model))
 	case !hard && d.Model != TierBase && d.Model != TierStrong:
 		problems = append(problems, fmt.Sprintf("model 只能是 %s 或 %s，现在是 %q", TierBase, TierStrong, d.Model))
 	}

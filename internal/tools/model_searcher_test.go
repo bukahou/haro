@@ -54,7 +54,7 @@ func TestOverflowSearchKeepsSameResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { box.Close() })
+	t.Cleanup(box.Close)
 	for _, spec := range box.Specs() {
 		if spec.Timeout != time.Minute+time.Second {
 			t.Errorf("%s 的时限要够模型搜一次：%v", spec.Name, spec.Timeout)

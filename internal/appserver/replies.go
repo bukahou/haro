@@ -146,6 +146,9 @@ func (p problemReply) VisitReopenTodoResponse(w http.ResponseWriter) error   { r
 func (p problemReply) VisitCancelResearchTaskResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }
+func (p problemReply) VisitChangeResearchDepthResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
 func (p problemReply) VisitAddResearchConditionResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }

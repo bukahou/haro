@@ -49,6 +49,13 @@ func InvestigationPromptValues(allowed []string, maxRounds int, limits Limits, r
 	return values
 }
 
+// CarefulPromptValues 是代理「仔细调查」正文里引用的值（同 InvestigationPromptValues，按仔细的上限）。
+func CarefulPromptValues(allowed []string, maxRounds int, limits Limits) map[string]any {
+	values := InvestigationPromptValues(allowed, maxRounds, limits, true)
+	values["RecheckSearches"], values["RecheckRounds"] = limits.recheckSearches, limits.recheckRounds
+	return values
+}
+
 // ReviewPromptValues 是代理「调查审查」正文里引用的值（工具名同上，只填允许名单里有的）。
 func ReviewPromptValues(allowed []string) map[string]any {
 	values := map[string]any{}

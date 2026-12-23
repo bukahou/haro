@@ -282,14 +282,14 @@ func runResearchCase(shared researchShared, settings config.ServerSettings, arm 
 	finished := make(chan research.Task, 1)
 	runner.OnFinished(func(task research.Task) { finished <- task })
 	started := time.Now()
-	if _, _, err := runner.Start(ctx, speaker, testCase.Question); err != nil {
+	if _, _, err := runner.Start(ctx, speaker, testCase.Question, research.DepthNormal); err != nil {
 		run.Error = err.Error()
 		return run
 	}
 	select {
 	case task := <-finished:
 		run.Status, run.Conclusion, run.Sources, run.StopReason = string(task.Status), task.Conclusion, task.Sources, task.StopReason
-	case <-time.After(runner.LongestWait() + time.Minute):
+	case <-time.After(runner.LongestWait(research.DepthNormal) + time.Minute):
 		run.Error = "超过最长等待还没结束"
 	}
 	run.ElapsedMs = time.Since(started).Milliseconds()

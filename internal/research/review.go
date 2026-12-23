@@ -1,6 +1,7 @@
 package research
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -139,21 +140,20 @@ func reviewParameters() json.RawMessage {
 
 // review 把草稿交给审查（只审一次，有自己的时限）。额度不够、出错、超时、没用 submit_review 交回、交回的不对，都返回错误：
 // 调用方用草稿。tokens 是这次审查的用量（日志用）。
-func (r *Runner) review(ctx context.Context, question string, draft conclusionDraft, notes sourceNotes,
+func (r *Runner) review(ctx context.Context, reviewer brain.Agent, question string, draft conclusionDraft, notes sourceNotes, sourceRunes int,
 	now time.Time) (verdict reviewVerdict, tokens int, err error) {
 	if err := r.budget.AllowResearch(ctx); err != nil {
 		return reviewVerdict{}, 0, err
 	}
 	material, err := json.Marshal(reviewMaterial{Today: brain.DateText(now), Question: question, Draft: draft.Conclusion,
-		Sources: notes.excerptsFor(draft.Sources)})
+		Sources: notes.excerptsFor(draft.Sources, sourceRunes)})
 	if err != nil {
 		return reviewVerdict{}, 0, err
 	}
-	reviewer := r.agents.Reviewer
 	reviewCtx, cancel := context.WithTimeout(ctx, reviewer.Timeout)
 	defer cancel()
 	messages := []brain.ChatMessage{{Role: brain.RoleSystem, Text: reviewer.Instructions}, {Role: brain.RoleUser, Text: string(material)}}
-	reply, err := brain.CollectReply(reviewCtx, reviewer.Model, brain.ChatRequest{Messages: messages, Tools: r.reviewSpecs})
+	reply, err := brain.CollectReply(reviewCtx, reviewer.Model, brain.ChatRequest{Messages: messages, Tools: offered(reviewer, submitReviewSpec)})
 	tokens = reply.Usage.PromptTokens + reply.Usage.OutputTokens
 	if err != nil {
 		if reviewCtx.Err() != nil && ctx.Err() == nil {
@@ -193,11 +193,15 @@ const (
 func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Time) {
 	report := &q.report
 	report.conclusion, report.sources = draft.Conclusion, q.sourcesOf(draft)
-	if q.r.agents.Reviewer == nil {
+	reviewer, sourceRunes := q.r.agents.Reviewer, maxReviewSourceRunes
+	if q.strongWrote {
+		reviewer, sourceRunes = &q.r.careful.Reviewer, q.r.careful.Limits.reviewRunes
+	}
+	if reviewer == nil {
 		return
 	}
 	q.at(StepChecking, 0)
-	verdict, tokens, err := q.r.review(ctx, questionWith(q.question, q.conditions), draft, q.sources, now)
+	verdict, tokens, err := q.r.review(q.paid(ctx), *reviewer, questionWith(q.question, q.conditions), draft, q.sources, cmp.Or(sourceRunes, maxReviewSourceRunes), now)
 	report.reviewTokens = tokens
 	if err != nil {
 		if ctx.Err() != nil {
@@ -214,7 +218,13 @@ func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Ti
 		return
 	}
 	q.rechecking = true
-	revised, err := q.recheck(ctx, verdict.Doubts)
+	revised, err := q.recheck(ctx, draft, verdict.Doubts)
+	if q.strongWrote && ctx.Err() == nil { // 补没补查到都由写结论的模型改：查不到依据的它删掉
+		if err != nil {
+			q.r.logger.Warn("疑点没补查成：只按现有的资料改", "doubts", len(verdict.Doubts), "err", err)
+		}
+		revised, err = q.revise(ctx, verdict.Doubts, revised)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return
@@ -251,46 +261,63 @@ type recheckDoubt struct {
 }
 
 // doubtsMessage 是把疑点交回给调查的模型的那条消息：疑点照审查交回的原样编成 JSON，问题种类换成说法。
-func doubtsMessage(doubts []reviewDoubt) (string, error) {
+// written 不空时，结论是另一个模型照它查到的写的（仔细的那种）：把结论一起给它，它只补查、不改。
+func doubtsMessage(doubts []reviewDoubt, written string) (string, error) {
+	data, err := json.Marshal(struct {
+		Conclusion string         `json:"conclusion,omitempty"`
+		Doubts     []recheckDoubt `json:"doubts"`
+	}{written, recheckDoubts(doubts)})
+	if err != nil {
+		return "", err
+	}
+	if written != "" {
+		return "照你查到的资料写出了结论（conclusion），核对时发现了下面这些疑点。逐条补查，查完用 " + submitConclusionTool +
+			" 交查到了什么（每条疑点一两句：查到的依据，或者没查到），结论由别人改：\n" + string(data), nil
+	}
+	return "核对你交的结论时发现了下面这些疑点。按说明逐条复查，查完再用 " + submitConclusionTool + " 交一次：\n" + string(data), nil
+}
+
+func recheckDoubts(doubts []reviewDoubt) []recheckDoubt {
 	items := make([]recheckDoubt, len(doubts))
 	for i, doubt := range doubts {
 		label, _ := doubtLabel(doubt.Kind) // 种类在 check 里核对过
 		items[i] = recheckDoubt{Claim: doubt.Claim, Problem: label, Evidence: doubt.Evidence}
 	}
-	data, err := json.Marshal(struct {
-		Doubts []recheckDoubt `json:"doubts"`
-	}{items})
-	if err != nil {
-		return "", err
-	}
-	return "核对你交的结论时发现了下面这些疑点。按说明逐条复查，查完再用 " + submitConclusionTool + " 交一次：\n" + string(data), nil
+	return items
 }
 
 // recheck 把审查的疑点交回原来的调查对话复查一次：给同样的工具和一点额外的额度（recheckSearches、recheckRounds、
 // Limits.RecheckTimeout；每一轮之前照样查调查的额度和单次的上下文上限），让调查的模型逐条再查、再交一次结论。交出了就返回新结论；
 // 没交出（出错、超时、额度用完、轮数用完、交了空的）返回错误。
-func (q *inquiry) recheck(ctx context.Context, doubts []reviewDoubt) (conclusionDraft, error) {
-	message, err := doubtsMessage(doubts)
+func (q *inquiry) recheck(ctx context.Context, draft conclusionDraft, doubts []reviewDoubt) (conclusionDraft, error) {
+	written := ""
+	if q.strongWrote {
+		written = draft.Conclusion
+	}
+	message, err := doubtsMessage(doubts, written)
 	if err != nil {
 		return conclusionDraft{}, err
 	}
 	q.answerCalls(draftReceived)
 	q.messages = append(q.messages, brain.ChatMessage{Role: brain.RoleUser, Text: message})
-	recheckCtx, cancel := context.WithTimeout(ctx, q.r.limits.RecheckTimeout)
+	limits := q.r.limitsFor(q.depth)
+	recheckCtx, cancel := context.WithTimeout(q.paid(ctx), limits.RecheckTimeout)
 	defer cancel()
-	searchCap := q.report.searches + recheckSearches
-	for range recheckRounds {
-		if err := q.r.budget.AllowResearch(ctx); err != nil {
-			return conclusionDraft{}, err
+	searchCap := q.report.searches + cmp.Or(limits.recheckSearches, recheckSearches)
+	rounds := cmp.Or(limits.recheckRounds, recheckRounds)
+	for range rounds {
+		if refusal := q.refused(ctx); refusal != "" {
+			return conclusionDraft{}, errors.New(refusal)
 		}
-		if limit := q.r.limits.MaxCallTokens; q.report.lastPrompt >= limit {
+		q.slim()
+		if limit := limits.MaxCallTokens; q.report.lastPrompt >= limit {
 			return conclusionDraft{}, fmt.Errorf("一次请求的上下文已经到了约 %d token（单次上限 %d）", q.report.lastPrompt, limit)
 		}
 		q.report.recheckRounds++
 		draft, concluded, err := q.step(recheckCtx, q.r.investigationSpecs, searchCap)
 		if err != nil {
 			if recheckCtx.Err() != nil && ctx.Err() == nil {
-				return conclusionDraft{}, fmt.Errorf("复查超过了 %s", q.r.limits.RecheckTimeout)
+				return conclusionDraft{}, fmt.Errorf("复查超过了 %s", limits.RecheckTimeout)
 			}
 			return conclusionDraft{}, err
 		}
@@ -302,7 +329,7 @@ func (q *inquiry) recheck(ctx context.Context, doubts []reviewDoubt) (conclusion
 		}
 		return draft, nil
 	}
-	return conclusionDraft{}, fmt.Errorf("复查了 %d 轮还没交新结论", recheckRounds)
+	return conclusionDraft{}, fmt.Errorf("复查了 %d 轮还没交新结论", rounds)
 }
 
 // joinReasons 把几段原因接起来（空的跳过）。

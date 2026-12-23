@@ -850,6 +850,11 @@ func (s ServerSettings) UsesCloudLLM() bool {
 	return s.LLMProvider == LLMCloud || s.ResearchesWithCloud()
 }
 
+// OwnWebSearch 判断免费的搜索次数用完以后有没有 Claude 自己的联网搜索接着用。
+func (s ServerSettings) OwnWebSearch() bool {
+	return s.SearchOverflow && s.CloudLLMAPI == CloudAPIAnthropic && s.SearchDailyCredits > 0
+}
+
 // ResearchesWithCloud 判断开没开后台调查（有联网搜索才有；调查只用云端模型）。
 func (s ServerSettings) ResearchesWithCloud() bool {
 	return s.ToolGroupOn(ToolGroupResearch) && s.TavilyAPIKey != ""

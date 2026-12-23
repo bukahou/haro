@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/money"
 )
 
 // 调查执行器的队列与生命周期：派任务、排队、一个一个查、取消、查完通知。查的过程见 investigate.go（查资料的工具 lookup.go，
@@ -33,6 +34,14 @@ type Limits struct {
 	// RecheckTimeout 是审查提出疑点后复查最多多久：默认 2 分钟按开着思考定（复查最多四轮，开着思考一轮十几秒；
 	// 不开思考时一分钟够用）
 	RecheckTimeout time.Duration
+
+	// 下面几项只有仔细的才设（零值 = 普通的做法），不开放成配置
+	// slimAtTokens：一次请求的输入到了这么多，前面查到的只留标题和开头（全文存着，写结论时看得到），接着查；0 = 不收
+	slimAtTokens int
+	// recheckSearches、recheckRounds 是复查时最多再搜几次、请求几轮；0 = 平常的（recheckSearches、recheckRounds 常数）
+	recheckSearches, recheckRounds int
+	// reviewRunes 是给审查的摘录一共最多多少字；0 = 平常的（maxReviewSourceRunes）
+	reviewRunes int
 }
 
 // DefaultLimits 是默认值（R2 裁定；服务端没设 HARO_RESEARCH_* 时用它，默认值只写在这里）。按配置的默认（两个代理开着思考）定。
@@ -68,8 +77,8 @@ type Runner struct {
 	logger   *slog.Logger
 	now      func() time.Time // 告诉模型的现在的日期按它（测试可以换）
 
-	// 交给模型的工具（按两个代理的允许名单筛好）：调查时的、到上限写结论时的（只有交结论）、审查的
-	investigationSpecs, submitSpecs, reviewSpecs []brain.ToolSpec
+	// 交给调查的模型的工具（按它的允许名单筛好）：调查时的、到上限写结论时的（只有交结论）
+	investigationSpecs, submitSpecs []brain.ToolSpec
 
 	queue chan int64
 	ready chan struct{} // Run 做完启动清理（把上次没查完的标成被中断）后关闭；Start 等它，免得新任务被误标
@@ -85,6 +94,9 @@ type Runner struct {
 	finished func(Task)                   // 任务结束（查完 / 没查完 / 失败）时调用；主人取消的不调用
 
 	phrases brain.Phrases // 查到哪一步的那句话（UsePhrases 可以换）
+
+	careful *Careful                                   // 仔细的那种；nil = 没有
+	cost    func(Depth) (amount money.Amount, ok bool) // 一次大约多少钱；nil = 不知道
 
 	cuts brain.BriefingCuts // 任务板附上「查完了」的那一轮被主人打断了几次：被打断后最多再附上一次
 }
@@ -115,15 +127,16 @@ func NewRunner(store TaskStore, agents Agents, searcher Searcher, meter Meter, b
 		submitSpecs:        offered(agents.Investigator, submitConclusionSpec),
 		queue:              make(chan int64, queueCapacity), ready: make(chan struct{}), cancels: map[int64]context.CancelFunc{},
 		live: map[int64]*liveTask{}, private: map[int64]bool{}, phrases: phrases}
-	if agents.Reviewer != nil {
-		r.reviewSpecs = offered(*agents.Reviewer, submitReviewSpec)
-	}
 	return r, nil
 }
 
 // LongestWait 是派出后最长要等多久：搜索阶段的时限加上到上限后写结论的时间；有审查时再加审查一次和复查的时限
-// （到时限就用已经查到的资料收尾）。
-func (r *Runner) LongestWait() time.Duration {
+// （到时限就用已经查到的资料收尾）；仔细的复查完还要改一次结论。
+func (r *Runner) LongestWait(depth Depth) time.Duration {
+	if depth == DepthCareful && r.careful != nil {
+		limits := r.careful.Limits
+		return limits.Timeout + 2*limits.WriteUpTimeout + limits.RecheckTimeout + r.careful.Reviewer.Timeout
+	}
 	longest := r.limits.Timeout + r.limits.WriteUpTimeout
 	if r.agents.Reviewer != nil {
 		longest += r.agents.Reviewer.Timeout + r.limits.RecheckTimeout
@@ -131,12 +144,28 @@ func (r *Runner) LongestWait() time.Duration {
 	return longest
 }
 
-// Run 处理队列，直到 ctx 取消。启动时把上次没查完的标成「被中断」（下次对话时告诉主人）。
+// Run 处理队列，直到 ctx 取消。启动时把上次没查完的接上：有资料的用它写结论，还没查到什么的从头查；重启过太多次、派出太久的
+// 标成被中断（下次对话时告诉主人）。
 func (r *Runner) Run(ctx context.Context) {
-	if n, err := r.store.InterruptActive(ctx); err != nil {
-		r.logger.Warn("标记上次没查完的调查失败", "err", err)
-	} else if n > 0 {
-		r.logger.Info("上次服务端停止时没查完的调查已标为被中断", "count", n)
+	resumed, interrupted, err := r.store.ResumeActive(ctx)
+	if err != nil {
+		r.logger.Warn("上次没查完的调查没接上", "err", err)
+	}
+	for _, task := range resumed {
+		r.mu.Lock()
+		r.live[task.ID] = newLiveTask(task.Depth)
+		if task.Private {
+			r.private[task.ID] = true
+		}
+		r.mu.Unlock()
+		select {
+		case r.queue <- task.ID:
+		default: // 同时最多三个，放得下；放不下的下次启动再接
+			r.logger.Warn("上次没查完的调查放不进队列", "id", task.ID)
+		}
+	}
+	if len(resumed)+interrupted > 0 {
+		r.logger.Info("上次服务端停止时没查完的调查", "resumed", len(resumed), "interrupted", interrupted)
 	}
 	close(r.ready)
 	for {
@@ -149,8 +178,8 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 }
 
-// Start 派一个调查任务（主对话的 start_research 调用）；立刻返回，任务在后台排队执行。
-func (r *Runner) Start(ctx context.Context, person, question string) (Task, int, error) {
+// Start 派一个调查任务（主对话的 start_research 调用）；立刻返回，任务在后台排队执行。仔细的不给用时不派（*DepthError）。
+func (r *Runner) Start(ctx context.Context, person, question string, depth Depth) (Task, int, error) {
 	select {
 	case <-r.ready:
 	case <-ctx.Done():
@@ -158,6 +187,11 @@ func (r *Runner) Start(ctx context.Context, person, question string) (Task, int,
 	}
 	if err := r.budget.AllowResearch(ctx); err != nil {
 		return Task{}, 0, err
+	}
+	if depth == DepthCareful {
+		if err := r.AllowCareful(ctx, person); err != nil {
+			return Task{}, 0, err
+		}
 	}
 	r.creating.Lock()
 	defer r.creating.Unlock()
@@ -172,18 +206,18 @@ func (r *Runner) Start(ctx context.Context, person, question string) (Task, int,
 		r.logger.Warn("调查队列满了（排队时取消的还占着位置）：这次不派", "capacity", cap(r.queue))
 		return Task{}, 0, errQueueFull
 	}
-	task, err := r.store.Create(ctx, person, question)
+	task, err := r.store.Create(ctx, NewTask{Person: person, Question: question, Depth: depth, Private: brain.PrivateLogFrom(ctx)})
 	if err != nil {
 		return Task{}, 0, err
 	}
 	r.mu.Lock()
-	r.live[task.ID] = newLiveTask()
-	if brain.PrivateLogFrom(ctx) {
+	r.live[task.ID] = newLiveTask(task.Depth)
+	if task.Private {
 		r.private[task.ID] = true
 	}
 	r.mu.Unlock()
-	r.queue <- task.ID // 只有这里往队列里放（creating 锁着），上面看过有位置：不会等
-	r.logger.Info("派出调查", "id", task.ID, "person", person, "question", brain.LogText(ctx, question), "ahead", len(active))
+	r.queue <- task.ID // 接待以后只有这里往队列里放（creating 锁着），上面看过有位置：不会等
+	r.logger.Info("派出调查", "id", task.ID, "person", person, "question", brain.LogText(ctx, question), "depth", task.Depth, "ahead", len(active))
 	return task, len(active), nil
 }
 
@@ -332,7 +366,7 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 	}()
 	live := r.liveOf(id)
 	if live == nil { // 不是 Start 派的（现在没有）：照样查，只是没人补得了条件
-		live = newLiveTask()
+		live = newLiveTask(DepthNormal)
 	}
 	live.mu.Lock() // 排队时补的条件都在账本里了：和读任务连在一起，不会再交一遍
 	task, err := r.store.Get(ctx, id)
@@ -343,7 +377,7 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 		r.logger.Warn("排队的调查在任务账本里找不到了：跳过", "id", id)
 		return
 	case err != nil:
-		if ctx.Err() != nil { // 服务端在关：下次启动时标成被中断
+		if ctx.Err() != nil { // 服务端在关：下次启动时接着查
 			return
 		}
 		// 读不出来就查不了：记成失败（任务板上告诉主人），不让它一直「排队中」、占着名额
@@ -376,13 +410,17 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 		r.logger.Info("开查之前被取消了", "id", id)
 		return
 	}
+	notes, err := r.store.Notes(ctx, id) // 服务端重启前查到的；新的任务没有
+	if err != nil {
+		r.logger.Warn("读不出重启前查到的资料：从头查", "id", id, "err", err)
+	}
 	started := time.Now()
-	report := r.investigate(taskCtx, task, live)
+	report := r.investigate(taskCtx, task, live, notes)
 	if taskCtx.Err() != nil && ctx.Err() == nil { // 主人取消了：Cancel 已经记过
 		r.logger.Info("调查已取消", "id", id, "elapsed", time.Since(started).Round(time.Second))
 		return
 	}
-	if ctx.Err() != nil { // 服务端在关：下次启动时标成被中断
+	if ctx.Err() != nil { // 服务端在关：下次启动时接着查
 		return
 	}
 	status := report.status
@@ -406,9 +444,9 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 		r.logger.Info("调查已取消（结果作废）", "id", id)
 		return
 	}
-	r.logger.Info("调查结束", "id", id, "status", status, "reason", report.reason, "rounds", report.rounds,
+	r.logger.Info("调查结束", "id", id, "depth", report.depth, "status", status, "reason", report.reason, "rounds", report.rounds,
 		"searches", report.searches, "reads", report.reads, "gathered", report.gathered, "tokens", report.tokens,
-		"review", report.review, "doubts", report.doubts, "recheck_rounds", report.recheckRounds, "review_tokens", report.reviewTokens,
+		"writer_tokens", report.writerTokens, "review", report.review, "doubts", report.doubts, "recheck_rounds", report.recheckRounds, "review_tokens", report.reviewTokens,
 		"elapsed", time.Since(started).Round(time.Second))
 	r.notifyFinished(ctx, id)
 }

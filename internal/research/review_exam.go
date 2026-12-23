@@ -38,7 +38,7 @@ func ExamReview(ctx context.Context, agents Agents, now time.Time, question, dra
 	}
 	notes := sourceNotes{}
 	notes.addPages(pages)
-	verdict, tokens, err := runner.review(ctx, question, conclusionDraft{Conclusion: draft, Sources: sources}, notes, now)
+	verdict, tokens, err := runner.review(ctx, *agents.Reviewer, question, conclusionDraft{Conclusion: draft, Sources: sources}, notes, maxReviewSourceRunes, now)
 	result := ExamVerdict{Pass: verdict.Verdict == verdictPass, Tokens: tokens}
 	if err != nil {
 		return result, err

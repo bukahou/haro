@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/sqliteschema"
+	"github.com/bukahou/haro/internal/webaddress"
 )
 
 // Status 是任务状态。
@@ -29,7 +30,7 @@ const (
 	StatusPartial     Status = "partial"     // 结论可能不全：到上限收工，或审查发现的疑点没能复查
 	StatusFailed      Status = "failed"      // 出错（模型 / 搜索服务不可用）
 	StatusCancelled   Status = "cancelled"   // 主人说不查了
-	StatusInterrupted Status = "interrupted" // 服务端重启，没查完
+	StatusInterrupted Status = "interrupted" // 服务端重启，没接着查
 )
 
 // Label 是给模型看的中文状态。
@@ -80,6 +81,24 @@ type Task struct {
 	ProgressText string    `json:"progress,omitempty"`
 	// ConditionBlock：现在为什么不能补条件；空 = 能（Runner 填）
 	ConditionBlock ConditionBlock `json:"-"`
+
+	// Depth 是查得多细；DepthText 是给模型看的（普通的不写）
+	Depth     Depth  `json:"-"`
+	DepthText string `json:"depth,omitempty"`
+	// Private：内容不写进日志（派它的那一轮标了 brain.WithPrivateLog）
+	Private bool `json:"-"`
+}
+
+// NewTask 是要建的一个调查任务。
+type NewTask struct {
+	Person, Question string
+	Depth            Depth // 空 = 普通
+	Private          bool
+}
+
+// Note 是调查时拿到的一份资料：搜索结果给的网址、标题、摘要，和读到的正文（没读的为空）。
+type Note struct {
+	URL, Title, Snippet, Content string
 }
 
 // FullQuestion 是带上补的条件的问题。
@@ -87,7 +106,7 @@ func (t Task) FullQuestion() string { return questionWith(t.Question, t.Conditio
 
 // TaskStore 是任务账本。
 type TaskStore interface {
-	Create(ctx context.Context, person, question string) (Task, error)
+	Create(ctx context.Context, task NewTask) (Task, error)
 	Get(ctx context.Context, id int64) (Task, error)
 	// MarkRunning 把排队中的任务改成在查；返回这次有没有改到（已经不在排队，例如刚被取消了，就没改）。
 	MarkRunning(ctx context.Context, id int64) (bool, error)
@@ -95,6 +114,12 @@ type TaskStore interface {
 	Finish(ctx context.Context, id int64, status Status, conclusion string, sources []string, reason string) (bool, error)
 	// AddCondition 给一个还在排队或在查的任务补一个条件；返回有没有加上（已经结束的不加）。
 	AddCondition(ctx context.Context, id int64, condition string) (bool, error)
+	// SetDepth 改一个还在排队或在查的任务查得多细；返回有没有改（已经结束的不改）。
+	SetDepth(ctx context.Context, id int64, depth Depth) (bool, error)
+	// SaveNotes 存下拿到的资料（同一个网址的换成新的）；任务已经结束的不存。任务结束时库里自己清掉。
+	SaveNotes(ctx context.Context, id int64, notes []Note) error
+	// Notes 是存下的资料，先拿到的在前。
+	Notes(ctx context.Context, id int64) ([]Note, error)
 	// SaveSourceTitles 存下来源的标题（和 Finish 的 sources 一一对应）；只是给人看的，没存上不影响结论。
 	SaveSourceTitles(ctx context.Context, id int64, titles []string) error
 	// Active 是所有人排队中、在查的任务（按派出顺序）。
@@ -107,8 +132,9 @@ type TaskStore interface {
 	// 一次查询读出来，是同一时刻的快照：同一个任务不会既算在查、又算查完。
 	Board(ctx context.Context, person string) ([]Task, error)
 	MarkReported(ctx context.Context, ids ...int64) error
-	// InterruptActive 把排队中、在查的都标成被中断（服务端启动时调用）；返回条数。
-	InterruptActive(ctx context.Context) (int, error)
+	// ResumeActive 在服务端启动时调用：上次没查完的（排队中、在查的）放回排队，按派出的顺序返回，接着查；重启过太多次、
+	// 派出太久的不再接，标成被中断，返回有几个。
+	ResumeActive(ctx context.Context) (resumed []Task, interrupted int, err error)
 	// ErasePerson 删掉这个人的全部任务（彻底删账号时用）。
 	ErasePerson(ctx context.Context, person string) error
 	Close() error
@@ -136,7 +162,7 @@ type sqliteTaskStore struct {
 }
 
 const taskColumns = `id, person, question, status, conclusion, sources, stop_reason, created_at, finished_at, reported,
-	conditions, source_titles`
+	conditions, source_titles, depth, private`
 
 func scanTasks(rows *sql.Rows) ([]Task, error) {
 	defer rows.Close()
@@ -145,9 +171,9 @@ func scanTasks(rows *sql.Rows) ([]Task, error) {
 		var task Task
 		var status, sources, conditions, titles string
 		var created, finished int64
-		var reported int
+		var reported, private int
 		if err := rows.Scan(&task.ID, &task.Person, &task.Question, &status, &task.Conclusion, &sources, &task.StopReason,
-			&created, &finished, &reported, &conditions, &titles); err != nil {
+			&created, &finished, &reported, &conditions, &titles, &task.Depth, &private); err != nil {
 			return nil, err
 		}
 		task.Status, task.StatusText = Status(status), Status(status).Label()
@@ -161,7 +187,10 @@ func scanTasks(rows *sql.Rows) ([]Task, error) {
 		if finished > 0 {
 			task.FinishedAt = time.Unix(finished, 0)
 		}
-		task.Reported = reported != 0
+		task.Reported, task.Private = reported != 0, private != 0
+		if task.Depth = depthOf(task.Depth); task.Depth == DepthCareful {
+			task.DepthText = "仔细查"
+		}
 		tasks = append(tasks, task)
 	}
 	return tasks, rows.Err()
@@ -175,13 +204,13 @@ func (s *sqliteTaskStore) query(ctx context.Context, where string, args ...any) 
 	return scanTasks(rows)
 }
 
-func (s *sqliteTaskStore) Create(ctx context.Context, person, question string) (Task, error) {
-	question = strings.TrimSpace(question)
+func (s *sqliteTaskStore) Create(ctx context.Context, task NewTask) (Task, error) {
+	question := strings.TrimSpace(task.Question)
 	if question == "" {
 		return Task{}, errors.New("要调查的问题不能为空")
 	}
-	result, err := s.db.ExecContext(ctx, `INSERT INTO research_tasks (person, question, status, created_at) VALUES (?, ?, ?, ?)`,
-		person, question, string(StatusQueued), time.Now().Unix())
+	result, err := s.db.ExecContext(ctx, `INSERT INTO research_tasks (person, question, status, created_at, depth, private) VALUES (?, ?, ?, ?, ?, ?)`,
+		task.Person, question, string(StatusQueued), time.Now().Unix(), string(depthOf(task.Depth)), task.Private)
 	if err != nil {
 		return Task{}, err
 	}
@@ -280,14 +309,81 @@ func (s *sqliteTaskStore) MarkReported(ctx context.Context, ids ...int64) error 
 	return nil
 }
 
-func (s *sqliteTaskStore) InterruptActive(ctx context.Context) (int, error) {
-	result, err := s.db.ExecContext(ctx, `UPDATE research_tasks SET status = ?, stop_reason = ?, finished_at = ? WHERE status IN (?, ?)`,
-		string(StatusInterrupted), "服务端重启", time.Now().Unix(), string(StatusQueued), string(StatusRunning))
+// 重启后还接不接着查。定值：
+const (
+	// maxRestarts 是一个任务最多接几次：它自己让服务端崩了的话，不能一直崩下去。连着发几次版也够
+	maxRestarts = 3
+	// maxResumeAge 是派出多久以内的才接：停机很久以后，主人多半早就不等了
+	maxResumeAge = 24 * time.Hour
+)
+
+func (s *sqliteTaskStore) ResumeActive(ctx context.Context) ([]Task, int, error) {
+	now := time.Now()
+	result, err := s.db.ExecContext(ctx, `UPDATE research_tasks SET status = ?, stop_reason = ?, finished_at = ?
+		WHERE status IN (?, ?) AND (restarts >= ? OR created_at < ?)`,
+		string(StatusInterrupted), "服务端重启", now.Unix(), string(StatusQueued), string(StatusRunning), maxRestarts, now.Add(-maxResumeAge).Unix())
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
-	n, err := result.RowsAffected()
-	return int(n), err
+	interrupted, err := result.RowsAffected()
+	if err != nil {
+		return nil, 0, err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE research_tasks SET restarts = restarts + 1, status = ? WHERE status IN (?, ?)`,
+		string(StatusQueued), string(StatusQueued), string(StatusRunning)); err != nil {
+		return nil, int(interrupted), err
+	}
+	resumed, err := s.Active(ctx)
+	return resumed, int(interrupted), err
+}
+
+func (s *sqliteTaskStore) SetDepth(ctx context.Context, id int64, depth Depth) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE research_tasks SET depth = ? WHERE id = ? AND status IN (?, ?)`,
+		string(depth), id, string(StatusQueued), string(StatusRunning))
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed == 1, err
+}
+
+// maxNotes 是一个任务最多存几份资料。定值：仔细的搜二十几次、每次五条，也到不了
+const maxNotes = 200
+
+func (s *sqliteTaskStore) SaveNotes(ctx context.Context, id int64, notes []Note) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, note := range notes {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO research_notes (task_id, address, url, title, snippet, content)
+			SELECT id, ?1, ?2, ?3, ?4, ?5 FROM research_tasks WHERE id = ?6 AND status IN (?7, ?8)
+				AND ((SELECT COUNT(*) FROM research_notes WHERE task_id = ?6) < ?9
+					OR EXISTS (SELECT 1 FROM research_notes WHERE task_id = ?6 AND address = ?1))
+			ON CONFLICT (task_id, address) DO UPDATE SET title = excluded.title, snippet = excluded.snippet, content = excluded.content`,
+			webaddress.Key(note.URL), note.URL, note.Title, note.Snippet, note.Content, id, string(StatusQueued), string(StatusRunning), maxNotes); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *sqliteTaskStore) Notes(ctx context.Context, id int64) ([]Note, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT url, title, snippet, content FROM research_notes WHERE task_id = ? ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var notes []Note
+	for rows.Next() {
+		var note Note
+		if err := rows.Scan(&note.URL, &note.Title, &note.Snippet, &note.Content); err != nil {
+			return nil, err
+		}
+		notes = append(notes, note)
+	}
+	return notes, rows.Err()
 }
 
 func (s *sqliteTaskStore) Close() error { return s.db.Close() }

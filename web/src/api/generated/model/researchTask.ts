@@ -23,6 +23,8 @@
  * OpenAPI spec version: 0.31.0
  */
 import type { AnswerAction } from './answerAction';
+import type { ResearchDepth } from './researchDepth';
+import type { ResearchDepthOption } from './researchDepthOption';
 import type { ResearchProgress } from './researchProgress';
 import type { ResearchStatus } from './researchStatus';
 import type { WebSource } from './webSource';
@@ -55,4 +57,17 @@ export interface ResearchTask {
   add_condition?: AnswerAction | null;
   /** 来源，和 `sources` 是同样的几条，多了标题和网站名（0.29.0） */
   source_list?: WebSource[];
+  depth?: ResearchDepth;
+  /**
+     * 要标在旁边的字（0.31.0）：仔细的是「仔细查」；普通的是 null，不用标
+     * @nullable
+     */
+  depth_label?: string | null;
+  /**
+     * 大约多久、多少钱（0.31.0），写好的一句，在排队、在查时显示；结束了是 null
+     * @nullable
+     */
+  estimate?: string | null;
+  /** 「改成仔细查 / 改成普通」这个按钮（0.31.0，changeResearchDepth）；null = 不显示（结束了、不是管理员、服务端没有仔细的那种） */
+  change_depth?: ResearchDepthOption | null;
 }

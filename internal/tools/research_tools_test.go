@@ -87,3 +87,62 @@ func TestAddResearchConditionTool(t *testing.T) {
 		}
 	}
 }
+
+// carefulDesk 有仔细的那种；refuse 不为 nil 时仔细的派不了。记下派的、换的是哪一种。
+type carefulDesk struct {
+	echoingDesk
+	refuse error
+	got    []string
+}
+
+func (d *carefulDesk) CarefulOffered() bool { return true }
+func (d *carefulDesk) Estimate(_ string, depth research.Depth) string {
+	return "大约（" + string(depth) + "）"
+}
+func (d *carefulDesk) Start(_ context.Context, _, question string, depth research.Depth) (research.Task, int, error) {
+	if d.refuse != nil && depth == research.DepthCareful {
+		return research.Task{}, 0, d.refuse
+	}
+	d.got = append(d.got, "派 "+string(depth))
+	return research.Task{ID: 1, Question: question, Depth: depth}, 0, nil
+}
+func (d *carefulDesk) ChangeDepth(_ context.Context, person string, id int64, depth research.Depth) (research.Task, error) {
+	d.got = append(d.got, "换 "+person+" "+strconv.FormatInt(id, 10)+" "+string(depth))
+	return research.Task{ID: 1, Question: "买哪个", Depth: depth}, nil
+}
+
+// 有仔细的那种时：派的时候要选哪一种，回来写明是哪一种、大约多久多少钱让模型说一声；能换。没有时工具和参数都不提。
+func TestResearchDepthTools(t *testing.T) {
+	desk := &carefulDesk{}
+	box, err := NewToolbox(t.Context(), quietLogger, ResearchTools(desk, quiethours.Hours{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(box.Close)
+	ctx := brain.WithVoiceVerified(brain.WithSpeaker(t.Context(), "主人"), true)
+	if _, err := box.Call(ctx, brain.ToolCall{Name: research.StartTool, Arguments: map[string]any{"question": "买哪个"}}); err == nil {
+		t.Error("没选哪一种要报错，不能悄悄当成普通的")
+	}
+	started, err := box.Call(ctx, brain.ToolCall{Name: research.StartTool, Arguments: map[string]any{"question": "买哪个", "depth": "careful"}})
+	if err != nil || !strings.Contains(started, `"estimate":"大约（careful）"`) || !strings.Contains(started, "想换另一种随时说") {
+		t.Errorf("%s %v", started, err)
+	}
+	changed, err := box.Call(ctx, brain.ToolCall{Name: research.DepthTool, Arguments: map[string]any{"depth": "normal"}})
+	if err != nil || !strings.Contains(changed, `"depth":"normal"`) || strings.Join(desk.got, "，") != "派 careful，换 主人 0 normal" {
+		t.Errorf("%s %v %v", changed, err, desk.got)
+	}
+	desk.refuse = errors.New("仔细查只有管理员能用")
+	if _, err := box.Call(ctx, brain.ToolCall{Name: research.StartTool, Arguments: map[string]any{"question": "买哪个", "depth": "careful"}}); err == nil || len(desk.got) != 2 {
+		t.Errorf("派不了时照实报错、不换成普通的：%v %v", err, desk.got)
+	}
+	plain, err := NewToolbox(t.Context(), quietLogger, ResearchTools(&echoingDesk{}, quiethours.Hours{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(plain.Close)
+	for _, spec := range plain.Specs() {
+		if spec.Name == research.DepthTool || strings.Contains(string(spec.Parameters)+spec.Description, "careful") {
+			t.Errorf("没有仔细的那种时不该提：%s", spec.Name)
+		}
+	}
+}

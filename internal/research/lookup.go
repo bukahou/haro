@@ -30,7 +30,7 @@ const (
 // （审查时给摘录用）；没成功的记下原因。
 func (q *inquiry) runTool(ctx context.Context, call brain.ToolCall, searchCap int) string {
 	r, report := q.r, &q.report
-	if !allows(r.agents.Investigator, call.Name) {
+	if !allows(q.agent, call.Name) {
 		return "没有叫 " + call.Name + " 的工具"
 	}
 	switch call.Name {
@@ -52,6 +52,7 @@ func (q *inquiry) runTool(ctx context.Context, call brain.ToolCall, searchCap in
 		r.logger.Info("调查：搜索", "query", brain.LogText(ctx, in.Query), "results", len(hits), "err", brain.LogError(ctx, err))
 		if err == nil {
 			q.sources.addHits(hits)
+			q.saveNotes(ctx)
 		}
 		return report.lookupResult(searchOutput{Results: hits}, err)
 	case readPagesTool:
@@ -85,6 +86,7 @@ func (q *inquiry) runTool(ctx context.Context, call brain.ToolCall, searchCap in
 		r.logger.Info("调查：读网页", "urls", len(urls), "skipped", len(skipped), "err", brain.LogError(ctx, err))
 		if err == nil {
 			q.sources.addPages(pages)
+			q.saveNotes(ctx)
 		}
 		out := readPagesOutput{Pages: pages}
 		if len(skipped) > 0 { // 多给的网址没读：告诉模型是哪几个，需要的话它再分批读
@@ -101,9 +103,26 @@ func (q *inquiry) runTool(ctx context.Context, call brain.ToolCall, searchCap in
 	}
 }
 
+// saveNotes 把新拿到的资料存进任务账本：服务端重启后用它写结论。没存上只记日志，照样查。
+func (q *inquiry) saveNotes(ctx context.Context) {
+	var notes []Note
+	for _, note := range q.sources.after(q.saved) {
+		title, _ := truncateRunes(note.title, maxTitleRunes)
+		snippet, _ := truncateRunes(note.snippet, maxExcerptRunes)
+		content, _ := truncateRunes(note.content, maxExcerptRunes)
+		notes = append(notes, Note{URL: note.url, Title: title, Snippet: snippet, Content: content})
+	}
+	if err := q.r.store.SaveNotes(ctx, q.id, notes); err != nil {
+		q.r.logger.Warn("查到的资料没存上：服务端要是现在重启，这些就没了", "id", q.id, "notes", len(notes), "err", err)
+		return
+	}
+	q.saved = q.sources.latest()
+}
+
 // searchOutput、readPagesOutput 是搜索、读网页交给模型的结果。
 type searchOutput struct {
 	Results []SearchHit `json:"results"`
+	Note    string      `json:"note,omitempty"`
 }
 
 type readPagesOutput struct {

@@ -51,7 +51,7 @@ func (h *HardTier) allow(ctx context.Context) error {
 // AllowedToChoose 只看是不是管理员、开没开着，不看花了多少（给对话选哪一档时用）。
 func (h *HardTier) AllowedToChoose(person string) error {
 	switch {
-	case h.guard.accountOfPerson(person) != "":
+	case person == brain.VisitorPerson, person == brain.SharedPerson, h.guard.accountOfPerson(person) != "":
 		return &brain.TierError{Block: brain.TierAdminOnly}
 	case h.closed.Load():
 		return &brain.TierError{Block: brain.TierClosed}
@@ -106,5 +106,10 @@ const typicalAnswerTokens = 2000
 func (g *Guard) FirstAnswerCost(pricing Pricing, model string, contextTokens int) (money.Amount, error) {
 	cost := pricing.LLMCost(model, brain.ReplyUsage{PromptTokens: contextTokens, CacheWriteTokens: contextTokens,
 		CacheWriteLongTokens: contextTokens, OutputTokens: typicalAnswerTokens})
-	return g.inDefault(money.Sum{cost.Currency: cost.Micros})
+	return g.InDefaultCurrency(cost)
+}
+
+// InDefaultCurrency 把一笔钱换成默认货币（给人看的估计用）。
+func (g *Guard) InDefaultCurrency(amount money.Amount) (money.Amount, error) {
+	return g.inDefault(money.Sum{amount.Currency: amount.Micros})
 }
