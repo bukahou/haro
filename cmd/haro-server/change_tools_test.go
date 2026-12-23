@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/config"
@@ -57,6 +58,16 @@ func dig(value any, keys ...string) any {
 	return value
 }
 
+// localClock 是这一刻在跑测试的机器上的钟点（工具按服务端的时区写时间，CI 是 UTC）。
+func localClock(t *testing.T, at string) string {
+	t.Helper()
+	parsed, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed.Local().Format(time.TimeOnly)
+}
+
 // 按服务端的装配：日程、提醒、记忆、账目的改动合在一起列（新的在前），按编号撤销、再找回；撤不了的说明原因；别人看不到、撤不了。
 func TestChangeToolsAcrossModules(t *testing.T) {
 	kit := fullTooling(t)
@@ -75,7 +86,7 @@ func TestChangeToolsAcrossModules(t *testing.T) {
 	for i, want := range []struct {
 		kind, action  string
 		before, after string // 各取一项看看
-	}{{"event", "updated", "10:00:00", "16:00:00"}, {"event", "created", "", "例会"}, {"reminder", "created", "", "该喝水了。"},
+	}{{"event", "updated", localClock(t, "2099-01-08T10:00:00+09:00"), localClock(t, "2099-01-08T16:00:00+09:00")}, {"event", "created", "", "例会"}, {"reminder", "created", "", "该喝水了。"},
 		{"expense", "created", "", "300 JPY"}, {"memory", "created", "", "不吃香菜"}} {
 		before, _ := json.Marshal(dig(list[i], "before"))
 		after, _ := json.Marshal(dig(list[i], "after"))
