@@ -37,6 +37,7 @@ func OutreachTools(preferences OutreachPreferences, logger *slog.Logger) Builtin
 		AddTool(server, &mcp.Tool{Name: SetOutreachTool, Annotations: Changes,
 			Description: "改你以后怎么主动找主人，或者看现在是怎样的（什么都不填）。主人说「这种以后别出声了」「以后查完直接告诉我」「早上八点以前别吵我」时用；" +
 				"只说这一次的不用它（这一个调查要马上告诉他，派的时候填 tell_aloud；取消某个提醒用提醒的工具）。只照主人自己说的改，没说到的不填。" +
+				"没有「只今晚」「先安静一会儿」这种临时的：他这么说时别答应不出声，先不填参数看现在是怎样的，照实告诉他接下来哪些还会响，问他要不要改安静时段（改了以后每天都这样）。" +
 				"「这种」指刚才来找他的那一类。改完按结果里的 now 简短告诉他改成了什么；他要改回来，照 before 再调用一次。"},
 			func(ctx context.Context, in setOutreachInput) (setOutreachOutput, error) {
 				person := brain.SpeakerFrom(ctx)
