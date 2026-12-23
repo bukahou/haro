@@ -267,7 +267,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		kit.briefers = append(kit.briefers, keeper) // 常驻记忆：每轮附在情况说明里
 	}
 	if settings.ToolGroupOn(config.ToolGroupReminders) {
-		kept, err := startReminders(ctx, settings, kit.notices, logger)
+		kept, err := startReminders(ctx, settings, kit.notices, deps.accounts.terminalLookup(ctx, logger), logger)
 		if err != nil {
 			return kit, err
 		}
