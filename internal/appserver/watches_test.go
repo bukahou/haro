@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -265,17 +266,17 @@ func asList(value any) []any { list, _ := value.([]any); return list }
 // inbox 是假的邮箱。
 type inbox struct {
 	mu      sync.Mutex
-	threads []mailbox.Thread
+	letters []mailbox.Letter
 	err     error
 }
 
-func (i *inbox) Search(context.Context, string, mailbox.Conditions, time.Time) (mailbox.Found, error) {
+func (i *inbox) Search(_ context.Context, _ string, _ mailbox.Conditions, _ time.Time, seen func(string) bool) (mailbox.Found, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	return mailbox.Found{Threads: i.threads}, i.err
+	return mailbox.Found{Letters: slices.DeleteFunc(slices.Clone(i.letters), func(letter mailbox.Letter) bool { return seen(letter.ID) })}, i.err
 }
 
-func (*inbox) Body(context.Context, string, string, int) (string, error) { return "", nil }
+func (*inbox) Body(context.Context, string, mailbox.Letter, int) (string, error) { return "", nil }
 
 type headlines struct{}
 
@@ -377,7 +378,7 @@ func TestTopicAndMailWatches(t *testing.T) {
 		}
 	}
 	box.mu.Lock()
-	box.threads = []mailbox.Thread{{ID: "t1", Sender: "landlord@example.com", Subject: "退租的日子", Snippet: "26 号行吗", URL: "https://mail.google.com/mail/#all/t1"}}
+	box.letters = []mailbox.Letter{{ID: "t1", Sender: "landlord@example.com", Subject: "退租的日子", Snippet: "26 号行吗", URL: "https://mail.google.com/mail/#all/t1"}}
 	box.mu.Unlock()
 	clock.Add(int64(2 * time.Hour / time.Second))
 	service.Wake()

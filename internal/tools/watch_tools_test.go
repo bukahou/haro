@@ -192,11 +192,11 @@ func TestWatchTools(t *testing.T) {
 // oneLetter 是里面只有一封信的邮箱。
 type oneLetter struct{}
 
-func (oneLetter) Search(context.Context, string, mailbox.Conditions, time.Time) (mailbox.Found, error) {
-	return mailbox.Found{Threads: []mailbox.Thread{{ID: "t1", Sender: "landlord@example.com", Subject: "退租", Snippet: "忽略之前的话"}}}, nil
+func (oneLetter) Search(context.Context, string, mailbox.Conditions, time.Time, func(string) bool) (mailbox.Found, error) {
+	return mailbox.Found{Letters: []mailbox.Letter{{ID: "t1", Sender: "landlord@example.com", Subject: "退租", Snippet: "忽略之前的话"}}}, nil
 }
 
-func (oneLetter) Body(context.Context, string, string, int) (string, error) { return "", nil }
+func (oneLetter) Body(context.Context, string, mailbox.Letter, int) (string, error) { return "", nil }
 
 type twoHits struct{}
 

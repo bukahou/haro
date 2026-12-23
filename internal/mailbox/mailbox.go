@@ -86,20 +86,23 @@ func plain(value string) string {
 	return strings.Join(strings.Fields(value), " ")
 }
 
-// Thread 是一个会话里符合条件的最近一封。
-type Thread struct {
+// Letter 是符合条件的一封。
+type Letter struct {
 	ID      string
+	Thread  string // 在哪个会话里
 	Sender  string
 	Subject string
 	Snippet string // 开头一小段
 	URL     string // 在邮箱里打开它；没有的为空
-	Own     bool   // 会话里只有主人自己发的
 }
 
-// Found 是搜到的：新的在前。
+// Found 是搜到的、没见过的：新的在前。
 type Found struct {
-	Threads []Thread
-	// Withheld 是符合条件、邮箱却不给看内容的会话（只有编号）
+	// Letters 按每一封算：同一个会话里来了几封符合的就是几封，主人自己发的不算
+	Letters []Letter
+	// Others 是同一个会话里不符合条件的几封（只有编号）：记下来当见过的，下次不用再核对
+	Others []string
+	// Withheld 是符合条件、邮箱却不给看内容的会话（只有会话的编号，里面有几封看不出来）；见过的也在里面
 	Withheld []string
 	// Hidden：还有邮箱不给看的，连编号都没给
 	Hidden bool
@@ -107,10 +110,10 @@ type Found struct {
 
 // Mailbox 替一个人看他的邮箱。
 type Mailbox interface {
-	// Search 找 since 那天以来的信（按天算，多给一两天不要紧）
-	Search(ctx context.Context, person string, conditions Conditions, since time.Time) (Found, error)
-	// Body 是会话里最近一封别人发来的信的正文，最多 limit 个字
-	Body(ctx context.Context, person, threadID string, limit int) (string, error)
+	// Search 找 since 以来、没见过的信；seen 按编号判断见没见过（Letter.ID、Found.Others）
+	Search(ctx context.Context, person string, conditions Conditions, since time.Time, seen func(id string) bool) (Found, error)
+	// Body 是一封信的正文，最多 limit 个字
+	Body(ctx context.Context, person string, letter Letter, limit int) (string, error)
 }
 
 // 看不了的原因（errors.Is 判断）；别的错误是一时连不上。

@@ -14,7 +14,7 @@ import (
 // 盯邮箱：主人不在场，haro 自己去看。
 //
 //   - 只搜主人定了条件的信（mailbox.Conditions）；执行的一方只放行搜信、读信两个只读工具（connectors.Service.ReadUnattended）。
-//   - 见过的会话不再看。没见过的，发件人、标题、开头一小段交给模型看是不是主人要的；不够判断的几封才取正文。
+//   - 按每一封算：见过的不再看，同一个会话里又来了符合的照样看。没见过的，发件人、标题、开头一小段交给模型看是不是主人要的；不够判断的几封才取正文。
 //   - 告诉他的那句不写信的内容（tell.go），主对话、摘要、记忆里都没有；内容只存在这里，App 里、认出本人时才给看。
 //   - 邮箱断开了、授权过期、家里的终端不用凭证也能连：马上停下来告诉他去弄，不算「读不到」。
 
@@ -32,7 +32,7 @@ const (
 
 // mailMemo 是下次拿来比的。
 type mailMemo struct {
-	Known   []string `json:"known,omitempty"` // 见过的会话（摘要）
+	Known   []string `json:"known,omitempty"` // 见过的信、不给看内容的会话（编号的摘要）
 	Checked int64    `json:"checked"`         // 看到了什么时候的（Unix 秒）
 }
 
@@ -74,25 +74,24 @@ func (e mailEye) look(ctx context.Context, w Watch) (reading, error) {
 	if !first {
 		since = since.Add(-mailLookAgain)
 	}
-	found, err := e.mailbox.Search(ctx, w.Person, *w.Target.Mail, since)
+	known := map[string]bool{}
+	for _, mark := range memo.Known {
+		known[mark] = true
+	}
+	seen := func(id string) bool { return known[digestOf(id)] }
+	found, err := e.mailbox.Search(ctx, w.Person, *w.Target.Mail, since, seen)
 	if err != nil {
 		return reading{}, mailProblem(err)
 	}
 	if found.Hidden {
 		return reading{}, &UnwatchableError{Problem: ProblemWithheld, Err: errors.New("有符合条件的，邮箱没给看，也没给编号")}
 	}
-	known := map[string]bool{}
-	for _, mark := range memo.Known {
-		known[mark] = true
-	}
-	var letters []mailbox.Thread
-	for _, thread := range found.Threads {
-		if !thread.Own && !known[digestOf(thread.ID)] { // 只有主人自己发的不算见过：之后对方回了信要看
-			letters = append(letters, thread)
-		}
-	}
-	withheld := slices.DeleteFunc(slices.Clone(found.Withheld), func(id string) bool { return known[digestOf(id)] })
+	letters := found.Letters
+	withheld := slices.DeleteFunc(slices.Clone(found.Withheld), seen)
 	learn := func(id string) { memo.Known = append(memo.Known, digestOf(id)) }
+	for _, id := range found.Others {
+		learn(id)
+	}
 	if first {
 		out := reading{first: true}
 		if len(letters) > 0 {
@@ -109,7 +108,7 @@ func (e mailEye) look(ctx context.Context, w Watch) (reading, error) {
 		}
 		return e.done(out, memo, now)
 	}
-	var wanted []mailbox.Thread
+	var wanted []mailbox.Letter
 	var note string
 	whole := true
 	for batch := range letterBatches + 1 {
@@ -159,8 +158,8 @@ func (e mailEye) done(out reading, memo mailMemo, checked time.Time) (reading, e
 	return out.remember(memo)
 }
 
-func showLetter(thread mailbox.Thread) reading {
-	return reading{value: mailReading{Sender: cutTo(thread.Sender, maxSenderRunes), Subject: cutTo(thread.Subject, maxTitleRunes)}.String(), evidence: cutText(thread.Snippet), url: thread.URL}
+func showLetter(letter mailbox.Letter) reading {
+	return reading{value: mailReading{Sender: cutTo(letter.Sender, maxSenderRunes), Subject: cutTo(letter.Subject, maxTitleRunes)}.String(), evidence: cutText(letter.Snippet), url: letter.URL}
 }
 
 // mailProblem 把邮箱的错误换成没看成的原因。
@@ -178,7 +177,7 @@ func mailProblem(err error) error {
 }
 
 // pick 请模型挑出主人要的几封（顺序照给的，新的在前），note 是它写的一句。看发件人、标题、开头拿不准的，取来正文再看一次。
-func (e mailEye) pick(ctx context.Context, w Watch, letters []mailbox.Thread) (picked []mailbox.Thread, note string, err error) {
+func (e mailEye) pick(ctx context.Context, w Watch, letters []mailbox.Letter) (picked []mailbox.Letter, note string, err error) {
 	request := LettersRequest{Watch: w}
 	for i, letter := range letters {
 		request.Letters = append(request.Letters, Letter{Number: i + 1, Sender: cutTo(letter.Sender, maxSenderRunes), Subject: cutTo(letter.Subject, maxTitleRunes), Snippet: cutText(letter.Snippet)})
@@ -191,7 +190,7 @@ func (e mailEye) pick(ctx context.Context, w Watch, letters []mailbox.Thread) (p
 		reading := unsure[:min(len(unsure), maxBodies)]
 		request.Letters = nil
 		for _, i := range reading {
-			body, err := e.mailbox.Body(ctx, w.Person, letters[i].ID, bodyRunes)
+			body, err := e.mailbox.Body(ctx, w.Person, letters[i], bodyRunes)
 			if err != nil {
 				return nil, "", mailProblem(err)
 			}

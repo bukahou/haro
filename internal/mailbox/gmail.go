@@ -1,6 +1,7 @@
 package mailbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// 谷歌邮箱：经它的 MCP 服务（主人接的连接器），只用搜信（search_threads）、读信（get_thread）。搜索语句的写法、回答的样子都只在这里。
+// 谷歌邮箱：经它的 MCP 服务（主人接的连接器），只用搜信（search_threads）、读信（get_thread，按会话读）。搜索语句的写法、回答的样子都只在这里。
 
 // Caller 用这个人接的谷歌邮箱调一个工具，返回服务给的全文（组装时接 connectors.Service.ReadUnattended，把它的错误换成这里的几种）。
 type Caller func(ctx context.Context, person, tool string, arguments map[string]any) (string, error)
@@ -27,6 +28,8 @@ const (
 	// gmailPage 是一次要几个会话（服务最多给 50）；gmailPages 是最多翻几页。定值：条件写得再宽，两百个会话也够几天的
 	gmailPage  = 50
 	gmailPages = 4
+	// gmailSubset 是搜信时一个会话最多带几封（服务定的，没说是哪几封）：多出来的要读一遍会话才看得到
+	gmailSubset = 5
 )
 
 // query 换成谷歌邮箱的搜索语句：一样里的几个用 { } 括起来（有一个就算），几样之间是「都要」。值都括在引号里，里面的运算符不起作用。
@@ -53,11 +56,26 @@ func (c Conditions) gmailQuery(since time.Time) string {
 }
 
 type gmailMessage struct {
-	Sender    string   `json:"sender"`
-	Subject   string   `json:"subject"`
-	Snippet   string   `json:"snippet"`
-	LabelIDs  []string `json:"labelIds"`
-	PlainText string   `json:"plaintextBody"`
+	ID        string    `json:"id"`
+	Sender    string    `json:"sender"` // 只有地址；显示的名字在 Names 里
+	Subject   string    `json:"subject"`
+	Snippet   string    `json:"snippet"`
+	Date      gmailDate `json:"date"`
+	LabelIDs  []string  `json:"labelIds"`
+	ViewURL   string    `json:"viewUrl"`
+	PlainText string    `json:"plaintextBody"`
+	Names     []struct {
+		Address string `json:"emailAddress"`
+		Name    string `json:"displayName"`
+	} `json:"addressDisplayNames"`
+}
+
+// gmailDate 是一封信的日期；认不出的是零值，不因为它就看不了邮箱。
+type gmailDate struct{ time.Time }
+
+func (d *gmailDate) UnmarshalText(text []byte) error {
+	d.Time, _ = time.Parse(time.RFC3339, string(text))
+	return nil
 }
 
 // own 判断是不是主人自己发的、还没发的。
@@ -65,20 +83,30 @@ func (m gmailMessage) own() bool {
 	return slices.Contains(m.LabelIDs, "SENT") || slices.Contains(m.LabelIDs, "DRAFT")
 }
 
+// from 是发件人显示的名字和地址。
+func (m gmailMessage) from() string {
+	for _, entry := range m.Names {
+		if strings.EqualFold(entry.Address, m.Sender) {
+			return entry.Name + " " + m.Sender
+		}
+	}
+	return m.Sender
+}
+
+// meets 判断这一封符不符合条件；doubt 是只差信里的词，而正文还没取来看过。
+func (m gmailMessage) meets(c Conditions) (meets, doubt bool) {
+	if !hasPhrase(m.from(), c.From) || !hasPhrase(m.Subject, c.Subject) {
+		return false, false
+	}
+	worded := hasPhrase(strings.Join([]string{m.from(), m.Subject, m.Snippet, m.PlainText}, "\n"), c.Words)
+	return worded, !worded && m.PlainText == ""
+}
+
 type gmailThread struct {
 	ID       string         `json:"id"`
 	ViewURL  string         `json:"viewUrl"`
-	Messages []gmailMessage `json:"messages"` // 早的在前
-}
-
-// latest 是最近一封别人发来的；都是主人自己发的时 ok 为 false。
-func (t gmailThread) latest() (message gmailMessage, ok bool) {
-	for _, message := range slices.Backward(t.Messages) {
-		if !message.own() {
-			return message, true
-		}
-	}
-	return gmailMessage{}, false
+	Count    int            `json:"messageCount"` // 一共几封
+	Messages []gmailMessage `json:"messages"`     // 早的在前
 }
 
 type gmailAnswer struct {
@@ -103,23 +131,36 @@ func (a gmailAnswer) policyOmitted() (count int) {
 }
 
 // Search 实现 Mailbox。谷歌不给看内容的会话，再要一遍只有编号的，能知道来没来新的。
-func (g Gmail) Search(ctx context.Context, person string, conditions Conditions, since time.Time) (Found, error) {
+func (g Gmail) Search(ctx context.Context, person string, conditions Conditions, since time.Time, seen func(id string) bool) (Found, error) {
 	query := conditions.gmailQuery(since)
 	threads, omitted, err := g.list(ctx, person, query, "")
 	if err != nil {
 		return Found{}, err
 	}
+	type dated struct {
+		letter Letter
+		at     time.Time
+	}
 	var found Found
+	var letters []dated
 	shown := map[string]bool{}
 	for _, thread := range threads {
 		shown[thread.ID] = true
-		entry := Thread{ID: thread.ID, URL: gmailLink(thread.ViewURL)}
-		message, received := thread.latest()
-		if !received && len(thread.Messages) > 0 {
-			message, entry.Own = thread.Messages[len(thread.Messages)-1], true
+		matched, others, err := g.pick(ctx, person, conditions, thread, since, seen)
+		if err != nil {
+			return Found{}, err
 		}
-		entry.Sender, entry.Subject, entry.Snippet = message.Sender, message.Subject, message.Snippet
-		found.Threads = append(found.Threads, entry)
+		for _, message := range slices.Backward(matched) {
+			letters = append(letters, dated{at: message.Date.Time, letter: Letter{ID: message.ID, Thread: thread.ID, Sender: message.Sender, Subject: message.Subject, Snippet: message.Snippet,
+				URL: cmp.Or(gmailLink(message.ViewURL), gmailLink(thread.ViewURL))}})
+		}
+		for _, message := range others {
+			found.Others = append(found.Others, message.ID)
+		}
+	}
+	slices.SortStableFunc(letters, func(a, b dated) int { return b.at.Compare(a.at) })
+	for _, entry := range letters {
+		found.Letters = append(found.Letters, entry.letter)
 	}
 	if omitted == 0 {
 		return found, nil
@@ -135,6 +176,53 @@ func (g Gmail) Search(ctx context.Context, person string, conditions Conditions,
 	}
 	found.Hidden = len(found.Withheld) == 0
 	return found, nil
+}
+
+// pick 在一个会话里挑出没见过的、符合条件的几封（matched），别的没见过的是 others；早的在前。
+//
+// 谷歌只说哪个会话里有符合的，不说是哪一封。会话里只有一封的就是它；有几封的在这里一封封核对，标题、开头看不出有没有要的词时取来正文。
+// 一封都对不上的（词在附件名里、谷歌认词的办法和这里不一样），当成最近的那一封。
+func (g Gmail) pick(ctx context.Context, person string, conditions Conditions, thread gmailThread, since time.Time, seen func(id string) bool) (matched, others []gmailMessage, err error) {
+	if thread.Count > len(thread.Messages) && len(thread.Messages) >= gmailSubset {
+		whole, err := g.read(ctx, person, thread.ID, "MINIMAL")
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(whole.Messages) > len(thread.Messages) {
+			thread.Messages = whole.Messages
+		}
+	}
+	messages := thread.Messages
+	var fresh []int
+	for i, message := range messages {
+		// 会话里早就有的不算新来的；最后一封不看日期：日期是寄信的那边写的，会写错
+		if !message.own() && !seen(message.ID) && (i == len(messages)-1 || !message.Date.Before(since)) {
+			fresh = append(fresh, i)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil, nil, nil
+	}
+	if len(messages) > 1 && slices.ContainsFunc(fresh, func(i int) bool { _, doubt := messages[i].meets(conditions); return doubt }) {
+		whole, err := g.read(ctx, person, thread.ID, "PLAIN_TEXT")
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, read := range whole.Messages {
+			if i := slices.IndexFunc(messages, func(message gmailMessage) bool { return message.ID == read.ID }); i >= 0 {
+				messages[i].PlainText = read.PlainText
+			}
+		}
+	}
+	explained := slices.ContainsFunc(messages, func(message gmailMessage) bool { meets, _ := message.meets(conditions); return meets })
+	for at, i := range fresh {
+		if meets, _ := messages[i].meets(conditions); meets || !explained && at == len(fresh)-1 {
+			matched = append(matched, messages[i])
+		} else {
+			others = append(others, messages[i])
+		}
+	}
+	return matched, others, nil
 }
 
 // list 一页页取完（最多 gmailPages 页），omitted 是不给看的有几个。
@@ -153,8 +241,8 @@ func (g Gmail) list(ctx context.Context, person, query, view string) (threads []
 			return nil, 0, err
 		}
 		for _, thread := range answer.Threads {
-			if thread.ID == "" {
-				return nil, 0, errors.New("谷歌邮箱的回答里有没写编号的会话（服务改版了？）")
+			if thread.ID == "" || slices.ContainsFunc(thread.Messages, func(message gmailMessage) bool { return message.ID == "" }) {
+				return nil, 0, errors.New("谷歌邮箱的回答里有没写编号的（服务改版了？）")
 			}
 		}
 		threads, omitted, token = append(threads, answer.Threads...), omitted+answer.policyOmitted(), answer.NextPageToken
@@ -166,17 +254,26 @@ func (g Gmail) list(ctx context.Context, person, query, view string) (threads []
 }
 
 // Body 实现 Mailbox。
-func (g Gmail) Body(ctx context.Context, person, threadID string, limit int) (string, error) {
-	var thread gmailThread
-	if err := g.ask(ctx, person, gmailRead, map[string]any{"threadId": threadID, "messageFormat": "PLAIN_TEXT"}, &thread); err != nil {
+func (g Gmail) Body(ctx context.Context, person string, letter Letter, limit int) (string, error) {
+	thread, err := g.read(ctx, person, letter.Thread, "PLAIN_TEXT")
+	if err != nil {
 		return "", err
 	}
-	message, _ := thread.latest()
-	body := strings.TrimSpace(message.PlainText)
+	i := slices.IndexFunc(thread.Messages, func(message gmailMessage) bool { return message.ID == letter.ID })
+	if i < 0 {
+		return "", nil // 刚删掉的
+	}
+	body := strings.TrimSpace(thread.Messages[i].PlainText)
 	if utf8.RuneCountInString(body) > limit {
 		body = string([]rune(body)[:limit]) + "…"
 	}
 	return body, nil
+}
+
+// read 读一整个会话。
+func (g Gmail) read(ctx context.Context, person, thread, format string) (whole gmailThread, err error) {
+	err = g.ask(ctx, person, gmailRead, map[string]any{"threadId": thread, "messageFormat": format}, &whole)
+	return whole, err
 }
 
 func (g Gmail) ask(ctx context.Context, person, tool string, arguments map[string]any, into any) error {
