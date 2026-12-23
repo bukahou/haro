@@ -419,6 +419,7 @@ label.match-option { cursor: pointer; }
   .chat { grid-template-columns: 1fr; }
   .msgs { padding: 16px 14px 10px; }
   .card-acts .btn.sm { height: 40px; padding: 0 16px; } /* 手指点得准 */
+  .outreach .card-acts > .plain:first-child { margin-left: -16px; }
   .route-choice .chip { height: 40px; border-radius: 20px; }
   .me-msg { max-width: 86%; }
   /* Markdown 表格：手机上每一行拆成一张卡片，格子前面写那一列的标题（data-th） */
@@ -430,10 +431,11 @@ label.match-option { cursor: pointer; }
   .ai-msg table.cardify td::before { content: attr(data-th); color: var(--muted); text-align: left; flex: none; max-width: 45%; }
 }
 
-/* haro 找你的：主对话里的一张卡片、「找你的」那一页的一条；从那一页点到对话里时，焦点落在它上面 */
+/* haro 找你的：主对话里的一张卡片、「找你的」那一页的一条；从那一页点到对话里时，标出是哪一条（data-arrived） */
 .outreach .said { white-space: pre-wrap; line-height: 1.7; }
 .outreach:focus { outline: none; }
-.msgs .outreach:focus { box-shadow: 0 0 0 2px var(--accent-ink); }
+.outreach:focus-visible, .outreach[data-arrived]:focus { box-shadow: 0 0 0 2px var(--accent-ink); }
+.outreach .card-acts > .plain:first-child { margin-left: -12px; } /* 只有这一个时字和上面对齐 */
 .outreach-list { display: flex; flex-direction: column; gap: 10px; }
 .outreach-list .res-card { max-width: none; }
 .aside-bar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px; background: var(--bg); }

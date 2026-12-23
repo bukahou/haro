@@ -95,7 +95,7 @@ function OutreachPanel() {
                 ))}
               </div>
             )}
-            {!rest.length && !open.length && (
+            {!rest.length && (view === "unseen" || !open.length) && (
               <div className="mt-3">
                 <Empty icon={BellRing}>{t(view === "unseen" ? "emptyUnseen" : "empty")}</Empty>
               </div>

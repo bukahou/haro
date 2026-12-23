@@ -297,7 +297,8 @@ function Answer({ turn, conversationId, busy, explained, live, revisable, offere
   if (draftOf(live) && live) return <RevisedBlocks turn={turn} live={live} conversationId={conversationId} />;
   const { reply: blocks, ending_note: endingNote } = old ?? turn;
   const reply = blocks.filter((block) => !(block.placeholder && endingNote)); // 没有回答时系统补的那句，和 ending_note 说的是同一件事
-  const replyText = reply.filter((block) => block.type === "text" && !block.placeholder).map((block) => answerTextOf(block).text).filter(Boolean).join("\n\n");
+  const reached = reply.some((block) => block.type === "outreach"); // haro 来找你的：是一张卡片，下面不给「复制」
+  const replyText = reached ? "" : reply.filter((block) => block.type === "text" && !block.placeholder).map((block) => answerTextOf(block).text).filter(Boolean).join("\n\n");
   const tierLabel = (old ?? turn).tier_label;
   return (
     <>

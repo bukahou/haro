@@ -56,7 +56,8 @@ test("没答完：写说明；系统补的那句不再写一遍，也不给复�
 test("haro 来找你的那一轮：说的话画在卡片里、只有一遍，从「找你的」点过来找得到这一轮；不写 outreach 的服务端照旧是一段话", () => {
   const reply: ReplyBlock[] = [{ type: "outreach", outreach: outreachOf("o1") }, { type: "text", text: "十点看牙医" }];
   const page = html(reply, { said: "", seq: 7 });
-  assert.match(wordsOf(page), /^提醒 新的 .*十点看牙医 看日程/);
+  assert.match(wordsOf(page), /^提醒 新的 .*十点看牙医 看日程$/);
+  assert.ok(!page.includes("复制"));
   assert.equal(page.split("十点看牙医").length, 2);
   assert.match(page, /id="turn-7"/);
   assert.ok(!html(reply.slice(1), { said: "", seq: 7 }).includes("turn-7"));

@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { deleteConversation, restoreConversation } from "@/api/generated/conversations/conversations";
-import type { Conversation, Turn } from "@/api/generated/model";
+import type { Conversation, Outreach, Turn } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
 import { openDialog, showToast } from "@/components/overlay";
 import { seqOfAnchor } from "@/components/outreach/target";
@@ -92,14 +92,25 @@ function ThreadHead({ conversation, conversationId }: { conversation: Conversati
 const catchUpEveryMillis = 15_000;
 const answeringEveryMillis = 4000;
 
-// 有要紧的提醒正等着主人应：过一会儿会变（说了第二遍、标成没确认），前面几轮也要重新读
-const awaitsAnswer = (turns: Turn[]) => turns.some((turn) => turn.reply.some((block) => block.outreach?.answer === "waiting"));
+const lastSeqOf = (turns: Turn[] | undefined) => turns?.at(-1)?.seq ?? 0;
+const hasOutreach = (turns: Turn[], is: (outreach: Outreach) => boolean) => turns.some((turn) => turn.reply.some((block) => !!block.outreach && is(block.outreach)));
+
+// lookForNew 补上别处新说的几轮。前面几轮里要紧的提醒也会变，这时连它们一起重新读：正等着主人应的（过一会儿说第二遍、标成没确认）；
+// 还没人应、又有了新的一轮的（他在家里说话了，多半就应过了）
+async function lookForNew(conversationId: string) {
+  const { catchUp, reread } = useChat.getState();
+  const held = () => useChat.getState().threads[conversationId]?.turns;
+  const before = held() ?? [];
+  if (hasOutreach(before, (outreach) => outreach.answer === "waiting")) return reread(conversationId);
+  await catchUp(conversationId);
+  if (lastSeqOf(held()) !== lastSeqOf(before) && hasOutreach(before, (outreach) => outreach.can_acknowledge)) await reread(conversationId);
+}
 
 export function Thread({ conversationId }: { conversationId: string }) {
   const t = useTranslations("chat");
   const conversation = useConversations((state) => state.list?.find((item) => item.conversation_id === conversationId));
   const state = useChat((store) => store.threads[conversationId]);
-  const { load, openAt, loadOlder, catchUp, reread, send, retry, stop, dismiss, takeBack, dismissReturned, follow, pickNextTier } = useChat.getState();
+  const { load, openAt, loadOlder, reread, send, retry, stop, dismiss, takeBack, dismissReturned, follow, pickNextTier } = useChat.getState();
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true); // 在底部时，新内容进来跟着滚到底
   const olderAnchor = useRef<number | null>(null);
@@ -129,13 +140,12 @@ export function Thread({ conversationId }: { conversationId: string }) {
     const timer = setInterval(
       () => {
         const current = useChat.getState().threads[conversationId];
-        if (document.visibilityState !== "visible" || current?.live?.answering || current?.aside) return;
-        void (awaitsAnswer(current?.turns ?? []) ? reread : catchUp)(conversationId);
+        if (document.visibilityState === "visible" && !current?.live?.answering && !current?.aside) void lookForNew(conversationId);
       },
       answeringElsewhere ? answeringEveryMillis : catchUpEveryMillis,
     );
     return () => clearInterval(timer);
-  }, [conversationId, answeringElsewhere, catchUp, reread]);
+  }, [conversationId, answeringElsewhere]);
 
   const turns = state?.turns;
   const live = state?.live ?? null;
@@ -153,7 +163,8 @@ export function Thread({ conversationId }: { conversationId: string }) {
     if (turns?.length && (card || seqOfAnchor(window.location.hash) === null)) cameForCard.current = false; // 那一轮不在最新的一页里：等读到再翻
     if (card) {
       card.scrollIntoView({ block: "center" });
-      card.focus({ preventScroll: true }); // 标出是哪一条
+      card.dataset.arrived = ""; // 标出是哪一条
+      card.focus({ preventScroll: true });
       pinned.current = false;
     } else if (pinned.current) {
       element.scrollTop = element.scrollHeight;

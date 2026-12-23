@@ -52,7 +52,7 @@ function QuietHoursCard({ quiet }: { quiet: OutreachQuietHours }) {
         className="stack"
         onSubmit={(event) => {
           event.preventDefault();
-          if (dirty && start && end) void save({ start, end });
+          if (dirty && start && end) void save({ ...(start !== quiet.start && { start }), ...(end !== quiet.end && { end }) }); // 只交改了的那一头
         }}
       >
         <div className="between">
@@ -64,7 +64,7 @@ function QuietHoursCard({ quiet }: { quiet: OutreachQuietHours }) {
         </div>
         {quiet.enabled && (
           <>
-            <div className="hstack" style={{ alignItems: "flex-start" }}>
+            <div className="grid grid-cols-2 gap-3">
               <Field label={t("from")} error={problems["/quiet_hours/start"]}>
                 <input className="input num" type="time" value={start} onChange={(event) => setDraft({ ...draft, start: event.target.value })} />
               </Field>
@@ -108,7 +108,7 @@ function KindCard({ kind }: { kind: OutreachKindSetting }) {
   return (
     <Card>
       <fieldset className="route-choice stack" style={{ gap: 10 }} aria-busy={busy}>
-        <legend className="b">{kind.label}</legend>
+        <legend className="b mb-2">{kind.label}</legend>
         <div className="wrap">
           {kind.options.map((option) => (
             <label key={option.route} className={clsx("chip", option.route === route && "on")}>

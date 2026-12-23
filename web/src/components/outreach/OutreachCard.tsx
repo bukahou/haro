@@ -4,7 +4,7 @@
 // 名字、状态、能不能点「知道了」都照服务端给的；不认识的种类、状态照样显示，不认识要去的地方就没有那个按钮。
 import { AlarmClock, Bell, FlaskConical, ListTodo, type LucideIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import type { Outreach } from "@/api/generated/model";
 import { Button, Spinner, Tag, type TagTone } from "@/components/ui";
@@ -22,7 +22,7 @@ interface OutreachCardProps {
   text: string;
   seq?: number; // 主对话里的第几轮
   listed?: boolean; // 在「找你的」那一页：给「在对话里看」
-  leaveTo?: string; // 卡片没了（应过以后不在最上面了）、焦点又在它里面时，焦点放到哪（元素的 id）
+  leaveTo?: string; // 应过以后这张卡片就不在这里了的（最上面那几条）：焦点放到哪（元素的 id）
 }
 
 export function OutreachCard({ outreach: given, text, seq, listed, leaveTo }: OutreachCardProps) {
@@ -35,15 +35,12 @@ export function OutreachCard({ outreach: given, text, seq, listed, leaveTo }: Ou
   const [isNew] = useState(!outreach.seen); // 这次打开以前没看过的：看的时候一直标着，下次来就没有了
   const box = useRef<HTMLDivElement>(null);
   useSeen(box, outreach);
-  useLayoutEffect(() => {
-    const card = box.current;
-    return () => {
-      if (leaveTo && card?.contains(document.activeElement)) document.getElementById(leaveTo)?.focus({ preventScroll: true });
-    };
-  }, [leaveTo]);
   const acknowledge = async () => {
     await useOutreach.getState().acknowledge(id);
-    if (document.activeElement === document.body) box.current?.focus({ preventScroll: true }); // 按钮没了
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      (box.current ?? document.getElementById(leaveTo ?? ""))?.focus({ preventScroll: true }); // 按钮没了：焦点留在这张卡片上，卡片也不在这里了就放到清单上
+    });
   };
   const Icon = kindIcons[outreach.kind] ?? Bell;
   const opening = openingOf(outreach.target);
