@@ -20,10 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.36.0
+ * OpenAPI spec version: 0.37.0
  */
 
 export type OverviewMemory = {
+  /** haro 自己新记的、还没看过的有几条（0.37.0） */
+  unseen: number;
   background_items: number;
   resident: number;
   notes: number;

@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.36.0
+ * OpenAPI spec version: 0.37.0
  */
 import type {
   AnswerTierList,
@@ -33,6 +33,7 @@ import type {
   ConversationCreate,
   ConversationUpdate,
   DecideConfirmationParams,
+  DeletedConversations,
   FoundTurn,
   ListAnswerTiersParams,
   ListTurnVersionsParams,
@@ -43,7 +44,9 @@ import type {
   SearchTurnsParams,
   SendMessageParams,
   TurnPage,
-  TurnVersions
+  TurnVersions,
+  TurnsRemembered,
+  TurnsRememberedResult
 } from '../model';
 
 import { apiRequest } from '../../request';
@@ -90,6 +93,17 @@ export const listAnswerTiers = (
       );
     }
   /**
+ * @summary 删掉了、还能恢复的对话（0.37.0）；恢复用 restoreConversation
+ */
+export const listDeletedConversations = (
+
+ ) => {
+      return apiRequest<DeletedConversations>(
+      {url: `/api/v1/conversations/deleted`, method: 'GET'
+    },
+      );
+    }
+  /**
  * 只填要改的。换档只影响之后说的话，已经答好的不动。
  * 出错：不是管理员选难题 403（`forbidden`）；难题现在没开 409（`hard_unavailable`）；语音那条固定日常，不能改，409（`conflict`）。
  * 难题到了上限也选得了（下个月就能用），说话时才拦。
@@ -107,7 +121,9 @@ export const updateConversation = (
       );
     }
   /**
- * @summary 删除（软删除，能恢复；语音那条不能删）
+ * 0.37.0 起：满 30 天彻底删（连里面的图片），之后 restoreConversation 回 404。从这条对话整理的背景跟着看不到，恢复了又回来；
+ * 你改过的、别的对话也提到过的留着。从里面记住的事不受影响。
+ * @summary 删除（能恢复；语音那条不能删）
  */
 export const deleteConversation = (
     conversationId: string,
@@ -118,7 +134,7 @@ export const deleteConversation = (
       );
     }
   /**
- * @summary 恢复删了的对话
+ * @summary 恢复删了的对话（满 30 天的已经彻底删了，回 404，0.37.0）
  */
 export const restoreConversation = (
     conversationId: string,
@@ -202,6 +218,23 @@ export const retryConfirmation = (
  ) => {
       return apiRequest<ConfirmationCard>(
       {url: `/api/v1/conversations/${conversationId}/confirmations/${actionId}/retry`, method: 'POST'
+    },
+      );
+    }
+  /**
+ * `remember` = false：不再从这几轮里记东西，以后在别的对话里也想不起来；已经从里面记下的一起去掉（在 getMemory 的 `removed` 里，能找回），
+ * 原来就记着、在里面改过的改回去。这条对话里接着聊还看得到，聊长了压缩时跳过它们。
+ * `remember` = true：改回来。之前去掉的不会自己回来，要的话在记忆页找回。同样的请求发两次，结果一样。
+ * @summary 这几轮别记进记忆，或者又能记了（0.37.0）；对话还在，照样看得到、接得下去
+ */
+export const setTurnsRemembered = (
+    conversationId: string,
+    turnsRemembered: TurnsRemembered,
+ ) => {
+      return apiRequest<TurnsRememberedResult>(
+      {url: `/api/v1/conversations/${conversationId}/remembering`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: turnsRemembered
     },
       );
     }
@@ -315,6 +348,7 @@ export const searchTurns = (
   export type ListConversationsResult = NonNullable<Awaited<ReturnType<typeof listConversations>>>
 export type CreateConversationResult = NonNullable<Awaited<ReturnType<typeof createConversation>>>
 export type ListAnswerTiersResult = NonNullable<Awaited<ReturnType<typeof listAnswerTiers>>>
+export type ListDeletedConversationsResult = NonNullable<Awaited<ReturnType<typeof listDeletedConversations>>>
 export type UpdateConversationResult = NonNullable<Awaited<ReturnType<typeof updateConversation>>>
 export type DeleteConversationResult = NonNullable<Awaited<ReturnType<typeof deleteConversation>>>
 export type RestoreConversationResult = NonNullable<Awaited<ReturnType<typeof restoreConversation>>>
@@ -322,6 +356,7 @@ export type ListTurnsResult = NonNullable<Awaited<ReturnType<typeof listTurns>>>
 export type SendMessageResult = NonNullable<Awaited<ReturnType<typeof sendMessage>>>
 export type DecideConfirmationResult = NonNullable<Awaited<ReturnType<typeof decideConfirmation>>>
 export type RetryConfirmationResult = NonNullable<Awaited<ReturnType<typeof retryConfirmation>>>
+export type SetTurnsRememberedResult = NonNullable<Awaited<ReturnType<typeof setTurnsRemembered>>>
 export type RegenerateTurnResult = NonNullable<Awaited<ReturnType<typeof regenerateTurn>>>
 export type ContinueTurnResult = NonNullable<Awaited<ReturnType<typeof continueTurn>>>
 export type ListTurnVersionsResult = NonNullable<Awaited<ReturnType<typeof listTurnVersions>>>

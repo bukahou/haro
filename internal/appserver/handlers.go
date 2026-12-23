@@ -18,6 +18,7 @@ import (
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/memoryimport"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/research"
@@ -180,6 +181,9 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 	if s.opts.Watches != nil {
 		config.Limits.WatchesMax, config.Limits.WatchMaxDays = new(watches.MaxPerPerson), new(watches.MaxDays)
 	}
+	if s.opts.MemoryImports != nil {
+		config.Limits.MemoryImportMaxChars, config.Limits.MemoryImportKeepDays = new(maxMessageRunes), new(int(memoryimport.KeepFor/(24*time.Hour)))
+	}
 	if s.opts.FixedCosts != nil {
 		config.Limits.FixedCostsMax = new(expenses.MaxFixedCosts)
 	}
@@ -295,6 +299,18 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 			return s.internalError(ctx, "数记忆", err), nil
 		}
 		overview.Memory.Resident, overview.Memory.Notes = resident, notes
+	}
+	if s.opts.Backstory != nil {
+		view, _, err := s.opts.Backstory.View(ctx, account.OwnerPerson)
+		if err != nil {
+			return s.internalError(ctx, "数背景记录", err), nil
+		}
+		overview.Memory.BackgroundItems = len(view.Items)
+	}
+	if s.opts.MemoryBook != nil {
+		if overview.Memory.Unseen, err = s.opts.MemoryBook.Unseen(ctx, account.OwnerPerson); err != nil {
+			return s.internalError(ctx, "数新记的", err), nil
+		}
 	}
 	if s.opts.Research != nil {
 		running, err := s.opts.Research.Running(ctx, account.OwnerPerson)

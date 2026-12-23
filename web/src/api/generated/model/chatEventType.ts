@@ -20,11 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.36.0
+ * OpenAPI spec version: 0.37.0
  */
 
 /**
- * started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt（按发生的顺序）→ sources → done 或 failed。
+ * started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt / memory（按发生的顺序）→ sources → done 或 failed。
+ * memory 只给在地址里写了 `blocks=memory` 的（0.37.0）：记忆页的入口。
  * receipt 只给在地址里写了 `blocks=receipt` 的（0.32.0）：刚交上去，还在读；读好了不再发事件，照 `ReceiptCard` 说的再取。
  * sources 只给在地址里写了 `blocks=sources` 的，没有资料可列时没有。
  * thinking 只给在地址里写了 `blocks=thinking` 的（0.31.0）：正在想，还没开始写；每隔几秒一次，来了别的事件就是想完了
@@ -45,4 +46,5 @@ export const ChatEventType = {
   done: 'done',
   failed: 'failed',
   receipt: 'receipt',
+  memory: 'memory',
 } as const;

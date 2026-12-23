@@ -29,9 +29,13 @@ func TestBuiltinDefinitions(t *testing.T) {
 		agents.ResearchReview:  {agents.ModeSubtask, agents.TierBase, "research"}, // 审查和调查记在一起，受每天的调查额度管；用哪档由配置换
 		agents.Title:           {agents.ModeSubtask, agents.TierBase, "summary"},  // 起标题也是压缩对话，记在「对话摘要」里
 		agents.Backstory:       {agents.ModeSubtask, agents.TierBase, "summary"},  // 背景记录池也是压缩对话
-		agents.Hard:            {agents.ModeHandoff, agents.TierHard, "chat"},     // 花费另按「哪一档」合计
-		agents.Receipt:         {agents.ModeSubtask, agents.TierBase, "vision"},   // 记账是看图
-		agents.ReceiptMatch:    {agents.ModeSubtask, agents.TierBase, "vision"},   // 读小票的一部分
+		agents.MemorySort:      {agents.ModeSubtask, agents.TierBase, "summary"},
+		agents.MemoryCombine:   {agents.ModeSubtask, agents.TierBase, "summary"},
+		agents.MemoryImport:    {agents.ModeSubtask, agents.TierBase, "summary"},
+		agents.MemoryCompare:   {agents.ModeSubtask, agents.TierBase, "summary"},
+		agents.Hard:            {agents.ModeHandoff, agents.TierHard, "chat"},   // 花费另按「哪一档」合计
+		agents.Receipt:         {agents.ModeSubtask, agents.TierBase, "vision"}, // 记账是看图
+		agents.ReceiptMatch:    {agents.ModeSubtask, agents.TierBase, "vision"}, // 读小票的一部分
 		agents.ResearchCareful: {agents.ModeSubtask, agents.TierBase, "research"},
 		agents.ResearchWriter:  {agents.ModeSubtask, agents.TierHard, "research"}, // 花费另按「哪一档」合计
 		agents.Watch:           {agents.ModeSubtask, agents.TierBase, "watch"},    // 单独一类，每天有上限

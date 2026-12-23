@@ -108,7 +108,7 @@ func TestConfirmationsFollowThreadsAndPeople(t *testing.T) {
 	if err := store.DeleteThread(t.Context(), "主人", "t1", now); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.RestoreThread(t.Context(), "主人", "t1"); err != nil {
+	if err := store.RestoreThread(t.Context(), "主人", "t1", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := mustLoad(t, store, "主人", "t1", "act_1"); got.State != brain.ConfirmationCancelled || got.Reason != brain.ReasonThreadDeleted {

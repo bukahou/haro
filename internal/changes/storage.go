@@ -204,6 +204,20 @@ func CreatedState(ctx context.Context, db sqliteschema.Querier, itemType, id str
 	return json.RawMessage(state.String), nil
 }
 
+// EarlierStates 是一样东西每次改动之前的样子，新的在前；还没有它、内容清掉了的不在里面，撤销、找回之前的也不在（那是主人不要了的样子）。db 同 CreatedState。
+func EarlierStates(ctx context.Context, db sqliteschema.Querier, itemType, id string) ([]json.RawMessage, error) {
+	states, err := sqliteschema.Strings(ctx, db, `SELECT i.before_state FROM change_items i JOIN changes c ON c.id = i.change_id
+		WHERE i.item_type = ? AND i.item_id = ? AND i.before_state IS NOT NULL AND c.undoes = '' ORDER BY c.seq DESC`, itemType, id)
+	if err != nil {
+		return nil, fmt.Errorf("读以前的样子: %w", err)
+	}
+	earlier := make([]json.RawMessage, 0, len(states))
+	for _, state := range states {
+		earlier = append(earlier, json.RawMessage(state))
+	}
+	return earlier, nil
+}
+
 // lastWasUndoOf 判断最近动到这一条的那次改动是不是在撤销 id 那一次（撤销以后又找回、再撤销……的，顺着往回找）。
 func lastWasUndoOf(ctx context.Context, tx *sql.Tx, item Item, id string) (bool, error) {
 	var undoes string

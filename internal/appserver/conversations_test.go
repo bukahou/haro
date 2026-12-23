@@ -32,6 +32,7 @@ import (
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/realtimeproto"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/speech"
 )
 
@@ -114,7 +115,7 @@ func newChatFixtureTiered(t *testing.T, model brain.ChatModel, tools brain.Toolb
 		t.Fatal(err)
 	}
 	book.ShowPicturesFrom(images)
-	service := chat.NewService(ctx, chat.Options{Store: conversations, Images: images, Logger: quietLogger,
+	service := chat.NewService(ctx, chat.Options{Store: conversations, Retention: retention.NewWindow(30*24*time.Hour, 0, time.Now), Images: images, Logger: quietLogger,
 		Titler:  chat.AgentTitler{Agent: brain.Agent{Name: "起标题", Model: titleModel{}}},
 		Actions: book, Tiers: tiers,
 		Sessions: func(speaker chat.Speaker, thread conversationstore.Thread, activity brain.ActivityObserver) chat.TextSession {

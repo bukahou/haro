@@ -12,6 +12,7 @@ import (
 
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/quiethours"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -38,6 +39,8 @@ type Options struct {
 	Location *time.Location  // 「今天」按哪个时区；nil = time.Local
 	Now      func() time.Time
 	Logger   *slog.Logger
+	// Retention 是删掉的留多久再彻底删（Purge 的调用方也按它算）；nil = 一直留着
+	Retention *retention.Window
 }
 
 // NewService 建要办的。
@@ -51,7 +54,7 @@ func NewService(store *Store, opts Options) *Service {
 	}
 	return &Service{store: store, phrases: opts.Phrases, nagTimes: slices.Sorted(slices.Values(opts.NagTimes)), quiet: opts.Quiet,
 		location: cmp.Or(opts.Location, time.Local), now: now, logger: opts.Logger.With("component", "todos"),
-		log: changes.NewLog(store.db, now, []changes.Kind{changes.KindTodo}, changes.Register(todoItem, changes.Subject[todoState](todoSubject{now})))}
+		log: changes.NewLog(store.db, now, []changes.Kind{changes.KindTodo}, changes.Register(todoItem, changes.Subject[todoState](todoSubject{now, opts.Retention})))}
 }
 
 // Location 是「今天」按哪个时区算。
@@ -423,6 +426,19 @@ func (s *Service) Delete(ctx context.Context, person string, id int64) (Todo, er
 		return Todo{}, err
 	}
 	return s.Current(todo), nil
+}
+
+// Purge 彻底删掉 before 或更早删的，连同改动记录里存着的内容；找不回来。返回删了几件。
+func (s *Service) Purge(ctx context.Context, before time.Time) (int64, error) {
+	return s.store.purge(ctx, before)
+}
+
+// Full 数 before 或更早删的有几件、最早是什么时候删的；WaitedToPurge 数第一次彻底删之前等了多久（自己等自己的，见 retention.WaitedFor）。
+func (s *Service) Full(ctx context.Context, before time.Time) (retention.Full, error) {
+	return retention.CountFull(ctx, s.store.db, "todos", "deleted_at", before)
+}
+func (s *Service) WaitedToPurge(ctx context.Context, now time.Time) (time.Duration, error) {
+	return retention.WaitedFor(ctx, s.store.db, "todos", now)
 }
 
 // ErasePerson 删掉这个人的全部要办的（彻底删账号时用）。

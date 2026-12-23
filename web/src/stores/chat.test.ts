@@ -205,7 +205,7 @@ const open = (...held: Turn[]) => {
 
 test("改动的卡片：读记录、收事件流时都有，重复的事件不出两张；答完以后，前面说同一样东西的卡片也换成现在的样子", async () => {
   await open(turnOf(1, "记一条", [changeBlock("c1", "current")]));
-  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach"); // 要办的、盯着的、固定支出的卡片，出处要另外写明才给
+  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory"); // 要办的、盯着的、固定支出的卡片，出处要另外写明才给
   const before = useChanges.getState().touched;
   let duringStream: string[] = [];
   onMessage = (response) => {
@@ -217,11 +217,27 @@ test("改动的卡片：读记录、收事件流时都有，重复的事件不�
   await useChat.getState().send(conversationId, said);
   stop();
   assert.deepEqual(duringStream, ["tool", "change"]);
-  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=thinking"]); // 流里另认「正在想」
+  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=thinking"]); // 流里另认「正在想」
   assert.ok(useChanges.getState().touched > before); // 开着的日历、账目那几页据此重新读
   assert.equal(live(), null);
   assert.deepEqual(turns().map((turn) => turn.reply[0].change?.change_id), ["c1", "c2"]);
   assert.equal(useChanges.getState().known.c1.change.state, "changed");
+});
+
+test("说了「刚才那段别记」：前面几轮也标上；读到记录以后先收起正在答的那份再重新读，同一轮不会摆两份", async () => {
+  const remembering = (remember: boolean) => ({ remember, label: remember ? null : "这一轮没记", action_label: remember ? "别记这一轮" : "可以记" });
+  await open({ ...turnOf(1, "说漏了嘴"), remembering: remembering(true) });
+  onMessage = (response) => {
+    stored = [{ ...turnOf(1, "说漏了嘴"), remembering: remembering(false) }, { ...turnOf(2, said), remembering: remembering(false) }];
+    stream(response, [{ type: "text", text: "好" }, { type: "done", status: "completed" }]);
+  };
+  const reads: boolean[] = []; // 每一次读最新的一页时，正在答的那份还在不在
+  const stop = useChat.subscribe(() => asked.length > reads.length && reads.push(live() !== null));
+  await useChat.getState().send(conversationId, said);
+  stop();
+  assert.deepEqual(turns().map((turn) => turn.remembering?.remember), [false, false]);
+  assert.equal(live(), null);
+  assert.equal(reads.at(-1), false);
 });
 
 test("点了确认：那张卡片在往前翻出来的一页里，也重新取", async () => {
@@ -235,7 +251,7 @@ test("点了确认：那张卡片在往前翻出来的一页里，也重新取",
   const before = overviews;
   await useChat.getState().decide(conversationId, "act_1", true);
   await new Promise((resolve) => realSetTimeout(resolve, 20));
-  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=thinking"], true]); // 「等你处理」少了一件
+  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=thinking"], true]); // 「等你处理」少了一件
   assert.deepEqual(Object.keys(useChat.getState().decided).filter((key) => key.startsWith(conversationId)), [cardKey(conversationId, "act_1")]);
   assert.equal(shownCard()?.state, "confirmed");
   assert.equal(live(), null);
@@ -388,7 +404,7 @@ test("重新回答：服务端收下以后才拿掉原来的，新的慢慢出�
   stored = [newAnswer()];
   stream?.write({ type: "done", status: "completed", turn_changed: true });
   assert.deepEqual(await Promise.all([first, second]), [false, false]);
-  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=thinking"]);
+  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=thinking"]);
   assert.deepEqual([live(), replies()], [null, ["新的"]]);
 });
 

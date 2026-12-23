@@ -9,10 +9,10 @@ import { useRef, useState } from "react";
 import type { Outreach } from "@/api/generated/model";
 import { Button, Spinner, Tag, type TagTone } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
+import { useSeen } from "@/lib/useSeen";
 import { useOutreach } from "@/stores/outreach";
 
 import { openingOf, turnAnchor, turnHref } from "./target";
-import { useSeen } from "./useSeen";
 
 const kindIcons: Record<string, LucideIcon> = { reminder: AlarmClock, todo: ListTodo, research: FlaskConical, briefing: Newspaper, watch: Eye, ledger: Receipt };
 const answerTones: Record<string, TagTone> = { waiting: "warn", unconfirmed: "danger", acknowledged: "neutral" };
@@ -34,7 +34,7 @@ export function OutreachCard({ outreach: given, text, seq, listed, leaveTo }: Ou
   const trouble = useOutreach((state) => state.troubles[id]);
   const [isNew] = useState(!outreach.seen); // 这次打开以前没看过的：看的时候一直标着，下次来就没有了
   const box = useRef<HTMLDivElement>(null);
-  useSeen(box, id, outreach.seen);
+  useSeen(box, id, outreach.seen, useOutreach.getState().saw);
   const acknowledge = async () => {
     await useOutreach.getState().acknowledge(id);
     requestAnimationFrame(() => {

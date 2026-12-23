@@ -190,8 +190,9 @@ func TestUpgradeAddsEssential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`ALTER TABLE notes DROP COLUMN essential; ALTER TABLE notes DROP COLUMN updated_at;
-		DELETE FROM goose_db_version WHERE version_id = 4;
+	if _, err := store.db.Exec(`DROP TABLE note_import_items; DROP TABLE note_imports; DROP TABLE note_tidies; DROP INDEX notes_deleted; ALTER TABLE notes DROP COLUMN seen_at; ALTER TABLE notes DROP COLUMN source_at; ALTER TABLE notes DROP COLUMN source_thread;
+		ALTER TABLE notes DROP COLUMN topic; ALTER TABLE notes DROP COLUMN essential; ALTER TABLE notes DROP COLUMN updated_at;
+		DELETE FROM goose_db_version WHERE version_id >= 4;
 		UPDATE change_items SET after_state = json_remove(after_state, '$.judged');`); err != nil {
 		t.Fatal(err)
 	}

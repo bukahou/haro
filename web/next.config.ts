@@ -29,7 +29,14 @@ const securityHeaders = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
 ];
 
+// 合并掉的旧页：地址照样能打开，跳到现在的那一页（自己写的大段在「你」那一组）
+const movedPages = [
+  { source: "/chat/backstory", destination: "/me/memory" },
+  { source: "/me/profile", destination: "/me/memory#you" },
+];
+
 const nextConfig: NextConfig = {
+  redirects: async () => movedPages.map((page) => ({ ...page, permanent: false })),
   headers: async () => [{ source: "/:path*", headers: securityHeaders }],
   output: "standalone", // 镜像里只带运行要的文件（node server.js）
   poweredByHeader: false,

@@ -113,7 +113,7 @@ func TestBackstoryAndNotesOverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conversations.Close() })
-	if err := conversations.ReplaceGenerated(ctx, "主人", []conversationstore.BackstoryItem{{ID: "b1", Text: "最近在学日语", SourceSeq: 3}},
+	if err := conversations.ReplaceGenerated(ctx, "主人", []conversationstore.BackstoryItem{{ID: "b1", Text: "最近在学日语", Sources: []conversationstore.TurnKey{{Seq: 3}}}},
 		nil, nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}

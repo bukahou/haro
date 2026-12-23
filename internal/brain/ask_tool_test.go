@@ -56,3 +56,19 @@ func TestAskToolLetsTheAgentFixItsAnswer(t *testing.T) {
 		})
 	}
 }
+
+// 几次都不对时，交出的错误只写是哪种不对：里面不能有它写的内容（主人粘贴的、说的），错误会进日志。
+func TestAskToolKeepsTheAnswerOutOfTheError(t *testing.T) {
+	spec := brain.ToolSpec{Name: "save", Parameters: brain.ParametersFor[askedNote]()}
+	wrong := braintest.Call("save", map[string]any{"title": "记事", "tags": "公司邮箱的密码是 hunter2"})
+	wrong.ToolCalls[0].ID = "call_1"
+	model := braintest.NewModel(t, wrong, wrong, wrong)
+	_, err := brain.AskTool[askedNote](t.Context(), model, []brain.ChatMessage{{Role: brain.RoleUser, Text: "一条"}}, spec)
+	if !errors.Is(err, brain.ErrUnusableAnswer) || strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "save") {
+		t.Errorf("%v", err)
+	}
+	last := model.Requests()[1].Messages
+	if text := last[len(last)-1].Text; !strings.Contains(text, "tags") {
+		t.Errorf("告诉代理的照样写明哪里不对：%q", text)
+	}
+}

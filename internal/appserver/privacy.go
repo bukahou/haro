@@ -17,6 +17,8 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/memoryimport"
+	"github.com/bukahou/haro/internal/sqliteschema"
 	"github.com/bukahou/haro/internal/watches"
 )
 
@@ -40,27 +42,35 @@ const (
 	RecipientWebSearch  = "web_search"  // 联网搜索、读网页
 	RecipientWeather    = "weather"     // 天气、定位
 	RecipientPublicData = "public_data" // 只下载公开数据（汇率、模型价格表）
-	// RecipientModelRetention 接着云端模型那一段：难题那一档的模型，服务商留多久（配了那一档才有）
+	// RecipientModelRetention 接着云端模型那一段：服务商把发过去的内容留多久
 	RecipientModelRetention = "model_retention"
+	// RecipientHardModel 是难题那一档的模型谁能用（配了那一档才有）
+	RecipientHardModel = "model_hard"
 	// RecipientModelWebSearch 是每天的搜索次数用完以后由云端模型的服务商自己搜（开着才有）
 	RecipientModelWebSearch = "model_web_search"
+	// RecipientNetwork 是 App、网页的流量经过的网络服务（隧道、CDN）：代码里看不出有没有，由部署的设置写明
+	RecipientNetwork = "network"
 )
 
 var recipientKinds = []string{RecipientLogin, RecipientModel, RecipientWebSearch, RecipientWeather, RecipientPublicData,
-	RecipientModelRetention, RecipientModelWebSearch}
+	RecipientModelRetention, RecipientHardModel, RecipientModelWebSearch, RecipientNetwork}
 
 // PrivacyFacts 是隐私政策里照实际设置写的事（由组装服务端的地方按设置给出）。
 type PrivacyFacts struct {
 	Contact string // 联系邮箱；空 = 没设（正文写请联系管理员）
 	// KeepDeletedExpenses 是删掉的账目留多久再彻底删
 	KeepDeletedExpenses time.Duration
-	Recipients          []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
+	// KeepRemoved 是删掉的对话、日程、记忆、背景留多久再彻底删
+	KeepRemoved time.Duration
+	// PurgesTodos：删掉的要办的事也留 KeepRemoved 再彻底删；false = 只是收起来
+	PurgesTodos bool
+	Recipients  []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
 }
 
 // PrivacyRecipient 是一个收到数据的外部服务。
 type PrivacyRecipient struct {
 	Kind  string   // Recipient*
-	Hosts []string // 收到数据的主机名
+	Hosts []string // 收到数据的主机名（RecipientNetwork 的是服务的名字）
 }
 
 type privacySection struct {
@@ -77,7 +87,9 @@ type privacyText struct {
 	ConnectorPreset string            `json:"connector_preset"` // {name}、{scopes}
 	Recipients      map[string]string `json:"recipients"`       // 用途 → 一段说明（{hosts}）
 	RecipientsNone  string            `json:"recipients_none"`
-	Contact         string            `json:"contact"` // {email}
+	TodosKept       string            `json:"todos_kept"`   // {removed_todos}：删掉的要办的事只是收起来
+	TodosPurged     string            `json:"todos_purged"` // {removed_todos}：也留几天再彻底删
+	Contact         string            `json:"contact"`      // {email}
 	ContactMissing  string            `json:"contact_missing"`
 }
 
@@ -123,7 +135,7 @@ func loadPrivacy(appTexts *texts) (*privacyPolicy, error) {
 			return nil, fmt.Errorf("隐私政策：%s 的节和 %s 不一样", code, appTexts.Default)
 		}
 		for name, value := range map[string]string{"title": text.Title, "updated_label": text.UpdatedLabel, "intro": text.Intro, "connector_preset": text.ConnectorPreset,
-			"recipients_none": text.RecipientsNone, "contact": text.Contact, "contact_missing": text.ContactMissing} {
+			"recipients_none": text.RecipientsNone, "todos_kept": text.TodosKept, "todos_purged": text.TodosPurged, "contact": text.Contact, "contact_missing": text.ContactMissing} {
 			if strings.TrimSpace(value) == "" {
 				return nil, fmt.Errorf("隐私政策：%s 缺 %s", code, name)
 			}
@@ -153,10 +165,18 @@ func sectionKeys(sections []privacySection) []string {
 // render 是 language 那一份，填好天数、各常用服务的权限、收到数据的外部服务和联系方式。
 func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *texts) appapi.PrivacyPolicy {
 	text := p.Languages[language]
+	todos := text.TodosKept
+	if facts.PurgesTodos {
+		todos = fill(text.TodosPurged, map[string]string{"removed_keep_days": daysText(facts.KeepRemoved)})
+	}
 	values := map[string]string{
 		"receipt_keep_days":   strconv.Itoa(int(expenses.ReceiptRetention / (24 * time.Hour))),
 		"deletion_grace_days": strconv.Itoa(int(accounts.DeletionGrace / (24 * time.Hour))),
 		"expense_keep_days":   daysText(facts.KeepDeletedExpenses),
+		"removed_keep_days":   daysText(facts.KeepRemoved),
+		"removed_todos":       todos,
+		"import_keep_days":    daysText(memoryimport.KeepFor),
+		"backup_keep_days":    daysText(sqliteschema.MaxBackupAge),
 		"confirmation_days":   daysText(brain.KeepConfirmationContent),
 		"watch_stopped_days":  daysText(watches.KeepStopped),
 		"watch_deleted_days":  daysText(watches.KeepDeleted),

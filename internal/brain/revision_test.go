@@ -182,7 +182,7 @@ func TestRegenerateReplacesTheLastAnswer(t *testing.T) {
 	c.say("第一句")
 	c.say("第二句")
 	before := c.turns()[1]
-	if err := c.store.SaveTurnVector(t.Context(), "主人", 2, "m", "旧", []float32{1}); err != nil {
+	if _, err := c.store.SaveTurnVector(t.Context(), "主人", 2, "m", "旧", []float32{1}); err != nil {
 		t.Fatal(err)
 	}
 	merged, err := c.store.TurnsToMerge(t.Context(), "主人", 0, 10)

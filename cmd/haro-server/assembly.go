@@ -34,6 +34,8 @@ import (
 	"github.com/bukahou/haro/internal/ledgercare"
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/memorybook"
+	"github.com/bukahou/haro/internal/memoryimport"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/outreach"
@@ -42,6 +44,7 @@ import (
 	"github.com/bukahou/haro/internal/readiness"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/research"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/speech"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/telemetry"
@@ -141,6 +144,7 @@ type services struct {
 	embedder      *embedding.Client // 嵌入服务（没设 HARO_EMBEDDING_URL 时为 nil：长期记忆不按意思找）
 	accounts      appAccounts       // App 接口的账号库和管理员（没开时为空）
 	cleanupHold   time.Duration     // 启动后多久才开始按时间清理（系统时间看着不对时不为 0）
+	removed       *retention.Window // 删掉的对话、日程、记忆、背景留多久再彻底删
 }
 
 // connectServices 准备外部服务（语音合成、识别、模型的客户端）和费用的刹车：先有刹车，再接搜索、后台调查。
@@ -216,23 +220,25 @@ func connectServices(ctx context.Context, settings config.ServerSettings, logger
 
 // tooling 是工具，以及每轮补充给模型的情况说明、给终端的提示。
 type tooling struct {
-	toolbox      brain.Toolbox            // 没开工具时为 nil
-	briefers     []brain.Briefer          // 每轮补充给模型的即时情况：现在几号几点、额度提醒、主人家大致在哪、任务板
-	notices      *brain.NoticeHub         // 给终端的提示（后台调查查完了让终端响一声）和服务端自己开口（到点的提醒）
-	expertSearch vision.Search            // 看画面的专家联网查：和主对话的快查同一套搜索与额度；不能查时为 nil
-	memory       *memory.Keeper           // 长期记忆（App 的概览数条数）；没开那组工具时为 nil
-	research     *research.Runner         // 后台调查（App 的概览数进行中的）；没开时为 nil
-	household    *household.Service       // 每个账号的主人资料、家的位置、节假日（大脑、天气、App 都从这里取）
-	places       *weather.OpenMeteoClient // 搜地名（App 设家的位置用）；天气那组工具关着时为 nil
-	calendar     *calendar.Service        // 日历；提醒那组工具关着时为 nil
-	todos        *todos.Service           // 要办的；提醒那组工具关着时为 nil
-	watches      *watches.Service         // 盯着的；那组工具关着时为 nil
-	reminders    *reminders.Scheduler     // 提醒的调度；提醒那组工具关着时为 nil
-	reach        *outreach.Service        // 走哪条路去找主人：提醒、催、调查查完了都经它
-	preferences  *outreach.Settings       // 每个账号怎么找他（安静时段、每一类走哪条路）
-	connectors   *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
-	expenses     *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
-	ledgerCare   *ledgercare.Service      // 记账替主人操心的那几件事；没开记账、没有账号库时为 nil
+	toolbox       brain.Toolbox            // 没开工具时为 nil
+	briefers      []brain.Briefer          // 每轮补充给模型的即时情况：现在几号几点、额度提醒、主人家大致在哪、任务板
+	notices       *brain.NoticeHub         // 给终端的提示（后台调查查完了让终端响一声）和服务端自己开口（到点的提醒）
+	expertSearch  vision.Search            // 看画面的专家联网查：和主对话的快查同一套搜索与额度；不能查时为 nil
+	memory        *memory.Keeper           // 长期记忆（App 的概览数条数）；没开那组工具时为 nil
+	memoryImports notes.ImportStore        // 搬过来的草稿，和记事在同一个库
+	memoryBook    *memorybook.Book         // 「haro 记得的」那一页；没开那组工具、没设对话库时为 nil
+	research      *research.Runner         // 后台调查（App 的概览数进行中的）；没开时为 nil
+	household     *household.Service       // 每个账号的主人资料、家的位置、节假日（大脑、天气、App 都从这里取）
+	places        *weather.OpenMeteoClient // 搜地名（App 设家的位置用）；天气那组工具关着时为 nil
+	calendar      *calendar.Service        // 日历；提醒那组工具关着时为 nil
+	todos         *todos.Service           // 要办的；提醒那组工具关着时为 nil
+	watches       *watches.Service         // 盯着的；那组工具关着时为 nil
+	reminders     *reminders.Scheduler     // 提醒的调度；提醒那组工具关着时为 nil
+	reach         *outreach.Service        // 走哪条路去找主人：提醒、催、调查查完了都经它
+	preferences   *outreach.Settings       // 每个账号怎么找他（安静时段、每一类走哪条路）
+	connectors    *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
+	expenses      *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
+	ledgerCare    *ledgercare.Service      // 记账替主人操心的那几件事；没开记账、没有账号库时为 nil
 	// closed 是库打不开、单独关掉的几块（上面对应的那个字段是 nil）
 	closed []appapi.UnavailableFeature
 	// briefings 是早晚的简报；没有账号库、提醒那组工具关着时为 nil
@@ -274,20 +280,25 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		household := func(person string) bool { // 管理员家的人（别的账号的人带着账号编号；到家里来的访客不算）
 			return accounts.BillingAccountOf(person) == "" && person != brain.VisitorPerson
 		}
-		store, err := notes.Open(ctx, settings.NotesDB, notes.WithHousehold(household))
+		store, err := notes.Open(ctx, settings.NotesDB, notes.WithHousehold(household), notes.WithRetention(deps.removed))
 		if err != nil {
 			return kit, err
 		}
 		shutdown.add("记事库", store.Close)
 		kit.personData = append(kit.personData, accounts.NamedData{Name: dataMemory, Data: store})
 		keeper, stopMemory := startMemory(ctx, settings, store, deps, logger)
-		kit.memory = keeper
+		kit.memory, kit.memoryImports = keeper, store
 		shutdown.add("长期记忆", stopMemory)
-		builtins = append(builtins, tools.MemoryTools(keeper, time.Local, logger))
+		var page tools.MemoryPage
+		if deps.conversations != nil {
+			kit.memoryBook = memorybook.NewBook(memorybook.Options{Notes: keeper, Conversations: deps.conversations, Retention: deps.removed, Logger: logger})
+			page = kit.memoryBook // 背景记录、后台的整理等代理装配好了再接上（assembleBrain）
+		}
+		builtins = append(builtins, tools.MemoryTools(keeper, page, time.Local, logger))
 		kit.briefers = append(kit.briefers, keeper) // 常驻记忆：每轮附在情况说明里
 	}
 	if settings.ToolGroupOn(config.ToolGroupReminders) {
-		kept, err := startReminders(ctx, settings, kit.notices, kit.reach, kit.preferences, logger)
+		kept, err := startReminders(ctx, settings, deps.removed, kit.notices, kit.reach, kit.preferences, logger)
 		if err != nil {
 			return kit, err
 		}
@@ -565,6 +576,9 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 			heldFor(ctx, deps.cleanupHold, func() { components.Conversations.RunConfirmationCleanup(ctx) })
 		})
 	}
+	if deps.conversations != nil {
+		components.Conversations.SkipUnremembered(deps.conversations) // 「刚才那段别记」的几轮不压进摘要
+	}
 	if built.summary != nil { // 滚动摘要：代理「摘要」，按它自己的用途记账
 		components.Conversations.SummarizeWith(*built.summary)
 		components.Conversations.SummarizeTypedWith(*built.summaryTyped)
@@ -585,10 +599,31 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		if err != nil {
 			return brain.Components{}, options, brainExtras{}, err
 		}
+		pool.KeepRemovedFor(deps.removed)
 		shutdown.background("背景记录池", func() { pool.Run(ctx) }) // 正在并的那次随 ctx 停下，等它记完账
+		if kit.memoryBook != nil {
+			kit.memory.UseAutoMemory(pool.AutoMemory)
+			kit.memoryBook.Background = pool
+			kit.memoryBook.Tidier = memorybook.AgentTidier{Sorter: *built.memorySort, Combiner: *built.memoryMerge}
+			shutdown.background("整理记忆", func() { kit.memoryBook.Run(ctx) })
+		}
 		components.Profiles = backstory.WithProfile{Profiles: kit.household, Pool: pool}
 		extras.backstory = pool
 		logger.Info("背景记录池：对话闲下来后并入、每天整理，接在主人资料后面", "idle", idle, "max_runes", backstory.MaxRunes)
+	}
+	if kit.memory != nil {
+		imports, err := memoryimport.NewService(ctx, memoryimport.Options{Store: kit.memoryImports, Keeper: kit.memory, Background: importBackground(extras.backstory),
+			Written: kit.household.Profile, Sorter: memoryimport.AgentSorter{Drafter: *built.memoryImport, Comparer: *built.memoryCheck, Logger: logger},
+			OverBudget: func(err error) bool { return errors.Is(err, spending.ErrOverBudget) }, Logger: logger})
+		if err != nil {
+			return brain.Components{}, options, brainExtras{}, err
+		}
+		shutdown.add("搬过来", imports.Close)
+		shutdown.background("清过期的搬过来的草稿", func() { heldFor(ctx, deps.cleanupHold, func() { imports.Run(ctx) }) })
+		extras.memoryImports = imports
+	}
+	if err := startPurge(ctx, settings, deps, kit, components.Conversations, extras.backstory, logger, shutdown); err != nil {
+		return brain.Components{}, options, brainExtras{}, err
 	}
 	if settings.WakeArbitration > 0 { // 多台终端同时听到唤醒词：只让最合适的那台回答
 		components.WakeArbiter = brain.NewWakeArbiter(settings.WakeArbitration)
@@ -601,6 +636,16 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 type brainExtras struct {
 	title     *brain.Agent
 	backstory *backstory.Service
+	// memoryImports 是搬过来；没开记忆时为 nil
+	memoryImports *memoryimport.Service
+}
+
+// importBackground 是搬过来时一起比对的背景（没有背景记录池时是 nil 接口）。
+func importBackground(pool *backstory.Service) memoryimport.Background {
+	if pool == nil {
+		return nil
+	}
+	return pool
 }
 
 // openConversationStore 打开对话库（没设 HARO_CONVERSATIONS_DB 时为 nil：对话只在内存里）；打不开就不启动（不带着空历史开始）。

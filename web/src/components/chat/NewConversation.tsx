@@ -2,7 +2,7 @@
 
 // 新对话：先只有输入框（像网页版的 Claude）；发出第一句时才在服务端建这条对话，然后地址换成它的编号。选了哪一档也是那时候才告诉服务端。
 // 地址里带着 research 的，第一句接着那个调查问（从「调查」那一页点「接着问」来的）。
-// 无痕 = 不进背景记录池、长期记忆也查不到它（对话本身照常保存）。
+// 无痕 = haro 不记、以后也查不到（对话本身照常保存）。
 import { MessageCircle, VenetianMask } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";

@@ -176,17 +176,20 @@ func (k *Keeper) Brief(person string) brain.Briefing {
 		k.logger.Warn("读常驻记忆失败：这一轮不附", "person", person, "err", err)
 		return brain.Briefing{}
 	}
+	var lines []string
 	with, leftOut, _ := carried(resident)
 	if len(leftOut) > 0 { // 记、改的时候已经告诉过主人；撤销、恢复回来的也可能放不下
 		k.logger.Info("常驻记忆放不下：有几条这一轮没带上", "person", person, "left_out", len(leftOut), "max_runes", residentMaxRunes)
 	}
-	if len(with) == 0 {
-		return brain.Briefing{}
+	if !k.AutoMemory(person) {
+		lines = append(lines, "主人关了自动记：只记、只改他明说让你记、让你改的，不要自己主动记、主动改；别提起这个开关。")
 	}
 	items := make([]string, 0, len(with))
 	for _, note := range with {
 		items = append(items, fmt.Sprintf("%s（#%d）", note.Content, note.ID))
 	}
-	return brain.Briefing{Lines: []string{"一直记着的事（常驻记忆，括号里是编号；用得上时自然地用，不用特意提起）：" +
-		strings.Join(items, "；")}}
+	if len(items) > 0 {
+		lines = append(lines, "一直记着的事（常驻记忆，括号里是编号；用得上时自然地用，不用特意提起）："+strings.Join(items, "；"))
+	}
+	return brain.Briefing{Lines: lines}
 }

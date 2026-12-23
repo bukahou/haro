@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -23,7 +24,7 @@ type Store struct{ db *sql.DB }
 // OpenStore 打开（没有就建）库文件，把要办的表升到最新。path 为空 = 只在内存里。
 func OpenStore(ctx context.Context, path string) (*Store, error) {
 	db, err := sqliteschema.Open(ctx, path, migrationFiles,
-		sqliteschema.Options{VersionTable: versionTable, Shared: []sqliteschema.Schema{changes.Schema}})
+		sqliteschema.Options{VersionTable: versionTable, Shared: []sqliteschema.Schema{changes.Schema, retention.Schema}})
 	if err != nil {
 		return nil, fmt.Errorf("打开要办的数据库 %s: %w", path, err)
 	}
@@ -166,6 +167,27 @@ func (s *Store) recordNag(ctx context.Context, person string, at, spoken time.Ti
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM todo_nags WHERE nag_at < ?`, at.Add(-keepNags).Unix())
 	return err
+}
+
+// purge 彻底删掉 before 或更早删的，连同改动记录里存着的内容。
+func (s *Store) purge(ctx context.Context, before time.Time) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `DELETE FROM todos WHERE deleted_at <= ?`, before.Unix()) // 在用的是 NULL，比不出来，不会删
+	if err != nil {
+		return 0, fmt.Errorf("彻底删要办的: %w", err)
+	}
+	purged, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := changes.ClearGone(ctx, tx, todoItem, "todos"); err != nil {
+		return 0, err
+	}
+	return purged, tx.Commit()
 }
 
 // ErasePerson 删掉这个人的全部要办的（含删了的）、催过的记录和改动记录，彻底删账号时用。

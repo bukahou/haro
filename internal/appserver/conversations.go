@@ -49,6 +49,7 @@ type Chat interface {
 	Search(ctx context.Context, person, query string) ([]conversationstore.FoundTurn, error)
 	Stop(ctx context.Context, person, thread, turnID string) error
 	Threads(ctx context.Context, person string) ([]conversationstore.Thread, error)
+	Deleted(ctx context.Context, person string) ([]chat.DeletedThread, error)
 	Create(ctx context.Context, person string, incognito bool, tier brain.AnswerTier) (conversationstore.Thread, error)
 	// Thread 是一条对话；SetTier 定它以后用哪一档
 	Thread(ctx context.Context, person, thread string) (conversationstore.Thread, error)
@@ -72,6 +73,32 @@ func conversationOf(thread conversationstore.Thread) appapi.Conversation {
 	conversation := appapi.Conversation{Tier: &tier, ConversationId: thread.ID, Kind: appapi.Chat, Incognito: thread.Incognito,
 		Title: optional(thread.Title), LastText: optional(brain.WithoutEmotionTags(thread.LastText)), UpdatedAt: &updated}
 	return conversation
+}
+
+// ListDeletedConversations 实现 appapi.StrictServerInterface。
+func (s *Server) ListDeletedConversations(ctx context.Context, _ appapi.ListDeletedConversationsRequestObject) (appapi.ListDeletedConversationsResponseObject, error) {
+	account, denied := s.me(ctx)
+	if denied != nil {
+		return *denied, nil
+	}
+	if s.opts.Chat == nil {
+		return s.notImplemented(ctx), nil
+	}
+	deleted, err := s.opts.Chat.Deleted(ctx, account.OwnerPerson)
+	if err != nil {
+		return s.internalError(ctx, "读删掉的对话", err), nil
+	}
+	language := s.languageOf(ctx)
+	out := appapi.ListDeletedConversations200JSONResponse{Conversations: []appapi.DeletedConversation{},
+		Note: s.texts.say(language, "memory.removed.note", map[string]string{"count": strconv.Itoa(s.opts.KeepRemovedDays)})}
+	for _, thread := range deleted {
+		one := appapi.DeletedConversation{ConversationId: thread.ID, Title: optional(thread.Title), Incognito: thread.Incognito, DeletedAt: *thread.DeletedAt, RestorableUntil: moment(thread.Until)}
+		if !thread.Until.IsZero() {
+			one.UntilNote = optional(s.texts.say(language, "change.until", map[string]string{"date": s.opts.Phrases.TimeText(language, dayOf(thread.Until), dayOf(thread.Until).AddDate(0, 0, 1), true)}))
+		}
+		out.Conversations = append(out.Conversations, one)
+	}
+	return out, nil
 }
 
 // ListConversations 实现 appapi.StrictServerInterface：语音那条在最前。
@@ -205,8 +232,11 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 		writer.findOutreach(ctx, seqsOf(recorded, func(turn conversationstore.RecordedTurn) int64 { return turn.Seq }))
 	}
 	page := appapi.TurnPage{Turns: []appapi.Turn{}, Answering: s.opts.Chat.Answering(account.OwnerPerson, thread)}
+	remembering := writer.rememberings(ctx, thread)
 	for _, turn := range recorded {
-		page.Turns = append(page.Turns, writer.turn(ctx, thread, turn))
+		written := writer.turn(ctx, thread, turn)
+		written.Remembering = remembering(turn.At)
+		page.Turns = append(page.Turns, written)
 	}
 	if last := len(recorded) - 1; last >= 0 && request.Params.Before == nil && (request.Params.After == nil || len(recorded) < pageSize) {
 		s.offerRevisions(ctx, account.OwnerPerson, thread, recorded[last], &page.Turns[last]) // 这条对话的最后一轮
@@ -336,6 +366,10 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 			if message.Receipt != "" && w.blocks.has(blockReceipt) {
 				card := s.receiptCard(ctx, w.person, message.Receipt, message.ReceiptAgain)
 				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeReceipt, Receipt: &card})
+			}
+			if message.MemoryPage && w.blocks.has(blockMemory) {
+				card := s.memoryCard(ctx, w.person)
+				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeMemory, Memory: &card})
 			}
 			for _, ref := range message.Changes {
 				if !w.blocks.shows(ref) {
@@ -598,6 +632,9 @@ func (s *Server) streamEvents(w http.ResponseWriter, ctx context.Context, events
 			if event.Type == chat.EventCard && event.Card.Kind == brain.CardReceipt && !writer.blocks.has(blockReceipt) {
 				continue
 			}
+			if event.Type == chat.EventCard && event.Card.Kind == brain.CardMemory && !writer.blocks.has(blockMemory) {
+				continue
+			}
 			if event.Type == chat.EventSources && !writer.blocks.has(blockSources) {
 				continue
 			}
@@ -663,6 +700,11 @@ func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEve
 		if event.Card.Kind == brain.CardReceipt {
 			card := s.receiptCard(ctx, w.person, event.Card.ReceiptID, event.Card.Again)
 			out.Type, out.Receipt = appapi.ChatEventTypeReceipt, &card
+			break
+		}
+		if event.Card.Kind == brain.CardMemory {
+			card := s.memoryCard(ctx, w.person)
+			out.Type, out.Memory = appapi.ChatEventTypeMemory, &card
 			break
 		}
 		if event.Card.Kind == brain.CardChange {

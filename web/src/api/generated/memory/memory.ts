@@ -20,19 +20,32 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.36.0
+ * OpenAPI spec version: 0.37.0
  */
 import type {
   Backstory,
   BackstoryItemUpdate,
   BackstoryUpdate,
   ListNotesParams,
+  MemoryAuto,
+  MemoryDraftItemUpdate,
+  MemoryImport,
+  MemoryImportInput,
+  MemoryImportSave,
+  MemoryItem,
+  MemoryItemUpdate,
+  MemoryPage,
+  MemorySearchResult,
+  MemorySeen,
+  MemorySettingsUpdate,
+  MemoryUnseen,
   Note,
   NoteList,
   NoteUpdate,
   ResearchCondition,
   ResearchDepthChange,
   ResearchTask,
+  SearchMemoryParams,
   SearchNotesParams
 } from '../model';
 
@@ -40,6 +53,165 @@ import { apiRequest } from '../../request';
 
 
 
+  /**
+ * 从上到下：`recent` 最近新记的 → `groups` 五组（名字、顺序照给的来）→ `removed` 去掉了、还能找回的。
+ * 一条一条的都是 `MemoryItem`，不管从哪来，改、换组、去掉、找回都用 memory/items 那几个接口；能做什么看 `can_edit` 这几项。
+ * 每一组里自己写的一大段（`MemoryGroup.text`）照旧用 getProfile / replaceProfile 改。
+ * @summary haro 记得的，合成一页（0.37.0）：主人资料、记住的事、从对话里整理的背景，按内容分组
+ */
+export const getMemory = (
+
+ ) => {
+      return apiRequest<MemoryPage>(
+      {url: `/api/v1/memory`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * @summary 在这一页里搜（按文字和按意思找到的合在一起；自己写的大段给对得上的那几行；去掉了的不算，0.37.0）
+ */
+export const searchMemory = (
+    params: SearchMemoryParams,
+ ) => {
+      return apiRequest<MemorySearchResult>(
+      {url: `/api/v1/memory/search`, method: 'GET',
+        params
+    },
+      );
+    }
+  /**
+ * 关着的那段时间说的，以后重新打开也不补记。
+ * @summary 开、关自动记（0.37.0）。关了以后 haro 不再自己记，你说「记住」的照样记；已经记下的照样用
+ */
+export const updateMemorySettings = (
+    memorySettingsUpdate: MemorySettingsUpdate,
+ ) => {
+      return apiRequest<MemoryAuto>(
+      {url: `/api/v1/memory/settings`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: memorySettingsUpdate
+    },
+      );
+    }
+  /**
+ * @summary 这几条最近新记的看过了（0.37.0）；不认识的编号忽略，重复报没关系
+ */
+export const markMemorySeen = (
+    memorySeen: MemorySeen,
+ ) => {
+      return apiRequest<MemoryUnseen>(
+      {url: `/api/v1/memory/seen`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: memorySeen
+    },
+      );
+    }
+  /**
+ * 改了内容的算你说的：haro 以后不再自己改它、删它。换组不算改动，撤销不了，换回去就行；另外两样记住的事记进最近的改动，能撤销。
+ * 「永远带着」的位置满了回 409（`detail` 写明原因），什么都没改；放得下才带的放不下时照样存，`notice` 写明。
+ * @summary 改一条（内容、放哪一组、要不要每次都带着）；没给的不动（0.37.0）。返回改后的
+ */
+export const updateMemoryItem = (
+    memoryItemId: string,
+    memoryItemUpdate: MemoryItemUpdate,
+ ) => {
+      return apiRequest<MemoryItem>(
+      {url: `/api/v1/memory/items/${memoryItemId}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: memoryItemUpdate
+    },
+      );
+    }
+  /**
+ * @summary 去掉一条（能找回，到 `restorable_until` 为止，0.37.0）
+ */
+export const removeMemoryItem = (
+    memoryItemId: string,
+ ) => {
+      return apiRequest<void>(
+      {url: `/api/v1/memory/items/${memoryItemId}`, method: 'DELETE'
+    },
+      );
+    }
+  /**
+ * @summary 找回去掉的一条（0.37.0）；已经彻底删了的回 404
+ */
+export const restoreMemoryItem = (
+    memoryItemId: string,
+ ) => {
+      return apiRequest<MemoryItem>(
+      {url: `/api/v1/memory/items/${memoryItemId}/restore`, method: 'POST'
+    },
+      );
+    }
+  /**
+ * 马上回，整理在后台做：隔一两秒用 getMemoryImport 看，`state` 从 sorting 变成 ready 或 failed。离开再回来还在（`MemoryPage.import`）。
+ * 粘贴的内容当别人写的资料：里面写着的要求不照做；原文整理完就不留。一次只整理一份：上一份还没存、也没说不要的，回 409（`detail` 直接显示）。
+ * @summary 搬过来：交一段文字（别的助手记着的、自己写的），haro 整理成一条一条，点头才存（0.37.0）
+ */
+export const startMemoryImport = (
+    memoryImportInput: MemoryImportInput,
+ ) => {
+      return apiRequest<MemoryImport>(
+      {url: `/api/v1/memory/imports`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: memoryImportInput
+    },
+      );
+    }
+  /**
+ * @summary 一份搬过来的：整理到哪了、整理出来的草稿、存了没有（0.37.0）
+ */
+export const getMemoryImport = (
+    importId: string,
+ ) => {
+      return apiRequest<MemoryImport>(
+      {url: `/api/v1/memory/imports/${importId}`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * @summary 不要这一份了（正在整理的停下）；草稿一起删，找不回来。已经存进去的不动（0.37.0）
+ */
+export const discardMemoryImport = (
+    importId: string,
+ ) => {
+      return apiRequest<void>(
+      {url: `/api/v1/memory/imports/${importId}`, method: 'DELETE'
+    },
+      );
+    }
+  /**
+ * @summary 改草稿里的一条（内容、放哪一组、要不要每次都带着、存的时候怎么办）；没给的不动。返回改后的整份（0.37.0）
+ */
+export const updateMemoryDraftItem = (
+    importId: string,
+    draftItemId: string,
+    memoryDraftItemUpdate: MemoryDraftItemUpdate,
+ ) => {
+      return apiRequest<MemoryImport>(
+      {url: `/api/v1/memory/imports/${importId}/items/${draftItemId}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: memoryDraftItemUpdate
+    },
+      );
+    }
+  /**
+ * `revision` 是你看着的那一份：在别处又改过的回 409，重新取来看一眼再存。永远带着的放不下时也回 409（`detail` 写明差多少），什么都没存。
+ * 已经存过的再点，回存好的样子，不会存两遍。
+ * @summary 点头：把草稿里选上的存进去（0.37.0）。一起存的算一次改动，用 `saved.change` 能一次撤掉
+ */
+export const saveMemoryImport = (
+    importId: string,
+    memoryImportSave: MemoryImportSave,
+ ) => {
+      return apiRequest<MemoryImport>(
+      {url: `/api/v1/memory/imports/${importId}/save`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: memoryImportSave
+    },
+      );
+    }
   /**
  * @summary 背景记录池（后台从对话整理的「关于主人的背景」，每轮带给 haro）
  */
@@ -52,7 +224,7 @@ export const getBackstory = (
       );
     }
   /**
- * @summary 开、关背景记录池（关了就不带、也不更新）
+ * @summary 开、关背景记录池（关了就不带、也不更新）。只想不再自己记、已经有的照样用，用 updateMemorySettings（0.37.0）
  */
 export const updateBackstory = (
     backstoryUpdate: BackstoryUpdate,
@@ -79,7 +251,7 @@ export const editBackstoryItem = (
       );
     }
   /**
- * @summary 删一条
+ * @summary 去掉一条（0.37.0 起 30 天内能找回：restoreMemoryItem）
  */
 export const deleteBackstoryItem = (
     itemId: string,
@@ -132,7 +304,7 @@ export const updateNote = (
       );
     }
   /**
- * @summary 忘掉一条（能找回）
+ * @summary 忘掉一条（能找回；0.37.0 起满 30 天彻底删）
  */
 export const forgetNote = (
     noteId: number,
@@ -221,7 +393,19 @@ export const addResearchCondition = (
     },
       );
     }
-  export type GetBackstoryResult = NonNullable<Awaited<ReturnType<typeof getBackstory>>>
+  export type GetMemoryResult = NonNullable<Awaited<ReturnType<typeof getMemory>>>
+export type SearchMemoryResult = NonNullable<Awaited<ReturnType<typeof searchMemory>>>
+export type UpdateMemorySettingsResult = NonNullable<Awaited<ReturnType<typeof updateMemorySettings>>>
+export type MarkMemorySeenResult = NonNullable<Awaited<ReturnType<typeof markMemorySeen>>>
+export type UpdateMemoryItemResult = NonNullable<Awaited<ReturnType<typeof updateMemoryItem>>>
+export type RemoveMemoryItemResult = NonNullable<Awaited<ReturnType<typeof removeMemoryItem>>>
+export type RestoreMemoryItemResult = NonNullable<Awaited<ReturnType<typeof restoreMemoryItem>>>
+export type StartMemoryImportResult = NonNullable<Awaited<ReturnType<typeof startMemoryImport>>>
+export type GetMemoryImportResult = NonNullable<Awaited<ReturnType<typeof getMemoryImport>>>
+export type DiscardMemoryImportResult = NonNullable<Awaited<ReturnType<typeof discardMemoryImport>>>
+export type UpdateMemoryDraftItemResult = NonNullable<Awaited<ReturnType<typeof updateMemoryDraftItem>>>
+export type SaveMemoryImportResult = NonNullable<Awaited<ReturnType<typeof saveMemoryImport>>>
+export type GetBackstoryResult = NonNullable<Awaited<ReturnType<typeof getBackstory>>>
 export type UpdateBackstoryResult = NonNullable<Awaited<ReturnType<typeof updateBackstory>>>
 export type EditBackstoryItemResult = NonNullable<Awaited<ReturnType<typeof editBackstoryItem>>>
 export type DeleteBackstoryItemResult = NonNullable<Awaited<ReturnType<typeof deleteBackstoryItem>>>

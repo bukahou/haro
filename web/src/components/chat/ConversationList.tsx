@@ -3,7 +3,7 @@
 // 对话列表（在侧栏里）：语音那条在最前（单独一节），其余新的在前，一行一条。
 // filter 只筛已经读到的标题和最近一句（搜内容走 /chat/search，由后端搜）。
 import clsx from "clsx";
-import { BookOpen, MessageCircle, Mic, VenetianMask } from "lucide-react";
+import { MessageCircle, Mic, Sparkles, VenetianMask } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 
@@ -57,9 +57,9 @@ export function ConversationList({ activeId, filter }: { activeId: string | null
       {voice.map(item)}
       <div className="conv-sec between">
         {t("chatSection")}
-        <Link className="sec-link" href="/chat/backstory">
-          <BookOpen size={14} aria-hidden />
-          {t("backstory")}
+        <Link className="sec-link" href="/me/memory">
+          <Sparkles size={14} aria-hidden />
+          {t("memory")}
         </Link>
       </div>
       {chats.length ? chats.map(item) : <p className="sub px-2.5 py-3">{needle ? t("noMatch", { filter }) : t("noChats")}</p>}

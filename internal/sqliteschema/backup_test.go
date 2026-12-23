@@ -248,7 +248,7 @@ func TestOldBackupsArePruned(t *testing.T) {
 
 // 系统时间比上次写库晚很多天（多半是时间不对）：打开时不清备份；时间正常时照清。
 func TestBackupsAreKeptWhenClockLooksWrong(t *testing.T) {
-	old := time.Now().Add(-maxBackupAge - 24*time.Hour)
+	old := time.Now().Add(-MaxBackupAge - 24*time.Hour)
 	for name, c := range map[string]struct {
 		lastWrite time.Time
 		kept      bool

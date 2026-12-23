@@ -111,8 +111,9 @@ type ConversationBook struct {
 
 	pictures PictureFiles // 历史里的图从哪取（ShowPicturesFrom）；nil = 不带，只写明有几张
 
-	summaryAgent *Agent // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
-	typedSummary *Agent // 写打字对话的摘要的代理（SummarizeTypedWith）；nil = 用上面那个
+	summaryAgent *Agent            // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
+	typedSummary *Agent            // 写打字对话的摘要的代理（SummarizeTypedWith）；nil = 用上面那个
+	unremembered UnrememberedTurns // 主人说别记的几轮（SkipUnremembered）；nil = 没有
 	// summaries 是正在写的摘要；关停（Close）时停下、等它们记完账
 	summaries      sync.WaitGroup
 	lifetime       context.Context
@@ -758,6 +759,17 @@ func (c *Conversation) confirmation(actionID string) (ConfirmationRecord, bool, 
 // take 取走一次去执行：两处同时确认时只有一处取得到，只执行一次。
 func (c *Conversation) take(actionID string) (bool, error) {
 	return c.confirmations.TakeConfirmation(c.person, c.thread, actionID, time.Now())
+}
+
+// ForgetThread 把一条对话从内存里拿掉，之后不会再写盘（到期彻底删的，先忘掉再删存储里的）。
+func (b *ConversationBook) ForgetThread(person, thread string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	key := conversationKey{person: person, thread: thread}
+	if conversation := b.byKey[key]; conversation != nil {
+		conversation.forgotten.Store(true)
+		delete(b.byKey, key)
+	}
 }
 
 // Forget 把这个人的对话（各条线程）、轮次编号从内存里拿掉，之后不会再写盘（彻底删账号时，先忘掉再删存储里的）。

@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/reminders"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -27,7 +29,7 @@ type Store struct{ db *sql.DB }
 // OpenStore 打开（没有就建）库文件，把日历的表升到最新。path 为空 = 只在内存里。
 func OpenStore(ctx context.Context, path string) (*Store, error) {
 	db, err := sqliteschema.Open(ctx, path, migrationFiles,
-		sqliteschema.Options{VersionTable: versionTable, Shared: []sqliteschema.Schema{changes.Schema}})
+		sqliteschema.Options{VersionTable: versionTable, Shared: []sqliteschema.Schema{changes.Schema, retention.Schema}})
 	if err != nil {
 		return nil, fmt.Errorf("打开日历的数据库 %s: %w", path, err)
 	}
@@ -246,6 +248,73 @@ func queryEvents(ctx context.Context, db sqliteschema.Querier, query string, arg
 		events = append(events, event)
 	}
 	return events, rows.Err()
+}
+
+// deletedBefore 是 before 或更早删的日程的编号。
+func (s *Store) deletedBefore(ctx context.Context, before time.Time) ([]string, error) {
+	return sqliteschema.Strings(ctx, s.db, `SELECT id FROM events WHERE deleted_at <= ? ORDER BY deleted_at, id`, before.Unix())
+}
+
+// Full 数 before 或更早删的有几条、最早是什么时候删的。
+func (s *Store) Full(ctx context.Context, before time.Time) (retention.Full, error) {
+	return retention.CountFull(ctx, s.db, "events", "deleted_at", before)
+}
+
+// purge 彻底删掉 before 或更早删的（due 是它们的编号），连同改动记录里存着的内容：它们自己的，和别的日程的改动里记着的「和它们撞了」。
+func (s *Store) purge(ctx context.Context, before time.Time, due []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE deleted_at <= ?`, before.Unix()); err != nil { // 在用的是 NULL，比不出来，不会删
+		return fmt.Errorf("彻底删日程: %w", err)
+	}
+	if err := errors.Join(forgetConflicts(ctx, tx, due), changes.ClearGone(ctx, tx, eventItem, "events")); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// forgetConflicts 去掉改动记录里写着和 gone 这几条撞了的：那里存着它们的标题和时间。
+func forgetConflicts(ctx context.Context, tx *sql.Tx, gone []string) error {
+	ids, err := json.Marshal(gone)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT c.id, c.extra FROM changes c, json_each(?) gone WHERE c.extra <> '' AND instr(c.extra, gone.value) > 0`, string(ids))
+	if err != nil {
+		return fmt.Errorf("找记着撞了的改动: %w", err)
+	}
+	kept := map[string]string{}
+	for rows.Next() {
+		var id, data string
+		if err := rows.Scan(&id, &data); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		var extra changeExtra
+		if err := json.Unmarshal([]byte(data), &extra); err != nil {
+			return errors.Join(fmt.Errorf("改动 %s 里记的解不开: %w", id, err), rows.Close())
+		}
+		extra.Conflicts = slices.DeleteFunc(extra.Conflicts, func(conflict Conflict) bool { return slices.Contains(gone, conflict.EventID) })
+		kept[id] = ""
+		if len(extra.Conflicts) > 0 {
+			left, err := json.Marshal(extra)
+			if err != nil {
+				return errors.Join(err, rows.Close())
+			}
+			kept[id] = string(left)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fmt.Errorf("找记着撞了的改动: %w", err)
+	}
+	for id, extra := range kept {
+		if _, err := tx.ExecContext(ctx, `UPDATE changes SET extra = ? WHERE id = ?`, extra, id); err != nil {
+			return fmt.Errorf("去掉记着撞了的: %w", err)
+		}
+	}
+	return nil
 }
 
 // ErasePerson 删掉这个人的全部日程、同步记录和改动记录（彻底删账号时用；终端那边的提醒由提醒的调度自己删）。

@@ -69,7 +69,7 @@ func (r recalled) Recall(context.Context, string, string) (memory.Recollection, 
 func TestRecallReportsRetoldContent(t *testing.T) {
 	for _, outside := range []bool{true, false} {
 		desk := recalled{turns: []conversationstore.TranscriptTurn{{Person: "主人", Seq: 1, Answered: "邮件里说……", Outside: outside}}}
-		box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(desk, time.UTC, quietLogger))
+		box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(desk, nil, time.UTC, quietLogger))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func TestRecallKeepsEveryResultNextToALongTurn(t *testing.T) {
 	for id := range 5 {
 		desk.notes = append(desk.notes, notes.Note{ID: int64(id + 1), Content: strings.Repeat("记", memory.MaxContentRunes)})
 	}
-	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(desk, time.UTC, quietLogger))
+	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(desk, nil, time.UTC, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}

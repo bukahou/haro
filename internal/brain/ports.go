@@ -292,6 +292,8 @@ type ChatMessage struct {
 	Receipt string `json:"receipt,omitempty"`
 	// ReceiptAgain：Receipt 是以前交过的那一张，这次没有另记
 	ReceiptAgain bool `json:"receipt_again,omitempty"`
+	// MemoryPage：tool：这次调用出了记忆页的入口（一张卡片）。不交给模型；旧版程序不认得，重写历史时会丢掉
+	MemoryPage bool `json:"memory_page,omitempty"`
 	// Changed：tool：这次调用改过东西（不是只读的工具，做成了；没等到结果的也算）。办过事的一轮不能当成没办过重新回答
 	Changed bool `json:"changed,omitempty"`
 	// OwnerOnly：这一条只能跟本人说：没认出是本人的那一轮换成一句不说是什么的（withoutOwnerOnly）。旧版程序不认得，重写历史时会丢掉
@@ -493,6 +495,25 @@ func WithLanguage(ctx context.Context, language string) context.Context {
 func LanguageFrom(ctx context.Context) string {
 	language, _ := ctx.Value(languageKey{}).(string)
 	return language
+}
+
+type turnPlaceKey struct{}
+
+// TurnPlace 是正在答的这一轮在哪条对话、主人什么时候说的（完整记录里按它找得到这一轮：编号要收尾时才发）。
+type TurnPlace struct {
+	Thread string
+	At     time.Time // 零值 = 不知道
+}
+
+// WithTurnPlace 把正在答的这一轮在哪放进工具执行用的 ctx：记下的东西标明是哪一轮说的。
+func WithTurnPlace(ctx context.Context, place TurnPlace) context.Context {
+	return context.WithValue(ctx, turnPlaceKey{}, place)
+}
+
+// TurnPlaceFrom 取出正在答的这一轮在哪；不在一轮回答里时 At 是零值。
+func TurnPlaceFrom(ctx context.Context) TurnPlace {
+	place, _ := ctx.Value(turnPlaceKey{}).(TurnPlace)
+	return place
 }
 
 type voiceVerifiedKey struct{}

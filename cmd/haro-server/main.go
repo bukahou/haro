@@ -36,6 +36,7 @@ import (
 	"github.com/bukahou/haro/internal/pricecatalog"
 	"github.com/bukahou/haro/internal/readiness"
 	"github.com/bukahou/haro/internal/realtimeproto"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/speech"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/sqliteschema"
@@ -116,7 +117,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	deps.cleanupHold = hold
+	deps.cleanupHold, deps.removed = hold, retention.NewWindow(settings.KeepRemoved(), retention.FirstWait, time.Now)
 	if deps.accounts, err = openAccounts(ctx, settings, logger, &shutdown); err != nil {
 		return err
 	}
@@ -135,7 +136,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	entry := entrypoints{online: brainserver.NewOnlineTerminals(), accounts: deps.accounts.store, notPaired: notPairedNotice(options.Phrases, deps.synthesis, logger)}
-	if entry.app, err = buildAppAPI(ctx, settings, deps, kit, appBrain{components: components, options: options, title: extras.title, backstory: extras.backstory}, entry.online, logger, &shutdown); err != nil {
+	if entry.app, err = buildAppAPI(ctx, settings, deps, kit, appBrain{components: components, options: options, title: extras.title, backstory: extras.backstory, imports: extras.memoryImports}, entry.online, logger, &shutdown); err != nil {
 		return err
 	}
 	return serve(ctx, settings, components, options, deps, entry, logger)

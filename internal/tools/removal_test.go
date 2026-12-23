@@ -79,7 +79,7 @@ func TestTooManyRemovalsAtOnce(t *testing.T) {
 // 能找回的删除、取消工具标成「有时要先问」，不在一轮回答里直接调（以后别的入口）时不做、交回要动的几条。
 func TestRemovalToolsAreMarked(t *testing.T) {
 	keeper, _ := openMemory(t)
-	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, time.UTC, quietLogger))
+	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, nil, time.UTC, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestRemovalToolsAreMarked(t *testing.T) {
 // 记住、改这类平常不问，看过别人写的内容时先问：给主人看的是动哪一条、每一项改成什么。确认了才做；问过以后那一条在别处改了，再问一次。
 func TestChangesAreAskedAfterOutsideContent(t *testing.T) {
 	keeper, _ := openMemory(t)
-	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, time.UTC, quietLogger))
+	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, nil, time.UTC, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestChangesAreAskedAfterOutsideContent(t *testing.T) {
 func TestToolChangesBecomeCards(t *testing.T) {
 	box, _ := newCalendarBoxWithService(t, time.Date(2026, 11, 29, 23, 0, 0, 0, time.FixedZone("JST", 9*3600)))
 	keeper, _ := openMemory(t)
-	memories, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, time.UTC, quietLogger))
+	memories, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, nil, time.UTC, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}

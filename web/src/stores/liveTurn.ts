@@ -1,5 +1,5 @@
 // 正在答的一轮：是怎么来的、流回来的几块、出了什么事。数据的走法在 chat.ts。
-import type { AnswerTier, Change, ChatEvent, CitedSource, ConfirmationCard, ReceiptCard, ResearchCard, SourcesKind, Turn } from "@/api/generated/model";
+import type { AnswerTier, Change, ChatEvent, CitedSource, ConfirmationCard, MemoryCard, ReceiptCard, ResearchCard, SourcesKind, Turn } from "@/api/generated/model";
 
 import { canAskDaily } from "./tiers";
 
@@ -17,6 +17,7 @@ export type LiveBlock =
   | { type: "confirmation"; confirmation: ConfirmationCard }
   | { type: "change"; change: Change }
   | { type: "receipt"; receipt: ReceiptCard }
+  | { type: "memory"; memory: MemoryCard }
   | { type: "sources"; sources: CitedSource[]; kind?: SourcesKind; label?: string };
 
 // 正在想：服务端隔几秒报一次想了多久，at 是收到的时刻，中间从它接着数
@@ -103,6 +104,8 @@ export function applyEvent(blocks: LiveBlock[], event: ChatEvent): LiveBlock[] {
       const same = (block: LiveBlock) => block.type === "receipt" && block.receipt.receipt_id === receipt.receipt_id;
       return blocks.some(same) ? blocks.map((block) => (same(block) ? { type: "receipt", receipt } : block)) : [...blocks, { type: "receipt", receipt }];
     }
+    case "memory":
+      return event.memory ? [...blocks, { type: "memory", memory: event.memory }] : blocks;
     case "sources":
       return event.sources?.length ? [...blocks.filter((block) => block.type !== "sources"), { type: "sources", sources: event.sources, kind: event.sources_kind, label: event.sources_label }] : blocks;
     default:

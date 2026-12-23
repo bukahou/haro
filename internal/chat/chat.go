@@ -22,6 +22,7 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/realtimeproto"
+	"github.com/bukahou/haro/internal/retention"
 )
 
 // 错误（App 的接口按它们给状态，⛔ 不看文字）。
@@ -40,7 +41,7 @@ type Store interface {
 	ThreadOf(ctx context.Context, person, id string) (conversationstore.Thread, error)
 	Threads(ctx context.Context, person string, withDeleted bool) ([]conversationstore.Thread, error)
 	DeleteThread(ctx context.Context, person, id string, now time.Time) error
-	RestoreThread(ctx context.Context, person, id string) error
+	RestoreThread(ctx context.Context, person, id string, after time.Time) error
 	ThreadTurns(ctx context.Context, person, thread string, before int64, limit int) ([]conversationstore.RecordedTurn, error)
 	ThreadTurnsAfter(ctx context.Context, person, thread string, after int64, limit int) ([]conversationstore.RecordedTurn, error)
 	SetThreadTitle(ctx context.Context, person, id, title string) error
@@ -92,7 +93,11 @@ type Options struct {
 	Recall   Recaller
 	Actions  Actions
 	Tiers    Tiers
-	Logger   *slog.Logger
+	// Retention：删了的对话留多久再彻底删，这期间能恢复；nil = 一直留着
+	Retention *retention.Window
+	// ThreadsChanged 在这个人删了、恢复了一条对话以后调用（从它来的背景记录跟着看不到、又回来）；nil = 没人要知道
+	ThreadsChanged func(ctx context.Context, person string) error
+	Logger         *slog.Logger
 }
 
 // TextSession 是答一句话的打字会话（brain.Session 实现）。
@@ -127,6 +132,8 @@ type Service struct {
 	recall     Recaller // nil = 只按文字找
 	actions    Actions  // nil = 卡片都当已失效
 	tiers      Tiers    // nil = 没有难题那一档
+	kept       *retention.Window
+	changed    func(ctx context.Context, person string) error
 	logger     *slog.Logger
 
 	mu      sync.Mutex
@@ -140,7 +147,7 @@ type turnKey struct{ person, thread string }
 // NewService 建打字对话；后台起标题随 lifetime 停。
 func NewService(lifetime context.Context, opts Options) *Service {
 	return &Service{lifetime: lifetime, store: opts.Store, newSession: opts.Sessions, titler: opts.Titler, images: opts.Images,
-		recall: opts.Recall, actions: opts.Actions, tiers: opts.Tiers, logger: opts.Logger.With("component", "chat"), running: map[turnKey]*Turn{}}
+		recall: opts.Recall, actions: opts.Actions, tiers: opts.Tiers, kept: opts.Retention, changed: opts.ThreadsChanged, logger: opts.Logger.With("component", "chat"), running: map[turnKey]*Turn{}}
 }
 
 // EventType 是回答的事件。
@@ -609,6 +616,31 @@ func (s *Service) Threads(ctx context.Context, person string) ([]conversationsto
 	return s.store.Threads(ctx, person, false)
 }
 
+// maxDeletedThreads：删掉了的一次最多列几条。定值
+const maxDeletedThreads = 100
+
+// DeletedThread 是删掉了、还能恢复的一条对话；Until 是什么时候彻底删（零值 = 一直留着）。
+type DeletedThread struct {
+	conversationstore.Thread
+	Until time.Time
+}
+
+// Deleted 是删掉了、还能恢复的对话，最近删的在前。
+func (s *Service) Deleted(ctx context.Context, person string) ([]DeletedThread, error) {
+	threads, err := s.store.Threads(ctx, person, true)
+	if err != nil {
+		return nil, err
+	}
+	var deleted []DeletedThread
+	for _, thread := range threads {
+		if thread.DeletedAt != nil && !s.kept.Expired(*thread.DeletedAt) {
+			deleted = append(deleted, DeletedThread{Thread: thread, Until: s.kept.Until(*thread.DeletedAt)})
+		}
+	}
+	slices.SortFunc(deleted, func(a, b DeletedThread) int { return b.DeletedAt.Compare(*a.DeletedAt) })
+	return deleted[:min(len(deleted), maxDeletedThreads)], nil
+}
+
 // SetTier 定这条对话以后用哪一档。语音那条固定平常的（ErrVoiceThread）；选难题时核对是不是管理员、开没开（*brain.TierError）。
 func (s *Service) SetTier(ctx context.Context, person, thread string, tier brain.AnswerTier) (conversationstore.Thread, error) {
 	if thread == brain.VoiceThread {
@@ -661,17 +693,29 @@ func (s *Service) Delete(ctx context.Context, person, thread string) error {
 	} else if err != nil {
 		return err
 	}
+	s.threadsChanged(ctx, person)
 	return nil
 }
 
-// Restore 恢复删了的对话。
+// Restore 恢复删了的对话；到期该彻底删了的（还没清到）当成没有。
 func (s *Service) Restore(ctx context.Context, person, thread string) (conversationstore.Thread, error) {
-	if err := s.store.RestoreThread(ctx, person, thread); errors.Is(err, conversationstore.ErrThreadNotFound) {
+	if err := s.store.RestoreThread(ctx, person, thread, s.kept.ExpiredBefore()); errors.Is(err, conversationstore.ErrThreadNotFound) {
 		return conversationstore.Thread{}, ErrNotFound
 	} else if err != nil {
 		return conversationstore.Thread{}, err
 	}
+	s.threadsChanged(ctx, person)
 	return s.store.ThreadOf(ctx, person, thread)
+}
+
+// threadsChanged 告诉背景记录这个人删了、恢复了对话；没告诉成只记日志：库里已经对了，提示词里的那一段下次整理、重启时跟上。
+func (s *Service) threadsChanged(ctx context.Context, person string) {
+	if s.changed == nil {
+		return
+	}
+	if err := s.changed(context.WithoutCancel(ctx), person); err != nil {
+		s.logger.Warn("删了、恢复了对话，背景记录没跟上", "person", person, "err", err)
+	}
 }
 
 // Turns 往前翻这条对话。

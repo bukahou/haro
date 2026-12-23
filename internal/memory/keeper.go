@@ -22,9 +22,12 @@ import (
 
 	"go.opentelemetry.io/otel"
 
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/embedding"
+	"github.com/bukahou/haro/internal/memorytopic"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/telemetry"
 )
 
@@ -38,7 +41,7 @@ type Embedder interface {
 // Transcripts 是完整的对话记录（conversationstore.SQLiteStore 实现）。
 type Transcripts interface {
 	UnindexedTurns(ctx context.Context, model string, limit int) ([]conversationstore.TranscriptTurn, error)
-	SaveTurnVector(ctx context.Context, person string, seq int64, model, digest string, vector []float32) error
+	SaveTurnVector(ctx context.Context, person string, seq int64, model, digest string, vector []float32) (saved bool, err error)
 	TurnVectors(ctx context.Context, model string) ([]conversationstore.TurnVector, error)
 	TranscriptTurns(ctx context.Context, person string, seqs []int64) ([]conversationstore.TranscriptTurn, error)
 }
@@ -48,6 +51,8 @@ const (
 	// recallNotes、recallTurns：一次查给模型几条记住的事、几轮以前的对话（模型自己判断哪些相关）。定值
 	recallNotes = 5
 	recallTurns = 3
+	// recallMoreTurns：按意思找以前的对话时先多取几倍：索引里还有删了的对话里的（恢复了要用），取出来才知道，去掉以后还要够数。定值
+	recallMoreTurns = 5
 	// searchLimit、searchByMeaning：App 里搜记住的事时最多给几条、其中按意思找的取最像的几条（按文字找到的都算上，
 	// 到 searchLimit 为止）。和搜以前的对话同一个口径（chat 的 searchLimit）；定值
 	searchLimit     = 20
@@ -78,6 +83,7 @@ type Keeper struct {
 	wake        chan struct{}
 	failing     atomic.Bool // 嵌入服务正连不上（开始失败、恢复时各记一条日志）
 	batches     embedding.Batches
+	auto        func(person string) bool // 开没开自动记；nil = 都开着
 
 	// changing：记、改都是先看还放不放得下再写，存向量要核对内容没变，一个接一个来
 	changing sync.Mutex
@@ -103,20 +109,42 @@ func (k *Keeper) Poke() {
 	}
 }
 
-// ErrTooLong：要记的内容太长。
-var ErrTooLong = errors.New("要记的内容太长")
+// UseAutoMemory 告诉它谁关了自动记（关了的，模型自己要记的不记）。装配时、开始服务之前调用。
+func (k *Keeper) UseAutoMemory(auto func(person string) bool) { k.auto = auto }
 
-// Remember 给 person 记住一件事，carry 是要不要每轮带着（放不下时见 Outcome、ErrEssentialFull）。配了嵌入服务时当场算向量
-// （等不到就交给后台补）。
-func (k *Keeper) Remember(ctx context.Context, person, content string, source notes.Source, carry Carry) (Outcome, error) {
-	if err := checkLength(content); err != nil {
+// AutoMemory 判断 person 开没开自动记。
+func (k *Keeper) AutoMemory(person string) bool { return k.auto == nil || k.auto(person) }
+
+// ErrTooLong：要记的内容太长。ErrAutoOff：主人关了自动记，这条不是他让记、让改的，没动。
+var (
+	ErrTooLong = errors.New("要记的内容太长")
+	ErrAutoOff = errors.New("主人关了自动记")
+)
+
+// Input 是要记住的一件事。
+type Input struct {
+	Content string
+	Source  notes.Source
+	Carry   Carry             // 要不要每轮带着（放不下时见 Outcome、ErrEssentialFull）
+	Topic   memorytopic.Topic // 放在记忆页的哪一组；空 = 没说，后台补
+	// SaidIn、SaidAt：哪条对话的哪一轮说的（那一轮说话的时间）；SaidAt 零值 = 不知道
+	SaidIn string
+	SaidAt time.Time
+}
+
+// Remember 给 person 记住一件事。配了嵌入服务时当场算向量（等不到就交给后台补）。
+func (k *Keeper) Remember(ctx context.Context, person string, input Input) (Outcome, error) {
+	if err := checkLength(input.Content); err != nil {
 		return Outcome{}, err
 	}
-	outcome, err := k.save(ctx, person, notes.Note{Person: person, Content: content, Source: source}, carry)
+	if input.Source == notes.SourceModel && !k.AutoMemory(person) {
+		return Outcome{}, ErrAutoOff
+	}
+	outcome, err := k.save(ctx, person, notes.Note{Person: person, Content: input.Content, Source: input.Source, Topic: input.Topic, SaidIn: input.SaidIn, SaidAt: input.SaidAt}, input.Carry)
 	if err != nil {
 		return Outcome{}, err
 	}
-	k.logger.Info("记住了", "id", outcome.ID, "person", person, "source", source, "carry", CarryOf(outcome.Note), "demoted", len(outcome.Demoted))
+	k.logger.Info("记住了", "id", outcome.ID, "person", person, "source", input.Source, "carry", CarryOf(outcome.Note), "topic", input.Topic, "demoted", len(outcome.Demoted))
 	k.embedNow(ctx, outcome.Note)
 	return outcome, nil
 }
@@ -130,19 +158,41 @@ func (k *Keeper) save(ctx context.Context, person string, note notes.Note, carry
 		return Outcome{}, err
 	}
 	saved, err := k.notes.Save(ctx, notes.NewNote{Person: note.Person, Content: note.Content, Source: note.Source, Resident: note.Resident,
-		Essential: note.Essential}, idsOf(demoted)...)
+		Essential: note.Essential, Topic: note.Topic, SaidIn: note.SaidIn, SaidAt: note.SaidAt}, idsOf(demoted)...)
 	return Outcome{Note: saved, NotCarried: notCarried, Demoted: demoted}, err
 }
 
 // Update 改 person 看得到的一条：content、carry 为 nil = 不动。看不到、已经忘了返回 notes.ErrNotFound；放不下时同 Remember。
-// 内容变了，按意思找马上按新的来（旧的向量不再拿来比）。
+// 内容变了，按意思找马上按新的来（旧的向量不再拿来比）；在一轮回答里改的（brain.TurnPlaceFrom），以后算这一轮说的。
 func (k *Keeper) Update(ctx context.Context, person string, id int64, content *string, carry *Carry) (Outcome, error) {
+	return k.updateAs(ctx, person, id, "", content, carry)
+}
+
+// UpdateUnasked 同 Update，是模型自己觉得该改的：主人关了自动记时 ErrAutoOff，什么都不动。
+func (k *Keeper) UpdateUnasked(ctx context.Context, person string, id int64, content *string, carry *Carry) (Outcome, error) {
+	if !k.AutoMemory(person) {
+		return Outcome{}, ErrAutoOff
+	}
+	return k.Update(ctx, person, id, content, carry)
+}
+
+// Rewrite 同 Update，是主人自己动手改的：改了内容的，以后算他说的。
+func (k *Keeper) Rewrite(ctx context.Context, person string, id int64, content *string, carry *Carry) (Outcome, error) {
+	source := notes.Source("")
+	if content != nil {
+		source = notes.SourceOwner
+	}
+	return k.updateAs(ctx, person, id, source, content, carry)
+}
+
+// updateAs 做 Update；source 空 = 来源不变。
+func (k *Keeper) updateAs(ctx context.Context, person string, id int64, source notes.Source, content *string, carry *Carry) (Outcome, error) {
 	if content != nil {
 		if err := checkLength(*content); err != nil {
 			return Outcome{}, err
 		}
 	}
-	outcome, err := k.update(ctx, person, id, content, carry)
+	outcome, err := k.update(ctx, person, id, source, content, carry)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -182,12 +232,16 @@ func (k *Keeper) edited(ctx context.Context, person string, id int64, content *s
 	return before, after, nil
 }
 
-func (k *Keeper) update(ctx context.Context, person string, id int64, content *string, carry *Carry) (Outcome, error) {
+func (k *Keeper) update(ctx context.Context, person string, id int64, source notes.Source, content *string, carry *Carry) (Outcome, error) {
 	k.changing.Lock()
 	defer k.changing.Unlock()
-	_, note, err := k.edited(ctx, person, id, content, carry)
+	before, note, err := k.edited(ctx, person, id, content, carry)
 	if err != nil {
 		return Outcome{}, err
+	}
+	note.Source = cmp.Or(source, note.Source)
+	if place := brain.TurnPlaceFrom(ctx); note.Content != before.Content && !place.At.IsZero() {
+		note.SaidIn, note.SaidAt = place.Thread, place.At
 	}
 	demoted, notCarried, err := k.place(ctx, person, &note)
 	if err != nil {
@@ -337,13 +391,15 @@ func (k *Keeper) Recall(ctx context.Context, person, query string) (Recollection
 	}
 	if k.transcripts != nil {
 		var seqs []int64
-		for _, hit := range k.index.Search(vector, KindTurn, []string{person}, recallTurns) {
+		for _, hit := range k.index.Search(vector, KindTurn, []string{person}, recallTurns*recallMoreTurns) {
 			seqs = append(seqs, hit.ID)
 		}
 		if len(seqs) > 0 {
-			if recollection.Turns, err = k.transcripts.TranscriptTurns(ctx, person, seqs); err != nil {
+			found, err := k.transcripts.TranscriptTurns(ctx, person, seqs)
+			if err != nil {
 				return Recollection{}, err
 			}
+			recollection.Turns = found[:min(len(found), recallTurns)]
 		}
 	}
 	return recollection, nil
@@ -421,4 +477,189 @@ func (k *Keeper) Counts(ctx context.Context, person string) (resident, others in
 		return 0, 0, err
 	}
 	return len(residentNotes), max(total-len(residentNotes), 0), nil
+}
+
+// SetTopic 是主人换一条的分组；看不到、已经忘了是 notes.ErrNotFound。FillTopic 是后台补分组，主人刚换过的不动。
+func (k *Keeper) SetTopic(ctx context.Context, person string, id int64, topic memorytopic.Topic) error {
+	return k.notes.SetTopic(ctx, person, id, topic)
+}
+func (k *Keeper) FillTopic(ctx context.Context, person string, id int64, topic memorytopic.Topic) error {
+	return k.notes.FillTopic(ctx, person, id, topic)
+}
+
+// Untopiced 是还没分组的，最多 limit 条；People 是有自己的记忆的人。
+func (k *Keeper) Untopiced(ctx context.Context, person string, limit int) ([]notes.Note, error) {
+	return k.notes.Untopiced(ctx, person, limit)
+}
+func (k *Keeper) People(ctx context.Context) ([]string, error) { return k.notes.People(ctx) }
+
+// All 是 person 看得到的、记住的全部（新的在前），最多 limit 条。
+func (k *Keeper) All(ctx context.Context, person string, limit int) ([]notes.Note, error) {
+	list, _, err := k.notes.List(ctx, person, 0, limit)
+	return list, err
+}
+
+// Forgotten 是最近忘掉的几条，最近忘的在前。
+func (k *Keeper) Forgotten(ctx context.Context, person string, limit int) ([]notes.Note, error) {
+	return k.notes.Deleted(ctx, person, limit)
+}
+
+// NewByModel 是模型自己记的、没看过的或者 since 以后记的；Unseen 是没看过的有几条；MarkSeen 记下看过了。
+func (k *Keeper) NewByModel(ctx context.Context, person string, since time.Time, limit int) ([]notes.Note, error) {
+	return k.notes.NewByModel(ctx, person, since, limit)
+}
+func (k *Keeper) Unseen(ctx context.Context, person string) (int, error) {
+	return k.notes.Unseen(ctx, person)
+}
+func (k *Keeper) MarkSeen(ctx context.Context, person string, ids []int64) error {
+	return k.notes.MarkSeen(ctx, person, ids)
+}
+
+// ForgetSaid 去掉在 thread 这条对话里、这几个时间说的那几轮记下的（能找回）；原来就记着、那几轮里改成现在这样的改回之前的样子（算一次改动，能撤销）。
+// 返回忘了哪几条、改回了哪几条（改回以后的样子）。
+func (k *Keeper) ForgetSaid(ctx context.Context, person, thread string, at []time.Time) (forgotten, reverted []notes.Note, err error) {
+	found, err := k.notes.SaidIn(ctx, person, thread, at)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		if len(reverted) > 0 {
+			k.Poke() // 改回去的向量后台重算
+		}
+	}()
+	for _, note := range found {
+		earlier, existed, err := k.notes.BeforeSaid(ctx, note, thread, at)
+		switch {
+		case err != nil:
+			return forgotten, reverted, err
+		case existed:
+			back, err := k.revert(ctx, person, note, earlier)
+			if errors.Is(err, notes.ErrNotFound) { // 刚好在别处又动了
+				continue
+			}
+			if err != nil {
+				return forgotten, reverted, err
+			}
+			reverted = append(reverted, back)
+		default:
+			gone, err := k.Forget(ctx, person, note.ID)
+			if errors.Is(err, notes.ErrNotFound) { // 刚好在别处忘掉了
+				continue
+			}
+			if err != nil {
+				return forgotten, reverted, err
+			}
+			forgotten = append(forgotten, gone)
+		}
+	}
+	return forgotten, reverted, nil
+}
+
+// revert 把 note 写回 earlier 的样子；这期间在别处又动过了的是 notes.ErrNotFound。
+func (k *Keeper) revert(ctx context.Context, person string, note, earlier notes.Note) (notes.Note, error) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
+	now, err := k.notes.Get(ctx, person, []int64{note.ID})
+	if err != nil {
+		return notes.Note{}, err
+	}
+	if len(now) == 0 || now[0] != note {
+		return notes.Note{}, notes.ErrNotFound
+	}
+	back, err := k.notes.Update(ctx, person, earlier)
+	if err != nil {
+		return notes.Note{}, err
+	}
+	k.index.Remove(KindNote, back.Person, back.ID)
+	k.logger.Info("改回了那几轮之前的样子", "id", back.ID, "person", person)
+	return back, nil
+}
+
+// DropTurns 从索引里去掉这几轮（主人说别记、彻底删了）：库里的已经先删了。
+func (k *Keeper) DropTurns(person string, seqs []int64) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
+	for _, seq := range seqs {
+		k.index.Remove(KindTurn, person, seq)
+	}
+}
+
+// Combine 把说同一件事的几条合成一条（见 notes.Repository.Combine）；合完接着算新的向量。
+func (k *Keeper) Combine(ctx context.Context, person string, into notes.Note, content string, dropped []notes.Note) (notes.Note, error) {
+	if err := checkLength(content); err != nil {
+		return notes.Note{}, err
+	}
+	combined, err := k.combine(ctx, person, into, content, dropped)
+	if err != nil {
+		return notes.Note{}, err
+	}
+	k.logger.Info("把说同一件事的几条合起来了", "id", combined.ID, "person", person, "dropped", idsOf(dropped))
+	k.embedNow(ctx, combined)
+	return combined, nil
+}
+
+func (k *Keeper) combine(ctx context.Context, person string, into notes.Note, content string, dropped []notes.Note) (notes.Note, error) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
+	combined, err := k.notes.Combine(ctx, person, into, content, dropped)
+	if err != nil {
+		return notes.Note{}, err
+	}
+	for _, note := range append([]notes.Note{into}, dropped...) {
+		k.index.Remove(KindNote, note.Person, note.ID)
+	}
+	return combined, nil
+}
+
+// Crowding 是 person 每次都带着的几条挤不挤。
+type Crowding struct {
+	ResidentUsage
+	Essential, EssentialMax int          // 永远带着的用了多少字、最多多少字
+	Resident                []notes.Note // 全部常驻的（新的在前）
+	// Mergeable 是能交给模型合起来的：他自己的、放得下就带的。永远带着的（忌口、过敏、称呼）和以前没标过的（说不定就是）不在里面：合丢了补不回来
+	Mergeable []notes.Note
+}
+
+// Crowding 见类型的说明。
+func (k *Keeper) Crowding(ctx context.Context, person string) (Crowding, error) {
+	usage, err := k.Residents(ctx, person)
+	if err != nil {
+		return Crowding{}, err
+	}
+	resident, err := k.notes.Resident(ctx, person, maxResidentNotes)
+	if err != nil {
+		return Crowding{}, err
+	}
+	out := Crowding{ResidentUsage: usage, EssentialMax: essentialMaxRunes, Resident: resident}
+	for _, note := range resident {
+		if note.Essential {
+			out.Essential += utf8.RuneCountInString(note.Content)
+		} else if note.Judged && note.Person == person {
+			out.Mergeable = append(out.Mergeable, note)
+		}
+	}
+	return out, nil
+}
+
+// Tidied、SetTidied 见 notes.Repository。
+func (k *Keeper) Tidied(ctx context.Context, person string) (string, error) {
+	return k.notes.Tidied(ctx, person)
+}
+func (k *Keeper) SetTidied(ctx context.Context, person, digest string) error {
+	return k.notes.SetTidied(ctx, person, digest)
+}
+
+// Purge 彻底删掉 before 或更早忘掉的；和撤销、恢复排开。返回删了几条。
+func (k *Keeper) Purge(ctx context.Context, before time.Time) (int64, error) {
+	k.changing.Lock()
+	defer k.changing.Unlock()
+	return k.notes.Purge(ctx, before)
+}
+
+// Full、WaitedToPurge 见 notes.Repository。
+func (k *Keeper) Full(ctx context.Context, before time.Time) (retention.Full, error) {
+	return k.notes.Full(ctx, before)
+}
+func (k *Keeper) WaitedToPurge(ctx context.Context, now time.Time) (time.Duration, error) {
+	return k.notes.WaitedToPurge(ctx, now)
 }

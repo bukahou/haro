@@ -127,6 +127,9 @@ type Options struct {
 	OutreachAnswers  OutreachAnswers  // 他看过、应过了告诉哪里；和 Outreach 一起有
 	OutreachSettings OutreachSettings // 每个账号怎么找他；nil = 没有（设置的接口回 501）
 	Briefings        Briefings        // 早晚的简报；nil = 没开（接口回 501，设置里没有这两份）
+	MemoryBook       MemoryBook       // 「haro 记得的」那一页；nil = 没有（那几个接口回 501）
+	KeepRemovedDays  int              // 去掉的记忆、删掉的对话几天内能找回
+	MemoryImports    MemoryImports    // 搬过来；nil = 没有（那几个接口回 501，client-config 没有它的上限）
 	Backstory        Backstory        // 背景记录池；nil = 没有（那几个接口回 501）
 	Watches          Watches          // 盯着的；nil = 没开（那几个接口回 501，client-config 没有它的上限）
 	Todos            Todos            // 要办的；nil = 没有（那几个接口回 501，client-config 的 todos 没有）
@@ -266,11 +269,12 @@ var largeBodies = func() *http.ServeMux {
 	routes.Handle(expenseAddImagePattern, http.NotFoundHandler())
 	routes.Handle(syncPattern, http.NotFoundHandler())
 	routes.Handle(sendMessagePattern, http.NotFoundHandler())
+	routes.Handle(memoryImportPattern, http.NotFoundHandler())
 	return routes
 }()
 
 // bodyLimit 是这个请求的请求体上限：传一张图片的 attachmentMaxBytes，交一笔（最多几张图，multipart）的乘上张数再留点余量，
-// 同步系统日历的 syncMaxBytes，说一句的 messageMaxBytes，其余 maxBodyBytes。
+// 同步系统日历的 syncMaxBytes，说一句的、搬过来的一段文字 messageMaxBytes，其余 maxBodyBytes。
 func bodyLimit(r *http.Request) int64 {
 	switch _, pattern := largeBodies.Handler(r); pattern {
 	case uploadPattern, receiptAddImagePattern, expenseAddImagePattern:
@@ -279,7 +283,7 @@ func bodyLimit(r *http.Request) int64 {
 		return attachmentMaxBytes*expenses.MaxImages + maxBodyBytes // multipart 的分隔、各部分的头
 	case syncPattern:
 		return syncMaxBytes
-	case sendMessagePattern:
+	case sendMessagePattern, memoryImportPattern:
 		return messageMaxBytes
 	}
 	return maxBodyBytes

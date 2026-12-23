@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -77,8 +78,7 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 				if err != nil || !takesAway(change, in.Redo) {
 					return nil, err
 				}
-				item, err := changedItem(change, location)
-				return []brain.ActionItem{item}, err
+				return changedItems(change, location)
 			},
 			func(ctx context.Context, in undoChangeInput) (undoChangeOutput, error) {
 				do := book.UndoChange
@@ -116,6 +116,33 @@ func takesAway(change changes.Change, redo bool) bool {
 		return change.Status.CanRedo && change.Action == changes.ActionDeleted
 	}
 	return change.Status.CanUndo && (change.Action == changes.ActionCreated || change.Action == changes.ActionRestored)
+}
+
+// changedItems 是撤销这次改动会没有了的几条（给主人看的）：一次记了好几条记忆的（搬过来的）每条都写，太多了的只能在 App 里撤。
+func changedItems(change changes.Change, location *time.Location) ([]brain.ActionItem, error) {
+	main, err := changedItem(change, location)
+	if err != nil || change.Kind != changes.KindMemory {
+		return []brain.ActionItem{main}, err
+	}
+	items := []brain.ActionItem{main}
+	for _, item := range change.Items[1:] {
+		state := item.After
+		if change.Action == changes.ActionDeleted {
+			state = item.Before
+		}
+		if state == nil || (item.Before == nil) == (item.After == nil) { // 只改了内容的撤销以后还在
+			continue
+		}
+		note, err := notes.NoteInChange(change, item, state)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, changeview.NoteItem(note))
+	}
+	if len(items) > maxRemovedAtOnce {
+		return nil, brain.InvalidArguments(fmt.Errorf("这一次一共记了 %d 条，对话里列不下、没有撤：请主人到 App、网页「最近的改动」里撤这一次，一下就都撤了", len(items)))
+	}
+	return items, nil
 }
 
 // changedItem 是一次改动动到的那一条（给主人看的）。
@@ -169,7 +196,9 @@ type changeJSON struct {
 	Undoes string `json:"undoes,omitempty"`
 	Before any    `json:"before,omitempty"`
 	After  any    `json:"after,omitempty"`
-	State  string `json:"state"` // current / changed / deleted / undone
+	// Items：一次动了几条（搬过来的、合起来的；Before、After 只写第一条）；只动一条的不写
+	Items int    `json:"items,omitempty"`
+	State string `json:"state"` // current / changed / deleted / undone
 	// CanUndo、CanRedo 都为 false 时 Reason 写明为什么
 	CanUndo bool   `json:"can_undo,omitempty"`
 	CanRedo bool   `json:"can_redo,omitempty"`
@@ -194,6 +223,9 @@ func changeView(ctx context.Context, change changes.Change, location *time.Locat
 		view.Reason = change.Status.Reason.Error()
 	}
 	main := change.Items[0]
+	if len(change.Items) > 1 && change.Kind == changes.KindMemory {
+		view.Items = len(change.Items)
+	}
 	if main.Cleared {
 		return view, nil
 	}

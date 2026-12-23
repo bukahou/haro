@@ -134,9 +134,9 @@ func (s *SQLiteStore) DeleteThread(ctx context.Context, person, id string, now t
 	return tx.Commit()
 }
 
-// RestoreThread 恢复删了的对话。
-func (s *SQLiteStore) RestoreThread(ctx context.Context, person, id string) error {
-	return updateThread(ctx, s.db, `UPDATE threads SET deleted_at = NULL WHERE person = ? AND thread = ? AND deleted_at IS NOT NULL`, person, id)
+// RestoreThread 恢复 after 以后删的对话；更早删的已经到期（多半彻底删了，也可能还没清到），当成没有。
+func (s *SQLiteStore) RestoreThread(ctx context.Context, person, id string, after time.Time) error {
+	return updateThread(ctx, s.db, `UPDATE threads SET deleted_at = NULL WHERE person = ? AND thread = ? AND deleted_at > ?`, person, id, after.Unix())
 }
 
 // executor 是库或者一个事务。
@@ -170,6 +170,11 @@ type RecordedTurn struct {
 	Versions   int              // 留着几份换掉的回答
 	// OutsideSeen：模型在这一轮里看没看过别人写的内容（只有按编号、按文字找、并进背景记录的那几种读法给）
 	OutsideSeen brain.OutsideSeen
+}
+
+// OwnerSpoke 判断这一轮主人开没开口（haro 自己来说的、提醒没有）。
+func (t RecordedTurn) OwnerSpoke() bool {
+	return slices.ContainsFunc(t.Messages, brain.ChatMessage.ByOwner)
 }
 
 // ToldFromOutside 见 brain.ConversationTurn.ToldFromOutside。
