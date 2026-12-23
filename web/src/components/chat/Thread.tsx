@@ -171,13 +171,25 @@ export function Thread({ conversationId }: { conversationId: string }) {
     }
   }, [turns, live]);
 
+  // 看得见的那一块变矮时（上面的说明晚一点才出来、输入框变高、手机的键盘弹出来），原来在底部的还贴着底
+  const missing = !!state?.missing;
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [missing]);
+
   const readOlder = () => {
     const element = scroller.current;
     if (element) olderAnchor.current = element.scrollHeight - element.scrollTop;
     void loadOlder(conversationId);
   };
 
-  if (state?.missing) {
+  if (missing) {
     return (
       <section className="thread">
         <div className="no-thread">
