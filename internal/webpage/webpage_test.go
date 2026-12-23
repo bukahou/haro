@@ -161,6 +161,8 @@ func TestReadFailures(t *testing.T) {
 		case path == "/large":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = io.WriteString(w, strings.Repeat("<p>字</p>", maxBytes/10+1))
+		case path == "/deep":
+			_, _ = io.WriteString(w, "<html><body>"+strings.Repeat("<div>", 5000)+"字")
 		case path == "/empty":
 			_, _ = io.WriteString(w, `<html><head><title>应用</title></head><body><div id="root"></div><script>start()</script></body></html>`)
 		}
@@ -172,7 +174,7 @@ func TestReadFailures(t *testing.T) {
 		"https://site.example/loop": ProblemUnreachable, "https://site.example/404": ProblemGone, "https://site.example/410": ProblemGone,
 		"https://site.example/401": ProblemRefused, "https://site.example/403": ProblemRefused, "https://site.example/429": ProblemRefused,
 		"https://site.example/500": ProblemUnreachable, "https://site.example/pdf": ProblemNotText, "https://site.example/binary": ProblemNotText,
-		"https://site.example/large": ProblemTooLarge, "https://site.example/empty": ProblemEmpty,
+		"https://site.example/large": ProblemTooLarge, "https://site.example/empty": ProblemEmpty, "https://site.example/deep": ProblemNotText,
 	} {
 		if _, err := reader.Read(t.Context(), address); problemOf(err) != want {
 			t.Errorf("%s：%v，应是 %s", address, err, want)

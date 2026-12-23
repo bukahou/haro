@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -159,6 +160,15 @@ func connectFailure(err error) error {
 	return failed(ProblemUnreachable, "%w", err)
 }
 
+// parseFailure 是读正文时出错的原因：断了、太大、太慢的同 connectFailure，别的是这一页的写法解不开（一层套一层套得太深）。
+func parseFailure(err error) error {
+	var network net.Error
+	if errors.Is(err, publicnet.ErrTooLarge) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &network) {
+		return connectFailure(err)
+	}
+	return failed(ProblemNotText, "解不开: %w", err)
+}
+
 // refusal 是网站回的状态不行的原因；行的为 nil。
 func refusal(status int) error {
 	switch {
@@ -196,7 +206,7 @@ func read(response *http.Response) (Page, error) {
 	if isPage {
 		document, err := html.Parse(decoded)
 		if err != nil {
-			return Page{}, connectFailure(err)
+			return Page{}, parseFailure(err)
 		}
 		page = textOf(document)
 	} else if page.Lines, err = plainLines(decoded); err != nil {
