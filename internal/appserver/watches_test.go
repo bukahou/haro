@@ -156,6 +156,11 @@ func TestWatches(t *testing.T) {
 		mustJSON(sky["weather"]) != `{"conditions":[{"compare":"at_most","metric":"rain_chance","number":30}],"from":"2026-12-26","match":"all","place":"大阪市","to":"2026-12-27"}` {
 		t.Errorf("盯天气：%d %s", status, mustJSON(sky))
 	}
+	// 改条件时地点照给的名字交回来：还是原来那个地方，不重新找（这个名字找不到）
+	if status, body := call("PATCH", fmt.Sprintf("watches/%d", int64(sky["watch_id"].(float64))), `{"weather":{"place":"大阪市","from":"2026-12-26","to":"2026-12-27","match":"all","conditions":[{"metric":"rain_chance","compare":"at_most","number":40}]}}`); status != 200 ||
+		body["target_label"] != "大阪市，12月26日–12月27日，每天都要符合：降水概率不超过 40%" {
+		t.Errorf("只改条件：%d %v", status, body)
+	}
 
 	window.text, now = "11,800円", now.AddDate(0, 0, 1).Add(10*time.Minute)
 	running, stop := context.WithCancel(t.Context())

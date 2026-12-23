@@ -206,8 +206,8 @@ func (s *Server) watchOwner(ctx context.Context) (accounts.Account, *problemRepl
 	return account, nil
 }
 
-// watchTarget 是请求里盯的是哪里；都没写的是零值。认不出的地名返回那一项不对。
-func (s *Server) watchTarget(ctx context.Context, page *appapi.WatchPageInput, topic *appapi.WatchTopic, mail *appapi.WatchMail, asked *appapi.WatchWeather) (watches.Target, *problemReply) {
+// watchTarget 是请求里盯的是哪里；都没写的是零值。认不出的地名返回那一项不对。kept 是改之前盯的是哪里的天气：地名没变的照原来的，不重新找。
+func (s *Server) watchTarget(ctx context.Context, page *appapi.WatchPageInput, topic *appapi.WatchTopic, mail *appapi.WatchMail, asked *appapi.WatchWeather, kept *weather.Place) (watches.Target, *problemReply) {
 	var target watches.Target
 	if page != nil {
 		target.URL = page.Url
@@ -232,7 +232,11 @@ func (s *Server) watchTarget(ctx context.Context, page *appapi.WatchPageInput, t
 	for _, condition := range asked.Conditions {
 		wanted.Conditions = append(wanted.Conditions, watches.Condition{Metric: watches.Metric(condition.Metric), Compare: watches.Compare(condition.Compare), Number: condition.Number})
 	}
-	if name := deref(asked.Place); name != "" {
+	switch name := deref(asked.Place); {
+	case name == "":
+	case kept != nil && kept.Name == name:
+		wanted.Place = kept
+	default:
 		found, err := s.opts.Places.FindPlaces(ctx, weather.PlaceQuery{Name: name, Language: s.languageOf(ctx)}, 1)
 		if err != nil {
 			return refuse(s.internalError(ctx, "找盯哪里的天气", err))
@@ -318,7 +322,7 @@ func (s *Server) CreateWatch(ctx context.Context, request appapi.CreateWatchRequ
 	if problem != nil {
 		return *problem, nil
 	}
-	target, problem := s.watchTarget(ctx, request.Body.Page, request.Body.Topic, request.Body.Mail, request.Body.Weather)
+	target, problem := s.watchTarget(ctx, request.Body.Page, request.Body.Topic, request.Body.Mail, request.Body.Weather, nil)
 	if problem != nil {
 		return *problem, nil
 	}
@@ -350,7 +354,17 @@ func (s *Server) UpdateWatch(ctx context.Context, request appapi.UpdateWatchRequ
 		return *problem, nil
 	}
 	body := request.Body
-	target, problem := s.watchTarget(ctx, body.Page, body.Topic, body.Mail, body.Weather)
+	var kept *weather.Place
+	if body.Weather != nil {
+		current, err := s.opts.Watches.Get(ctx, account.OwnerPerson, request.WatchId)
+		if err != nil {
+			return s.watchProblem(ctx, "读盯着的", err), nil
+		}
+		if current.Target.Weather != nil {
+			kept = current.Target.Weather.Place
+		}
+	}
+	target, problem := s.watchTarget(ctx, body.Page, body.Topic, body.Mail, body.Weather, kept)
 	if problem != nil {
 		return *problem, nil
 	}

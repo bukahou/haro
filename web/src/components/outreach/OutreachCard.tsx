@@ -1,8 +1,8 @@
 "use client";
 
-// 一条「haro 找你」：哪一类、什么时候、说了什么、有没有人应，点了去哪。主对话里和「找你的」那一页用的是同一张卡片。
+// 一条「haro 找你」：哪一类、什么时候、说了什么（来信的发件人、标题只在这里给他看，不在说的那句里）、有没有人应，点了去哪。主对话里和「找你的」那一页用的是同一张卡片。
 // 名字、状态、能不能点「知道了」都照服务端给的；不认识的种类、状态照样显示，不认识要去的地方就没有那个按钮。
-import { AlarmClock, Bell, FlaskConical, ListTodo, Newspaper, type LucideIcon } from "lucide-react";
+import { AlarmClock, Bell, Eye, FlaskConical, ListTodo, Newspaper, type LucideIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 
@@ -14,7 +14,7 @@ import { useOutreach } from "@/stores/outreach";
 import { openingOf, turnAnchor, turnHref } from "./target";
 import { useSeen } from "./useSeen";
 
-const kindIcons: Record<string, LucideIcon> = { reminder: AlarmClock, todo: ListTodo, research: FlaskConical, briefing: Newspaper };
+const kindIcons: Record<string, LucideIcon> = { reminder: AlarmClock, todo: ListTodo, research: FlaskConical, briefing: Newspaper, watch: Eye };
 const answerTones: Record<string, TagTone> = { waiting: "warn", unconfirmed: "danger", acknowledged: "neutral" };
 
 interface OutreachCardProps {
@@ -55,6 +55,13 @@ export function OutreachCard({ outreach: given, text, seq, listed, leaveTo }: Ou
         <span className="cap num shrink-0">{time.moment(outreach.at)}</span>
       </div>
       {text && <div className="said">{text}</div>}
+      {!!outreach.owner_lines?.length && (
+        <ul className="notes">
+          {outreach.owner_lines.map((line, index) => (
+            <li key={index}>{line}</li>
+          ))}
+        </ul>
+      )}
       {outreach.answer_label && (
         <div className="wrap items-center">
           <Tag tone={answerTones[outreach.answer ?? ""] ?? "neutral"}>{outreach.answer_label}</Tag>
