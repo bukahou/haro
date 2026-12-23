@@ -237,9 +237,15 @@ func (s *Service) settle(ctx context.Context, tx *sql.Tx, w *Watch, seen reading
 				p.Baseline = seen.previous
 			}
 			p.Unsaid = check.ID
+			if w.EndsWhenMet() { // 等到了：说这一次，不再看
+				p.Stopped, p.StoppedAt = StoppedDone, now
+			}
 		}
 	}
-	p.NextCheck = s.nextCheck(*w, now)
+	p.NextCheck = time.Time{}
+	if w.Active() {
+		p.NextCheck = s.nextCheck(*w, now)
+	}
 	if !seen.first {
 		s.logger.Info("看过了", "id", w.ID, "kind", w.Kind, "change", seen.change, "wanted", seen.wanted, "next", p.NextCheck)
 	}
@@ -284,9 +290,12 @@ func (s *Service) expire(ctx context.Context, w Watch) error {
 		if stored.Until.After(s.opts.Now()) {
 			return nil
 		}
-		s.logger.Info("盯到期了", "id", w.ID)
 		p := stored.Progress
 		p.Stopped, p.StoppedAt, p.StopUnsaid, p.NextCheck = StoppedExpired, s.moment(), true, time.Time{}
+		if stored.Once && stored.everyDay() && p.met() { // 等到了，那时就告诉他了
+			p.Stopped, p.StopUnsaid = StoppedDone, false
+		}
+		s.logger.Info("盯到期了", "id", w.ID, "stopped", p.Stopped)
 		return saveProgress(ctx, tx, w.ID, p)
 	})
 }

@@ -24,7 +24,7 @@
  */
 
 /**
- * 点了去哪：conversation 那条对话（卡片在里面）、terminal_approvals 管理员批终端的那一页、accounts 管理员的账号那一页、receipt 那张小票。
+ * 点了去哪：conversation 那条对话（卡片在里面）、terminal_approvals 管理员批终端的那一页、accounts 管理员的账号那一页、receipt 那张小票、watch 盯着的那一件（0.35.0）。
  * 以后可能加新的值：不认识的就不能点
  */
 export type PendingScreen = string;

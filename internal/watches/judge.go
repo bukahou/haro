@@ -21,6 +21,8 @@ type Judge interface {
 	News(ctx context.Context, request NewsRequest) (Picked, error)
 	// Letters 在新来的几封信里挑出主人要的
 	Letters(ctx context.Context, request LettersRequest) (PickedLetters, error)
+	// Ends 判断主人要盯的（他的话）有没有终点：等到了、告诉过一次就不用再盯了
+	Ends(ctx context.Context, what string) (bool, error)
 }
 
 // NewsRequest 是盯话题时没见过的几条。
@@ -108,17 +110,19 @@ type Verdict struct {
 	Note    string // 一句话：变了什么
 }
 
-// 几个代理交回结果用的工具（只在这里定义一处；「盯网页」的正文里用 {{.LocateTool}}、{{.JudgeTool}} 引用，另外两个用 {{.Tool}}）。
+// 几个代理交回结果用的工具（只在这里定义一处；「盯网页」的正文里用 {{.LocateTool}}、{{.JudgeTool}} 引用，另外几个用 {{.Tool}}）。
 const (
 	locateTool  = "locate_on_page"
 	judgeTool   = "report_change"
 	newsTool    = "pick_news"
 	lettersTool = "pick_letters"
+	endingTool  = "report_ending"
 )
 
-// NewsPromptValues、LettersPromptValues 是代理「盯话题」「盯邮箱」正文里引用的值。
+// NewsPromptValues、LettersPromptValues、EndingPromptValues 是代理「盯话题」「盯邮箱」「盯到什么算完」正文里引用的值。
 func NewsPromptValues() map[string]any    { return map[string]any{"Tool": newsTool} }
 func LettersPromptValues() map[string]any { return map[string]any{"Tool": lettersTool} }
+func EndingPromptValues() map[string]any  { return map[string]any{"Tool": endingTool} }
 
 // JudgePromptValues 是代理「盯网页」正文里引用的值。
 func JudgePromptValues() map[string]any {
@@ -156,6 +160,12 @@ type lettersInput struct {
 	Note   string `json:"note,omitempty" jsonschema:"一句话说这几封里要紧的是什么，用主人的语言，不超过四十个字；一封都没有不用写"`
 }
 
+type endingInput struct {
+	Ends bool `json:"ends" jsonschema:"true = 有终点：等到了、告诉过他一次就不用再盯了；false = 没有终点，或者拿不准"`
+}
+
+var endingSpec = brain.ToolSpec{Name: endingTool, Parameters: brain.ParametersFor[endingInput](), Description: "交回有没有终点。看完一定要调用一次。"}
+
 var (
 	newsSpec    = brain.ToolSpec{Name: newsTool, Parameters: brain.ParametersFor[newsInput](), Description: "交回主人要的是哪几条。看完一定要调用一次，一条都没有也要。"}
 	lettersSpec = brain.ToolSpec{Name: lettersTool, Parameters: brain.ParametersFor[lettersInput](), Description: "交回主人要的是哪几封。看完一定要调用一次，一封都没有也要。"}
@@ -166,8 +176,8 @@ var (
 	judgeSpec  = brain.ToolSpec{Name: judgeTool, Parameters: brain.ParametersFor[judgeInput](), Description: "交回判断。看完一定要调用一次。"}
 )
 
-// AgentJudge 用三个代理看：盯网页、盯话题、盯邮箱。
-type AgentJudge struct{ Agent, Topic, Mail brain.Agent }
+// AgentJudge 用几个代理看：盯网页、盯话题、盯邮箱、盯到什么算完。
+type AgentJudge struct{ Agent, Topic, Mail, Ending brain.Agent }
 
 var _ Judge = AgentJudge{}
 
@@ -248,6 +258,12 @@ func (j AgentJudge) Letters(ctx context.Context, request LettersRequest) (Picked
 	writeNumberRetry(&text, request.Retry)
 	input, err := ask[lettersInput](ctx, j.Mail, text.String(), lettersSpec)
 	return PickedLetters{Wanted: input.Wanted, Unsure: input.Unsure, Note: clipped(input.Note, maxNoteRunes)}, err
+}
+
+// Ends 实现 Judge。
+func (j AgentJudge) Ends(ctx context.Context, what string) (bool, error) {
+	input, err := ask[endingInput](ctx, j.Ending, fmt.Sprintf("主人要盯的：%q\n\n有没有终点，用 "+endingTool+" 交回来。", what), endingSpec)
+	return input.Ends, err
 }
 
 // oneLine 写成一行：别人写的字里的换行不能把一条伪装成几条。

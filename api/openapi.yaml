@@ -262,6 +262,8 @@ paths:
           `target` 里的 conversation_id、action_id 调 decideConfirmation。家里提出的，对着终端说也算；先到的算数。处理了、过期了的就不在清单里了
         - terminal、account：等管理员批的新终端、等管理员同意的新账号。只有管理员的清单里有，别的账号的清单、总数里都不算
         - receipt：读好了等核对的、没读成要重拍的小票（和 Overview.expenses.pending_receipts 是同样的几张）
+        - watch：盯到期了的，问你要不要接着盯（0.35.0）。两个按钮：继续盯 = updateWatch `{"paused": false}`（从今天起重新算天数，没写 `days` 的按默认）；
+          不盯了 = updateWatch `{"let_go": true}`。只问一次：7 天没理就不再列（`expires_at`），那一件停着，在「盯着的」里照样能重开。你自己停的、读不到停了的、等到了的不在这里
         哪一类的数据现在读不出来，只少那一类，写在 `unavailable` 里，别的照常。只要总数时用 Overview.pending，不用取这个清单。
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
@@ -4599,14 +4601,14 @@ components:
           description: 连接器（服务端设了加密授权用的密钥才开；开着但库打不开时照样是 true，接口回 503 feature_unavailable）
     PendingKind:
       type: string
-      description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票。以后会加新的值：不认识的照样显示
-      x-extensible-enum: [confirmation, terminal, account, receipt]
+      description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票、watch 盯到期了的（0.35.0）。以后会加新的值：不认识的照样显示
+      x-extensible-enum: [confirmation, terminal, account, receipt, watch]
     PendingScreen:
       type: string
       description: |
-        点了去哪：conversation 那条对话（卡片在里面）、terminal_approvals 管理员批终端的那一页、accounts 管理员的账号那一页、receipt 那张小票。
+        点了去哪：conversation 那条对话（卡片在里面）、terminal_approvals 管理员批终端的那一页、accounts 管理员的账号那一页、receipt 那张小票、watch 盯着的那一件（0.35.0）。
         以后可能加新的值：不认识的就不能点
-      x-extensible-enum: [conversation, terminal_approvals, accounts, receipt]
+      x-extensible-enum: [conversation, terminal_approvals, accounts, receipt, watch]
     PendingTarget:
       type: object
       description: 点了去哪，带着那里要用的编号
@@ -4629,6 +4631,10 @@ components:
         receipt_id:
           type: string
           description: screen = receipt：哪张小票
+        watch_id:
+          type: integer
+          format: int64
+          description: screen = watch：盯着的哪一件（getWatch、updateWatch，0.35.0）
     PendingItem:
       type: object
       required: [pending_id, kind, title, detail, note, at, expires_at, target]
@@ -4858,9 +4864,10 @@ components:
       type: string
       description: |
         现在怎样：watching = 正在盯；paused = 你停的；expired = 到期了；unreadable = 连着几次读不到，停了；budget_used = 今天盯着的钱（或者搜索次数）用完了，第二天自己接着看；
-        blocked = 要你先弄好才能接着盯，停了（邮箱断开了、授权过期要重新接入……，`state_note` 写着怎么弄），弄好以后重开。
+        blocked = 要你先弄好才能接着盯，停了（邮箱断开了、授权过期要重新接入……，`state_note` 写着怎么弄），弄好以后重开；
+        done = 等到了，告诉过你，停了（`once` 的）；要接着盯就重开。
         以后可能加，不认识的照 `state_label` 显示
-      x-extensible-enum: [watching, paused, expired, unreadable, budget_used, blocked]
+      x-extensible-enum: [watching, paused, expired, unreadable, budget_used, blocked, done]
     WatchList:
       type: object
       required: [watches, options]
@@ -4945,7 +4952,7 @@ components:
       type: object
       description: 盯着的一件（0.35.0）。字都写好了，直接显示；网页上的、搜到的、信里的字是别人写的
       required: [watch_id, kind, what, url, site, topic, weather, mail, target_label, state, state_label, state_note, fix_screen, value, value_at, change_label, changed_at,
-        every_hours, every_label, until, until_label, tell_now, tell_label, next_check_at, last_problem, can_pause, can_resume, created_at, updated_at]
+        every_hours, every_label, until, until_label, once, tell_now, tell_label, next_check_at, last_problem, can_pause, can_resume, created_at, updated_at]
       properties:
         watch_id:
           type: integer
@@ -5019,12 +5026,17 @@ components:
         until_label:
           type: string
           description: 写好的一句（「盯到1月22日」）
+        once:
+          type: boolean
+          description: |
+            true = 等到就停：说的事有终点（「降到 10 万」「有货了」），等到了告诉你一次就停下（state = done）；false = 一直盯到期（「有没有新公告」）。
+            天气每天都要符合的（`weather.match = all`），符合了也接着看到那几天过完：又不符合了还会告诉你，过完时还符合的才算等到了
         tell_now:
           type: boolean
           description: true = 有变化马上说出来（家里的终端；邮箱的只响一声、不念，每次都响）；false = 照「怎么找你」里「盯着的有变化」那一类走的路，同一件一天最多告诉一次
         tell_label:
           type: string
-          description: 有变化会怎么告诉你，写好的一句
+          description: 有变化会怎么告诉你、是等到就停还是一直盯，写好的一句
         next_check_at:
           type: string
           format: date-time
@@ -5167,6 +5179,9 @@ components:
         tell_now:
           type: boolean
           description: 见 Watch.tell_now；不写 = false
+        once:
+          type: boolean
+          description: 见 Watch.once；不写 = haro 按你说的话判断（回来的 `once` 就是它判断的）
     WatchPatch:
       type: object
       minProperties: 1
@@ -5193,11 +5208,17 @@ components:
           minimum: 1
           maximum: 90
           description: 从今天起再盯多少天
+        once:
+          type: boolean
+          description: 见 Watch.once；等到了、停下来的改成 false 就接着盯
         tell_now:
           type: boolean
         paused:
           type: boolean
-          description: true = 停下；false = 重开
+          description: true = 停下；false = 重开。到期了的重开，没写 `days` 时从今天起按默认的天数
+        let_go:
+          type: boolean
+          description: true = 到期了的不盯了：从「等你处理」里拿掉，那一件和看到过的都还留着（停满 90 天清掉）。只对 state = expired 的起作用，别的不变
     WatchCheckPage:
       type: object
       required: [checks, next_before]

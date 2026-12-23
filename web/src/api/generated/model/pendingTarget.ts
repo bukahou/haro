@@ -39,4 +39,6 @@ export interface PendingTarget {
   account_id?: string;
   /** screen = receipt：哪张小票 */
   receipt_id?: string;
+  /** screen = watch：盯着的哪一件（getWatch、updateWatch，0.35.0） */
+  watch_id?: number;
 }

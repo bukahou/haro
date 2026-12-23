@@ -25,6 +25,7 @@ type watchState struct {
 	Every       int64  `json:"every_seconds"`
 	Until       int64  `json:"until"`
 	TellNow     bool   `json:"tell_now,omitempty"`
+	Once        bool   `json:"once,omitempty"`
 	Paused      bool   `json:"paused,omitempty"`
 	Source      string `json:"source,omitempty"`
 	Language    string `json:"language,omitempty"`
@@ -33,13 +34,13 @@ type watchState struct {
 }
 
 func stateOf(w Watch) *watchState {
-	return &watchState{Kind: w.Kind, What: w.What, Target: w.Target, Every: int64(w.Every / time.Second), Until: w.Until.Unix(), TellNow: w.TellNow, Paused: w.Paused,
+	return &watchState{Kind: w.Kind, What: w.What, Target: w.Target, Every: int64(w.Every / time.Second), Until: w.Until.Unix(), TellNow: w.TellNow, Once: w.Once, Paused: w.Paused,
 		Source: w.Source, Language: w.Language, FromOutside: w.FromOutside, CreatedAt: w.CreatedAt.Unix()}
 }
 
 func (s watchState) watch(id int64, person string, updated time.Time) Watch {
 	return Watch{ID: id, Person: person, Kind: s.Kind, What: s.What, Target: s.Target, Every: time.Duration(s.Every) * time.Second, Until: time.Unix(s.Until, 0).UTC(),
-		TellNow: s.TellNow, Paused: s.Paused, Source: s.Source, Language: s.Language, FromOutside: s.FromOutside, CreatedAt: time.Unix(s.CreatedAt, 0).UTC(), UpdatedAt: updated}
+		TellNow: s.TellNow, Once: s.Once, Paused: s.Paused, Source: s.Source, Language: s.Language, FromOutside: s.FromOutside, CreatedAt: time.Unix(s.CreatedAt, 0).UTC(), UpdatedAt: updated}
 }
 
 // WatchInChange 把改动记录里的一个样子（changes.Item 的 Before、After、Current）还原成盯着的一件。state 为 nil（那时没有这一条）时 ErrNotFound。

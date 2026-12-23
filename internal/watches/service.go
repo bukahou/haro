@@ -59,6 +59,7 @@ type Service struct {
 	store  *Store
 	log    *changes.Log
 	words  Words
+	judge  Judge // 每次问之前先看还能不能花
 	pages  pageEye
 	skies  weatherEye
 	topics topicEye
@@ -100,6 +101,7 @@ func NewService(store *Store, opts Options) *Service {
 	s := &Service{opts: opts, store: store, words: Words{Phrases: opts.Phrases}, logger: opts.Logger.With("component", "watches"), wake: make(chan struct{}, 1),
 		busy: map[int64]bool{}, telling: map[int64]bool{}, siteNext: map[string]time.Time{}}
 	judge := budgeted{judge: opts.Judge, allow: opts.Allow}
+	s.judge = judge
 	s.pages = pageEye{reader: opts.Reader, judge: judge}
 	s.topics = topicEye{searcher: opts.Searcher, judge: judge, now: opts.Now, location: opts.Location}
 	s.mails = mailEye{mailbox: opts.Mailbox, homeOpen: !opts.CredentialsRequired, judge: judge, now: opts.Now, logger: s.logger}
@@ -126,6 +128,13 @@ func (b budgeted) Judge(ctx context.Context, request JudgeRequest) (Verdict, err
 		return Verdict{}, err
 	}
 	return b.judge.Judge(ctx, request)
+}
+
+func (b budgeted) Ends(ctx context.Context, what string) (bool, error) {
+	if err := b.allow(ctx); err != nil {
+		return false, err
+	}
+	return b.judge.Ends(ctx, what)
 }
 
 func (b budgeted) News(ctx context.Context, request NewsRequest) (Picked, error) {
@@ -266,10 +275,14 @@ func (s *Service) Create(ctx context.Context, person string, input Input) (Watch
 	} else if active >= MaxPerPerson { // 先看一眼：满了的不用白跑一趟
 		return Watch{}, ErrFull
 	}
+	asking, stop := context.WithCancel(ctx) // 没建成的不用等它答
+	defer stop()
+	ends := s.endsFor(asking, w, input.Once)
 	seen, err := s.lookNow(ctx, w)
 	if err != nil {
 		return Watch{}, err
 	}
+	w.Once = ends()
 	err = s.change(ctx, person, changes.ActionCreated, func(tx *sql.Tx, recorder *changes.Recorder) error {
 		if active, err := activeWatches(ctx, tx, person); err != nil {
 			return err
@@ -285,9 +298,28 @@ func (s *Service) Create(ctx context.Context, person string, input Input) (Watch
 	if err != nil {
 		return Watch{}, err
 	}
-	s.logger.Info("盯上了", "id", w.ID, "person", person, "kind", w.Kind, "every", w.Every, "until", w.Until, "tell_now", w.TellNow)
+	s.logger.Info("盯上了", "id", w.ID, "person", person, "kind", w.Kind, "every", w.Every, "until", w.Until, "tell_now", w.TellNow, "once", w.Once)
 	s.Wake()
 	return w, nil
+}
+
+// endsFor 是这一件等到了就停（Watch.Once）还是一直盯：主人说了的照他的；没说的问模型，和去看那一次同时问，取结果时等它。
+// 来信的没有终点。问不成的当没有终点：多说几次，不会漏。
+func (s *Service) endsFor(ctx context.Context, w Watch, asked *bool) func() bool {
+	if asked != nil || w.Kind == KindMail {
+		return func() bool { return deref(asked, false) }
+	}
+	ctx, cancel := context.WithTimeout(s.forLog(brain.WithBillingPerson(ctx, w.Person), w.Person), LookTimeout)
+	answered := make(chan bool, 1)
+	go func() {
+		defer cancel()
+		ends, err := s.judge.Ends(ctx, w.What)
+		if err != nil {
+			s.logger.Warn("盯着的：没判断出有没有终点，当没有", "err", brain.LogError(ctx, err))
+		}
+		answered <- ends && err == nil
+	}()
+	return func() bool { return <-answered }
 }
 
 // untilAfter 是从 now 起盯 days 天到什么时候；days 为 0 是默认的：网页 DefaultDays 天，天气到那几天过完（最多 MaxDays 天）。
@@ -344,6 +376,19 @@ func (s *Service) Get(ctx context.Context, person string, id int64) (Watch, erro
 	return getWatch(ctx, s.store.db, person, id)
 }
 
+// ExpiredAsk：到期了的问主人要不要接着盯，最多问这么久（用户在 App 的方案里定的），没理就算了，那一件停着。
+const ExpiredAsk = 7 * 24 * time.Hour
+
+// AskToGoOn 是 person 的到期了、等他说还盯不盯的几件，先到期的在前。那几天已经过完的天气不问：没有东西可以接着盯了。
+func (s *Service) AskToGoOn(ctx context.Context, person string) ([]Watch, error) {
+	now := s.opts.Now()
+	list, err := queryWatches(ctx, s.store.db, live+`w.person = ? AND w.paused = 0 AND w.stopped = ? AND w.let_go = 0 AND w.stopped_at > ? ORDER BY w.stopped_at, w.id`,
+		person, StoppedExpired, now.Add(-ExpiredAsk).Unix())
+	return slices.DeleteFunc(list, func(w Watch) bool {
+		return w.Target.Weather != nil && !w.Target.Weather.over(s.opts.Location).After(now)
+	}), err
+}
+
 // Checks 是 person 的一件每次看到了什么，新的在前；before 为 0 = 从最近一次开始。
 func (s *Service) Checks(ctx context.Context, person string, id, before int64, changedOnly bool, limit int) ([]Check, error) {
 	if _, err := s.Get(ctx, person, id); err != nil {
@@ -363,6 +408,7 @@ func (w Watch) TargetChanged(other Watch) bool { return !w.Target.same(other.Tar
 // reopened 是重开以后：停下来的、连着几次没看成的都不算了。
 func (p Progress) reopened() Progress {
 	p.Stopped, p.StoppedAt, p.StopUnsaid, p.HeldUntil, p.Failures, p.Unfinished, p.Problem = "", time.Time{}, false, time.Time{}, 0, 0, ""
+	p.LetGo = false
 	return p
 }
 
@@ -375,7 +421,7 @@ func (s *Service) patched(original Watch, patch Patch) (Watch, error) {
 	if patch.Target != nil {
 		w.Target = *patch.Target
 	}
-	w.Every, w.TellNow = deref(patch.Every, w.Every), deref(patch.TellNow, w.TellNow)
+	w.Every, w.TellNow, w.Once = deref(patch.Every, w.Every), deref(patch.TellNow, w.TellNow), deref(patch.Once, w.Once)
 	if err := w.normalize(s.today()); err != nil && (patch.What != nil || patch.Target != nil || patch.Every != nil || !deref(patch.Paused, true)) {
 		return Watch{}, err // 只是停下、改别的：那几天已经过去了也改得了
 	}
@@ -392,7 +438,8 @@ func (s *Service) patched(original Watch, patch Patch) (Watch, error) {
 		w.Until = s.untilAfter(w, now, 0)
 	}
 	w.Paused = deref(patch.Paused, w.Paused)
-	if patch.Paused != nil && !*patch.Paused || patch.Days != nil && w.Progress.Stopped == StoppedExpired {
+	w.Progress.LetGo = w.Progress.LetGo || patch.LetGo && w.Progress.Stopped == StoppedExpired
+	if patch.Paused != nil && !*patch.Paused || patch.Days != nil && w.Progress.Stopped == StoppedExpired || !deref(patch.Once, true) && w.Progress.Stopped == StoppedDone {
 		w.Progress = w.Progress.reopened()
 		if !w.Until.After(now) {
 			w.Until = s.untilAfter(w, now, 0)

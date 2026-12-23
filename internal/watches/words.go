@@ -101,6 +101,14 @@ func (w Words) ChangeLabel(language string, watch Watch, check Check) string {
 
 // Change 是告诉他的那句：从上次告诉他的说到最新的。没有要说的（又变回去了）为空。只能跟本人说的（邮箱）只说来了几封。
 func (w Words) Change(language string, watch Watch, unsaid Unsaid) string {
+	told := w.change(language, watch, unsaid)
+	if told != "" && watch.Progress.Stopped == StoppedDone {
+		return w.say(language, brain.PhraseWatchToldDone, map[string]string{"told": told})
+	}
+	return told
+}
+
+func (w Words) change(language string, watch Watch, unsaid Unsaid) string {
 	news := watch.news()
 	switch {
 	case news == ChangeNone:

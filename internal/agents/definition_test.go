@@ -37,6 +37,7 @@ func TestBuiltinDefinitions(t *testing.T) {
 		agents.Watch:           {agents.ModeSubtask, agents.TierBase, "watch"},    // 单独一类，每天有上限
 		agents.WatchTopic:      {agents.ModeSubtask, agents.TierBase, "watch"},
 		agents.WatchMail:       {agents.ModeSubtask, agents.TierBase, "watch"},
+		agents.WatchEnding:     {agents.ModeSubtask, agents.TierBase, "watch"},
 		agents.WebSearch:       {agents.ModeSubtask, agents.TierBase, "search"}, // 后台调查用时由装配处改记调查
 		agents.WebRead:         {agents.ModeSubtask, agents.TierBase, "search"},
 	}

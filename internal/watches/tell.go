@@ -21,6 +21,7 @@ import (
 //     又变回上次告诉的那样了就不说（话题、邮箱来的每一条都是新的，没有变回去的事）；说之前又变成他不要的样子了的（降到过 9,500，又涨回去了），两样都说。
 //   - 邮箱的（Kind.OwnerOnly）：家里最多响一声；告诉他的那句只说来了几封，发件人、标题都不写 —— 主对话里谁问起来都说不出内容，要看过这一件
 //     （list_watches，认出本人才给）才知道；App 里另外给（ToldLines）。
+//   - 等到了就停的（Watch.Once）：等到的那次马上说，那句里写着不再盯了。
 //   - 停下来（到期、连着几次读不到）：告诉一次，只放 App。
 //
 // 恰好一条靠编号：说的是哪一次看到的变化（outreach.WatchMessage）。说完、没来得及记下就重启的，主对话里已经有那一条，不再说。
@@ -33,7 +34,7 @@ func (s *Service) tellAt(w Watch) (at time.Time, pending bool) {
 		return time.Time{}, true
 	case p.Unsaid == 0:
 		return time.Time{}, false
-	case w.TellNow || p.ToldAt.IsZero():
+	case w.TellNow || p.Stopped == StoppedDone || p.ToldAt.IsZero():
 		return time.Time{}, true
 	}
 	told := p.ToldAt.In(s.opts.Location)

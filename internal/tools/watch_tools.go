@@ -61,7 +61,7 @@ func WatchTools(service WatchDesk, places PlaceFinder, geocodingLanguage string,
 				"要登录才看得到的网页盯不了，照实说。"+
 				"「……告诉我」说的是以后：先查网址、发件人的地址，查到了就接着盯上，别只把现在查到的念给他；有几个像的、拿不准是哪个，说出最像的问他一句是不是，他点头再盯。"+
 				"没说多久就不填（盯 %d 天；邮箱每 %d 小时看一次，别的每天一次），最多同时盯 %d 件。"+
-				"建的时候会当场看一次：盯上了的，把现在看到的（value）念给他听，让他知道盯对了，再说多久看一次、盯到哪天；没有 value 是现在还没有，不是盯不了，照实说有了会告诉他。"+
+				"建的时候会当场看一次：盯上了的，把现在看到的（value）念给他听，让他知道盯对了，再说多久看一次、盯到哪天、是等到就停还是一直盯；没有 value 是现在还没有，不是盯不了，照实说有了会告诉他。"+
 				"盯不了的什么都没建，照原因告诉他怎么弄好。",
 				SetReminderTool, watches.DefaultDays, int(watches.KindMail.DefaultEvery()/time.Hour), watches.MaxPerPerson)})),
 			func(ctx context.Context, in watchForInput) (watchOutput, error) {
@@ -82,7 +82,7 @@ func WatchTools(service WatchDesk, places PlaceFinder, geocodingLanguage string,
 			func(ctx context.Context, in listWatchesInput) (listWatchesOutput, error) { return desk.list(ctx, in) })
 		AddChangeOrRemovalTool(server, takesUpTo(watches.LookTimeout+10*time.Second, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ChangeWatchTool,
 			Description: "改、停、重开、删盯着的一件。主人说不用盯了、别看了、不想盯了，都用 stop（随时能重开，放着满 90 天自己清掉）；他明说删掉这一件才用 delete（能找回）；" +
-				"到期了、读不到停了的，要接着盯用 resume。" +
+				"到期了、读不到停了、等到了停下的，要接着盯用 resume。" +
 				"改盯什么、换网页、搜索词、天气或邮箱条件的会当场再看一次，看不了的不改。"})),
 			func(in changeWatchInput) bool { return in.Action == watchActionDelete },
 			desk.describe, desk.change)
@@ -107,6 +107,7 @@ type watchForInput struct {
 	EveryHours int              `json:"every_hours,omitempty" jsonschema:"几小时看一次，1–24；话题最密 6。主人说了才填（「盯紧点」可以填最密的）"`
 	Days       int              `json:"days,omitempty" jsonschema:"盯多少天，1–90；主人说了才填。天气不用填，盯到那几天过完"`
 	TellNow    bool             `json:"tell_now,omitempty" jsonschema:"主人说有变化马上告诉他时填 true：终端直接说出来，每次变都说（邮箱的只响一声，不念）。没这么要求的不填：终端响一声，同一件一天最多一次"`
+	Once       *bool            `json:"once,omitempty" jsonschema:"主人说的事有没有终点。true = 有：等到了告诉他一次就停（「有货了」「降到一万」「周末不下雨」）；false = 没有：来一个说一个，一直盯到期（「有没有新公告」「盯着这个价格」「房东来信」）"`
 }
 
 type topicForInput struct {
@@ -189,7 +190,7 @@ func placeText(place weather.Place) string {
 
 func (d watchDesk) input(ctx context.Context, in watchForInput) (watches.Input, string, error) {
 	target, note, err := d.target(ctx, in.URL, in.Topic, in.Mail, in.Weather)
-	return watches.Input{What: in.What, Target: target, Every: time.Duration(in.EveryHours) * time.Hour, Days: in.Days, TellNow: in.TellNow, Source: watches.SourceChat,
+	return watches.Input{What: in.What, Target: target, Every: time.Duration(in.EveryHours) * time.Hour, Days: in.Days, TellNow: in.TellNow, Once: in.Once, Source: watches.SourceChat,
 		Language: brain.LanguageFrom(ctx), FromOutside: brain.SeesOutsideContent(ctx)}, note, err
 }
 
@@ -198,7 +199,7 @@ type watchJSON struct {
 	ID        int64  `json:"id"`
 	What      string `json:"what"`
 	Where     string `json:"where"`                // 哪个网页、搜什么、看哪些信，或者哪里、哪几天的什么天气
-	State     string `json:"state,omitempty"`      // watching 在盯、paused 主人停的、expired 到期了、unreadable 读不到停了、budget_used 今天用完了，明天接着看、blocked 停了，要主人先弄好（见 problem）
+	State     string `json:"state,omitempty"`      // watching 在盯、paused 主人停的、expired 到期了、unreadable 读不到停了、budget_used 今天用完了，明天接着看、blocked 停了，要主人先弄好（见 problem）、done 等到了，停了
 	Problem   string `json:"problem,omitempty"`    // 最近一次没看成的原因
 	Value     string `json:"value,omitempty"`      // 最近一次看到的
 	ValueAt   string `json:"value_at,omitempty"`   // 什么时候看到的
@@ -207,6 +208,7 @@ type watchJSON struct {
 	Every     int    `json:"every_hours"`
 	Until     string `json:"until"`
 	TellNow   bool   `json:"tell_now,omitempty"`
+	Once      bool   `json:"once,omitempty"`   // 等到了告诉他一次就停
 	Hidden    string `json:"hidden,omitempty"` // 有内容没给的原因
 }
 
@@ -240,7 +242,7 @@ func (d watchDesk) view(ctx context.Context, w watches.Watch) watchJSON {
 
 // watchSnapshot 是一件盯着的那时的样子（改动记录里的）：只有主人定的几项。
 func watchSnapshot(w watches.Watch, location *time.Location) watchJSON {
-	view := watchJSON{ID: w.ID, What: w.What, Where: plainTarget(w.Target), Every: int(w.Every / time.Hour), Until: w.Until.In(location).Format(time.RFC3339), TellNow: w.TellNow}
+	view := watchJSON{ID: w.ID, What: w.What, Where: plainTarget(w.Target), Every: int(w.Every / time.Hour), Until: w.Until.In(location).Format(time.RFC3339), TellNow: w.TellNow, Once: w.Once}
 	if w.Paused {
 		view.State = string(watches.StatePaused)
 	}
@@ -317,11 +319,12 @@ type changeWatchInput struct {
 	EveryHours int              `json:"every_hours,omitempty" jsonschema:"几小时看一次，1–24；话题最密 6"`
 	Days       int              `json:"days,omitempty" jsonschema:"从今天起再盯多少天，1–90"`
 	TellNow    *bool            `json:"tell_now,omitempty" jsonschema:"true = 有变化马上说出来（邮箱的只响一声）；false = 终端响一声，一天最多一次"`
+	Once       *bool            `json:"once,omitempty" jsonschema:"true = 等到了告诉他一次就停；false = 一直盯到期（等到了停下的，改成它就接着盯）"`
 }
 
 // patch 把参数换成要改的几项；什么都没填的退回。
 func (d watchDesk) patch(ctx context.Context, in changeWatchInput) (watches.Patch, string, error) {
-	patch := watches.Patch{TellNow: in.TellNow, FromOutside: brain.SeesOutsideContent(ctx)}
+	patch := watches.Patch{TellNow: in.TellNow, Once: in.Once, FromOutside: brain.SeesOutsideContent(ctx)}
 	switch in.Action {
 	case "", watchActionChange:
 	case watchActionStop:

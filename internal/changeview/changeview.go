@@ -73,6 +73,7 @@ func WatchFields(before, after watches.Watch) []brain.ActionItem {
 	fields.add(brain.FieldEvery, before.Every != after.Every, everyValue(before), everyValue(after))
 	fields.add(brain.FieldUntil, !before.Until.Equal(after.Until), brain.ItemValue{Time: &brain.TimeSpan{Start: before.Until}}, brain.ItemValue{Time: &brain.TimeSpan{Start: after.Until}})
 	fields.add(brain.FieldTellNow, before.TellNow != after.TellNow, tellNowValue(before), tellNowValue(after))
+	fields.add(brain.FieldOnce, before.Once != after.Once, onceValue(before), onceValue(after))
 	return fields
 }
 
@@ -92,6 +93,13 @@ func tellNowValue(watch watches.Watch) brain.ItemValue {
 		return brain.ItemValue{Phrase: brain.PhraseWatchTellNow}
 	}
 	return brain.ItemValue{Phrase: brain.PhraseWatchTellDaily}
+}
+
+func onceValue(watch watches.Watch) brain.ItemValue {
+	if watch.Once {
+		return brain.ItemValue{Phrase: brain.PhraseWatchOnce}
+	}
+	return brain.ItemValue{Phrase: brain.PhraseWatchOngoing}
 }
 
 // CategoryNamer 给账目的分类起名字：固定的给固定的话里的键，自己加的照原样。

@@ -39,6 +39,10 @@ func openWatches(ctx context.Context, settings config.ServerSettings, assembly a
 	if err != nil {
 		return err
 	}
+	ending, err := assembly.withoutTools(agents.WatchEnding, watches.EndingPromptValues())
+	if err != nil {
+		return err
+	}
 	var box mailbox.Mailbox
 	if settings.ConnectorsEnabled() {
 		box = mailbox.Gmail{Call: func(ctx context.Context, person, tool string, arguments map[string]any) (string, error) {
@@ -50,7 +54,7 @@ func openWatches(ctx context.Context, settings config.ServerSettings, assembly a
 		return err
 	}
 	shutdown.add("盯着的", store.Close)
-	kit.watches = watches.NewService(store, watches.Options{Reader: webpage.NewReader(), Judge: watches.AgentJudge{Agent: agent, Topic: topic, Mail: mail}, Home: kit.household,
+	kit.watches = watches.NewService(store, watches.Options{Reader: webpage.NewReader(), Judge: watches.AgentJudge{Agent: agent, Topic: topic, Mail: mail, Ending: ending}, Home: kit.household,
 		Forecaster: forecaster, Searcher: searcher, Mailbox: box, CredentialsRequired: settings.TerminalCredentialRequired,
 		Reach: kit.reach, Quiet: kit.preferences, Phrases: phrases, Location: time.Local, Allow: deps.guard.AllowWatch,
 		OverBudget: func(err error) bool { return errors.Is(err, spending.ErrOverBudget) },

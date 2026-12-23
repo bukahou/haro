@@ -204,8 +204,10 @@ type Watch struct {
 	Until  time.Time // 盯到什么时候（UTC）
 	// TellNow：有变化马上说出来，每次都说；false = 照这一类走的路，一天最多一次
 	TellNow bool
-	Paused  bool // 主人停的
-	Source  string
+	// Once：说的事有终点（「有货了」「降到一万」），等到了告诉他一次就停；false = 一直盯到期
+	Once   bool
+	Paused bool // 主人停的
+	Source string
 	// Language 是建的时候的语言：主动告诉他时按它写
 	Language string
 	// FromOutside：What 是模型看得到别人写的内容时写下的
@@ -221,6 +223,7 @@ const (
 	StoppedExpired    Stopped = "expired"    // 盯到期了
 	StoppedUnreadable Stopped = "unreadable" // 连着 MaxFailures 次读不到
 	StoppedBlocked    Stopped = "blocked"    // 要主人去弄好才能接着盯（邮箱断开了、授权过期了……，见 Problem.needsOwner）
+	StoppedDone       Stopped = "done"       // 等到了（Watch.Once 的）
 )
 
 // Progress 是看到哪了：只有调度和当场看的那一次写它。
@@ -228,6 +231,7 @@ type Progress struct {
 	Stopped    Stopped
 	StoppedAt  time.Time
 	StopUnsaid bool      // 停了，还没告诉他
+	LetGo      bool      // 到期了，主人说不盯了：不再问（见 Service.AskToGoOn）
 	HeldUntil  time.Time // 今天的钱用完了：到这时接着看
 	NextCheck  time.Time // 下一次什么时候看；停了的是零值
 	Failures   int       // 连着几次读不到
@@ -254,10 +258,11 @@ const (
 	StateUnreadable State = "unreadable"
 	StateBudgetUsed State = "budget_used"
 	StateBlocked    State = "blocked"
+	StateDone       State = "done"
 )
 
 // States 是全部几种。
-var States = []State{StateWatching, StatePaused, StateExpired, StateUnreadable, StateBudgetUsed, StateBlocked}
+var States = []State{StateWatching, StatePaused, StateExpired, StateUnreadable, StateBudgetUsed, StateBlocked, StateDone}
 
 // StateAt 是 now 那时怎样。整个程序只有这里判断。
 func (w Watch) StateAt(now time.Time) State {
@@ -274,6 +279,9 @@ func (w Watch) StateAt(now time.Time) State {
 
 // Active 判断还在不在盯（钱用完了、等第二天的也算）。
 func (w Watch) Active() bool { return !w.Paused && w.Progress.Stopped == "" }
+
+// EndsWhenMet 判断是不是等到了就停。每天都要符合的天气不是：符合了以后又不符合了还要说，看到那几天过完（见 Service.expire）。
+func (w Watch) EndsWhenMet() bool { return w.Once && !w.everyDay() }
 
 // Change 是看到了哪种变化。
 type Change string
@@ -307,6 +315,7 @@ type Input struct {
 	Every       time.Duration // 零值 = 这一种的默认（Kind.DefaultEvery）
 	Days        int           // 盯多少天；0 = DefaultDays，天气是盯到那几天过完
 	TellNow     bool
+	Once        *bool // 见 Watch.Once；nil = 问模型
 	Source      string
 	Language    string
 	FromOutside bool
@@ -319,14 +328,16 @@ type Patch struct {
 	Every       *time.Duration
 	Days        *int // 从今天起再盯多少天
 	TellNow     *bool
+	Once        *bool // 等到了停下的改成 false = 接着盯
 	Paused      *bool // false = 重开（到期的、读不到停了的也是）
+	LetGo       bool  // 到期了的不盯了：不再问他。别的状态不变
 	FromOutside bool  // 这次给的 What 可能来自别人写的内容
 	ByOwner     bool  // 主人自己在 App 里打的字
 }
 
 // Empty 判断是不是什么都没要改。
 func (p Patch) Empty() bool {
-	return p.What == nil && p.Target == nil && p.Every == nil && p.Days == nil && p.TellNow == nil && p.Paused == nil
+	return p.What == nil && p.Target == nil && p.Every == nil && p.Days == nil && p.TellNow == nil && p.Once == nil && p.Paused == nil && !p.LetGo
 }
 
 func invalid(rule string, values map[string]string, message string, pointer ...string) error {
@@ -421,6 +432,9 @@ func dayText(t time.Time) string { return t.Format(time.DateOnly) }
 
 // anyDay 判断盯的是不是「有哪一天符合就算」的天气：每多一天说一次，说过的那天不再说。
 func (w Watch) anyDay() bool { return w.Target.Weather != nil && !w.Target.Weather.All }
+
+// everyDay 判断盯的是不是「每天都要符合」的天气：符合了、又不符合了都说。
+func (w Watch) everyDay() bool { return w.Target.Weather != nil && w.Target.Weather.All }
 
 // weatherPlace 是盯的天气在哪；家里的是 nil。
 func (w Watch) weatherPlace() *weather.Place {

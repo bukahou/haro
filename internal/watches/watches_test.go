@@ -108,6 +108,19 @@ type scriptedJudge struct {
 	// 话题、邮箱：没写的答「一条都没有」
 	news    func(request NewsRequest) Picked
 	letters func(request LettersRequest) PickedLetters
+	// ends 判断有没有终点；没写的答没有。endings 是问了几次（不算进 asked）
+	ends    func(what string) (bool, error)
+	endings atomic.Int32
+}
+
+func (s *scriptedJudge) Ends(_ context.Context, what string) (bool, error) {
+	s.endings.Add(1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ends == nil {
+		return false, nil
+	}
+	return s.ends(what)
 }
 
 func (s *scriptedJudge) News(_ context.Context, request NewsRequest) (Picked, error) {

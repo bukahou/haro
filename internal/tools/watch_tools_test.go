@@ -46,6 +46,8 @@ func (firstLine) News(_ context.Context, request watches.NewsRequest) (watches.P
 	return watches.Picked{Items: []int{1}}, nil
 }
 
+func (firstLine) Ends(context.Context, string) (bool, error) { return false, nil }
+
 func (firstLine) Letters(_ context.Context, request watches.LettersRequest) (watches.PickedLetters, error) {
 	return watches.PickedLetters{Wanted: []int{1}}, nil
 }
@@ -130,8 +132,8 @@ func TestWatchTools(t *testing.T) {
 	if guard.SawOutside() {
 		t.Error("还没读到过网页")
 	}
-	made, err = create(map[string]any{"what": "价格", "url": "https://shop.example.com/item", "every_hours": 6, "days": 7, "tell_now": true})
-	if watch := made.Watch; err != nil || watch.Value != "12,800円" || watch.Where != "https://shop.example.com/item" || watch.Every != 6 || !watch.TellNow ||
+	made, err = create(map[string]any{"what": "价格", "url": "https://shop.example.com/item", "every_hours": 6, "days": 7, "tell_now": true, "once": true})
+	if watch := made.Watch; err != nil || !watch.Once || watch.Value != "12,800円" || watch.Where != "https://shop.example.com/item" || watch.Every != 6 || !watch.TellNow ||
 		watch.Until != "2026-12-30T10:00:00+09:00" || !guard.SawOutside() {
 		t.Errorf("盯网页：%+v %v，算看过别人写的 %v", made, err, guard.SawOutside())
 	}

@@ -251,6 +251,12 @@ func (t WeatherTarget) compare(days []weatherDay, whole bool, before Progress) (
 	return out, err
 }
 
+// met 是最近一次看到的天气符不符合。
+func (p Progress) met() bool {
+	var seen weatherReading
+	return json.Unmarshal([]byte(p.Value), &seen) == nil && seen.Met
+}
+
 // untold 是看到的值（weatherReading）里，有没有哪一天符合、还没告诉过他。
 func (p Progress) untold() bool {
 	var seen weatherReading

@@ -35,7 +35,7 @@ func (w *shopWindow) Read(_ context.Context, address string) (webpage.Page, erro
 }
 
 // reader 把第一行当成值；missing 时说找不到。
-type shopReader struct{ missing bool }
+type shopReader struct{ missing, ends bool }
 
 func (r *shopReader) Locate(_ context.Context, request watches.LocateRequest) (watches.Location, error) {
 	return watches.Location{Found: !r.missing, Lines: []int{1}, Value: request.Lines[0].Text}, nil
@@ -48,6 +48,8 @@ func (r *shopReader) Judge(_ context.Context, request watches.JudgeRequest) (wat
 func (r *shopReader) News(context.Context, watches.NewsRequest) (watches.Picked, error) {
 	return watches.Picked{Items: []int{1}}, nil
 }
+
+func (r *shopReader) Ends(context.Context, string) (bool, error) { return r.ends, nil }
 
 func (r *shopReader) Letters(_ context.Context, request watches.LettersRequest) (watches.PickedLetters, error) {
 	var all watches.PickedLetters
@@ -114,7 +116,7 @@ func TestWatches(t *testing.T) {
 	status, made := call("POST", "watches", `{"what":"耳机的价格","page":{"url":"https://www.shop.example.com/item?id=1"}}`)
 	for key, want := range map[string]any{"kind": "page", "what": "耳机的价格", "url": "https://www.shop.example.com/item?id=1", "site": "shop.example.com", "target_label": "shop.example.com",
 		"state": "watching", "state_label": "在盯", "state_note": nil, "value": "12,800円", "change_label": nil, "every_hours": 24.0, "every_label": "每天", "until_label": "盯到2027年1月22日",
-		"tell_now": false, "tell_label": "有变化家里响一声，一天最多一次", "weather": nil, "last_problem": nil, "can_pause": true, "can_resume": false} {
+		"tell_now": false, "once": false, "tell_label": "有变化家里响一声，一天最多一次，一直盯到期", "weather": nil, "last_problem": nil, "can_pause": true, "can_resume": false} {
 		if made[key] != want {
 			t.Errorf("建好的 %s：%v，应是 %v", key, made[key], want)
 		}
@@ -152,7 +154,7 @@ func TestWatches(t *testing.T) {
 
 	status, sky := call("POST", "watches", `{"what":"周末不下雨","weather":{"place":"大阪","from":"2026-12-26","to":"2026-12-27","match":"all","conditions":[{"metric":"rain_chance","compare":"at_most","number":30}]},"tell_now":true}`)
 	if status != 201 || sky["value"] != "12月26日降水概率 10%；12月27日降水概率 10%" || sky["target_label"] != "大阪市，12月26日–12月27日，每天都要符合：降水概率不超过 30%" ||
-		sky["until_label"] != "盯到12月27日" || sky["url"] != nil || sky["tell_label"] != "有变化马上在家里说出来" ||
+		sky["until_label"] != "盯到12月27日" || sky["url"] != nil || sky["tell_label"] != "有变化马上在家里说出来，一直盯到期" ||
 		mustJSON(sky["weather"]) != `{"conditions":[{"compare":"at_most","metric":"rain_chance","number":30}],"from":"2026-12-26","match":"all","place":"大阪市","to":"2026-12-27"}` {
 		t.Errorf("盯天气：%d %s", status, mustJSON(sky))
 	}
@@ -250,6 +252,106 @@ func TestWatches(t *testing.T) {
 	}
 	if _, spending := call("GET", "spending", ""); spending["today"].(map[string]any)["watch"] == nil {
 		t.Errorf("花费页今天盯着的：%v", spending["today"])
+	}
+}
+
+// 有终点的、到期了的：不写 once 时照 haro 判断的给回来；等到了停下、写明；到期了的进「等你处理」，接着盯从今天起重新算天数，不盯了的从清单里拿掉、那一件还在，七天没理也拿掉。
+func TestWatchesThatEnd(t *testing.T) {
+	var now atomic.Int64
+	now.Store(time.Date(2026, 12, 23, 10, 0, 0, 0, tokyo).Unix())
+	clock := func() time.Time { return time.Unix(now.Load(), 0).In(tokyo) }
+	conversations, err := conversationstore.OpenSQLite(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conversations.Close()
+	store, err := watches.OpenStore(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	window, reader := &shopWindow{text: "没有货"}, &shopReader{ends: true}
+	service := watches.NewService(store, watches.Options{Reader: window, Judge: reader, Reach: intoConversation{book: brain.NewConversationBook(conversations, brain.Options{}, quietLogger), store: conversations},
+		Phrases: phrasesOf(t), Location: tokyo, Now: clock, SiteGap: -1, Logger: quietLogger})
+	f := newChatFixtureWith(t, echoModel{}, nil, func(options *Options) { options.Watches, options.Changes = service, changes.NewBook(service) })
+	guest := f.member(t, "客人")
+	call := func(method, path, body string) map[string]any {
+		t.Helper()
+		status, out := f.call(t, method, "/api/v1/"+path, f.adminKey.AccessToken, body, "Accept-Language", "zh")
+		if status >= 300 {
+			t.Fatalf("%s %s：%d %v", method, path, status, out)
+		}
+		return out
+	}
+	make := func(body string) string {
+		return fmt.Sprintf("watches/%d", int64(call("POST", "watches", body)["watch_id"].(float64)))
+	}
+	until := func(path, state string) map[string]any {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			if watch := call("GET", path, ""); watch["state"] == state {
+				return watch
+			} else if time.Now().After(deadline) {
+				t.Fatalf("一直不是 %s：%v", state, watch)
+			}
+		}
+	}
+	const page = `"page":{"url":"https://shop.example.com/"}`
+	stock := make(`{"what":"有货了告诉我",` + page + `}`)
+	if watch := call("GET", stock, ""); watch["once"] != true || watch["tell_label"] != "等到了家里响一声，就停" {
+		t.Errorf("haro 判断的：%v %v", watch["once"], watch["tell_label"])
+	}
+	price := make(`{"what":"价格","once":false,"days":7,` + page + `}`)
+	other := make(`{"what":"别的价格","once":false,"days":7,"tell_now":true,` + page + `}`)
+	if watch := call("PATCH", price, `{"once":true}`); watch["once"] != true {
+		t.Errorf("改成等到就停：%v", watch["once"])
+	}
+	if watch := call("PATCH", price, `{"once":false}`); watch["once"] != false || watch["tell_label"] != "有变化家里响一声，一天最多一次，一直盯到期" {
+		t.Errorf("改回来：%v", watch)
+	}
+	running, stop := context.WithCancel(t.Context())
+	defer stop()
+	go service.Run(running)
+
+	window.text = "有货"
+	now.Add(int64(25 * time.Hour / time.Second))
+	service.Wake()
+	done := until(stock, "done")
+	if done["state_label"] != "等到了" || done["state_note"] != "等到了，已经告诉过你。要接着盯就重开" || done["can_resume"] != true || done["can_pause"] != false || done["next_check_at"] != nil {
+		t.Errorf("等到了：%v", done)
+	}
+
+	pending := func(token string) (items []map[string]any) {
+		t.Helper()
+		_, list := f.waiting(t, token, "zh")
+		for _, item := range asList(list["items"]) {
+			items = append(items, item.(map[string]any))
+		}
+		return items
+	}
+	if got := pending(f.adminKey.AccessToken); len(got) != 0 {
+		t.Errorf("等到了的、还在盯的不问：%v", got)
+	}
+	now.Add(int64(7 * 24 * time.Hour / time.Second))
+	service.Wake()
+	until(price, "expired")
+	until(other, "expired")
+	asked := pending(f.adminKey.AccessToken)
+	if len(asked) != 2 || asked[0]["kind"] != "watch" || asked[0]["title"] != "盯到期了，还接着盯吗" || asked[0]["detail"] != "价格" || asked[0]["note"] != "最近看到的：有货" ||
+		mustJSON(asked[0]["target"]) != fmt.Sprintf(`{"screen":"watch","watch_id":%s}`, strings.TrimPrefix(price, "watches/")) || asked[0]["expires_at"] == nil {
+		t.Fatalf("到期了的：%s", mustJSON(asked))
+	}
+	if got := pending(guest); len(got) != 0 {
+		t.Errorf("别的账号：%v", got)
+	}
+	if on := call("PATCH", price, `{"paused":false}`); on["state"] != "watching" || on["until_label"] != "盯到2027年1月30日" {
+		t.Errorf("接着盯：%v %v", on["state"], on["until_label"])
+	}
+	if off := call("PATCH", other, `{"let_go":true}`); off["state"] != "expired" || off["value"] != "有货" {
+		t.Errorf("不盯了：%v", off)
+	}
+	if got := pending(f.adminKey.AccessToken); len(got) != 0 {
+		t.Errorf("都处理了：%v", got)
 	}
 }
 
@@ -370,7 +472,7 @@ func TestTopicAndMailWatches(t *testing.T) {
 		t.Errorf("话题太密：%d %v", status, body)
 	}
 	status, mail := call("POST", "watches", letters)
-	if status != 201 || mail["value"] != nil || mail["target_label"] != "谷歌邮箱里的信：发件人是「landlord@example.com」、标题里有「退租」或「房租」" || mail["tell_label"] != "有新的家里马上响一声，每次都响，不念内容" ||
+	if status != 201 || mail["value"] != nil || mail["target_label"] != "谷歌邮箱里的信：发件人是「landlord@example.com」、标题里有「退租」或「房租」" || mail["tell_label"] != "有新的家里马上响一声，每次都响，不念内容，一直盯到期" ||
 		fmt.Sprint(mail["mail"]) != "map[from:[landlord@example.com] subject:[退租 房租]]" {
 		t.Errorf("邮箱：%d %v", status, mail)
 	}

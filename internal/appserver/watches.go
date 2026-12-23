@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -31,6 +32,7 @@ type Watches interface {
 	Delete(ctx context.Context, person string, id int64) (watches.Watch, error)
 	ToldLines(ctx context.Context, person, messageID, language string) ([]string, error)
 	Closed(ctx context.Context, person string, kind watches.Kind) watches.Problem
+	AskToGoOn(ctx context.Context, person string) ([]watches.Watch, error)
 	Words() watches.Words
 	Now() time.Time
 }
@@ -86,9 +88,12 @@ func (w watchWriter) watch(watch watches.Watch) appapi.Watch {
 	case watch.Kind.OwnerOnly() && w.route == outreach.RouteSpeak: // 只能跟本人说的最多响一声
 		tell = "tell." + string(outreach.RouteChime)
 	}
+	if watch.EndsWhenMet() {
+		tell = strings.Replace(tell, "tell.", "tell.once.", 1)
+	}
 	out := appapi.Watch{WatchId: watch.ID, Kind: string(watch.Kind), What: watch.What, TargetLabel: w.words.Target(w.language, watch), State: string(state),
 		StateLabel: w.say("state."+string(state), nil), StateNote: optional(w.note(state, progress)), Value: optional(w.words.Value(w.language, watch, progress.Value)),
-		EveryHours: hours, EveryLabel: w.every(hours), Until: watch.Until, UntilLabel: w.say("until", map[string]string{"date": w.day(until)}), TellNow: watch.TellNow,
+		EveryHours: hours, EveryLabel: w.every(hours), Until: watch.Until, UntilLabel: w.say("until", map[string]string{"date": w.day(until)}), TellNow: watch.TellNow, Once: watch.Once,
 		TellLabel: w.say(tell, nil), NextCheckAt: timeOrNil(progress.NextCheck), CanPause: watch.Active(), CanResume: !watch.Active(), CreatedAt: watch.CreatedAt, UpdatedAt: watch.UpdatedAt}
 	if progress.Value != "" {
 		out.ValueAt = timeOrNil(progress.ValueAt)
@@ -327,7 +332,7 @@ func (s *Server) CreateWatch(ctx context.Context, request appapi.CreateWatchRequ
 		return *problem, nil
 	}
 	created, err := s.opts.Watches.Create(ctx, account.OwnerPerson, watches.Input{What: request.Body.What, Target: target, Every: time.Duration(deref(request.Body.EveryHours)) * time.Hour,
-		Days: deref(request.Body.Days), TellNow: deref(request.Body.TellNow), Source: watches.SourceApp, Language: s.languageOf(ctx)})
+		Days: deref(request.Body.Days), TellNow: deref(request.Body.TellNow), Once: request.Body.Once, Source: watches.SourceApp, Language: s.languageOf(ctx)})
 	if err != nil {
 		return s.watchProblem(ctx, "盯一件", err), nil
 	}
@@ -368,7 +373,7 @@ func (s *Server) UpdateWatch(ctx context.Context, request appapi.UpdateWatchRequ
 	if problem != nil {
 		return *problem, nil
 	}
-	patch := watches.Patch{What: body.What, Days: body.Days, TellNow: body.TellNow, Paused: body.Paused, ByOwner: true}
+	patch := watches.Patch{What: body.What, Days: body.Days, TellNow: body.TellNow, Once: body.Once, Paused: body.Paused, LetGo: deref(body.LetGo), ByOwner: true}
 	if body.Page != nil || body.Topic != nil || body.Mail != nil || body.Weather != nil {
 		patch.Target = &target
 	}

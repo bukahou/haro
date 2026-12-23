@@ -24,6 +24,6 @@
  */
 
 /**
- * 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票。以后会加新的值：不认识的照样显示
+ * 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票、watch 盯到期了的（0.35.0）。以后会加新的值：不认识的照样显示
  */
 export type PendingKind = string;

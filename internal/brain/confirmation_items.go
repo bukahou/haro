@@ -61,6 +61,7 @@ const (
 	FieldEvery    = "every"
 	FieldUntil    = "until"
 	FieldTellNow  = "tell_now"
+	FieldOnce     = "once"
 	FieldWatching = "watching"
 )
 
@@ -68,7 +69,7 @@ const (
 var itemFields = []string{FieldTitle, FieldSays, FieldTime, FieldLocation, FieldNotes, FieldRepeat, FieldAlerts, FieldImportant, FieldContent, FieldCarry,
 	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages, FieldDue, FieldDone,
 	FieldReach + "reminder", FieldReach + "todo", FieldReach + "research", FieldReach + "briefing", FieldReach + "watch", FieldQuietHours, FieldQuietUntil,
-	FieldBriefing + "morning", FieldBriefing + "evening", FieldWhat, FieldTarget, FieldEvery, FieldUntil, FieldTellNow, FieldWatching}
+	FieldBriefing + "morning", FieldBriefing + "evening", FieldWhat, FieldTarget, FieldEvery, FieldUntil, FieldTellNow, FieldOnce, FieldWatching}
 
 // ActionItem 是一次要确认的操作要动的一条。
 type ActionItem struct {

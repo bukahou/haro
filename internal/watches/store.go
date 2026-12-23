@@ -37,7 +37,7 @@ func (s *Store) Close() error { return s.db.Close() }
 
 const watchColumns = `w.id, w.person, w.kind, w.what, w.target, w.every_seconds, w.until_at, w.tell_now, w.paused, w.source, w.language, w.from_outside, w.created_at,
 	w.updated_at, w.stopped, w.stopped_at, w.stop_unsaid, w.held_until, w.next_check_at, w.failures, w.problem, w.memo, w.value, w.value_at, w.baseline, w.told_at,
-	w.unsaid_check, w.changed_check, w.unfinished, `
+	w.unsaid_check, w.changed_check, w.unfinished, w.once, w.let_go, `
 
 const checkColumns = `c.id, c.at, c.value, c.previous, c.change, c.wanted, c.note, c.evidence, c.url, c.problem`
 
@@ -64,7 +64,7 @@ func queryWatches(ctx context.Context, db sqliteschema.Querier, where string, ar
 		p := &w.Progress
 		if err := rows.Scan(&w.ID, &w.Person, &w.Kind, &w.What, &target, &every, &until, &w.TellNow, &w.Paused, &w.Source, &w.Language, &w.FromOutside, &created,
 			&updated, &p.Stopped, &stoppedAt, &p.StopUnsaid, &held, &next, &p.Failures, &p.Problem, &p.Memo, &p.Value, &valueAt, &p.Baseline, &told, &p.Unsaid,
-			&changedID, &p.Unfinished, &changed.ID, &changedAt, &changed.Value, &changed.Previous, &changed.Change, &changed.Wanted, &changed.Note, &changed.Evidence, &changed.URL,
+			&changedID, &p.Unfinished, &w.Once, &p.LetGo, &changed.ID, &changedAt, &changed.Value, &changed.Previous, &changed.Change, &changed.Wanted, &changed.Note, &changed.Evidence, &changed.URL,
 			&changed.Problem); err != nil {
 			return nil, fmt.Errorf("读盯着的: %w", err)
 		}
@@ -115,8 +115,8 @@ func insertWatch(ctx context.Context, tx *sql.Tx, w Watch) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO watches (person, kind, what, target, every_seconds, until_at, tell_now, source, language, from_outside, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, w.Person, w.Kind, w.What, string(target), int64(w.Every/time.Second), w.Until.Unix(), w.TellNow, w.Source, w.Language, w.FromOutside,
+	result, err := tx.ExecContext(ctx, `INSERT INTO watches (person, kind, what, target, every_seconds, until_at, tell_now, once, source, language, from_outside, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, w.Person, w.Kind, w.What, string(target), int64(w.Every/time.Second), w.Until.Unix(), w.TellNow, w.Once, w.Source, w.Language, w.FromOutside,
 		w.CreatedAt.Unix(), w.UpdatedAt.Unix())
 	if err != nil {
 		return 0, fmt.Errorf("存盯着的: %w", err)
@@ -130,8 +130,8 @@ func saveSettings(ctx context.Context, tx *sql.Tx, w Watch) error {
 	if err != nil {
 		return err
 	}
-	return changedOne(tx.ExecContext(ctx, `UPDATE watches SET what = ?, target = ?, every_seconds = ?, until_at = ?, tell_now = ?, paused = ?, from_outside = ?,
-		updated_at = ?, deleted_at = NULL WHERE id = ?`, w.What, string(target), int64(w.Every/time.Second), w.Until.Unix(), w.TellNow, w.Paused, w.FromOutside, w.UpdatedAt.Unix(), w.ID))
+	return changedOne(tx.ExecContext(ctx, `UPDATE watches SET what = ?, target = ?, every_seconds = ?, until_at = ?, tell_now = ?, once = ?, paused = ?, from_outside = ?,
+		updated_at = ?, deleted_at = NULL WHERE id = ?`, w.What, string(target), int64(w.Every/time.Second), w.Until.Unix(), w.TellNow, w.Once, w.Paused, w.FromOutside, w.UpdatedAt.Unix(), w.ID))
 }
 
 // saveProgress 写看到哪了。
@@ -141,8 +141,8 @@ func saveProgress(ctx context.Context, tx *sql.Tx, id int64, p Progress) error {
 		changed = p.Changed.ID
 	}
 	return changedOne(tx.ExecContext(ctx, `UPDATE watches SET stopped = ?, stopped_at = ?, stop_unsaid = ?, held_until = ?, next_check_at = ?, failures = ?, problem = ?,
-		memo = ?, value = ?, value_at = ?, baseline = ?, told_at = ?, unsaid_check = ?, changed_check = ?, unfinished = ? WHERE id = ?`, p.Stopped, nullTime(p.StoppedAt), p.StopUnsaid,
-		nullTime(p.HeldUntil), nullTime(p.NextCheck), p.Failures, p.Problem, p.Memo, p.Value, nullTime(p.ValueAt), p.Baseline, nullTime(p.ToldAt), p.Unsaid, changed, p.Unfinished, id))
+		memo = ?, value = ?, value_at = ?, baseline = ?, told_at = ?, unsaid_check = ?, changed_check = ?, unfinished = ?, let_go = ? WHERE id = ?`, p.Stopped, nullTime(p.StoppedAt), p.StopUnsaid,
+		nullTime(p.HeldUntil), nullTime(p.NextCheck), p.Failures, p.Problem, p.Memo, p.Value, nullTime(p.ValueAt), p.Baseline, nullTime(p.ToldAt), p.Unsaid, changed, p.Unfinished, p.LetGo, id))
 }
 
 // beginLook 记下要去看这一件了：没看完就停了的，到 again 再看。这一件不在盯了的返回 ErrNotFound。

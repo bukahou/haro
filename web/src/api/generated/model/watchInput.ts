@@ -55,4 +55,6 @@ export interface WatchInput {
   days?: number;
   /** 见 Watch.tell_now；不写 = false */
   tell_now?: boolean;
+  /** 见 Watch.once；不写 = haro 按你说的话判断（回来的 `once` 就是它判断的） */
+  once?: boolean;
 }

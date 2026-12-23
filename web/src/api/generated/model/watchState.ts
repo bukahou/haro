@@ -25,7 +25,8 @@
 
 /**
  * 现在怎样：watching = 正在盯；paused = 你停的；expired = 到期了；unreadable = 连着几次读不到，停了；budget_used = 今天盯着的钱（或者搜索次数）用完了，第二天自己接着看；
- * blocked = 要你先弄好才能接着盯，停了（邮箱断开了、授权过期要重新接入……，`state_note` 写着怎么弄），弄好以后重开。
+ * blocked = 要你先弄好才能接着盯，停了（邮箱断开了、授权过期要重新接入……，`state_note` 写着怎么弄），弄好以后重开；
+ * done = 等到了，告诉过你，停了（`once` 的）；要接着盯就重开。
  * 以后可能加，不认识的照 `state_label` 显示
  */
 export type WatchState = string;

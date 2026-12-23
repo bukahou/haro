@@ -51,7 +51,11 @@ export interface WatchPatch {
      * @maximum 90
      */
   days?: number;
+  /** 见 Watch.once；等到了、停下来的改成 false 就接着盯 */
+  once?: boolean;
   tell_now?: boolean;
-  /** true = 停下；false = 重开 */
+  /** true = 停下；false = 重开。到期了的重开，没写 `days` 时从今天起按默认的天数 */
   paused?: boolean;
+  /** true = 到期了的不盯了：从「等你处理」里拿掉，那一件和看到过的都还留着（停满 90 天清掉）。只对 state = expired 的起作用，别的不变 */
+  let_go?: boolean;
 }
