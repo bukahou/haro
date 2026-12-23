@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -27,12 +28,16 @@ func (s *Server) backstoryOf(ctx context.Context, person string) (appapi.Backsto
 	out := appapi.Backstory{Enabled: view.Enabled, UsedChars: used, MaxChars: backstory.MaxRunes, Items: []appapi.BackstoryItem{}}
 	for _, item := range view.Items {
 		entry := appapi.BackstoryItem{ItemId: item.ID, Text: item.Text, Edited: item.Edited, UpdatedAt: item.UpdatedAt}
-		if item.SourceSeq > 0 {
-			id := item.SourceThread
+		for _, source := range slices.Backward(item.Sources) { // 最近说到它的那一轮
+			if source.Gone {
+				continue
+			}
+			id := source.Thread
 			if id == brain.VoiceThread {
 				id = voiceConversationID
 			}
-			entry.Source = &appapi.TurnRef{ConversationId: id, Seq: item.SourceSeq}
+			entry.Source = &appapi.TurnRef{ConversationId: id, Seq: source.Seq}
+			break
 		}
 		out.Items = append(out.Items, entry)
 	}

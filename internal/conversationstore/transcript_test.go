@@ -178,7 +178,7 @@ func TestTranscriptVectors(t *testing.T) {
 		t.Errorf("主人说的、haro 答的（系统附注不算）：%+v", pending)
 	}
 	for _, turn := range pending {
-		if err := store.SaveTurnVector(ctx, turn.Person, turn.Seq, "e5", turn.Digest(), []float32{float32(turn.Seq)}); err != nil {
+		if _, err := store.SaveTurnVector(ctx, turn.Person, turn.Seq, "e5", turn.Digest(), []float32{float32(turn.Seq)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -203,8 +203,8 @@ func TestTranscriptVectors(t *testing.T) {
 	if err != nil || len(turns) != 2 || turns[0].Seq != 2 || turns[1].Answered != "法学部和经济学部" || turns[1].At.IsZero() {
 		t.Errorf("按编号取：%+v %v", turns, err)
 	}
-	if err := store.SaveTurnVector(ctx, "主人", 99, "e5", "x", []float32{1}); err == nil {
-		t.Error("不存在的轮次不该存进向量（外键）")
+	if saved, err := store.SaveTurnVector(ctx, "主人", 99, "e5", "x", []float32{1}); err != nil || saved {
+		t.Error("不存在的轮次不该存进向量")
 	}
 }
 

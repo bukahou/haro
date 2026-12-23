@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.36.0
+ * OpenAPI spec version: 0.37.0
  */
 
 export * from './acceptLanguageParameter';
@@ -158,6 +158,22 @@ export * from './listTurnsParams';
 export * from './listTurnVersionsParams';
 export * from './listWatchChecksParams';
 export * from './me';
+export * from './memoryAttention';
+export * from './memoryAuto';
+export * from './memoryCard';
+export * from './memoryGroup';
+export * from './memoryItem';
+export * from './memoryItemUpdate';
+export * from './memoryOrigin';
+export * from './memoryPage';
+export * from './memoryRecent';
+export * from './memoryRemoved';
+export * from './memorySearchResult';
+export * from './memorySeen';
+export * from './memorySettingsUpdate';
+export * from './memoryText';
+export * from './memoryUnseen';
+export * from './memoryUsage';
 export * from './messageSend';
 export * from './meUpdate';
 export * from './money';
@@ -248,6 +264,7 @@ export * from './researchTask';
 export * from './residentUsage';
 export * from './role';
 export * from './searchExpensesParams';
+export * from './searchMemoryParams';
 export * from './searchNotesParams';
 export * from './searchPlacesParams';
 export * from './searchTurnsParams';
@@ -282,6 +299,9 @@ export * from './turn';
 export * from './turnEnding';
 export * from './turnPage';
 export * from './turnRef';
+export * from './turnRemembering';
+export * from './turnsRemembered';
+export * from './turnsRememberedResult';
 export * from './turnTerminal';
 export * from './turnVersion';
 export * from './turnVersions';

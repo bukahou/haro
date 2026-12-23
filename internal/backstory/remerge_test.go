@@ -129,7 +129,7 @@ func TestRevisedTurnIsMergedAlone(t *testing.T) {
 	if merged := f.merger.seqs(); !slices.Equal(merged, []int64{2}) {
 		t.Errorf("只换了第 2 轮，重新并了：%v", merged)
 	}
-	if view := f.view(); view.MergedSeq != 100 || len(view.Items) != 1 || view.Items[0].SourceSeq != 2 {
+	if view := f.view(); view.MergedSeq != 100 || len(view.Items) != 1 || view.Items[0].Sources[0].Seq != 2 {
 		t.Errorf("并到第几轮不往回退，删掉的不回来：%+v", view)
 	}
 	saveTurns(t, f.store, "主人", brain.VoiceThread, 101)
@@ -146,7 +146,7 @@ func TestDeletedItemStaysDeletedAfterRevision(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newRemergeFixture(t, 2)
 			items := f.view().Items
-			if len(items) != 1 || items[0].SourceSeq != 2 { // 整理时只留最后一条（见 fakeMerger）
+			if len(items) != 1 || items[0].Sources[0].Seq != 2 { // 整理时只留最后一条（见 fakeMerger）
 				t.Fatalf("对照：%+v", items)
 			}
 			if !deleteFirst {

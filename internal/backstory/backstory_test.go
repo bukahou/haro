@@ -6,6 +6,7 @@ import (
 	"io"
 	"iter"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -34,7 +35,7 @@ func (f *fakeMerger) Merge(_ context.Context, kept, current []Entry, turns []con
 	}
 	out := append([]Entry{}, current...)
 	for _, turn := range turns {
-		out = append(out, Entry{Text: "聊过：" + turn.Messages[0].Text, SourceSeq: turn.Seq})
+		out = append(out, Entry{Text: "聊过：" + turn.Messages[0].Text, Turns: []int64{turn.Seq}})
 	}
 	return out, nil
 }
@@ -80,7 +81,7 @@ func TestMergeEditConsolidateDisable(t *testing.T) {
 		t.Errorf("闲下来：并一次，还没整理过的再整理一次（%d 次）", merger.calls)
 	}
 	view, used, err := service.View(ctx, "主人")
-	if err != nil || len(view.Items) != 1 || view.Items[0].SourceSeq != 1 || view.MergedSeq != 1 || used == 0 || view.ConsolidatedAt == nil {
+	if err != nil || len(view.Items) != 1 || view.Items[0].Sources[0].Seq != 1 || view.MergedSeq != 1 || used == 0 || view.ConsolidatedAt == nil {
 		t.Fatalf("闲下来并进去：%+v %d %v", view, used, err)
 	}
 	if block := service.Block("主人"); !strings.Contains(block, "聊过：第1句") {
@@ -203,7 +204,7 @@ func TestOutsideTextToldUnaskedIsNotMerged(t *testing.T) {
 	save(told(1), said)
 	service.Tick(t.Context())
 	view, _, err := service.View(t.Context(), "主人")
-	if err != nil || merger.calls != 1 || len(view.Items) != 1 || view.Items[0].Text != "聊过：在学游泳" || view.Items[0].SourceThread != "t1" || view.MergedSeq != 2 {
+	if err != nil || merger.calls != 1 || len(view.Items) != 1 || view.Items[0].Text != "聊过：在学游泳" || view.Items[0].Sources[0].Thread != "t1" || view.MergedSeq != 2 {
 		t.Fatalf("并了 %d 次：%+v %v", merger.calls, view, err)
 	}
 	save(told(1), said, told(3))
@@ -211,8 +212,7 @@ func TestOutsideTextToldUnaskedIsNotMerged(t *testing.T) {
 	service.Tick(t.Context())
 	service.Tick(t.Context())
 	after, _, err := service.View(t.Context(), "主人")
-	if err != nil || merger.calls != 1 || after.MergedSeq != 3 || len(after.Items) != 1 || after.Items[0].Text != view.Items[0].Text || after.Items[0].SourceSeq != view.Items[0].SourceSeq ||
-		after.Items[0].SourceThread != view.Items[0].SourceThread {
+	if err != nil || merger.calls != 1 || after.MergedSeq != 3 || len(after.Items) != 1 || after.Items[0].Text != view.Items[0].Text || !slices.Equal(after.Items[0].Sources, view.Items[0].Sources) {
 		t.Errorf("只有不并的：问了 %d 次，%+v %v", merger.calls, after, err)
 	}
 }
@@ -274,7 +274,7 @@ func (m *duringMerger) Merge(_ context.Context, _, current []Entry, turns []conv
 	m.during()
 	out := append([]Entry{}, current...)
 	for _, turn := range turns {
-		out = append(out, Entry{Text: turn.Messages[0].Text, SourceSeq: turn.Seq})
+		out = append(out, Entry{Text: turn.Messages[0].Text, Turns: []int64{turn.Seq}})
 	}
 	return out, nil
 }

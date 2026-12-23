@@ -95,7 +95,7 @@ func TestAddressesTheModelWroteAreNotOpened(t *testing.T) {
 	keeper, _ := openMemory(t)
 	expenseBox, _ := newExpenseBox(t)
 	boxes := []*Toolbox{boxOf(WebSearchTools(reader, &countingMeter{}, quietLogger)), boxOf(ResearchTools(&echoingDesk{}, planOf{})),
-		boxOf(MemoryTools(keeper, time.UTC, quietLogger)), newCalendarBox(t), newReminderBox(t), expenseBox}
+		boxOf(MemoryTools(keeper, nil, time.UTC, quietLogger)), newCalendarBox(t), newReminderBox(t), expenseBox}
 	for _, route := range []struct {
 		name     string
 		steps    []step

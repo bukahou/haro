@@ -37,6 +37,7 @@ const (
 	blockWatch      = "change_watch"      // 盯着的
 	blockFixedCost  = "change_fixed_cost" // 固定支出
 	blockReceipt    = "receipt"           // 对话里交的小票
+	blockMemory     = "memory"            // 记忆页的入口
 )
 
 // contractKinds 是契约里有的几类改动，各自要在 blocks 里写哪个值才给卡片。这里没有的（还没写进契约）一律不给。
@@ -167,6 +168,9 @@ func (w *changeWriter) write(ctx context.Context, change changes.Change) (appapi
 		return appapi.Change{}, err
 	} else if auto {
 		title = w.say("fixed_cost.change.recorded", nil)
+	}
+	if notes.CombinedInChange(change) {
+		title = w.say("memory.change.combined", nil)
 	}
 	out.Title = cmp.Or(title, out.Title)
 	for _, field := range w.server.opts.Phrases.ConfirmationItems(w.language, fields) {

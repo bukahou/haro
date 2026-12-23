@@ -10,9 +10,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/agents"
+	"github.com/bukahou/haro/internal/backstory"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/conversationstore"
@@ -87,7 +89,15 @@ func buildTestTooling(t *testing.T, adjust func(*config.ServerSettings), logger 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return buildTooling(ctx, settings, catalog, deps, logger, &shutdown)
+	kit, err := buildTooling(ctx, settings, catalog, deps, logger, &shutdown)
+	if err == nil && kit.memoryBook != nil { // 装配大脑时才接上背景记录（assembleBrain）：「刚才那段别记」要用
+		pool, err := backstory.Open(ctx, conversations, nil, time.Hour, logger)
+		if err != nil {
+			return kit, err
+		}
+		kit.memoryBook.Background = pool
+	}
+	return kit, err
 }
 
 // architecture.md 的工具表（模型能触发哪些动作）和代码对得上：工具箱里每个工具都写在表里，要不要过确认闸和工具的标注一致；

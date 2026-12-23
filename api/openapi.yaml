@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.36.0
+  version: 0.37.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -671,7 +671,10 @@ paths:
     delete:
       tags: [conversations]
       operationId: deleteConversation
-      summary: 删除（软删除，能恢复；语音那条不能删）
+      summary: 删除（能恢复；语音那条不能删）
+      description: |
+        0.37.0 起：满 30 天彻底删（连里面的图片），之后 restoreConversation 回 404。从这条对话整理的背景跟着看不到，恢复了又回来；
+        你改过的、别的对话也提到过的留着。从里面记住的事不受影响。
       responses:
         '204':
           description: 删了
@@ -687,7 +690,7 @@ paths:
     post:
       tags: [conversations]
       operationId: restoreConversation
-      summary: 恢复删了的对话
+      summary: 恢复删了的对话（满 30 天的已经彻底删了，回 404，0.37.0）
       responses:
         '200':
           description: 恢复了
@@ -881,6 +884,37 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/conversations/{conversationId}/remembering:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    post:
+      tags: [conversations]
+      operationId: setTurnsRemembered
+      summary: 这几轮别记进记忆，或者又能记了（0.37.0）；对话还在，照样看得到、接得下去
+      description: |
+        `remember` = false：不再从这几轮里记东西，以后在别的对话里也想不起来；已经从里面记下的一起去掉（在 getMemory 的 `removed` 里，能找回）。
+        `remember` = true：改回来。之前去掉的不会自己回来，要的话在记忆页找回。同样的请求发两次，结果一样。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TurnsRemembered'
+      responses:
+        '200':
+          description: 做好了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TurnsRememberedResult'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/conversations/{conversationId}/turns/{seq}/regenerate:
     parameters:
       - $ref: '#/components/parameters/ConversationId'
@@ -1102,6 +1136,160 @@ paths:
                   $ref: '#/components/schemas/FoundTurn'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/v1/memory:
+    get:
+      tags: [memory]
+      operationId: getMemory
+      summary: haro 记得的，合成一页（0.37.0）：主人资料、记住的事、从对话里整理的背景，按内容分组
+      description: |
+        从上到下：`recent` 最近新记的 → `groups` 五组（名字、顺序照给的来）→ `removed` 去掉了、还能找回的。
+        一条一条的都是 `MemoryItem`，不管从哪来，改、换组、去掉、找回都用 memory/items 那几个接口；能做什么看 `can_edit` 这几项。
+        每一组里自己写的一大段（`MemoryGroup.text`）照旧用 getProfile / replaceProfile 改。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这一页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/memory/search:
+    get:
+      tags: [memory]
+      operationId: searchMemory
+      summary: 在这一页里搜（按文字和按意思找到的合在一起；自己写的大段给对得上的那几行；去掉了的不算，0.37.0）
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+      responses:
+        '200':
+          description: 找到的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemorySearchResult'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/memory/settings:
+    patch:
+      tags: [memory]
+      operationId: updateMemorySettings
+      summary: 开、关自动记（0.37.0）。关了以后 haro 不再自己记，你说「记住」的照样记；已经记下的照样用
+      description: 关着的那段时间说的，以后重新打开也不补记。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemorySettingsUpdate'
+      responses:
+        '200':
+          description: 改后的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryAuto'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/memory/seen:
+    post:
+      tags: [memory]
+      operationId: markMemorySeen
+      summary: 这几条最近新记的看过了（0.37.0）；不认识的编号忽略，重复报没关系
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemorySeen'
+      responses:
+        '200':
+          description: 还有几条没看过
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryUnseen'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/memory/items/{memoryItemId}:
+    parameters:
+      - $ref: '#/components/parameters/MemoryItemId'
+    patch:
+      tags: [memory]
+      operationId: updateMemoryItem
+      summary: 改一条（内容、放哪一组、要不要每次都带着）；没给的不动（0.37.0）。返回改后的
+      description: |
+        改了内容的算你说的：haro 以后不再自己改它、删它。换组不算改动，撤销不了，换回去就行；另外两样记住的事记进最近的改动，能撤销。
+        「永远带着」的位置满了回 409（`detail` 写明原因），什么都没改；放得下才带的放不下时照样存，`notice` 写明。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryItemUpdate'
+      responses:
+        '200':
+          description: 改后的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryItem'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [memory]
+      operationId: removeMemoryItem
+      summary: 去掉一条（能找回，到 `restorable_until` 为止，0.37.0）
+      responses:
+        '204':
+          description: 去掉了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/memory/items/{memoryItemId}/restore:
+    parameters:
+      - $ref: '#/components/parameters/MemoryItemId'
+    post:
+      tags: [memory]
+      operationId: restoreMemoryItem
+      summary: 找回去掉的一条（0.37.0）；已经彻底删了的回 404
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 找回了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/memory/backstory:
     get:
       tags: [memory]
@@ -1119,7 +1307,7 @@ paths:
     patch:
       tags: [memory]
       operationId: updateBackstory
-      summary: 开、关背景记录池（关了就不带、也不更新）
+      summary: 开、关背景记录池（关了就不带、也不更新）。只想不再自己记、已经有的照样用，用 updateMemorySettings（0.37.0）
       requestBody:
         required: true
         content:
@@ -1169,7 +1357,7 @@ paths:
     delete:
       tags: [memory]
       operationId: deleteBackstoryItem
-      summary: 删一条
+      summary: 去掉一条（0.37.0 起 30 天内能找回：restoreMemoryItem）
       responses:
         '204':
           description: 删了
@@ -1264,7 +1452,7 @@ paths:
     delete:
       tags: [memory]
       operationId: forgetNote
-      summary: 忘掉一条（能找回）
+      summary: 忘掉一条（能找回；0.37.0 起满 30 天彻底删）
       responses:
         '204':
           description: 忘了
@@ -3562,6 +3750,7 @@ components:
         - `change_watch`：盯着的改动卡片（0.35.0）：`ReplyBlock.type` 也是 change，`Change.kind` 是 watch。同样各管各的
         - `change_fixed_cost`：固定支出的改动卡片（0.36.0）：`ReplyBlock.type` 也是 change，`Change.kind` 是 fixed_cost。同样各管各的
         - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
+        - `memory`：记忆页的入口（0.37.0）：`ReplyBlock.type` = memory 的一块（`MemoryCard`）；流里的 memory 事件也要写了才给
         - `outreach`：haro 找你的消息（0.33.0）：`ReplyBlock.type` = outreach 的一块（`Outreach`），排在那一轮的文字前面。没写时那一轮只有文字
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
           家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
@@ -3580,6 +3769,14 @@ components:
       schema:
         type: string
         maxLength: 64
+    MemoryItemId:
+      name: memoryItemId
+      in: path
+      required: true
+      description: 记忆页上一条的编号（`MemoryItem.item_id`）
+      schema:
+        type: string
+        maxLength: 80
     NoteId:
       name: noteId
       in: path
@@ -5396,8 +5593,11 @@ components:
               type: integer
         memory:
           type: object
-          required: [background_items, resident, notes]
+          required: [background_items, resident, notes, unseen]
           properties:
+            unseen:
+              type: integer
+              description: haro 自己新记的、还没看过的有几条（0.37.0）
             background_items:
               type: integer
             resident:
@@ -6795,6 +6995,11 @@ components:
         versions:
           type: integer
           description: 留着几份换掉的回答（用 listTurnVersions 取）；没有是 0
+        remembering:
+          nullable: true
+          description: 这一轮进不进记忆（0.37.0）；null = 不用显示（无痕的对话本来就不记，搜索的结果里也总是 null）
+          allOf:
+            - $ref: '#/components/schemas/TurnRemembering'
         tier:
           nullable: true
           description: 现在这份回答是哪一档答的（0.31.0）；null = 不知道（以前的，都是日常）
@@ -6814,6 +7019,20 @@ components:
           description: 「接着写」这个按钮；null = 不显示（不是最后一轮，或者不是到输出上限停下的）。搜索的结果里总是 null
           allOf:
             - $ref: '#/components/schemas/AnswerAction'
+    TurnRemembering:
+      type: object
+      description: 一轮进不进记忆；改用 setTurnsRemembered
+      required: [remember, label, action_label]
+      properties:
+        remember:
+          type: boolean
+        label:
+          type: string
+          nullable: true
+          description: 要标在这一轮旁边的字（「这一轮没记」）；照常记的是 null
+        action_label:
+          type: string
+          description: 按钮上的字（「别记这一轮」「又能记了」）
     AnswerAction:
       type: object
       description: 对这一轮的回答能做的一件事
@@ -6907,8 +7126,9 @@ components:
         change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）；
         sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没有资料可列的回答没有）。是引用到的还是只是看过的，见 `sources_kind`；
         receipt = 交了一张小票（只给在 `blocks` 里写了 receipt 的，0.32.0）；
-        outreach = 这一轮是 haro 来找你的（只给在 `blocks` 里写了 outreach 的，0.33.0），说的话是后面的 text 块
-      enum: [text, tool, research, confirmation, change, sources, receipt, outreach]
+        outreach = 这一轮是 haro 来找你的（只给在 `blocks` 里写了 outreach 的，0.33.0），说的话是后面的 text 块；
+        memory = 记忆页的入口（只给在 `blocks` 里写了 memory 的，0.37.0）
+      enum: [text, tool, research, confirmation, change, sources, receipt, outreach, memory]
     ReplyBlock:
       type: object
       required: [type]
@@ -6934,6 +7154,8 @@ components:
           $ref: '#/components/schemas/ReceiptCard'
         outreach:
           $ref: '#/components/schemas/Outreach'
+        memory:
+          $ref: '#/components/schemas/MemoryCard'
         placeholder:
           type: boolean
           description: type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它
@@ -7318,11 +7540,12 @@ components:
     ChatEventType:
       type: string
       description: |
-        started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt（按发生的顺序）→ sources → done 或 failed。
+        started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt / memory（按发生的顺序）→ sources → done 或 failed。
+        memory 只给在地址里写了 `blocks=memory` 的（0.37.0）：记忆页的入口。
         receipt 只给在地址里写了 `blocks=receipt` 的（0.32.0）：刚交上去，还在读；读好了不再发事件，照 `ReceiptCard` 说的再取。
         sources 只给在地址里写了 `blocks=sources` 的，没有资料可列时没有。
         thinking 只给在地址里写了 `blocks=thinking` 的（0.31.0）：正在想，还没开始写；每隔几秒一次，来了别的事件就是想完了
-      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed, receipt]
+      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed, receipt, memory]
     ChatEvent:
       type: object
       required: [type]
@@ -7352,6 +7575,8 @@ components:
           $ref: '#/components/schemas/Change'
         receipt:
           $ref: '#/components/schemas/ReceiptCard'
+        memory:
+          $ref: '#/components/schemas/MemoryCard'
         status:
           type: string
           enum: [completed, incomplete, cancelled]
@@ -7405,6 +7630,313 @@ components:
           description: 那条对话的标题（同 Conversation.title：还没有标题、语音那条时为 null）
         turn:
           $ref: '#/components/schemas/Turn'
+    MemoryPage:
+      type: object
+      description: haro 记得的（0.37.0）
+      required: [auto, recent, groups, removed, resident_usage, attention]
+      properties:
+        auto:
+          $ref: '#/components/schemas/MemoryAuto'
+        recent:
+          $ref: '#/components/schemas/MemoryRecent'
+        groups:
+          type: array
+          description: 五组，名字和顺序都照给的来；没有东西的组也在
+          items:
+            $ref: '#/components/schemas/MemoryGroup'
+        removed:
+          $ref: '#/components/schemas/MemoryRemoved'
+        resident_usage:
+          $ref: '#/components/schemas/MemoryUsage'
+        attention:
+          nullable: true
+          description: 要你挑的：每次都带着的快满了、haro 自己合不动了；平常是 null
+          allOf:
+            - $ref: '#/components/schemas/MemoryAttention'
+    MemoryAuto:
+      type: object
+      description: 自动记的开关
+      required: [enabled, title, note]
+      properties:
+        enabled:
+          type: boolean
+        title:
+          type: string
+          description: 开关的名字，直接显示
+        note:
+          type: string
+          description: 开关下面的说明（关了会怎样、现在怎样），直接显示
+    MemorySettingsUpdate:
+      type: object
+      required: [auto]
+      properties:
+        auto:
+          type: boolean
+    MemoryRecent:
+      type: object
+      description: 最近新记的：这几天 haro 自己记下的，和更早的、还没看过的
+      required: [title, note, unseen, items]
+      properties:
+        title:
+          type: string
+        note:
+          type: string
+          description: 标题下面的一句，直接显示
+        unseen:
+          type: integer
+          description: 没看过的有几条；0 = 可以收起来
+        items:
+          type: array
+          description: 新的在前；下面各组里也有它们
+          items:
+            $ref: '#/components/schemas/MemoryItem'
+    MemoryGroup:
+      type: object
+      required: [key, title, texts, items]
+      properties:
+        key:
+          type: string
+          description: 哪一组；换组时原样写进 `MemoryItemUpdate.group`。以后可能加新的值，不认识的照 `title` 显示
+          x-extensible-enum: [you, home, habits, recent, kept]
+        title:
+          type: string
+        texts:
+          type: array
+          description: 自己写的一大段（「你」「家里」两组才有；还没写也给，`text` 是空的）
+          items:
+            $ref: '#/components/schemas/MemoryText'
+        items:
+          type: array
+          description: 永远带着的在前，再是新的在前
+          items:
+            $ref: '#/components/schemas/MemoryItem'
+    MemoryText:
+      type: object
+      description: 自己写的一大段（主人资料）。改用 replaceProfile，两段一起交回
+      required: [field, title, text, max_chars, origin, origin_label, updated_at]
+      properties:
+        field:
+          type: string
+          description: 是 `Profile` 里的哪一段
+          x-extensible-enum: [owner, household]
+        title:
+          type: string
+        text:
+          type: string
+          description: 原样的 Markdown；没写过是空字符串
+        max_chars:
+          type: integer
+        origin:
+          $ref: '#/components/schemas/MemoryOrigin'
+        origin_label:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: null = 还没在 App 里改过
+    MemoryOrigin:
+      type: string
+      description: 谁记的：owner 你说的、你写的；haro 它自己记的；operator 管理员写在服务端配置里的。以后可能加新的值，不认识的照 `origin_label` 显示
+      x-extensible-enum: [owner, haro, operator]
+    MemoryItem:
+      type: object
+      description: 记着的一条
+      required: [item_id, group, text, origin, origin_label, recorded_at, edited_at, source, source_label, carry, carry_label, is_new, can_edit, can_move, can_remove, removed_at, restorable_until, notice]
+      properties:
+        item_id:
+          type: string
+          description: 编号，原样用；不要从里面猜意思
+        group:
+          type: string
+          description: 在哪一组（`MemoryGroup.key`）
+          x-extensible-enum: [you, home, habits, recent, kept]
+        text:
+          type: string
+        origin:
+          $ref: '#/components/schemas/MemoryOrigin'
+        origin_label:
+          type: string
+          description: 写好的（「你说的」「haro 自己记的」），直接显示
+        recorded_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 什么时候记的；null = 不知道
+        edited_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 最近一次改；没改过是 null
+        source:
+          nullable: true
+          description: 哪条对话的哪一轮说的（用 listTurns 翻到那一轮）；null = 不知道，或者那条对话删了
+          allOf:
+            - $ref: '#/components/schemas/TurnRef'
+        source_label:
+          type: string
+          nullable: true
+          description: 写好的（「12月20日在『周末去哪』里说的」）；`source` 是 null 时也是 null
+        carry:
+          type: string
+          description: |
+            要不要每次说话都带着：essential 永远带着（忌口、过敏、怎么称呼）；usual 放得下就带；none 用到时再找。
+            从对话里整理的背景（总是带着，不能改）是 always
+          x-extensible-enum: [essential, usual, none, always]
+        carry_label:
+          type: string
+          nullable: true
+          description: 要标出来的字（「永远带着」）；不用标的是 null
+        is_new:
+          type: boolean
+          description: haro 自己新记的、还没看过
+        can_edit:
+          type: boolean
+          description: 能改内容（`text`、`carry`；背景只能改 `text`）
+        can_move:
+          type: boolean
+        can_remove:
+          type: boolean
+          description: false 的不给去掉的按钮（搜到的是自己写的大段里的一行时）
+        removed_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 去掉的时间；还在用的是 null
+        restorable_until:
+          type: string
+          format: date-time
+          nullable: true
+          description: 去掉了的，到什么时候彻底删；还在用的是 null
+        notice:
+          type: string
+          nullable: true
+          description: 只有 updateMemoryItem、restoreMemoryItem 的回答里可能有：要告诉主人的一句（放不下了、给它让出了几条）
+    MemoryItemUpdate:
+      type: object
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 500
+        group:
+          type: string
+          description: 换到哪一组（`MemoryGroup.key`）；不认识的回 400
+          maxLength: 32
+        carry:
+          type: string
+          description: essential / usual / none；背景（`carry` 是 always 的）不能改，回 400
+          maxLength: 32
+    MemoryRemoved:
+      type: object
+      required: [title, note, items]
+      properties:
+        title:
+          type: string
+        note:
+          type: string
+          description: 写好的一句（「30 天内能找回，之后彻底删」）
+        items:
+          type: array
+          description: 最近去掉的在前，最多 50 条；跟着删掉的对话一起去掉的不在里面（恢复那条对话就回来）
+          items:
+            $ref: '#/components/schemas/MemoryItem'
+    MemoryUsage:
+      type: object
+      description: 每次说话都带着的那几条占了多少位置（背景另有自己的位置，不在里面）
+      required: [used_chars, max_chars, note]
+      properties:
+        used_chars:
+          type: integer
+        max_chars:
+          type: integer
+        note:
+          type: string
+          nullable: true
+          description: 有放不下的时候的一句说明；平常是 null
+    MemoryAttention:
+      type: object
+      required: [title, note, items]
+      properties:
+        title:
+          type: string
+        note:
+          type: string
+          description: 写好的一句：为什么要挑、怎么挑，直接显示
+        items:
+          type: array
+          description: 从这几条里挑：去掉、改短，或者把「永远带着」改成用到时再找
+          items:
+            $ref: '#/components/schemas/MemoryItem'
+    MemorySeen:
+      type: object
+      required: [item_ids]
+      properties:
+        item_ids:
+          type: array
+          maxItems: 200
+          items:
+            type: string
+            maxLength: 80
+    MemoryUnseen:
+      type: object
+      required: [unseen]
+      properties:
+        unseen:
+          type: integer
+    MemorySearchResult:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemoryItem'
+    MemoryCard:
+      type: object
+      description: 「haro 记得的」那一页的入口（问「你记得我什么」时出的卡片，0.37.0）；点开去记忆页
+      required: [title, detail, unseen]
+      properties:
+        title:
+          type: string
+          description: 写好的（「haro 记得的」），直接显示
+        detail:
+          type: string
+          description: 写好的一句（「一共 23 条，有 2 条是新记的」），显示的时候现数
+        unseen:
+          type: integer
+    TurnsRemembered:
+      type: object
+      required: [seqs, remember]
+      properties:
+        seqs:
+          type: array
+          description: 哪几轮（`Turn.seq`），都要是这条对话里的
+          minItems: 1
+          maxItems: 10
+          items:
+            type: integer
+            format: int64
+        remember:
+          type: boolean
+    TurnsRememberedResult:
+      type: object
+      required: [seqs, removed, note]
+      properties:
+        seqs:
+          type: array
+          description: 改了的几轮（没有的轮次不在里面）
+          items:
+            type: integer
+            format: int64
+        removed:
+          type: array
+          description: 跟着去掉了的几条
+          items:
+            $ref: '#/components/schemas/MemoryItem'
+        note:
+          type: string
+          description: 写好的一句，直接显示
     Backstory:
       type: object
       required: [enabled, used_chars, max_chars, items]

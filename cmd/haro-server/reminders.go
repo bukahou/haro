@@ -95,5 +95,5 @@ func calendarOptions(settings config.ServerSettings, scheduler *reminders.Schedu
 	return calendar.Options{Scheduler: scheduler, Phrases: phrases, Location: scheduler.Location(), Logger: logger,
 		Defaults: calendar.DefaultAlerts{Lead: settings.DefaultAlertLead, AllDayDays: settings.DefaultAllDayAlertDays,
 			AllDayTime: time.Duration(settings.DefaultAllDayAlertTime)},
-		Conflicts: calendar.ConflictLimits{Days: settings.CalendarConflictDays, Listed: settings.CalendarConflictLimit}}
+		Conflicts: calendar.ConflictLimits{Days: settings.CalendarConflictDays, Listed: settings.CalendarConflictLimit}, KeepDeleted: settings.KeepRemoved()}
 }

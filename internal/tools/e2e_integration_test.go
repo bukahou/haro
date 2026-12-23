@@ -44,7 +44,7 @@ func TestConversationLive(t *testing.T) {
 	}
 	defer store.Close()
 	// 与正式运行一致：长期记忆内置（这里不按意思找：不用嵌入服务）
-	builtins := []Builtin{MemoryTools(memory.NewKeeper(store, nil, nil, 200, logger), time.Local, logger)}
+	builtins := []Builtin{MemoryTools(memory.NewKeeper(store, nil, nil, 200, logger), nil, time.Local, logger)}
 	box, err := NewToolbox(ctx, logger, builtins...)
 	if err != nil {
 		t.Fatal(err)

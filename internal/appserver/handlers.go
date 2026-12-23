@@ -296,6 +296,18 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 		}
 		overview.Memory.Resident, overview.Memory.Notes = resident, notes
 	}
+	if s.opts.Backstory != nil {
+		view, _, err := s.opts.Backstory.View(ctx, account.OwnerPerson)
+		if err != nil {
+			return s.internalError(ctx, "数背景记录", err), nil
+		}
+		overview.Memory.BackgroundItems = len(view.Items)
+	}
+	if s.opts.MemoryBook != nil {
+		if overview.Memory.Unseen, err = s.opts.MemoryBook.Unseen(ctx, account.OwnerPerson); err != nil {
+			return s.internalError(ctx, "数新记的", err), nil
+		}
+	}
 	if s.opts.Research != nil {
 		running, err := s.opts.Research.Running(ctx, account.OwnerPerson)
 		if err != nil {

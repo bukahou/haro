@@ -17,7 +17,7 @@ func residentKeeper(t *testing.T) (*Keeper, notes.Repository) {
 
 func remember(t *testing.T, keeper *Keeper, content string, carry Carry) Outcome {
 	t.Helper()
-	outcome, err := keeper.Remember(t.Context(), "主人", content, notes.SourceModel, carry)
+	outcome, err := keeper.Remember(t.Context(), "主人", Input{Content: content, Source: notes.SourceModel, Carry: carry})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestResidentLimits(t *testing.T) {
 	if line := brief(keeper); !strings.Contains(line, "过敏") || !strings.Contains(line, "以前记的") || strings.Contains(line, "旧习惯") {
 		t.Errorf("带着的：%s", line)
 	}
-	if _, err := keeper.Remember(t.Context(), "主人", filler("称呼", 200), notes.SourceOwner, CarryEssential); !errors.Is(err, ErrEssentialFull) {
+	if _, err := keeper.Remember(t.Context(), "主人", Input{Content: filler("称呼", 200), Source: notes.SourceOwner, Carry: CarryEssential}); !errors.Is(err, ErrEssentialFull) {
 		t.Errorf("永远带着的自己满了：%v", err)
 	}
 	if listing, _ := keeper.List(t.Context(), "主人", 0, false); listing.Total != 6 {

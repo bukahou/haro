@@ -49,6 +49,7 @@ func TestEveryColumnThatNamesPictures(t *testing.T) {
 	const vectors, names = "只有摘要和向量", "只有编号、标题、状态"
 	tables := map[string]string{"transcript_vectors": vectors, "threads": names, "outreach": names, "outreach_early_answers": names, "backstory_state": names,
 		"backstory_items": "模型写的一句话", "attachments": "图片自己的记录", "goose_db_version": "表结构的版本",
+		"backstory_removed": "模型写的一句话", "backstory_sources": names, "unremembered_turns": names, "last_seqs": names, "purged_images": "对话已经彻底删了、正要删的图片",
 		"confirmations": "工具的参数、要动的几条：图片只写编号的前几位，说的是同一条对话里带着的"}
 	// 写消息的那几张表里，不写图片编号的列
 	const plain = "编号、时间、花费、哪一档这类"
@@ -184,7 +185,7 @@ func TestUpgradeMarksPicturesInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Close()
-	raw(`ALTER TABLE attachments DROP COLUMN used_at`, `DELETE FROM goose_db_version WHERE version_id >= 19`) // 退回 18 的样子
+	raw(downOf(t, "00020_memory_page.sql"), `ALTER TABLE attachments DROP COLUMN used_at`, `DELETE FROM goose_db_version WHERE version_id >= 19`) // 退回 18 的样子
 	asOldVersion("old-used", "old-unsent", 1)
 	upgrade := func(wantDeleted string) {
 		t.Helper()
@@ -254,4 +255,18 @@ func TestClaimingRacesWithCleaning(t *testing.T) {
 	if _, missing, err := store.ClaimAttachments(ctx, "主人", "t1", []string{picture}, now); missing >= 0 || err != nil {
 		t.Errorf("记录应还在：%d %v", missing, err)
 	}
+}
+
+// downOf 是一份迁移退回去的那几句（goose 的 Down 一段）：做出旧版的库用。
+func downOf(t *testing.T, file string) string {
+	t.Helper()
+	data, err := migrationFiles.ReadFile("migrations/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, down, ok := strings.Cut(string(data), "-- +goose Down")
+	if !ok {
+		t.Fatalf("%s 没有退回去的那一段", file)
+	}
+	return down
 }

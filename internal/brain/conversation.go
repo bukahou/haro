@@ -760,6 +760,17 @@ func (c *Conversation) take(actionID string) (bool, error) {
 	return c.confirmations.TakeConfirmation(c.person, c.thread, actionID, time.Now())
 }
 
+// ForgetThread 把一条对话从内存里拿掉，之后不会再写盘（到期彻底删的，先忘掉再删存储里的）。
+func (b *ConversationBook) ForgetThread(person, thread string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	key := conversationKey{person: person, thread: thread}
+	if conversation := b.byKey[key]; conversation != nil {
+		conversation.forgotten.Store(true)
+		delete(b.byKey, key)
+	}
+}
+
 // Forget 把这个人的对话（各条线程）、轮次编号从内存里拿掉，之后不会再写盘（彻底删账号时，先忘掉再删存储里的）。
 // 正在进行的一轮照样结束，但它的对话已经不在簿子里：下一次用到时重新从存储读（那时已经删了）。
 func (b *ConversationBook) Forget(person string) {

@@ -40,7 +40,7 @@ type Store interface {
 	ThreadOf(ctx context.Context, person, id string) (conversationstore.Thread, error)
 	Threads(ctx context.Context, person string, withDeleted bool) ([]conversationstore.Thread, error)
 	DeleteThread(ctx context.Context, person, id string, now time.Time) error
-	RestoreThread(ctx context.Context, person, id string) error
+	RestoreThread(ctx context.Context, person, id string, after time.Time) error
 	ThreadTurns(ctx context.Context, person, thread string, before int64, limit int) ([]conversationstore.RecordedTurn, error)
 	ThreadTurnsAfter(ctx context.Context, person, thread string, after int64, limit int) ([]conversationstore.RecordedTurn, error)
 	SetThreadTitle(ctx context.Context, person, id, title string) error
@@ -92,7 +92,11 @@ type Options struct {
 	Recall   Recaller
 	Actions  Actions
 	Tiers    Tiers
-	Logger   *slog.Logger
+	// KeepDeleted：删了的对话留多久再彻底删，这期间能恢复；零值 = 一直留着
+	KeepDeleted time.Duration
+	// ThreadsChanged 在这个人删了、恢复了一条对话以后调用（从它来的背景记录跟着看不到、又回来）；nil = 没人要知道
+	ThreadsChanged func(ctx context.Context, person string) error
+	Logger         *slog.Logger
 }
 
 // TextSession 是答一句话的打字会话（brain.Session 实现）。
@@ -127,6 +131,8 @@ type Service struct {
 	recall     Recaller // nil = 只按文字找
 	actions    Actions  // nil = 卡片都当已失效
 	tiers      Tiers    // nil = 没有难题那一档
+	keep       time.Duration
+	changed    func(ctx context.Context, person string) error
 	logger     *slog.Logger
 
 	mu      sync.Mutex
@@ -140,7 +146,7 @@ type turnKey struct{ person, thread string }
 // NewService 建打字对话；后台起标题随 lifetime 停。
 func NewService(lifetime context.Context, opts Options) *Service {
 	return &Service{lifetime: lifetime, store: opts.Store, newSession: opts.Sessions, titler: opts.Titler, images: opts.Images,
-		recall: opts.Recall, actions: opts.Actions, tiers: opts.Tiers, logger: opts.Logger.With("component", "chat"), running: map[turnKey]*Turn{}}
+		recall: opts.Recall, actions: opts.Actions, tiers: opts.Tiers, keep: opts.KeepDeleted, changed: opts.ThreadsChanged, logger: opts.Logger.With("component", "chat"), running: map[turnKey]*Turn{}}
 }
 
 // EventType 是回答的事件。
@@ -661,17 +667,33 @@ func (s *Service) Delete(ctx context.Context, person, thread string) error {
 	} else if err != nil {
 		return err
 	}
+	s.threadsChanged(ctx, person)
 	return nil
 }
 
-// Restore 恢复删了的对话。
+// Restore 恢复删了的对话；到期该彻底删了的（还没清到）当成没有。
 func (s *Service) Restore(ctx context.Context, person, thread string) (conversationstore.Thread, error) {
-	if err := s.store.RestoreThread(ctx, person, thread); errors.Is(err, conversationstore.ErrThreadNotFound) {
+	var after time.Time
+	if s.keep > 0 {
+		after = time.Now().Add(-s.keep)
+	}
+	if err := s.store.RestoreThread(ctx, person, thread, after); errors.Is(err, conversationstore.ErrThreadNotFound) {
 		return conversationstore.Thread{}, ErrNotFound
 	} else if err != nil {
 		return conversationstore.Thread{}, err
 	}
+	s.threadsChanged(ctx, person)
 	return s.store.ThreadOf(ctx, person, thread)
+}
+
+// threadsChanged 告诉背景记录这个人删了、恢复了对话；没告诉成只记日志：库里已经对了，提示词里的那一段下次整理、重启时跟上。
+func (s *Service) threadsChanged(ctx context.Context, person string) {
+	if s.changed == nil {
+		return
+	}
+	if err := s.changed(context.WithoutCancel(ctx), person); err != nil {
+		s.logger.Warn("删了、恢复了对话，背景记录没跟上", "person", person, "err", err)
+	}
 }
 
 // Turns 往前翻这条对话。

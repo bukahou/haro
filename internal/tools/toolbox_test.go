@@ -248,7 +248,7 @@ func owner(ctx context.Context) context.Context {
 func TestDestructiveToolNeedsConfirmation(t *testing.T) {
 	ctx := context.Background()
 	keeper, store := openMemory(t)
-	box, err := NewToolbox(ctx, quietLogger, MemoryTools(keeper, time.UTC, quietLogger))
+	box, err := NewToolbox(ctx, quietLogger, MemoryTools(keeper, nil, time.UTC, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestDestructiveToolNeedsConfirmation(t *testing.T) {
 func TestMemoryTools(t *testing.T) {
 	ctx := context.Background()
 	keeper, _ := openMemory(t)
-	box, err := NewToolbox(ctx, quietLogger, MemoryTools(keeper, time.UTC, quietLogger))
+	box, err := NewToolbox(ctx, quietLogger, MemoryTools(keeper, nil, time.UTC, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestMemoryTools(t *testing.T) {
 // 改记住的一条、一直带着的满了：放不下的照实写在结果里（不是参数不对，不会叫模型换个写法硬记）；编号、写法不对的叫模型改。
 func TestUpdateMemoryTool(t *testing.T) {
 	keeper, _ := openMemory(t)
-	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, time.UTC, quietLogger))
+	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(keeper, nil, time.UTC, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -151,18 +151,28 @@ func (k *Keeper) indexTurns(ctx context.Context, turns []conversationstore.Trans
 	model := k.embedder.Model()
 	for _, turn := range turns {
 		if turn.Text() == "" {
-			if err := k.transcripts.SaveTurnVector(ctx, turn.Person, turn.Seq, model, turn.Digest(), embedding.Placeholder()); err != nil {
+			if _, err := k.transcripts.SaveTurnVector(ctx, turn.Person, turn.Seq, model, turn.Digest(), embedding.Placeholder()); err != nil {
 				return fmt.Errorf("%w: %w", errSaveVector, err)
 			}
 		}
 	}
 	for i, turn := range withText {
-		if err := k.transcripts.SaveTurnVector(ctx, turn.Person, turn.Seq, model, turn.Digest(), vectors[i]); err != nil {
+		if err := k.keepTurnVector(ctx, turn, model, vectors[i]); err != nil {
 			return fmt.Errorf("%w: %w", errSaveVector, err)
 		}
-		k.index.Put(KindTurn, turn.Person, turn.Seq, vectors[i])
 	}
 	return nil
+}
+
+// keepTurnVector 存一轮的向量、放进索引；和去掉几轮（DropTurns）排开：算的这段时间里彻底删了、主人说别记的，不会又放回去。
+func (k *Keeper) keepTurnVector(ctx context.Context, turn conversationstore.TranscriptTurn, model string, vector []float32) error {
+	k.changing.Lock()
+	defer k.changing.Unlock()
+	saved, err := k.transcripts.SaveTurnVector(ctx, turn.Person, turn.Seq, model, turn.Digest(), vector)
+	if err == nil && saved {
+		k.index.Put(KindTurn, turn.Person, turn.Seq, vector)
+	}
+	return err
 }
 
 func (k *Keeper) embedDocuments(ctx context.Context, texts []string) ([][]float32, error) {

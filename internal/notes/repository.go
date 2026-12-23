@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/memorytopic"
 )
 
 // Source 是这一条是怎么来的。
@@ -39,6 +40,12 @@ type Note struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time // 最近一次改；没改过的是零值
 	DeletedAt time.Time // 没删掉的是零值
+	// Topic 是记忆页上放在哪一组；空 = 还没分。不进改动记录：换组、后台补分组都不算改了它
+	Topic memorytopic.Topic
+	// SaidIn、SaidAt 是哪条对话的哪一轮说的：SaidAt 是主人说那句话的时间，零值 = 不知道
+	SaidIn string
+	SaidAt time.Time
+	SeenAt time.Time // 主人什么时候看过；零值 = 没看过
 }
 
 // NewNote 是要记的一条。
@@ -46,8 +53,11 @@ type NewNote struct {
 	Person  string // 空 = 全家共用
 	Content string
 	Source  Source
-	// Resident、Essential 见 Note
+	// Resident、Essential、Topic、SaidIn、SaidAt 见 Note
 	Resident, Essential bool
+	Topic               memorytopic.Topic
+	SaidIn              string
+	SaidAt              time.Time
 }
 
 // NoteVector 是一条记事的向量（按意思检索用）。
@@ -61,7 +71,7 @@ type NoteVector struct {
 type Repository interface {
 	// Save 记一条（内容为空、来源不认得时报错）；记给谁就算谁做的。demoted 是给它腾地方、改成不常驻的几条，和它算同一次改动。
 	Save(ctx context.Context, note NewNote, demoted ...int64) (Note, error)
-	// Update 把 person 看得到的一条改成 note 的内容和标记（编号、记给谁、来源、记的时间不变）；不存在、看不到或已删除时返回
+	// Update 把 person 看得到的一条改成 note 的内容、来源和标记（编号、记给谁、记的时间不变）；不存在、看不到或已删除时返回
 	// ErrNotFound。内容变了，按旧内容算的向量在同一个事务里删掉。demoted 同 Save。
 	Update(ctx context.Context, person string, note Note, demoted ...int64) (Note, error)
 	// List 返回这个人能看到的最近 limit 条（新的在前）和一共有几条（没删掉的）。before 不为 0 时只要排在编号为 before 的
@@ -79,6 +89,29 @@ type Repository interface {
 	Delete(ctx context.Context, person string, id int64) (Note, error)
 	// Restore 恢复一条删掉的；不存在、看不到或没删除时返回 ErrNotFound。
 	Restore(ctx context.Context, person string, id int64) (Note, error)
+	// Combine 把 person 自己的几条合成一条：into 改成它的内容，dropped 删掉（能找回），算同一次改动、注明是 haro 合的，撤销就都回到原来的样子。
+	// 有一条已经不在了、内容和 into、dropped 里写的不一样了（整理的时候主人改过）时 ErrNotFound，什么都不动。
+	Combine(ctx context.Context, person string, into Note, content string, dropped []Note) (Note, error)
+	// SetTopic 换一条的分组；不存在、看不到时 ErrNotFound。
+	SetTopic(ctx context.Context, person string, id int64, topic memorytopic.Topic) error
+	// Untopiced 返回这个人自己的、还没分组的（没删掉的，新的在前），最多 limit 条。
+	Untopiced(ctx context.Context, person string, limit int) ([]Note, error)
+	// FillTopic 给还没分组的一条补上分组：已经分过的（主人刚换过）不动。
+	FillTopic(ctx context.Context, person string, id int64, topic memorytopic.Topic) error
+	// NewByModel 返回这个人能看到的、模型自己记的，没看过的或者 since 以后记的（没删掉的，新的在前），最多 limit 条；Unseen 是没看过的有几条。
+	NewByModel(ctx context.Context, person string, since time.Time, limit int) ([]Note, error)
+	Unseen(ctx context.Context, person string) (int, error)
+	// MarkSeen 记下这几条看过了；已经看过的、看不到的不动。
+	MarkSeen(ctx context.Context, person string, ids []int64) error
+	// SaidIn 返回在 thread 这条对话里、这几个时间说的那几轮记下的（没删掉的）。
+	SaidIn(ctx context.Context, person, thread string, at []time.Time) ([]Note, error)
+	// Tidied 是这个人每次都带着的几条，上次看能不能合起来时的摘要（没看过为空）；SetTidied 记下这次的。
+	Tidied(ctx context.Context, person string) (digest string, err error)
+	SetTidied(ctx context.Context, person, digest string) error
+	// People 是有自己的记事的人（全家共用的不算）。
+	People(ctx context.Context) ([]string, error)
+	// Purge 彻底删掉 before 或更早忘掉的，连同向量、改动记录里存着的内容；找不回来。返回删了几条。
+	Purge(ctx context.Context, before time.Time) (int64, error)
 	// Unindexed 返回还没有这个模型的向量的记事（没删掉的，旧的在前），最多 limit 条。
 	Unindexed(ctx context.Context, model string, limit int) ([]Note, error)
 	// SaveVector 存一条记事的向量（同一条再存就替换：换了模型时），交回存了没有：indexed 是算的时候的那一条，现在内容已经不一样了

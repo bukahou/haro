@@ -190,7 +190,7 @@ func TestOnlyTheOwnerChangesThings(t *testing.T) {
 func TestEveryChangingToolListensOnlyToTheOwner(t *testing.T) {
 	kit := fullTooling(t)
 	readOnlyTools := []string{tools.ListCalendarTool, tools.ListRemindersTool, tools.ListTodosTool, tools.RecallTool, tools.ListMemoriesTool, tools.FindExpensesTool,
-		tools.ListChangesTool, tools.ListWatchesTool, tools.ListFixedCostsTool, tools.WeatherTool, tools.WebSearchTool, tools.ReadWebPagesTool, research.StatusTool}
+		tools.ListChangesTool, tools.ListWatchesTool, tools.ListFixedCostsTool, tools.WeatherTool, tools.WebSearchTool, tools.ReadWebPagesTool, research.StatusTool, tools.ShowMemoryTool}
 	for label, ctx := range map[string]context.Context{
 		"算不出声纹，沿用上一句的人": brain.WithSpeaker(t.Context(), "主人"),
 		"全家共用":  brain.WithVoiceVerified(t.Context(), false),

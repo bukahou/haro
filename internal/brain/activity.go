@@ -38,6 +38,7 @@ const (
 	CardConfirmation CardKind = "confirmation" // 一次要主人确认的操作（会删掉或改掉东西）
 	CardChange       CardKind = "change"       // 新增、改、删、恢复了一样东西
 	CardReceipt      CardKind = "receipt"      // 交了一张小票
+	CardMemory       CardKind = "memory"       // 记忆页的入口；不记在 ChatMessage.Card 里，记在 ChatMessage.MemoryPage（旧版程序不认得这种卡片）
 )
 
 // ChangeRef 是历史里记下的一次改动：只记编号，内容用的时候按编号取（所以旧对话里的卡片显示的是现在的样子）。

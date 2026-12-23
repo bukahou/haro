@@ -97,7 +97,7 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 	must(err)
 	t.Cleanup(func() { _ = kept.Close() })
 	f.todos = todos.NewService(kept, todos.Options{Location: time.Local, Logger: quietLogger, Phrases: phrases.Say, NagTimes: []time.Duration{9 * time.Hour, 20 * time.Hour}})
-	box, err := tools.NewToolbox(ctx, quietLogger, tools.CalendarTools(f.calendar, time.Local, quietLogger), tools.MemoryTools(f.memory, time.Local, quietLogger),
+	box, err := tools.NewToolbox(ctx, quietLogger, tools.CalendarTools(f.calendar, time.Local, quietLogger), tools.MemoryTools(f.memory, nil, time.Local, quietLogger),
 		tools.TodoTools(f.todos, f.todos.NagClocks(quiethours.Hours{}), quietLogger), tools.ExpenseTools(f.expenses, pictures, cash, time.Local, quietLogger),
 		tools.ReminderTools(calendar.ReminderDesk{Calendar: f.calendar, Scheduler: scheduler}, quietLogger))
 	must(err)
@@ -277,7 +277,7 @@ func TestChangeCardsUndoAndRedo(t *testing.T) {
 // 同时点两下撤销：一个成、一个 409。
 func TestUndoAtTheSameTime(t *testing.T) {
 	f := newChangesFixture(t, false)
-	if _, err := f.memory.Remember(t.Context(), "主人", "不吃香菜", notes.SourceOwner, memory.CarryNone); err != nil {
+	if _, err := f.memory.Remember(t.Context(), "主人", memory.Input{Content: "不吃香菜", Source: notes.SourceOwner, Carry: memory.CarryNone}); err != nil {
 		t.Fatal(err)
 	}
 	_, page := f.owner(t, "GET", "/api/v1/changes", "")
@@ -318,7 +318,7 @@ func TestChangesOfSeriesAndPages(t *testing.T) {
 		t.Errorf("整个系列写接下来的一次：%v", whole)
 	}
 	for i := range pageSize {
-		if _, err := f.memory.Remember(ctx, "主人", fmt.Sprint("第 ", i, " 件"), notes.SourceOwner, memory.CarryNone); err != nil {
+		if _, err := f.memory.Remember(ctx, "主人", memory.Input{Content: fmt.Sprint("第 ", i, " 件"), Source: notes.SourceOwner, Carry: memory.CarryNone}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -367,7 +367,7 @@ func TestExpenseChangesAndClosedLedger(t *testing.T) {
 	}
 
 	closed := newChangesFixture(t, true)
-	if _, err := closed.memory.Remember(ctx, "主人", "不吃香菜", notes.SourceOwner, memory.CarryNone); err != nil {
+	if _, err := closed.memory.Remember(ctx, "主人", memory.Input{Content: "不吃香菜", Source: notes.SourceOwner, Carry: memory.CarryNone}); err != nil {
 		t.Fatal(err)
 	}
 	turn := brain.ConversationTurn{Seq: 1, At: time.Now(), Via: brain.ViaApp, Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "记账"},
@@ -405,7 +405,7 @@ func TestExpenseChangesAndClosedLedger(t *testing.T) {
 func TestUpdateNote(t *testing.T) {
 	f := newChangesFixture(t, false)
 	ctx := t.Context()
-	saved, err := f.memory.Remember(ctx, "主人", "爱吃牛肉", notes.SourceOwner, memory.CarryUsual)
+	saved, err := f.memory.Remember(ctx, "主人", memory.Input{Content: "爱吃牛肉", Source: notes.SourceOwner, Carry: memory.CarryUsual})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,14 +430,14 @@ func TestUpdateNote(t *testing.T) {
 	}
 	long := strings.Repeat("忌口", 249)
 	for range 2 {
-		if _, err := f.memory.Remember(ctx, "主人", long, notes.SourceOwner, memory.CarryEssential); err != nil {
+		if _, err := f.memory.Remember(ctx, "主人", memory.Input{Content: long, Source: notes.SourceOwner, Carry: memory.CarryEssential}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := f.memory.Remember(ctx, "主人", "每天早上六点起床", notes.SourceOwner, memory.CarryUsual); err != nil {
+	if _, err := f.memory.Remember(ctx, "主人", memory.Input{Content: "每天早上六点起床", Source: notes.SourceOwner, Carry: memory.CarryUsual}); err != nil {
 		t.Fatal(err)
 	}
-	extra, err := f.memory.Remember(ctx, "主人", long, notes.SourceOwner, memory.CarryNone)
+	extra, err := f.memory.Remember(ctx, "主人", memory.Input{Content: long, Source: notes.SourceOwner, Carry: memory.CarryNone})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +474,7 @@ func TestConfirmationCardStates(t *testing.T) {
 	f := newChangesFixture(t, false, braintest.Call(tools.UpdateMemoryTool, map[string]any{"id": 1, "content": "不吃牛肉"}), braintest.Say("点一下确认。"), braintest.Say("改好了。"),
 		braintest.Say("处理过了。"), braintest.Call(tools.ForgetTool, map[string]any{"ids": []any{1}}), braintest.Say("点一下确认。"), braintest.Say("算了。"))
 	ctx := t.Context()
-	if _, err := f.memory.Remember(ctx, "主人", "爱吃牛肉", notes.SourceOwner, memory.CarryNone); err != nil {
+	if _, err := f.memory.Remember(ctx, "主人", memory.Input{Content: "爱吃牛肉", Source: notes.SourceOwner, Carry: memory.CarryNone}); err != nil {
 		t.Fatal(err)
 	}
 	seen := brain.ConversationTurn{Seq: 1, At: time.Now(), Via: brain.ViaTerminal, OutsideSeen: brain.OutsideWasSeen, Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "查一下"},

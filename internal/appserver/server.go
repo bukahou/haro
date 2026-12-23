@@ -127,6 +127,8 @@ type Options struct {
 	OutreachAnswers  OutreachAnswers  // 他看过、应过了告诉哪里；和 Outreach 一起有
 	OutreachSettings OutreachSettings // 每个账号怎么找他；nil = 没有（设置的接口回 501）
 	Briefings        Briefings        // 早晚的简报；nil = 没开（接口回 501，设置里没有这两份）
+	MemoryBook       MemoryBook       // 「haro 记得的」那一页；nil = 没有（那几个接口回 501）
+	KeepRemovedDays  int              // 去掉的记忆几天内能找回
 	Backstory        Backstory        // 背景记录池；nil = 没有（那几个接口回 501）
 	Watches          Watches          // 盯着的；nil = 没开（那几个接口回 501，client-config 没有它的上限）
 	Todos            Todos            // 要办的；nil = 没有（那几个接口回 501，client-config 的 todos 没有）

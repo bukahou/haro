@@ -47,7 +47,11 @@ func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 	if err := forgetOldEarlyAnswers(ctx, db, time.Now()); err != nil { // 旧版彻底删人时不认得这张表：留下的在这里清掉
 		return nil, errors.Join(fmt.Errorf("打开对话库: %w", err), db.Close())
 	}
-	return &SQLiteStore{db: db}, nil
+	store := &SQLiteStore{db: db}
+	if err := store.noteOldSources(ctx); err != nil {
+		return nil, errors.Join(fmt.Errorf("打开对话库: %w", err), db.Close())
+	}
+	return store, nil
 }
 
 // Close 关闭对话库。
@@ -255,13 +259,12 @@ func decodeOpenTurns(data string) ([]brain.ConversationTurn, error) {
 	return []brain.ConversationTurn{turn}, nil
 }
 
-// LastSeq 是这个人用过的最大轮次编号（所有线程、完整记录里的都算；没有时为 0）。
+// LastSeq 是这个人用过的最大轮次编号（所有线程、完整记录里的、彻底删了的对话里的都算；没有时为 0）。
 func (s *SQLiteStore) LastSeq(person string) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
 	var last int
-	err := s.db.QueryRowContext(ctx, `SELECT MAX(COALESCE((SELECT MAX(seq) FROM transcript WHERE person = ?), 0),
-		COALESCE((SELECT MAX(turn_count) FROM conversations WHERE person = ?), 0))`, person, person).Scan(&last)
+	err := s.db.QueryRowContext(ctx, `SELECT `+lastSeq, person).Scan(&last)
 	return last, err
 }
 
@@ -278,28 +281,16 @@ func (e *TranscriptKeptError) Error() string {
 
 // ErasePerson 删掉这个人的全部对话（各条线程、完整记录和向量、换掉的回答、背景记录池、等确认的操作、「找你」的记录、附件的记录），返回附件的编号（文件由调用方删）。彻底删账号时用。
 func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM attachments WHERE person = ?`, person)
+	attachmentIDs, err := sqliteschema.Strings(ctx, s.db, `SELECT id FROM attachments WHERE person = ?1 UNION SELECT id FROM purged_images WHERE person = ?1`, person)
 	if err != nil {
 		return nil, fmt.Errorf("读附件: %w", err)
-	}
-	var attachmentIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		attachmentIDs = append(attachmentIDs, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	err = sqliteschema.ErasePerson(ctx, s.db, person,
 		`DELETE FROM transcript_vectors WHERE person = ?`, `DELETE FROM turn_versions WHERE person = ?`, `DELETE FROM outreach WHERE person = ?`, `DELETE FROM outreach_early_answers WHERE person = ?`,
 		`DELETE FROM transcript WHERE person = ?`,
 		`DELETE FROM turns WHERE person = ?`, `DELETE FROM conversations WHERE person = ?`, `DELETE FROM threads WHERE person = ?`,
-		`DELETE FROM attachments WHERE person = ?`, `DELETE FROM backstory_items WHERE person = ?`, `DELETE FROM backstory_state WHERE person = ?`,
+		`DELETE FROM attachments WHERE person = ?`, `DELETE FROM purged_images WHERE person = ?`, `DELETE FROM unremembered_turns WHERE person = ?`, `DELETE FROM last_seqs WHERE person = ?`,
+		`DELETE FROM backstory_sources WHERE person = ?`, `DELETE FROM backstory_removed WHERE person = ?`, `DELETE FROM backstory_items WHERE person = ?`, `DELETE FROM backstory_state WHERE person = ?`,
 		`DELETE FROM confirmations WHERE person = ?`)
 	return attachmentIDs, err
 }

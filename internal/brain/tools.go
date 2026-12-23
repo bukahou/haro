@@ -302,6 +302,7 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 	}
 	person := s.currentConversation().Person()
 	ctx = WithLanguage(WithTranscript(ctx, record.transcript), s.currentLanguage())
+	ctx = WithTurnPlace(ctx, TurnPlace{Thread: s.currentConversation().Thread(), At: record.startedAt})
 	ctx, cancel := context.WithTimeout(WithDeliveries(WithTurnGuard(WithVoiceVerified(WithSpeaker(ctx, person), record.voiceVerified), record.guard), record), timeout)
 	defer cancel()
 	started := time.Now()

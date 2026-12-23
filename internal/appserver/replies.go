@@ -187,3 +187,13 @@ func (p problemReply) VisitGetWatchResponse(w http.ResponseWriter) error        
 func (p problemReply) VisitUpdateWatchResponse(w http.ResponseWriter) error     { return p.write(w) }
 func (p problemReply) VisitDeleteWatchResponse(w http.ResponseWriter) error     { return p.write(w) }
 func (p problemReply) VisitListWatchChecksResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitGetMemoryResponse(w http.ResponseWriter) error       { return p.write(w) }
+func (p problemReply) VisitSearchMemoryResponse(w http.ResponseWriter) error    { return p.write(w) }
+func (p problemReply) VisitUpdateMemorySettingsResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitMarkMemorySeenResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitUpdateMemoryItemResponse(w http.ResponseWriter) error   { return p.write(w) }
+func (p problemReply) VisitRemoveMemoryItemResponse(w http.ResponseWriter) error   { return p.write(w) }
+func (p problemReply) VisitRestoreMemoryItemResponse(w http.ResponseWriter) error  { return p.write(w) }
+func (p problemReply) VisitSetTurnsRememberedResponse(w http.ResponseWriter) error { return p.write(w) }

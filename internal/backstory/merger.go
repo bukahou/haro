@@ -9,21 +9,26 @@ import (
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/conversationstore"
+	"github.com/bukahou/haro/internal/memorytopic"
 )
 
 // saveTool 是代理交回新清单用的工具（只在这里定义一处；正文里用 {{.SaveTool}} 引用）。
 const saveTool = "save_backstory"
 
 // PromptValues 是代理「背景记录池」正文里引用的值。
-func PromptValues() map[string]any { return map[string]any{"MaxChars": MaxRunes, "SaveTool": saveTool} }
+func PromptValues() map[string]any {
+	return map[string]any{"MaxChars": MaxRunes, "SaveTool": saveTool, "Groups": memorytopic.Guide()}
+}
 
 type saveInput struct {
 	Items []savedItem `json:"items" jsonschema:"新的背景清单（后台整理的部分，全部交回；主人改过的那几条不用交）"`
 }
 
 type savedItem struct {
-	Text     string `json:"text" jsonschema:"一条背景，一句话"`
-	FromTurn int64  `json:"from_turn,omitempty" jsonschema:"这条主要来自哪一轮（对话里标的轮次编号）；整理旧条目、说不清时不填"`
+	Text      string  `json:"text" jsonschema:"一条背景，一句话"`
+	Group     string  `json:"group,omitempty" jsonschema:"放在哪一组（正文里写的五组之一）"`
+	FromItems []int   `json:"from_items,omitempty" jsonschema:"从现在清单里的哪几条来（清单里的编号）：没变的、改写的写它自己，几条合成一条的都写上；全新的不填"`
+	FromTurns []int64 `json:"from_turns,omitempty" jsonschema:"新的对话里哪几轮说到了它（对话里标的轮次编号）：补充了内容、又提到了一遍的都算；没有的不填"`
 }
 
 var saveSpec = brain.ToolSpec{Name: saveTool, Parameters: brain.ParametersFor[saveInput](),
@@ -36,7 +41,7 @@ type AgentMerger struct{ Agent brain.Agent }
 func (m AgentMerger) Merge(ctx context.Context, kept, current []Entry, turns []conversationstore.FoundTurn) ([]Entry, error) {
 	messages := []brain.ChatMessage{{Role: brain.RoleSystem, Text: m.Agent.Instructions},
 		{Role: brain.RoleUser, Text: describe(kept, current, turns)}}
-	entries, err := m.ask(ctx, messages)
+	entries, err := m.ask(ctx, messages, current)
 	if err != nil {
 		return nil, err
 	}
@@ -45,21 +50,27 @@ func (m AgentMerger) Merge(ctx context.Context, kept, current []Entry, turns []c
 	}
 	messages = append(messages, brain.ChatMessage{Role: brain.RoleUser,
 		Text: fmt.Sprintf("太长了：连主人改过的一共要在 %d 字以内。合并、删掉不重要的，再调用一次 %s。", MaxRunes, saveTool)})
-	if shorter, err := m.ask(ctx, messages); err == nil {
+	if shorter, err := m.ask(ctx, messages, current); err == nil {
 		return shorter, nil
 	}
 	return entries, nil
 }
 
-// ask 请代理整理一次，取它用工具交回的清单。
-func (m AgentMerger) ask(ctx context.Context, messages []brain.ChatMessage) ([]Entry, error) {
+// ask 请代理整理一次，取它用工具交回的清单；current 是交给它的那份（它按编号说从哪几条来）。
+func (m AgentMerger) ask(ctx context.Context, messages []brain.ChatMessage, current []Entry) ([]Entry, error) {
 	input, err := brain.AskTool[saveInput](ctx, m.Agent.Model, messages, saveSpec)
 	if err != nil {
 		return nil, err
 	}
 	entries := make([]Entry, 0, len(input.Items))
 	for _, item := range input.Items {
-		entries = append(entries, Entry{Text: item.Text, SourceSeq: item.FromTurn})
+		entry := Entry{Text: item.Text, Topic: memorytopic.Topic(item.Group), Turns: item.FromTurns}
+		for _, number := range item.FromItems {
+			if number >= 1 && number <= len(current) {
+				entry.Items = append(entry.Items, current[number-1].Items...)
+			}
+		}
+		entries = append(entries, entry)
 	}
 	return entries, nil
 }
@@ -67,18 +78,25 @@ func (m AgentMerger) ask(ctx context.Context, messages []brain.ChatMessage) ([]E
 // describe 是交给代理的材料：主人改过的（只读）、现在后台整理的、新的几轮对话（带轮次编号）。
 func describe(kept, current []Entry, turns []conversationstore.FoundTurn) string {
 	var text strings.Builder
-	section := func(title string, entries []Entry) {
+	section := func(title string, entries []Entry, numbered bool) {
 		text.WriteString(title + "\n")
 		if len(entries) == 0 {
 			text.WriteString("（没有）\n")
 		}
-		for _, entry := range entries {
-			text.WriteString("- " + entry.Text + "\n")
+		for i, entry := range entries {
+			mark := "- "
+			if numbered {
+				mark = strconv.Itoa(i+1) + ". "
+				if entry.Topic != "" {
+					mark += "[" + string(entry.Topic) + "] "
+				}
+			}
+			text.WriteString(mark + entry.Text + "\n")
 		}
 		text.WriteString("\n")
 	}
-	section("主人改过的（只读：不要改、不要重复、不用交回）：", kept)
-	section("现在的背景清单（后台整理的）：", current)
+	section("主人改过的（只读：不要改、不要重复、不用交回）：", kept, false)
+	section("现在的背景清单（后台整理的，前面是编号和放在哪一组）：", current, true)
 	if len(turns) == 0 {
 		text.WriteString("这次没有新的对话：只整理上面的清单（合并重复的、去掉过时的）。\n")
 		return text.String()

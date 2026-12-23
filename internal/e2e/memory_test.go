@@ -28,7 +28,7 @@ func TestRememberThroughSession(t *testing.T) {
 	}
 	defer store.Close()
 	keeper := memory.NewKeeper(store, nil, nil, 20, logger)
-	box, err := tools.NewToolbox(ctx, logger, tools.MemoryTools(keeper, time.UTC, logger))
+	box, err := tools.NewToolbox(ctx, logger, tools.MemoryTools(keeper, nil, time.UTC, logger))
 	if err != nil {
 		t.Fatal(err)
 	}

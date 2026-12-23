@@ -205,8 +205,11 @@ func (s *Server) ListTurns(ctx context.Context, request appapi.ListTurnsRequestO
 		writer.findOutreach(ctx, seqsOf(recorded, func(turn conversationstore.RecordedTurn) int64 { return turn.Seq }))
 	}
 	page := appapi.TurnPage{Turns: []appapi.Turn{}, Answering: s.opts.Chat.Answering(account.OwnerPerson, thread)}
+	remembering := writer.rememberings(ctx, thread)
 	for _, turn := range recorded {
-		page.Turns = append(page.Turns, writer.turn(ctx, thread, turn))
+		written := writer.turn(ctx, thread, turn)
+		written.Remembering = remembering(turn.At)
+		page.Turns = append(page.Turns, written)
 	}
 	if last := len(recorded) - 1; last >= 0 && request.Params.Before == nil && (request.Params.After == nil || len(recorded) < pageSize) {
 		s.offerRevisions(ctx, account.OwnerPerson, thread, recorded[last], &page.Turns[last]) // 这条对话的最后一轮
@@ -336,6 +339,10 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 			if message.Receipt != "" && w.blocks.has(blockReceipt) {
 				card := s.receiptCard(ctx, w.person, message.Receipt, message.ReceiptAgain)
 				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeReceipt, Receipt: &card})
+			}
+			if message.MemoryPage && w.blocks.has(blockMemory) {
+				card := s.memoryCard(ctx, w.person)
+				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeMemory, Memory: &card})
 			}
 			for _, ref := range message.Changes {
 				if !w.blocks.shows(ref) {
@@ -598,6 +605,9 @@ func (s *Server) streamEvents(w http.ResponseWriter, ctx context.Context, events
 			if event.Type == chat.EventCard && event.Card.Kind == brain.CardReceipt && !writer.blocks.has(blockReceipt) {
 				continue
 			}
+			if event.Type == chat.EventCard && event.Card.Kind == brain.CardMemory && !writer.blocks.has(blockMemory) {
+				continue
+			}
 			if event.Type == chat.EventSources && !writer.blocks.has(blockSources) {
 				continue
 			}
@@ -663,6 +673,11 @@ func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEve
 		if event.Card.Kind == brain.CardReceipt {
 			card := s.receiptCard(ctx, w.person, event.Card.ReceiptID, event.Card.Again)
 			out.Type, out.Receipt = appapi.ChatEventTypeReceipt, &card
+			break
+		}
+		if event.Card.Kind == brain.CardMemory {
+			card := s.memoryCard(ctx, w.person)
+			out.Type, out.Memory = appapi.ChatEventTypeMemory, &card
 			break
 		}
 		if event.Card.Kind == brain.CardChange {

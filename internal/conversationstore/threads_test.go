@@ -44,7 +44,7 @@ func TestThreadsLifecycle(t *testing.T) {
 	if visible, _ := store.Threads(ctx, "主人", false); len(visible) != 1 {
 		t.Errorf("删了的不列：%+v", visible)
 	}
-	if err := store.RestoreThread(ctx, "主人", "t1"); err != nil {
+	if err := store.RestoreThread(ctx, "主人", "t1", time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if thread, err := store.ThreadOf(ctx, "主人", "t1"); err != nil || thread.Title != "猫的事" || thread.DeletedAt != nil {

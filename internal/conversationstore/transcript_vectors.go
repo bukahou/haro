@@ -69,16 +69,16 @@ const recheckRecentTurns = 50
 const notIncognito = `NOT EXISTS (SELECT 1 FROM threads h WHERE h.person = t.person AND h.thread = t.thread AND h.incognito = 1)`
 
 // UnindexedTurns 返回要算向量的轮次（旧的在前），最多 limit 轮：还没有这个模型的向量的，加上最近几轮里文字已经变了的。
-// 无痕线程的不算。
+// 无痕线程的、删了的对话里的、主人不让记的不算。
 func (s *SQLiteStore) UnindexedTurns(ctx context.Context, model string, limit int) ([]TranscriptTurn, error) {
 	missing, err := s.turns(ctx, `SELECT t.person, t.seq, t.at, t.messages, t.outside_seen FROM transcript t
 		LEFT JOIN transcript_vectors v ON v.person = t.person AND v.seq = t.seq AND v.model = ?
-		WHERE v.seq IS NULL AND `+notIncognito+` ORDER BY t.at, t.person, t.seq LIMIT ?`, model, limit)
+		WHERE v.seq IS NULL AND `+notIncognito+` AND `+notDeletedThread+` AND `+remembered+` ORDER BY t.at, t.person, t.seq LIMIT ?`, model, limit)
 	if err != nil || len(missing) >= limit {
 		return missing, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT t.person, t.seq, t.at, t.messages, t.outside_seen, v.digest FROM transcript t
-		JOIN transcript_vectors v ON v.person = t.person AND v.seq = t.seq AND v.model = ?
+		JOIN transcript_vectors v ON v.person = t.person AND v.seq = t.seq AND v.model = ? WHERE `+remembered+`
 		ORDER BY MAX(t.at, COALESCE(t.answered_at / 1000, 0)) DESC, t.seq DESC LIMIT ?`, model, recheckRecentTurns)
 	if err != nil {
 		return nil, err
@@ -103,12 +103,17 @@ func (s *SQLiteStore) UnindexedTurns(ctx context.Context, model string, limit in
 	return missing, rows.Err()
 }
 
-// SaveTurnVector 存一轮的向量（同一轮再存就替换）。
-func (s *SQLiteStore) SaveTurnVector(ctx context.Context, person string, seq int64, model, digest string, vector []float32) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO transcript_vectors (person, seq, model, digest, vector) VALUES (?, ?, ?, ?, ?)
+// SaveTurnVector 存一轮的向量（同一轮再存就替换），交回存了没有：算的这段时间里彻底删了的、主人说别记的不存。
+func (s *SQLiteStore) SaveTurnVector(ctx context.Context, person string, seq int64, model, digest string, vector []float32) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO transcript_vectors (person, seq, model, digest, vector) SELECT t.person, t.seq, ?, ?, ? FROM transcript t
+		WHERE t.person = ? AND t.seq = ? AND `+remembered+`
 		ON CONFLICT (person, seq) DO UPDATE SET model = excluded.model, digest = excluded.digest, vector = excluded.vector`,
-		person, seq, model, digest, embedding.EncodeVector(vector))
-	return err
+		model, digest, embedding.EncodeVector(vector), person, seq)
+	if err != nil {
+		return false, err
+	}
+	saved, err := result.RowsAffected()
+	return saved > 0, err
 }
 
 // TurnVectors 返回这个模型的全部轮次向量。
@@ -133,11 +138,11 @@ func (s *SQLiteStore) TurnVectors(ctx context.Context, model string) ([]TurnVect
 	return vectors, rows.Err()
 }
 
-// TranscriptTurns 按轮次编号取这个人的几轮（按 seqs 的顺序；没有的不出现）。
+// TranscriptTurns 按轮次编号取这个人的几轮（按 seqs 的顺序；没有的、删了的对话里的、主人不让记的不出现）。
 func (s *SQLiteStore) TranscriptTurns(ctx context.Context, person string, seqs []int64) ([]TranscriptTurn, error) {
 	var turns []TranscriptTurn
 	for _, seq := range seqs {
-		found, err := s.turns(ctx, `SELECT person, seq, at, messages, outside_seen FROM transcript WHERE person = ? AND seq = ?`, person, seq)
+		found, err := s.turns(ctx, `SELECT t.person, t.seq, t.at, t.messages, t.outside_seen FROM transcript t WHERE t.person = ? AND t.seq = ? AND `+notDeletedThread+` AND `+remembered, person, seq)
 		if err != nil {
 			return nil, err
 		}

@@ -315,7 +315,7 @@ func newFrontCaseKit(t *testing.T, ctx context.Context, shared frontShared, desk
 		scheduler.Run(runCtx)
 	}()
 	meter := &frontSearchMeter{}
-	builtins := []tools.Builtin{tools.MemoryTools(keeper, time.Local, shared.logger),
+	builtins := []tools.Builtin{tools.MemoryTools(keeper, nil, time.Local, shared.logger),
 		tools.ReminderTools(calendar.ReminderDesk{Calendar: calendarService, Scheduler: scheduler}, shared.logger),
 		tools.CalendarTools(calendarService, scheduler.Location(), shared.logger),
 		tools.WeatherTools(shared.openMeteo, shared.forecaster, shared.home, shared.settings.WeatherGeocodingLanguage, shared.logger),

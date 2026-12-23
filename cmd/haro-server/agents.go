@@ -18,6 +18,7 @@ import (
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/llm"
+	"github.com/bukahou/haro/internal/memorybook"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/tools"
@@ -98,6 +99,8 @@ type conversationAgents struct {
 	summaryTyped *brain.Agent
 	title        *brain.Agent // App 里的对话起标题
 	backstory    *brain.Agent // 背景记录池
+	memorySort   *brain.Agent // 记忆分组
+	memoryMerge  *brain.Agent // 合起记忆
 	// overBudget：月度上限到了以后判断主人要不要临时提高（不受额度管、按天限次数）；不能口头提高时为 nil
 	overBudget *brain.Agent
 	// breaker：前台和接手的模型共用的「连不上」熔断；刚恢复时由它告诉模型断过多久（每轮的情况说明）
@@ -196,16 +199,23 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 		return built, err
 	}
 	built.title = &title
-	backstoryDefinition := a.catalog[agents.Backstory]
-	backstoryModel, _, err := a.metered(backstoryDefinition)
-	if err != nil {
-		return built, err
+	for _, kind := range []struct {
+		name   string
+		values map[string]any
+		into   **brain.Agent
+	}{{agents.Backstory, backstory.PromptValues(), &built.backstory}, {agents.MemorySort, memorybook.SortPromptValues(), &built.memorySort},
+		{agents.MemoryCombine, memorybook.CombinePromptValues(), &built.memoryMerge}} {
+		definition := a.catalog[kind.name]
+		model, _, err := a.metered(definition)
+		if err != nil {
+			return built, err
+		}
+		agent, err := a.agent(definition, spending.NewBudgetedChatModel(model, a.guard, a.logger), kind.values, nil)
+		if err != nil {
+			return built, err
+		}
+		*kind.into = &agent
 	}
-	pool, err := a.agent(backstoryDefinition, spending.NewBudgetedChatModel(backstoryModel, a.guard, a.logger), backstory.PromptValues(), nil)
-	if err != nil {
-		return built, err
-	}
-	built.backstory = &pool
 
 	if s.ConversationSummary {
 		for _, kind := range []struct {

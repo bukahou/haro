@@ -102,15 +102,15 @@ func TestRememberRecallForgetRestore(t *testing.T) {
 	store := openNotes(t)
 	embedder := &scriptedEmbedder{vectors: embeddings}
 	keeper := NewKeeper(store, embedder, nil, 20, quiet)
-	food, err := keeper.Remember(ctx, "主人", "不吃香菜", notes.SourceModel, CarryUsual)
+	food, err := keeper.Remember(ctx, "主人", Input{Content: "不吃香菜", Source: notes.SourceModel, Carry: CarryUsual})
 	if err != nil {
 		t.Fatal(err)
 	}
-	car, _ := keeper.Remember(ctx, "主人", "车停在 C3 的 7 号位", notes.SourceOwner, CarryNone)
+	car, _ := keeper.Remember(ctx, "主人", Input{Content: "车停在 C3 的 7 号位", Source: notes.SourceOwner, Carry: CarryNone})
 	if _, err := store.Save(ctx, notes.NewNote{Content: "钥匙在玄关的抽屉里", Source: notes.SourceOwner}); err != nil { // 全家共用（旧记事）
 		t.Fatal(err)
 	}
-	_, _ = keeper.Remember(ctx, "老大", "周五要交作业", notes.SourceOwner, CarryNone)
+	_, _ = keeper.Remember(ctx, "老大", Input{Content: "周五要交作业", Source: notes.SourceOwner, Carry: CarryNone})
 	keeper.indexPending(ctx) // 全家共用那条由后台补
 
 	recollection, err := keeper.Recall(ctx, "主人", "我有什么忌口")
@@ -138,7 +138,7 @@ func TestRememberRecallForgetRestore(t *testing.T) {
 	if recollection, _ := keeper.Recall(ctx, "主人", "我车停哪了"); len(recollection.Notes) == 0 || recollection.Notes[0].ID != car.ID {
 		t.Errorf("恢复后又找得到：%+v", recollection.Notes)
 	}
-	if _, err := keeper.Remember(ctx, "主人", strings.Repeat("长", MaxContentRunes+1), notes.SourceOwner, CarryNone); !errors.Is(err, ErrTooLong) {
+	if _, err := keeper.Remember(ctx, "主人", Input{Content: strings.Repeat("长", MaxContentRunes+1), Source: notes.SourceOwner, Carry: CarryNone}); !errors.Is(err, ErrTooLong) {
 		t.Errorf("太长的不记：%v", err)
 	}
 }
@@ -148,7 +148,7 @@ func TestEmbedderDownStillRemembers(t *testing.T) {
 	ctx := context.Background()
 	embedder := &scriptedEmbedder{vectors: embeddings, down: true}
 	keeper := NewKeeper(openNotes(t), embedder, nil, 20, quiet)
-	note, err := keeper.Remember(ctx, "主人", "不吃香菜", notes.SourceModel, CarryNone)
+	note, err := keeper.Remember(ctx, "主人", Input{Content: "不吃香菜", Source: notes.SourceModel, Carry: CarryNone})
 	if err != nil {
 		t.Fatalf("嵌入服务连不上也要记下：%v", err)
 	}
@@ -171,7 +171,7 @@ func TestWithoutEmbedder(t *testing.T) {
 	if keeper.SearchesByMeaning() {
 		t.Fatal("没配嵌入服务时不能按意思找")
 	}
-	if _, err := keeper.Remember(ctx, "主人", "不吃香菜", notes.SourceModel, CarryNone); err != nil {
+	if _, err := keeper.Remember(ctx, "主人", Input{Content: "不吃香菜", Source: notes.SourceModel, Carry: CarryNone}); err != nil {
 		t.Fatal(err)
 	}
 	if recollection, _ := keeper.Recall(ctx, "主人", "忌口"); recollection.ByMeaning || len(recollection.Notes) != 1 {
@@ -279,7 +279,7 @@ func TestRecallDoesNotWaitForStuckEmbedder(t *testing.T) {
 	ctx := context.Background()
 	embedder := &slowEmbedder{scriptedEmbedder{vectors: embeddings}}
 	keeper := NewKeeper(openNotes(t), embedder, nil, 20, quiet)
-	if _, err := keeper.Remember(ctx, "主人", "不吃香菜", notes.SourceModel, CarryNone); err != nil {
+	if _, err := keeper.Remember(ctx, "主人", Input{Content: "不吃香菜", Source: notes.SourceModel, Carry: CarryNone}); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now()
@@ -297,13 +297,13 @@ func TestListPages(t *testing.T) {
 	keeper := NewKeeper(store, nil, nil, 2, quiet)
 	var saved []notes.Note
 	for _, content := range []string{"第一条", "第二条", "第三条"} {
-		note, err := keeper.Remember(ctx, "主人", content, notes.SourceOwner, CarryNone)
+		note, err := keeper.Remember(ctx, "主人", Input{Content: content, Source: notes.SourceOwner, Carry: CarryNone})
 		if err != nil {
 			t.Fatal(err)
 		}
 		saved = append(saved, note.Note)
 	}
-	_, _ = keeper.Remember(ctx, "老大", "别人的", notes.SourceOwner, CarryNone)
+	_, _ = keeper.Remember(ctx, "老大", Input{Content: "别人的", Source: notes.SourceOwner, Carry: CarryNone})
 	first, err := keeper.List(ctx, "主人", 0, false)
 	if err != nil || first.Total != 3 || len(first.Notes) != 2 || first.Notes[0].ID != saved[2].ID || first.NextBefore != saved[1].ID {
 		t.Fatalf("第一页：最新的两条、接着翻的编号是第二条：%+v %v", first, err)
@@ -323,9 +323,9 @@ func TestSearchMergesTextAndMeaning(t *testing.T) {
 		"作业": {0, 0, 1},
 	}}
 	keeper := NewKeeper(store, embedder, nil, 20, quiet)
-	food, _ := keeper.Remember(ctx, "主人", "不吃香菜", notes.SourceModel, CarryUsual)
-	car, _ := keeper.Remember(ctx, "主人", "车停在 C3 的 7 号位", notes.SourceOwner, CarryNone)
-	_, _ = keeper.Remember(ctx, "老大", "周五要交作业", notes.SourceOwner, CarryNone)
+	food, _ := keeper.Remember(ctx, "主人", Input{Content: "不吃香菜", Source: notes.SourceModel, Carry: CarryUsual})
+	car, _ := keeper.Remember(ctx, "主人", Input{Content: "车停在 C3 的 7 号位", Source: notes.SourceOwner, Carry: CarryNone})
+	_, _ = keeper.Remember(ctx, "老大", Input{Content: "周五要交作业", Source: notes.SourceOwner, Carry: CarryNone})
 
 	found, err := keeper.Search(ctx, "主人", "我有什么忌口")
 	if err != nil || len(found) == 0 || !containsNote(found, food.ID) {

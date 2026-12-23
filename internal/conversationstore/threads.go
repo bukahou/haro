@@ -134,9 +134,9 @@ func (s *SQLiteStore) DeleteThread(ctx context.Context, person, id string, now t
 	return tx.Commit()
 }
 
-// RestoreThread 恢复删了的对话。
-func (s *SQLiteStore) RestoreThread(ctx context.Context, person, id string) error {
-	return updateThread(ctx, s.db, `UPDATE threads SET deleted_at = NULL WHERE person = ? AND thread = ? AND deleted_at IS NOT NULL`, person, id)
+// RestoreThread 恢复 after 以后删的对话；更早删的已经到期（多半彻底删了，也可能还没清到），当成没有。
+func (s *SQLiteStore) RestoreThread(ctx context.Context, person, id string, after time.Time) error {
+	return updateThread(ctx, s.db, `UPDATE threads SET deleted_at = NULL WHERE person = ? AND thread = ? AND deleted_at > ?`, person, id, after.Unix())
 }
 
 // executor 是库或者一个事务。

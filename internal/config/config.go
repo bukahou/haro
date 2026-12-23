@@ -738,6 +738,9 @@ func (settings ServerSettings) KeepDeleted(kind string) time.Duration {
 	return time.Duration(settings.DeletedKeepDays[kind]) * 24 * time.Hour
 }
 
+// KeepRemoved 是删掉的对话、日程、记忆、背景记录留多久再彻底删：和账目一样久，一起改。
+func (settings ServerSettings) KeepRemoved() time.Duration { return settings.KeepDeleted(KeptExpenses) }
+
 // validateListen 检查服务端的监听地址。
 func (settings ServerSettings) validateListen() error {
 	if settings.ServerListen == "" {

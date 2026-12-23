@@ -144,7 +144,10 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		reportOrphanImages(ctx, images, deps.conversations, kit.expenses, slices.Contains(kit.closed, appapi.UnavailableFeatureExpenses), logger)
 	}
 	if deps.conversations != nil { // 打字对话要对话库（线程、完整记录）
-		chatOptions := chat.Options{Store: deps.conversations, Sessions: assembled.textSessions(logger), Tiers: deps.hard, Logger: logger}
+		chatOptions := chat.Options{Store: deps.conversations, Sessions: assembled.textSessions(logger), Tiers: deps.hard, KeepDeleted: settings.KeepRemoved(), Logger: logger}
+		if assembled.backstory != nil {
+			chatOptions.ThreadsChanged = assembled.backstory.Refresh
+		}
 		if settings.HardLLMModel != "" { // 关着的也给：App 里看得到为什么用不了
 			options.Hard = newHardTierView(deps, settings.HardLLMModel, assembled.components)
 		}
@@ -180,6 +183,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	if kit.memory != nil {
 		options.Memory = kit.memory
+	}
+	if kit.memoryBook != nil {
+		options.MemoryBook, options.KeepRemovedDays = kit.memoryBook, int(settings.KeepRemoved()/(24*time.Hour))
 	}
 	if assembled.backstory != nil {
 		options.Backstory = assembled.backstory

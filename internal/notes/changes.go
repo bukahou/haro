@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -19,8 +20,8 @@ const noteItem = "note"
 // itemID 是一条记事在改动记录里的编号。
 func itemID(id int64) string { return strconv.FormatInt(id, 10) }
 
-func newChangeLog(db *sql.DB) *changes.Log {
-	return changes.NewLog(db, time.Now, []changes.Kind{changes.KindMemory}, changes.Register(noteItem, changes.Subject[noteState](noteSubject{})))
+func newChangeLog(store *SQLiteStore) *changes.Log {
+	return changes.NewLog(store.db, store.now, []changes.Kind{changes.KindMemory}, changes.Register(noteItem, changes.Subject[noteState](noteSubject{store})))
 }
 
 // ChangeLog 实现 Repository。
@@ -58,7 +59,7 @@ func NoteInChange(change changes.Change, item changes.Item, state json.RawMessag
 }
 
 // noteSubject 是记事这一种东西：现在什么样、写回去（changes.Subject）。
-type noteSubject struct{}
+type noteSubject struct{ store *SQLiteStore }
 
 func (noteSubject) Current(ctx context.Context, tx *sql.Tx, id string) (*noteState, error) {
 	notes, err := queryNotes(ctx, tx, `SELECT `+noteColumns+` FROM notes WHERE id = ? AND deleted_at IS NULL`, id)
@@ -70,25 +71,29 @@ func (noteSubject) Current(ctx context.Context, tx *sql.Tx, id string) (*noteSta
 		CreatedAt: note.CreatedAt.Unix()}, nil
 }
 
-func (noteSubject) Check(ctx context.Context, tx *sql.Tx, id string, _ *noteState) (time.Time, error) {
-	var kept bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM notes WHERE id = ?)`, id).Scan(&kept)
-	if err == nil && !kept {
-		err = changes.ErrExpired
+// Check：彻底删了的、到期该彻底删了的写不回去；忘掉的最晚留到什么时候。
+func (s noteSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *noteState) (time.Time, error) {
+	var deleted sql.NullInt64
+	err := tx.QueryRowContext(ctx, `SELECT deleted_at FROM notes WHERE id = ?`, id).Scan(&deleted)
+	switch {
+	case errors.Is(err, sql.ErrNoRows), err == nil && target != nil && deleted.Valid && deleted.Int64 <= s.store.expiredBefore():
+		return time.Time{}, changes.ErrExpired
+	case err != nil || target == nil || !deleted.Valid || s.store.keep <= 0:
+		return time.Time{}, err
 	}
-	return time.Time{}, err
+	return timeOf(deleted).Add(s.store.keep), nil
 }
 
 // Write 写回一个样子；内容变了的，按旧内容算的向量在同一个事务里删掉（后台按写回去的内容重算）。
-func (noteSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *noteState) error {
+func (s noteSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *noteState) error {
 	if target == nil {
-		return changeOne(tx.ExecContext(ctx, `UPDATE notes SET deleted_at = ? WHERE id = ?`, time.Now().Unix(), id))
+		return changeOne(tx.ExecContext(ctx, `UPDATE notes SET deleted_at = ? WHERE id = ?`, s.store.now().Unix(), id))
 	}
 	if err := dropStaleVector(ctx, tx, id, target.Content); err != nil {
 		return err
 	}
 	return changeOne(tx.ExecContext(ctx, `UPDATE notes SET content = ?, source = ?, resident = ?, essential = ?, updated_at = ?, deleted_at = NULL WHERE id = ?`,
-		target.Content, string(target.Source), target.Resident, essentialColumn(target.Essential, target.Judged), time.Now().Unix(), id))
+		target.Content, string(target.Source), target.Resident, essentialColumn(target.Essential, target.Judged), s.store.now().Unix(), id))
 }
 
 // changeOne 核对正好改到了那一条；行已经彻底没了时是 changes.ErrExpired。

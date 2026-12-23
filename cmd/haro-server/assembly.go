@@ -34,6 +34,7 @@ import (
 	"github.com/bukahou/haro/internal/ledgercare"
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/memorybook"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/outreach"
@@ -221,6 +222,7 @@ type tooling struct {
 	notices      *brain.NoticeHub         // 给终端的提示（后台调查查完了让终端响一声）和服务端自己开口（到点的提醒）
 	expertSearch vision.Search            // 看画面的专家联网查：和主对话的快查同一套搜索与额度；不能查时为 nil
 	memory       *memory.Keeper           // 长期记忆（App 的概览数条数）；没开那组工具时为 nil
+	memoryBook   *memorybook.Book         // 「haro 记得的」那一页；没开那组工具、没设对话库时为 nil
 	research     *research.Runner         // 后台调查（App 的概览数进行中的）；没开时为 nil
 	household    *household.Service       // 每个账号的主人资料、家的位置、节假日（大脑、天气、App 都从这里取）
 	places       *weather.OpenMeteoClient // 搜地名（App 设家的位置用）；天气那组工具关着时为 nil
@@ -274,7 +276,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		household := func(person string) bool { // 管理员家的人（别的账号的人带着账号编号；到家里来的访客不算）
 			return accounts.BillingAccountOf(person) == "" && person != brain.VisitorPerson
 		}
-		store, err := notes.Open(ctx, settings.NotesDB, notes.WithHousehold(household))
+		store, err := notes.Open(ctx, settings.NotesDB, notes.WithHousehold(household), notes.WithKeepDeleted(settings.KeepRemoved()))
 		if err != nil {
 			return kit, err
 		}
@@ -283,7 +285,12 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		keeper, stopMemory := startMemory(ctx, settings, store, deps, logger)
 		kit.memory = keeper
 		shutdown.add("长期记忆", stopMemory)
-		builtins = append(builtins, tools.MemoryTools(keeper, time.Local, logger))
+		var page tools.MemoryPage
+		if deps.conversations != nil {
+			kit.memoryBook = memorybook.NewBook(memorybook.Options{Notes: keeper, Conversations: deps.conversations, KeepRemoved: settings.KeepRemoved(), Logger: logger})
+			page = kit.memoryBook // 背景记录、后台的整理等代理装配好了再接上（assembleBrain）
+		}
+		builtins = append(builtins, tools.MemoryTools(keeper, page, time.Local, logger))
 		kit.briefers = append(kit.briefers, keeper) // 常驻记忆：每轮附在情况说明里
 	}
 	if settings.ToolGroupOn(config.ToolGroupReminders) {
@@ -585,10 +592,20 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		if err != nil {
 			return brain.Components{}, options, brainExtras{}, err
 		}
+		pool.KeepRemoved(settings.KeepRemoved())
 		shutdown.background("背景记录池", func() { pool.Run(ctx) }) // 正在并的那次随 ctx 停下，等它记完账
+		if kit.memoryBook != nil {
+			kit.memory.UseAutoMemory(pool.AutoMemory)
+			kit.memoryBook.Background = pool
+			kit.memoryBook.Tidier = memorybook.AgentTidier{Sorter: *built.memorySort, Combiner: *built.memoryMerge}
+			shutdown.background("整理记忆", func() { kit.memoryBook.Run(ctx) })
+		}
 		components.Profiles = backstory.WithProfile{Profiles: kit.household, Pool: pool}
 		extras.backstory = pool
 		logger.Info("背景记录池：对话闲下来后并入、每天整理，接在主人资料后面", "idle", idle, "max_runes", backstory.MaxRunes)
+	}
+	if err := startPurge(ctx, settings, deps, kit, components.Conversations, extras.backstory, logger, shutdown); err != nil {
+		return brain.Components{}, options, brainExtras{}, err
 	}
 	if settings.WakeArbitration > 0 { // 多台终端同时听到唤醒词：只让最合适的那台回答
 		components.WakeArbiter = brain.NewWakeArbiter(settings.WakeArbitration)
