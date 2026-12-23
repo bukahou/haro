@@ -149,6 +149,8 @@ export * from './occurrence';
 export * from './occurrenceStartParameter';
 export * from './oidcError';
 export * from './outreach';
+export * from './outreachAcknowledged';
+export * from './outreachAnswer';
 export * from './outreachCounts';
 export * from './outreachItem';
 export * from './outreachKind';

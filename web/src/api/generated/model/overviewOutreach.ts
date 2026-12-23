@@ -30,4 +30,6 @@
 export type OverviewOutreach = {
   /** 没看过的几条 */
   unseen: number;
+  /** 要紧的提醒里「没确认」的几条（说过两遍、一直没人应的）；和没看过的各数各的，同一条可能两边都算 */
+  unconfirmed: number;
 } | null;

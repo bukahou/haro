@@ -26,4 +26,6 @@
 export interface OutreachCounts {
   /** 没看过的还有几条 */
   unseen: number;
+  /** 要紧的提醒里「没确认」的还有几条 */
+  unconfirmed: number;
 }

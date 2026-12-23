@@ -38,6 +38,8 @@ export interface CalendarEvent {
   alerts: number[];
   alert_terminal: boolean;
   alert_phone: boolean;
+  /** 要紧（见 EventInput.important） */
+  important: boolean;
   source: CalendarSource;
   origin: EventOrigin;
   /**

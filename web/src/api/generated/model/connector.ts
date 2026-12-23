@@ -42,5 +42,9 @@ export interface Connector {
   tools_note?: string;
   /** 最近一次接好（授权完）的时间 */
   connected_at?: string;
+  /** haro 上次用它的工具的时间（0.33.0；没用成的也算用过）；从来没用过的、0.33.0 之前用的没有这一项 */
+  last_used_at?: string;
+  /** 上次用的是哪个工具，给人看的名字（服务没起名字的是工具名）；和 `last_used_at` 一起有 */
+  last_used_tool?: string;
   created_at: string;
 }

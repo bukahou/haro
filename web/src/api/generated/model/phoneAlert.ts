@@ -40,4 +40,12 @@ export interface PhoneAlert {
   /** 什么时候响 */
   at: string;
   lead_seconds: number;
+  /** 要紧（0.33.0，见 EventInput.important）：通知上带「知道了」 */
+  important: boolean;
+  /**
+     * 家里说这一次提醒时用的同一个编号（0.33.0）：在通知上点了「知道了」就拿它调 acknowledgeOutreach，家里不再说。
+     * 家里不会说的是 null（只在手机响的日程、kind = todo 的）
+     * @nullable
+     */
+  outreach_id: string | null;
 }

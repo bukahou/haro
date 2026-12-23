@@ -122,6 +122,11 @@ func (s *Server) MarkOutreachSeen(ctx context.Context, request appapi.MarkOutrea
 	return appapi.MarkOutreachSeen200JSONResponse{Unseen: unseen}, nil
 }
 
+// AcknowledgeOutreach 实现 appapi.StrictServerInterface。
+func (s *Server) AcknowledgeOutreach(ctx context.Context, _ appapi.AcknowledgeOutreachRequestObject) (appapi.AcknowledgeOutreachResponseObject, error) {
+	return s.notImplemented(ctx), nil
+}
+
 // GetOutreachSettings 实现 appapi.StrictServerInterface。
 func (s *Server) GetOutreachSettings(ctx context.Context, _ appapi.GetOutreachSettingsRequestObject) (appapi.GetOutreachSettingsResponseObject, error) {
 	account, denied := s.me(ctx)

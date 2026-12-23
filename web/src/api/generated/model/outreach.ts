@@ -22,6 +22,7 @@
  *
  * OpenAPI spec version: 0.33.0
  */
+import type { OutreachAnswer } from './outreachAnswer';
 import type { OutreachKind } from './outreachKind';
 import type { OutreachTarget } from './outreachTarget';
 
@@ -39,4 +40,20 @@ export interface Outreach {
   seen: boolean;
   /** 什么时候找你的 */
   at: string;
+  /** 要紧的提醒（EventInput.important）：没人应会再说一遍 */
+  important: boolean;
+  /** 有没有人应；不要紧的是 null */
+  answer: OutreachAnswer | null;
+  /**
+     * 写好的几个字（例如「没确认」）；`answer` 是 null 的也是 null
+     * @nullable
+     */
+  answer_label: string | null;
+  /** true = 显示「知道了」（acknowledgeOutreach） */
+  can_acknowledge: boolean;
+  /**
+     * 第二遍是什么时候说（响）的；没说过第二遍是 null。第二遍不另出一条
+     * @nullable
+     */
+  said_again_at: string | null;
 }

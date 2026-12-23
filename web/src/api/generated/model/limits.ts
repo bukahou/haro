@@ -36,6 +36,8 @@ export interface Limits {
   message_max_attachments?: number;
   /** 给调查补的一句条件最多几个字（addResearchCondition，0.29.0） */
   research_condition_max_chars?: number;
+  /** 每个账号最多接几个外部服务（addConnector，0.33.0）；接满了回 409，`detail` 写明原因 */
+  connectors_max?: number;
   /**
      * 删掉的账目（和从账目里去掉的图）这么多天内能找回，之后彻底删掉；null = 一直留着，或者没开记账
      * @nullable

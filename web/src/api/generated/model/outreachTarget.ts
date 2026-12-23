@@ -30,10 +30,16 @@ export interface OutreachTarget {
   /** calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id） */
   screen: string;
   /**
-     * 那条日程可能已经删了（取的时候回 404）
+     * 那条日程可能已经删了（取的时候回 404）。很早以前定的、没有日程的提醒是 null
      * @nullable
      */
   event_id: string | null;
+  /**
+     * 说的是那条日程的哪一次：那一次的开始，和 PhoneAlert.occurrence_start、Occurrence.start 是同一个意思（全天的是那一天的 00:00Z），打开、改、删这一次时带上。
+     * 有 event_id 就有，不重复的日程也给；别的 screen、没有 event_id 的是 null
+     * @nullable
+     */
+  occurrence_start: string | null;
   /** @nullable */
   todo_id: number | null;
   /** @nullable */

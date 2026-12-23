@@ -24,6 +24,7 @@
  */
 import type {
   ListOutreachParams,
+  OutreachAcknowledged,
   OutreachCounts,
   OutreachPage,
   OutreachSeen,
@@ -63,6 +64,19 @@ export const markOutreachSeen = (
       );
     }
   /**
+ * 家里还没说、手机上的通知先响了的，也用同一个编号交：之后家里不再说，那一条照样留在主对话里。应过的再交一遍不出错。
+ * 404 = 没有这一条：日程删了、改了时间，或者不是现在要响的。不用重试。
+ * @summary 知道了：要紧的提醒应过了，家里不再说第二遍；也算看过
+ */
+export const acknowledgeOutreach = (
+    outreachId: string,
+ ) => {
+      return apiRequest<OutreachAcknowledged>(
+      {url: `/api/v1/outreach/${outreachId}/acknowledge`, method: 'POST'
+    },
+      );
+    }
+  /**
  * @summary 怎么找你：安静时段、每一类走哪条路（名字、可选项、默认都给）
  */
 export const getOutreachSettings = (
@@ -88,5 +102,6 @@ export const updateOutreachSettings = (
     }
   export type ListOutreachResult = NonNullable<Awaited<ReturnType<typeof listOutreach>>>
 export type MarkOutreachSeenResult = NonNullable<Awaited<ReturnType<typeof markOutreachSeen>>>
+export type AcknowledgeOutreachResult = NonNullable<Awaited<ReturnType<typeof acknowledgeOutreach>>>
 export type GetOutreachSettingsResult = NonNullable<Awaited<ReturnType<typeof getOutreachSettings>>>
 export type UpdateOutreachSettingsResult = NonNullable<Awaited<ReturnType<typeof updateOutreachSettings>>>

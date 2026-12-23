@@ -355,7 +355,8 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 			return s.internalError(ctx, "数没看过的「找你」", err), nil
 		}
 		overview.Outreach = &struct {
-			Unseen int `json:"unseen"`
+			Unconfirmed int `json:"unconfirmed"`
+			Unseen      int `json:"unseen"`
 		}{Unseen: unseen}
 	}
 	if s.opts.Todos != nil {

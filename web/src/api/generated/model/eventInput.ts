@@ -55,4 +55,9 @@ export interface EventInput {
   alert_terminal: boolean;
   /** 在手机响（App 的本地通知） */
   alert_phone: boolean;
+  /**
+     * 要紧（0.33.0）：它的提醒说完没人应，5 分钟后再说一遍，再没人应标「没确认」。这条日程的提醒一起算。
+     * 不写 = 不动（新建的是不要紧）：旧版 App 改日程不会把它去掉
+     */
+  important?: boolean;
 }

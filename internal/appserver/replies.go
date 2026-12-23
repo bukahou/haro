@@ -154,6 +154,9 @@ func (p problemReply) VisitAddResearchConditionResponse(w http.ResponseWriter) e
 }
 func (p problemReply) VisitListOutreachResponse(w http.ResponseWriter) error     { return p.write(w) }
 func (p problemReply) VisitMarkOutreachSeenResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitAcknowledgeOutreachResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
 func (p problemReply) VisitGetOutreachSettingsResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }
