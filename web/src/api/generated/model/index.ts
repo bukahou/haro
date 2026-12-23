@@ -279,6 +279,7 @@ export * from './validationFailedResponse';
 export * from './watch';
 export * from './watchCheck';
 export * from './watchCheckPage';
+export * from './watchFixScreen';
 export * from './watchInput';
 export * from './watchKind';
 export * from './watchKindOption';

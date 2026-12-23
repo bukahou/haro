@@ -110,6 +110,8 @@ type Found struct {
 
 // Mailbox 替一个人看他的邮箱。
 type Mailbox interface {
+	// Ready 判断这个人的邮箱现在看不看得了：看不了的返回下面几种原因。只看这边存着的，不去连邮箱
+	Ready(ctx context.Context, person string) error
 	// Search 找 since 以来、没见过的信；seen 按编号判断见没见过（Letter.ID、Found.Others）
 	Search(ctx context.Context, person string, conditions Conditions, since time.Time, seen func(id string) bool) (Found, error)
 	// Body 是一封信的正文，最多 limit 个字

@@ -43,7 +43,7 @@ func openWatches(ctx context.Context, settings config.ServerSettings, assembly a
 	if settings.ConnectorsEnabled() {
 		box = mailbox.Gmail{Call: func(ctx context.Context, person, tool string, arguments map[string]any) (string, error) {
 			return readGmail(ctx, kit.connectors, person, tool, arguments)
-		}}
+		}, Check: func(ctx context.Context, person string) error { return checkGmail(ctx, kit.connectors, person) }}
 	}
 	store, err := watches.OpenStore(ctx, settings.NotesDB)
 	if err != nil {
@@ -61,22 +61,38 @@ func openWatches(ctx context.Context, settings config.ServerSettings, assembly a
 	return nil
 }
 
-// readGmail 用这个人接的谷歌邮箱调一个只读工具（主人不在场；能调哪几个由连接器那边拦），把连接器的错误换成邮箱的几种。
+// errConnectorsClosed：连接器的库打不开，单独关掉了。不是主人断开的，过一会儿（重启以后）再看
+var errConnectorsClosed = errors.New("连接器现在用不了")
+
+// readGmail 用这个人接的谷歌邮箱调一个只读工具（主人不在场；能调哪几个由连接器那边拦）。
 func readGmail(ctx context.Context, service *connectors.Service, person, tool string, arguments map[string]any) (string, error) {
-	if service == nil { // 连接器的库打不开，单独关掉了：不是主人断开的，过一会儿（重启以后）再看
-		return "", errors.New("连接器现在用不了")
+	if service == nil {
+		return "", errConnectorsClosed
 	}
 	text, err := service.ReadUnattended(ctx, person, connectors.PresetGmail, tool, arguments)
+	return text, mailboxError(err)
+}
+
+// checkGmail 判断这个人接的谷歌邮箱现在用不用得了，不去连谷歌。
+func checkGmail(ctx context.Context, service *connectors.Service, person string) error {
+	if service == nil {
+		return errConnectorsClosed
+	}
+	return mailboxError(service.CheckUnattended(ctx, person, connectors.PresetGmail))
+}
+
+// mailboxError 把连接器的错误换成邮箱的几种。
+func mailboxError(err error) error {
 	var expired *connectors.ReauthorizeError
 	switch {
 	case errors.As(err, &expired):
-		return "", errors.Join(mailbox.ErrReconnect, err)
+		return errors.Join(mailbox.ErrReconnect, err)
 	case errors.Is(err, connectors.ErrNotAttached):
-		return "", errors.Join(mailbox.ErrNotConnected, err)
+		return errors.Join(mailbox.ErrNotConnected, err)
 	case errors.Is(err, connectors.ErrToolOff):
-		return "", errors.Join(mailbox.ErrToolOff, err)
+		return errors.Join(mailbox.ErrToolOff, err)
 	}
-	return text, err
+	return err
 }
 
 // topicResults 是盯话题搜一次要几条。定值：Tavily 搜一次的积分不论几条；都见过的不交给模型，多几条不多花钱

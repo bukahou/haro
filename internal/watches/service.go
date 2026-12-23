@@ -137,7 +137,7 @@ func (b budgeted) Letters(ctx context.Context, request LettersRequest) (PickedLe
 }
 
 // Closed 是这个服务端现在盯不了这一种的原因；盯得了的为空。还没接邮箱、授权过期的要去看了才知道，不在这里。
-func (s *Service) Closed(kind Kind) Problem {
+func (s *Service) Closed(ctx context.Context, person string, kind Kind) Problem {
 	switch {
 	case kind == KindTopic && s.opts.Searcher == nil:
 		return ProblemNoSearch
@@ -147,6 +147,11 @@ func (s *Service) Closed(kind Kind) Problem {
 		return ProblemNoConnectors
 	case kind == KindMail && !s.opts.CredentialsRequired:
 		return ProblemHomeOpen
+	case kind == KindMail:
+		var unready *UnwatchableError
+		if err := s.opts.Mailbox.Ready(ctx, person); err != nil && errors.As(mailProblem(err), &unready) && unready.Problem.needsOwner() { // 一时查不出来的不算
+			return unready.Problem
+		}
 	}
 	return ""
 }

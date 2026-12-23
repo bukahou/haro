@@ -205,7 +205,7 @@ func TestWatches(t *testing.T) {
 		t.Fatalf("改动：%v", listed)
 	}
 	paused := cards[1].(map[string]any)
-	if paused["title"] != "改了盯着的" || paused["item"].(map[string]any)["label"] != "耳机的价格" ||
+	if paused["title"] != "改了盯着的" || paused["item"].(map[string]any)["label"] != "耳机的价格" || !strings.HasSuffix(path, fmt.Sprintf("/%v", paused["item"].(map[string]any)["watch_id"])) ||
 		!strings.Contains(mustJSON(paused["fields"]), `{"after":"停了","before":"在盯","label":"盯不盯"},{"after":"每 6 小时","before":"每天","label":"多久看一次"}`) {
 		t.Errorf("改动的卡片：%s", mustJSON(paused))
 	}
@@ -223,8 +223,8 @@ func TestWatches(t *testing.T) {
 	status, all := call("GET", "watches", "")
 	if status != 200 || len(asList(all["watches"])) != 2 || mustJSON(all["options"]) != `{"days":[{"days":7,"label":"7 天"},{"days":14,"label":"14 天"},{"days":30,"label":"30 天"},{"days":60,"label":"60 天"},{"days":90,"label":"90 天"}],`+
 		`"default_days":30,"default_every_hours":24,"every":[{"every_hours":1,"label":"每小时"},{"every_hours":3,"label":"每 3 小时"},{"every_hours":6,"label":"每 6 小时"},{"every_hours":12,"label":"每 12 小时"},{"every_hours":24,"label":"每天"}],`+
-		`"kinds":[{"available":true,"default_every_hours":24,"kind":"page","label":"网页","min_every_hours":1,"note":null},{"available":false,"default_every_hours":24,"kind":"topic","label":"话题","min_every_hours":6,"note":"这个服务端没开联网搜索"},`+
-		`{"available":true,"default_every_hours":24,"kind":"weather","label":"天气","min_every_hours":1,"note":null},{"available":false,"default_every_hours":3,"kind":"mail","label":"邮箱来信","min_every_hours":1,"note":"这个服务端没开连接器，接不了邮箱"}]}` {
+		`"kinds":[{"available":true,"default_every_hours":24,"fix_screen":null,"kind":"page","label":"网页","min_every_hours":1,"note":null},{"available":false,"default_every_hours":24,"fix_screen":null,"kind":"topic","label":"话题","min_every_hours":6,"note":"这个服务端没开联网搜索"},`+
+		`{"available":true,"default_every_hours":24,"fix_screen":null,"kind":"weather","label":"天气","min_every_hours":1,"note":null},{"available":false,"default_every_hours":3,"fix_screen":null,"kind":"mail","label":"邮箱来信","min_every_hours":1,"note":"这个服务端没开连接器，接不了邮箱"}]}` {
 		t.Errorf("清单：%d %s", status, mustJSON(all))
 	}
 	if _, body := f.call(t, "GET", "/api/v1/watches", guest, ""); len(asList(body["watches"])) != 0 {
@@ -274,6 +274,12 @@ func (i *inbox) Search(_ context.Context, _ string, _ mailbox.Conditions, _ time
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return mailbox.Found{Letters: slices.DeleteFunc(slices.Clone(i.letters), func(letter mailbox.Letter) bool { return seen(letter.ID) })}, i.err
+}
+
+func (i *inbox) Ready(context.Context, string) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.err
 }
 
 func (*inbox) Body(context.Context, string, mailbox.Letter, int) (string, error) { return "", nil }
@@ -337,14 +343,14 @@ func TestTopicAndMailWatches(t *testing.T) {
 		var out []string
 		for _, kind := range asList(body["options"].(map[string]any)["kinds"]) {
 			kind := kind.(map[string]any)
-			out = append(out, fmt.Sprintf("%v%v%v%v", kind["kind"], kind["label"], kind["min_every_hours"], kind["available"]))
+			out = append(out, fmt.Sprintf("%v%v%v%v", kind["kind"], kind["label"], kind["min_every_hours"], kind["available"])+strings.TrimPrefix(fmt.Sprint(kind["fix_screen"]), "<nil>"))
 		}
 		return strings.Join(out, " ")
 	}
 	if _, body := call("GET", "watches", ""); kindsOf(body) != "page网页1true topic话题6true weather天气1false mail邮箱来信1true" {
 		t.Errorf("能盯哪几种：%s", kindsOf(body))
 	}
-	if _, body := fixture(build(false))("GET", "watches", ""); !strings.Contains(kindsOf(body), "mail邮箱来信1false") || !strings.Contains(fmt.Sprint(body), "haro -pair") {
+	if _, body := fixture(build(false))("GET", "watches", ""); !strings.Contains(kindsOf(body), "mail邮箱来信1falseterminals") || !strings.Contains(fmt.Sprint(body), "haro -pair") {
 		t.Errorf("家里的终端不用凭证也能连：%v", body["options"])
 	}
 	const letters = `{"what":"房东来信","mail":{"from":["landlord@example.com"],"subject":["退租","房租"]},"every_hours":1,"tell_now":true}`
@@ -402,6 +408,9 @@ func TestTopicAndMailWatches(t *testing.T) {
 	service.Wake()
 	var got map[string]any
 	until("停下", func() bool { _, got = call("GET", path, ""); return got["state"] == "blocked" })
+	if _, body := call("GET", "watches", ""); !strings.Contains(kindsOf(body), "mail邮箱来信1falseconnectors") || got["fix_screen"] != "connectors" {
+		t.Errorf("在哪一页弄：%v %s", got["fix_screen"], kindsOf(body))
+	}
 	if got["can_resume"] != true || !strings.Contains(fmt.Sprint(got["state_note"]), "重新接入") || got["state_label"] != "停了，要弄一下" {
 		t.Errorf("授权过期：%v", got)
 	}

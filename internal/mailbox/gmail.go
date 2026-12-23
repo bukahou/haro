@@ -17,8 +17,11 @@ import (
 // Caller 用这个人接的谷歌邮箱调一个工具，返回服务给的全文（组装时接 connectors.Service.ReadUnattended，把它的错误换成这里的几种）。
 type Caller func(ctx context.Context, person, tool string, arguments map[string]any) (string, error)
 
-// Gmail 是谷歌邮箱。
-type Gmail struct{ Call Caller }
+// Gmail 是谷歌邮箱。Check 是这个人的连接器现在用不用得了（组装时接 connectors.Service.CheckUnattended，错误也换成这里的几种）。
+type Gmail struct {
+	Call  Caller
+	Check func(ctx context.Context, person string) error
+}
 
 var _ Mailbox = Gmail{}
 
@@ -129,6 +132,9 @@ func (a gmailAnswer) policyOmitted() (count int) {
 	}
 	return count
 }
+
+// Ready 实现 Mailbox。
+func (g Gmail) Ready(ctx context.Context, person string) error { return g.Check(ctx, person) }
 
 // Search 实现 Mailbox。谷歌不给看内容的会话，再要一遍只有编号的，能知道来没来新的。
 func (g Gmail) Search(ctx context.Context, person string, conditions Conditions, since time.Time, seen func(id string) bool) (Found, error) {

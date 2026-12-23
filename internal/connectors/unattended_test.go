@@ -34,8 +34,9 @@ func TestReadUnattended(t *testing.T) {
 		_, err := service.ReadUnattended(ctx, person, key, tool, map[string]any{"query": "x"})
 		return err
 	}
-	if err := read(caller, "gmail", "search_threads"); !errors.Is(err, ErrNotAttached) {
-		t.Errorf("还没接：%v", err)
+	check := func() error { return service.CheckUnattended(ctx, caller, "gmail") } // 不去连对方，也说得出是哪一种
+	if err := read(caller, "gmail", "search_threads"); !errors.Is(err, ErrNotAttached) || !errors.Is(check(), ErrNotAttached) {
+		t.Errorf("还没接：%v %v", err, check())
 	}
 	connector, authorizeURL, err := service.Add(ctx, caller, AddInput{Preset: "gmail", Client: ClientApp})
 	if err != nil {
@@ -52,8 +53,8 @@ func TestReadUnattended(t *testing.T) {
 	if text, err := service.ReadUnattended(ctx, caller, "gmail", "search_threads", map[string]any{"query": "from:x"}); err != nil || text != `{"threads":[]}` {
 		t.Errorf("搜信：%q %v", text, err)
 	}
-	if err := read(caller, "gmail", "get_thread"); err != nil {
-		t.Errorf("读信：%v", err)
+	if err := read(caller, "gmail", "get_thread"); err != nil || check() != nil {
+		t.Errorf("读信：%v %v", err, check())
 	}
 	for _, refused := range [][2]string{{"gmail", "send_message"}, {"gmail", "list_everything"}, {"gmail", "get_message"}, {"gmail", "list_labels"}, {"", "search_threads"}, {"mcp", "search"}, {connector.ID, "search_threads"}} {
 		if err := read(caller, refused[0], refused[1]); !errors.Is(err, ErrNotUnattended) {
@@ -72,15 +73,18 @@ func TestReadUnattended(t *testing.T) {
 	if _, err := service.SetTools(ctx, caller, connector.ID, map[string]bool{"search_threads": false}); err != nil {
 		t.Fatal(err)
 	}
-	if err := read(caller, "gmail", "search_threads"); !errors.Is(err, ErrToolOff) {
-		t.Errorf("主人关掉的：%v", err)
+	if err := read(caller, "gmail", "search_threads"); !errors.Is(err, ErrToolOff) || !errors.Is(check(), ErrToolOff) {
+		t.Errorf("主人关掉的：%v %v", err, check())
+	}
+	if _, err := service.SetTools(ctx, caller, connector.ID, map[string]bool{"search_threads": true}); err != nil {
+		t.Fatal(err)
 	}
 	fake.mu.Lock()
 	fake.access, fake.refuseRefresh = "revoked", true
 	fake.mu.Unlock()
 	var expired *ReauthorizeError
-	if err := read(caller, "gmail", "get_thread"); !errors.As(err, &expired) {
-		t.Errorf("授权过期：%v", err)
+	if err := read(caller, "gmail", "get_thread"); !errors.As(err, &expired) || !errors.As(check(), &expired) {
+		t.Errorf("授权过期：%v %v", err, check())
 	}
 	if err := service.Remove(ctx, caller, connector.ID); err != nil {
 		t.Fatal(err)

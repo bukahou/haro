@@ -22,6 +22,7 @@
  *
  * OpenAPI spec version: 0.35.0
  */
+import type { WatchFixScreen } from './watchFixScreen';
 import type { WatchKind } from './watchKind';
 import type { WatchMail } from './watchMail';
 import type { WatchState } from './watchState';
@@ -61,6 +62,7 @@ export interface Watch {
      * @nullable
      */
   state_note: string | null;
+  fix_screen: WatchFixScreen | null;
   /**
      * 最近一次看到的（「12,800円」；天气是那几天的预报；话题是最新一条的标题；邮箱是「发件人：标题」）；还没有的是 null（天气还没进预报范围、现在还没搜到、还没有符合的信），不是出错
      * @nullable

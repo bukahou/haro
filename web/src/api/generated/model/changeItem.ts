@@ -49,4 +49,6 @@ export interface ChangeItem {
   note?: Note;
   /** kind = todo。只用来看：`can_toggle` 总是 false（打勾用 getTodo 取到的那件，撤销用 undo） */
   todo?: Todo;
+  /** kind = watch（0.35.0）：盯着的哪一件，点进去用 getWatch（可能已经删了，回 404） */
+  watch_id?: number;
 }

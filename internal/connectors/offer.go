@@ -260,31 +260,56 @@ var (
 // ReadUnattended 是主人不在场时，haro 照他先前定好的替他去看（盯邮箱）：只有常用服务里列明的那几个只读工具，在这里拦，和是谁来调、
 // 模型怎么说都没关系。自己填地址接的服务一个都不行。用的还是这个人自己的授权、他开着的工具；返回服务给的全文。
 func (s *Service) ReadUnattended(ctx context.Context, person, presetKey, tool string, arguments map[string]any) (string, error) {
-	preset, known := PresetOf(presetKey)
-	if !known || !slices.Contains(preset.Unattended, tool) {
-		return "", fmt.Errorf("%w：%s 的 %s", ErrNotUnattended, presetKey, tool)
-	}
-	connectors, err := s.store.list(ctx, person)
+	connector, entry, err := s.unattendedTool(ctx, person, presetKey, tool)
 	if err != nil {
 		return "", err
 	}
+	text, err := s.perform(ctx, person, entry, arguments, nil)
+	s.logger.Info("主人不在场时用了连接器", "connector", connector.ID, "person", person, "tool", tool, "err", brain.LogError(ctx, err))
+	return text, err
+}
+
+// CheckUnattended 判断主人不在场时这个服务现在用不用得了，用不了的原因和 ReadUnattended 的一样。只看这边存着的，不去连对方：
+// 对方那里刚撤销的授权看不出来。
+func (s *Service) CheckUnattended(ctx context.Context, person, presetKey string) error {
+	preset, _ := PresetOf(presetKey)
+	for _, tool := range preset.Unattended {
+		connector, _, err := s.unattendedTool(ctx, person, presetKey, tool)
+		if err != nil {
+			return err
+		}
+		if connector.Status == StatusExpired {
+			return &ReauthorizeError{Service: connector.Title()}
+		}
+	}
+	return nil
+}
+
+// unattendedTool 是主人不在场时要用的那个工具，和它所在的连接器；不许用、用不了的返回原因。
+func (s *Service) unattendedTool(ctx context.Context, person, presetKey, tool string) (Connector, offeredTool, error) {
+	preset, known := PresetOf(presetKey)
+	if !known || !slices.Contains(preset.Unattended, tool) {
+		return Connector{}, offeredTool{}, fmt.Errorf("%w：%s 的 %s", ErrNotUnattended, presetKey, tool)
+	}
+	connectors, err := s.store.list(ctx, person)
+	if err != nil {
+		return Connector{}, offeredTool{}, err
+	}
 	index := slices.IndexFunc(connectors, func(connector Connector) bool { return connector.Preset == presetKey })
 	if index < 0 || !offeredStatus(connectors[index].Status) {
-		return "", ErrNotAttached
+		return Connector{}, offeredTool{}, ErrNotAttached
 	}
 	offered := s.offeredFor(person)
 	at := slices.IndexFunc(offered, func(entry offeredTool) bool {
 		return entry.connectorID == connectors[index].ID && entry.tool.Name == tool
 	})
 	if at < 0 {
-		return "", fmt.Errorf("%w：%s", ErrToolOff, tool)
+		return Connector{}, offeredTool{}, fmt.Errorf("%w：%s", ErrToolOff, tool)
 	}
 	if entry := offered[at]; !entry.tool.ReadOnly || entry.spec.RequiresConfirmation { // 服务把它改成会动东西的了
-		return "", fmt.Errorf("%w：服务没有标成只读：%s", ErrNotUnattended, tool)
+		return Connector{}, offeredTool{}, fmt.Errorf("%w：服务没有标成只读：%s", ErrNotUnattended, tool)
 	}
-	text, err := s.perform(ctx, person, offered[at], arguments, nil)
-	s.logger.Info("主人不在场时用了连接器", "connector", connectors[index].ID, "person", person, "tool", tool, "err", brain.LogError(ctx, err))
-	return text, err
+	return connectors[index], offered[at], nil
 }
 
 // callFailure 是交给大脑的错误：授权不能用了的说要重新接入，别的遮掉地址里可能带着的密钥。

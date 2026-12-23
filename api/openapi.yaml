@@ -4911,7 +4911,7 @@ components:
     WatchKindOption:
       type: object
       description: 能盯的一种（0.35.0）
-      required: [kind, label, min_every_hours, default_every_hours, available, note]
+      required: [kind, label, min_every_hours, default_every_hours, available, note, fix_screen]
       properties:
         kind:
           $ref: '#/components/schemas/WatchKind'
@@ -4926,14 +4926,25 @@ components:
           description: 不写 `every_hours` 时几小时看一次（邮箱 3，别的 24）；新建时先选上它
         available:
           type: boolean
-          description: false = 现在盯不了，`note` 写着为什么、怎么弄好；标灰、点了显示 `note` 就行。true 的建的时候也可能因为别的原因盯不了（没接邮箱……），照 createWatch 的回答显示
+          description: |
+            false = 现在盯不了（没接谷歌邮箱、授权过期……也在这里，按这个账号算），`note` 写着为什么、怎么弄好；标灰、点了显示 `note` 就行。
+            true 的建的时候也可能因为别的原因盯不了，照 createWatch 的回答显示
         note:
           type: string
           nullable: true
+        fix_screen:
+          $ref: '#/components/schemas/WatchFixScreen'
+    WatchFixScreen:
+      type: string
+      nullable: true
+      description: |
+        要主人先弄好的，在哪一页弄（0.35.0）：connectors = 连接器；terminals = 终端；home = 家的位置。给一个过去的按钮。
+        null = 没有要弄的，或者不在 App 里弄。以后可能加，不认识的不给按钮
+      x-extensible-enum: [connectors, terminals, home]
     Watch:
       type: object
       description: 盯着的一件（0.35.0）。字都写好了，直接显示；网页上的、搜到的、信里的字是别人写的
-      required: [watch_id, kind, what, url, site, topic, weather, mail, target_label, state, state_label, state_note, value, value_at, change_label, changed_at,
+      required: [watch_id, kind, what, url, site, topic, weather, mail, target_label, state, state_label, state_note, fix_screen, value, value_at, change_label, changed_at,
         every_hours, every_label, until, until_label, tell_now, tell_label, next_check_at, last_problem, can_pause, can_resume, created_at, updated_at]
       properties:
         watch_id:
@@ -4978,6 +4989,8 @@ components:
           type: string
           nullable: true
           description: 为什么停了、什么时候接着看，写好的一句；正常盯着的是 null
+        fix_screen:
+          $ref: '#/components/schemas/WatchFixScreen'
         value:
           type: string
           nullable: true
@@ -6518,6 +6531,10 @@ components:
           description: kind = todo。只用来看：`can_toggle` 总是 false（打勾用 getTodo 取到的那件，撤销用 undo）
           allOf:
             - $ref: '#/components/schemas/Todo'
+        watch_id:
+          type: integer
+          format: int64
+          description: kind = watch（0.35.0）：盯着的哪一件，点进去用 getWatch（可能已经删了，回 404）
     ChangeField:
       type: object
       required: [label, before, after]

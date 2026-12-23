@@ -247,7 +247,9 @@ func (w *changeWriter) items(ctx context.Context, change changes.Change) (item, 
 		if err != nil {
 			return nil, nil, err
 		}
-		if item = w.item(changeview.WatchItem(watch)); !updated {
+		item = w.item(changeview.WatchItem(watch))
+		item.WatchId = &watch.ID
+		if !updated {
 			return item, nil, nil
 		}
 		was, err := watches.WatchInChange(change, main, main.Before)

@@ -65,6 +65,12 @@ func (b *letterBox) Search(_ context.Context, person string, _ mailbox.Condition
 	return found, b.err
 }
 
+func (b *letterBox) Ready(context.Context, string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.err
+}
+
 func (b *letterBox) Body(_ context.Context, _ string, letter mailbox.Letter, _ int) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -313,7 +319,7 @@ func TestMailNeedsOwner(t *testing.T) {
 	d.homeOpen.Store(true)
 	d.restart()
 	refuse("家里的终端不用凭证也能连", ProblemHomeOpen)
-	if d.service.Closed(KindMail) != ProblemHomeOpen || d.box.person != "" {
+	if d.service.Closed(t.Context(), "主人", KindMail) != ProblemHomeOpen || d.box.person != "" {
 		t.Errorf("没去碰邮箱：%q", d.box.person)
 	}
 	d.homeOpen.Store(false)
@@ -321,10 +327,16 @@ func TestMailNeedsOwner(t *testing.T) {
 	for problem, err := range map[Problem]error{ProblemNoMailbox: mailbox.ErrNotConnected, ProblemReconnect: mailbox.ErrReconnect, ProblemMailTool: mailbox.ErrToolOff} {
 		d.box.fail(err)
 		refuse(string(problem), problem)
+		if closed := d.service.Closed(t.Context(), "主人", KindMail); closed != problem {
+			t.Errorf("建之前就说得出：%s", closed)
+		}
 	}
 	d.box.fail(errors.New("一时连不上"))
 	if _, err := d.service.Create(t.Context(), "主人", mailInput()); !errors.Is(err, ErrBusy) {
 		t.Errorf("一时连不上：%v", err)
+	}
+	if closed := d.service.Closed(t.Context(), "主人", KindMail); closed != "" {
+		t.Errorf("一时连不上的不说成盯不了：%s", closed)
 	}
 	if list, err := d.service.List(t.Context(), "主人"); err != nil || len(list) != 0 {
 		t.Errorf("什么都没建：%+v %v", list, err)

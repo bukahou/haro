@@ -149,7 +149,7 @@
     "title": "终端",
     "empty": "还没有终端。",
     "online": "在线",
-    "offline": "现在没有网络。连上以后再点一次发送。",
+    "offline": "不在线",
     "version": "版本",
     "lastSeen": "最近连接",
     "network": {

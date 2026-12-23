@@ -30,7 +30,7 @@ type Watches interface {
 	Edit(ctx context.Context, person string, id int64, patch watches.Patch) (watches.Watch, error)
 	Delete(ctx context.Context, person string, id int64) (watches.Watch, error)
 	ToldLines(ctx context.Context, person, messageID, language string) ([]string, error)
-	Closed(kind watches.Kind) watches.Problem
+	Closed(ctx context.Context, person string, kind watches.Kind) watches.Problem
 	Words() watches.Words
 	Now() time.Time
 }
@@ -96,6 +96,9 @@ func (w watchWriter) watch(watch watches.Watch) appapi.Watch {
 	if watch.Active() { // 停了的，原因写在 state_note 里
 		out.LastProblem = optional(w.words.Reason(w.language, progress.Problem))
 	}
+	if !watch.Paused {
+		out.FixScreen = optional(fixScreens[progress.Problem])
+	}
 	if changed := progress.Changed; changed != nil {
 		out.ChangeLabel, out.ChangedAt = optional(w.words.ChangeLabel(w.language, watch, *changed)), timeOrNil(changed.At)
 	}
@@ -122,13 +125,18 @@ func listOrNil(items []string) *[]string {
 	return &items
 }
 
-// kinds 是能盯哪几种；现在盯不了的写明为什么、怎么弄好。
-func (w watchWriter) kinds() []appapi.WatchKindOption {
+// fixScreens 是盯不了、等多久都不会自己好的几种原因，主人在哪一页弄（契约的 fix_screen）。
+var fixScreens = map[watches.Problem]string{
+	watches.ProblemNoMailbox: "connectors", watches.ProblemReconnect: "connectors", watches.ProblemMailTool: "connectors", watches.ProblemHomeOpen: "terminals", watches.ProblemNoHome: "home",
+}
+
+// kinds 是这个人能盯哪几种；现在盯不了的写明为什么、怎么弄好、在哪弄。
+func (w watchWriter) kinds(ctx context.Context, person string) []appapi.WatchKindOption {
 	options := make([]appapi.WatchKindOption, 0, len(watches.Kinds))
 	for _, kind := range watches.Kinds {
 		option := appapi.WatchKindOption{Kind: string(kind), Label: w.say("kind."+string(kind), nil), MinEveryHours: int(kind.MinEvery() / time.Hour), DefaultEveryHours: int(kind.DefaultEvery() / time.Hour), Available: true}
-		if closed := w.server.opts.Watches.Closed(kind); closed != "" {
-			option.Available, option.Note = false, optional(w.words.Reason(w.language, closed))
+		if closed := w.server.opts.Watches.Closed(ctx, person, kind); closed != "" {
+			option.Available, option.Note, option.FixScreen = false, optional(w.words.Reason(w.language, closed)), optional(fixScreens[closed])
 			if kind == watches.KindWeather {
 				option.Note = optional(w.say("weather_closed", nil))
 			}
@@ -285,7 +293,7 @@ func (s *Server) ListWatches(ctx context.Context, _ appapi.ListWatchesRequestObj
 		return s.watchProblem(ctx, "读盯着的", err), nil
 	}
 	writer := s.watchWriter(ctx, account)
-	out := appapi.WatchList{Watches: make([]appapi.Watch, 0, len(list)), Options: appapi.WatchOptions{Kinds: writer.kinds(), DefaultDays: watches.DefaultDays, DefaultEveryHours: int(watches.KindPage.DefaultEvery() / time.Hour)}}
+	out := appapi.WatchList{Watches: make([]appapi.Watch, 0, len(list)), Options: appapi.WatchOptions{Kinds: writer.kinds(ctx, account.OwnerPerson), DefaultDays: watches.DefaultDays, DefaultEveryHours: int(watches.KindPage.DefaultEvery() / time.Hour)}}
 	for _, watch := range list {
 		out.Watches = append(out.Watches, writer.watch(watch))
 	}
