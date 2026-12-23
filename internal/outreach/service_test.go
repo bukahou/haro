@@ -2,12 +2,14 @@ package outreach_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"iter"
 	"log/slog"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,16 +48,31 @@ type home struct {
 	reach    *outreach.Service
 	now      atomic.Int64 // Unix 秒
 	terminal bool         // 账号名下有没有终端
+	voice    atomic.Pointer[swappable]
 }
+
+// swappable 是现在用来出声的（一般是 hub，测试可以换）。
+type swappable struct{ outreach.Voice }
+
+func (h *home) Announce(a brain.Announcement) bool { return h.voice.Load().Announce(a) }
+
+func (h *home) Notify(person string, notice realtimeproto.HaroNotice) int {
+	return h.voice.Load().Notify(person, notice)
+}
+
+func (h *home) speakWith(voice outreach.Voice) { h.voice.Store(&swappable{voice}) }
 
 var night = quiethours.Hours{Start: 23 * time.Hour, End: 7 * time.Hour, Location: time.UTC}
 
 var noon = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
-func newHome(t *testing.T, path string) *home {
+func newHome(t *testing.T, path string) *home { return newHomeAt(t, path, noon) }
+
+// newHomeAt 同 newHome，现在是 at。
+func newHomeAt(t *testing.T, path string, at time.Time) *home {
 	t.Helper()
 	h := &home{t: t, path: path, hub: brain.NewNoticeHub(), terminal: true}
-	h.now.Store(noon.Unix())
+	h.now.Store(at.Unix())
 	var err error
 	if h.store, err = conversationstore.OpenSQLite(t.Context(), path); err != nil {
 		t.Fatal(err)
@@ -69,7 +86,8 @@ func newHome(t *testing.T, path string) *home {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.reach = outreach.NewService(outreach.Options{Voice: h.hub, Settings: h.settings, HasTerminal: func(string) bool { return h.terminal }, Phrases: phrases,
+	h.voice.Store(&swappable{h.hub})
+	h.reach = outreach.NewService(outreach.Options{Voice: h, Settings: h.settings, HasTerminal: func(string) bool { return h.terminal }, Phrases: phrases,
 		Retry: 20 * time.Millisecond, Now: func() time.Time { return time.Unix(h.now.Load(), 0).UTC() }, Logger: silent})
 	h.reach.Connect(h.book, h.store)
 	h.hub.OnTerminalJoined(h.reach.Wake)
@@ -87,9 +105,12 @@ func (h *home) close() {
 type terminal struct {
 	session *brain.Session
 	heard   atomic.Pointer[string]
+	mu      sync.Mutex
+	lines   []string // 说过的每一句，按先后
 	chimes  atomic.Int32
 	cut     atomic.Bool // 说到一半（刚收到声音）就断开
 	barged  atomic.Bool // 刚开始播就被主人打断
+	speaks  func()      // 打断着说完话、认出是谁以后调用
 	stopped chan struct{}
 }
 
@@ -107,6 +128,9 @@ func (h *home) connect(synth brain.SpeechSynthesizer, cut bool) *terminal {
 				switch event := event.(type) {
 				case realtimeproto.ResponseOutputAudioTranscriptDelta:
 					device.heard.Store(&event.Delta)
+					device.mu.Lock()
+					device.lines = append(device.lines, event.Delta)
+					device.mu.Unlock()
 				case realtimeproto.HaroNotice:
 					device.chimes.Add(1)
 				case realtimeproto.ResponseDone:
@@ -118,6 +142,9 @@ func (h *home) connect(synth brain.SpeechSynthesizer, cut bool) *terminal {
 					if device.barged.Load() {
 						_ = device.session.Send(context.Background(), realtimeproto.ConversationItemTruncate{AudioEndMs: 1})
 						time.Sleep(100 * time.Millisecond) // 主人在说话
+						if device.speaks != nil {
+							device.speaks()
+						}
 					}
 					_ = device.session.Send(context.Background(), realtimeproto.HaroPlaybackStopped{})
 				}
@@ -456,4 +483,51 @@ func TestSchedulerAndConversationSurviveRestarts(t *testing.T) {
 			t.Errorf("他下次开口时还要告诉他：%v", brief.Lines)
 		}
 	})
+}
+
+// flakyRecords 前 failures 次写不进去。
+type flakyRecords struct {
+	*conversationstore.SQLiteStore
+	failures atomic.Int32
+}
+
+func (f *flakyRecords) fails() error {
+	if f.failures.Add(-1) >= 0 {
+		return errors.New("盘满了")
+	}
+	return nil
+}
+
+func (f *flakyRecords) AwaitOutreachAnswer(ctx context.Context, person, id, how string, again, giveUp time.Time) error {
+	if err := f.fails(); err != nil {
+		return err
+	}
+	return f.SQLiteStore.AwaitOutreachAnswer(ctx, person, id, how, again, giveUp)
+}
+
+func (f *flakyRecords) OutreachSaidAgain(ctx context.Context, person, id string, at, giveUp time.Time) error {
+	if err := f.fails(); err != nil {
+		return err
+	}
+	return f.SQLiteStore.OutreachSaidAgain(ctx, person, id, at, giveUp)
+}
+
+func (f *flakyRecords) AcknowledgeHeard(ctx context.Context, person string, at time.Time, hows ...string) ([]string, error) {
+	if err := f.fails(); err != nil {
+		return nil, err
+	}
+	return f.SQLiteStore.AcknowledgeHeard(ctx, person, at, hows...)
+}
+
+// unwrite 直接改库里的一条：装成那一步还没写就停了。
+func unwrite(t *testing.T, path, statement string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(statement, args...); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -105,7 +105,11 @@ func (s *Session) truncateLastAnswerLocked(atMs int64) bool {
 		return false
 	}
 	heard := heardText(s.spoken, atMs, s.answerRound)
-	if !s.conversation.replaceAnswer(s.answeredSeq, heard) {
+	if s.outreachNote != "" {
+		if !s.conversation.noteOutreachCut(s.answeredSeq, cutOutreachNote(s.outreachNote, heard)) {
+			return false
+		}
+	} else if !s.conversation.replaceAnswer(s.answeredSeq, heard) {
 		return false
 	}
 	s.logger.Info("没放完：历史改为只记听到的部分", "item", s.responseItem, "played_ms", atMs, "heard", logText(s.privateLog(), heard))

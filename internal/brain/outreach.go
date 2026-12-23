@@ -94,6 +94,31 @@ func outreachTurn(outreach Outreach, ending TurnEnding, fromOutside bool, note s
 	return turn
 }
 
+// cutOutreachNote 是「haro 找你」没放完时的附注：那句话留整句（App 里要看得出是什么事），在附注里写明主人听到了哪些（heard，按句算；空 = 一句都没有）。
+func cutOutreachNote(note, heard string) string {
+	if heard == "" {
+		return note + "这句没有放完就断了，主人一个字都没听到。"
+	}
+	return note + "这句没有放完就断了，主人最多听到：「" + heard + "」。"
+}
+
+// noteOutreachCut 把第 seq 轮的附注换成 note、标成没说完；已经是这样、不在带给模型的历史里了返回 false。
+func (c *Conversation) noteOutreachCut(seq int, note string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	message := situationMessage(note)
+	for _, turns := range [][]ConversationTurn{c.history, c.unsummarized} {
+		for i := range turns {
+			if turns[i].Seq != seq || len(turns[i].Messages) == 0 || !turns[i].Messages[0].Synthetic || turns[i].Messages[0].Text == message.Text {
+				continue
+			}
+			turns[i].Messages[0], turns[i].Ending = message, EndingStopped
+			return true
+		}
+	}
+	return false
+}
+
 // posted 判断这一轮是不是没出声、只放进主对话的（主人没说话，也不是在哪台终端上说的）：不算「上一次说话」。
 func (t ConversationTurn) posted() bool {
 	return t.Via == "" && !slices.ContainsFunc(t.Messages, func(message ChatMessage) bool { return message.Role == RoleUser && !message.Synthetic })

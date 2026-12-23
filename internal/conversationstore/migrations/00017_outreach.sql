@@ -9,6 +9,7 @@ CREATE TABLE outreach (
 	seq         INTEGER NOT NULL, -- 哪一轮（transcript.seq）
 	screen      TEXT    NOT NULL, -- 点开去哪一页
 	target_id   TEXT    NOT NULL DEFAULT '', -- 那一页上的哪一件；空 = 就是那一页
+	occurrence_start INTEGER,     -- 说的是那条日程的哪一次（那一次的开始，Unix 秒）；NULL = 不是日程（很早以前没有日程的提醒也是）
 	at          INTEGER NOT NULL, -- 什么时候找的（Unix 秒）
 	seen_at     INTEGER,          -- 什么时候看的；NULL = 还没看过
 	PRIMARY KEY (person, outreach_id),

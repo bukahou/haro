@@ -46,6 +46,7 @@ type Service struct {
 	now       func() time.Time
 	logger    *slog.Logger
 	log       *changes.Log // 改动记录，和日程在同一个库
+	changed   func(eventID string)
 
 	// changing：改、删都是先读、改好再整条写回，一个接一个来，免得同时改的盖掉对方
 	changing sync.Mutex
@@ -60,6 +61,8 @@ type Options struct {
 	Location  *time.Location // 重复规则里的钟点、全天的日程按哪个时区；nil = time.Local
 	Now       func() time.Time
 	Logger    *slog.Logger
+	// Changed 在一条日程存下改动（新建、改、删、撤销、恢复）以后调用，不能阻塞；nil = 没人要知道
+	Changed func(eventID string)
 }
 
 // NewService 建日历。
@@ -69,7 +72,7 @@ func NewService(store *Store, opts Options) *Service {
 		now = time.Now
 	}
 	s := &Service{store: store, scheduler: opts.Scheduler, say: opts.Phrases, defaults: opts.Defaults, limits: opts.Conflicts,
-		location: cmp.Or(opts.Location, time.Local), now: now, logger: opts.Logger.With("component", "calendar")}
+		location: cmp.Or(opts.Location, time.Local), now: now, changed: opts.Changed, logger: opts.Logger.With("component", "calendar")}
 	s.log = changes.NewLog(store.db, now, changeKinds, changes.Register(eventItem, changes.Subject[eventState](eventSubject{s})))
 	return s
 }
@@ -600,6 +603,9 @@ func (s *Service) mend(ctx context.Context, event Event, hung []reminders.Remind
 
 // rearm 按日程现在的内容重新挂它在终端的提醒（删了的、不在终端响的、没有提醒的、同步进来的：只取消）。
 func (s *Service) rearm(ctx context.Context, event Event) error {
+	if s.changed != nil { // 每次存下改动以后都要重新挂：从这里告诉别处，不会漏
+		s.changed(event.ID)
+	}
 	if s.scheduler == nil {
 		return nil
 	}

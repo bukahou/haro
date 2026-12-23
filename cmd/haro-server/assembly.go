@@ -290,7 +290,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		builtins = append(builtins, tools.ReminderTools(calendar.ReminderDesk{Calendar: kept.calendar, Scheduler: kept.scheduler}, logger),
 			tools.CalendarTools(kept.calendar, kept.scheduler.Location(), logger),
 			tools.TodoTools(kept.todos, kept.todos.NagClocks(quietHours(settings)), logger))
-		kit.briefers = append(kit.briefers, kept.scheduler, kept.todos) // 错过的提醒（主人下次开口时告诉他）；今天到期、过期没办的
+		kit.briefers = append(kit.briefers, kept.scheduler, kit.reach, kept.todos) // 错过的提醒、一直没人应的要紧提醒（主人下次开口时告诉他）；今天到期、过期没办的
 	}
 	if settings.ToolGroupOn(config.ToolGroupWeather) { // 天气：Open-Meteo 为主（备用按 HARO_WEATHER_BACKUP）；都不用密钥
 		openMeteo := weather.NewOpenMeteoClient(settings.WeatherForecastURL, settings.WeatherGeocodingURL, weatherHTTP)

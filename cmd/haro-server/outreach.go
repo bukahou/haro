@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/config"
@@ -49,7 +50,7 @@ func connectOutreach(reach *outreach.Service, conversations *brain.ConversationB
 // spokenQuestionRunes：告诉他调查查完了时，问题最多念几个字：再长就听不进去了。定值
 const spokenQuestionRunes = 40
 
-// tellWhenResearched 让查完的调查去告诉派它的人；在对话里说过了的，那一条算看过。
+// tellWhenResearched 让查完的调查去告诉派它的人；在对话里说过了的，那一条算看过；那一条在 App 里看过了，也算告诉过了。
 func tellWhenResearched(settings config.ServerSettings, runner *research.Runner, reach *outreach.Service) error {
 	phrases, err := brain.LoadPhrases(settings.PhrasesFile)
 	if err != nil {
@@ -58,6 +59,17 @@ func tellWhenResearched(settings config.ServerSettings, runner *research.Runner,
 	runner.OnReported(func(person string, ids []int64) {
 		for _, id := range ids {
 			reach.MarkSeen(person, outreach.ResearchMessage(id))
+		}
+	})
+	reach.OnSeen(func(person string, messages []brain.Outreach) { // 在 App 里看过了，家里不再提「查完了，要听吗」
+		var ids []int64
+		for _, message := range messages {
+			if id, err := strconv.ParseInt(message.Target.ID, 10, 64); err == nil && message.Target.Screen == outreach.ScreenResearchTask {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > 0 {
+			runner.MarkReported(person, ids)
 		}
 	})
 	runner.OnFinished(func(task research.Task) {

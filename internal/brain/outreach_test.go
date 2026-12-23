@@ -5,8 +5,12 @@ import (
 	"errors"
 	"iter"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/bukahou/haro/internal/realtimeproto"
 )
 
 func outreachMessage(id, text string) OutreachMessage {
@@ -141,4 +145,138 @@ func (r *outreachRows) OutreachSeq(_, id string) (int, bool, error) {
 func (r *outreachRows) RewriteTurn(_ string, seq int, turn ConversationTurn) error {
 	r.rewritten[seq] = turn.Messages[len(turn.Messages)-1].Text
 	return nil
+}
+
+// holdingSynth 说出第一段以后停住，直到这次开口被取消。
+type holdingSynth struct{ textSynth }
+
+func (h holdingSynth) Synthesize(ctx context.Context, utterance Utterance) iter.Seq2[realtimeproto.PCMAudio, error] {
+	return func(yield func(realtimeproto.PCMAudio, error) bool) {
+		for audio, err := range h.textSynth.Synthesize(ctx, utterance) {
+			if !yield(audio, err) {
+				return
+			}
+		}
+		<-ctx.Done()
+		yield(realtimeproto.PCMAudio{}, ctx.Err())
+	}
+}
+
+// 「haro 找你」没放完就断了：那句话留整句，附注里写明主人听到了哪些（一个字没听到的也写明），标成没说完；合成的时候、播的时候被打断
+// 都一样。不是「找你」的照旧只留听到的。
+func TestCutOutreachKeepsTheWholeSentence(t *testing.T) {
+	send := func(s *Session, events ...realtimeproto.ClientEvent) {
+		t.Helper()
+		for _, event := range events {
+			if err := s.Send(t.Context(), event); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	untilDone := func(s *Session) {
+		for {
+			if _, done := nextEvent(t, s).(realtimeproto.ResponseDone); done {
+				return
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		synth SpeechSynthesizer
+		plain bool // 不是「找你」
+		cut   func(s *Session)
+		text  string
+		note  string // 附注的最后
+	}{
+		"播着被打断": {synth: textSynth{}, text: "该吃药了。", note: "主人最多听到：「该吃药了。」。", cut: func(s *Session) {
+			untilDone(s)
+			send(s, realtimeproto.HaroPlaybackStarted{}, realtimeproto.ConversationItemTruncate{AudioEndMs: 1})
+		}},
+		"一个字没听到": {synth: textSynth{}, text: "该吃药了。", note: "主人一个字都没听到。", cut: func(s *Session) {
+			untilDone(s)
+			send(s, realtimeproto.HaroPlaybackStarted{}, realtimeproto.ConversationItemTruncate{AudioEndMs: 0})
+		}},
+		"还在合成就被打断": {synth: holdingSynth{}, text: "该吃药了。", note: "主人最多听到：「该吃药了。」。", cut: func(s *Session) {
+			for {
+				if _, audio := nextEvent(t, s).(realtimeproto.ResponseOutputAudioDelta); audio {
+					break
+				}
+			}
+			send(s, realtimeproto.ConversationItemTruncate{AudioEndMs: 1}, realtimeproto.ResponseCancel{})
+			untilDone(s)
+		}},
+		"不是找你的": {synth: textSynth{}, plain: true, text: interruptedBeforeSpeaking, note: "到点提醒 #1", cut: func(s *Session) {
+			untilDone(s)
+			send(s, realtimeproto.HaroPlaybackStarted{}, realtimeproto.ConversationItemTruncate{AudioEndMs: 0})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub := NewNoticeHub()
+			s := newAnnounceSession(t, hub, c.synth)
+			results := make(outcomes, 1)
+			announcement := Announcement{Person: "主人", Text: "[温柔]该吃药了。", Note: "到点提醒 #1", Done: results.done}
+			if !c.plain {
+				announcement.Outreach = &Outreach{ID: "reminder-1", Kind: "reminder"}
+			}
+			hub.Announce(announcement)
+			c.cut(s)
+			if outcome := results.wait(t); outcome != AnnouncementSpoken {
+				t.Errorf("结果：%s", outcomeLabel(outcome))
+			}
+			turns := s.parts.Conversations.Conversation("主人").history
+			if len(turns) != 1 || turns[0].Ending != EndingStopped || turns[0].Messages[1].Text != c.text || !strings.HasSuffix(turns[0].Messages[0].Text, c.note+"\n</situation>") {
+				t.Errorf("记成：%+v", turns)
+			}
+		})
+	}
+}
+
+// 同一条再说一遍、原来那一轮已经说完整了的：念的是加了「再说一次」的那句，对话里还是原来那一轮、一个字没变，这一遍被打断也不变。
+func TestSayingAgainLeavesTheTurnAlone(t *testing.T) {
+	hub := NewNoticeHub()
+	s := newAnnounceSession(t, hub, textSynth{})
+	message, results := &Outreach{ID: "reminder-1", Kind: "reminder"}, make(outcomes, 1)
+	untilDone := func() (said string) {
+		for {
+			switch event := nextEvent(t, s).(type) {
+			case realtimeproto.ResponseOutputAudioTranscriptDelta:
+				said += event.Delta
+			case realtimeproto.ResponseDone:
+				return said
+			}
+		}
+	}
+	hub.Announce(Announcement{Person: "主人", Text: "该吃药了。", Note: "到点提醒 #1", Outreach: message, Done: results.done})
+	untilDone()
+	reportPlayed(t, s)
+	results.wait(t)
+	conversation := s.parts.Conversations.Conversation("主人")
+	before := slices.Clone(conversation.messages())
+	hub.Announce(Announcement{Person: "主人", Again: true, Outreach: message, Note: "又说了一遍", Done: results.done,
+		Latest: func() (AnnouncementLine, error) {
+			return AnnouncementLine{Text: "该吃药了。", Aloud: "再说一次：该吃药了。"}, nil
+		}})
+	said := untilDone()
+	for _, event := range []realtimeproto.ClientEvent{realtimeproto.HaroPlaybackStarted{}, realtimeproto.ConversationItemTruncate{AudioEndMs: 0}} {
+		if err := s.Send(t.Context(), event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	results.wait(t)
+	if after := conversation.messages(); said != "再说一次：该吃药了。" || len(after) != len(before) || after[0].Text != before[0].Text || after[1].Text != before[1].Text ||
+		conversation.history[0].Ending != EndingCompleted {
+		t.Errorf("念了 %q，对话 %+v", said, after)
+	}
+}
+
+// 有人在终端上说了话、认出是谁以后告诉登记的那一处；打字的不算。
+func TestHubTellsWhoSpoke(t *testing.T) {
+	hub, spoke := NewNoticeHub(), []string{}
+	hub.OnSpoke(func(person string) { spoke = append(spoke, person) })
+	newAnnounceSession(t, hub, textSynth{}).useConversationOf("主人")
+	typed := NewSession(Components{Notices: hub, TextOnly: true}, Options{}, slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { _ = typed.Close() })
+	typed.useConversationOf("主人")
+	if !slices.Equal(spoke, []string{"主人"}) {
+		t.Errorf("%q", spoke)
+	}
 }

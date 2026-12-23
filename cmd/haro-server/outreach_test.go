@@ -8,11 +8,15 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/brain/braintest"
+	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/household"
 	"github.com/bukahou/haro/internal/outreach"
+	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/research"
+	"github.com/bukahou/haro/internal/speech"
 )
 
 // 装配好以后，要告诉他的经同一处进主对话，记录在对话库里；接上主对话之前交来的不丢；关停时先停它。
@@ -62,4 +66,111 @@ func TestOutreachIsWired(t *testing.T) {
 	if kit.reach.Announce(announcement) {
 		t.Error("关了以后不再收")
 	}
+}
+
+// 查完的那一条在 App 里看过了，就算告诉过了：任务板不再附「查完了，要听吗」；别的没看过的照旧附着。
+func TestSeeingTheResearchMessageCountsAsTold(t *testing.T) {
+	ctx, logger := t.Context(), slog.New(slog.DiscardHandler)
+	conversations, err := conversationstore.OpenSQLite(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conversations.Close()
+	path := filepath.Join(t.TempDir(), "research.db")
+	kit := toolingWith(t, func(settings *config.ServerSettings) { settings.ResearchDB = path })
+	tasks, err := research.OpenTaskStore(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tasks.Close()
+	book := brain.NewConversationBook(conversations, brain.Options{}, logger)
+	book.FindOutreachIn(conversations)
+	kit.reach.Connect(book, conversations)
+	defer kit.reach.Close()
+	var ids []string
+	for _, question := range []string{"除湿机", "电饭煲"} {
+		task, err := tasks.Create(ctx, research.NewTask{Person: "主人", Question: question})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := tasks.Finish(ctx, task.ID, research.StatusDone, "结论", nil, ""); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		message := outreach.ResearchMessage(task.ID)
+		if err := book.PutOutreach(ctx, "主人", brain.OutreachMessage{Outreach: *message, Note: "附注", Text: "查完了"}); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, message.ID)
+	}
+	board := func() string { return strings.Join(kit.research.Brief("主人").Lines, "\n") }
+	if got := board(); !strings.Contains(got, "除湿机") || !strings.Contains(got, "电饭煲") {
+		t.Fatalf("没看过的都附着：%q", got)
+	}
+	if err := kit.reach.Seen(ctx, "主人", ids[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if got := board(); strings.Contains(got, "除湿机") || !strings.Contains(got, "电饭煲") {
+		t.Errorf("看过一条以后：%q", got)
+	}
+}
+
+// 装配好以后，要紧的提醒等他应的几条路都接上了：本人在终端上说了话、那条日程删了、家里还没说先在手机上点了「知道了」。
+func TestAnswersAreWired(t *testing.T) {
+	ctx, logger := t.Context(), slog.New(slog.DiscardHandler)
+	conversations, err := conversationstore.OpenSQLite(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conversations.Close()
+	kit := fullTooling(t)
+	book := brain.NewConversationBook(conversations, brain.Options{}, logger)
+	book.FindOutreachIn(conversations)
+	kit.reach.Connect(book, conversations)
+	defer kit.reach.Close()
+	start := time.Now().Add(30 * time.Second).UTC().Truncate(time.Second)
+	event, err := kit.calendar.Create(ctx, "主人", calendar.Input{Title: "赶车", Start: start, End: start, Alerts: []time.Duration{0}, AlertTerminal: true, Important: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := func(id string) string { // 等着他应的一条
+		t.Helper()
+		message := outreach.ReminderMessage(event.ID, 0, start)
+		message.ID, message.Important = id, true
+		if err := book.PutOutreach(ctx, "主人", brain.OutreachMessage{Outreach: *message, Note: "附注", Text: "赶车"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := conversations.AwaitOutreachAnswer(ctx, "主人", id, "speak", start.Add(time.Hour), start.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	answered := func(what, id string) {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			if _, answered, err := conversations.OutreachStanding(ctx, "主人", id); err != nil || time.Now().After(deadline) {
+				t.Fatal(what, "没算应过", err)
+			} else if answered {
+				return
+			}
+		}
+	}
+	id := waiting("r1")
+	ears := braintest.NewVoice()
+	session := brain.NewSession(brain.Components{Notices: kit.notices, Conversations: book, Streaming: ears, Synthesizer: silent{},
+		NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(4, 40) },
+		Front:        brain.Agent{Model: braintest.NewModel(t, braintest.Say("好。"))}}, brain.Options{}, logger)
+	defer session.Close()
+	stream := braintest.Open(t, session, ears, realtimeproto.SessionUpdate{})
+	braintest.Ask(t, session, stream, braintest.Utterance{Text: "知道了", Speaker: "主人", SpeakerChecked: true})
+	answered("本人说了话", id)
+	early := outreach.ReminderMessage(event.ID, 0, start).ID
+	if err := kit.reach.Acknowledge(ctx, "主人", early); err != nil {
+		t.Errorf("家里还没说的：%v", err)
+	}
+	answered("手机上先点了", early)
+	id = waiting("r2")
+	if err := kit.calendar.Delete(ctx, "主人", event.ID, calendar.Scope{Kind: calendar.ScopeAll}); err != nil {
+		t.Fatal(err)
+	}
+	answered("日程删了", id)
 }

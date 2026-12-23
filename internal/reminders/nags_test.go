@@ -243,6 +243,11 @@ func (q *smallQueue) Announce(a brain.Announcement) bool {
 type fakePoster struct {
 	closed bool
 	got    []brain.Announcement
+	told   []*brain.Outreach // 错过的、之后在对话里告诉过了的
+}
+
+func (p *fakePoster) MissedTold(_ string, messages []*brain.Outreach) {
+	p.told = append(p.told, messages...)
 }
 
 func (p *fakePoster) PostMissed(a brain.Announcement, _ time.Time) bool {

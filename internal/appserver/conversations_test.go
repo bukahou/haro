@@ -130,7 +130,7 @@ func newChatFixtureTiered(t *testing.T, model brain.ChatModel, tools brain.Toolb
 			return brain.NewSession(components, options, quietLogger)
 		}})
 	serverOptions := Options{Accounts: store, Admin: store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
-		ProfileMaxChars: 10000, Chat: service, Registry: store, Logger: quietLogger, Outreach: conversations, OutreachSettings: outreachSettingsOf(t, store)}
+		ProfileMaxChars: 10000, Chat: service, Registry: store, Logger: quietLogger, Outreach: conversations, OutreachAnswers: outreachAnswersOf(t, conversations), OutreachSettings: outreachSettingsOf(t, store)}
 	for _, change := range adjust {
 		change(&serverOptions)
 	}

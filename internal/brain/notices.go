@@ -13,7 +13,8 @@ import (
 type NoticeHub struct {
 	mu       sync.Mutex
 	sessions map[*Session]*hubTerminal
-	joined   []func() // 有终端连上时逐个调用（例如让提醒的调度看看有没有等着终端的提醒）
+	joined   []func()            // 有终端连上时逐个调用（例如让提醒的调度看看有没有等着终端的提醒）
+	spokeUp  func(person string) // 有人在终端上说了话（认出是谁以后）时调用
 	// accountOf 是这个人所在的账号（空 = 管理员家）；nil = 不分账号
 	accountOf func(person string) string
 }
@@ -74,12 +75,24 @@ func (h *NoticeHub) leave(s *Session) {
 	delete(h.sessions, s)
 }
 
+// OnSpoke 登记有人在终端上说了话、认出是谁以后要做的事（在那个会话的 goroutine 里调用，不能阻塞；打字的不算）。组装时调用一次。
+func (h *NoticeHub) OnSpoke(spokeUp func(person string)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.spokeUp = spokeUp
+}
+
 // spoke 记下这个人刚在这台终端说过话。
 func (h *NoticeHub) spoke(s *Session, person string) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if terminal, ok := h.sessions[s]; ok {
+	terminal, ok := h.sessions[s]
+	if ok {
 		terminal.spoke[person] = time.Now()
+	}
+	spokeUp := h.spokeUp
+	h.mu.Unlock()
+	if ok && spokeUp != nil {
+		spokeUp(person)
 	}
 }
 

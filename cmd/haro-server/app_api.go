@@ -186,7 +186,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	options.OutreachSettings = kit.preferences
 	if deps.conversations != nil {
-		options.Outreach = deps.conversations
+		options.Outreach, options.OutreachAnswers = deps.conversations, kit.reach
 	}
 	if quiet := settings.QuietHours; quiet.Start != quiet.End {
 		options.QuietHours = &appserver.QuietHours{Start: time.Duration(quiet.Start), End: time.Duration(quiet.End), TimeZone: config.TimeZoneName()}

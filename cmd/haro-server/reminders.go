@@ -43,7 +43,11 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 	if err != nil {
 		return timekeeping{}, err
 	}
-	calendarService := calendar.NewService(events, calendarOptions(settings, scheduler, phrases.Say, logger))
+	options := calendarOptions(settings, scheduler, phrases.Say, logger)
+	options.Changed = reach.EventChanged // 日程删了、改了时间：它的提醒不用再等他应
+	calendarService := calendar.NewService(events, options)
+	reach.UseReminders(calendarService, scheduler)
+	notices.OnSpoke(reach.Spoke) // 本人说了话：等着他应的要紧提醒算应了
 	scheduler.UseEvents(calendarService)
 	if err := calendarService.Adopt(ctx); err != nil {
 		return timekeeping{}, fmt.Errorf("把原来的提醒收编成日程: %w", err)

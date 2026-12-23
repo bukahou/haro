@@ -293,7 +293,7 @@ func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) ([]string,
 		return nil, err
 	}
 	err = sqliteschema.ErasePerson(ctx, s.db, person,
-		`DELETE FROM transcript_vectors WHERE person = ?`, `DELETE FROM turn_versions WHERE person = ?`, `DELETE FROM outreach WHERE person = ?`,
+		`DELETE FROM transcript_vectors WHERE person = ?`, `DELETE FROM turn_versions WHERE person = ?`, `DELETE FROM outreach WHERE person = ?`, `DELETE FROM outreach_early_answers WHERE person = ?`,
 		`DELETE FROM transcript WHERE person = ?`,
 		`DELETE FROM turns WHERE person = ?`, `DELETE FROM conversations WHERE person = ?`, `DELETE FROM threads WHERE person = ?`,
 		`DELETE FROM attachments WHERE person = ?`, `DELETE FROM backstory_items WHERE person = ?`, `DELETE FROM backstory_state WHERE person = ?`,

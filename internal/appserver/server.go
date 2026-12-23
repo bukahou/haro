@@ -124,6 +124,7 @@ type Options struct {
 	Changes          Changes          // 改动记录（每一块开着的）；nil = 一块都没有（改动的接口回 501）
 	QuietHours       *QuietHours      // 服务端默认的安静时段；nil = 没设
 	Outreach         Outreach         // 「haro 找你」的消息；nil = 没有对话库（那几个接口回 501，概览里没有）
+	OutreachAnswers  OutreachAnswers  // 他看过、应过了告诉哪里；和 Outreach 一起有
 	OutreachSettings OutreachSettings // 每个账号怎么找他；nil = 没有（设置的接口回 501）
 	Backstory        Backstory        // 背景记录池；nil = 没有（那几个接口回 501）
 	Todos            Todos            // 要办的；nil = 没有（那几个接口回 501，client-config 的 todos 没有）

@@ -1,14 +1,18 @@
 package appserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/outreach"
 )
 
@@ -179,6 +183,7 @@ func TestOutreachValuesMatchTheContract(t *testing.T) {
 	}
 	screens := spec.Components.Schemas["OutreachTarget"].Value.Properties["screen"].Value
 	for name, c := range map[string][2]string{
+		"answer": {mustJSON(spec.Components.Schemas["OutreachAnswer"].Value.Extensions["x-extensible-enum"]), mustJSON(outreachAnswers)},
 		"kind":   {mustJSON(spec.Components.Schemas["OutreachKind"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Kinds())},
 		"route":  {mustJSON(spec.Components.Schemas["OutreachRoute"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Routes)},
 		"screen": {mustJSON(screens.Extensions["x-extensible-enum"]), mustJSON(outreach.Screens)},
@@ -200,5 +205,101 @@ func TestOutreachValuesMatchTheContract(t *testing.T) {
 				t.Errorf("%s 缺 %s", language, route)
 			}
 		}
+	}
+}
+
+// pendingReminders 是到了点、家里还没说完的几次提醒的编号。
+type pendingReminders map[string]bool
+
+func (p pendingReminders) Pending(_ context.Context, _, id string) (bool, error) { return p[id], nil }
+
+// outreachAnswersOf 和线上一样：看过、应过了告诉决定怎么找他的那一处。
+func outreachAnswersOf(t *testing.T, conversations *conversationstore.SQLiteStore) *outreach.Service {
+	reach := outreach.NewService(outreach.Options{Logger: quietLogger})
+	reach.UseReminders(nil, pendingReminders{"reminder-还没说的": true})
+	reach.Connect(nil, conversations)
+	t.Cleanup(func() { _ = reach.Close() })
+	return reach
+}
+
+// 要紧的提醒：块、清单里写着有没有人应、能不能点「知道了」、第二遍是什么时候、说的是哪一次；点了以后应过、看过，个数跟着变，再点不出错；
+// 家里还没说的也收下（主对话里还没有这一条）；没有的、别人的 404。
+func TestAcknowledgeOutreach(t *testing.T) {
+	f := newChatFixture(t)
+	f.member(t, "客人")
+	due := time.Unix(1_800_000_000, 0).UTC()
+	turn := func(seq int, lead time.Duration, important bool) (brain.ConversationTurn, string) {
+		message := outreach.ReminderMessage("ev1", lead, due.Add(-lead))
+		message.Important, message.Target.OccurrenceStart = important, due
+		return brain.ConversationTurn{Seq: seq, At: due.Add(time.Duration(seq) * time.Second), Outreach: message, Ending: brain.EndingCompleted,
+			Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "附注", Synthetic: true}, {Role: brain.RoleAssistant, Text: "该吃药了。"}}}, message.ID
+	}
+	waiting, waitingID := turn(1, time.Hour, true)
+	unconfirmed, unconfirmedID := turn(2, 0, true)
+	plain, plainID := turn(3, time.Minute, false)
+	if err := f.conversations.SaveConversation(brain.ConversationRecord{Person: "主人", History: []brain.ConversationTurn{waiting, unconfirmed, plain}, TurnCount: 3, UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	for _, err := range []error{f.conversations.AwaitOutreachAnswer(ctx, "主人", waitingID, "speak", due, due.Add(time.Hour)),
+		f.conversations.AwaitOutreachAnswer(ctx, "主人", unconfirmedID, "speak", due, due.Add(time.Hour)),
+		f.conversations.OutreachSaidAgain(ctx, "主人", unconfirmedID, due.Add(5*time.Minute), due), f.conversations.GiveUpOutreachAnswer(ctx, "主人", unconfirmedID, "", due)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := f.adminKey.AccessToken
+	look := func() (lines []string) {
+		t.Helper()
+		_, body := f.call(t, "GET", "/api/v1/outreach", key, "", "Accept-Language", "zh")
+		for _, item := range body["items"].([]any) {
+			shown := item.(map[string]any)["outreach"].(map[string]any)
+			lines = append(lines, strings.TrimSpace(fmt.Sprintln(shown["important"], shown["answer"], shown["answer_label"], shown["can_acknowledge"], shown["said_again_at"], shown["seen"],
+				shown["target"].(map[string]any)["occurrence_start"])))
+		}
+		return lines
+	}
+	start := due.Format(time.RFC3339)
+	again := due.Add(5 * time.Minute).Format(time.RFC3339)
+	want := []string{"false <nil> <nil> false <nil> false " + start, "true unconfirmed 没确认 true " + again + " false " + start, "true waiting 等你应 true <nil> false " + start}
+	if got := look(); !slices.Equal(got, want) {
+		t.Errorf("清单：%q\n应是 %q", got, want)
+	}
+	_, turns := f.call(t, "GET", "/api/v1/conversations/voice/turns?blocks=outreach", key, "")
+	block := turns["turns"].([]any)[1].(map[string]any)["reply"].([]any)[0].(map[string]any)["outreach"].(map[string]any)
+	if block["answer"] != "unconfirmed" || block["can_acknowledge"] != true {
+		t.Errorf("主对话里的块：%v", block)
+	}
+	overview := func() string {
+		_, body := f.call(t, "GET", "/api/v1/me/overview", key, "")
+		return mustJSON(body["outreach"])
+	}
+	if got := overview(); got != `{"unconfirmed":1,"unseen":3}` {
+		t.Errorf("概览：%s", got)
+	}
+	acknowledge := func(id string) (int, map[string]any) {
+		return f.call(t, "POST", "/api/v1/outreach/"+url.PathEscape(id)+"/acknowledge", key, "", "Accept-Language", "zh")
+	}
+	for range 2 {
+		status, body := acknowledge(unconfirmedID)
+		shown, _ := body["outreach"].(map[string]any)
+		if status != 200 || body["unseen"] != 2.0 || body["unconfirmed"] != 0.0 || shown["answer"] != "acknowledged" || shown["can_acknowledge"] != false || shown["seen"] != true {
+			t.Errorf("知道了：%d %v", status, body)
+		}
+	}
+	if status, body := acknowledge("reminder-还没说的"); status != 200 || body["outreach"] != nil {
+		t.Errorf("家里还没说的：%d %v", status, body)
+	}
+	if status, _ := acknowledge(plainID); status != 200 {
+		t.Errorf("不要紧的点了也不出错：%d", status)
+	}
+	if status, body := acknowledge("reminder-没有的"); status != 404 || body["code"] != "not_found" {
+		t.Errorf("没有的：%d %v", status, body)
+	}
+	if status, body := f.call(t, "POST", "/api/v1/outreach/seen", key, fmt.Sprintf(`{"outreach_ids":[%q]}`, waitingID)); status != 200 || body["unconfirmed"] != 0.0 || body["unseen"] != 0.0 {
+		t.Errorf("看过不算应：%d %v", status, body)
+	}
+	if got := look()[2]; got != "true waiting 等你应 true <nil> true "+start {
+		t.Errorf("看过不算应：%s", got)
 	}
 }

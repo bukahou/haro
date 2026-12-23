@@ -23,11 +23,6 @@ type Conversations interface {
 	HasOutreach(person, id string) bool
 }
 
-// Records 记着看没看过（conversationstore.SQLiteStore 实现）。
-type Records interface {
-	MarkOutreachSeen(ctx context.Context, person string, ids []string, at time.Time) error
-}
-
 // Options 是组装时交进来的部件。
 type Options struct {
 	Voice    Voice
@@ -59,7 +54,16 @@ type Service struct {
 	mu            sync.Mutex
 	conversations Conversations // 接上以后才有（大脑在提醒、调查之后组装）
 	records       Records
-	changed       chan struct{} // 有终端连上了、接上主对话了：关掉它叫醒等着的（Tell），再换一个新的
+	changed       chan struct{} // 有终端连上了、接上主对话了、开始等他应了：关掉它叫醒等着的（Tell、followAnswers），再换一个新的
+
+	// 要紧的提醒等他应（answers.go）
+	events  Events
+	pending PendingReminders
+	started time.Time       // 从什么时候起在看着
+	spoken  map[string]int  // 每个人在终端上说过几次话
+	again   map[string]bool // 正在说第二遍的
+	cuts    brain.BriefingCuts[string]
+	seen    func(person string, messages []brain.Outreach)
 }
 
 // NewService 建好以后要 Connect 才开始找人：在那之前到点的，照没有在线的终端处理（过一会儿再试）。
@@ -69,15 +73,23 @@ func NewService(opts Options) *Service {
 		opts.Now = time.Now
 	}
 	lifetime, stop := context.WithCancel(context.Background())
-	return &Service{opts: opts, logger: opts.Logger.With("component", "outreach"), lifetime: lifetime, stop: stop, changed: make(chan struct{})}
+	return &Service{opts: opts, logger: opts.Logger.With("component", "outreach"), lifetime: lifetime, stop: stop, changed: make(chan struct{}),
+		spoken: map[string]int{}, again: map[string]bool{}}
 }
 
-// Connect 接上主对话；records 为 nil = 没有对话库（不记看没看过）。
+// Connect 接上主对话；records 为 nil = 没有对话库（不记看没看过，要紧的也不等他应）。
 func (s *Service) Connect(conversations Conversations, records Records) {
 	s.mu.Lock()
+	following := !s.started.IsZero()
 	s.conversations, s.records = conversations, records
+	if records != nil && !following {
+		s.started = s.opts.Now()
+	}
 	s.mu.Unlock()
 	s.Wake()
+	if records != nil && !following {
+		s.begin(s.followAnswers)
+	}
 }
 
 // Wake 叫醒等着的（有终端连上了）。不阻塞。
@@ -145,8 +157,17 @@ func (s *Service) PlanAt(person string, kind Kind, asked Route, at time.Time) Pl
 func (s *Service) Announce(announcement brain.Announcement) bool { return s.hand(announcement, "") }
 
 func (s *Service) hand(a brain.Announcement, asked Route) bool {
-	if conversations, _, _ := s.connected(); conversations == nil {
+	conversations, records, _ := s.connected()
+	if conversations == nil {
 		return false
+	}
+	if a.Outreach.Important && records != nil {
+		switch told, answered := s.standing(records, a); {
+		case told: // 上次说完了，调度还没来得及记下就重启了：不再说一遍
+			return s.begin(func() { a.Done(brain.AnnouncementSpoken) })
+		case answered:
+			return s.post(a, howAnswered, nil)
+		}
 	}
 	switch s.PlanAt(a.Person, Kind(a.Outreach.Kind), asked, s.opts.Now()).Route {
 	case RouteSpeak:
@@ -154,8 +175,19 @@ func (s *Service) hand(a brain.Announcement, asked Route) bool {
 	case RouteChime:
 		return s.chime(a)
 	default:
-		return s.post(a, noteApp, nil)
+		return s.post(a, howApp, nil)
 	}
+}
+
+// standing 是要紧的这一条第一遍告诉成了没有、他应过没有。读不出来的当都没有：宁可多说一遍。
+func (s *Service) standing(records Records, a brain.Announcement) (told, answered bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
+	defer cancel()
+	told, answered, err := records.OutreachStanding(ctx, a.Person, a.Outreach.ID)
+	if err != nil {
+		s.logger.Warn("没读到要紧的提醒应过没有：照样告诉他", "id", a.Outreach.ID, "err", err)
+	}
+	return told, answered
 }
 
 // PostMissed 实现 reminders.MissedPoster：due 那时该告诉他、家里一直没说成的，只放进主对话。结果是 brain.AnnouncementPosted，
@@ -164,7 +196,7 @@ func (s *Service) PostMissed(announcement brain.Announcement, due time.Time) boo
 	if conversations, _, _ := s.connected(); conversations == nil {
 		return false
 	}
-	return s.post(announcement, noteMissed, func(line brain.AnnouncementLine) string {
+	return s.post(announcement, howMissed, func(line brain.AnnouncementLine) string {
 		clock, now := due.Local().Format("15:04"), s.opts.Now()
 		if due.Local().Format(time.DateOnly) != now.Local().Format(time.DateOnly) {
 			clock = s.opts.Phrases.TimeText(line.Language, due, due, false)
@@ -173,12 +205,13 @@ func (s *Service) PostMissed(announcement brain.Announcement, due time.Time) boo
 	})
 }
 
-// 没念出来的那一轮前面的系统附注：接在「这是什么」（Announcement.About）后面。
-const (
-	noteApp    = "：家里没有出声，下面这句只写在主对话里，主人可能还没看到。"
-	noteChime  = "：终端只响了一声，没有念出来。下面这句写在主对话里，主人可能还没看到。"
-	noteMissed = "：那时没有能说话的终端，没能说出来。下面这句只写在主对话里，主人可能还没看到。"
-)
+// postNotes 是没念出来的那一轮前面的系统附注：接在「这是什么」（Announcement.About）后面。
+var postNotes = map[string]string{
+	howApp:      "：家里没有出声，下面这句只写在主对话里，主人可能还没看到。",
+	howChimed:   "：终端只响了一声，没有念出来。下面这句写在主对话里，主人可能还没看到。",
+	howMissed:   "：那时没有能说话的终端，没能说出来。下面这句只写在主对话里，主人可能还没看到。",
+	howAnswered: "：主人先在手机上点了「知道了」，家里就没有再说。下面这句只写在主对话里。",
+}
 
 // settle 定下现在要说的话（要现问的在这里问）。done 为 true 时不用往下走：已经把结果交回去了（不用说了、没问到）。
 func (s *Service) settle(a brain.Announcement) (settled brain.Announcement, line brain.AnnouncementLine, done bool) {
@@ -204,8 +237,8 @@ func messageOf(a brain.Announcement, note, text string) brain.OutreachMessage {
 	return brain.OutreachMessage{Outreach: *a.Outreach, Note: a.About + note, Text: text, FromOutside: a.FromOutside}
 }
 
-// post 不出声，只放进主对话。word 换一种写法（nil = 就是那句话）。
-func (s *Service) post(a brain.Announcement, note string, word func(brain.AnnouncementLine) string) bool {
+// post 不出声，只放进主对话；how 是怎么回事（postNotes 里的一种）。word 换一种写法（nil = 就是那句话）。
+func (s *Service) post(a brain.Announcement, how string, word func(brain.AnnouncementLine) string) bool {
 	return s.begin(func() {
 		a, line, done := s.settle(a)
 		if done {
@@ -216,14 +249,15 @@ func (s *Service) post(a brain.Announcement, note string, word func(brain.Announ
 			text = word(line)
 		}
 		conversations, _, _ := s.connected()
-		if err := conversations.PutOutreach(s.lifetime, a.Person, messageOf(a, note, text)); err != nil {
+		if err := conversations.PutOutreach(s.lifetime, a.Person, messageOf(a, postNotes[how], text)); err != nil {
 			if s.lifetime.Err() == nil {
 				s.logger.Warn("「找你」没能放进主对话：过一会儿再试", "id", a.Outreach.ID, "person", a.Person, "err", err)
 			}
 			a.Done(brain.AnnouncementDropped)
 			return
 		}
-		s.logger.Info("「找你」：没出声，放进了主对话", "id", a.Outreach.ID, "person", a.Person)
+		s.logger.Info("「找你」：没出声，放进了主对话", "id", a.Outreach.ID, "person", a.Person, "how", how)
+		s.awaitAnswer(a, how, 0)
 		a.Done(brain.AnnouncementPosted)
 	})
 }
@@ -234,10 +268,17 @@ func (s *Service) chime(a brain.Announcement) bool {
 	if done {
 		return true
 	}
+	before := s.timesSpoken(a.Person)
 	if s.opts.Voice.Notify(a.Person, realtimeproto.HaroNotice{Kind: noticeOf(a)}) == 0 {
 		return false
 	}
-	return s.begin(func() { a.Done(s.keep(a, messageOf(a, noteChime, line.Text), brain.AnnouncementChimed)) })
+	return s.begin(func() {
+		outcome := s.keep(a, messageOf(a, postNotes[howChimed], line.Text), brain.AnnouncementChimed)
+		if outcome != brain.AnnouncementDropped {
+			s.awaitAnswer(a, howChimed, before)
+		}
+		a.Done(outcome)
+	})
 }
 
 // noticeOf 是响哪种提示音。
@@ -251,16 +292,32 @@ func noticeOf(a brain.Announcement) string {
 // speak 让终端说出来：说的那一轮就是主对话里的那一轮。改成响一声的（合成用不了）、说了却没存进对话库的，这里补上。
 func (s *Service) speak(a brain.Announcement) bool {
 	line := brain.AnnouncementLine{Text: a.Text, FromOutside: a.FromOutside, Language: a.Language}
-	if latest := a.Latest; latest != nil {
-		a.Latest = func() (brain.AnnouncementLine, error) {
-			said, err := latest()
-			line = said
-			return said, err
+	latest, before, answered := a.Latest, 0, false
+	a.Latest = func() (brain.AnnouncementLine, error) { // 真要开口的那一刻
+		before = s.timesSpoken(a.Person)
+		if _, records, _ := s.connected(); a.Outreach.Important && records != nil {
+			if _, answered = s.standing(records, a); answered { // 排着等他说完的那会儿，他在手机上点了「知道了」
+				return brain.AnnouncementLine{}, nil
+			}
 		}
+		if latest == nil {
+			return line, nil
+		}
+		said, err := latest()
+		line = said
+		return said, err
 	}
 	whole, finish := false, a.Done
 	a.Heard = func() { whole = true } // 和 Done 在同一个 goroutine，在它之前
 	a.Done = func(outcome brain.AnnouncementOutcome) {
+		if outcome == brain.AnnouncementMoot && answered {
+			said := a
+			said.Settle(line)
+			if said.Done = finish; !s.post(said, howAnswered, nil) {
+				finish(brain.AnnouncementDropped)
+			}
+			return
+		}
 		if outcome != brain.AnnouncementSpoken && outcome != brain.AnnouncementChimed {
 			finish(outcome)
 			return
@@ -269,9 +326,10 @@ func (s *Service) speak(a brain.Announcement) bool {
 		said.Settle(line)
 		started := s.begin(func() {
 			conversations, records, _ := s.connected()
+			how := howSpoken
 			switch {
 			case outcome == brain.AnnouncementChimed:
-				outcome = s.keep(said, messageOf(said, noteChime, line.Text), outcome)
+				how, outcome = howChimed, s.keep(said, messageOf(said, postNotes[howChimed], line.Text), outcome)
 			case !conversations.HasOutreach(said.Person, said.Outreach.ID):
 				message := messageOf(said, "", line.Text)
 				message.Note = said.Note
@@ -279,6 +337,9 @@ func (s *Service) speak(a brain.Announcement) bool {
 			}
 			if outcome == brain.AnnouncementSpoken && whole && records != nil {
 				s.markSeen(records, said.Person, said.Outreach.ID)
+			}
+			if outcome != brain.AnnouncementDropped {
+				s.awaitAnswer(said, how, before)
 			}
 			finish(outcome)
 		})
@@ -326,7 +387,7 @@ func (s *Service) Tell(announcement brain.Announcement, asked Route, until time.
 			if !taken && conversations != nil {
 				speaking := s.PlanAt(announcement.Person, Kind(announcement.Outreach.Kind), asked, s.opts.Now()).Route == RouteSpeak
 				if !speaking || !s.opts.Now().Before(until) {
-					taken = s.post(attempt, noteMissed, nil)
+					taken = s.post(attempt, howMissed, nil)
 				}
 			}
 			if taken {
@@ -359,7 +420,7 @@ func (s *Service) MarkSeen(person string, message *brain.Outreach) {
 func (s *Service) markSeen(records Records, person, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 	defer cancel()
-	if err := records.MarkOutreachSeen(ctx, person, []string{id}, s.opts.Now()); err != nil {
+	if _, err := records.MarkOutreachSeen(ctx, person, []string{id}, s.opts.Now()); err != nil {
 		s.logger.Warn("记「找你」看过了失败：App 里还显示没看过", "id", id, "err", err)
 	}
 }

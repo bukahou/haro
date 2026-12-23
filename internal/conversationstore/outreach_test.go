@@ -46,8 +46,8 @@ func TestOutreachRecords(t *testing.T) {
 	}
 	first := time.Unix(1_800_000_100, 0)
 	for i, at := range []time.Time{first, first.Add(time.Hour)} {
-		if err := store.MarkOutreachSeen(ctx, "主人", []string{"todo-1", "没有这一条"}, at); err != nil {
-			t.Fatal(i, err)
+		if seen, err := store.MarkOutreachSeen(ctx, "主人", []string{"todo-1", "没有这一条"}, at); err != nil || len(seen) != 1-i {
+			t.Fatal(i, seen, err)
 		}
 	}
 	if unseen, _ := store.OutreachMessages(ctx, "主人", 0, true, 10); len(unseen) != 1 || unseen[0].ID != "todo-2" {
@@ -56,7 +56,7 @@ func TestOutreachRecords(t *testing.T) {
 	if list, _ = store.OutreachMessages(ctx, "主人", 0, false, 10); !list[1].SeenAt.Equal(first) {
 		t.Errorf("看过的时间应是第一次：%v", list[1].SeenAt)
 	}
-	if count, err := store.UnseenOutreach(ctx, "邻居"); err != nil || count != 1 {
+	if count, _, err := store.CountOutreach(ctx, "邻居"); err != nil || count != 1 {
 		t.Errorf("邻居的不受影响：%d %v", count, err)
 	}
 	save(t, store, "主人", plain) // 掉出了历史：完整的记录里还在
@@ -78,7 +78,7 @@ func TestOutreachRecords(t *testing.T) {
 	if list, _ = store.OutreachMessages(ctx, "主人", 0, false, 10); len(list) != 0 {
 		t.Errorf("删了的人：%+v", list)
 	}
-	if count, _ := store.UnseenOutreach(ctx, "邻居"); count != 1 {
+	if count, _, _ := store.CountOutreach(ctx, "邻居"); count != 1 {
 		t.Error("别人的不该动")
 	}
 }

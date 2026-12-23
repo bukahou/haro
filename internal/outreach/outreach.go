@@ -87,7 +87,7 @@ var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask}
 // ReminderMessage 是一条日程提前 lead 的提醒、在 at 响的那一次。
 func ReminderMessage(eventID string, lead time.Duration, at time.Time) *brain.Outreach {
 	return &brain.Outreach{ID: "reminder-" + eventID + "-" + strconv.Itoa(int(lead/time.Second)) + "-" + strconv.FormatInt(at.Unix(), 10),
-		Kind: string(KindReminder), Target: brain.OutreachTarget{Screen: ScreenCalendarEvent, ID: eventID}}
+		Kind: string(KindReminder), Target: brain.OutreachTarget{Screen: ScreenCalendarEvent, ID: eventID}, Lead: lead, Due: at}
 }
 
 // TodoMessage 是 at 那一次催（几件并成一句；点开去要办的那一页，只有一件时由 brain.AnnouncementLine.TargetID 写明是哪一件）。

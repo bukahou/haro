@@ -100,7 +100,7 @@ type Runner struct {
 	careful *Careful                                   // 仔细的那种；nil = 没有
 	cost    func(Depth) (amount money.Amount, ok bool) // 一次大约多少钱；nil = 不知道
 
-	cuts brain.BriefingCuts // 任务板附上「查完了」的那一轮被主人打断了几次：被打断后最多再附上一次
+	cuts brain.BriefingCuts[int64] // 任务板附上「查完了」的那一轮被主人打断了几次：被打断后最多再附上一次
 }
 
 // OnFinished 设置任务结束时的回调（去告诉主人）；随时可以设置。告诉成了要调用 Told：没调用的，下次启动时再交一遍（上次结束了、

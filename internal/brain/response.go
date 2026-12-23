@@ -99,7 +99,7 @@ func (s *Session) beginResponse(item string) {
 	s.mu.Lock()
 	heard := s.pendingDelivered
 	s.pendingDelivered, s.pendingInterrupted, s.lastAsked = nil, nil, nil
-	s.spoken, s.truncateAtMs, s.answeredSeq, s.responseItem, s.audioUnplayed, s.firstAudioAt = nil, -1, 0, item, false, time.Time{}
+	s.spoken, s.truncateAtMs, s.answeredSeq, s.outreachNote, s.responseItem, s.audioUnplayed, s.firstAudioAt = nil, -1, 0, "", item, false, time.Time{}
 	s.mu.Unlock()
 	for _, delivered := range heard { // 在这一轮附上情况之前：告诉过的不再附上
 		delivered()

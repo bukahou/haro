@@ -1,6 +1,7 @@
 package brain
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 //     提醒的提示音（D2 c）。
 //   - 是「haro 找你」的一条消息时（Announcement.Outreach），说的这一轮就是那条消息（outreach.go）。
 //   - 说出的话记进这个人的对话历史，前面标上它是什么（Note），主人接着说「再过十分钟提醒我」时模型知道刚才说了什么。
-//     播的时候被打断，照回答的规则只记听到的部分。
+//     播的时候被打断，照回答的规则只记听到的部分；「haro 找你」的留整句，附注里写明听到了哪些。
 
 // Announcement 是服务端自己开口要说的一句话。
 type Announcement struct {
@@ -37,6 +38,10 @@ type Announcement struct {
 	Outreach *Outreach
 	// About 是「这是什么」（系统附注里的半句，例如「到点提醒 #3（定的时间是 1月2日 15:04）」）：没念出来、只放进主对话时，附注用它写
 	About string
+	// Aloud 是念出来的话和记下的不一样时念的那句（例如前面加「再说一次」）；空 = 照 Text 念
+	Aloud string
+	// Again：同一条「haro 找你」再说一遍，原来那一轮已经说完整了 —— 不改它，也不多记一轮
+	Again bool
 	// Heard 在终端报播完了、没被打断时调用，在 Done 之前（同一个 goroutine）。可以为 nil
 	Heard func()
 }
@@ -50,6 +55,7 @@ type AnnouncementLine struct {
 	// OccurrenceStart 是说的那条日程的哪一次（OutreachTarget.OccurrenceStart）；Important：要紧的提醒（Outreach.Important）
 	OccurrenceStart time.Time
 	Important       bool
+	Aloud           string // 见 Announcement.Aloud
 }
 
 // AnnouncementOutcome 是一次开口的结果。
@@ -134,17 +140,21 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	s.mu.Lock()
 	s.conversation = conversation // 说给他听：记进他的对话，被打断时也改他的
 	s.mu.Unlock()
-	s.logger.Info("服务端自己开口", "reason", announcement.Reason, "person", conversation.Person(), "text", logText(s.privateLog(), announcement.Text))
+	aloud := stripEmotionTags(cmp.Or(announcement.Aloud, announcement.Text))
+	s.logger.Info("服务端自己开口", "reason", announcement.Reason, "person", conversation.Person(), "again", announcement.Again, "text", logText(s.privateLog(), aloud))
 
-	done := s.speakAlone(ctx, 0, Utterance{Text: stripEmotionTags(announcement.Text), Emotion: s.voiceEmotion(EmotionDefault), Insistent: true})
+	done := s.speakAlone(ctx, 0, Utterance{Text: aloud, Emotion: s.voiceEmotion(EmotionDefault), Insistent: true})
 	s.mu.Lock()
 	spokeAny := len(s.spoken) > 0
-	heard, ending, unheard := stripEmotionTags(announcement.Text), EndingCompleted, false
+	said, note, ending, unheard := stripEmotionTags(announcement.Text), announcement.Note, EndingCompleted, false
 	switch {
-	case done.Status == realtimeproto.StatusCancelled && s.truncateAtMs >= 0: // 说到一半被打断：只记听到的部分
-		heard, ending = heardText(s.spoken, s.truncateAtMs, 0), EndingStopped
-		if unheard = heard == ""; unheard {
-			heard = interruptedBeforeSpeaking
+	case done.Status == realtimeproto.StatusCancelled && s.truncateAtMs >= 0: // 说到一半被打断
+		heard := heardText(s.spoken, s.truncateAtMs, 0)
+		ending = EndingStopped
+		if announcement.Outreach != nil { // 「haro 找你」的留整句（App 里要看得出是什么事），附注里写明听到了哪些
+			note = cutOutreachNote(note, heard)
+		} else if said, unheard = heard, heard == ""; unheard {
+			said = interruptedBeforeSpeaking
 		}
 	case done.Status == realtimeproto.StatusCancelled:
 		ending = EndingStopped
@@ -153,11 +163,11 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	}
 	s.answerRound = 0
 	s.mu.Unlock()
-	if spokeAny {
+	if spokeAny && !announcement.Again {
 		s.rememberAnnouncement(ConversationTurn{At: time.Now(), Ending: ending, OutsideSeen: outside, Outreach: announcement.Outreach, Messages: []ChatMessage{
-			situationMessage(announcement.Note),
-			{Role: RoleAssistant, Text: heard, StandIn: unheard},
-		}})
+			situationMessage(note),
+			{Role: RoleAssistant, Text: said, StandIn: unheard},
+		}}, announcement.Note)
 	}
 
 	s.emit(done)
@@ -198,7 +208,7 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 
 // Settle 换成现在该说的话（Latest 给的），之后不再问。
 func (a *Announcement) Settle(line AnnouncementLine) {
-	a.Text, a.FromOutside, a.Language, a.Latest = line.Text, line.FromOutside, line.Language, nil
+	a.Text, a.FromOutside, a.Language, a.Aloud, a.Latest = line.Text, line.FromOutside, line.Language, line.Aloud, nil
 	if a.Outreach != nil && line.TargetID != "" {
 		outreach := *a.Outreach
 		outreach.Target.ID = line.TargetID
@@ -207,8 +217,8 @@ func (a *Announcement) Settle(line AnnouncementLine) {
 }
 
 // rememberAnnouncement 把开口说的这一轮记进这个人的对话。「haro 找你」的同一条再说一遍（上次说到一半断了）改的还是那一轮；没存进对话库的，
-// 由交来的一方再放一次（PutOutreach）。主动开口不请求模型：没有用量，也不算没报。
-func (s *Session) rememberAnnouncement(turn ConversationTurn) {
+// 由交来的一方再放一次（PutOutreach）。note 是没被打断时的附注：声音还在终端播的时候被打断，拿它改写。主动开口不请求模型：没有用量，也不算没报。
+func (s *Session) rememberAnnouncement(turn ConversationTurn, note string) {
 	if turn.Outreach == nil {
 		s.rememberTurn(noOpenTurn, turn, 0, false)
 		return
@@ -219,7 +229,7 @@ func (s *Session) rememberAnnouncement(turn ConversationTurn) {
 		s.logger.Warn("「找你」说出来的这一轮没存进对话库", "id", turn.Outreach.ID, "err", err)
 	}
 	s.mu.Lock()
-	s.answeredSeq = seq
+	s.answeredSeq, s.outreachNote = seq, note
 	s.mu.Unlock()
 }
 

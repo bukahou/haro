@@ -403,13 +403,16 @@ type flakyEvents struct {
 	rearm   func()
 	text    string // 现在该说的话；空 = 没有这条日程
 	outside bool   // 那句话里有别人写的字
+
+	important bool
+	start     time.Time // 说的是哪一次
 }
 
 func (e *flakyEvents) AlertText(context.Context, string, time.Duration, time.Time) (brain.AnnouncementLine, bool, error) {
 	if e.fail {
 		return brain.AnnouncementLine{}, false, errors.New("database is locked")
 	}
-	return brain.AnnouncementLine{Text: e.text, FromOutside: e.outside}, e.text != "", nil
+	return brain.AnnouncementLine{Text: e.text, FromOutside: e.outside, Important: e.important, OccurrenceStart: e.start}, e.text != "", nil
 }
 
 func (e *flakyEvents) NextAlert(_ context.Context, _ string, _ time.Duration, after time.Time) (time.Time, bool, error) {
@@ -628,5 +631,44 @@ func TestLateRecordDoesNotOverwriteRestored(t *testing.T) {
 	speakDue(t, s, announcer)
 	if stored, err := s.store.Get(t.Context(), "主人", reminder.ID); err != nil || !stored.NextAt.Equal(later) {
 		t.Errorf("新排的 %v 被盖成了 %v（%v）", later, stored.NextAt, err)
+	}
+}
+
+// 到点交出去的写明点开去哪、说的是哪一次、要不要紧：都问日历；很早以前没有日程的提醒，日程、哪一次都是空的；日历这时问不到的当要紧
+// （宁可多说一遍）。
+func TestAnnouncementTellsWhichEvent(t *testing.T) {
+	s, announcer, clock := newScheduler(t)
+	start := clock.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)
+	events := &flakyEvents{text: "看牙医，还有 1 小时。", important: true, start: start}
+	s.UseEvents(events)
+	if _, err := s.Set(t.Context(), "主人", Request{Text: "该喝水了。", After: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ArmEvent(t.Context(), "主人", "ev1", []EventAlert{{Lead: time.Hour, Next: start.Add(-time.Hour), Text: "看牙医"}}); err != nil {
+		t.Fatal(err)
+	}
+	clock.advance(time.Hour)
+	s.handleDue(t.Context())
+	taken := announcer.taken()
+	if len(taken) != 2 {
+		t.Fatalf("交出去 %d 条", len(taken))
+	}
+	for _, announcement := range taken {
+		message := announcement.Outreach
+		if announcement.Text == "该喝水了。" {
+			if message.Target.ID != "" || !message.Target.OccurrenceStart.IsZero() || message.Important {
+				t.Errorf("没有日程的：%+v", message)
+			}
+		} else if message.Target.ID != "ev1" || !message.Target.OccurrenceStart.Equal(start) || !message.Important || message.Lead != time.Hour || !message.Due.Equal(start.Add(-time.Hour)) {
+			t.Errorf("日程带的：%+v", message)
+		}
+		announcement.Done(brain.AnnouncementDropped)
+	}
+	events.fail = true
+	s.handleDue(t.Context())
+	for _, announcement := range announcer.taken() {
+		if message := announcement.Outreach; message.Important != (message.Target.ID != "") {
+			t.Errorf("日历问不到：%+v", message)
+		}
 	}
 }
