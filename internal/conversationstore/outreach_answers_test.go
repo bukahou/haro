@@ -1,6 +1,7 @@
 package conversationstore
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -106,5 +107,30 @@ func TestEarlyAnswers(t *testing.T) {
 	}
 	if _, err := store.ErasePerson(ctx, "主人"); err != nil || count() != 0 {
 		t.Errorf("彻底删：%v，还记着 %d 条", err, count())
+	}
+}
+
+// 启动时清掉早就没用了的：旧版彻底删人时不认得这张表，留下的不会一直在。刚记下的留着。
+func TestOldEarlyAnswersAreForgottenOnOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "conversations.db")
+	open := func() *SQLiteStore {
+		store, err := OpenSQLite(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	store := open()
+	for id, ago := range map[string]time.Duration{"昨天以前的": 25 * time.Hour, "刚记下的": time.Minute} {
+		if _, err := store.db.Exec(`INSERT INTO outreach_early_answers (person, outreach_id, at) VALUES ('主人', ?, ?)`, id, time.Now().Add(-ago).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = store.Close()
+	store = open()
+	defer store.Close()
+	_, old, _ := store.OutreachStanding(t.Context(), "主人", "昨天以前的")
+	if _, recent, err := store.OutreachStanding(t.Context(), "主人", "刚记下的"); err != nil || old || !recent {
+		t.Errorf("昨天以前的 %v，刚记下的 %v（%v）", old, recent, err)
 	}
 }

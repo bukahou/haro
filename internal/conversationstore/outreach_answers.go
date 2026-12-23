@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
 // 要紧的提醒有没有人应（outreach 表的后几列，见迁移 18）：什么时候再说、等到什么时候、应没应。怎么走由 internal/outreach 定，这里只管存。
@@ -71,9 +73,7 @@ func (s *SQLiteStore) AcknowledgeOutreach(ctx context.Context, person, id string
 	return acknowledgeOutreach(ctx, s.db, person, id, at, seen)
 }
 
-func acknowledgeOutreach(ctx context.Context, db interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}, person, id string, at time.Time, seen bool) (found bool, err error) {
+func acknowledgeOutreach(ctx context.Context, db sqliteschema.Querier, person, id string, at time.Time, seen bool) (found bool, err error) {
 	result, err := db.ExecContext(ctx, `UPDATE outreach SET acknowledged_at = COALESCE(acknowledged_at, ?1), seen_at = CASE WHEN ?2 THEN COALESCE(seen_at, ?1) ELSE seen_at END,
 		again_at = NULL, give_up_at = NULL WHERE person = ?3 AND outreach_id = ?4`, at.Unix(), seen, person, id)
 	if err != nil {
@@ -95,7 +95,7 @@ func (s *SQLiteStore) AcknowledgeEarly(ctx context.Context, person, id string, a
 		return err
 	}
 	if !found {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM outreach_early_answers WHERE at < ?`, at.Add(-earlyAnswerKept).Unix()); err != nil {
+		if err := forgetOldEarlyAnswers(ctx, tx, at); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO outreach_early_answers (person, outreach_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
@@ -104,6 +104,12 @@ func (s *SQLiteStore) AcknowledgeEarly(ctx context.Context, person, id string, a
 		}
 	}
 	return tx.Commit()
+}
+
+// forgetOldEarlyAnswers 清掉早就没用了的「先应了」（见 earlyAnswerKept）。
+func forgetOldEarlyAnswers(ctx context.Context, db sqliteschema.Querier, now time.Time) error {
+	_, err := db.ExecContext(ctx, `DELETE FROM outreach_early_answers WHERE at < ?`, now.Add(-earlyAnswerKept).Unix())
+	return err
 }
 
 // AcknowledgeHeard 是本人在 at 说了话：正等着他应的、这几种告诉法的（hows）和说过第二遍的，都算应了；返回是哪几条。

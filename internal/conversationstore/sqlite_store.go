@@ -44,6 +44,9 @@ func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开对话库: %w", err)
 	}
+	if err := forgetOldEarlyAnswers(ctx, db, time.Now()); err != nil { // 旧版彻底删人时不认得这张表：留下的在这里清掉
+		return nil, errors.Join(fmt.Errorf("打开对话库: %w", err), db.Close())
+	}
 	return &SQLiteStore{db: db}, nil
 }
 

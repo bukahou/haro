@@ -12,7 +12,8 @@ ALTER TABLE outreach ADD COLUMN unconfirmed_at  INTEGER;                     -- 
 ALTER TABLE outreach ADD COLUMN acknowledged_at INTEGER;                     -- 什么时候算应过了
 CREATE INDEX outreach_awaiting ON outreach (give_up_at) WHERE give_up_at IS NOT NULL;
 CREATE INDEX outreach_unconfirmed ON outreach (person, seq) WHERE unconfirmed_at IS NOT NULL AND acknowledged_at IS NULL;
--- 家里还没说，先在手机的通知上点了「知道了」的：那一条还没有，先记在这里，存下那一条时一起算应过。过一天就没用了，下次记的时候清掉。
+-- 家里还没说，先在手机的通知上点了「知道了」的：那一条还没有，先记在这里，存下那一条时一起算应过。过一天就没用了，下次记的时候、下次启动时清掉
+-- （旧版彻底删一个人时不认得这张表，留下的也这样清掉）。
 CREATE TABLE outreach_early_answers (
 	person      TEXT    NOT NULL,
 	outreach_id TEXT    NOT NULL,
