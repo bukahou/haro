@@ -44,6 +44,15 @@ func openBriefings(ctx context.Context, settings config.ServerSettings, deps ser
 	return nil
 }
 
+// startBriefings 接上主对话以后开始到点出简报；早上那份只在语音上由模型带出来。关停时在「找主人」之前停下。没开简报时什么都不做。
+func startBriefings(ctx context.Context, kit tooling, components *brain.Components, shutdown *shutdownSteps) {
+	if kit.briefings == nil {
+		return
+	}
+	components.VoiceBriefers = []brain.Briefer{kit.briefings}
+	shutdown.background("早晚的简报", func() { kit.briefings.Run(ctx) })
+}
+
 // briefedOwners 是要出简报的人：每个用着的账号的本人。匿名终端的账号没有 App，也没有人登录过，不出。
 func briefedOwners(ctx context.Context, store *accounts.Store) ([]string, error) {
 	list, err := store.List(ctx)

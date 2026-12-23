@@ -524,10 +524,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	if kit.reach != nil {
 		connectOutreach(kit.reach, components.Conversations, deps.conversations, shutdown)
 	}
-	if kit.briefings != nil {
-		components.VoiceBriefers = []brain.Briefer{kit.briefings}
-		shutdown.background("早晚的简报", func() { kit.briefings.Run(ctx) }) // 关停时在「找主人」之前停下
-	}
+	startBriefings(ctx, kit, &components, shutdown)
 	if deps.conversations != nil { // 等主人确认的操作存进对话库：发版、重启以后还能点
 		if err := components.Conversations.KeepConfirmationsIn(deps.conversations); err != nil {
 			return brain.Components{}, options, brainExtras{}, err
