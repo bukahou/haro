@@ -59,8 +59,9 @@ const (
 	maxToolListBytes = 4 << 20
 )
 
-// maxCallBytes 是一次调用一共最多收多少（解压以后算，断线重连、SDK 重新读清单的都算在内）：平常的结果几十 KB。
-const maxCallBytes = 8 << 20
+// maxCallBytes 是一次调用一共最多收多少（解压以后算，断线重连、SDK 重新读清单的都算在内）：平常的结果几十 KB。小对象多的 JSON 解出来占四十几倍的内存，
+// 和读清单撞在一起也要在服务端的内存上限（512 MiB）以内。
+const maxCallBytes = 4 << 20
 
 // connectMCP 经 transport 连上一个 MCP 服务并读出它的工具清单。握手时报的客户端版本是程序的版本号。
 func connectMCP(ctx context.Context, name string, transport mcp.Transport, logger *slog.Logger) (*MCPServer, error) {
