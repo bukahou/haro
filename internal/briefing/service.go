@@ -246,7 +246,7 @@ func (s *Service) produce(ctx context.Context, key issue, day, due time.Time) {
 				how = OutcomePosted
 			}
 			s.logger.Info("简报出了", "person", key.person, "edition", key.edition, "how", how)
-			s.record(context.WithoutCancel(ctx), key, day, how)
+			s.record(ctx, key, day, how)
 		}}
 	asked, until := outreach.Route(""), due.Add(outreach.CatchUpWindow)
 	if !s.opts.Now().Before(until) {
@@ -257,7 +257,7 @@ func (s *Service) produce(ctx context.Context, key issue, day, due time.Time) {
 
 // record 记下出过了；写不进库的，这次运行里也不会再来一份（settled），重启以后可能再放一次（还是同一条）。
 func (s *Service) record(ctx context.Context, key issue, day time.Time, outcome Outcome) {
-	ctx, cancel := context.WithTimeout(ctx, collectTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), collectTimeout) // 正在关也要记下：不然重启以后再来一份
 	defer cancel()
 	if err := s.opts.Store.record(ctx, key.person, day, key.edition, outcome, s.opts.Now()); err != nil {
 		s.logger.Error("简报：没记下出过了", "person", key.person, "edition", key.edition, "err", err)
