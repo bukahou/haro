@@ -5,6 +5,7 @@ import { after, beforeEach, test } from "node:test";
 import type { ClientConfig, Turn } from "@/api/generated/model";
 
 import { openBrowser } from "../testing/browser.ts";
+import { until } from "../testing/until.ts";
 
 const browser = await openBrowser();
 const { useSession } = await import("../auth/session.ts");
@@ -54,12 +55,6 @@ beforeEach(() => {
 
 const pictures = () => usePictures.getState();
 const tray = (name = conversationId) => (pictures().trays[name] ?? []).map((key) => pictures().known[key]);
-const until = async (done: () => boolean) => {
-  for (let i = 0; !done(); i++) {
-    assert.ok(i < 200, "等太久了");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-};
 const thread = () => useChat.getState().threads[conversationId];
 
 test("选了就开始传，一次传一张；放不下的、太大的不加，说得出是哪一种", async () => {
@@ -72,7 +67,7 @@ test("选了就开始传，一次传一张；放不下的、太大的不加，�
   assert.deepEqual(pictures().pick(conversationId, [image("1"), image("大", 101)]), { tooMany: false, tooLarge: true });
   assert.deepEqual(pictures().pick(conversationId, [image("2"), image("3"), image("4")]), { tooMany: true, tooLarge: false });
   assert.deepEqual(tray().map((picture) => picture.file.name), ["1", "2", "3"]);
-  await until(() => tray().every((picture) => picture.attachmentId));
+  await until("都传好", () => tray().every((picture) => picture.attachmentId));
   assert.deepEqual([most, uploads, types[0]], [1, 3, "image/png"]);
 });
 
@@ -84,7 +79,7 @@ test("以前的服务端没说最多几张：一句一张", () => {
 
 test("挪、删照现在的顺序发；只发图也行，发成了图放掉", async () => {
   pictures().pick(conversationId, [image("1"), image("2"), image("3")]);
-  await until(() => tray().every((picture) => picture.attachmentId));
+  await until("都传好", () => tray().every((picture) => picture.attachmentId));
   const [first, second, third] = tray().map((picture) => picture.attachmentId);
   pictures().move(conversationId, 2, 0);
   pictures().move(conversationId, 2, 3); // 已经在最后，不动
@@ -106,7 +101,7 @@ test("一张没传成不耽误别的；点了发送也不发，字和图放回�
   assert.deepEqual(tray().map((picture) => picture.trouble), [null, "读不出这张图", null]);
   onUpload = accept;
   pictures().retry(tray()[1].key);
-  await until(() => tray().every((picture) => picture.attachmentId));
+  await until("都传好", () => tray().every((picture) => picture.attachmentId));
   assert.equal(types.length, 4);
   await useChat.getState().send(conversationId, "看看");
   assert.deepEqual(bodies, [{ text: "看看", attachments: ["a1", "a3", "a2"] }]);
@@ -129,19 +124,19 @@ test("图还没传完就按停止：话不发了，字和图放回输入框，�
   onUpload = (response) => void (finish = () => accept(response));
   pictures().pick(conversationId, [image("1")]);
   const ended = useChat.getState().send(conversationId, "看看");
-  await until(() => types.length === 1);
+  await until("开始传", () => types.length === 1);
   assert.equal(tray().length, 0); // 跟着这一句走了
   await useChat.getState().stop(conversationId);
   await ended;
   assert.deepEqual([thread().live, thread().returned, tray().length], [null, { text: "看看", message: null, code: null }, 1]);
   finish();
-  await until(() => tray()[0].attachmentId === "a1");
+  await until("图接着传完", () => tray()[0].attachmentId === "a1");
   assert.deepEqual(bodies, []);
 });
 
 test("发了以后断了、不知道收到没有：放回输入框时图还在；同样的字、图不一样的一轮不当成这一句", async () => {
   pictures().pick(conversationId, [image("1")]);
-  await until(() => !!tray()[0].attachmentId);
+  await until("传好", () => !!tray()[0].attachmentId);
   onMessage = (response) => {
     store({ text: "看看", attachments: ["别的图"] });
     response.destroy();
@@ -154,10 +149,9 @@ test("发了以后断了、不知道收到没有：放回输入框时图还在�
 
 test("新对话：选了先不传，对话建好搬过去再传", async () => {
   pictures().pick(newConversationTray, [image("1")]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual([types.length, tray(newConversationTray).length], [0, 1]);
+  assert.deepEqual(tray(newConversationTray).map((picture) => [picture.conversationId, picture.part]), [[null, null]]); // 开始传的话，选了当时就记着传了几成
   await useChat.getState().start(false);
   pictures().carry(conversationId);
   await useChat.getState().send(conversationId, "看看");
-  assert.deepEqual([bodies[0].attachments, tray(newConversationTray)], [["a1"], []]);
+  assert.deepEqual([bodies[0].attachments, tray(newConversationTray), types.length], [["a1"], [], 1]);
 });

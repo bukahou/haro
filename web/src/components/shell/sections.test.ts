@@ -4,6 +4,7 @@ import { after, beforeEach, test } from "node:test";
 import type { ClientConfig, Overview } from "@/api/generated/model";
 
 import { openBrowser } from "../../testing/browser.ts";
+import { until } from "../../testing/until.ts";
 
 const browser = await openBrowser();
 const { useSession } = await import("../../auth/session.ts");
@@ -44,16 +45,16 @@ test("服务端没开要办的就没有这一栏；还没读到时先留着；�
 });
 
 test("概览：先发的后到，不会把红点变回处理之前的数", async () => {
-  let late: (() => void) | null = null;
+  const late: (() => void)[] = [];
   browser.serve((_request, _body, response) => {
     const answer = (total: number) => void response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ pending: { total } }));
-    if (late) return answer(0);
-    late = () => answer(1);
+    if (late.length) return answer(0);
+    late.push(() => answer(1));
   });
   const first = useAccount.getState().refresh();
-  while (!late) await new Promise((resolve) => setTimeout(resolve, 5));
+  await until("第一次问到了服务端", () => late.length === 1);
   await useAccount.getState().refresh();
-  (late as () => void)();
+  late[0]();
   await first;
   assert.equal(waitingCount(useAccount.getState().overview), 0);
 });

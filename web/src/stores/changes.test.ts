@@ -5,6 +5,7 @@ import { after, beforeEach, test } from "node:test";
 import type { Change } from "@/api/generated/model";
 
 import { openBrowser } from "../testing/browser.ts";
+import { until } from "../testing/until.ts";
 
 const browser = await openBrowser();
 const { useSession } = await import("../auth/session.ts");
@@ -48,8 +49,7 @@ test("撤销：换成服务端给的样子，开着的几页和侧栏的数重�
   assert.deepEqual(shown("c1"), { state: "undone", trouble: undefined, acting: undefined });
   assert.deepEqual(asked, ["POST /changes/c1/undo"]);
   assert.equal(store().touched, 1);
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(overviews, 1);
+  await until("侧栏的数重新读", () => overviews === 1);
 });
 
 test("连点两下只做一次；找回走另一个接口", async () => {
