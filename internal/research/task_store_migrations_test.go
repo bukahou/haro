@@ -50,8 +50,8 @@ func TestOpenTaskStoreKeepsPreMigrationDB(t *testing.T) {
 	}
 	defer store.Close()
 	var version int64
-	if err := store.(*sqliteTaskStore).db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil || version != 4 {
-		t.Errorf("应升到第 4 版：%d %v", version, err)
+	if err := store.(*sqliteTaskStore).db.QueryRowContext(ctx, `SELECT MAX(version_id) FROM goose_db_version`).Scan(&version); err != nil || version != 5 {
+		t.Errorf("应升到第 5 版：%d %v", version, err)
 	}
 	if task, err := store.Get(ctx, 2); err != nil || task.Question != "新的问题" {
 		t.Errorf("再打开后任务照旧：%+v %v", task, err)

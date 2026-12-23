@@ -92,6 +92,8 @@ type Runner struct {
 	live     map[int64]*liveTask          // 排队中、在查的任务：走到哪一步、补的条件
 	private  map[int64]bool               // 内容不写进日志的任务（派它的那一轮标了 brain.WithPrivateLog）
 	finished func(Task)                   // 任务结束（查完 / 没查完 / 失败）时调用；主人取消的不调用
+	handed   map[int64]bool               // 已经交给 finished 的：一个进程里只交一次
+	reported func(person string, ids []int64)
 
 	phrases brain.Phrases // 查到哪一步的那句话（UsePhrases 可以换）
 
@@ -101,11 +103,53 @@ type Runner struct {
 	cuts brain.BriefingCuts // 任务板附上「查完了」的那一轮被主人打断了几次：被打断后最多再附上一次
 }
 
-// OnFinished 设置任务结束时的回调（例如让主人最近说话的那台终端响一声）；随时可以设置。
+// OnFinished 设置任务结束时的回调（去告诉主人）；随时可以设置。告诉成了要调用 Told：没调用的，下次启动时再交一遍（上次结束了、
+// 没来得及告诉就重启的，设置好就马上补交）。
 func (r *Runner) OnFinished(callback func(Task)) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.finished = callback
+	r.mu.Unlock()
+	r.handUntold(context.Background())
+}
+
+// OnReported 设置在对话里说过了（已汇报）以后的回调；组装时设置。
+func (r *Runner) OnReported(callback func(person string, ids []int64)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reported = callback
+}
+
+// Told 记下结束的这个去告诉过主人了；aloud = 说出来了：他知道查完了，之后不再附在任务板上（结论随时能问）。
+func (r *Runner) Told(id int64, aloud bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := r.store.MarkTold(ctx, id, aloud); err != nil {
+		r.logger.Warn("记下调查告诉过主人了失败：下次启动会再告诉一遍", "id", id, "err", err)
+	}
+}
+
+// handUntold 把结束了、还没去告诉的交给 OnFinished 的回调。
+func (r *Runner) handUntold(ctx context.Context) {
+	untold, err := r.store.Untold(ctx)
+	if err != nil {
+		r.logger.Warn("读不出结束了还没告诉主人的调查", "err", err)
+		return
+	}
+	for _, task := range untold {
+		r.hand(task)
+	}
+}
+
+func (r *Runner) hand(task Task) {
+	r.mu.Lock()
+	callback := r.finished
+	if callback == nil || r.handed[task.ID] {
+		r.mu.Unlock()
+		return
+	}
+	r.handed[task.ID] = true
+	r.mu.Unlock()
+	callback(task)
 }
 
 // UsePhrases 换掉「查到哪一步」用的固定的话（组装时、开始接待之前调用一次）。
@@ -126,7 +170,7 @@ func NewRunner(store TaskStore, agents Agents, searcher Searcher, meter Meter, b
 		investigationSpecs: offered(agents.Investigator, searchWebSpec, readPagesSpec, submitConclusionSpec),
 		submitSpecs:        offered(agents.Investigator, submitConclusionSpec),
 		queue:              make(chan int64, queueCapacity), ready: make(chan struct{}), cancels: map[int64]context.CancelFunc{},
-		live: map[int64]*liveTask{}, private: map[int64]bool{}, phrases: phrases}
+		live: map[int64]*liveTask{}, private: map[int64]bool{}, handed: map[int64]bool{}, phrases: phrases}
 	return r, nil
 }
 
@@ -168,6 +212,7 @@ func (r *Runner) Run(ctx context.Context) {
 		r.logger.Info("上次服务端停止时没查完的调查", "resumed", len(resumed), "interrupted", interrupted)
 	}
 	close(r.ready)
+	r.handUntold(ctx) // 上次结束了、没来得及告诉的；这次不接着查的
 	for {
 		select {
 		case <-ctx.Done():
@@ -179,7 +224,7 @@ func (r *Runner) Run(ctx context.Context) {
 }
 
 // Start 派一个调查任务（主对话的 start_research 调用）；立刻返回，任务在后台排队执行。仔细的不给用时不派（*DepthError）。
-func (r *Runner) Start(ctx context.Context, person, question string, depth Depth) (Task, int, error) {
+func (r *Runner) Start(ctx context.Context, request NewTask) (Task, int, error) {
 	select {
 	case <-r.ready:
 	case <-ctx.Done():
@@ -188,8 +233,8 @@ func (r *Runner) Start(ctx context.Context, person, question string, depth Depth
 	if err := r.budget.AllowResearch(ctx); err != nil {
 		return Task{}, 0, err
 	}
-	if depth == DepthCareful {
-		if err := r.AllowCareful(ctx, person); err != nil {
+	if request.Depth == DepthCareful {
+		if err := r.AllowCareful(ctx, request.Person); err != nil {
 			return Task{}, 0, err
 		}
 	}
@@ -206,7 +251,8 @@ func (r *Runner) Start(ctx context.Context, person, question string, depth Depth
 		r.logger.Warn("调查队列满了（排队时取消的还占着位置）：这次不派", "capacity", cap(r.queue))
 		return Task{}, 0, errQueueFull
 	}
-	task, err := r.store.Create(ctx, NewTask{Person: person, Question: question, Depth: depth, Private: brain.PrivateLogFrom(ctx)})
+	request.Private, request.Language, request.FromOutside = brain.PrivateLogFrom(ctx), brain.LanguageFrom(ctx), brain.SeesOutsideContent(ctx)
+	task, err := r.store.Create(ctx, request)
 	if err != nil {
 		return Task{}, 0, err
 	}
@@ -217,7 +263,7 @@ func (r *Runner) Start(ctx context.Context, person, question string, depth Depth
 	}
 	r.mu.Unlock()
 	r.queue <- task.ID // 接待以后只有这里往队列里放（creating 锁着），上面看过有位置：不会等
-	r.logger.Info("派出调查", "id", task.ID, "person", person, "question", brain.LogText(ctx, question), "depth", task.Depth, "ahead", len(active))
+	r.logger.Info("派出调查", "id", task.ID, "person", task.Person, "question", brain.LogText(ctx, task.Question), "tell_aloud", task.TellAloud, "depth", task.Depth, "ahead", len(active))
 	return task, len(active), nil
 }
 
@@ -464,18 +510,12 @@ func (r *Runner) finishFailed(ctx context.Context, id int64, reason string) {
 
 // notifyFinished 把结束的任务（按账本里存下的样子）交给 OnFinished 的回调。
 func (r *Runner) notifyFinished(ctx context.Context, id int64) {
-	r.mu.Lock()
-	callback := r.finished
-	r.mu.Unlock()
-	if callback == nil {
-		return
-	}
 	task, err := r.store.Get(context.WithoutCancel(ctx), id)
 	if err != nil {
-		r.logger.Warn("调查结束了，但读不出这个任务：没通知终端", "id", id, "err", err)
+		r.logger.Warn("调查结束了，但读不出这个任务：没去告诉主人，下次启动再说", "id", id, "err", err)
 		return
 	}
-	callback(task)
+	r.hand(task)
 }
 
 // Running 是 person 排队中、在查的调查有几个（App 的概览用）。

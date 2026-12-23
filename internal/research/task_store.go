@@ -87,13 +87,21 @@ type Task struct {
 	DepthText string `json:"depth,omitempty"`
 	// Private：内容不写进日志（派它的那一轮标了 brain.WithPrivateLog）
 	Private bool `json:"-"`
+
+	// TellAloud：主人说了查完马上说出来；Language 是派它那句话的语言；FromOutside：问题是模型看得到别人写的内容时写下的
+	TellAloud   bool   `json:"-"`
+	Language    string `json:"-"`
+	FromOutside bool   `json:"-"`
 }
 
 // NewTask 是要建的一个调查任务。
 type NewTask struct {
 	Person, Question string
 	Depth            Depth // 空 = 普通
-	Private          bool
+	TellAloud        bool  // 见 Task.TellAloud
+	// 下面几项由 Runner.Start 照派它的那一轮填
+	Private, FromOutside bool
+	Language             string
 }
 
 // Note 是调查时拿到的一份资料：搜索结果给的网址、标题、摘要，和读到的正文（没读的为空）。
@@ -132,6 +140,10 @@ type TaskStore interface {
 	// 一次查询读出来，是同一时刻的快照：同一个任务不会既算在查、又算查完。
 	Board(ctx context.Context, person string) ([]Task, error)
 	MarkReported(ctx context.Context, ids ...int64) error
+	// Untold 是所有人已经结束、还没去告诉的任务（按派出顺序）：Finish 的同时记下，MarkTold 清掉。主人取消的不算。
+	Untold(ctx context.Context) ([]Task, error)
+	// MarkTold 记下去告诉过了；aloud = 说出来了（之后不再附在任务板上）。
+	MarkTold(ctx context.Context, id int64, aloud bool) error
 	// ResumeActive 在服务端启动时调用：上次没查完的（排队中、在查的）放回排队，按派出的顺序返回，接着查；重启过太多次、
 	// 派出太久的不再接，标成被中断，返回有几个。
 	ResumeActive(ctx context.Context) (resumed []Task, interrupted int, err error)
@@ -162,7 +174,7 @@ type sqliteTaskStore struct {
 }
 
 const taskColumns = `id, person, question, status, conclusion, sources, stop_reason, created_at, finished_at, reported,
-	conditions, source_titles, depth, private`
+	conditions, source_titles, depth, private, tell_aloud, language, from_outside`
 
 func scanTasks(rows *sql.Rows) ([]Task, error) {
 	defer rows.Close()
@@ -173,7 +185,7 @@ func scanTasks(rows *sql.Rows) ([]Task, error) {
 		var created, finished int64
 		var reported, private int
 		if err := rows.Scan(&task.ID, &task.Person, &task.Question, &status, &task.Conclusion, &sources, &task.StopReason,
-			&created, &finished, &reported, &conditions, &titles, &task.Depth, &private); err != nil {
+			&created, &finished, &reported, &conditions, &titles, &task.Depth, &private, &task.TellAloud, &task.Language, &task.FromOutside); err != nil {
 			return nil, err
 		}
 		task.Status, task.StatusText = Status(status), Status(status).Label()
@@ -209,8 +221,9 @@ func (s *sqliteTaskStore) Create(ctx context.Context, task NewTask) (Task, error
 	if question == "" {
 		return Task{}, errors.New("要调查的问题不能为空")
 	}
-	result, err := s.db.ExecContext(ctx, `INSERT INTO research_tasks (person, question, status, created_at, depth, private) VALUES (?, ?, ?, ?, ?, ?)`,
-		task.Person, question, string(StatusQueued), time.Now().Unix(), string(depthOf(task.Depth)), task.Private)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO research_tasks (person, question, status, created_at, depth, private, tell_aloud, language, from_outside)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		task.Person, question, string(StatusQueued), time.Now().Unix(), string(depthOf(task.Depth)), task.Private, task.TellAloud, task.Language, task.FromOutside)
 	if err != nil {
 		return Task{}, err
 	}
@@ -251,9 +264,9 @@ func (s *sqliteTaskStore) Finish(ctx context.Context, id int64, status Status, c
 		return false, fmt.Errorf("编调查 %d 的来源: %w", id, err)
 	}
 	result, err := s.db.ExecContext(ctx,
-		`UPDATE research_tasks SET status = ?, conclusion = ?, sources = ?, stop_reason = ?, finished_at = ?
+		`UPDATE research_tasks SET status = ?, conclusion = ?, sources = ?, stop_reason = ?, finished_at = ?, untold = ?
 		 WHERE id = ? AND status IN (?, ?)`,
-		string(status), conclusion, string(encoded), reason, time.Now().Unix(), id,
+		string(status), conclusion, string(encoded), reason, time.Now().Unix(), status != StatusCancelled, id,
 		string(StatusQueued), string(StatusRunning))
 	if err != nil {
 		return false, err
@@ -309,6 +322,15 @@ func (s *sqliteTaskStore) MarkReported(ctx context.Context, ids ...int64) error 
 	return nil
 }
 
+func (s *sqliteTaskStore) Untold(ctx context.Context) ([]Task, error) {
+	return s.query(ctx, `WHERE untold = 1 ORDER BY id`)
+}
+
+func (s *sqliteTaskStore) MarkTold(ctx context.Context, id int64, aloud bool) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE research_tasks SET untold = 0, reported = MAX(reported, ?) WHERE id = ?`, aloud, id)
+	return err
+}
+
 // 重启后还接不接着查。定值：
 const (
 	// maxRestarts 是一个任务最多接几次：它自己让服务端崩了的话，不能一直崩下去。连着发几次版也够
@@ -319,7 +341,7 @@ const (
 
 func (s *sqliteTaskStore) ResumeActive(ctx context.Context) ([]Task, int, error) {
 	now := time.Now()
-	result, err := s.db.ExecContext(ctx, `UPDATE research_tasks SET status = ?, stop_reason = ?, finished_at = ?
+	result, err := s.db.ExecContext(ctx, `UPDATE research_tasks SET status = ?, stop_reason = ?, finished_at = ?, untold = 1
 		WHERE status IN (?, ?) AND (restarts >= ? OR created_at < ?)`,
 		string(StatusInterrupted), "服务端重启", now.Unix(), string(StatusQueued), string(StatusRunning), maxRestarts, now.Add(-maxResumeAge).Unix())
 	if err != nil {

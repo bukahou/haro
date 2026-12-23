@@ -314,7 +314,7 @@ func TestSystemPromptIsStableAndTodayIsInTheTask(t *testing.T) {
 	days := []time.Time{time.Date(2026, 11, 17, 9, 0, 0, 0, time.Local), time.Date(2026, 11, 18, 9, 0, 0, 0, time.Local)}
 	for _, day := range days { // 一个查完再派下一个：换日期时执行器没在查
 		rig.runner.now = func() time.Time { return day }
-		task, _, err := rig.runner.Start(ctx, "主人", "要查的事", DepthNormal)
+		task, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "要查的事", Depth: DepthNormal})
 		if err != nil {
 			t.Fatal(err)
 		}

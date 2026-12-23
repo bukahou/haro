@@ -9,13 +9,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
-	"github.com/bukahou/haro/internal/quiethours"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/research"
 )
 
 // ResearchDesk 是主对话的调查工具要用的（research.Runner 实现）。
 type ResearchDesk interface {
-	Start(ctx context.Context, person, question string, depth research.Depth) (research.Task, int, error)
+	Start(ctx context.Context, task research.NewTask) (research.Task, int, error)
 	ChangeDepth(ctx context.Context, person string, id int64, depth research.Depth) (research.Task, error)
 	Status(ctx context.Context, person string, id *int64) (research.StatusReport, error)
 	AddCondition(ctx context.Context, person string, id int64, condition string) (research.Task, error)
@@ -26,26 +26,39 @@ type ResearchDesk interface {
 	Estimate(language string, depth research.Depth) string
 }
 
+// ResearchTeller 定查完以后怎么告诉主人（outreach.Service 实现）。
+type ResearchTeller interface {
+	PlanAt(person string, kind outreach.Kind, asked outreach.Route, at time.Time) outreach.Plan
+}
+
 // ResearchTools 是主对话里的调查工具：派调查、看进度和结论、补条件、取消（复杂问题派后台调查；简单的用 web_search 当场答）；有仔细的那种时，
 // 派的时候选哪一种，另有一个改查法的工具。
 // 看哪一个、取消哪一个按编号：编号在任务板（research.Runner.Brief）和 research_status 的结果里。
-// quiet 是安静时段：那时查完终端不响，告诉主人的话跟着换。
-func ResearchTools(desk ResearchDesk, quiet quiethours.Hours) Builtin {
+// teller 定查完以后家里出不出声：告诉主人的话跟着它换。
+func ResearchTools(desk ResearchDesk, teller ResearchTeller) Builtin {
 	return func(server *mcp.Server) {
 		const purpose = "派一个后台调查：需要多搜几次、读几篇资料、比较或汇总的问题用它（例如「帮我调查一下 A 和 B 哪个好」「查查 X 最近的情况」）。" +
 			"调用后马上告诉主人已经开始查、查好了再说，然后可以继续聊别的。一次就能搜到答案的问题用 " + WebSearchTool + "，不用它。"
-		start := func(ctx context.Context, question string, depth research.Depth) (startResearchOutput, error) {
-			task, ahead, err := desk.Start(ctx, brain.SpeakerFrom(ctx), question, depth)
+		start := func(ctx context.Context, in startResearchInput, depth research.Depth) (startResearchOutput, error) {
+			person := brain.SpeakerFrom(ctx)
+			task, ahead, err := desk.Start(ctx, research.NewTask{Person: person, Question: in.Question, Depth: depth, TellAloud: in.TellAloud})
 			if err != nil {
 				return startResearchOutput{}, err
 			}
 			// 告诉模型怎么跟主人说：调查查好了终端只会响一声、不会自己说结论（不说明的话，模型会答应盯着、一有消息就说）；
 			// 打字的对话里聊天中出一张调查卡片，查完卡片上就有结论
-			out := startResearchOutput{ID: task.ID, Ahead: ahead,
-				HowToTell: howToTellResearch(quiet, time.Now(), desk.LongestWait(task.Depth))}
+			asked := outreach.Route("")
+			if in.TellAloud {
+				asked = outreach.RouteSpeak
+			}
+			planAt := func(at time.Time) outreach.Plan { return teller.PlanAt(person, outreach.KindResearch, asked, at) }
+			out := startResearchOutput{ID: task.ID, Ahead: ahead, HowToTell: howToTellResearch(planAt, time.Now(), desk.LongestWait(task.Depth))}
 			brain.ShowCard(ctx, brain.Card{Kind: brain.CardResearch, TaskID: task.ID, Question: task.Question})
 			if brain.OwnerSeesCards(ctx) {
 				out.HowToTell = "聊天里已经出了一张调查卡片：照实告诉主人查好了卡片上会显示结论，也可以问你；不要说会盯着、守着。"
+				if in.TellAloud && planAt(time.Now()).Route == outreach.RouteSpeak {
+					out.HowToTell += "家里的终端也会说一句查完了。"
+				}
 			}
 			if ahead > 0 {
 				out.Note = "前面还有别的调查在查或排队，要多等一会儿。"
@@ -61,7 +74,7 @@ func ResearchTools(desk ResearchDesk, quiet quiethours.Hours) Builtin {
 		if !desk.CarefulOffered() {
 			AddTool(server, &mcp.Tool{Name: research.StartTool, Annotations: Changes, Description: purpose},
 				func(ctx context.Context, in startResearchInput) (startResearchOutput, error) {
-					return start(ctx, in.Question, research.DepthNormal)
+					return start(ctx, in, research.DepthNormal)
 				})
 		} else {
 			AddTool(server, &mcp.Tool{Name: research.StartTool, Annotations: Changes, Description: purpose +
@@ -69,7 +82,7 @@ func ResearchTools(desk ResearchDesk, quiet quiethours.Hours) Builtin {
 				"，搜二十次左右、读几十页，由更强的模型写结论并核对 —— 主人说要仔细查、好好查，或者要拿它做重要的、花大钱的决定，或者来源多、说法不一的问题才用。" +
 				"主人说了要哪种就照他说的。仔细的只有管理员能用；派不了时照实说原因，不要自己换成普通的。"},
 				func(ctx context.Context, in startResearchDepthInput) (startResearchOutput, error) {
-					return start(ctx, in.Question, research.Depth(in.Depth))
+					return start(ctx, in.startResearchInput, research.Depth(in.Depth))
 				})
 			AddTool(server, &mcp.Tool{Name: research.DepthTool, Annotations: Changes,
 				Description: "把还没查完的调查换成另一种查法（主人说「查仔细点」「不用查那么细」）：depth 同 " + research.StartTool + "。查到的都留着，从下一步起照新的查。" +
@@ -128,18 +141,24 @@ func ResearchTools(desk ResearchDesk, quiet quiethours.Hours) Builtin {
 	}
 }
 
-// howToTellResearch 是派出后怎么跟主人说查好了会怎样；可能在安静时段里查好的，不能答应会响。
-func howToTellResearch(quiet quiethours.Hours, now time.Time, longest time.Duration) string {
+// howToTellResearch 是派出后怎么跟主人说查好了会怎样；可能在安静时段里查好的，不能答应会响。planAt 是那时查完会怎么告诉他。
+func howToTellResearch(planAt func(at time.Time) outreach.Plan, now time.Time, longest time.Duration) string {
 	const rest = "到时叫醒你问就行（你不会自己说结论）；不要说会盯着、守着。"
-	silent, ends := quiet.At(now)
-	if !silent {
-		silent, ends = quiet.At(now.Add(longest))
+	plan := planAt(now)
+	if plan.QuietUntil.IsZero() {
+		if later := planAt(now.Add(longest)); !later.QuietUntil.IsZero() {
+			plan = later
+		}
 	}
-	if silent {
-		return "照实告诉主人：现在是夜里的安静时段（或者快到了），查好了终端不会响，等他下次跟你说话时你会先告诉他；" + ends.Format("15:04") +
-			" 以后才查好的，终端会「叮」一声。" + rest
+	sound := map[outreach.Route]string{outreach.RouteSpeak: "终端会说一句查完了（不念结论）", outreach.RouteChime: "终端会「叮」一声"}
+	switch {
+	case !plan.QuietUntil.IsZero():
+		return "照实告诉主人：现在是夜里的安静时段（或者快到了），查好了终端不会响，App 的主对话里会留一条，他下次跟你说话时你也会先告诉他；" +
+			plan.QuietUntil.Format("15:04") + " 以后才查好的，" + sound[planAt(plan.QuietUntil).Route] + "。" + rest
+	case plan.Route == outreach.RouteApp:
+		return "照实告诉主人：查好了家里不出声，App 的主对话里会留一条，他下次跟你说话时你也会告诉他。" + rest
 	}
-	return "照实告诉主人：查好了终端会「叮」一声，" + rest
+	return "照实告诉主人：查好了" + sound[plan.Route] + "，" + rest
 }
 
 // longestWaitNote 是派出后告诉主人最长要等多久（分钟，往上取整；到时限就用查到的资料收尾）。
@@ -148,7 +167,8 @@ func longestWaitNote(longest time.Duration) string {
 }
 
 type startResearchInput struct {
-	Question string `json:"question" jsonschema:"要调查的问题，用主人说话的语言写完整、具体（包含主人关心的点）；照主人的意思写，不要加主人没说的条件（住在哪、截止日期这类自己推测的不要加）；要写到家附近的，用町名或车站名，不写门牌号、房间号"`
+	Question  string `json:"question" jsonschema:"要调查的问题，用主人说话的语言写完整、具体（包含主人关心的点）；照主人的意思写，不要加主人没说的条件（住在哪、截止日期这类自己推测的不要加）；要写到家附近的，用町名或车站名，不写门牌号、房间号"`
+	TellAloud bool   `json:"tell_aloud,omitempty" jsonschema:"主人要求这个查完马上告诉他时（「查完直接跟我说」）填 true：查完终端会说一句查完了，不念结论。没这么要求的不填"`
 }
 
 type startResearchDepthInput struct {
