@@ -53,6 +53,9 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 	if added := page["changes"].([]any)[0].(map[string]any); added["title"] != "加了固定支出" || added["item"].(map[string]any)["fixed_cost_id"] != id {
 		t.Errorf("加的那条的改动记录：%v", added)
 	}
+	if _, page := f.owner(t, "GET", "/api/v1/changes", ""); len(page["changes"].([]any)) != 1 { // 没写明认得的客户端看不到固定支出的，只有那笔账
+		t.Errorf("没写 kind=fixed_cost：%v", page)
+	}
 	_, summary := f.owner(t, "GET", "/api/v1/expenses/summary?month="+month, "")
 	if fmt.Sprint(summary["fixed_costs"].(map[string]any)["by_currency"]) != "[map[amount:80000 currency:JPY]]" || summary["comparison"] != nil || summary["budget"] != nil {
 		t.Errorf("统计里单独一行、比不了、没定总额：%v", summary)
