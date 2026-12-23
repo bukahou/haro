@@ -96,7 +96,7 @@ var unaskedChanges = map[string]string{
 	tools.SetReminderTool:      "同上",
 	tools.AddTodoTool:          "同上",
 	tools.AddExpenseTool:       "同上",
-	tools.WatchForTool:         "同上；网址只能是主人给的、搜到的，花费每天有上限",
+	tools.WatchForTool:         "同上；网址只能是主人给的、搜到的，邮箱只读、内容只跟本人说，花费每天有上限",
 	tools.FileReceiptTool:      "同上；只认主人自己发的图",
 	tools.RestoreMemoryTool:    "找回主人自己删掉的，不带来新的字",
 	tools.RestoreReminderTool:  "同上",
