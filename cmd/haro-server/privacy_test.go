@@ -31,6 +31,19 @@ func TestPrivacyFacts(t *testing.T) {
 			t.Errorf("%s：%v，应为 %v", recipient.Kind, recipient.Hosts, want[recipient.Kind])
 		}
 	}
+	// 配了难题那一档、免费的搜索用完以后由服务商自己搜的，各多写一段；没有的时候一个字都不提
+	cloud.HardLLMModel, cloud.SearchOverflow, cloud.SearchDailyCredits = "hard-model", true, 30
+	kinds := []string{}
+	for _, recipient := range privacyFacts(cloud).Recipients {
+		kinds = append(kinds, recipient.Kind)
+		if own := recipient.Kind == appserver.RecipientModelRetention || recipient.Kind == appserver.RecipientModelWebSearch; own && !slices.Equal(recipient.Hosts, []string{"api.anthropic.com"}) {
+			t.Errorf("%s：%v", recipient.Kind, recipient.Hosts)
+		}
+	}
+	if !slices.Equal(kinds, []string{appserver.RecipientLogin, appserver.RecipientModel, appserver.RecipientModelRetention, appserver.RecipientWebSearch,
+		appserver.RecipientModelWebSearch, appserver.RecipientWeather, appserver.RecipientPublicData}) {
+		t.Errorf("顺序：%v", kinds)
+	}
 	local := config.ServerSettings{OIDCIssuer: "https://id.example.com", LLMProvider: config.LLMLocal, ToolGroups: []string{config.ToolGroupMemory}}
 	if facts := privacyFacts(local); len(facts.Recipients) != 1 || facts.Recipients[0].Kind != appserver.RecipientLogin {
 		t.Errorf("本地模型、没有搜索和天气时只有登录：%+v", facts.Recipients)

@@ -103,7 +103,9 @@
       "recipients": {
         "login": "登录服务（{hosts}）：运营者统一的登录服务。你用 Google 等账号登录时，它从那里取得你的账号标识、邮箱和名称，再交给 haro。",
         "model": "云端模型（{hosts}）：用来理解你的话、生成回答、看画面和图片、读小票。发过去的有你说的话、打的字、相关的对话记录和记忆、要看的图片和画面，以及工具查到的内容（包括你授权的外部服务里的内容，例如邮件）。",
+        "model_retention": "选了「难题」或仔细的后台调查时用的模型，服务商会把发过去的内容保留 30 天，之后删除；只有管理员能用。",
         "web_search": "联网搜索（{hosts}）：查资料、读网页时，把模型写的搜索词和要读的网址发给它。搜索词可能带上你说过的内容。",
+        "model_web_search": "每天的搜索次数用完以后，改由云端模型的服务商（{hosts}）自己联网搜索、读网页：发过去的只有搜索词、要找的内容和要读的网址，不带对话的内容；它再向搜索服务和网站发出查询。",
         "weather": "天气（{hosts}）：查天气时发出地名或大致的坐标（城市级）。设成按网络地址定位家的位置时，定位服务会看到服务器的公网地址。",
         "public_data": "公开数据（{hosts}）：只下载汇率、模型价格表这类公开数据，不发送任何个人信息。"
       },
@@ -213,7 +215,9 @@
       "recipients": {
         "login": "ログインサービス（{hosts}）：運営者の共通ログインサービスです。Google などのアカウントでログインすると、そこからアカウントの識別子、メールアドレス、名前を受け取り、haro に渡します。",
         "model": "クラウドのモデル（{hosts}）：あなたの言葉の理解、応答の作成、映像や画像の確認、レシートの読み取りに使います。送るのは、話した内容や入力した文字、関連する会話の記録と記憶、確認する画像や映像、ツールで得た内容（許可した外部サービスの内容、例えばメールを含む）です。",
+        "model_retention": "「難問モード」やじっくり調査で使うモデルについては、送った内容をサービス提供者が 30 日間保存し、その後削除します。使えるのは管理者だけです。",
         "web_search": "ウェブ検索（{hosts}）：調べものやウェブページの読み取りの際に、モデルが書いた検索語と読むページのアドレスを送ります。検索語にはあなたが話した内容が含まれることがあります。",
+        "model_web_search": "1 日の検索回数を使い切ったあとは、クラウドのモデルの提供者（{hosts}）自身がウェブ検索とページの読み取りを行います。送るのは検索語、探している内容、読むページのアドレスだけで、会話の内容は含みません。提供者がそれをもとに検索サービスやウェブサイトへ問い合わせます。",
         "weather": "天気（{hosts}）：天気を調べるときに地名またはおおよその座標（市区町村レベル）を送ります。ネットワークのアドレスから家の位置を推定する設定では、位置情報サービスにサーバーのグローバル IP アドレスが伝わります。",
         "public_data": "公開データ（{hosts}）：為替レートやモデルの価格表などの公開データをダウンロードするだけで、個人情報は送りません。"
       },
@@ -323,7 +327,9 @@
       "recipients": {
         "login": "Sign-in service ({hosts}): the operator's shared sign-in service. When you sign in with an account such as Google, it receives your account identifier, email address and name from that provider and passes them to haro.",
         "model": "Cloud model ({hosts}): used to understand you, write answers, look at camera images and photos, and read receipts. haro sends what you say or type, relevant conversation history and memories, the images to look at, and what tools retrieved (including content from services you connected, such as emails).",
+        "model_retention": "For the model used by “Hard questions” and in-depth background research, the provider keeps what is sent for 30 days and then deletes it. Only the administrator can use them.",
         "web_search": "Web search ({hosts}): when looking things up or reading web pages, haro sends the search terms the model writes and the addresses of the pages to read. Search terms may include things you said.",
+        "model_web_search": "Once the day's searches are used up, the cloud model's provider ({hosts}) searches the web and reads pages itself. haro sends it only the search terms, what to look for and the addresses to read, not your conversation; the provider then queries search services and websites.",
         "weather": "Weather ({hosts}): haro sends a place name or approximate (city-level) coordinates when checking the weather. If the home location is set to be found from the network address, the location service sees the server's public IP address.",
         "public_data": "Public data ({hosts}): haro only downloads public data such as exchange rates and model price lists; no personal information is sent."
       },
