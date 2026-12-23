@@ -28,8 +28,10 @@ type AgentTitler struct{ Agent brain.Agent }
 
 // Title 实现 Titler。
 func (t AgentTitler) Title(ctx context.Context, said, answer string) (string, error) {
+	// 聊天前后要有标记、最后写明要做什么：不然原文以问话结尾时，模型会接着回答那句话，不起标题
 	messages := []brain.ChatMessage{{Role: brain.RoleSystem, Text: t.Agent.Instructions},
-		{Role: brain.RoleUser, Text: "主人：" + brain.HeadRunes(said, titleSourceRunes) + "\nharo：" + brain.HeadRunes(answer, titleSourceRunes)}}
+		{Role: brain.RoleUser, Text: "<chat>\n主人：" + brain.HeadRunes(said, titleSourceRunes) + "\nharo：" + brain.HeadRunes(answer, titleSourceRunes) +
+			"\n</chat>\n给上面这段聊天起标题。"}}
 	reply, err := brain.CollectReply(ctx, t.Agent.Model, brain.ChatRequest{Messages: messages})
 	if err != nil {
 		return "", err
