@@ -1,16 +1,16 @@
 "use client";
 
-// 后台调查：对话里的卡片和「调查」那一页看的是同一份。查到哪一步、能不能取消、能不能补条件都是服务端给的，这里只存最近一次读到的。
+// 后台调查：对话里的卡片和「调查」那一页看的是同一份。查到哪一步、能不能取消、能不能补条件、换不换得了查法都是服务端给的，这里只存最近一次读到的。
 import { create } from "zustand";
 
-import { addResearchCondition, cancelResearchTask, getResearchTask } from "@/api/generated/memory/memory";
-import type { ResearchTask } from "@/api/generated/model";
+import { addResearchCondition, cancelResearchTask, changeResearchDepth, getResearchTask } from "@/api/generated/memory/memory";
+import type { ResearchDepth, ResearchTask } from "@/api/generated/model";
 import { problemMessage, problemOf } from "@/api/problem";
 import { without } from "@/lib/without";
 
 import { nextRead, type StepTrouble } from "./changes";
 
-export type ResearchStep = "cancel" | "condition";
+export type ResearchStep = "cancel" | "condition" | "depth";
 
 // 点了没顺利做完：点的是哪一步、怎么了；done 看重新读到的样子，判断其实做成了没有
 interface ResearchTrouble {
@@ -27,6 +27,7 @@ interface ResearchState {
   read: (taskId: number) => Promise<void>;
   cancel: (taskId: number) => Promise<boolean>;
   addCondition: (taskId: number, text: string) => Promise<boolean>;
+  changeDepth: (taskId: number, to: ResearchDepth) => Promise<boolean>; // 换成仔细查 / 普通的查，查到的都留着
 }
 
 // 还在查的没写多久再读（以前的服务端、刚派出去的）、这一次没读到：隔这么久
@@ -89,6 +90,8 @@ export const useResearch = create<ResearchState>((set, get) => {
       const before = same(get().tasks[String(taskId)]?.task);
       return act(taskId, "condition", () => addResearchCondition(taskId, { text }), (task) => same(task) > before);
     },
+
+    changeDepth: (taskId, to) => act(taskId, "depth", () => changeResearchDepth(taskId, { depth: to }), (task) => task.depth === to),
   };
 });
 

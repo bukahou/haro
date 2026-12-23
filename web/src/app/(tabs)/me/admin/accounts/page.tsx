@@ -1,7 +1,7 @@
 "use client";
 
 // 管理员：账号（只看运维信息：状态、来源、这个月的用量、月上限、在线终端、最近用；看不到对话和资料）。
-// 能做的按状态给：同意（在等的）、停用、恢复（也撤销删除）、删除（软删除，30 天后彻底删）、定月上限（档位来自 client-config）。
+// 能做的按状态给：同意（在等的）、停用、恢复（也撤销删除）、删除（软删除，30 天后彻底删）、定月上限（档位来自 client-config；没单独定的用默认的，选「默认」就是去掉单独定的）。
 import { AlertTriangle } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
@@ -25,7 +25,10 @@ function AccountCard({ account, reload }: { account: AccountSummary; reload: () 
   const money = useMoneyFormat();
   const time = useTimeFormat();
   const capOptions = useClientConfig((state) => state.config?.monthly_cap_options) ?? []; // 补空要在选择器外面：每次给一个新的空数组，React 会一直重画
+  const defaultCap = useClientConfig((state) => state.config?.default_monthly_cap) ?? null;
   const [busy, setBusy] = useState(false);
+  const own = account.cap_is_default ? null : (account.cap ?? null); // 单独给它定的；没定就用默认的
+  const usual = account.cap_is_default ? account.cap : defaultCap;
   const id = account.account_id;
   const name = account.display_name || t("admin.accounts.anonymous");
   const admin = account.role === "admin";
@@ -79,18 +82,16 @@ function AccountCard({ account, reload }: { account: AccountSummary; reload: () 
               <select
                 className="input"
                 style={{ minHeight: 34, padding: "4px 8px", maxWidth: 180 }}
-                value={account.cap ? moneyKey(account.cap) : ""}
+                value={own ? moneyKey(own) : ""}
                 disabled={busy}
                 aria-label={t("admin.accounts.cap")}
                 onChange={(event) => {
                   const chosen = capOptions.find((option) => moneyKey(option) === event.target.value) ?? null;
-                  void run(() => updateAccount(id, { monthly_cap: chosen }), chosen ? t("admin.accounts.capSet", { cap: money(chosen) }) : t("admin.accounts.capCleared"));
+                  void run(() => updateAccount(id, { monthly_cap: chosen }), chosen ? t("admin.accounts.capSet", { cap: money(chosen) }) : usual ? t("admin.accounts.capToDefault", { cap: money(usual) }) : t("admin.accounts.capCleared"));
                 }}
               >
-                <option value="">{t("admin.accounts.noCap")}</option>
-                {account.cap && !capOptions.some((option) => moneyKey(option) === moneyKey(account.cap as Money)) && (
-                  <option value={moneyKey(account.cap)}>{money(account.cap)}</option>
-                )}
+                <option value="">{usual ? t("admin.accounts.defaultCap", { cap: money(usual) }) : t("admin.accounts.noCap")}</option>
+                {own && !capOptions.some((option) => moneyKey(option) === moneyKey(own)) && <option value={moneyKey(own)}>{money(own)}</option>}
                 {capOptions.map((option) => (
                   <option key={moneyKey(option)} value={moneyKey(option)}>
                     {money(option)}

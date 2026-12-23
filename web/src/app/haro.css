@@ -217,6 +217,7 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.6; }
 .bar { height: 8px; border-radius: 4px; background: var(--fill); overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .bar.w > i { background: var(--warn); }
+.hard-share { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line2); }
 .banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 14px; }
 .banner.d { background: var(--danger-soft); color: var(--danger); }
 .banner.a { background: var(--accent-soft); color: var(--accent-ink); }
@@ -232,9 +233,10 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.6; }
 /* ---------- 弹出：居中的确认卡（全站一个样式，点遮罩 = 取消）、轻提示 ---------- */
 .scrim { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
 .dialog { background: var(--tile); border-radius: 16px; box-shadow: var(--shadow); padding: 20px; width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 12px; }
+.dialog:focus { outline: none; }
 .dialog h3 { font-size: 17px; font-weight: 600; }
 .dialog .choices { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
-.dialog .row-btns { display: flex; gap: 10px; justify-content: flex-end; margin-top: 4px; }
+.dialog .row-btns { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 4px; }
 .toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 60; box-shadow: var(--shadow); width: max-content; max-width: calc(100% - 32px); }
 .toast button { flex-shrink: 0; white-space: nowrap; }
 
@@ -290,6 +292,9 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.6; }
 .act { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--muted); font-size: 13px; cursor: pointer; white-space: nowrap; }
 .act:hover { background: var(--fill); }
 .act.off, .btn.off { opacity: .5; }
+.tool.thinking { min-height: 40px; }
+.tool .num { font-variant-numeric: tabular-nums; }
+.msg-acts .tag { margin-right: 4px; }
 .pager { display: inline-flex; align-items: center; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .pager .icon-btn[disabled] { opacity: .35; cursor: default; }
 /* 出处：句子后面的小编号，和下面的一条一条；点了编号跳到那一条 */
@@ -309,6 +314,18 @@ a.source:hover { background: var(--fill); }
 .voice-msg { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
 .composer { padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line2); background: var(--bg); }
 .following { max-width: 760px; margin: 0 auto 8px; display: flex; align-items: center; gap: 8px; padding-left: 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-ink); font-size: 13px; }
+.following + .following { margin-top: -2px; }
+.returned { max-width: 760px; margin: 0 auto 8px; overflow-wrap: anywhere; }
+/* 用哪一档：页头上的开关，和点开以后的选项 */
+.tier-chip { position: relative; flex: none; }
+.tier-chip::after { content: ""; position: absolute; inset: -6px 0; } /* 手指点得准 */
+.tier-list { display: flex; flex-direction: column; gap: 8px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.tier-option { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); cursor: pointer; overflow-wrap: anywhere; }
+.tier-option input { margin: 4px 0 0; accent-color: var(--accent); flex: none; }
+.tier-option.on { border-color: var(--accent-ink); background: var(--accent-soft); }
+.tier-option.off { cursor: default; opacity: .7; }
+.tier-option:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.tier-note { padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 14px; }
 .chars-left { max-width: 760px; margin: 6px auto 0; padding: 0 58px; text-align: right; font-size: 12px; color: var(--muted); }
 .chars-left.dng { color: var(--danger); }
 .composer-inner { max-width: 760px; margin: 0 auto; display: flex; align-items: flex-end; gap: 8px; }
