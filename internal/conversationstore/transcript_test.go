@@ -470,7 +470,7 @@ func TestRemergeMigration(t *testing.T) {
 	}
 }
 
-// 第 14 版的库升上来：每一轮原样在、图都还带着；记下不再带的存得住。退回旧版：库打得开，照旧整份存（不认识新的列）；
+// 第 14 版的库升上来：每一轮原样在、图都还带着；记下不再带的、图片的拍摄时间存得住。退回旧版：库打得开，照旧整份存（不认识新的列）；
 // 再升回来也读得了，旧版存过的那些当成还带着。
 func TestPicturesMigration(t *testing.T) {
 	ctx := t.Context()
@@ -489,7 +489,8 @@ func TestPicturesMigration(t *testing.T) {
 	const saveTurn = `DELETE FROM turns WHERE person = '主人';
 		INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, tier)
 			VALUES ('主人', '', 'history', 0, 1, 100, '[{"role":"user","text":"看","attachment":"a"}]', 'app', '', 'daily')`
-	asOldVersion(`INSERT INTO conversations (person, thread, turn_count, updated_at) VALUES ('主人', '', 1, 100);` + saveTurn)
+	asOldVersion(`INSERT INTO conversations (person, thread, turn_count, updated_at) VALUES ('主人', '', 1, 100);
+		INSERT INTO attachments (id, person, thread, width, height, bytes, created_at) VALUES ('a', '主人', '', 40, 20, 900, 100);` + saveTurn)
 	open := func(use func(*SQLiteStore, *brain.ConversationRecord)) {
 		t.Helper()
 		store, err := OpenSQLite(ctx, file)
@@ -507,14 +508,20 @@ func TestPicturesMigration(t *testing.T) {
 		if record.History[0].PicturesWithheld {
 			t.Error("旧库里的图应还带着")
 		}
+		if old, err := store.AttachmentOf(ctx, "主人", "a"); err != nil || old.TakenAt != "" || old.Width != 40 {
+			t.Errorf("旧库里的图片：%+v %v", old, err)
+		}
 		record.History[0].PicturesWithheld = true
 		if err := store.SaveConversation(*record); err != nil {
 			t.Fatal(err)
 		}
+		if err := store.AddAttachment(ctx, Attachment{ID: "b", Person: "主人", TakenAt: "2026-12-20T18:33:05+09:00", CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
 	})
-	open(func(_ *SQLiteStore, record *brain.ConversationRecord) {
-		if !record.History[0].PicturesWithheld {
-			t.Error("记下以后重新打开应还记着")
+	open(func(store *SQLiteStore, record *brain.ConversationRecord) {
+		if photo, err := store.AttachmentOf(ctx, "主人", "b"); err != nil || photo.TakenAt != "2026-12-20T18:33:05+09:00" || !record.History[0].PicturesWithheld {
+			t.Errorf("重新打开：%+v %v，不再带 = %v", photo, err, record.History[0].PicturesWithheld)
 		}
 	})
 	asOldVersion(saveTurn)

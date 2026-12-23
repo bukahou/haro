@@ -1,4 +1,4 @@
-// Package attachments 是 App 里发的图片：解码（JPEG / PNG / WebP）、长边缩到上限以内、统一存成 JPEG（模型的适配层只收 JPEG），
+// Package attachments 是 App 里发的图片：解码（JPEG / PNG / WebP）、按照片的方向转正、长边缩到上限以内、统一存成 JPEG（模型的适配层只收 JPEG），
 // 按编号存成文件、取回。谁的、哪条对话的记在对话库里（conversationstore 的 attachments 表）；这里只管图片本身。
 package attachments
 
@@ -43,13 +43,18 @@ var ErrUnsupported = errors.New("图片格式不认识或解不开（只收 JPEG
 // errTooCostly 是解码要占的内存超过 maxDecodedBytes（同时也是 ErrUnsupported）。
 var errTooCostly = errors.New("解码要占的内存太多")
 
-// Picture 是整理好的一张图：缩过、存成 JPEG（不带照片自带的任何信息）。小票、账目、对话里的图都经 Normalize 走这一处。
+// Picture 是整理好的一张图：转正、缩过、存成 JPEG（不带照片自带的任何信息）。小票、账目、对话里的图都经 Normalize 走这一处。
 type Picture struct {
 	JPEG          []byte
-	Width, Height int
+	Width, Height int // 正过来以后的
+	// TakenAt 是照片自带的拍摄时间：当地时间「2026-12-20T18:33:05」，照片写明了时差的后面带上（「+09:00」）；空 = 没有（截图、去掉了的）。
+	// 是照片的时间，不是单据上的：只当参考
+	TakenAt string
+	// MetadataErr 是照片自带的信息为什么没读出来（图照原样收了，可能没转正）；nil = 读好了、或者没有。由调用方留一条日志
+	MetadataErr error
 }
 
-// Normalize 把上传的图片解码、缩到长边不超过 MaxSide、存成 JPEG。
+// Normalize 把上传的图片解码、按照片自带的方向转正、缩到长边不超过 MaxSide、存成 JPEG。
 func Normalize(data []byte) (Picture, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -63,6 +68,7 @@ func Normalize(data []byte) (Picture, error) {
 	}
 	decoding.Lock()
 	defer decoding.Unlock()
+	metadata, metadataErr := readMetadata(data, format)
 	decoded, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return Picture{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
@@ -75,11 +81,13 @@ func Normalize(data []byte) (Picture, error) {
 		draw.CatmullRom.Scale(scaled, scaled.Bounds(), decoded, bounds, draw.Over, nil)
 		decoded = scaled
 	}
+	decoded = upright(decoded, metadata.orientation)
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, decoded, &jpeg.Options{Quality: jpegQuality}); err != nil {
 		return Picture{}, fmt.Errorf("存成 JPEG: %w", err)
 	}
-	return Picture{JPEG: out.Bytes(), Width: decoded.Bounds().Dx(), Height: decoded.Bounds().Dy()}, nil
+	return Picture{JPEG: out.Bytes(), Width: decoded.Bounds().Dx(), Height: decoded.Bounds().Dy(), TakenAt: metadata.takenAt,
+		MetadataErr: metadataErr}, nil
 }
 
 // Files 是存图片的目录（只有自己能读）。

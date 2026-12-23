@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"time"
 
@@ -42,29 +43,49 @@ func (s *Service) endParse(receipt Receipt) {
 	}
 }
 
-// storeImages 把交来的几张图都存成 JPEG（先都检查过、换好格式再写），返回编号（按顺序）。中途出错时已经写的删掉。
-func (s *Service) storeImages(images [][]byte) ([]string, error) {
-	encoded := make([][]byte, 0, len(images))
+// normalizeImages 检查交来的几张图、都整理好（转正、缩小、存成 JPEG）。
+func (s *Service) normalizeImages(images [][]byte) ([]attachments.Picture, error) {
+	pictures := make([]attachments.Picture, 0, len(images))
 	for i, data := range images {
 		picture, err := attachments.Normalize(data)
 		if err != nil {
 			return nil, fmt.Errorf("第 %d 张图: %w", i+1, err)
 		}
-		encoded = append(encoded, picture.JPEG)
+		if picture.MetadataErr != nil {
+			s.logger.Warn("照片自带的方向、拍摄时间没读出来：照原样收", "err", picture.MetadataErr)
+		}
+		pictures = append(pictures, picture)
 	}
-	stored := make([]string, 0, len(encoded))
-	for _, jpeg := range encoded {
+	return pictures, nil
+}
+
+// storePictures 把整理好的几张图写进文件，返回编号（按顺序）和照片自带的拍摄时间（见 Receipt.PhotoTimes）。中途出错时已经写的删掉。
+func (s *Service) storePictures(pictures []attachments.Picture) (stored []string, photoTimes map[string]string, err error) {
+	photoTimes = map[string]string{}
+	for _, picture := range pictures {
 		id, err := randomID()
 		if err == nil {
-			err = s.images.Write(id, jpeg)
+			err = s.images.Write(id, picture.JPEG)
 		}
 		if err != nil {
 			s.removeImages(stored, "没存完的图", "")
-			return nil, err
+			return nil, nil, err
 		}
 		stored = append(stored, id)
+		if picture.TakenAt != "" {
+			photoTimes[id] = picture.TakenAt
+		}
 	}
-	return stored, nil
+	return stored, photoTimes, nil
+}
+
+// storeImages 整理好交来的几张图、写进文件（先都检查过再写）。
+func (s *Service) storeImages(images [][]byte) (stored []string, photoTimes map[string]string, err error) {
+	pictures, err := s.normalizeImages(images)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.storePictures(pictures)
 }
 
 // ImageIDs 是所有人的小票、账目记着的图片编号（核对哪些图片文件没有记录时用）。
@@ -121,10 +142,12 @@ func (s *Service) AddReceiptImage(ctx context.Context, person, id string, data [
 	case len(receipt.Images) >= MaxImages:
 		return Receipt{}, ErrImageLimit
 	}
-	added, err := s.storeImages([][]byte{data})
+	added, photoTimes, err := s.storeImages([][]byte{data})
 	if err != nil {
 		return Receipt{}, err
 	}
+	receipt.PhotoTimes = maps.Clone(receipt.PhotoTimes)
+	maps.Copy(receipt.PhotoTimes, photoTimes)
 	changed, err := s.reparse(ctx, receipt, append(slices.Clone(receipt.Images), added...))
 	if err != nil {
 		s.removeImages(added, "没加上的图", id)
@@ -173,10 +196,12 @@ func (s *Service) ReorderReceiptImages(ctx context.Context, person, id string, o
 	return s.reparse(ctx, receipt, images)
 }
 
-// reparse 存下这张小票新的几张图（revision 加一、回到 parsing），在后台按它们重新读（之前那次取消）。
+// reparse 存下这张小票新的几张图（revision 加一、回到 parsing），在后台按它们重新读（之前那次取消）。去掉了的图，拍摄时间也不留。
 func (s *Service) reparse(ctx context.Context, receipt Receipt, images []string) (Receipt, error) {
 	now := s.now().UTC().Truncate(time.Second)
-	revision, err := s.store.changeReceiptImages(ctx, receipt.ID, images, now)
+	receipt.PhotoTimes = maps.Clone(receipt.PhotoTimes)
+	maps.DeleteFunc(receipt.PhotoTimes, func(image, _ string) bool { return !slices.Contains(images, image) })
+	revision, err := s.store.changeReceiptImages(ctx, receipt.ID, images, receipt.PhotoTimes, now)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -199,7 +224,7 @@ func (s *Service) AddExpenseImage(ctx context.Context, person, id string, data [
 	if len(expense.Images) >= MaxImages {
 		return Expense{}, ErrImageLimit
 	}
-	added, err := s.storeImages([][]byte{data})
+	added, _, err := s.storeImages([][]byte{data})
 	if err != nil {
 		return Expense{}, err
 	}

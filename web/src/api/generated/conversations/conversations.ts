@@ -274,7 +274,7 @@ export const stopTurn = (
       );
     }
   /**
- * @summary 在这条对话里传一张图片（请求体就是图片；服务端缩到合适的尺寸、存成 JPEG）
+ * @summary 在这条对话里传一张图片（请求体就是图片；服务端按照片的方向转正、缩到合适的尺寸、存成 JPEG）
  */
 export const uploadAttachment = (
     conversationId: string,

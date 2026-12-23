@@ -60,7 +60,21 @@ type Hint struct{ Category, Note, Language string }
 
 // Parser 看图解析一笔（AgentParser 实现）：几张图（按顺序，同一笔消费的几张单据）读成一份草稿；不是小票、看不清时返回 ErrUnreadable。
 type Parser interface {
-	Parse(ctx context.Context, images [][]byte, categories []Category, hint Hint) (Draft, error)
+	Parse(ctx context.Context, photos []Photo, categories []Category, hint Hint) (Draft, error)
+}
+
+// Photo 是交给 Parser 看的一张图；TakenAt 是照片自带的拍摄时间（见 attachments.Picture.TakenAt），不知道时为空。
+type Photo struct {
+	JPEG    []byte
+	TakenAt string
+}
+
+// caption 是一张图前面给模型看的一句：第几张，照片自带的时间（写明是照片的，不是单据上的）。
+func (p Photo) caption(position int) string {
+	if p.TakenAt == "" {
+		return fmt.Sprintf("第 %d 张", position)
+	}
+	return fmt.Sprintf("第 %d 张（照片自带的拍摄时间：%s）", position, p.TakenAt)
 }
 
 // ErrUnreadable 是图里看不出是小票、或者看不清。
@@ -71,7 +85,7 @@ type AgentParser struct{ Agent brain.Agent }
 
 // Parse 实现 Parser：几张图按顺序交给代理（每张一条消息，前面标着第几张；适配层把它们并成同一轮），
 // 它用 save_receipt 交回一份草稿；分类只认清单里的键。
-func (p AgentParser) Parse(ctx context.Context, images [][]byte, categories []Category, hint Hint) (Draft, error) {
+func (p AgentParser) Parse(ctx context.Context, photos []Photo, categories []Category, hint Hint) (Draft, error) {
 	keys := make([]string, 0, len(categories))
 	shown := make([]string, 0, len(categories))
 	for _, category := range categories {
@@ -83,7 +97,7 @@ func (p AgentParser) Parse(ctx context.Context, images [][]byte, categories []Ca
 		}
 	}
 	var request strings.Builder
-	request.WriteString(fmt.Sprintf("这一笔有 %d 张图。\n", len(images)))
+	request.WriteString(fmt.Sprintf("这一笔有 %d 张图。\n", len(photos)))
 	if hint.Language != "" {
 		request.WriteString("主人的语言：" + hint.Language + "\n")
 	}
@@ -95,8 +109,8 @@ func (p AgentParser) Parse(ctx context.Context, images [][]byte, categories []Ca
 		request.WriteString("主人写的说明：" + hint.Note + "\n")
 	}
 	messages := []brain.ChatMessage{{Role: brain.RoleSystem, Text: p.Agent.Instructions}, {Role: brain.RoleUser, Text: request.String()}}
-	for i, image := range images {
-		messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: fmt.Sprintf("第 %d 张", i+1), Images: [][]byte{image}})
+	for i, photo := range photos {
+		messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: photo.caption(i + 1), Images: [][]byte{photo.JPEG}})
 	}
 	reply, err := brain.CollectReply(ctx, p.Agent.Model, brain.ChatRequest{Messages: messages, Tools: []brain.ToolSpec{saveSpec}})
 	if err != nil {

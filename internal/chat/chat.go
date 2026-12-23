@@ -682,7 +682,7 @@ func (s *Service) TurnsAfter(ctx context.Context, person, thread string, after i
 // ErrNoImages 是没开收图片（没配存图片的目录）。
 var ErrNoImages = errors.New("没开收图片")
 
-// Upload 在这条对话里传一张图片：整理好（缩小、存成 JPEG），返回附件编号。
+// Upload 在这条对话里传一张图片：整理好（转正、缩小、存成 JPEG），返回附件编号。
 func (s *Service) Upload(ctx context.Context, person, thread string, data []byte) (conversationstore.Attachment, error) {
 	if s.images == nil {
 		return conversationstore.Attachment{}, ErrNoImages
@@ -694,6 +694,9 @@ func (s *Service) Upload(ctx context.Context, person, thread string, data []byte
 	if err != nil {
 		return conversationstore.Attachment{}, err
 	}
+	if picture.MetadataErr != nil {
+		s.logger.Warn("照片自带的方向、拍摄时间没读出来：照原样收", "err", picture.MetadataErr)
+	}
 	id, err := randomID()
 	if err != nil {
 		return conversationstore.Attachment{}, err
@@ -702,7 +705,7 @@ func (s *Service) Upload(ctx context.Context, person, thread string, data []byte
 		return conversationstore.Attachment{}, err
 	}
 	attachment := conversationstore.Attachment{ID: id, Person: person, Thread: thread, Width: picture.Width, Height: picture.Height,
-		Bytes: len(picture.JPEG), CreatedAt: time.Now()}
+		Bytes: len(picture.JPEG), TakenAt: picture.TakenAt, CreatedAt: time.Now()}
 	if err := s.store.AddAttachment(ctx, attachment); err != nil {
 		return conversationstore.Attachment{}, err
 	}

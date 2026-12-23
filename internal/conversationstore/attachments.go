@@ -21,13 +21,14 @@ type Attachment struct {
 	ID, Person, Thread string
 	Width, Height      int
 	Bytes              int
+	TakenAt            string // 照片自带的拍摄时间（见 attachments.Picture.TakenAt）；空 = 没有
 	CreatedAt          time.Time
 }
 
 // AddAttachment 记下一张图片。
 func (s *SQLiteStore) AddAttachment(ctx context.Context, attachment Attachment) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO attachments (id, person, thread, width, height, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		attachment.ID, attachment.Person, attachment.Thread, attachment.Width, attachment.Height, attachment.Bytes, attachment.CreatedAt.Unix())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO attachments (id, person, thread, width, height, bytes, taken_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		attachment.ID, attachment.Person, attachment.Thread, attachment.Width, attachment.Height, attachment.Bytes, attachment.TakenAt, attachment.CreatedAt.Unix())
 	if err != nil {
 		return fmt.Errorf("记图片: %w", err)
 	}
@@ -43,10 +44,10 @@ func (s *SQLiteStore) AttachmentIDs(ctx context.Context) ([]string, error) {
 func (s *SQLiteStore) AttachmentOf(ctx context.Context, person, id string) (Attachment, error) {
 	attachment := Attachment{ID: id, Person: person}
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT thread, width, height, bytes, created_at FROM attachments t WHERE id = ? AND person = ? AND `+
+	err := s.db.QueryRowContext(ctx, `SELECT thread, width, height, bytes, taken_at, created_at FROM attachments t WHERE id = ? AND person = ? AND `+
 		notDeletedThread, id, person). // 对话删了，里面的图片也不给
 
-		Scan(&attachment.Thread, &attachment.Width, &attachment.Height, &attachment.Bytes, &created)
+		Scan(&attachment.Thread, &attachment.Width, &attachment.Height, &attachment.Bytes, &attachment.TakenAt, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Attachment{}, ErrAttachmentNotFound
 	} else if err != nil {

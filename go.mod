@@ -4,6 +4,7 @@ go 1.27
 
 require (
 	github.com/anthropics/anthropic-sdk-go/v2 v2.15.0
+	github.com/bep/imagemeta v1.2.1
 	github.com/blackjack/webcam v0.6.2
 	github.com/bukahou/akasha/pkg/oidcrp v0.2.1
 	github.com/caarlos0/env/v11 v11.4.2

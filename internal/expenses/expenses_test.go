@@ -27,8 +27,8 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 // fakeParser 交回固定的草稿；unreadable 时报看不清。
 type fakeParser struct{ unreadable bool }
 
-func (f fakeParser) Parse(_ context.Context, images [][]byte, _ []Category, hint Hint) (Draft, error) {
-	if f.unreadable || len(images) == 0 {
+func (f fakeParser) Parse(_ context.Context, photos []Photo, _ []Category, hint Hint) (Draft, error) {
+	if f.unreadable || len(photos) == 0 {
 		return Draft{}, ErrUnreadable
 	}
 	spent := time.Date(2026, 11, 20, 3, 0, 0, 0, time.UTC)
@@ -205,12 +205,12 @@ func (m scriptedModel) StreamReply(context.Context, brain.ChatRequest) iter.Seq2
 func TestAgentParser(t *testing.T) {
 	categories := []Category{{Key: "groceries", Builtin: true}}
 	parser := AgentParser{Agent: brain.Agent{Model: scriptedModel{arguments: map[string]any{"readable": false}}}}
-	if _, err := parser.Parse(context.Background(), [][]byte{[]byte("jpeg")}, categories, Hint{}); !errors.Is(err, ErrUnreadable) {
+	if _, err := parser.Parse(context.Background(), []Photo{{JPEG: []byte("jpeg")}}, categories, Hint{}); !errors.Is(err, ErrUnreadable) {
 		t.Errorf("不是小票：%v", err)
 	}
 	parser = AgentParser{Agent: brain.Agent{Model: scriptedModel{arguments: map[string]any{"readable": true, "merchant": "店", "currency": "jpy",
 		"total": "100", "category": "yachts", "spent_at": "昨天", "items": []any{map[string]any{"name": "a", "amount": "100"}}}}}}
-	draft, err := parser.Parse(context.Background(), [][]byte{[]byte("jpeg")}, categories, Hint{})
+	draft, err := parser.Parse(context.Background(), []Photo{{JPEG: []byte("jpeg")}}, categories, Hint{})
 	if err != nil || draft.Category != "" || draft.Currency != "JPY" || draft.SpentAt != nil || len(draft.Uncertain) != 1 || len(draft.Items) != 1 {
 		t.Errorf("草稿：%+v %v", draft, err)
 	}
@@ -240,7 +240,7 @@ func TestAgentParserReviewFields(t *testing.T) {
 			map[string]any{"name": "割引", "amount": "-1", "discount_of": 3},
 			map[string]any{"name": "トマト", "plain_name": "トマト", "amount": "1", "discount_of": 9},
 		}}}}}
-	draft, err := parser.Parse(context.Background(), [][]byte{[]byte("jpeg")}, nil, Hint{Language: "ja"})
+	draft, err := parser.Parse(context.Background(), []Photo{{JPEG: []byte("jpeg")}}, nil, Hint{Language: "ja"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,13 +261,13 @@ func TestAgentParserReviewFields(t *testing.T) {
 // blockingParser 一直解析到 release 关掉。
 type blockingParser struct{ release chan struct{} }
 
-func (p blockingParser) Parse(ctx context.Context, images [][]byte, categories []Category, hint Hint) (Draft, error) {
+func (p blockingParser) Parse(ctx context.Context, photos []Photo, categories []Category, hint Hint) (Draft, error) {
 	select {
 	case <-p.release:
 	case <-ctx.Done():
 		return Draft{}, ctx.Err()
 	}
-	return fakeParser{}.Parse(ctx, images, categories, hint)
+	return fakeParser{}.Parse(ctx, photos, categories, hint)
 }
 
 // 一个人同时在解析的最多 MaxPending 张；解析中的不能丢掉、不能确认。

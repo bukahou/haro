@@ -208,12 +208,12 @@ func (s *Service) Upload(ctx context.Context, person string, images [][]byte, hi
 	if err != nil {
 		return Receipt{}, err
 	}
-	stored, err := s.storeImages(images)
+	stored, photoTimes, err := s.storeImages(images)
 	if err != nil {
 		return Receipt{}, err
 	}
 	now := s.now().UTC().Truncate(time.Second)
-	receipt := Receipt{ID: id, Person: person, Images: stored, CategoryHint: hint.Category, NoteHint: strings.TrimSpace(hint.Note),
+	receipt := Receipt{ID: id, Person: person, Images: stored, PhotoTimes: photoTimes, CategoryHint: hint.Category, NoteHint: strings.TrimSpace(hint.Note),
 		Language: hint.Language, Status: StatusParsing, CreatedAt: now, UpdatedAt: now}
 	if err := s.store.insertReceipt(ctx, receipt); err != nil {
 		s.removeImages(stored, "没存成的小票", id)
@@ -238,14 +238,14 @@ func (s *Service) parse(receipt Receipt) {
 	defer func() { <-s.slots }()
 	ctx, cancel := context.WithTimeout(superseded, parseTimeout)
 	defer cancel()
-	images := make([][]byte, 0, len(receipt.Images))
+	photos := make([]Photo, 0, len(receipt.Images))
 	for _, id := range receipt.Images {
 		image, err := s.images.Read(id)
 		if err != nil {
 			s.finishParse(receipt, nil, FailureUnreadable, err)
 			return
 		}
-		images = append(images, image)
+		photos = append(photos, Photo{JPEG: image, TakenAt: receipt.PhotoTimes[id]})
 	}
 	categories, err := s.Categories(ctx, receipt.Person)
 	if err != nil {
@@ -253,7 +253,7 @@ func (s *Service) parse(receipt Receipt) {
 		return
 	}
 	hint := Hint{Category: receipt.CategoryHint, Note: receipt.NoteHint, Language: receipt.Language}
-	draft, err := s.parser.Parse(brain.WithBillingPerson(ctx, receipt.Person), images, categories, hint)
+	draft, err := s.parser.Parse(brain.WithBillingPerson(ctx, receipt.Person), photos, categories, hint)
 	switch {
 	case s.lifetime.Err() != nil: // 服务端在停：留着 parsing，重启后接着解析
 		return

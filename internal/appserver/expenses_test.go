@@ -32,7 +32,7 @@ type scriptedParser struct {
 	language   atomic.Value // 最后一次收到的主人的语言
 }
 
-func (p *scriptedParser) Parse(_ context.Context, _ [][]byte, _ []expenses.Category, hint expenses.Hint) (expenses.Draft, error) {
+func (p *scriptedParser) Parse(_ context.Context, _ []expenses.Photo, _ []expenses.Category, hint expenses.Hint) (expenses.Draft, error) {
 	p.language.Store(hint.Language)
 	if p.unreadable.Load() {
 		return expenses.Draft{}, expenses.ErrUnreadable

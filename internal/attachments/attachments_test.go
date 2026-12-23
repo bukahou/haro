@@ -36,8 +36,8 @@ func TestNormalize(t *testing.T) {
 	if _, err := jpeg.DecodeConfig(bytes.NewReader(big.JPEG)); err != nil {
 		t.Errorf("应存成 JPEG：%v", err)
 	}
-	if small, err := Normalize(pngOf(t, 200, 100)); err != nil || small.Width != 200 || small.Height != 100 {
-		t.Errorf("小图不放大：%dx%d %v", small.Width, small.Height, err)
+	if small, err := Normalize(pngOf(t, 200, 100)); err != nil || small.Width != 200 || small.Height != 100 || small.TakenAt != "" {
+		t.Errorf("小图不放大：%dx%d %q %v", small.Width, small.Height, small.TakenAt, err)
 	}
 	if _, err := Normalize([]byte("不是图片")); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("解不开：%v", err)

@@ -129,7 +129,8 @@ const (
 // Receipt 是交上来的一笔：一张或几张图（按顺序）读成一份草稿。入账后图跟着账目走（Images 变空）。
 type Receipt struct {
 	ID, Person             string
-	Images                 []string // 原图的编号（按顺序）
+	Images                 []string          // 原图的编号（按顺序）
+	PhotoTimes             map[string]string // 原图编号 → 照片自带的拍摄时间（见 attachments.Picture.TakenAt）；没有的不在里面
 	CategoryHint, NoteHint string
 	Language               string // 交的时候主人用的语言（模型写说明、建议的分类名用）；空 = 不知道
 	Status                 string

@@ -18,7 +18,7 @@ import (
 // noReceipts 是语音记账的测试用不上的读小票。
 type noReceipts struct{}
 
-func (noReceipts) Parse(context.Context, [][]byte, []expenses.Category, expenses.Hint) (expenses.Draft, error) {
+func (noReceipts) Parse(context.Context, []expenses.Photo, []expenses.Category, expenses.Hint) (expenses.Draft, error) {
 	return expenses.Draft{}, expenses.ErrUnreadable
 }
 

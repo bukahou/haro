@@ -38,7 +38,7 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // receiptColumns 是读小票的列：图片编号按顺序合成一个 JSON 数组。
 const receiptColumns = `id, person, (SELECT json_group_array(attachment_id ORDER BY position) FROM receipt_images WHERE receipt_id = receipts.id),
-	category_hint, note_hint, language, status, draft, failure, expense_id, revision, created_at, updated_at`
+	category_hint, note_hint, language, status, draft, failure, expense_id, revision, created_at, updated_at, photo_times`
 
 // imageTable 是一种按顺序存图的表（小票的、账目的）：清掉一笔的图、按顺序放一张。
 type imageTable struct{ clear, insert string }
@@ -69,15 +69,28 @@ func (t imageTable) replace(ctx context.Context, db sqliteschema.Querier, id str
 	return nil
 }
 
+// photoTimesJSON 是存进库的拍摄时间（见 Receipt.PhotoTimes）。
+func photoTimesJSON(times map[string]string) (string, error) {
+	if len(times) == 0 {
+		return "{}", nil
+	}
+	data, err := json.Marshal(times)
+	return string(data), err
+}
+
 func (s *Store) insertReceipt(ctx context.Context, receipt Receipt) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	photoTimes, err := photoTimesJSON(receipt.PhotoTimes)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO receipts (id, person, category_hint, note_hint, language, status, draft, failure, expense_id,
-		revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, '', NULL, 0, ?, ?)`, receipt.ID, receipt.Person, receipt.CategoryHint,
-		receipt.NoteHint, receipt.Language, receipt.Status, receipt.CreatedAt.Unix(), receipt.UpdatedAt.Unix()); err != nil {
+		revision, created_at, updated_at, photo_times) VALUES (?, ?, ?, ?, ?, ?, NULL, '', NULL, 0, ?, ?, ?)`, receipt.ID, receipt.Person, receipt.CategoryHint,
+		receipt.NoteHint, receipt.Language, receipt.Status, receipt.CreatedAt.Unix(), receipt.UpdatedAt.Unix(), photoTimes); err != nil {
 		return fmt.Errorf("存小票: %w", err)
 	}
 	if err := receiptImages.replace(ctx, tx, receipt.ID, receipt.Images); err != nil {
@@ -88,15 +101,19 @@ func (s *Store) insertReceipt(ctx context.Context, receipt Receipt) error {
 
 // changeReceiptImages 换掉一张还没入账的小票的图（整组，按顺序），重新等解析：草稿、失败原因清掉，revision 加一。
 // 已经入账的报 ErrState。返回新的 revision。
-func (s *Store) changeReceiptImages(ctx context.Context, id string, images []string, at time.Time) (int64, error) {
+func (s *Store) changeReceiptImages(ctx context.Context, id string, images []string, photoTimes map[string]string, at time.Time) (int64, error) {
+	times, err := photoTimesJSON(photoTimes)
+	if err != nil {
+		return 0, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	var revision int64
-	err = tx.QueryRowContext(ctx, `UPDATE receipts SET status = ?, draft = NULL, failure = '', revision = revision + 1, updated_at = ?
-		WHERE id = ? AND status != ? RETURNING revision`, StatusParsing, at.Unix(), id, StatusConfirmed).Scan(&revision)
+	err = tx.QueryRowContext(ctx, `UPDATE receipts SET status = ?, draft = NULL, failure = '', revision = revision + 1, updated_at = ?, photo_times = ?
+		WHERE id = ? AND status != ? RETURNING revision`, StatusParsing, at.Unix(), times, id, StatusConfirmed).Scan(&revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrState
 	} else if err != nil {
@@ -253,15 +270,18 @@ func (s *Store) receipts(ctx context.Context, query string, args ...any) ([]Rece
 	var receipts []Receipt
 	for rows.Next() {
 		var receipt Receipt
-		var images string
+		var images, photoTimes string
 		var draft, expense sql.NullString
 		var created, updated int64
 		if err := rows.Scan(&receipt.ID, &receipt.Person, &images, &receipt.CategoryHint, &receipt.NoteHint, &receipt.Language, &receipt.Status,
-			&draft, &receipt.Failure, &expense, &receipt.Revision, &created, &updated); err != nil {
+			&draft, &receipt.Failure, &expense, &receipt.Revision, &created, &updated, &photoTimes); err != nil {
 			return nil, fmt.Errorf("读小票: %w", err)
 		}
 		if err := json.Unmarshal([]byte(images), &receipt.Images); err != nil {
 			return nil, fmt.Errorf("小票 %s 的图片编号解不开: %w", receipt.ID, err)
+		}
+		if err := json.Unmarshal([]byte(photoTimes), &receipt.PhotoTimes); err != nil {
+			return nil, fmt.Errorf("小票 %s 的拍摄时间解不开: %w", receipt.ID, err)
 		}
 		if draft.Valid {
 			receipt.Draft = &Draft{}

@@ -35,7 +35,7 @@
           "key": "conversations",
           "heading": "对话与记忆",
           "paragraphs": [
-            "你和 haro 的对话——说的话、打的字、上传的图片和 haro 的回答——保存在运营者的服务器上，你可以在 App 和网页里查看、删除。",
+            "你和 haro 的对话——说的话、打的字、上传的图片和 haro 的回答——保存在运营者的服务器上，你可以在 App 和网页里查看、删除。上传的照片自带的信息，haro 只读方向和拍摄时间，不读也不保存拍摄地点。",
             "haro 会在空闲时把对话里值得记住的事整理进「背景记录」；你让它记住的事记进「记忆」；你让它做的「后台调查」也会保存结果。这些用来让以后的回答更贴近你。背景记录可以在 App 和网页里删除，记忆可以让 haro 忘掉。",
             "为了按意思找到以前的对话和记忆，haro 会把它们换算成向量；这一步也在运营者自己的机器上进行。"
           ]
@@ -147,7 +147,7 @@
           "key": "conversations",
           "heading": "会話と記憶",
           "paragraphs": [
-            "あなたと haro の会話（話した内容、入力した文字、アップロードした画像、haro の応答）は運営者のサーバーに保存され、アプリやウェブ版で確認・削除できます。",
+            "あなたと haro の会話（話した内容、入力した文字、アップロードした画像、haro の応答）は運営者のサーバーに保存され、アプリやウェブ版で確認・削除できます。アップロードした写真に含まれる情報のうち、haro が読み取るのは向きと撮影日時だけで、撮影場所は読み取らず、保存もしません。",
             "haro は空いている時間に、会話の中で覚えておく価値のあることを「背景の記録」にまとめます。覚えるよう頼んだことは「記憶」に、頼んだ「バックグラウンド調査」の結果も保存します。これらは今後の応答をあなたに合ったものにするために使います。背景の記録はアプリやウェブ版で削除でき、記憶は haro に忘れるよう頼めます。",
             "以前の会話や記憶を意味で探せるよう、haro はそれらをベクトルに変換します。この処理も運営者自身のマシンで行います。"
           ]
@@ -259,7 +259,7 @@
           "key": "conversations",
           "heading": "Conversations and memory",
           "paragraphs": [
-            "Your conversations with haro—what you say or type, images you upload, and haro's answers—are stored on the operator's server. You can view and delete them in the app and on the web.",
+            "Your conversations with haro—what you say or type, images you upload, and haro's answers—are stored on the operator's server. You can view and delete them in the app and on the web. Of the information embedded in a photo you upload, haro reads only its orientation and the time it was taken; it does not read or keep where it was taken.",
             "When idle, haro summarizes things worth remembering from your conversations into your “background notes”; things you ask it to remember go into “memories”; results of “background research” you request are kept too. These help haro answer in a way that fits you. You can delete background notes in the app and on the web, and ask haro to forget memories.",
             "To find past conversations and memories by meaning, haro converts them into vectors; this also happens on the operator's own machines."
           ]

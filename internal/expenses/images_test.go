@@ -26,9 +26,9 @@ type countingParser struct {
 	holdFirst bool
 }
 
-func (p *countingParser) Parse(ctx context.Context, images [][]byte, _ []Category, _ Hint) (Draft, error) {
+func (p *countingParser) Parse(ctx context.Context, photos []Photo, _ []Category, _ Hint) (Draft, error) {
 	p.mu.Lock()
-	p.calls = append(p.calls, len(images))
+	p.calls = append(p.calls, len(photos))
 	first := len(p.calls) == 1
 	p.mu.Unlock()
 	if first && p.holdFirst {
@@ -36,7 +36,7 @@ func (p *countingParser) Parse(ctx context.Context, images [][]byte, _ []Categor
 		return Draft{}, ctx.Err()
 	}
 	spent := time.Date(2026, 11, 29, 3, 0, 0, 0, time.UTC)
-	return Draft{Merchant: fmt.Sprintf("%d 张", len(images)), SpentAt: &spent, Currency: "JPY", Total: "100"}, nil
+	return Draft{Merchant: fmt.Sprintf("%d 张", len(photos)), SpentAt: &spent, Currency: "JPY", Total: "100"}, nil
 }
 
 func (p *countingParser) callCount() int {
