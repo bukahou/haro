@@ -520,8 +520,8 @@ func convertMessages(messages []brain.ChatMessage, citable map[int][]brain.Citab
 			if strings.TrimSpace(msg.Text) != "" { // 空的、只有空白的文字块接口不收
 				blocks = append(blocks, anthropic.NewTextBlock(msg.Text))
 			}
-			if len(msg.Image) > 0 {
-				blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(msg.Image)))
+			for _, image := range msg.Images {
+				blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(image)))
 			}
 			addUser(blocks...)
 		}

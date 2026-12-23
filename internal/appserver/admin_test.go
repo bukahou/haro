@@ -111,6 +111,25 @@ func TestAdminOverHTTP(t *testing.T) {
 	if status, body := f.call(t, "PATCH", path, key, `{"monthly_cap":null}`); status != 200 || body["cap"] != nil {
 		t.Errorf("不设上限：%d %v", status, body)
 	}
+	for _, clear := range []string{`{"clear_monthly_cap":true}`, `{"clear_monthly_cap":true,"monthly_cap":null}`} { // 发不出 null 的客户端用它
+		if status, body := f.call(t, "PATCH", path, key, `{"monthly_cap":{"amount":"1000","currency":"JPY"}}`); status != 200 || body["cap"] == nil {
+			t.Fatalf("再定一次：%d %v", status, body)
+		}
+		if status, body := f.call(t, "PATCH", path, key, clear); status != 200 || body["cap"] != nil {
+			t.Errorf("%s 应去掉单独定的：%d %v", clear, status, body)
+		}
+	}
+	if status, _ := f.call(t, "PATCH", path, key, `{"monthly_cap":{"amount":"1000","currency":"JPY"}}`); status != 200 {
+		t.Fatal(status)
+	}
+	for _, unclear := range []string{`{}`, `{"clear_monthly_cap":false}`, `{"clear_monthly_cap":true,"monthly_cap":{"amount":"5","currency":"JPY"}}`} {
+		if status, body := f.call(t, "PATCH", path, key, unclear); status != 400 {
+			t.Errorf("%s 说不清要做什么，应回 400：%d %v", unclear, status, body)
+		}
+	}
+	if status, body := f.call(t, "PATCH", path, key, `{"monthly_cap":{"amount":"1000","currency":"JPY"}, "clear_monthly_cap":false}`); status != 200 || body["cap"] == nil {
+		t.Errorf("上面那几次不该动到上限：%d %v", status, body)
+	}
 	if status, _ := f.call(t, "PATCH", "/api/v1/admin/accounts/"+admin.ID, key, `{"monthly_cap":{"amount":"1000","currency":"JPY"}}`); status != 409 {
 		t.Errorf("管理员用全局的上限：%d", status)
 	}

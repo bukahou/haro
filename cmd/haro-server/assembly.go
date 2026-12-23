@@ -16,6 +16,7 @@ import (
 	"github.com/bukahou/haro/internal/agents"
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/appserver"
+	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/backstory"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brainserver"
@@ -497,7 +498,14 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	}
 	components.Conversations = brain.NewConversationBook(store, options, logger) // 所有终端连接共用：换终端、重连、服务端重启都接得上
 	shutdown.add("对话簿", components.Conversations.Close)                          // 正在写的摘要停下、记完账
-	if deps.conversations != nil {                                               // 等主人确认的操作存进对话库：发版、重启以后还能点
+	if settings.AttachmentsDir != "" {                                           // 历史里主人发过的图也带给模型（家里、App 里都一样）
+		pictures, err := attachments.OpenFiles(settings.AttachmentsDir)
+		if err != nil {
+			return brain.Components{}, options, brainExtras{}, err
+		}
+		components.Conversations.ShowPicturesFrom(pictures)
+	}
+	if deps.conversations != nil { // 等主人确认的操作存进对话库：发版、重启以后还能点
 		if err := components.Conversations.KeepConfirmationsIn(deps.conversations); err != nil {
 			return brain.Components{}, options, brainExtras{}, err
 		}

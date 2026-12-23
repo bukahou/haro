@@ -88,10 +88,10 @@ func (r Request) System() string {
 	return ""
 }
 
-// Input 是这一轮主人说的话：从后往前第一条不带图片的用户消息（画面消息排在工具结果之后，不算）。
+// Input 是这一轮主人说的话：从后往前第一条用户消息（画面消息排在工具结果之后，不算；主人自己发的图算）。
 func (r Request) Input() brain.ChatMessage {
 	for i := len(r.Messages) - 1; i >= 0; i-- {
-		if msg := r.Messages[i]; msg.Role == brain.RoleUser && len(msg.Image) == 0 && !msg.Synthetic {
+		if msg := r.Messages[i]; msg.Role == brain.RoleUser && !msg.Synthetic && (len(msg.Images) == 0 || len(msg.Pictures()) > 0) {
 			return msg
 		}
 	}
@@ -239,7 +239,7 @@ func CheckToolPairs(messages []brain.ChatMessage) error {
 			}
 			delete(pending, msg.ToolCallID)
 		case brain.RoleUser:
-			if len(pending) > 0 && len(msg.Image) == 0 {
+			if len(pending) > 0 && len(msg.Images) == 0 {
 				return fmt.Errorf("第 %d 条（主人的话）之前，调用 %v 还没有结果", i, slices.Sorted(maps.Keys(pending)))
 			}
 		}

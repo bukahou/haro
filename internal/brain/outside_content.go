@@ -35,7 +35,7 @@ func (t ConversationTurn) SawOutsideContent() bool {
 	if t.OutsideSeen != OutsideUnknown {
 		return t.OutsideSeen == OutsideWasSeen
 	}
-	return slices.ContainsFunc(t.Messages, func(message ChatMessage) bool { return message.Role == RoleTool || message.Attachment != "" })
+	return slices.ContainsFunc(t.Messages, func(message ChatMessage) bool { return message.Role == RoleTool || len(message.Pictures()) > 0 })
 }
 
 // TurnGuard 记这一轮里决定「要不要先问主人」的几件事：模型看没看过别人写的内容，已经删掉、取消了几条，一下子动了几条。

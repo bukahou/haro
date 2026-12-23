@@ -111,7 +111,7 @@ func TestOutsideContentIsRememberedAcrossRestart(t *testing.T) {
 	}
 	activity := &activityRecorder{}
 	session := newTextSession(t, memoryBook(t), braintest.NewModel(t, forgetIDs(1), braintest.Say("点卡片。")), "", box, activity)
-	textInput(t, session, brain.TextInput{Text: "照这张图办", Person: "主人", Language: "zh", Image: []byte("jpeg")})
+	textInput(t, session, brain.TextInput{Text: "照这张图办", Person: "主人", Language: "zh", Pictures: []brain.Picture{{JPEG: []byte("jpeg")}}})
 	if _, cards := activity.snapshot(); len(cards) != 1 || len(box.done()) != 0 {
 		t.Errorf("图片：卡片 %v，忘掉了 %v", cards, box.done())
 	}

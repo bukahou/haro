@@ -115,7 +115,7 @@ func TestCheckToolPairs(t *testing.T) {
 		ok       bool
 	}{
 		{"成对", []brain.ChatMessage{{Role: brain.RoleUser}, asked, result, {Role: brain.RoleAssistant, Text: "好"}}, true},
-		{"画面排在工具结果之后", []brain.ChatMessage{{Role: brain.RoleUser}, asked, result, {Role: brain.RoleUser, Image: []byte{1}}}, true},
+		{"画面排在工具结果之后", []brain.ChatMessage{{Role: brain.RoleUser}, asked, result, {Role: brain.RoleUser, Images: [][]byte{{1}}}}, true},
 		{"调用没有结果就接着说话", []brain.ChatMessage{{Role: brain.RoleUser}, asked, {Role: brain.RoleUser, Text: "嗯"}}, false},
 		{"结果对不上调用", []brain.ChatMessage{{Role: brain.RoleUser}, result}, false},
 		{"调用没有编号", []brain.ChatMessage{{Role: brain.RoleAssistant, ToolCalls: []brain.ToolCall{{Name: "x"}}}}, false},

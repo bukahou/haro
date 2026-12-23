@@ -51,7 +51,7 @@ func TestOllamaStreamReplyLive(t *testing.T) {
 		var firstToken time.Duration
 		var answer strings.Builder
 		var usage *brain.ReplyUsage
-		input := brain.ChatMessage{Role: brain.RoleUser, Text: "你能看到我吗？我旁边有什么？", Image: image}
+		input := brain.ChatMessage{Role: brain.RoleUser, Text: "你能看到我吗？我旁边有什么？", Images: [][]byte{image}}
 		for delta, err := range model.StreamReply(ctx, brain.ChatRequest{Messages: append(history, input)}) {
 			if err != nil {
 				t.Fatal(err)

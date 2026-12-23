@@ -88,7 +88,7 @@ func TestExpertReportsSpokenAndDetails(t *testing.T) {
 		t.Fatalf("应交出两段结论：%+v %v", report, err)
 	}
 	first := model.requests[0]
-	if first[0].Role != brain.RoleSystem || !strings.Contains(first[1].Text, "这是什么？") || string(first[2].Image) != "jpeg" {
+	if first[0].Role != brain.RoleSystem || !strings.Contains(first[1].Text, "这是什么？") || firstImage(first[2]) != "jpeg" {
 		t.Errorf("专家应拿到提示词、主人的原话和画面：%+v", first)
 	}
 	if names := toolNames(model.specs[0]); !slices.Equal(names, []string{reportTool, searchTool}) || len(searches.queries) != 0 {
@@ -108,7 +108,7 @@ func TestExpertSearchesThenReports(t *testing.T) {
 	}
 	second := model.requests[1]
 	last := second[len(second)-1]
-	if last.Role != brain.RoleTool || !strings.Contains(last.Text, "Groovy M.2") || string(second[2].Image) != "jpeg" {
+	if last.Role != brain.RoleTool || !strings.Contains(last.Text, "Groovy M.2") || firstImage(second[2]) != "jpeg" {
 		t.Errorf("第二次请求应带着画面和搜索结果：%+v", second)
 	}
 }
@@ -125,7 +125,7 @@ func TestExpertGetsTheQuestion(t *testing.T) {
 	if !slices.ContainsFunc(first, func(m brain.ChatMessage) bool { return strings.HasSuffix(m.Text, asked.Question) }) {
 		t.Errorf("专家应拿到前台整理的问题：%+v", first)
 	}
-	if last := first[len(first)-1]; last.Text != brain.CameraFrameCaption || string(last.Image) != "jpeg" {
+	if last := first[len(first)-1]; last.Text != brain.CameraFrameCaption || firstImage(last) != "jpeg" {
 		t.Errorf("最后一条应是画面：%+v", last)
 	}
 }
@@ -409,4 +409,12 @@ func TestExpertRulesAreChecked(t *testing.T) {
 	if slices.Contains(toolNames(model.specs[0]), searchTool) {
 		t.Errorf("规则里没有 %s 时不应提供：%v", searchTool, toolNames(model.specs[0]))
 	}
+}
+
+// firstImage 是这条消息带的第一张图。
+func firstImage(message brain.ChatMessage) string {
+	if len(message.Images) == 0 {
+		return ""
+	}
+	return string(message.Images[0])
 }

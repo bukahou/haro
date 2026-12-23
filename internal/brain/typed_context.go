@@ -60,13 +60,16 @@ func EstimateTokens(text string) int {
 	return int(math.Ceil(tokens))
 }
 
-// estimatedTokens 估这一轮带给模型时大约多少 token（不再带给模型的工具结果不算）。
+// estimatedTokens 估这一轮带给模型时大约多少 token（不再带给模型的工具结果、图不算）。
 func (t ConversationTurn) estimatedTokens() int {
 	messages, tokens := t.Messages, 0
 	if t.ResultsWithheld {
 		messages, _ = withoutToolResults(messages, 0)
 	}
 	for _, message := range messages {
+		if t.PicturesWithheld {
+			message = withoutPictures(message)
+		}
 		tokens += EstimateMessageTokens(message)
 	}
 	return tokens
@@ -82,15 +85,17 @@ func (b *ConversationBook) EstimatedContext(person, thread string) (int, error) 
 		return 0, err
 	}
 	tokens := EstimateTokens(record.Summary)
-	for _, turn := range record.History {
-		tokens += turn.estimatedTokens()
+	for _, turns := range [][]ConversationTurn{record.Unsummarized, record.History} { // 还没压进摘要的也照常带着
+		for _, turn := range turns {
+			tokens += turn.estimatedTokens()
+		}
 	}
 	return tokens, nil
 }
 
-// EstimateMessageTokens 估一条消息的文字和工具调用大约多少 token（图片不算）。
+// EstimateMessageTokens 估一条消息（文字、图片、工具调用）大约多少 token。
 func EstimateMessageTokens(message ChatMessage) int {
-	tokens := messageOverheadTokens + EstimateTokens(message.Text)
+	tokens := messageOverheadTokens + EstimateTokens(message.Text) + estimatedPictureTokens(message)
 	for _, call := range message.ToolCalls {
 		arguments, _ := json.Marshal(call.Arguments)
 		tokens += messageOverheadTokens + EstimateTokens(call.Name) + EstimateTokens(string(arguments))

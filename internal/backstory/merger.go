@@ -106,8 +106,8 @@ func describe(kept, current []Entry, turns []conversationstore.FoundTurn) string
 		text.WriteString("\n")
 		for _, message := range turn.Messages {
 			switch {
-			case message.Role == brain.RoleUser && !message.Synthetic && message.Text != "":
-				text.WriteString("主人：" + shortened(message.Text) + "\n")
+			case message.Role == brain.RoleUser && !message.Synthetic && message.OwnerWords() != "":
+				text.WriteString("主人：" + shortened(message.OwnerWords()) + "\n")
 			case message.Role == brain.RoleAssistant && message.Text != "":
 				text.WriteString("haro：" + shortened(message.Text) + "\n")
 			}

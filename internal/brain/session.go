@@ -391,6 +391,7 @@ func (s *Session) tryEmit(event realtimeproto.ServerEvent) bool {
 // 历史里有没有别人写的内容。revising 是正在换的那一轮（见 Conversation.snapshot）。
 func (s *Session) historyWithInstructions(revising *revision) (messages []ChatMessage, summary string, outside bool) {
 	summary, history, outside := s.currentConversation().snapshot(revising)
+	s.parts.Conversations.showPictures(history)
 	if prompt := s.systemPrompt(summary); prompt != "" {
 		messages = append(messages, ChatMessage{Role: RoleSystem, Text: prompt})
 	}

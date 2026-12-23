@@ -43,26 +43,32 @@ var ErrUnsupported = errors.New("图片格式不认识或解不开（只收 JPEG
 // errTooCostly 是解码要占的内存超过 maxDecodedBytes（同时也是 ErrUnsupported）。
 var errTooCostly = errors.New("解码要占的内存太多")
 
-// Normalize 把上传的图片解码、缩到长边不超过 MaxSide、存成 JPEG，返回 JPEG 和宽高。
-func Normalize(data []byte) (encoded []byte, width, height int, err error) {
+// Picture 是整理好的一张图：缩过、存成 JPEG（不带照片自带的任何信息）。小票、账目、对话里的图都经 Normalize 走这一处。
+type Picture struct {
+	JPEG          []byte
+	Width, Height int
+}
+
+// Normalize 把上传的图片解码、缩到长边不超过 MaxSide、存成 JPEG。
+func Normalize(data []byte) (Picture, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		return Picture{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if config.Width <= 0 || config.Height <= 0 || config.Width*config.Height > maxPixels {
-		return nil, 0, 0, fmt.Errorf("%w: 尺寸 %dx%d 不行", ErrUnsupported, config.Width, config.Height)
+		return Picture{}, fmt.Errorf("%w: 尺寸 %dx%d 不行", ErrUnsupported, config.Width, config.Height)
 	}
 	if size := config.Width * config.Height * bytesPerPixel(data, format, config.ColorModel); size > maxDecodedBytes {
-		return nil, 0, 0, fmt.Errorf("%w: %w（要 %d MiB）", ErrUnsupported, errTooCostly, size>>20)
+		return Picture{}, fmt.Errorf("%w: %w（要 %d MiB）", ErrUnsupported, errTooCostly, size>>20)
 	}
 	decoding.Lock()
 	defer decoding.Unlock()
 	decoded, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		return Picture{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	bounds := decoded.Bounds()
-	width, height = bounds.Dx(), bounds.Dy()
+	width, height := bounds.Dx(), bounds.Dy()
 	if longest := max(width, height); longest > MaxSide {
 		width, height = max(1, width*MaxSide/longest), max(1, height*MaxSide/longest)
 		scaled := image.NewRGBA(image.Rect(0, 0, width, height))
@@ -71,9 +77,9 @@ func Normalize(data []byte) (encoded []byte, width, height int, err error) {
 	}
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, decoded, &jpeg.Options{Quality: jpegQuality}); err != nil {
-		return nil, 0, 0, fmt.Errorf("存成 JPEG: %w", err)
+		return Picture{}, fmt.Errorf("存成 JPEG: %w", err)
 	}
-	return out.Bytes(), width, height, nil
+	return Picture{JPEG: out.Bytes(), Width: decoded.Bounds().Dx(), Height: decoded.Bounds().Dy()}, nil
 }
 
 // Files 是存图片的目录（只有自己能读）。

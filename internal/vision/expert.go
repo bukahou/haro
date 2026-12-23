@@ -161,7 +161,7 @@ func (e *Expert) ExamineFrame(ctx context.Context, question brain.FrameQuestion)
 	if question.Question != "" {
 		messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: "助手要你看清的：" + question.Question})
 	}
-	messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: brain.CameraFrameCaption, Image: question.Frame})
+	messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: brain.CameraFrameCaption, Images: [][]byte{question.Frame}})
 	searches, promptTokens, outputTokens := 0, 0, 0
 	reminded := false
 	var tooLong *brain.FrameReport // 超了字数、已经请它压短的那份

@@ -287,10 +287,17 @@ func (s *Server) RevokeInvite(ctx context.Context, request appapi.RevokeInviteRe
 	return appapi.RevokeInvite204Response{}, nil
 }
 
-// UpdateAccount 实现 appapi.StrictServerInterface：定月上限（默认货币）。
+// UpdateAccount 实现 appapi.StrictServerInterface：定月上限（默认货币），或者去掉单独定的。
 func (s *Server) UpdateAccount(ctx context.Context, request appapi.UpdateAccountRequestObject) (appapi.UpdateAccountResponseObject, error) {
-	var limit money.Amount
-	if body := request.Body.MonthlyCap; body != nil {
+	var limit money.Amount // 零值 = 去掉单独定的：clear_monthly_cap，或者 monthly_cap 写 null（空的请求体按契约回 400，到不了这里）
+	clear, body := request.Body.ClearMonthlyCap, request.Body.MonthlyCap
+	switch {
+	case body != nil && deref(clear):
+		return s.invalid(ctx, fieldIssue{pointer: []string{"clear_monthly_cap"}, rule: "exclusive", values: map[string]string{"other": "monthly_cap"}}), nil
+	case body == nil && clear != nil && !*clear: // 只写了 false：什么都没要做
+		return s.invalid(ctx, fieldIssue{pointer: []string{"monthly_cap"}, rule: "required"}), nil
+	}
+	if body != nil {
 		parsed, err := money.ParseAmount(body.Amount, body.Currency)
 		if err != nil || parsed.Currency != s.opts.DefaultCurrency || parsed.Micros <= 0 {
 			return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed,

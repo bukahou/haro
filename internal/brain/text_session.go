@@ -16,11 +16,10 @@ var textItems atomic.Int64
 
 // TextInput 是打字会话收到的一句话。
 type TextInput struct {
-	Text       string
-	Person     string // 登录的账号本人（App 里登录过，等同声纹确认）
-	Language   string // App 的语言（固定的话按它选）
-	Image      []byte // 这句带的图片（JPEG）；nil = 没有。只交给这一轮的模型
-	Attachment string // 图片的附件编号（历史里记它）
+	Text     string
+	Person   string    // 登录的账号本人（App 里登录过，等同声纹确认）
+	Language string    // App 的语言（固定的话按它选）
+	Pictures []Picture // 这句带的图片，按顺序（最多 MaxPictures 张，由调用方核对）；只发图时 Text 可以是空的
 	// Lookup：这一句是接着某样东西问的（例如一个查完的调查）：先替模型调用一次这个只读的工具，结果和模型自己调用的一样记、一样用；
 	// 重新回答时照样先查。nil = 平常的一句
 	Lookup *ToolCall
@@ -55,7 +54,12 @@ func (s *Session) SubmitText(input TextInput) error {
 		if revising, err = s.prepareRevision(input.Person, *input.Revision); err != nil {
 			return err
 		}
-		text, input.Attachment = revising.previous.question()
+		var pictures []Attachment
+		if text, pictures = revising.previous.question(); len(input.Pictures) == 0 {
+			for _, picture := range pictures { // 没给图片本身：编号照样留在这一轮里
+				input.Pictures = append(input.Pictures, Picture{Attachment: picture})
+			}
+		}
 		input.Lookup = revising.previous.lookup()
 	}
 	tier := input.Tier
@@ -71,7 +75,7 @@ func (s *Session) SubmitText(input TextInput) error {
 		}
 	}
 	job := &transcriptionJob{item: fmt.Sprintf("text-%d", textItems.Add(1)), done: done, text: text, started: time.Now(),
-		speaker: input.Person, speakerChecked: true, language: input.Language, image: input.Image, attachment: input.Attachment,
+		speaker: input.Person, speakerChecked: true, language: input.Language, pictures: input.Pictures,
 		lookup: input.Lookup, decision: input.Decision, revision: revising, tier: tier}
 	s.mu.Lock()
 	defer s.mu.Unlock()

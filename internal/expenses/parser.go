@@ -96,7 +96,7 @@ func (p AgentParser) Parse(ctx context.Context, images [][]byte, categories []Ca
 	}
 	messages := []brain.ChatMessage{{Role: brain.RoleSystem, Text: p.Agent.Instructions}, {Role: brain.RoleUser, Text: request.String()}}
 	for i, image := range images {
-		messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: fmt.Sprintf("第 %d 张", i+1), Image: image})
+		messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: fmt.Sprintf("第 %d 张", i+1), Images: [][]byte{image}})
 	}
 	reply, err := brain.CollectReply(ctx, p.Agent.Model, brain.ChatRequest{Messages: messages, Tools: []brain.ToolSpec{saveSpec}})
 	if err != nil {

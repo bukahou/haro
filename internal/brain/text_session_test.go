@@ -1,6 +1,7 @@
 package brain_test
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -101,7 +102,7 @@ func TestTextSessionBriefingDeliveredWhenAnswered(t *testing.T) {
 	}
 }
 
-// 带图说一句：图片交给这一轮的模型；历史里只记附件编号，不记图片（之后的轮次不重发）。
+// 带图说一句：图片交给这一轮的模型；历史里只记附件编号，不记图片本身。
 func TestTextSessionImage(t *testing.T) {
 	store, err := conversationstore.OpenSQLite(t.Context(), "")
 	if err != nil {
@@ -113,7 +114,7 @@ func TestTextSessionImage(t *testing.T) {
 	session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Conversations: book, Thread: "t1", TextOnly: true},
 		brain.Options{MaxHistoryTurn: 6}, quiet)
 	t.Cleanup(func() { _ = session.Close() })
-	if err := session.SubmitText(brain.TextInput{Text: "这是什么猫", Person: "主人", Language: "zh", Image: []byte("jpeg"), Attachment: "a1"}); err != nil {
+	if err := session.SubmitText(brain.TextInput{Text: "这是什么猫", Person: "主人", Language: "zh", Pictures: []brain.Picture{{Attachment: brain.Attachment{ID: "a1"}, JPEG: []byte("jpeg")}}}); err != nil {
 		t.Fatal(err)
 	}
 	for event := range session.Events() {
@@ -121,12 +122,12 @@ func TestTextSessionImage(t *testing.T) {
 			break
 		}
 	}
-	if string(model.lastInput.Image) != "jpeg" {
-		t.Errorf("模型这一轮应看到图片：%q", model.lastInput.Image)
+	if string(bytes.Join(model.lastInput.Images, nil)) != "jpeg" {
+		t.Errorf("模型这一轮应看到图片：%q", model.lastInput.Images)
 	}
 	_ = session.Close()
 	record, _, _ := store.LoadConversation("主人", "t1")
-	if len(record.History) != 1 || record.History[0].Messages[0].Attachment != "a1" || record.History[0].Messages[0].Image != nil {
+	if len(record.History) != 1 || record.History[0].Messages[0].Attachment != "a1" || record.History[0].Messages[0].Images != nil {
 		t.Errorf("历史里记附件编号、不记图片：%+v", record.History)
 	}
 }

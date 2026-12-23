@@ -175,7 +175,7 @@ func TestAnthropicLiveStrongModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	look := []brain.ChatMessage{{Role: brain.RoleSystem, Text: "只用 report_color 工具回答，不要说话。"},
-		{Role: brain.RoleUser, Text: "这张图是什么颜色？"}, {Role: brain.RoleUser, Text: "这是摄像头当前画面。", Image: frame.Bytes()}}
+		{Role: brain.RoleUser, Text: "这张图是什么颜色？"}, {Role: brain.RoleUser, Text: "这是摄像头当前画面。", Images: [][]byte{frame.Bytes()}}}
 	_, calls, _ := liveRound(t, model, look, []brain.ToolSpec{colorReportTool(t)}, "带图片")
 	if len(calls) != 1 || calls[0].Arguments["color"] != "red" {
 		t.Errorf("应经 report_color 报告红色：%+v", calls)

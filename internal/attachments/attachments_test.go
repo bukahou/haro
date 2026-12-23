@@ -29,17 +29,17 @@ func pngOf(t *testing.T, width, height int) []byte {
 
 // PNG 转成 JPEG；长边超过上限的等比缩小，小的不放大；解不开的报 ErrUnsupported。
 func TestNormalize(t *testing.T) {
-	big, width, height, err := Normalize(pngOf(t, 3136, 1000))
-	if err != nil || width != MaxSide || height != 500 {
-		t.Fatalf("大图：%dx%d %v", width, height, err)
+	big, err := Normalize(pngOf(t, 3136, 1000))
+	if err != nil || big.Width != MaxSide || big.Height != 500 {
+		t.Fatalf("大图：%dx%d %v", big.Width, big.Height, err)
 	}
-	if _, err := jpeg.DecodeConfig(bytes.NewReader(big)); err != nil {
+	if _, err := jpeg.DecodeConfig(bytes.NewReader(big.JPEG)); err != nil {
 		t.Errorf("应存成 JPEG：%v", err)
 	}
-	if _, width, height, err := Normalize(pngOf(t, 200, 100)); err != nil || width != 200 || height != 100 {
-		t.Errorf("小图不放大：%dx%d %v", width, height, err)
+	if small, err := Normalize(pngOf(t, 200, 100)); err != nil || small.Width != 200 || small.Height != 100 {
+		t.Errorf("小图不放大：%dx%d %v", small.Width, small.Height, err)
 	}
-	if _, _, _, err := Normalize([]byte("不是图片")); !errors.Is(err, ErrUnsupported) {
+	if _, err := Normalize([]byte("不是图片")); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("解不开：%v", err)
 	}
 }
@@ -74,7 +74,7 @@ func TestNormalizeRefusesCostlyImages(t *testing.T) {
 		if _, _, err := image.DecodeConfig(bytes.NewReader(tc.data)); err != nil {
 			t.Fatalf("%s：头写得不对：%v", name, err)
 		}
-		_, _, _, err := Normalize(tc.data)
+		_, err := Normalize(tc.data)
 		if !errors.Is(err, ErrUnsupported) {
 			t.Errorf("%s：%v", name, err)
 		}

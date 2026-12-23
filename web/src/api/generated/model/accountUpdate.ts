@@ -20,14 +20,19 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.31.0
+ * OpenAPI spec version: 0.32.0
  */
 import type { Money } from './money';
 
+/**
+ * 定这个账号的月上限（monthly_cap），或者去掉单独定的（clear_monthly_cap 写 true）；要写一个，两个都写回 400
+ */
 export interface AccountUpdate {
   /**
      * 月上限（币种必须是服务端的默认货币，大于 0；可选的档位在 client-config 的 monthly_cap_options）；
-     * null = 不单独定，用默认的（ClientConfig.default_monthly_cap；0.31.0 之前是不设上限）
+     * null 和 clear_monthly_cap 写 true 一样
      */
-  monthly_cap: Money | null;
+  monthly_cap?: Money | null;
+  /** true = 不单独定，用默认的（ClientConfig.default_monthly_cap；0.32.0） */
+  clear_monthly_cap?: boolean;
 }

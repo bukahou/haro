@@ -249,7 +249,7 @@ func (look cameraLook) frameMessages() []ChatMessage {
 	if look.report != nil || len(look.frame) == 0 {
 		return nil
 	}
-	return []ChatMessage{{Role: RoleUser, Text: directViewNote, Image: look.frame}}
+	return []ChatMessage{{Role: RoleUser, Text: directViewNote, Images: [][]byte{look.frame}}}
 }
 
 // speakDirectly 判断专家那句能不能直接当这一轮的回答：这一轮只调用了看画面、专家单独交出了要说的话。

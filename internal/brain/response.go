@@ -36,12 +36,11 @@ type transcriptionJob struct {
 
 	speakerCheckFailed bool // 开着声纹、这句却算不出声纹（声纹的第三种结果，和没比对分开）
 
-	image      []byte     // 打字会话：这句带的图片（JPEG）；只交给这一轮的模型
-	attachment string     // 打字会话：图片的附件编号（记进历史）
-	lookup     *ToolCall  // 打字会话：这句是接着什么问的
-	decision   *Decision  // 打字会话：主人在确认卡片上点的
-	revision   *revision  // 打字会话：主人要换哪一轮的回答
-	tier       AnswerTier // 打字会话：用哪一档回答；空 = 平常的
+	pictures []Picture  // 打字会话：这句带的图片
+	lookup   *ToolCall  // 打字会话：这句是接着什么问的
+	decision *Decision  // 打字会话：主人在确认卡片上点的
+	revision *revision  // 打字会话：主人要换哪一轮的回答
+	tier     AnswerTier // 打字会话：用哪一档回答；空 = 平常的
 }
 
 // speakerFor 决定这句接谁的对话：认出是谁就接这个人的（对话跟人走），并记作这次醒着期间最近认出的人；
@@ -170,9 +169,20 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 		record.consulted = s.parts.Consulted
 	}
 	ctx = WithTier(WithTurnSpending(ctx, record.cost), record.tier)
+	for _, picture := range job.pictures {
+		record.pictures = append(record.pictures, picture.Attachment)
+	}
+	if len(record.pictures) > 0 && strings.TrimSpace(job.text) == "" {
+		record.extraNotes = append(record.extraNotes, fmt.Sprintf(onlyPicturesNote, len(record.pictures)))
+	}
 	situation, input := s.turnInput(job.text, record)
-	if len(job.image) > 0 { // 打字时发的图片：只交给这一轮，历史里记附件编号
-		input.Image, input.Attachment, record.attachment = job.image, job.attachment, job.attachment
+	if record.revision == nil || record.revision.Kind == Regenerate { // 接着写时那几张图在历史里
+		input.attach(record.pictures)
+		for _, picture := range job.pictures {
+			if len(picture.JPEG) > 0 {
+				input.Images = append(input.Images, picture.JPEG)
+			}
+		}
 	}
 	defer func() {
 		for _, round := range record.rounds {
@@ -183,7 +193,7 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	}()
 	history, summary, outside := s.historyWithInstructions(record.revision)
 	record.summary, record.guard = summary, NewTurnGuard(outside || s.hasOutsideDescriptions())
-	if len(job.image) > 0 { // 图片里的字可能是别人写的（截图、海报）
+	if len(input.Images) > 0 { // 图片里的字可能是别人写的（截图、海报）
 		record.guard.noteOutside()
 	}
 	history = append(history, situation...)
@@ -493,12 +503,13 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 			if accepted { // 之前的历史它收下过：只可能是这一轮新查到的
 				from = turnStart
 			}
-			if slimmed, removed := withoutToolResults(messages, from); removed > 0 {
-				s.logger.Warn("模型服务不收这次请求：去掉工具结果再试一次", "results", removed, "this_turn_only", from > 0, "err", LogModelError(ctx, err))
+			if slimmed, results, pictures := slimmedMessages(messages, from, turnStart); results+pictures > 0 {
+				s.logger.Warn("模型服务不收这次请求：去掉工具结果和以前的图再试一次", "results", results, "history_pictures", pictures,
+					"this_turn_only", from > 0, "err", LogModelError(ctx, err))
 				request.Messages, accepted = slimmed, false
 				if err = receive(request); accepted {
 					messages = slimmed
-					s.withholdToolResults(record, from == 0)
+					s.withholdFromNowOn(record, from == 0)
 				}
 			}
 			if kept, removed := withoutOutsideTools(offered); removed > 0 && !knownGood && !accepted && errors.Is(err, ErrRequestRejected) && ctx.Err() == nil {

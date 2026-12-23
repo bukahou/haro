@@ -249,14 +249,16 @@ const (
 	RoleTool      ChatRole = "tool"
 )
 
-// ChatMessage 是一条对话消息。Image 只在本轮输入里携带，历史里不保留图片。
-// json 标签：对话存盘用；历史里不放图片。
+// ChatMessage 是一条对话消息。json 标签：对话存盘用；图片本身不进历史，历史里是它们的编号（见 pictures.go）。
 type ChatMessage struct {
-	Role  ChatRole `json:"role"`
-	Text  string   `json:"text,omitempty"`
-	Image []byte   `json:"-"` // JPEG；nil 表示没有图片
-	// Attachment：user：主人在 App 里发的图片的编号（图片本身不存盘、之后的轮次不重发，和摄像头的画面一样；App 按编号取图）
-	Attachment string `json:"attachment,omitempty"`
+	Role ChatRole `json:"role"`
+	Text string   `json:"text,omitempty"`
+	// Images：user：这次请求带给模型看的图片（JPEG，按顺序）：主人发的、摄像头的画面、小票
+	Images [][]byte `json:"-"`
+	// Attachment、Attachments：user：主人在 App 里发的图片，用 Pictures 取。前者是第一张的编号，旧版程序只认得它；
+	// 后者是全部，旧版重写历史时会丢掉
+	Attachment  string       `json:"attachment,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
 	// Lookup：user：这一句是接着某样东西问的，先查了它（TextInput.Lookup）；重新回答时照样先查。不交给模型
 	Lookup     *ToolCall  `json:"lookup,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // assistant：这一轮模型要求调用的工具

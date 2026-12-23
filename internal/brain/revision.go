@@ -119,13 +119,13 @@ func regenerateBlock(turn ConversationTurn, awaiting func(actionID string) bool)
 }
 
 // question 是主人那一句和带的图片。
-func (t ConversationTurn) question() (text, attachment string) {
+func (t ConversationTurn) question() (text string, pictures []Attachment) {
 	for _, message := range t.Messages {
 		if message.Role == RoleUser && !message.Synthetic {
-			return message.Text, message.Attachment
+			return message.Text, message.Pictures()
 		}
 	}
-	return "", ""
+	return "", nil
 }
 
 // lookup 是主人那一句接着什么问的（TextInput.Lookup）；平常的一句是 nil。
@@ -225,8 +225,8 @@ func (c *Conversation) replaceTurn(open int64, previous, next ConversationTurn, 
 		c.mu.Unlock()
 		return &RevisionError{Block: BlockNotLast}
 	}
-	if !archive { // 接着写：答的时候可能刚记下这一轮的工具结果不再带（见 withholdToolResults），不拿开始时的那份盖掉
-		next.ResultsWithheld = c.history[last].ResultsWithheld
+	if !archive { // 接着写：答的时候可能刚记下这一轮的工具结果、图不再带（见 withholdToolResults），不拿开始时的那份盖掉
+		next.ResultsWithheld, next.PicturesWithheld = c.history[last].ResultsWithheld, c.history[last].PicturesWithheld
 	}
 	c.mu.Unlock()
 	record := c.record()

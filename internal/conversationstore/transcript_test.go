@@ -469,3 +469,58 @@ func TestRemergeMigration(t *testing.T) {
 		t.Errorf("退回旧版再升回来：要并 %v", seqs)
 	}
 }
+
+// 第 14 版的库升上来：每一轮原样在、图都还带着；记下不再带的存得住。退回旧版：库打得开，照旧整份存（不认识新的列）；
+// 再升回来也读得了，旧版存过的那些当成还带着。
+func TestPicturesMigration(t *testing.T) {
+	ctx := t.Context()
+	file := filepath.Join(t.TempDir(), "conversations.db")
+	asOldVersion := func(statement string) {
+		t.Helper()
+		db, err := sqliteschema.Open(ctx, file, migrationsBefore(t, "00015_pictures_withheld.sql"), sqliteschema.Options{ForeignKeys: true})
+		if err != nil {
+			t.Fatalf("旧版打不开：%v", err)
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("旧版写不了：%v", err)
+		}
+	}
+	const saveTurn = `DELETE FROM turns WHERE person = '主人';
+		INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, tier)
+			VALUES ('主人', '', 'history', 0, 1, 100, '[{"role":"user","text":"看","attachment":"a"}]', 'app', '', 'daily')`
+	asOldVersion(`INSERT INTO conversations (person, thread, turn_count, updated_at) VALUES ('主人', '', 1, 100);` + saveTurn)
+	open := func(use func(*SQLiteStore, *brain.ConversationRecord)) {
+		t.Helper()
+		store, err := OpenSQLite(ctx, file)
+		if err != nil {
+			t.Fatalf("升级：%v", err)
+		}
+		defer store.Close()
+		record, ok, err := store.LoadConversation("主人", brain.VoiceThread)
+		if err != nil || !ok || len(record.History) != 1 || len(record.History[0].Messages[0].Pictures()) != 1 {
+			t.Fatalf("升级后读到：%+v %v", record, err)
+		}
+		use(store, &record)
+	}
+	open(func(store *SQLiteStore, record *brain.ConversationRecord) {
+		if record.History[0].PicturesWithheld {
+			t.Error("旧库里的图应还带着")
+		}
+		record.History[0].PicturesWithheld = true
+		if err := store.SaveConversation(*record); err != nil {
+			t.Fatal(err)
+		}
+	})
+	open(func(_ *SQLiteStore, record *brain.ConversationRecord) {
+		if !record.History[0].PicturesWithheld {
+			t.Error("记下以后重新打开应还记着")
+		}
+	})
+	asOldVersion(saveTurn)
+	open(func(_ *SQLiteStore, record *brain.ConversationRecord) {
+		if record.History[0].PicturesWithheld {
+			t.Error("旧版整份存过以后当成还带着")
+		}
+	})
+}

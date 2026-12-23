@@ -126,8 +126,8 @@ func summarizeTurns(ctx context.Context, logger *slog.Logger, agent Agent, previ
 		transcript.WriteString(turnTimeLabel(turn.At) + "\n")
 		for _, message := range turn.Messages {
 			switch {
-			case message.Role == RoleUser && message.Text != "" && !message.Synthetic:
-				transcript.WriteString(summaryOwnerLabel + message.Text + "\n")
+			case message.Role == RoleUser && !message.Synthetic && message.OwnerWords() != "":
+				transcript.WriteString(summaryOwnerLabel + message.OwnerWords() + "\n")
 			case message.Role == RoleAssistant && message.Text != "":
 				transcript.WriteString(summaryAssistantLabel + message.Text + "\n")
 			}

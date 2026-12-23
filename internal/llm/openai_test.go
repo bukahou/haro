@@ -70,7 +70,7 @@ func TestOpenAIRequestShape(t *testing.T) {
 		{Role: brain.RoleAssistant, ToolCalls: []brain.ToolCall{{ID: "call_7", Name: "search_notes", Arguments: map[string]any{"query": "车"}}}},
 		{Role: brain.RoleTool, ToolName: "search_notes", ToolCallID: "call_7", Text: "B2"},
 		{Role: brain.RoleAssistant, Text: "在B2。"},
-		{Role: brain.RoleUser, Text: "你看到什么？", Image: []byte("jpeg")},
+		{Role: brain.RoleUser, Text: "你看到什么？", Images: [][]byte{[]byte("jpeg")}},
 	}
 	model := testOpenAIModel(server, OpenAIOptions{Model: "moonshotai.kimi-k2.5", APIKey: "k", ToolCallIDs: ToolCallIDsKimi})
 	if _, _, _, err := collect(t, model.StreamReply(context.Background(), brain.ChatRequest{Messages: messages})); err != nil {

@@ -46,11 +46,11 @@ func (s *Service) endParse(receipt Receipt) {
 func (s *Service) storeImages(images [][]byte) ([]string, error) {
 	encoded := make([][]byte, 0, len(images))
 	for i, data := range images {
-		jpeg, _, _, err := attachments.Normalize(data)
+		picture, err := attachments.Normalize(data)
 		if err != nil {
 			return nil, fmt.Errorf("第 %d 张图: %w", i+1, err)
 		}
-		encoded = append(encoded, jpeg)
+		encoded = append(encoded, picture.JPEG)
 	}
 	stored := make([]string, 0, len(encoded))
 	for _, jpeg := range encoded {

@@ -54,6 +54,8 @@ type ConversationTurn struct {
 	TerminalID string `json:"terminal_id,omitempty"`
 	// ResultsWithheld：这一轮的工具结果不再带给模型（带着它们的请求被模型服务拒收过，去掉就收了）。Messages 里照样留着全文
 	ResultsWithheld bool `json:"results_withheld,omitempty"`
+	// PicturesWithheld：这一轮主人发的图不再带给模型（历史里的图太多了，或者带着它们的请求被拒收过）。编号照样留着
+	PicturesWithheld bool `json:"pictures_withheld,omitempty"`
 	// OutsideSeen：模型在这一轮里看没看过别人写的内容（见 SawOutsideContent）
 	OutsideSeen OutsideSeen `json:"outside_seen,omitempty"`
 	// Ending：这一轮怎么结束的；空 = 不知道（开始记之前的、旧版写的）
@@ -101,6 +103,8 @@ type ConversationBook struct {
 	seqs   map[string]int // 人 → 发出去的最大编号（第一次用到时从存储读）
 
 	confirmations ConfirmationStore // 等主人确认的操作；默认只在内存里，见 KeepConfirmationsIn
+
+	pictures PictureFiles // 历史里的图从哪取（ShowPicturesFrom）；nil = 不带，只写明有几张
 
 	summaryAgent *Agent // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
 	typedSummary *Agent // 写打字对话的摘要的代理（SummarizeTypedWith）；nil = 用上面那个
@@ -322,7 +326,7 @@ type Conversation struct {
 	lastUsed time.Time // 最近一次用完的时间；ConversationBook.mu 管着
 
 	mu            sync.Mutex
-	history       []ConversationTurn         // 每一轮：说话的时间 + 用户的话、工具往来、最终回答（不含图片）
+	history       []ConversationTurn         // 每一轮：说话的时间 + 用户的话（图片只记编号）、工具往来、最终回答
 	persona       *Persona                   // 当前性格（没有性格档案时为 nil）
 	proposedTurns map[string]int64           // 这个进程里提出的要确认的操作（编号 → 在第几轮）
 	actionCount   int                        // 待确认操作编到第几个了
@@ -344,7 +348,7 @@ func (c *Conversation) Person() string { return c.person }
 func (c *Conversation) Thread() string { return c.thread }
 
 // record 取一份写盘用的快照。轮次和消息都复制一份：写盘在锁外进行，期间这份对话还会被改（被打断时改回答文字），
-// 快照不能和它共用底层数组。消息里的 ToolCalls、Image 只会整体替换、不会原地改，不必再往下复制。
+// 快照不能和它共用底层数组。消息里的 ToolCalls、Attachments 只会整体替换、不会原地改，不必再往下复制。
 func (c *Conversation) record() ConversationRecord {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -382,10 +386,11 @@ func (c *Conversation) messages() []ChatMessage {
 
 // snapshot 一次取出滚动摘要和窗口里的历史：分两次取的话，后台的摘要恰好在中间写完，那几轮两边都没有。
 // outside 是这些历史里有没有哪一轮看过别人写的内容。revising 是正在换的那一轮（nil = 没有）：重新回答时不带它，
-// 接着写时带到断开的地方（不带系统补的那句说明）。
+// 接着写时带到断开的地方（不带系统补的那句说明）。图片只有编号，由 ConversationBook.showPictures 读出来（不在持有锁时读文件）。
 func (c *Conversation) snapshot(revising *revision) (summary string, messages []ChatMessage, outside bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.limitPicturesLocked()
 	for _, turns := range [][]ConversationTurn{c.unsummarized, c.history} { // 还没压进摘要的，先照常带着
 		for _, turn := range turns {
 			carried := turn.Messages
@@ -399,7 +404,12 @@ func (c *Conversation) snapshot(revising *revision) (summary string, messages []
 			if turn.ResultsWithheld {
 				carried, _ = withoutToolResults(carried, 0)
 			}
-			messages = append(messages, carried...)
+			for _, message := range carried {
+				if turn.PicturesWithheld {
+					message = withoutPictures(message)
+				}
+				messages = append(messages, message)
+			}
 			outside = outside || turn.SawOutsideContent()
 		}
 	}

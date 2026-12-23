@@ -256,8 +256,9 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 	versions := turn.Versions
 	reply.Versions = &versions
 	var said []string
+	attached := []string{}
 	for _, message := range turn.Messages {
-		if message.Role == brain.RoleUser && !message.Synthetic && message.Text != "" {
+		if message.Role == brain.RoleUser && !message.Synthetic && (message.Text != "" || len(message.Pictures()) > 0) { // 只发了图的是空字符串
 			said = append(said, message.Text)
 		}
 	}
@@ -267,10 +268,13 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 		reply.Said = &text
 	}
 	for _, message := range turn.Messages {
-		if message.Role == brain.RoleUser && message.Attachment != "" {
-			attachment := message.Attachment
-			reply.Attachment = &attachment
+		for _, picture := range message.Pictures() {
+			attached = append(attached, picture.ID)
 		}
+	}
+	reply.Attachments = &attached
+	if len(attached) > 0 {
+		reply.Attachment = &attached[0]
 	}
 	reply.Ending, reply.EndingNote = w.ending(turn.Ending)
 	reply.Tier, reply.TierLabel = w.server.tierLabels(w.changes.language, turn.Tier)
@@ -434,16 +438,17 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			values: map[string]string{"limit": strconv.Itoa(maxMessageRunes)}}}))
 		return
 	}
-	if err != nil || strings.TrimSpace(message.Text) == "" {
+	attached, invalid := attachmentsOf(message)
+	if invalid != nil {
+		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{*invalid}))
+		return
+	}
+	if err != nil || strings.TrimSpace(message.Text) == "" && len(attached) == 0 {
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "text"})
 		return
 	}
 	speaker := speakerOf(account)
 	language := languageFrom(r.Context())
-	attachment := ""
-	if message.Attachment != nil {
-		attachment = *message.Attachment
-	}
 	lookup, denied := s.askedResearch(r.Context(), account.OwnerPerson, message.ResearchTaskId)
 	if denied != nil {
 		_ = denied.write(w)
@@ -455,9 +460,13 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	turn, err := s.opts.Chat.Send(r.Context(), speaker, threadOf(r.PathValue("conversationId")),
-		chat.Message{Text: message.Text, Attachment: attachment, Lookup: lookup, Tier: tier}, language)
+		chat.Message{Text: message.Text, Attachments: attached, Lookup: lookup, Tier: tier}, language)
+	var missing *chat.AttachmentError
 	switch {
-	case errors.Is(err, chat.ErrAttachmentNotFound), errors.Is(err, chat.ErrNoImages):
+	case errors.As(err, &missing):
+		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{attachmentIssue(message, missing)}))
+		return
+	case errors.Is(err, chat.ErrNoImages):
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "attachment"})
 		return
 	case errors.Is(err, chat.ErrNotFound):
@@ -476,6 +485,35 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.streamTurn(w, r, turn, eventWriter{server: s, person: account.OwnerPerson, thread: threadOf(r.PathValue("conversationId")), blocks: streamBlocks(r)})
+}
+
+// attachmentsOf 是这一句带的图片（两个都写时只看 attachments）；太多、有重复的时 invalid 写明哪里不对。
+func attachmentsOf(message appapi.MessageSend) (attached []string, invalid *fieldIssue) {
+	attached = deref(message.Attachments)
+	if len(attached) == 0 && deref(message.Attachment) != "" {
+		attached = []string{*message.Attachment}
+	}
+	if len(attached) > brain.MaxPictures {
+		return nil, &fieldIssue{pointer: []string{"attachments"}, rule: "too_many_images", values: map[string]string{"limit": strconv.Itoa(brain.MaxPictures)}}
+	}
+	for i, id := range attached {
+		if slices.Contains(attached[:i], id) {
+			return nil, &fieldIssue{pointer: []string{"attachments", strconv.Itoa(i)}, rule: "repeated_image"}
+		}
+	}
+	return attached, nil
+}
+
+// attachmentIssue 是这一句带的图片里有一张不行：指到请求里的那一项，说明按为什么不行写。
+func attachmentIssue(message appapi.MessageSend, missing *chat.AttachmentError) fieldIssue {
+	issue := fieldIssue{pointer: []string{"attachment"}, rule: "unknown_image"}
+	if len(deref(message.Attachments)) > 0 {
+		issue.pointer = []string{"attachments", strconv.Itoa(missing.Index)}
+	}
+	if errors.Is(missing, chat.ErrAttachmentGone) {
+		issue.rule = "image_gone"
+	}
+	return issue
 }
 
 // decideConfirmation 是主人在确认卡片上点了确认 / 取消：开一轮（先确认或作废，再由 haro 说结果），回答同样以事件流写回去。

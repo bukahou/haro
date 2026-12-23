@@ -29,19 +29,19 @@ func TestTurnsRecordOutsideContent(t *testing.T) {
 	store := openTestConversations(t)
 	book := brain.NewConversationBook(store, brain.Options{}, quiet)
 	for _, c := range []struct {
-		label string
-		reply braintest.Reply
-		image []byte
-		want  brain.OutsideSeen
+		label    string
+		reply    braintest.Reply
+		pictures []brain.Picture
+		want     brain.OutsideSeen
 	}{
 		{"读网页", braintest.Call("read_page", nil), nil, brain.OutsideWasSeen},
 		{"日程里有别人的邀请", braintest.Call("list_events", map[string]any{"invited": true}), nil, brain.OutsideWasSeen},
 		{"都是自己的日程", braintest.Call("list_events", nil), nil, brain.OutsideNotSeen},
 		{"看记下的事", braintest.Call("list_notes", nil), nil, brain.OutsideNotSeen},
-		{"图片", braintest.Call("list_notes", nil), []byte("jpeg"), brain.OutsideWasSeen},
+		{"图片", braintest.Call("list_notes", nil), []brain.Picture{{JPEG: []byte("jpeg")}}, brain.OutsideWasSeen},
 	} {
 		session := newTextSession(t, book, braintest.NewModel(t, c.reply, braintest.Say("好。")), "", outsideToolbox{}, nil)
-		textInput(t, session, brain.TextInput{Text: c.label, Person: "主人", Language: "zh", Image: c.image})
+		textInput(t, session, brain.TextInput{Text: c.label, Person: "主人", Language: "zh", Pictures: c.pictures})
 		record, _, err := store.LoadConversation("主人", "")
 		if err != nil {
 			t.Fatal(err)

@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.31.0
+  version: 0.32.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -3640,15 +3640,19 @@ components:
             $ref: '#/components/schemas/ExpenseGroup'
     AccountUpdate:
       type: object
-      required: [monthly_cap]
+      description: 定这个账号的月上限（monthly_cap），或者去掉单独定的（clear_monthly_cap 写 true）；要写一个，两个都写回 400
+      minProperties: 1
       properties:
         monthly_cap:
           description: |
             月上限（币种必须是服务端的默认货币，大于 0；可选的档位在 client-config 的 monthly_cap_options）；
-            null = 不单独定，用默认的（ClientConfig.default_monthly_cap；0.31.0 之前是不设上限）
+            null 和 clear_monthly_cap 写 true 一样
           nullable: true
           allOf:
             - $ref: '#/components/schemas/Money'
+        clear_monthly_cap:
+          type: boolean
+          description: true = 不单独定，用默认的（ClientConfig.default_monthly_cap；0.32.0）
     InviteStatus:
       type: string
       description: unused = 还没用；used = 用过了（used_by_name 是谁）；expired = 过期了；revoked = 撤销了
@@ -3822,6 +3826,9 @@ components:
         todo_notes_max_chars:
           type: integer
           description: 要办的备注最多几个字
+        message_max_attachments:
+          type: integer
+          description: 打字一句最多带几张图片（MessageSend.attachments，0.32.0）
         research_condition_max_chars:
           type: integer
           description: 给调查补的一句条件最多几个字（addResearchCondition，0.29.0）
@@ -4695,11 +4702,16 @@ components:
         said:
           type: string
           nullable: true
-          description: 主人说的（这一轮没有主人的话时为 null，例如 haro 到点自己开口的提醒）
+          description: 主人说的（这一轮没有主人的话时为 null，例如 haro 到点自己开口的提醒；只发了图、没写字时是空字符串）
         attachment:
           type: string
           nullable: true
-          description: 主人这句带的图片（attachment_id，用 /attachments/{attachmentId} 取）
+          description: 主人这句带的第一张图片（attachment_id，用 /attachments/{attachmentId} 取）；全部的见 attachments
+        attachments:
+          type: array
+          description: 主人这句带的全部图片，按顺序（attachment_id，0.32.0）；没带图时是空的
+          items:
+            type: string
         via:
           type: string
           nullable: true
@@ -5207,13 +5219,21 @@ components:
       properties:
         text:
           type: string
-          minLength: 1
           maxLength: 30000
+          description: 主人打的字。带了图片时可以是空字符串（只发图，0.32.0）；没带图时空的、只有空白的回 400
         attachment:
           type: string
           nullable: true
           maxLength: 64
-          description: 这一句带的图片（先在这条对话里上传拿到的 attachment_id；先只收一张）
+          description: 这一句带的一张图片（先在这条对话里上传拿到的 attachment_id）。几张图用 attachments；两个都写时只看 attachments
+        attachments:
+          type: array
+          description: |
+            这一句带的几张图片，按顺序（0.32.0）：每张先用 uploadAttachment 在这条对话里传，这里写拿到的 attachment_id。
+            最多 limits.message_max_attachments 张、不能重复。有一张不行整句都不发，回 400，`errors` 的 `pointer` 指到是第几张（例如 `#/attachments/2`），`detail` 直接显示
+          items:
+            type: string
+            maxLength: 64
         research_task_id:
           type: integer
           format: int64
