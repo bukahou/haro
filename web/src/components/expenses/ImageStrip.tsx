@@ -36,7 +36,7 @@ function StripItem({
     <figure className="m-0">
       <div className="receipt-img">
         <BlobImage load={loader} alt="" className="fill" />
-        <button type="button" className="open" onClick={onOpen} aria-label={t("open", { name: t("alt", { n: index + 1, count }) })} />
+        <button type="button" className="open-photo" onClick={onOpen} aria-label={t("open", { name: t("alt", { n: index + 1, count }) })} />
       </div>
       <figcaption className="between mt-1">
         <span className="cap num">{t("position", { n: index + 1, count })}</span>

@@ -20,7 +20,7 @@ function Grid({ photos, over }: { photos: Photo[]; over?: (index: number) => Rea
       {photos.map((photo, index) => (
         <div key={photo.key} className="cell">
           <BlobImage load={photo.load} alt="" className="fill" />
-          <button type="button" className="open" onClick={() => openPhotos(photos, index)} aria-label={t("open", { name: photo.alt })} />
+          <button type="button" className="open-photo" onClick={() => openPhotos(photos, index)} aria-label={t("open", { name: photo.alt })} />
           {over?.(index)}
         </div>
       ))}

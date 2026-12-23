@@ -58,7 +58,7 @@ export function PictureTray({ tray, onEmptied }: { tray: string; onEmptied: () =
           <li key={picture.key}>
             <div className={picture.trouble === null ? "cell" : "cell failed"}>
               <BlobImage load={localLoader(picture.file)} alt="" className="fill" />
-              <button type="button" className="open" onClick={() => openPhotos(photos, index)} aria-label={t("open", { name: nth(index) })} />
+              <button type="button" className="open-photo" onClick={() => openPhotos(photos, index)} aria-label={t("open", { name: nth(index) })} />
               <UploadMark picture={picture} />
               {picture.trouble !== null && (
                 <button type="button" className="again" onClick={() => retry(picture.key)} aria-label={t("retryNth", { name: nth(index) })} title={t("retry")}>

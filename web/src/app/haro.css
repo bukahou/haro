@@ -257,13 +257,13 @@ textarea.input { min-height: 140px; resize: vertical; line-height: 1.6; }
 .thread-head .title { font-size: 17px; font-weight: 600; flex: 1; min-width: 0; }
 .msgs { flex: 1; overflow-y: auto; padding: 20px 20px 12px; display: flex; flex-direction: column; gap: 14px; }
 .msgs-inner { max-width: 760px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-/* 图片：格子（.fill 占满）、盖在上面点开看大图的一层（.open） */
+/* 图片：格子（.fill 占满）、盖在上面点开看大图的一层（.open-photo） */
 .blob-image { display: flex; align-items: center; justify-content: center; color: var(--muted); }
 .blob-image.fill { position: absolute; inset: 0; }
 .blob-image.fill img { width: 100%; height: 100%; object-fit: cover; }
 .blob-image .reload { position: relative; z-index: 1; min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; border: 0; background: none; color: inherit; cursor: pointer; }
-.open { position: absolute; inset: 0; border: 0; background: none; border-radius: inherit; cursor: zoom-in; }
-.open:focus-visible, .cell button:focus-visible { outline: 3px solid var(--accent-ink); outline-offset: -3px; }
+.open-photo { position: absolute; inset: 0; border: 0; background: none; border-radius: inherit; cursor: zoom-in; }
+.open-photo:focus-visible, .cell button:focus-visible { outline: 3px solid var(--accent-ink); outline-offset: -3px; }
 .cell { position: relative; aspect-ratio: 1; border-radius: 14px; background: var(--fill); overflow: hidden; }
 /* 一句带的几张图：一张一大格，两张、四张两列，三张一排，五张上二下三 */
 .me-pics { align-self: flex-end; display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; width: min(100%, 330px); }
