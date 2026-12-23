@@ -143,6 +143,7 @@ const DefaultWarnRatio = 0.8
 type Limits struct {
 	Currency           string       // 默认货币（ISO 4217）：上限、念给主人的金额都用它
 	ResearchDaily      money.Amount // 后台调查每天最多花多少
+	WatchDaily         money.Amount // 盯着的每天最多花多少
 	Monthly            money.Amount // 每月总费用上限：大模型 + 搜索，不分用途合计
 	SearchDailyCredits int          // 搜索积分每天最多用多少（默认封在 Tavily 免费额度内：每月 1,000 ≈ 每天 30）
 	// HardMonthly 是难题那一档每月最多花多少（算在 Monthly 里；口头提高月上限不提高它）；0 = 没有这一档
@@ -298,13 +299,23 @@ func (g *Guard) inDefault(sum money.Sum) (money.Amount, error) {
 
 // AllowResearch 判断今天还能不能派后台调查（以及调查进行中每一轮之前再判一次）。
 func (g *Guard) AllowResearch(ctx context.Context) error {
+	return g.allowDaily(ctx, PurposeResearch, g.limits.ResearchDaily, brain.PhraseOverResearchDaily, "今天的调查已经花了约 %s（上限 %s），明天再查吧。")
+}
+
+// AllowWatch 判断今天还能不能为盯着的问模型（每次问之前判一次）。
+func (g *Guard) AllowWatch(ctx context.Context) error {
+	return g.allowDaily(ctx, PurposeWatch, g.limits.WatchDaily, brain.PhraseOverWatchDaily, "今天盯着的已经花了约 %s（上限 %s），明天再看吧。")
+}
+
+// allowDaily 看月度上限和 purpose 今天的上限（所有账号一起；0 = 不限）。phrase 是到了以后念给主人的那句，message 是给日志、模型的（{花了多少} {上限}）。
+func (g *Guard) allowDaily(ctx context.Context, purpose Purpose, limit money.Amount, phrase, message string) error {
 	if err := g.allowMonthly(ctx); err != nil {
 		return err
 	}
-	if g.limits.ResearchDaily.Micros <= 0 {
+	if limit.Micros <= 0 {
 		return nil
 	}
-	totals, err := g.spentSince(ctx, g.startOfDay(), PurposeResearch)
+	totals, err := g.spentSince(ctx, g.startOfDay(), purpose)
 	if err != nil {
 		return err
 	}
@@ -312,19 +323,21 @@ func (g *Guard) AllowResearch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if spent.Micros >= g.limits.ResearchDaily.Micros {
-		return overBudget(brain.PhraseOverResearchDaily, "spent", spent.Rounded(), g.limits.ResearchDaily.Rounded(), g.limits.Currency,
-			"今天的调查已经花了约 %s（上限 %s），明天再查吧。", spent, g.limits.ResearchDaily)
+	if spent.Micros >= limit.Micros {
+		return overBudget(phrase, "spent", spent.Rounded(), limit.Rounded(), g.limits.Currency, message, spent, limit)
 	}
 	return nil
 }
+
+// searchPurposes 是用搜索积分的几种用途：每天的次数合在一起算。
+var searchPurposes = []Purpose{PurposeSearch, PurposeResearch, PurposeWatch}
 
 // AllowSearch 判断今天还能不能再用 credits 个搜索积分。
 func (g *Guard) AllowSearch(ctx context.Context, credits int) error {
 	if g.limits.SearchDailyCredits <= 0 {
 		return nil
 	}
-	used, err := g.spentSince(ctx, g.startOfDay(), PurposeSearch, PurposeResearch)
+	used, err := g.spentSince(ctx, g.startOfDay(), searchPurposes...)
 	if err != nil {
 		return err
 	}
@@ -513,7 +526,7 @@ func (g *Guard) globalMonth(ctx context.Context) (spent, limit money.Amount, err
 	return spent, limit, err
 }
 
-// SearchMeter 按用途给搜索查额度、记账（实现 tools.SearchMeter、research.Meter）：快查用 PurposeSearch，后台调查用 PurposeResearch。
+// SearchMeter 按用途给搜索查额度、记账（实现 tools.SearchMeter、research.Meter）：快查用 PurposeSearch，后台调查用 PurposeResearch，盯话题用 PurposeWatch。
 type SearchMeter struct {
 	guard   *Guard
 	ledger  Ledger
@@ -527,10 +540,11 @@ func NewSearchMeter(guard *Guard, ledger Ledger, pricing Pricing, purpose Purpos
 	return &SearchMeter{guard: guard, ledger: ledger, pricing: pricing, purpose: purpose, item: item}
 }
 
-// AllowSearch 查搜索积分的每日额度；后台调查还要查调查的每日额度。
+// AllowSearch 查搜索积分的每日额度；后台调查、盯着的还要先查自己的每日上限（免费的次数用完、改用按钱算的之前也要过它）。
 func (m *SearchMeter) AllowSearch(ctx context.Context, credits int) error {
-	if m.purpose == PurposeResearch {
-		if err := m.guard.AllowResearch(ctx); err != nil {
+	daily := map[Purpose]func(context.Context) error{PurposeResearch: m.guard.AllowResearch, PurposeWatch: m.guard.AllowWatch}[m.purpose]
+	if daily != nil {
+		if err := daily(ctx); err != nil {
 			return err
 		}
 	}

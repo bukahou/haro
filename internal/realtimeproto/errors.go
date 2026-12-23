@@ -22,10 +22,11 @@ const (
 	CodeUnsupportedProtocolVersion ErrorCode = "unsupported_protocol_version" // 握手时报的协议版本不受支持
 	CodeTooManySessions            ErrorCode = "too_many_sessions"            // 对端同时进行的会话到了上限：过一会儿再试
 	CodeServerError                ErrorCode = "server_error"                 // 服务端自己的问题
-	CodeInvalidCredential          ErrorCode = "invalid_credential"           // 握手带的设备凭证无效（多半是在 App 里移除了这台终端）：重新配对
+	CodeInvalidCredential          ErrorCode = "invalid_credential"           // 握手带的设备凭证无效（多半是在 App 里移除了这台终端），或者入口要凭证而没带：配对
 	CodeRegistrationNotFound       ErrorCode = "registration_not_found"       // 登记的轮询凭据不认得（已经取走凭证、或太久没来问被清掉了）：重新登记
 	CodeRateLimited                ErrorCode = "rate_limited"                 // 请求太频繁：过一会儿再试
 	CodeInviteInvalid              ErrorCode = "invite_invalid"               // 登记带的邀请码不对、过期了、用过了或者撤销了
+	CodeVoiceprintUnlike           ErrorCode = "voiceprint_unlike"            // 登记声纹的几句互相不像：什么都没存，重读 HTTPErrorDetail.Reread 里的几句再来
 )
 
 // errorType 是 Realtime 错误事件里的 error.type：请求有问题，还是服务端自己的问题。
@@ -78,6 +79,9 @@ var ErrIncompatibleProtocol = errors.New("协议版本和对端不兼容")
 // ErrInvalidCredential 表示终端带的设备凭证被拒了（多半是在 App 里移除了这台终端）：重连没用，要重新配对（haro -pair）。
 var ErrInvalidCredential = errors.New("设备凭证被服务端拒绝")
 
+// ErrNotPaired 表示这台终端还没配对，而服务端只收配对过的（也是 ErrInvalidCredential：重连没用，要配对）。
+var ErrNotPaired = fmt.Errorf("%w：这台终端还没配对", ErrInvalidCredential)
+
 // HTTPError 是 HTTP 接口出错时的响应体，形状同 Realtime 错误事件里的 error。
 type HTTPError struct {
 	Error HTTPErrorDetail `json:"error"`
@@ -90,6 +94,8 @@ type HTTPErrorDetail struct {
 	Message string    `json:"message"`        // 给人看的说明
 	// SupportedProtocols 是服务端支持的协议版本（握手时版本不合被拒才带）。
 	SupportedProtocols []string `json:"supported_protocols,omitempty"`
+	// Reread 是登记声纹时要重读的几句（从 1 数起；CodeVoiceprintUnlike 才带）。
+	Reread []int `json:"reread,omitempty"`
 }
 
 // NewHTTPError 按 HTTP 状态码构造出错的响应体：5xx 是服务端自己的问题，其余是请求的问题。

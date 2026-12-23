@@ -114,6 +114,28 @@ func TestToolTableInDocsMatchesCode(t *testing.T) {
 	}
 }
 
+// 每个工具在对话里显示的名字，三种语言都配了：没配的只显示笼统的「用工具」。
+func TestEveryToolHasLabel(t *testing.T) {
+	phrases, err := brain.LoadPhrases("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := brain.SessionToolNames()
+	for _, spec := range fullTooling(t).toolbox.Specs() {
+		names = append(names, spec.Name)
+	}
+	if !slices.Contains(names, tools.WatchForTool) || !slices.Contains(names, tools.WebSearchTool) || len(phrases.Languages) < 3 {
+		t.Fatalf("检查装置没生效：%v，%d 种语言", names, len(phrases.Languages))
+	}
+	for language, texts := range phrases.Languages {
+		for _, name := range names {
+			if texts[brain.ToolLabelKey(name)] == "" {
+				t.Errorf("phrases.json 里 %s 没写工具 %s 的名字（%s）", language, name, brain.ToolLabelKey(name))
+			}
+		}
+	}
+}
+
 // 节假日（HARO_HOLIDAYS）不是工具：关掉工具时照样接上一份说明；不支持的国家代码起不来，报错写明变量名。
 func TestHolidaysBriefing(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -160,7 +182,8 @@ func TestToolsMarkOutsideContent(t *testing.T) {
 		research.StatusTool: brain.OutsideAlways, tools.ListCalendarTool: brain.OutsideSometimes, tools.AddCalendarEventTool: brain.OutsideSometimes,
 		tools.UpdateCalendarEventTool: brain.OutsideSometimes, tools.RecallTool: brain.OutsideSometimes, tools.ListRemindersTool: brain.OutsideSometimes,
 		tools.FindExpensesTool: brain.OutsideSometimes, tools.ListChangesTool: brain.OutsideSometimes,
-		tools.ListTodosTool: brain.OutsideSometimes}
+		tools.ListTodosTool: brain.OutsideSometimes, tools.WatchForTool: brain.OutsideSometimes, tools.ListWatchesTool: brain.OutsideSometimes, // 网页上看到的字
+		tools.ChangeWatchTool: brain.OutsideSometimes}
 	for _, spec := range fullTooling(t).toolbox.Specs() {
 		if spec.Outside != want[spec.Name] {
 			t.Errorf("%s 标的是 %q，应是 %q", spec.Name, spec.Outside, want[spec.Name])

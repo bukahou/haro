@@ -45,6 +45,9 @@ type ASRSettings struct {
 	// 唤醒词只有 1 秒多，声纹算不稳（真机：同一人同一位置，整句 0.73、唤醒词 0.25–0.38）：唤醒用低一些的门槛。
 	// 过了就算认出是谁：这次醒着的话（追问、打断、确认）都算他，不再每句比对（短句、打断句的分数天生偏低）
 	WakeSpeakerThreshold float64 `env:"HARO_WAKE_SPEAKER_THRESHOLD" envDefault:"0.2"`
+	// 登记声纹时几句两两比，相似度低于这个值的那一句要重读：都够了才存，原来的声纹不动。0 = 不核对
+	// （来历：真机上同一个人的短句常在 0.5 上下，按 0.6 会把好的也退回；先取 0.4，按真机的分数再调）
+	EnrollmentMinSimilarity float64 `env:"HARO_ENROLLMENT_MIN_SIMILARITY" envDefault:"0.4"`
 }
 
 // LoadASRSettings 读取并校验 haro-asr 的配置。
@@ -66,7 +69,7 @@ func (s ASRSettings) validate() error {
 		return fmt.Errorf("设了 HARO_SPEAKER_MODEL 就要设 HARO_VOICEPRINTS_DIR（登记的声纹放在哪）")
 	}
 	for name, threshold := range map[string]float64{"HARO_KWS_THRESHOLD": s.KWSThreshold, "HARO_SPEAKER_THRESHOLD": s.SpeakerThreshold,
-		"HARO_WAKE_SPEAKER_THRESHOLD": s.WakeSpeakerThreshold} {
+		"HARO_WAKE_SPEAKER_THRESHOLD": s.WakeSpeakerThreshold, "HARO_ENROLLMENT_MIN_SIMILARITY": s.EnrollmentMinSimilarity} {
 		if threshold < 0 || threshold > 1 {
 			return fmt.Errorf("%s 要在 0–1 之间，现在是 %v", name, threshold)
 		}

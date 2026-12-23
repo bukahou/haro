@@ -93,7 +93,11 @@ func Dial(ctx context.Context, opts DialOptions, logger *slog.Logger) (*Client, 
 	conn, response, err := websocket.Dial(ctx, address, options)
 	if err != nil {
 		if rejection, ok := handshakeRejection(response, http.StatusUnauthorized, realtimeproto.CodeInvalidCredential); ok {
-			return nil, fmt.Errorf("%w：%s", realtimeproto.ErrInvalidCredential, rejection.Message)
+			reason := realtimeproto.ErrInvalidCredential
+			if opts.Credential == "" {
+				reason = realtimeproto.ErrNotPaired
+			}
+			return nil, fmt.Errorf("%w：%s", reason, rejection.Message)
 		}
 		if rejection, ok := protocolRejection(response); ok {
 			return nil, fmt.Errorf("%w：%s（服务端支持 %s）", realtimeproto.ErrIncompatibleProtocol, rejection.Message,

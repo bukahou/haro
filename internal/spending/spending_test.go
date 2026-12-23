@@ -8,6 +8,7 @@ import (
 	"iter"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -136,12 +137,59 @@ func TestGuardLimits(t *testing.T) {
 	}
 }
 
+// 盯着的单独一类：到了每天的上限只停它，不动调查和聊天；第二天自己又行；花的钱照样算在每月的里面，每月的到了它也停。
+func TestWatchDailyCap(t *testing.T) {
+	ctx, now := context.Background(), time.Date(2026, 12, 23, 20, 0, 0, 0, time.Local)
+	ledger := openTestLedger(t)
+	guard := NewGuard(ledger, Limits{Currency: "JPY", ResearchDaily: jpy(100), WatchDaily: jpy(100), Monthly: jpy(1000)}, fixedRates{}, quietLogger)
+	guard.now = func() time.Time { return now }
+	spend := func(purpose Purpose, amount float64) {
+		t.Helper()
+		if err := ledger.Record(ctx, Charge{At: now, Purpose: purpose, Item: "llm:x", Cost: jpy(amount)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spend(PurposeResearch, 100)
+	spend(PurposeWatch, 99)
+	if err := guard.AllowWatch(ctx); err != nil {
+		t.Errorf("还没到上限：%v", err)
+	}
+	spend(PurposeWatch, 1)
+	err := guard.AllowWatch(ctx)
+	var spoken brain.SpokenError
+	if !errors.Is(err, ErrOverBudget) || !errors.As(err, &spoken) {
+		t.Fatalf("到了每天的上限：%v", err)
+	}
+	if key, values := spoken.Phrase(); key != brain.PhraseOverWatchDaily || values["spent"] != "100" || values["limit"] != "100" {
+		t.Errorf("念给主人的：%s %v", key, values)
+	}
+	if err := guard.AllowPaidLLM(ctx); err != nil {
+		t.Errorf("聊天不受影响：%v", err)
+	}
+	summary, err := guard.Summary(ctx)
+	if err != nil || summary.TodayWatch.Total.Amount != jpy(100) || summary.WatchCap != jpy(100) || summary.Month.Total.Amount != jpy(200) {
+		t.Errorf("花费页：%+v %v", summary, err)
+	}
+	if !slices.ContainsFunc(summary.ByPurpose, func(p PurposeSpent) bool { return p.Purpose == PurposeWatch && p.Spent.Total.Amount == jpy(100) }) {
+		t.Errorf("按用途分得出来：%+v", summary.ByPurpose)
+	}
+	now = now.Add(5 * time.Hour)
+	if err := guard.AllowWatch(ctx); err != nil {
+		t.Errorf("第二天：%v", err)
+	}
+	spend(PurposeChat, 800)
+	if err := guard.AllowWatch(ctx); !errors.Is(err, ErrOverBudget) {
+		t.Errorf("每月的到了：%v", err)
+	}
+}
+
 func TestGuardWithoutLimits(t *testing.T) {
 	ctx := context.Background()
 	ledger := openTestLedger(t)
 	guard := NewGuard(ledger, Limits{Currency: "JPY"}, fixedRates{}, quietLogger)
 	_ = ledger.Record(ctx, Charge{Purpose: PurposeResearch, Item: "llm:x", Credits: 999, Cost: jpy(99999)})
-	if guard.AllowResearch(ctx) != nil || guard.AllowSearch(ctx, 1) != nil || guard.AllowPaidLLM(ctx) != nil {
+	_ = ledger.Record(ctx, Charge{Purpose: PurposeWatch, Item: "llm:x", Cost: jpy(99999)})
+	if guard.AllowWatch(ctx) != nil || guard.AllowResearch(ctx) != nil || guard.AllowSearch(ctx, 1) != nil || guard.AllowPaidLLM(ctx) != nil {
 		t.Error("上限为 0 = 不限")
 	}
 }
@@ -430,5 +478,35 @@ func TestWarningIsCurrentWhenTold(t *testing.T) {
 	now = time.Date(2027, 1, 1, 8, 0, 0, 0, time.Local)
 	if lines := guard.Brief("").Lines; len(lines) != 0 {
 		t.Errorf("过了月还在说：%q", lines)
+	}
+}
+
+// 盯话题的搜索：积分和快查、调查合在一起算每天的次数，单独记在 watch 上；今天盯着的钱到了上限先说这个，不去用按钱算的搜索。
+func TestWatchSearchesCount(t *testing.T) {
+	ctx, ledger := t.Context(), openTestLedger(t)
+	guard := NewGuard(ledger, Limits{Currency: "JPY", SearchDailyCredits: 3, WatchDaily: money.Of(100, "JPY")}, fixedRates{}, quietLogger)
+	watch := NewSearchMeter(guard, ledger, Pricing{SearchCreditUSD: 0.01}, PurposeWatch, "tavily")
+	quick := NewSearchMeter(guard, ledger, Pricing{}, PurposeSearch, "tavily")
+	for range 2 {
+		if err := errors.Join(watch.AllowSearch(ctx, 1), watch.RecordSearch(ctx, 1, false)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(quick.AllowSearch(ctx, 1), quick.RecordSearch(ctx, 1, false)); err != nil {
+		t.Fatal(err)
+	}
+	for name, meter := range map[string]*SearchMeter{"盯着的": watch, "快查": quick} {
+		if err := meter.AllowSearch(ctx, 1); !errors.Is(err, brain.ErrFreeSearchesUsed) {
+			t.Errorf("%s：三次都用完了：%v", name, err)
+		}
+	}
+	if spent, err := guard.spent(ctx, guard.startOfDay(), PurposeWatch); err != nil || spent.Total.Amount.Micros == 0 {
+		t.Errorf("记在盯着的上面：%+v %v", spent, err)
+	}
+	if err := ledger.Record(ctx, Charge{Purpose: PurposeWatch, Item: "llm:x", Cost: money.Of(100, "JPY")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := watch.AllowSearch(ctx, 1); !errors.Is(err, ErrOverBudget) || errors.Is(err, brain.ErrFreeSearchesUsed) {
+		t.Errorf("今天盯着的钱到了：%v", err)
 	}
 }

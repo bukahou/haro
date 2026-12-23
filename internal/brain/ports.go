@@ -294,6 +294,8 @@ type ChatMessage struct {
 	ReceiptAgain bool `json:"receipt_again,omitempty"`
 	// Changed：tool：这次调用改过东西（不是只读的工具，做成了；没等到结果的也算）。办过事的一轮不能当成没办过重新回答
 	Changed bool `json:"changed,omitempty"`
+	// OwnerOnly：这一条只能跟本人说：没认出是本人的那一轮换成一句不说是什么的（withoutOwnerOnly）。旧版程序不认得，重写历史时会丢掉
+	OwnerOnly bool `json:"owner_only,omitempty"`
 	// StandIn：assistant：这段字不是模型说的，是系统补的说明（停下、出错、没说话的一轮）
 	StandIn bool `json:"stand_in,omitempty"`
 	// SystemTail：assistant：Text 末尾有几个字节是系统补的说明（到了输出上限那句），不是模型写的。接着写时从它前面接

@@ -17,6 +17,7 @@ import (
 const (
 	PhraseOverMonthlyBudget = "over_monthly_budget" // {spent} {limit}：每月总费用到上限
 	PhraseOverResearchDaily = "over_research_daily" // {spent} {limit}：今天的调查到上限
+	PhraseOverWatchDaily    = "over_watch_daily"    // {spent} {limit}：今天盯着的到上限
 	PhraseOverSearchDaily   = "over_search_daily"   // {used} {limit}：今天的搜索到上限
 	PhraseReadUnusable      = "read_unusable"       // 同上，读网页用不了（搜索还能用）
 	PhraseSearchUnusable    = "search_unusable"     // 免费的用完了，按钱算的也用不了
@@ -67,6 +68,8 @@ const (
 	PhraseCardCancel  = "card_cancel"
 	// {name}：这个人的连接器授权过期了、被撤销了（要在 App 或网页的连接器里重新接入）
 	PhraseConnectorReauthorize = "connector_reauthorize"
+	// PhraseTerminalNotPaired 是还没配对、连不上的终端放给人听的那一句
+	PhraseTerminalNotPaired = "terminal_not_paired"
 	// 要主人确认的操作念给他听：{action}（工具说明）、{items}（动哪几条）；几条一起时还有 {count}
 	PhraseConfirmAction  = "confirm_action"
 	PhraseConfirmActions = "confirm_actions"
@@ -110,6 +113,48 @@ const (
 	PhraseQuietNone  = "quiet_none"
 	// 简报关着
 	PhraseBriefingOff = "briefing_off"
+	// 盯着的（internal/watches 拼）。告诉他的话：PhraseWatchTold 后面接哪种变化（watches.Change，{what} {from} {to}），PhraseWatchStopped 后面接为什么停
+	// （watches.Stopped，{what} {count} {why}）；App 里看的：PhraseWatchLabel 后面接哪种变化（{from} {to}）
+	PhraseWatchTold    = "watch_told_"
+	PhraseWatchStopped = "watch_stopped_"
+	PhraseWatchLabel   = "watch_label_"
+	PhraseWatchProblem = "watch_problem_" // 后面接为什么没看成（watches.Problem）
+	PhraseWatchNoneMet = "watch_none_met"
+	PhraseWatchFact    = "watch_fact"    // {metric} {value}
+	PhraseWatchDay     = "watch_day"     // {day} {facts}
+	PhraseWatchMetric  = "watch_metric_" // 后面接看哪一项（watches.Metric）
+	PhraseWatchNumber  = "watch_number_" // 同上：{number} 带上单位
+	PhraseWatchCompare = "watch_compare_"
+	PhraseWatchHome    = "watch_home"
+	PhraseWatchAny     = "watch_any"
+	PhraseWatchAll     = "watch_all"
+	PhraseWatchWeather = "watch_weather" // {place} {days} {match} {conditions}
+	// 有变化时怎么告诉他；在不在盯；多久看一次（{count} 小时）
+	// 盯话题、盯邮箱
+	PhraseWatchToldPassed  = "watch_told_passed"  // {what} {wanted} {to}：到过他要的那样，说之前又变了
+	PhraseWatchToldDone    = "watch_told_done"    // {told}：等到了，说完那句（told）就不盯了
+	PhraseWatchToldNews    = "watch_told_news"    // {what} {to} {count}：话题攒了几条新的
+	PhraseWatchToldMail    = "watch_told_mail"    // {what} {count}：来了几封信，不说内容
+	PhraseWatchTopic       = "watch_topic"        // {search}
+	PhraseWatchMail        = "watch_mail"         // {conditions}
+	PhraseWatchMailFrom    = "watch_mail_from"    // {values}
+	PhraseWatchMailSubject = "watch_mail_subject" // {values}
+	PhraseWatchMailWords   = "watch_mail_words"   // {values}
+	PhraseWatchQuoted      = "watch_quoted"       // {text}
+	PhraseWatchOr          = "watch_or"
+	PhraseWatchLetter      = "watch_letter" // {sender} {subject}
+	PhraseWatchNoSubject   = "watch_no_subject"
+	PhraseWatchWithheld    = "watch_withheld" // {count}
+
+	PhraseWatchTellNow    = "watch_tell_now"
+	PhraseWatchTellDaily  = "watch_tell_daily"
+	PhraseWatchOnce       = "watch_once"
+	PhraseWatchOngoing    = "watch_ongoing"
+	PhraseWatchOn         = "watch_on"
+	PhraseWatchOff        = "watch_off"
+	PhraseWatchEveryHour  = "watch_every_hour"
+	PhraseWatchEveryHours = "watch_every_hours"
+	PhraseWatchEveryDay   = "watch_every_day"
 	// 早晚的简报（internal/briefing 拼）：PhraseBriefingTitle、PhraseBriefingEmpty 后面接哪一份；PhraseBriefingSection 后面接哪一节、哪一份；
 	// Colder、Warmer 后面接 _ 和哪一份（和昨天比、和今天比）
 	PhraseBriefingTitle          = "briefing_title_"
@@ -184,7 +229,7 @@ const (
 	phraseWeekday   = "weekday_"    // 后面接 time.Weekday（0 = 周日）
 )
 
-var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily, PhraseSearchUnusable, PhraseReadUnusable, PhraseHardDoneBefore,
+var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverWatchDaily, PhraseOverSearchDaily, PhraseSearchUnusable, PhraseReadUnusable, PhraseHardDoneBefore,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerTooLong, PhraseNoAnswerDone, PhraseThinkingTimeout, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
 	PhraseOutreachMissed, PhraseOutreachAgain, PhraseResearchDone, PhraseResearchPartial, PhraseResearchFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
@@ -192,7 +237,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
 	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseOverHardMonthly,
 	PhraseHardAdminOnly, PhraseHardClosed, PhraseHardUnavailable, PhraseHardThinkingTimeout, PhraseHardNoAnswer, PhraseOverMonthlyInHard, PhraseHardSwitchCost,
-	PhraseSpendingEstimated, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback,
+	PhraseSpendingEstimated, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, PhraseTerminalNotPaired, toolLabelFallback,
 	PhraseConfirmAction, PhraseConfirmActions, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
@@ -201,6 +246,10 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseBriefingHeading, PhraseBriefingRow, PhraseBriefingSeparator, PhraseBriefingMore, PhraseBriefingAloud, PhraseBriefingAloudRow, PhraseBriefingAllDay,
 	PhraseBriefingAt, PhraseBriefingUntil, PhraseBriefingDueToday, PhraseBriefingDueTodayBy, PhraseBriefingOverdue, PhraseBriefingDueTomorrow, PhraseBriefingOutside,
 	PhraseBriefingUmbrella, PhraseBriefingUmbrellaAmount, PhraseBriefingDegrees, PhraseBriefingHighLow, PhraseBriefingHigh, PhraseBriefingLow, PhraseBriefingWeatherUnknown,
+	PhraseWatchNoneMet, PhraseWatchFact, PhraseWatchDay, PhraseWatchHome, PhraseWatchAny, PhraseWatchAll, PhraseWatchWeather, PhraseWatchTellNow, PhraseWatchTellDaily,
+	PhraseWatchOnce, PhraseWatchOngoing, PhraseWatchOn, PhraseWatchOff, PhraseWatchEveryHour, PhraseWatchEveryHours, PhraseWatchEveryDay, PhraseWatchStopped + "expired", PhraseWatchStopped + "unreadable",
+	PhraseWatchStopped + "blocked", PhraseWatchToldPassed, PhraseWatchToldDone, PhraseWatchToldNews, PhraseWatchToldMail, PhraseWatchTopic, PhraseWatchMail, PhraseWatchMailFrom, PhraseWatchMailSubject, PhraseWatchMailWords,
+	PhraseWatchQuoted, PhraseWatchOr, PhraseWatchLetter, PhraseWatchNoSubject, PhraseWatchWithheld,
 	PhraseBriefingLeft, PhraseBriefingUnconfirmed, PhraseBriefingLeftCount, PhraseBriefingReceipts, PhraseBriefingClosed, PhraseBriefingComing,
 	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone, PhraseTodoOpen, PhraseTodoDone, PhraseTodoNagTodayOne, PhraseTodoNagTodayMany,
 	PhraseTodoNagTodayMore, PhraseTodoNagLeftOne, PhraseTodoNagLeftMany, PhraseTodoNagLeftMore, PhraseTodoNagBy, PhraseTodoNagSeparator,
@@ -214,6 +263,15 @@ func numberedPhraseKeys() []string {
 		for _, section := range []string{"schedule", "todos", "weather", "overnight", "receipts"} { // internal/briefing 的 SectionKind
 			keys = append(keys, PhraseBriefingSection+section+"_"+edition)
 		}
+	}
+	for _, change := range []string{"value", "entries", "met", "unmet"} { // internal/watches 的 Change
+		keys = append(keys, PhraseWatchTold+change, PhraseWatchLabel+change)
+	}
+	for _, metric := range []string{"rain_chance", "rain_mm", "high", "low"} { // internal/watches 的 Metric
+		keys = append(keys, PhraseWatchMetric+metric, PhraseWatchNumber+metric)
+	}
+	for _, compare := range []string{"below", "at_most", "at_least", "above"} { // internal/watches 的 Compare
+		keys = append(keys, PhraseWatchCompare+compare)
 	}
 	for _, field := range itemFields {
 		keys = append(keys, phraseItemField+field)

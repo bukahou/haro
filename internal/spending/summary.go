@@ -55,16 +55,18 @@ type Summary struct {
 	ByPurpose     []PurposeSpent
 	TodayResearch Spent
 	ResearchCap   money.Amount // 零值 = 不设
-	SearchCredits int          // 今天用了几个搜索积分（快查 + 调查）
-	SearchCap     int          // 0 = 不限
+	TodayWatch    Spent        // 盯着的
+	WatchCap      money.Amount
+	SearchCredits int // 今天用了几个搜索积分（快查 + 调查）
+	SearchCap     int // 0 = 不限
 }
 
 // summaryPurposes 是汇总里按用途分开列的用途（和记账时的用途同一组）。
-var summaryPurposes = []Purpose{PurposeChat, PurposeStrong, PurposeVision, PurposeSummary, PurposeResearch, PurposeSearch}
+var summaryPurposes = []Purpose{PurposeChat, PurposeStrong, PurposeVision, PurposeSummary, PurposeResearch, PurposeWatch, PurposeSearch}
 
 // Summary 汇总这个月和今天的花费。账本读不出、换算不了时报错（不编数字）。
 func (g *Guard) Summary(ctx context.Context) (Summary, error) {
-	summary := Summary{Currency: g.limits.Currency, ResearchCap: g.limits.ResearchDaily, SearchCap: g.limits.SearchDailyCredits}
+	summary := Summary{Currency: g.limits.Currency, ResearchCap: g.limits.ResearchDaily, WatchCap: g.limits.WatchDaily, SearchCap: g.limits.SearchDailyCredits}
 	month, err := g.spent(ctx, g.startOfMonth())
 	if err != nil {
 		return Summary{}, err
@@ -101,7 +103,10 @@ func (g *Guard) Summary(ctx context.Context) (Summary, error) {
 	if summary.TodayResearch, err = g.spent(ctx, g.startOfDay(), PurposeResearch); err != nil {
 		return Summary{}, err
 	}
-	used, err := g.spentSince(ctx, g.startOfDay(), PurposeSearch, PurposeResearch)
+	if summary.TodayWatch, err = g.spent(ctx, g.startOfDay(), PurposeWatch); err != nil {
+		return Summary{}, err
+	}
+	used, err := g.spentSince(ctx, g.startOfDay(), searchPurposes...)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -187,7 +192,10 @@ func (g *Guard) SummaryFor(ctx context.Context, account string) (Summary, error)
 	if summary.TodayResearch, err = g.spentFor(ctx, &account, g.startOfDay(), PurposeResearch); err != nil {
 		return Summary{}, err
 	}
-	used, err := g.spentOf(ctx, &account, g.startOfDay(), PurposeSearch, PurposeResearch)
+	if summary.TodayWatch, err = g.spentFor(ctx, &account, g.startOfDay(), PurposeWatch); err != nil {
+		return Summary{}, err
+	}
+	used, err := g.spentOf(ctx, &account, g.startOfDay(), searchPurposes...)
 	if err != nil {
 		return Summary{}, err
 	}

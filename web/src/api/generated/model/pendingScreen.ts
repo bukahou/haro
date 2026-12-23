@@ -20,11 +20,11 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.34.0
+ * OpenAPI spec version: 0.35.0
  */
 
 /**
- * 点了去哪：conversation 那条对话（卡片在里面）、terminal_approvals 管理员批终端的那一页、accounts 管理员的账号那一页、receipt 那张小票。
+ * 点了去哪：conversation 那条对话（卡片在里面）、terminal_approvals 管理员批终端的那一页、accounts 管理员的账号那一页、receipt 那张小票、watch 盯着的那一件（0.35.0）。
  * 以后可能加新的值：不认识的就不能点
  */
 export type PendingScreen = string;

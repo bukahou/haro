@@ -134,7 +134,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	entry := entrypoints{online: brainserver.NewOnlineTerminals(), accounts: deps.accounts.store}
+	entry := entrypoints{online: brainserver.NewOnlineTerminals(), accounts: deps.accounts.store, notPaired: notPairedNotice(options.Phrases, deps.synthesis, logger)}
 	if entry.app, err = buildAppAPI(ctx, settings, deps, kit, appBrain{components: components, options: options, title: extras.title, backstory: extras.backstory}, entry.online, logger, &shutdown); err != nil {
 		return err
 	}
@@ -153,7 +153,8 @@ const (
 
 // brainHandler 是服务端一个入口的全部 HTTP 路由：对话（WebSocket）+ 终端登记 + 远程登记声纹（要读的句子和登记都转给 haro-asr，
 // 登记前 enrollmentGate 核对是谁）+ App 的接口 + 存活 / 就绪检查。终端只认识服务端的地址；haro-asr 只监听本机（集群里在同一个 Pod）。
-// public = 公网的入口：语音连接、登记声纹都要设备凭证（局域网的入口照旧收没配对的旧终端）。
+// public = 公网的入口：语音连接、登记声纹都要设备凭证；局域网的入口要不要由 HARO_TERMINAL_CREDENTIAL_REQUIRED 定。
+// 不管哪个入口，不要凭证的只有：登记终端（配对要先走它）、没配对时放的那一句、App 自己验登录的接口、存活和就绪检查。
 func brainHandler(settings config.ServerSettings, newSession brainserver.SessionFactory, monitor *readiness.Monitor,
 	entry entrypoints, logger *slog.Logger, public bool) (http.Handler, error) {
 	asrURL, err := url.Parse(settings.ASRURL)
@@ -161,16 +162,24 @@ func brainHandler(settings config.ServerSettings, newSession brainserver.Session
 		return nil, fmt.Errorf("HARO_ASR_URL: %w", err)
 	}
 	terminals := http.NewServeMux() // 终端用的入口
-	connections := brainserver.Options{Online: entry.online, RequireCredential: public, MaxOnlinePerAccount: settings.TerminalMaxOnline}
+	paired := public || settings.TerminalCredentialRequired
+	connections := brainserver.Options{Online: entry.online, RequireCredential: paired, MaxOnlinePerAccount: settings.TerminalMaxOnline}
 	if store := entry.accounts; store != nil { // 有账号库：终端可以登记、带设备凭证连进来
 		connections.Terminals = terminalAuthenticator{store: store, logger: logger}
 		brainserver.RegisterRegistrationRoutes(terminals, terminalRegistrar{store: store}, logger)
 	}
+	if entry.notPaired != nil {
+		terminals.Handle(realtimeproto.PairingNoticeRoute, entry.notPaired)
+	}
 	terminals.Handle("/", brainserver.NewHandler(newSession, connections, logger))
 	toASR := httputil.NewSingleHostReverseProxy(asrURL)
-	terminals.Handle(realtimeproto.VoiceprintRoute, enrollmentGate{asr: toASR, terminals: connections.Terminals, requireCredential: public,
-		logger: logger})
-	terminals.Handle(realtimeproto.EnrollmentScriptRoute, toASR) // 只是要读的句子
+	gate := enrollmentGate{asr: toASR, terminals: connections.Terminals, requireCredential: paired, logger: logger}
+	terminals.Handle(realtimeproto.VoiceprintRoute, gate)
+	if paired {
+		terminals.Handle(realtimeproto.EnrollmentScriptRoute, gate)
+	} else {
+		terminals.Handle(realtimeproto.EnrollmentScriptRoute, toASR) // 只是要读的句子
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/", refuseBrowsers(terminals, logger))
 	if entry.app != nil {

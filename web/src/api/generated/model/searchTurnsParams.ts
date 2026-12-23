@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.34.0
+ * OpenAPI spec version: 0.35.0
  */
 import type { BlocksParameter } from './blocksParameter';
 
@@ -35,6 +35,7 @@ export type SearchTurnsParams = {
    * 滤掉以后 `reply` 可以是空数组。不认识的值忽略，不回 400（App 可以比服务端新）。text / tool / research / confirmation 总是给。
    * - `sources`：回答的出处（0.29.0）：`ReplyBlock.type` = sources 的一块，和文字块上的 `passages`
    * - `change_todo`：要办的改动卡片（`ReplyBlock.type` 也是 change，`Change.kind` 是 todo）。和 `change` 各管各的：两样都要就都写
+   * - `change_watch`：盯着的改动卡片（0.35.0）：`ReplyBlock.type` 也是 change，`Change.kind` 是 watch。同样各管各的
    * - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
    * - `outreach`：haro 找你的消息（0.33.0）：`ReplyBlock.type` = outreach 的一块（`Outreach`），排在那一轮的文字前面。没写时那一轮只有文字
    * - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。

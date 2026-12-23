@@ -1,6 +1,6 @@
 // Package pairing 是终端一侧的登记（`haro -pair`，照 RFC 8628 设备授权的样子）：向服务端要一个配对码显示出来，
 // 人在 App 的「添加终端」里输入它（或者请管理员在「新终端」里批准），终端定时问结果，批准了就把设备凭证存进文件；
-// 之后连服务端时带上它（brainclient.DialOptions.Credential）。不配对的终端照旧能连（过渡期，只在局域网）。
+// 之后连服务端时带上它（brainclient.DialOptions.Credential）。不配对的终端只有局域网的入口收，服务端打开「都要凭证」以后哪里都不收。
 package pairing
 
 import (
@@ -161,6 +161,40 @@ func post(ctx context.Context, opts Options, path string, body, into any) error 
 		return &httpFailure{status: response.StatusCode, code: problem.Error.Code, message: problem.Error.Message}
 	}
 	return json.Unmarshal(payload, into)
+}
+
+// maxNoticeBytes 是那一句的回答最多多大：几秒的声音几百 KB。定值
+const maxNoticeBytes = 4 << 20
+
+// FetchNotice 向服务端要「这台还没配对」的那一句（realtimeproto.PairingNotice）放给人听；服务端合成不了的、旧版没有这个接口的返回错误。
+func FetchNotice(ctx context.Context, serverURL string, client *http.Client) (realtimeproto.PCMAudio, error) {
+	var none realtimeproto.PCMAudio
+	address, err := endpoint.Join(serverURL, realtimeproto.PairingNoticePath, nil)
+	if err != nil {
+		return none, fmt.Errorf("服务端地址：%w", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return none, err
+	}
+	request.Header.Set("User-Agent", buildinfo.UserAgent())
+	request.Header.Set(buildinfo.Header, buildinfo.Version)
+	response, err := client.Do(request)
+	if err != nil {
+		return none, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return none, fmt.Errorf("HTTP %d", response.StatusCode)
+	}
+	var notice realtimeproto.PairingNotice
+	if err := json.NewDecoder(io.LimitReader(response.Body, maxNoticeBytes)).Decode(&notice); err != nil {
+		return none, err
+	}
+	if len(notice.Audio) == 0 || notice.SampleRate <= 0 {
+		return none, fmt.Errorf("服务端没合成出声音，只有字：%s", notice.Text)
+	}
+	return realtimeproto.PCMAudio{Format: realtimeproto.AudioFormat{SampleRate: notice.SampleRate, Channels: 1}, Data: notice.Audio}, nil
 }
 
 // LoadCredential 读设备凭证；文件不存在 = 还没配对（空字符串，不算出错）。

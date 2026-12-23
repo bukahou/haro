@@ -188,7 +188,7 @@ func (s *SQLiteStore) TurnsBySeq(ctx context.Context, person string, seqs []int6
 
 // foundTurnsQuery 是 foundTurns 要的那几列。
 const foundTurnsQuery = `SELECT t.thread, t.seq, t.at, t.messages, t.pictures, t.via, t.terminal_id, t.ending, t.answered_at, t.continued, t.tier,
-	(SELECT COUNT(*) FROM turn_versions v WHERE v.person = t.person AND v.seq = t.seq), t.remerge = 1 FROM transcript t`
+	(SELECT COUNT(*) FROM turn_versions v WHERE v.person = t.person AND v.seq = t.seq), t.remerge = 1, t.outside_seen FROM transcript t`
 
 // foundTurns 读几轮，query 用 foundTurnsQuery 开头。
 func (s *SQLiteStore) foundTurns(ctx context.Context, query string, args ...any) ([]FoundTurn, error) {
@@ -204,7 +204,7 @@ func (s *SQLiteStore) foundTurns(ctx context.Context, query string, args ...any)
 		var data, pictures string
 		var answer answerColumns
 		if err := rows.Scan(&turn.Thread, &turn.Seq, &at, &data, &pictures, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Tier, &turn.Versions,
-			&turn.Remerge); err != nil {
+			&turn.Remerge, &turn.OutsideSeen); err != nil {
 			return nil, fmt.Errorf("找对话: %w", err)
 		}
 		turn.AnsweredAt, _ = answer.values()

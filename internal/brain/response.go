@@ -202,6 +202,9 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	}()
 	history, summary, outside := s.historyWithInstructions(record.revision)
 	record.summary, record.guard = summary, NewTurnGuard(outside || s.hasOutsideDescriptions())
+	if !record.voiceVerified {
+		history = withoutOwnerOnly(history)
+	}
 	if len(input.Images) > 0 { // 图片里的字可能是别人写的（截图、海报）
 		record.guard.noteOutside()
 	}

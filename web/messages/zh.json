@@ -83,7 +83,8 @@
       "memory": "长期记忆",
       "changes": "最近的改动",
       "research": "后台调查",
-      "connectors": "连接器"
+      "connectors": "连接器",
+      "watches": "盯着的"
     },
     "overview": {
       "online": "/ {total} 台在线",
@@ -140,6 +141,7 @@
     "byPurpose": "按用途",
     "today": "今天",
     "research": "后台调查",
+    "watch": "盯着的",
     "search": "联网搜索",
     "searchUsed": "用了 {used} 次",
     "searchCap": "上限 {cap} 次",
@@ -149,7 +151,7 @@
     "title": "终端",
     "empty": "还没有终端。",
     "online": "在线",
-    "offline": "现在没有网络。连上以后再点一次发送。",
+    "offline": "不在线",
     "version": "版本",
     "lastSeen": "最近连接",
     "network": {
@@ -160,10 +162,11 @@
     "remove": "移除",
     "removeConfirm": "移除以后这台终端马上断开，要重新配对才能用。",
     "pairTitle": "添加终端",
+    "pairHeard": "终端说「这台还没配对，在 App 里添加终端」的，照下面两步做一遍。",
     "pairHint": "在终端上运行 haro -pair，把显示的配对码填在这里。",
     "pairCode": "配对码",
     "pair": "添加",
-    "paired": "添加好了：{name}",
+    "paired": "添加好了：{name}。那台上已经开着的 haro 要重新启动一次。",
     "removeTitle": "移除「{name}」？",
     "removed": "移除了",
     "stepRun": "1 · 在终端上运行",
@@ -457,7 +460,7 @@
   },
   "changes": {
     "title": "最近的改动",
-    "hint": "日程、提醒、要办的、账目、记住的事：加了、改了、删了什么都在这里。弄错了可以撤销，删掉的可以找回。",
+    "hint": "日程、提醒、要办的、账目、记住的事、盯着的：加了、改了、删了什么都在这里。弄错了可以撤销，删掉的可以找回。",
     "all": "全部",
     "deleted": "删掉的",
     "anyKind": "都看",
@@ -466,7 +469,8 @@
       "reminder": "提醒",
       "todo": "要办的",
       "expense": "账目",
-      "memory": "记住的事"
+      "memory": "记住的事",
+      "watch": "盯着的"
     },
     "empty": "还没有改动",
     "emptyFiltered": "没有这样的改动",
@@ -713,8 +717,8 @@
   },
   "outreach": {
     "title": "找你的",
-    "hint": "haro 提醒过你、催过你、告诉你查完了的，都留在这里。",
-    "entry": "提醒过你、催过你、查完了的都在这里",
+    "hint": "haro 提醒过你、催过你、告诉你查完了、有变化的，都留在这里。",
+    "entry": "提醒过你、催过你、查完了、有变化的都在这里",
     "all": "全部",
     "unseen": "没看过的",
     "unconfirmed": "没确认",
@@ -729,13 +733,200 @@
       "todos": "看要办的",
       "research": "看调查",
       "briefing": "打开",
-      "receipts": "核对小票"
+      "receipts": "核对小票",
+      "watch": "看这一件"
     },
     "inChat": "在对话里看",
     "older": "更早的",
     "olderUnconfirmed": "更早的没确认的",
     "empty": "haro 还没有找过你。",
     "emptyUnseen": "都看过了。"
+  },
+  "watches": {
+    "title": "盯着的",
+    "one": "盯着的一件",
+    "newTitle": "盯一件",
+    "editTitle": "改盯着的",
+    "new": "盯一件",
+    "hint": "网页上的价格、一个话题、天气、来信：隔一阵去看一次，有你要的变化就告诉你。",
+    "entry": "网页、话题、天气、来信，有变化告诉你",
+    "active": "正在盯",
+    "activeCount": "正在盯 {count} 件，最多 {max} 件",
+    "stopped": "停了的",
+    "empty": "还没有盯着的。点上面的「盯一件」，或者对 haro 说「这个降价了告诉我」。",
+    "noValue": "还没有",
+    "now": "现在",
+    "seenAt": "{time} 看到的",
+    "lastProblem": "最近一次没看成：{why}",
+    "pause": "停下",
+    "resume": "接着盯",
+    "paused": "停下了",
+    "resumed": "接着盯了，过一会儿就去看",
+    "deleted": "删掉了",
+    "deleteTitle": "不盯了，删掉？",
+    "deleteBody": "「{what}」和看过的记录一起删。删了可以在「我的 → 最近的改动」里找回。",
+    "gone": "这一件不在了，可能在别处删掉了。删了的能在「我的 → 最近的改动」里找回。",
+    "expired": {
+      "goOn": "继续盯",
+      "letGo": "不盯了",
+      "goingOn": "接着盯了，从今天起重新算天数",
+      "letGone": "不盯了。那一件还在「我的 → 盯着的」里，想盯随时重开"
+    },
+    "fields": {
+      "target": "盯的是",
+      "every": "多久看一次",
+      "tell": "有变化时",
+      "next": "下一次看"
+    },
+    "fix": {
+      "connectors": "去连接器",
+      "terminals": "去终端",
+      "home": "去设家的位置"
+    },
+    "checks": {
+      "title": "每次看到了什么",
+      "all": "全部",
+      "changed": "有变化的",
+      "empty": "还没有看过的记录。",
+      "emptyChanged": "还没有变过。",
+      "older": "更早的",
+      "kept": "没变的只留最近几十次，第一次的和有变化的一直留着。"
+    },
+    "check": {
+      "problem": "没看成：{why}",
+      "nothing": "还没有",
+      "changed": "变了",
+      "arrived": "新的",
+      "openPage": "去原网页",
+      "openMail": "在谷歌邮箱里打开"
+    },
+    "looking": {
+      "page": "正在打开 {where}，找你要盯的",
+      "topic": "正在网上搜「{where}」",
+      "weather": "正在查{where}那几天的预报",
+      "weatherHome": "正在查家里那几天的预报",
+      "mail": "正在你的谷歌邮箱里找符合的信",
+      "other": "正在看",
+      "usual": "平常几秒就好，最多一分钟。可以先去看别的页，关掉网页就不看了。",
+      "slow": "有点慢，再等等，最多一分钟。可以先去看别的页，关掉网页就不看了。",
+      "waited": "等了 {seconds} 秒",
+      "cancel": "取消",
+      "cancelled": "正在取消",
+      "lost": "连接断了，正在看盯上了没有"
+    },
+    "made": {
+      "title": "盯上了，看看对不对",
+      "now": "现在是",
+      "nothing": "现在",
+      "waiting": "还没有，有了告诉你",
+      "noForecast": "还没到预报的范围，到了就看",
+      "right": "对，就盯这个",
+      "wrong": "不对，改一下",
+      "another": "再盯一件"
+    },
+    "attempt": {
+      "notDone": "连接断了，没有成。再点一次。",
+      "unsure": "连接断了，不知道成了没有。连上以后先回清单看一眼，没有再点。",
+      "cancelled": "取消了，没有盯",
+      "changeCancelled": "取消了，没有改",
+      "failed": "没盯成「{what}」，到「我的 → 盯着的」里看原因",
+      "changeFailed": "「{what}」没改成，到「我的 → 盯着的」里看原因",
+      "made": "盯上了「{what}」，在「我的 → 盯着的」里看",
+      "changed": "「{what}」改好了",
+      "notMade": "没盯成「{what}」，填的东西还在。",
+      "resume": "接着填",
+      "drop": "不盯了",
+      "changing": "正在照改的再看一次。",
+      "notChanged": "上次改的没有成，填的东西还在。",
+      "show": "去看看",
+      "dropChange": "不改了"
+    },
+    "form": {
+      "kind": "盯哪一种",
+      "closed": "现在盯不了",
+      "missing": "这一项要填",
+      "mailMissing": "至少填一样：发件人、标题里的词、信里的词",
+      "url": "网页的地址",
+      "urlNote": "要登录才看得到的、家里网络里的看不了。",
+      "search": "拿什么词去搜",
+      "searchNote": "每次只看最近的消息，不用写「最新」。",
+      "searchPlaceholder": "例如：iPhone 18 发售日",
+      "mailHint": "只看符合这些条件的信：几样都填的要同时符合，一样里填了几个的有一个就算。",
+      "mail": {
+        "from": "发件人",
+        "fromPlaceholder": "邮箱地址、域名或者名字",
+        "subject": "标题里有的词",
+        "subjectPlaceholder": "可以不填",
+        "words": "信里有的词",
+        "wordsPlaceholder": "可以不填"
+      },
+      "orAnother": "或者",
+      "nth": "{label}，第 {number} 个",
+      "addAnother": "再加一个",
+      "removeValue": "去掉{value}",
+      "what": {
+        "page": "盯这一页上的什么",
+        "topic": "什么样的消息要告诉你",
+        "weather": "叫什么",
+        "mail": "什么样的信要告诉你",
+        "other": "盯什么"
+      },
+      "whatPlaceholder": {
+        "page": "例如：这副耳机的价格，低于一万告诉我",
+        "topic": "例如：新 iPhone 的发售日定了",
+        "weather": "例如：周末不下雨",
+        "mail": "例如：房东说到退租的。每一封都要就写「房东来信」",
+        "other": ""
+      },
+      "every": "多久看一次",
+      "days": "盯多久",
+      "daysWeather": "到那几天过完",
+      "daysKeep": "不变",
+      "daysFromNow": "从今天起 {days}",
+      "once": "等到了以后",
+      "onceAuto": "haro 按你说的判断",
+      "onceStop": "告诉我一次就停",
+      "onceKeep": "一直盯到期",
+      "onceEveryDay": "每天都要符合的，符合了也看到那几天过完：又不符合了还会告诉你。",
+      "tellNow": "有变化马上告诉我",
+      "tellNowNote": "家里直接说出来，每次变都说。不打开时照「设置 → 怎么找你」里定的，一天最多一次。",
+      "tellNowNoteMail": "家里马上响一声，每次都响，不念内容。不打开时照「设置 → 怎么找你」里定的，一天最多一次。",
+      "start": "开始盯",
+      "weather": {
+        "place": "哪里",
+        "placePlaceholder": "不填就是家里",
+        "setHome": "去设家的位置",
+        "from": "从哪天",
+        "to": "到哪天",
+        "conditions": "什么样的天气（同一天都要符合）",
+        "metric": "看哪一样",
+        "compare": "怎么比",
+        "number": "数",
+        "addCondition": "再加一个条件",
+        "removeCondition": "去掉第 {number} 个条件",
+        "match": "几天里",
+        "matchAny": "有一天符合就告诉我",
+        "matchAll": "每天都符合才告诉我",
+        "metrics": {
+          "rain_chance": "降水概率",
+          "rain_mm": "一天的雨量",
+          "high": "最高温",
+          "low": "最低温"
+        },
+        "compares": {
+          "below": "低于",
+          "at_most": "不超过",
+          "at_least": "不低于",
+          "above": "高于"
+        },
+        "units": {
+          "rain_chance": "%",
+          "rain_mm": "毫米",
+          "high": "℃",
+          "low": "℃"
+        }
+      }
+    }
   },
   "expenses": {
     "title": "记账",

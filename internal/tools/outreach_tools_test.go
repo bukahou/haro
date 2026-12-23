@@ -55,7 +55,7 @@ func TestSetHowToReachOwner(t *testing.T) {
 		}
 		return out, err
 	}
-	if out, err := call("主人", true, nil); err != nil || len(out.Now) != 7 || out.Before != nil || len(kept) != 0 || !strings.Contains(out.Now[4], "23:00 到 07:00") {
+	if out, err := call("主人", true, nil); err != nil || len(out.Now) != 8 || out.Before != nil || len(kept) != 0 || !strings.Contains(out.Now[5], "23:00 到 07:00") {
 		t.Errorf("只是看：%+v %v", out, err)
 	}
 	if _, err := call("主人", false, map[string]any{"quiet_end": "08:00"}); !errors.Is(err, brain.ErrOwnerOnly) {
@@ -65,13 +65,13 @@ func TestSetHowToReachOwner(t *testing.T) {
 		t.Errorf("家里别的人：%v %v", err, kept)
 	}
 	out, err := call("主人", true, map[string]any{"quiet_end": "08:00", "kind": "todo", "route": "app"})
-	if err != nil || !strings.Contains(out.Now[1], "（app）") || !strings.Contains(out.Before[1], "（speak）") || !strings.Contains(out.Now[4], "08:00") || !strings.Contains(out.Before[4], "07:00") {
+	if err != nil || !strings.Contains(out.Now[1], "（app）") || !strings.Contains(out.Before[1], "（speak）") || !strings.Contains(out.Now[5], "08:00") || !strings.Contains(out.Before[5], "07:00") {
 		t.Errorf("改了以后：%+v %v", out, err)
 	}
 	if settings.RouteOf("主人", outreach.KindTodo) != outreach.RouteApp || settings.RouteOf("主人", outreach.KindReminder) != outreach.RouteSpeak || settings.Of("主人").End != 8*time.Hour {
 		t.Errorf("存下的：%+v", kept["a1"])
 	}
-	if out, err = call("主人", true, map[string]any{"quiet_hours": "default", "kind": "todo", "route": "default"}); err != nil || !strings.Contains(out.Now[1], "默认") || !strings.Contains(out.Now[4], "07:00") {
+	if out, err = call("主人", true, map[string]any{"quiet_hours": "default", "kind": "todo", "route": "default"}); err != nil || !strings.Contains(out.Now[1], "默认") || !strings.Contains(out.Now[5], "07:00") {
 		t.Errorf("回到默认：%+v %v", out, err)
 	}
 	for _, wrong := range []map[string]any{{"kind": "todo"}, {"kind": "spam", "route": "app"}, {"kind": "todo", "route": "shout"}, {"quiet_end": "八点"},
@@ -194,10 +194,10 @@ func TestQuietForAWhile(t *testing.T) {
 	if quiet, _ := settings.Of("主人").At(now); quiet {
 		t.Error("提前结束以后马上恢复")
 	}
-	if out = call(map[string]any{"briefing": "morning", "briefing_time": "07:30"}); !strings.Contains(out.Now[5], "早上的简报（morning）：07:30") {
+	if out = call(map[string]any{"briefing": "morning", "briefing_time": "07:30"}); !strings.Contains(out.Now[6], "早上的简报（morning）：07:30") {
 		t.Errorf("改简报：%q", out.Now)
 	}
-	if out = call(map[string]any{"briefing": "evening", "briefing_switch": "off"}); !strings.Contains(out.Now[6], "关着") || settings.BriefingOf("主人", outreach.EditionEvening).Enabled {
+	if out = call(map[string]any{"briefing": "evening", "briefing_switch": "off"}); !strings.Contains(out.Now[7], "关着") || settings.BriefingOf("主人", outreach.EditionEvening).Enabled {
 		t.Errorf("关掉一份：%q", out.Now)
 	}
 	if view := settings.BriefingOf("主人", outreach.EditionMorning); view.At != 7*time.Hour+30*time.Minute || view.IsDefault {

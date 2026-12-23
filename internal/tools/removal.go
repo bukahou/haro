@@ -67,8 +67,24 @@ func AddRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe fu
 	run func(context.Context, In) (Out, error)) {
 	tool.Annotations = Destructive
 	tool.Description += removalNote
-	addItemsTool(server, tool, brain.AllowRemoval, describe, run)
+	addItemsTool(server, tool, func(In) allowance { return brain.AllowRemoval }, describe, run)
 }
+
+// AddChangeOrRemovalTool 注册一个又能改、又能删的工具（都找得回来）：removes 判断这一次是不是删，删的规矩同 AddRemovalTool，改的同 AddAskedChangeTool。
+func AddChangeOrRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, removes func(In) bool, describe func(context.Context, In) ([]brain.ActionItem, error),
+	run func(context.Context, In) (Out, error)) {
+	tool.Annotations = Destructive
+	tool.Description += removalNote
+	addItemsTool(server, tool, func(in In) allowance {
+		if removes(in) {
+			return brain.AllowRemoval
+		}
+		return brain.AllowChange
+	}, describe, run)
+}
+
+// allowance 是动手之前的核对：要不要先问主人。
+type allowance = func(ctx context.Context, tool string, items []brain.ActionItem) error
 
 // AddBatchTool 注册一个一次能动好几条、不删东西、改得回来的工具（打勾）：平常直接做，模型看得到别人写的内容、又一下子动很多条时才先问
 // （brain.AllowBatch）。describe 的规矩和 AddRemovalTool 一样。
@@ -76,11 +92,11 @@ func AddBatchTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe func
 	run func(context.Context, In) (Out, error)) {
 	tool.Annotations = Changes
 	tool.Description += changeNote
-	addItemsTool(server, tool, brain.AllowBatch, describe, run)
+	addItemsTool(server, tool, func(In) allowance { return brain.AllowBatch }, describe, run)
 }
 
 // addItemsTool 注册一个动手之前先看要动哪几条的工具：太多的退回，要不要先问主人由 allow 判断。
-func addItemsTool[In, Out any](server *mcp.Server, tool *mcp.Tool, allow func(context.Context, string, []brain.ActionItem) error,
+func addItemsTool[In, Out any](server *mcp.Server, tool *mcp.Tool, allow func(In) allowance,
 	describe func(context.Context, In) ([]brain.ActionItem, error), run func(context.Context, In) (Out, error)) {
 	markAskedSometimes(tool)
 	AddTool(server, tool, func(ctx context.Context, in In) (Out, error) {
@@ -93,7 +109,7 @@ func addItemsTool[In, Out any](server *mcp.Server, tool *mcp.Tool, allow func(co
 			return nothing, brain.InvalidArguments(fmt.Errorf("一次最多 %d 条：分几次来", maxRemovedAtOnce))
 		}
 		if len(items) > 0 || brain.AskOnly(ctx) {
-			if err := allow(ctx, tool.Name, items); err != nil {
+			if err := allow(in)(ctx, tool.Name, items); err != nil {
 				return nothing, err
 			}
 		}

@@ -24,6 +24,8 @@ test("每一类点了去能处理的那一页", () => {
     [{ screen: "receipt", receipt_id: "r1" }, "/expenses/receipt/r1"],
     [{ screen: "terminal_approvals", terminal_id: "t1" }, "/me/admin/terminals"],
     [{ screen: "accounts", account_id: "p1" }, "/me/admin/accounts"],
+    [{ screen: "watch", watch_id: 7 }, "/me/watches/7"],
+    [{ screen: "watch" }, undefined],
     [{ screen: "conversation" }, undefined], // 没给编号：不知道去哪一条
     [{ screen: "receipt" }, undefined],
     [{ screen: "以后加的", receipt_id: "r1" }, undefined],
@@ -38,4 +40,11 @@ test("写的都是接口给的；不认识的种类照样显示，不认识要�
   assert.match(wordsOf(strange), /^要你签个字/);
   assert.doesNotMatch(strange, /<a |<button/);
   assert.match(wordsOf(html({ detail: undefined, note: undefined, target: undefined } as never)), /^删日程/);
+});
+
+test("盯到期了的：点了看那一件，下面两个按钮就能答；没给编号的只显示", () => {
+  const expired = { kind: "watch", title: "盯到期了，还接着盯吗", detail: "耳机的价格", note: "最近看到的：11,800円", target: { screen: "watch", watch_id: 7 } };
+  assert.match(wordsOf(html(expired)), /^盯到期了，还接着盯吗 .+ 耳机的价格 最近看到的：11,800円 继续盯 不盯了$/);
+  assert.match(html(expired), /href="\/me\/watches\/7"/);
+  assert.doesNotMatch(html({ ...expired, target: { screen: "watch" } }), /<button|<a /);
 });

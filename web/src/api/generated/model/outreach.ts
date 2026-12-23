@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.34.0
+ * OpenAPI spec version: 0.35.0
  */
 import type { OutreachAnswer } from './outreachAnswer';
 import type { OutreachKind } from './outreachKind';
@@ -36,6 +36,12 @@ export interface Outreach {
   /** 这一类的名字，写好的（按 Accept-Language，例如「提醒」） */
   kind_label: string;
   target: OutreachTarget;
+  /**
+     * 只给本人看的几行，接在那句话下面显示（0.35.0）：盯邮箱告诉你来信的那条，每封一行「发件人：标题」，新的在前。家里的终端不念，那句话里也没有；
+     * 锁屏的通知里别放。没有的、那一件已经删了的是 null
+     * @nullable
+     */
+  owner_lines: string[] | null;
   /** 看过没有。在家里说出来、播完了的就算看过；别的等 markOutreachSeen */
   seen: boolean;
   /** 什么时候找你的 */

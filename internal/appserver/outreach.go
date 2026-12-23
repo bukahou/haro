@@ -42,9 +42,16 @@ type OutreachSettings interface {
 const blockOutreach = "outreach"
 
 // outreachOf 是给 App 的一条「haro 找你」。
-func (s *Server) outreachOf(language string, message conversationstore.OutreachMessage) appapi.Outreach {
+func (s *Server) outreachOf(ctx context.Context, language string, message conversationstore.OutreachMessage) appapi.Outreach {
 	out := appapi.Outreach{OutreachId: message.ID, Kind: message.Kind, KindLabel: s.texts.say(language, "outreach.kind."+message.Kind, nil),
 		Seen: message.Seen(), At: message.At, Target: outreachTargetOf(message.Outreach, time.Now())}
+	if s.opts.Watches != nil && message.Kind == string(outreach.KindWatch) {
+		lines, err := s.opts.Watches.ToldLines(ctx, message.Person, message.ID, language)
+		if err != nil { // 那句话照样看得到
+			s.logger.Warn("盯着的那条消息里只给本人看的几行没读出来", "id", message.ID, "err", err)
+		}
+		out.OwnerLines = listOrNil(lines)
+	}
 	if message.Important {
 		out.Important, out.CanAcknowledge = true, !message.Answer.Acknowledged()
 		out.Answer = new(answerOf(message.Answer))
@@ -74,6 +81,8 @@ func outreachTargetOf(message brain.Outreach, now time.Time) appapi.OutreachTarg
 		out.ResearchTaskId = number()
 	case outreach.ScreenBriefing:
 		out.BriefingEdition = optional(string(outreach.OpenableEdition(message, now.Local())))
+	case outreach.ScreenWatch:
+		out.WatchId = number()
 	}
 	return out
 }
@@ -118,12 +127,12 @@ func (w *turnWriter) findOutreach(ctx context.Context, seqs []int64) {
 }
 
 // withOutreach 在这一轮的回答前面加上「haro 找你」的块。
-func (w *turnWriter) withOutreach(seq int64, blocks []appapi.ReplyBlock) []appapi.ReplyBlock {
+func (w *turnWriter) withOutreach(ctx context.Context, seq int64, blocks []appapi.ReplyBlock) []appapi.ReplyBlock {
 	message, ok := w.outreach[seq]
 	if !ok {
 		return blocks
 	}
-	shown := w.server.outreachOf(w.changes.language, message)
+	shown := w.server.outreachOf(ctx, w.changes.language, message)
 	return slices.Insert(blocks, 0, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeOutreach, Outreach: &shown})
 }
 
@@ -147,7 +156,7 @@ func (s *Server) ListOutreach(ctx context.Context, request appapi.ListOutreachRe
 		page.NextBefore = &messages[pageSize-1].Seq
 	}
 	for _, message := range messages {
-		page.Items = append(page.Items, appapi.OutreachItem{Outreach: s.outreachOf(s.languageOf(ctx), message), Seq: message.Seq, Text: brain.WithoutEmotionTags(message.Text)})
+		page.Items = append(page.Items, appapi.OutreachItem{Outreach: s.outreachOf(ctx, s.languageOf(ctx), message), Seq: message.Seq, Text: brain.WithoutEmotionTags(message.Text)})
 	}
 	return appapi.ListOutreach200JSONResponse(page), nil
 }
@@ -195,7 +204,7 @@ func (s *Server) AcknowledgeOutreach(ctx context.Context, request appapi.Acknowl
 		return s.internalError(ctx, "读「找你」的消息", err), nil
 	}
 	if ok { // 家里还没说、先应了的，主对话里还没有这一条
-		out.Outreach = new(s.outreachOf(s.languageOf(ctx), message))
+		out.Outreach = new(s.outreachOf(ctx, s.languageOf(ctx), message))
 	}
 	return out, nil
 }

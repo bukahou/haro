@@ -236,3 +236,34 @@ func TestTurnsRecordWhereTheyCameFrom(t *testing.T) {
 		t.Errorf("家里：%s %q；App：%s %q", turns[0].Via, turns[0].TerminalID, turns[1].Via, turns[1].TerminalID)
 	}
 }
+
+// 只能跟本人说的「找你」：认出是本人的那一轮模型看得到；接着他的对话、声纹却没算出来的那句看不到是什么事。重启以后也一样。
+func TestOwnerOnlyTurnsAreHiddenFromOthers(t *testing.T) {
+	store := openTestConversations(t)
+	secret := brain.OutreachMessage{Outreach: brain.Outreach{ID: "watch-3-9", Kind: "watch"}, Note: "盯着的 #3 来了新的信", Text: "「房东」来了 1 封新的信。", OwnerOnly: true}
+	if err := brain.NewConversationBook(store, brain.Options{}, quiet).PutOutreach(t.Context(), "主人", secret); err != nil {
+		t.Fatal(err)
+	}
+	if err := brain.NewConversationBook(store, brain.Options{}, quiet).PutOutreach(t.Context(), "主人",
+		brain.OutreachMessage{Outreach: brain.Outreach{ID: "todo-1", Kind: "todo"}, Note: "要办的", Text: "该交电费了。"}); err != nil {
+		t.Fatal(err)
+	}
+	model := braintest.NewModel(t, braintest.Say("好。"), braintest.Say("好。"))
+	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model}, Synthesizer: oneSecondSynth{}, Conversations: brain.NewConversationBook(store, brain.Options{}, quiet),
+		NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(0, 40) }}, brain.Options{})
+	seen := func(i int) string {
+		var all strings.Builder
+		for _, message := range model.Requests()[i].Messages {
+			all.WriteString(message.Text + "\n")
+		}
+		return all.String()
+	}
+	k.owner("刚才响什么")
+	k.owner2(braintest.Utterance{Text: "刚才响什么", CheckFailed: true})
+	if first := seen(0); !strings.Contains(first, "「房东」来了 1 封") || !strings.Contains(first, "盯着的 #3") {
+		t.Errorf("本人看得到：%s", first)
+	}
+	if second := seen(1); strings.Contains(second, "房东") || strings.Contains(second, "盯着的 #3") || !strings.Contains(second, "只能跟他本人说") || !strings.Contains(second, "该交电费了") {
+		t.Errorf("没认出是本人的：%s", second)
+	}
+}

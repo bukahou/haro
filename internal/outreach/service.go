@@ -175,6 +175,15 @@ func (s *Service) PlanAt(person string, kind Kind, asked Route, at time.Time) Pl
 	return plan
 }
 
+// routeFor 是这一件现在走哪条路：只能跟本人说的（brain.Announcement.OwnerOnly）家里最多响一声，单独说过「说出来」的也一样。
+func (s *Service) routeFor(a brain.Announcement, asked Route) Route {
+	route := s.PlanAt(a.Person, Kind(a.Outreach.Kind), asked, s.opts.Now()).Route
+	if route == RouteSpeak && a.OwnerOnly {
+		return RouteChime
+	}
+	return route
+}
+
 // Announce 实现 reminders.Announcer：照这一类走的路告诉他，结果经 announcement.Done 交回。要出声而没有在线的终端时返回 false
 // （不调用 Done），由调度过一会儿再交来。
 func (s *Service) Announce(announcement brain.Announcement) bool { return s.hand(announcement, "") }
@@ -192,7 +201,7 @@ func (s *Service) hand(a brain.Announcement, asked Route) bool {
 			return s.post(a, howAnswered, nil)
 		}
 	}
-	switch s.PlanAt(a.Person, Kind(a.Outreach.Kind), asked, s.opts.Now()).Route {
+	switch s.routeFor(a, asked) {
 	case RouteSpeak:
 		return s.speak(a)
 	case RouteChime:
@@ -257,7 +266,7 @@ func (s *Service) settle(a brain.Announcement) (settled brain.Announcement, line
 }
 
 func messageOf(a brain.Announcement, note, text string) brain.OutreachMessage {
-	return brain.OutreachMessage{Outreach: *a.Outreach, Note: a.About + note, Text: text, FromOutside: a.FromOutside}
+	return brain.OutreachMessage{Outreach: *a.Outreach, Note: a.About + note, Text: text, FromOutside: a.FromOutside, OwnerOnly: a.OwnerOnly}
 }
 
 // post 不出声，只放进主对话（几条一起来的照交来的先后）；how 是怎么回事（postNotes 里的一种）。word 换一种写法（nil = 就是那句话）。
@@ -306,7 +315,8 @@ func (s *Service) chime(a brain.Announcement) bool {
 
 // noticeOf 是响哪种提示音。
 func noticeOf(a brain.Announcement) string {
-	if Kind(a.Outreach.Kind) == KindResearch {
+	switch Kind(a.Outreach.Kind) {
+	case KindResearch, KindWatch: // 平常的一声；提醒的那种是「到点了」
 		return realtimeproto.NoticeResearchDone
 	}
 	return realtimeproto.NoticeReminder
@@ -408,7 +418,7 @@ func (s *Service) Tell(announcement brain.Announcement, asked Route, until time.
 			attempt.Done = func(outcome brain.AnnouncementOutcome) { results <- outcome }
 			taken := conversations != nil && s.hand(attempt, asked)
 			if !taken && conversations != nil {
-				speaking := s.PlanAt(announcement.Person, Kind(announcement.Outreach.Kind), asked, s.opts.Now()).Route == RouteSpeak
+				speaking := s.routeFor(announcement, asked) == RouteSpeak
 				if !speaking || !s.opts.Now().Before(until) {
 					taken = s.post(attempt, howMissed, nil)
 				}
@@ -441,6 +451,12 @@ func (s *Service) Unseen(ctx context.Context, person, id string) (bool, error) {
 	}
 	message, ok, err := records.OutreachMessageOf(ctx, person, id)
 	return ok && !message.Seen(), err
+}
+
+// Posted 判断主对话里已经有这一条：说完、放完了，交来的一方还没记下就重启了的，不用再说一遍。
+func (s *Service) Posted(person, id string) bool {
+	conversations, _, _ := s.connected()
+	return conversations != nil && conversations.HasOutreach(person, id)
 }
 
 // MarkSeen 记下这一条看过了（在家里已经告诉过他）。

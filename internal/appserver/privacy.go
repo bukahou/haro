@@ -17,6 +17,7 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/watches"
 )
 
 // 隐私政策（GET /api/v1/privacy）：正文在 privacy.json，每种语言一份，节的顺序和标识相同。天数、收到数据的外部服务、
@@ -157,6 +158,8 @@ func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *te
 		"deletion_grace_days": strconv.Itoa(int(accounts.DeletionGrace / (24 * time.Hour))),
 		"expense_keep_days":   daysText(facts.KeepDeletedExpenses),
 		"confirmation_days":   daysText(brain.KeepConfirmationContent),
+		"watch_stopped_days":  daysText(watches.KeepStopped),
+		"watch_deleted_days":  daysText(watches.KeepDeleted),
 	}
 	out := appapi.PrivacyPolicy{Language: language, AvailableLanguages: p.languages, UpdatedOn: openapi_types.Date{Time: p.updated},
 		UpdatedLabel: text.UpdatedLabel, Title: text.Title, Intro: text.Intro, Sections: make([]appapi.PrivacySection, 0, len(text.Sections))}

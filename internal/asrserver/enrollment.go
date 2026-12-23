@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bukahou/haro/internal/realtimeproto"
@@ -66,7 +68,12 @@ func handleEnrollment(w http.ResponseWriter, r *http.Request, speakers *SpeakerC
 	}
 	result, err := speakers.enroll(r.PathValue("name"), clips, *request.Append)
 	var badRequest badEnrollment
+	var unlike *unlikeClips
 	switch {
+	case errors.As(err, &unlike):
+		body := realtimeproto.NewHTTPError(http.StatusBadRequest, realtimeproto.CodeVoiceprintUnlike, err.Error())
+		body.Error.Reread = unlike.reread
+		writeJSON(w, http.StatusBadRequest, body)
 	case errors.As(err, &badRequest):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case err != nil:
@@ -80,7 +87,23 @@ func handleEnrollment(w http.ResponseWriter, r *http.Request, speakers *SpeakerC
 // 其他错误（存盘、读盘失败）是服务端的问题：回 500。
 type badEnrollment struct{ error }
 
-// enroll 算向量、存盘、重新加载所有声纹（立刻生效）。
+// unlikeClips 是这次的几句互相不像（读晚了、有噪声、中途换了人）：什么都没存。说明要让只会照着念的旧版终端也看得懂。
+type unlikeClips struct {
+	reread  []int   // 要重读的是第几句（从 1 数起）
+	lowest  float64 // 这几句里最不像的一对
+	minimum float64
+}
+
+func (e *unlikeClips) Error() string {
+	sentences := make([]string, len(e.reread))
+	for i, number := range e.reread {
+		sentences[i] = strconv.Itoa(number)
+	}
+	return fmt.Sprintf("第 %s 句和别的几句听着不像同一个人（相似度最低 %.2f，至少要 %.2f）：没有存，原来登记的还在用。离麦克风近一点、周围安静时重读这几句",
+		strings.Join(sentences, "、"), e.lowest, e.minimum)
+}
+
+// enroll 算向量、核对这几句互相像、存盘、重新加载所有声纹（立刻生效）。
 func (c *SpeakerCheck) enroll(name string, clips [][]float32, appendMode bool) (realtimeproto.VoiceprintEnrollmentResult, error) {
 	result := realtimeproto.VoiceprintEnrollmentResult{Name: name}
 	if err := voiceprint.CheckName(name); err != nil {
@@ -99,6 +122,16 @@ func (c *SpeakerCheck) enroll(name string, clips [][]float32, appendMode bool) (
 			result.Pairwise = append(result.Pairwise, realtimeproto.VoiceprintPair{A: i + 1, B: j + 1,
 				Score: voiceprint.Cosine(embeddings[i], embeddings[j])})
 		}
+	}
+	if unlike := voiceprint.Unlike(embeddings, c.MinEnrollmentSimilarity); c.MinEnrollmentSimilarity > 0 && len(unlike) > 0 {
+		refused := &unlikeClips{lowest: 1, minimum: c.MinEnrollmentSimilarity}
+		for _, i := range unlike {
+			refused.reread = append(refused.reread, i+1)
+		}
+		for _, pair := range result.Pairwise {
+			refused.lowest = min(refused.lowest, pair.Score)
+		}
+		return result, refused
 	}
 	// 存盘一次一个：补录要读出原来的声纹、加上新的再存回去，两次登记同时做会互相覆盖；存完重新加载也按同样的先后
 	c.enrollMu.Lock()

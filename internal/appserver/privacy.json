@@ -1,5 +1,5 @@
 {
-  "updated_on": "2026-12-23",
+  "updated_on": "2026-12-24",
   "languages": {
     "zh": {
       "title": "haro 隐私政策",
@@ -54,10 +54,21 @@
           "heading": "外部服务（连接器）",
           "paragraphs": [
             "你可以在 App 或网页的「连接器」里，用你自己在外部服务上的账号授权 haro 使用那个服务。授权只对你自己的 haro 账号有效，别的账号用不了。",
-            "haro 只在你提出要求时才使用这些服务。用到的内容（例如邮件）交给云端模型生成回答；回答和对话一起保存，也可能被整理进背景记录。",
+            "haro 只在你提出要求，或者你让它盯着邮箱时，才使用这些服务（怎么盯见「盯着的」）。你提出要求时用到的内容（例如邮件）交给云端模型生成回答；回答和对话一起保存，也可能被整理进背景记录。",
             "用声音使用这些服务时，只有 haro 凭声纹认出是你本人才行。",
             "授权凭证加密后保存在运营者的服务器上。你随时可以在「连接器」里断开：haro 删除凭证，那个服务支持的话也请它作废凭证。你也可以到那个服务自己的账号设置里撤销授权。",
             "你也可以自己填外部服务的地址接入。那时，模型为完成你的请求写的内容会发给那个服务，怎么处理由那个服务自己的政策决定。"
+          ]
+        },
+        {
+          "key": "watches",
+          "heading": "盯着的",
+          "paragraphs": [
+            "你可以让 haro 替你盯着一个网页、一个话题、天气，或者你邮箱里的来信：它隔一阵去看一次，有你要的变化就告诉你。开始盯的时候，会把你写的要盯什么交给云端模型，看等到了以后要不要停。你随时可以停下、删掉。",
+            "盯网页时，由运营者的服务器直接打开那个网页，网站会看到服务器的公网地址。第一次看（和网页改版以后）会把页面上看得见的字交给云端模型，找出你要盯的在哪里；之后有了变化，只把相关的几行字交给它判断。",
+            "盯话题时，haro 定时把搜索词发给搜索服务，再把搜到的新消息（标题、网站、摘要）交给云端模型，看是不是你要的。盯天气时，定时查那个地方的天气预报。",
+            "盯邮箱时，haro 会按你定的条件（发件人、标题里的词、信里的词）自己去查新来的信，把符合的信的发件人、标题和开头一小段交给云端模型，看是不是你要的；还看不出来的，再把那封信的正文交给它。核对哪一封符合时，haro 可能读到同一个会话里别的信。来信的内容在 App 和网页里显示；家里的终端只响一声，只有凭声纹认出是你本人，才会回答来信说了什么。",
+            "每次看到的内容（网页上的那几行字、消息的标题和摘要、来信的发件人、标题和开头）保存在运营者的服务器上，你可以在 App 和网页里查看。停下（包括等到了、到期了、看不了停下的）满 {watch_stopped_days} 天的、删掉满 {watch_deleted_days} 天的，连同这些内容彻底删除；对话里告诉过你的那几句，跟着对话一起保存。"
           ]
         },
         {
@@ -82,8 +93,8 @@
           "paragraphs": [
             "这些数据保存在运营者的服务器上，保存到你删除为止（小票按上面说的天数）。",
             "要你点头才做的事，在你确认、取消或者过期以后，具体内容再留 {confirmation_days} 天，之后只留结果。",
-            "你可以自己删除的有：对话、背景记录、haro 里的日程、要办的事、账目和图片、连接器的授权；提醒可以取消，记忆可以让 haro 忘掉。",
-            "要删除整个账号，请联系管理员。账号先停用，{deletion_grace_days} 天后连同这个账号的全部数据（对话、记忆、日程、要办的事、账目、声纹、连接器的授权等）彻底删除；在这之前可以撤销。"
+            "你可以自己删除的有：对话、背景记录、haro 里的日程、要办的事、盯着的、账目和图片、连接器的授权；提醒可以取消，记忆可以让 haro 忘掉。",
+            "要删除整个账号，请联系管理员。账号先停用，{deletion_grace_days} 天后连同这个账号的全部数据（对话、记忆、日程、要办的事、盯着的、账目、声纹、连接器的授权等）彻底删除；在这之前可以撤销。"
           ]
         },
         {
@@ -104,9 +115,9 @@
         "login": "登录服务（{hosts}）：运营者统一的登录服务。你用 Google 等账号登录时，它从那里取得你的账号标识、邮箱和名称，再交给 haro。",
         "model": "云端模型（{hosts}）：用来理解你的话、生成回答、看画面和图片、读小票。发过去的有你说的话、打的字、相关的对话记录和记忆、要看的图片和画面，以及工具查到的内容（包括你授权的外部服务里的内容，例如邮件）。你在对话里发的图片，接着聊的时候会和最近的对话记录一起再发过去。",
         "model_retention": "选了「难题」或仔细的后台调查时用的模型，服务商会把发过去的内容保留 30 天，之后删除；只有管理员能用。",
-        "web_search": "联网搜索（{hosts}）：查资料、读网页时，把模型写的搜索词和要读的网址发给它。搜索词可能带上你说过的内容。",
+        "web_search": "联网搜索（{hosts}）：查资料、读网页时，把模型写的搜索词和要读的网址发给它。搜索词可能带上你说过的内容。让 haro 盯着一个话题时，会定时把那个搜索词发给它。",
         "model_web_search": "每天的搜索次数用完以后，改由云端模型的服务商（{hosts}）自己联网搜索、读网页：发过去的只有搜索词、要找的内容和要读的网址，不带对话的内容；它再向搜索服务和网站发出查询。",
-        "weather": "天气（{hosts}）：查天气时发出地名或大致的坐标（城市级）。设成按网络地址定位家的位置时，定位服务会看到服务器的公网地址。开着早晚的简报时，每天早晚会各自动查一次家那边的天气；打开简报时隔得久了也会再查。",
+        "weather": "天气（{hosts}）：查天气时发出地名或大致的坐标（城市级）。设成按网络地址定位家的位置时，定位服务会看到服务器的公网地址。开着早晚的简报时，每天早晚会各自动查一次家那边的天气；打开简报时隔得久了也会再查。让 haro 盯着天气时，会定时查那个地方的。",
         "public_data": "公开数据（{hosts}）：只下载汇率、模型价格表这类公开数据，不发送任何个人信息。"
       },
       "recipients_none": "按运营者现在的设置，haro 不把数据交给外部服务。",
@@ -166,10 +177,21 @@
           "heading": "外部サービスの接続（コネクタ）",
           "paragraphs": [
             "アプリやウェブ版の「コネクタ」で、外部サービスのあなた自身のアカウントを使い、haro にそのサービスの利用を許可できます。許可はあなたの haro アカウントだけで有効で、ほかのアカウントからは使えません。",
-            "haro がこれらのサービスを使うのは、あなたが求めたときだけです。取得した内容（メールなど）はクラウドのモデルに渡して応答を作ります。応答は会話と一緒に保存され、背景の記録にまとめられることもあります。",
+            "haro がこれらのサービスを使うのは、あなたが求めたときと、メールの見張りを頼まれているとき（「見張り」を参照）だけです。求められて取得した内容（メールなど）はクラウドのモデルに渡して応答を作ります。応答は会話と一緒に保存され、背景の記録にまとめられることもあります。",
             "音声で使う場合は、haro が声紋であなた本人と確認できたときに限ります。",
             "許可の資格情報は暗号化して運営者のサーバーに保存します。「コネクタ」でいつでも切断でき、haro は資格情報を削除し、そのサービスが対応していれば無効化も依頼します。そのサービスのアカウント設定から許可を取り消すこともできます。",
             "外部サービスのアドレスを自分で入力して接続することもできます。その場合、あなたの依頼を処理するためにモデルが書いた内容がそのサービスに送られ、その扱いはそのサービス自身のポリシーによります。"
+          ]
+        },
+        {
+          "key": "watches",
+          "heading": "見張り",
+          "paragraphs": [
+            "ウェブページ、話題、天気、またはあなたのメールボックスに届くメールを、haro に見張らせることができます。haro はときどき確認し、あなたが知りたい変化があれば知らせます。見張りを始めるときは、何を見張るかについてのあなたの言葉をクラウドのモデルに渡し、見つかったら終わりにするかどうかを判断します。いつでも止めたり削除したりできます。",
+            "ウェブページの見張りでは、運営者のサーバーがそのページを直接開くため、サイトにはサーバーのグローバル IP アドレスが伝わります。最初に確認するとき（とページの作りが変わったあと）は、ページに表示されている文字をクラウドのモデルに渡して、見張る場所を探します。その後は、変化があったときに関係する数行だけを渡して判断します。",
+            "話題の見張りでは、haro が定期的に検索語を検索サービスに送り、見つかった新しい情報（見出し、サイト名、要約）をクラウドのモデルに渡して、あなたが知りたいものかどうかを判断します。天気の見張りでは、その場所の予報を定期的に調べます。",
+            "メールの見張りでは、haro があなたの決めた条件（差出人、件名の言葉、本文の言葉）で新着メールを自動的に探し、条件に合うメールの差出人、件名、冒頭の短い部分をクラウドのモデルに渡して、あなたが知りたいものかどうかを判断します。それでもわからないときは、そのメールの本文も渡します。どのメールが条件に合うかを確かめる際に、同じスレッドのほかのメールを haro が読むことがあります。メールの内容はアプリとウェブ版に表示されます。家の端末は音を鳴らすだけで、声紋であなた本人と確認できたときに限り、メールの内容について答えます。",
+            "確認のたびに見つけた内容（ページの該当する行、情報の見出しと要約、メールの差出人・件名・冒頭）は運営者のサーバーに保存され、アプリやウェブ版で確認できます。止めてから（見つかって終わったもの、期限切れ、確認できずに止まったものを含みます）{watch_stopped_days} 日、削除してから {watch_deleted_days} 日たったものは、これらの内容ごと完全に削除されます。会話の中でお知らせした文は、会話と一緒に保存されます。"
           ]
         },
         {
@@ -194,8 +216,8 @@
           "paragraphs": [
             "これらのデータは運営者のサーバーに、あなたが削除するまで保存します（レシートは上記の日数）。",
             "あなたの確認が必要な操作は、確認・取り消し・期限切れのあと、詳しい内容を {confirmation_days} 日間だけ残し、その後は結果だけを残します。",
-            "自分で削除できるもの：会話、背景の記録、haro の予定、やること、家計簿の記録と画像、コネクタの許可。リマインダーは取り消せ、記憶は haro に忘れるよう頼めます。",
-            "アカウントごと削除したいときは管理者に連絡してください。アカウントはまず停止され、{deletion_grace_days} 日後にそのアカウントのすべてのデータ（会話、記憶、予定、やること、家計簿、声紋、コネクタの許可など）を完全に削除します。それまでは取り消せます。"
+            "自分で削除できるもの：会話、背景の記録、haro の予定、やること、見張り、家計簿の記録と画像、コネクタの許可。リマインダーは取り消せ、記憶は haro に忘れるよう頼めます。",
+            "アカウントごと削除したいときは管理者に連絡してください。アカウントはまず停止され、{deletion_grace_days} 日後にそのアカウントのすべてのデータ（会話、記憶、予定、やること、見張り、家計簿、声紋、コネクタの許可など）を完全に削除します。それまでは取り消せます。"
           ]
         },
         {
@@ -216,9 +238,9 @@
         "login": "ログインサービス（{hosts}）：運営者の共通ログインサービスです。Google などのアカウントでログインすると、そこからアカウントの識別子、メールアドレス、名前を受け取り、haro に渡します。",
         "model": "クラウドのモデル（{hosts}）：あなたの言葉の理解、応答の作成、映像や画像の確認、レシートの読み取りに使います。送るのは、話した内容や入力した文字、関連する会話の記録と記憶、確認する画像や映像、ツールで得た内容（許可した外部サービスの内容、例えばメールを含む）です。会話で送った画像は、会話を続けている間、最近の会話の記録と一緒に再び送られます。",
         "model_retention": "「難問モード」やじっくり調査で使うモデルについては、送った内容をサービス提供者が 30 日間保存し、その後削除します。使えるのは管理者だけです。",
-        "web_search": "ウェブ検索（{hosts}）：調べものやウェブページの読み取りの際に、モデルが書いた検索語と読むページのアドレスを送ります。検索語にはあなたが話した内容が含まれることがあります。",
+        "web_search": "ウェブ検索（{hosts}）：調べものやウェブページの読み取りの際に、モデルが書いた検索語と読むページのアドレスを送ります。検索語にはあなたが話した内容が含まれることがあります。話題の見張りを頼んでいると、その検索語を定期的に送ります。",
         "model_web_search": "1 日の検索回数を使い切ったあとは、クラウドのモデルの提供者（{hosts}）自身がウェブ検索とページの読み取りを行います。送るのは検索語、探している内容、読むページのアドレスだけで、会話の内容は含みません。提供者がそれをもとに検索サービスやウェブサイトへ問い合わせます。",
-        "weather": "天気（{hosts}）：天気を調べるときに地名またはおおよその座標（市区町村レベル）を送ります。ネットワークのアドレスから家の位置を推定する設定では、位置情報サービスにサーバーのグローバル IP アドレスが伝わります。朝と夜のまとめをオンにしていると、毎日、朝と夜に 1 回ずつ家のあたりの天気を自動で調べます。まとめを開いたときも、前に調べてから時間がたっていれば調べ直します。",
+        "weather": "天気（{hosts}）：天気を調べるときに地名またはおおよその座標（市区町村レベル）を送ります。ネットワークのアドレスから家の位置を推定する設定では、位置情報サービスにサーバーのグローバル IP アドレスが伝わります。朝と夜のまとめをオンにしていると、毎日、朝と夜に 1 回ずつ家のあたりの天気を自動で調べます。まとめを開いたときも、前に調べてから時間がたっていれば調べ直します。天気の見張りを頼んでいると、その場所の予報を定期的に調べます。",
         "public_data": "公開データ（{hosts}）：為替レートやモデルの価格表などの公開データをダウンロードするだけで、個人情報は送りません。"
       },
       "recipients_none": "運営者の現在の設定では、haro はデータを外部サービスに渡しません。",
@@ -278,10 +300,21 @@
           "heading": "Connected services (connectors)",
           "paragraphs": [
             "Under “Connectors” in the app or on the web, you can authorize haro to use an outside service with your own account on that service. An authorization works only for your own haro account.",
-            "haro uses these services only when you ask. What it retrieves (for example, emails) is sent to the cloud model to produce an answer; the answer is kept with the conversation and may be summarized into your background notes.",
+            "haro uses these services only when you ask, or when you have asked it to watch your mailbox (see “Watching”). What it retrieves when you ask (for example, emails) is sent to the cloud model to produce an answer; the answer is kept with the conversation and may be summarized into your background notes.",
             "By voice, these services can be used only when haro recognizes you by your voiceprint.",
             "Authorization credentials are encrypted and stored on the operator's server. You can disconnect at any time under “Connectors”: haro deletes the credentials and, where the service supports it, asks the service to revoke them. You can also revoke access in that service's own account settings.",
             "You can also connect a service by entering its address yourself. In that case, what the model writes to carry out your request is sent to that service, which handles it under its own policies."
+          ]
+        },
+        {
+          "key": "watches",
+          "heading": "Watching",
+          "paragraphs": [
+            "You can ask haro to watch a web page, a topic, the weather, or mail arriving in your mailbox: it checks from time to time and tells you when something you care about changes. When a watch starts, your words about what to watch are sent to the cloud model to judge whether it should stop once it happens. You can stop or delete a watch at any time.",
+            "To watch a web page, the operator's server opens the page directly, so the website sees the server's public IP address. On the first check (and after the page is redesigned) the visible text of the page is sent to the cloud model to find what you want watched; after that, only the few relevant lines are sent, and only when something has changed.",
+            "To watch a topic, haro regularly sends the search terms to the search service, then sends new results (title, site and summary) to the cloud model to judge whether they are what you want. To watch the weather, it regularly looks up the forecast for that place.",
+            "To watch your mailbox, haro looks for new mail on its own using the conditions you set (sender, words in the subject, words in the message), and sends the sender, subject and opening lines of matching messages to the cloud model to judge whether they are what you want; if that is not enough to tell, it sends the body of that message too. While checking which message matches, haro may read other messages in the same thread. The contents are shown in the app and on the web; terminals at home only play a chime, and haro answers questions about the mail only when it recognizes you by your voiceprint.",
+            "What haro sees on each check (the relevant lines of a page, titles and summaries of results, the sender, subject and opening lines of mail) is stored on the operator's server, and you can view it in the app and on the web. {watch_stopped_days} days after a watch stops (including when it has happened, ends or can no longer be checked), or {watch_deleted_days} days after you delete it, it is permanently deleted along with this content. The messages in which haro told you about a change are kept with the conversation."
           ]
         },
         {
@@ -306,8 +339,8 @@
           "paragraphs": [
             "This data is stored on the operator's server until you delete it (receipts as described above).",
             "For actions that need your confirmation, the details are kept for {confirmation_days} days after you confirm or cancel them or they expire; after that only the outcome is kept.",
-            "You can delete these yourself: conversations, background notes, haro's calendar events and to-dos, expense records and images, and connector authorizations. Reminders can be cancelled, and you can ask haro to forget memories.",
-            "To delete your whole account, contact the administrator. The account is disabled first, and after {deletion_grace_days} days all of its data (conversations, memories, calendar, to-dos, expenses, voiceprint, connector authorizations and so on) is permanently deleted. Until then, the deletion can be undone."
+            "You can delete these yourself: conversations, background notes, haro's calendar events and to-dos, watches, expense records and images, and connector authorizations. Reminders can be cancelled, and you can ask haro to forget memories.",
+            "To delete your whole account, contact the administrator. The account is disabled first, and after {deletion_grace_days} days all of its data (conversations, memories, calendar, to-dos, watches, expenses, voiceprint, connector authorizations and so on) is permanently deleted. Until then, the deletion can be undone."
           ]
         },
         {
@@ -328,9 +361,9 @@
         "login": "Sign-in service ({hosts}): the operator's shared sign-in service. When you sign in with an account such as Google, it receives your account identifier, email address and name from that provider and passes them to haro.",
         "model": "Cloud model ({hosts}): used to understand you, write answers, look at camera images and photos, and read receipts. haro sends what you say or type, relevant conversation history and memories, the images to look at, and what tools retrieved (including content from services you connected, such as emails). Images you send in a conversation are sent again along with the recent conversation history as you keep chatting.",
         "model_retention": "For the model used by “Hard questions” and in-depth background research, the provider keeps what is sent for 30 days and then deletes it. Only the administrator can use them.",
-        "web_search": "Web search ({hosts}): when looking things up or reading web pages, haro sends the search terms the model writes and the addresses of the pages to read. Search terms may include things you said.",
+        "web_search": "Web search ({hosts}): when looking things up or reading web pages, haro sends the search terms the model writes and the addresses of the pages to read. Search terms may include things you said. When you ask haro to watch a topic, its search terms are sent regularly.",
         "model_web_search": "Once the day's searches are used up, the cloud model's provider ({hosts}) searches the web and reads pages itself. haro sends it only the search terms, what to look for and the addresses to read, not your conversation; the provider then queries search services and websites.",
-        "weather": "Weather ({hosts}): haro sends a place name or approximate (city-level) coordinates when checking the weather. If the home location is set to be found from the network address, the location service sees the server's public IP address. While the morning and evening briefings are on, haro checks the weather at your home automatically once each morning and once each evening; it also checks again when you open a briefing and the last check was a while ago.",
+        "weather": "Weather ({hosts}): haro sends a place name or approximate (city-level) coordinates when checking the weather. If the home location is set to be found from the network address, the location service sees the server's public IP address. While the morning and evening briefings are on, haro checks the weather at your home automatically once each morning and once each evening; it also checks again when you open a briefing and the last check was a while ago. When you ask haro to watch the weather, it regularly looks up the forecast for that place.",
         "public_data": "Public data ({hosts}): haro only downloads public data such as exchange rates and model price lists; no personal information is sent."
       },
       "recipients_none": "With the operator's current settings, haro does not send data to outside services.",

@@ -13,6 +13,7 @@ import (
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/tools"
+	"github.com/bukahou/haro/internal/watches"
 )
 
 // freeSearch 是假的免费搜索（一次 1 个积分）。
@@ -118,5 +119,59 @@ func TestNoModelSearchWhenUnavailable(t *testing.T) {
 		if err := meter.AllowSearch(t.Context(), 1); !errors.Is(err, brain.ErrFreeSearchesUsed) || !errors.Is(err, spending.ErrOverBudget) {
 			t.Errorf("%s：%v", name, err)
 		}
+	}
+}
+
+// 盯话题的搜索：免费的次数和快查、调查合在一起算；用完改用 Claude 自己的搜，只要最近的，按次的钱和 token 都记在盯着的上面、只记一遍；
+// 今天盯着的钱到了就不搜（哪怕这个月还有）；没有按钱算的可用时说是次数用完了，不说成钱用完了。
+func TestTopicSearchIsPaidFromWatching(t *testing.T) {
+	settings := hardSettings()
+	settings.SearchOverflow, settings.SearchDailyCredits = true, 1
+	server := llmtest.NewClaudeServer(t, searchedByClaude)
+	assembly := hardAssembly(t, settings, claudeAt(t, server.Server))
+	assembly.pricing.Models["base-model"] = spending.TokenPrice{InputUSDPerMillion: 1, OutputUSDPerMillion: 5}
+	assembly.ledger = spending.WithAttribution(assembly.ledger, func(string) string { return "" })
+	limits := spending.Limits{Currency: money.USD, SearchDailyCredits: 1, Monthly: money.Of(5, money.USD), WatchDaily: money.Of(0.02, money.USD)}
+	assembly.guard = spending.NewGuard(assembly.ledger, limits, money.SameCurrencyOnly{}, assembly.logger)
+	free, outage := &freeSearch{}, &tools.SearchOutage{}
+	searcher, meter, err := assembly.webSearch(free, spending.PurposeWatch, outage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	topics := topicSearch{searcher: searcher, meter: meter}
+	if hits, err := topics.Search(t.Context(), "iPhone", true); err != nil || hits[0].Title != "免费的" || server.Count() != 0 {
+		t.Fatalf("还没用完时用免费的：%+v %v", hits, err)
+	}
+	if hits, err := topics.Search(t.Context(), "iPhone", true); err != nil || len(hits) != 1 || hits[0].URL != "https://a.example/1" || server.Count() != 1 {
+		t.Fatalf("用完以后：%+v %v，请求了 %d 次", hits, err, server.Count())
+	}
+	if body, _ := json.Marshal(server.Request(0)); !strings.Contains(string(body), "只要最近 7 天") {
+		t.Errorf("要写明只要最近的：%s", body)
+	}
+	summary, err := assembly.guard.Summary(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent := map[spending.Purpose]int64{}
+	for _, purpose := range summary.ByPurpose {
+		if micros := purpose.Spent.Total.Amount.Micros; micros != 0 {
+			spent[purpose.Purpose] = micros
+		}
+	}
+	if len(spent) != 1 || spent[spending.PurposeWatch] != 20_500 { // 1 万输入 0.01 + 100 输出 0.0005 + 搜一次 0.01
+		t.Errorf("只记在盯着的上面、只记一遍：%v", spent)
+	}
+	if _, err := topics.Search(t.Context(), "iPhone", true); !errors.Is(err, spending.ErrOverBudget) || errors.Is(err, watches.ErrSearchesUsed) || server.Count() != 1 {
+		t.Errorf("今天盯着的钱到了：%v，请求了 %d 次", err, server.Count())
+	}
+
+	settings.SearchOverflow = false
+	assembly.settings = settings
+	assembly.guard = spending.NewGuard(assembly.ledger, spending.Limits{Currency: money.USD, SearchDailyCredits: 1}, money.SameCurrencyOnly{}, assembly.logger)
+	if searcher, meter, err = assembly.webSearch(free, spending.PurposeWatch, outage); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (topicSearch{searcher: searcher, meter: meter}).Search(t.Context(), "iPhone", false); !errors.Is(err, watches.ErrSearchesUsed) {
+		t.Errorf("次数用完、没有别的：%v", err)
 	}
 }

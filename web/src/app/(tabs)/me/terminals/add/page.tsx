@@ -28,7 +28,7 @@ export default function AddTerminalPage() {
     }
   };
   return (
-    <Page title={t("pairTitle")} back="/me/terminals">
+    <Page title={t("pairTitle")} back="/me/terminals" sub={t("pairHeard")}>
       <Card title={t("stepRun")}>
         <pre className="rounded-[10px] bg-[var(--code)] p-2.5 text-[13px]">haro -pair</pre>
         <p className="sub mt-2">{t("stepRunHint")}</p>

@@ -137,7 +137,7 @@ test("刚删的那一次：按动到的那一条认，不是最上面的一条",
   assert.equal((await latestChange({ kind: ["todo"], action: ["deleted"] }, "7"))?.change_id, "c4");
 });
 
-test("都看的时候把认得的几类写明：要办的不写明服务端不给", () => {
-  assert.deepEqual(changesOf(null, false), { kind: ["event", "reminder", "todo", "expense", "memory"] });
+test("都看的时候把认得的几类写明：要办的、盯着的不写明服务端不给", () => {
+  assert.deepEqual(changesOf(null, false), { kind: ["event", "reminder", "todo", "expense", "memory", "watch"] });
   assert.deepEqual(changesOf("todo", true), { kind: ["todo"], action: ["deleted"] });
 });

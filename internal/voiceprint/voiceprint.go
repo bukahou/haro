@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -181,6 +182,53 @@ func Match(voiceprints []Voiceprint, embedding []float32, threshold float64) (st
 	}
 	return bestName, bestScore
 }
+
+// Unlike 在登记的几句里找出和别的不像的（两两的相似度低于 threshold）：一句句去掉最不合群的，直到剩下的互相都像；返回去掉的是第几句
+// （从 0 数起，照顺序）。分不出是谁不对的（只有两句、几句同样不像）都算。
+func Unlike(embeddings [][]float32, threshold float64) []int {
+	kept := make([]int, len(embeddings))
+	for i := range kept {
+		kept[i] = i
+	}
+	var unlike []int
+	for {
+		misses, totals := map[int]int{}, map[int]float64{} // 每一句和剩下的几句：几对不像、一共多像
+		most := 0
+		for _, i := range kept {
+			for _, j := range kept {
+				if i == j {
+					continue
+				}
+				score := Cosine(embeddings[i], embeddings[j])
+				totals[i] += score
+				if score < threshold {
+					misses[i]++
+				}
+			}
+			most = max(most, misses[i])
+		}
+		if most == 0 {
+			slices.Sort(unlike)
+			return unlike
+		}
+		lowest := math.Inf(1)
+		for _, i := range kept {
+			if misses[i] == most {
+				lowest = min(lowest, totals[i])
+			}
+		}
+		kept = slices.DeleteFunc(kept, func(i int) bool {
+			worst := misses[i] == most && totals[i] <= lowest+tieTolerance
+			if worst {
+				unlike = append(unlike, i)
+			}
+			return worst
+		})
+	}
+}
+
+// tieTolerance：一共多像差不到这么多的当成一样（两个方向各算一遍，浮点加的顺序不同）。
+const tieTolerance = 1e-9
 
 // Cosine 返回两个向量的余弦相似度（长度不同或有零向量时为 0）。
 func Cosine(a, b []float32) float64 {

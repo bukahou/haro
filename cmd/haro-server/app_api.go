@@ -30,6 +30,8 @@ type entrypoints struct {
 	online   *brainserver.OnlineTerminals
 	app      http.Handler
 	accounts *accounts.Store // 账号库（终端的登记、设备凭证）；App 的接口没开时为 nil
+	// notPaired 是没配对的终端放给人听的那一句；两个入口共用（只合成一次）
+	notPaired *brainserver.SpokenNotice
 }
 
 // tokenPruneEvery 是多久清一次早就过期的登录令牌。
@@ -187,6 +189,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	if kit.todos != nil {
 		options.Todos = kit.todos
+	}
+	if kit.watches != nil {
+		options.Watches = kit.watches
 	}
 	if sources := kit.appChangeSources(); len(sources) > 0 {
 		options.Changes = changes.NewBook(sources...)

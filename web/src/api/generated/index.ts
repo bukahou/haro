@@ -12,3 +12,4 @@ export * from './outreach/outreach';
 export * from './spending/spending';
 export * from './terminals/terminals';
 export * from './todos/todos';
+export * from './watches/watches';

@@ -12,6 +12,7 @@ import (
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/watches"
 )
 
 // 「等你处理」：各处等着主人处理的事合成一个清单。每一类是一个 pendingSource，标题、说明、点了去哪都由它写好；加一类 = 写一个实现，
@@ -23,11 +24,13 @@ const (
 	pendingTerminal     = "terminal"
 	pendingAccount      = "account"
 	pendingReceipt      = "receipt"
+	pendingWatch        = "watch"
 
 	screenConversation      = "conversation"
 	screenTerminalApprovals = "terminal_approvals"
 	screenAccounts          = "accounts"
 	screenReceipt           = "receipt"
+	screenWatch             = "watch"
 )
 
 const (
@@ -60,6 +63,9 @@ func (s *Server) pendingSources() []pendingSource {
 	sources = append(sources, accountsToApprove{s})
 	if s.opts.Expenses != nil || s.closed(appapi.UnavailableFeatureExpenses) {
 		sources = append(sources, receiptsToHandle{s})
+	}
+	if s.opts.Watches != nil {
+		sources = append(sources, expiredWatches{s})
 	}
 	return sources
 }
@@ -295,6 +301,38 @@ func (r receiptsToHandle) list(ctx context.Context, account accounts.Account, li
 			case len(notes) > 0:
 				item.Note = &notes[0]
 			}
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// expiredWatches 是盯到期了、等他说还盯不盯的（watches.Service.AskToGoOn）。
+type expiredWatches struct{ s *Server }
+
+func (expiredWatches) kind() string { return pendingWatch }
+
+func (expiredWatches) seenBy(accounts.Account) bool { return true }
+
+func (e expiredWatches) count(ctx context.Context, account accounts.Account) (int, error) {
+	expired, err := e.s.opts.Watches.AskToGoOn(ctx, account.OwnerPerson) // 每人没几件
+	return len(expired), err
+}
+
+func (e expiredWatches) list(ctx context.Context, account accounts.Account, limit int) ([]appapi.PendingItem, error) {
+	expired, err := e.s.opts.Watches.AskToGoOn(ctx, account.OwnerPerson)
+	if err != nil {
+		return nil, err
+	}
+	var items []appapi.PendingItem
+	for _, watch := range expired[:min(len(expired), limit)] {
+		id, stopped := watch.ID, watch.Progress.StoppedAt
+		until := stopped.Add(watches.ExpiredAsk)
+		item := appapi.PendingItem{PendingId: pendingWatch + ":" + strconv.FormatInt(id, 10) + ":" + strconv.FormatInt(stopped.Unix(), 10), Kind: pendingWatch,
+			Title: e.s.pendingText(ctx, "watch.title", nil), Detail: &watch.What, At: stopped, ExpiresAt: &until,
+			Target: appapi.PendingTarget{Screen: screenWatch, WatchId: &id}}
+		if seen := e.s.opts.Watches.Words().Value(e.s.languageOf(ctx), watch, watch.Progress.Value); seen != "" {
+			item.Note = optional(e.s.pendingText(ctx, "watch.seen", map[string]string{"value": seen}))
 		}
 		items = append(items, item)
 	}

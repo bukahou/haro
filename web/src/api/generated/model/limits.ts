@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.34.0
+ * OpenAPI spec version: 0.35.0
  */
 
 export interface Limits {
@@ -36,6 +36,10 @@ export interface Limits {
   message_max_attachments?: number;
   /** 给调查补的一句条件最多几个字（addResearchCondition，0.29.0） */
   research_condition_max_chars?: number;
+  /** 每人同时最多盯几件（0.35.0；停了的不算）；满了 createWatch 回 409。没开盯着的服务端没有这一项 */
+  watches_max?: number;
+  /** 一件最多盯多少天（WatchInput.days，0.35.0） */
+  watch_max_days?: number;
   /** 每个账号最多接几个外部服务（addConnector，0.33.0）；接满了回 409，`detail` 写明原因 */
   connectors_max?: number;
   /**

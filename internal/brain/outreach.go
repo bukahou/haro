@@ -51,8 +51,9 @@ type OutreachMessage struct {
 	Outreach Outreach
 	Note     string // 系统附注：这是什么、家里响没响
 	Text     string
-	// FromOutside：见 AnnouncementLine
+	// FromOutside：见 AnnouncementLine；OwnerOnly：见 Announcement
 	FromOutside bool
+	OwnerOnly   bool
 }
 
 // PutOutreach 把一条「找你」放进这个人的主对话；有一轮正在答就等它答完，排在后面（不插在中间：正在答的那一轮不受影响，模型看到的历史只在
@@ -60,7 +61,7 @@ type OutreachMessage struct {
 func (b *ConversationBook) PutOutreach(ctx context.Context, person string, message OutreachMessage) error {
 	conversation := b.enter(person, VoiceThread)
 	defer b.leave(conversation)
-	turn := outreachTurn(message.Outreach, EndingCompleted, message.FromOutside, message.Note, ChatMessage{Role: RoleAssistant, Text: stripEmotionTags(message.Text)})
+	turn := outreachTurn(message.Outreach, EndingCompleted, message.FromOutside, message.Note, ChatMessage{Role: RoleAssistant, Text: stripEmotionTags(message.Text), OwnerOnly: message.OwnerOnly})
 	for {
 		_, placed, err := conversation.placeOutreach(turn, true)
 		if placed {
@@ -91,7 +92,28 @@ func outreachTurn(outreach Outreach, ending TurnEnding, fromOutside bool, note s
 	if fromOutside {
 		turn.OutsideSeen = OutsideWasSeen
 	}
+	turn.Messages[0].OwnerOnly = said.OwnerOnly
 	return turn
+}
+
+// 没认出是本人的那一轮里，只能跟本人说的那几条换成的话。
+const (
+	ownerOnlyNote = "haro 找过主人一次，是什么事只能跟他本人说。这一句没认出是本人：有人问起来，请本人来问。"
+	ownerOnlySaid = "（有件事要跟主人本人说。）"
+)
+
+// withoutOwnerOnly 把历史里只能跟本人说的几条换掉（改的是传进来的这一份）。
+func withoutOwnerOnly(history []ChatMessage) []ChatMessage {
+	for i, message := range history {
+		switch {
+		case !message.OwnerOnly:
+		case message.Synthetic:
+			history[i] = situationMessage(ownerOnlyNote)
+		default:
+			history[i] = ChatMessage{Role: message.Role, Text: ownerOnlySaid}
+		}
+	}
+	return history
 }
 
 // cutOutreachNote 是「haro 找你」没放完时的附注：那句话留整句（App 里要看得出是什么事），在附注里写明主人听到了哪些（heard，按句算；空 = 一句都没有）。

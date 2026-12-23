@@ -341,6 +341,7 @@ func TestValidateBrainTable(t *testing.T) {
 		{"记账没有存原图的目录", func(s *ServerSettings) { s.ExpensesDB, s.AttachmentsDir = "/tmp/expenses.db", "" }, "HARO_ATTACHMENTS_DIR"},
 		{"公网的入口和局域网同一个地址", func(s *ServerSettings) { s.PublicListen, s.AccountsDB = s.ServerListen, "/tmp/a.db" }, "HARO_PUBLIC_LISTEN"},
 		{"公网的入口没有账号库", func(s *ServerSettings) { s.PublicListen, s.AccountsDB = ":59131", "" }, "HARO_ACCOUNTS_DB"},
+		{"局域网要凭证却没有账号库", func(s *ServerSettings) { s.TerminalCredentialRequired, s.AccountsDB = true, "" }, "HARO_TERMINAL_CREDENTIAL_REQUIRED"},
 		{"每账号在线终端是负数", func(s *ServerSettings) { s.TerminalMaxOnline = -1 }, "HARO_TERMINAL_MAX_ONLINE"},
 		{"工具组写错", func(s *ServerSettings) { s.ToolGroups = []string{"memory", "wether"} }, "HARO_TOOLS"},
 		{"原来的 true", func(s *ServerSettings) { s.ToolGroups = []string{"true"} }, "HARO_TOOLS"},
@@ -423,6 +424,7 @@ func TestNumericSettingRanges(t *testing.T) {
 	}{
 		{"HARO_MONTHLY_CAP", func(s *ServerSettings) { s.MonthlyCap = -1 }},
 		{"HARO_RESEARCH_DAILY_CAP", func(s *ServerSettings) { s.ResearchDailyCap = -1 }},
+		{"HARO_WATCH_DAILY_CAP", func(s *ServerSettings) { s.WatchDailyCap = -1 }},
 		{"HARO_MONTHLY_RAISE", func(s *ServerSettings) { s.MonthlyRaise = -1 }},
 		{"HARO_OVER_BUDGET_DAILY_CALLS", func(s *ServerSettings) { s.OverBudgetDailyCalls = -1 }},
 		{"HARO_SEARCH_DAILY_CREDITS", func(s *ServerSettings) { s.SearchDailyCredits = -1 }},
@@ -491,6 +493,7 @@ func TestResearchReviewed(t *testing.T) {
 func TestZeroMeansUnlimitedOffOrDefault(t *testing.T) {
 	for name, change := range map[string]func(*ServerSettings){
 		"HARO_RESEARCH_DAILY_CAP（不限）":            func(s *ServerSettings) { s.ResearchDailyCap = 0 },
+		"HARO_WATCH_DAILY_CAP（不限）":               func(s *ServerSettings) { s.WatchDailyCap = 0 },
 		"HARO_SEARCH_DAILY_CREDITS（不限）":          func(s *ServerSettings) { s.SearchDailyCredits = 0 },
 		"HARO_SEARCH_CREDIT_USD（免费额度内）":          func(s *ServerSettings) { s.SearchCreditUSD = 0 },
 		"HARO_MONTHLY_RAISE（不能口头提高）":             func(s *ServerSettings) { s.MonthlyRaise = 0 },

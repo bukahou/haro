@@ -20,11 +20,11 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.34.0
+ * OpenAPI spec version: 0.35.0
  */
 
 /**
  * 为什么找你：reminder = 自己定的提醒、日程带的提醒；todo = 要办的到期没办；research = 后台调查查完了（没查成的也算）；
- * briefing = 早晚的简报（0.34.0）。以后会加，不认识的照 `kind_label` 显示
+ * briefing = 早晚的简报（0.34.0）；watch = 盯着的有变化、不盯了（0.35.0）。以后会加，不认识的照 `kind_label` 显示
  */
 export type OutreachKind = string;

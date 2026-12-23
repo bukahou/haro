@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -156,5 +157,25 @@ func TestBrokenVoiceprintDoesNotAffectOthers(t *testing.T) {
 	usable, skipped, err := LoadAll(dir, "m")
 	if err != nil || len(usable) != 1 || len(skipped) != 1 || !errors.Is(skipped[0].Err, ErrBroken) || skipped[0].Name != "坏的" {
 		t.Errorf("用得上 %d 份，跳过 %+v，%v", len(usable), skipped, err)
+	}
+}
+
+// 登记的几句里找出不合群的：一句不像的只挑它，分不清是谁的都挑，都像的一句不挑。
+func TestUnlike(t *testing.T) {
+	a, near, b, c := []float32{1, 0, 0}, []float32{0.9, 0.3, 0}, []float32{0, 1, 0}, []float32{0, 0, 1}
+	for name, test := range map[string]struct {
+		embeddings [][]float32
+		want       []int
+	}{
+		"都像":       {[][]float32{a, near, a}, nil},
+		"第二句录坏了":   {[][]float32{a, b, near}, []int{1}},
+		"第一句录坏了":   {[][]float32{c, a, near}, []int{0}},
+		"几句都不像":    {[][]float32{a, b, c}, []int{0, 1, 2}},
+		"只有两句，分不清": {[][]float32{a, b}, []int{0, 1}},
+		"五句里坏了两句":  {[][]float32{a, b, near, c, a}, []int{1, 3}},
+	} {
+		if got := Unlike(test.embeddings, 0.4); !slices.Equal(got, test.want) {
+			t.Errorf("%s：%v，应是 %v", name, got, test.want)
+		}
 	}
 }

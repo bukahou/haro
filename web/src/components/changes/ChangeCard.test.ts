@@ -72,3 +72,9 @@ test("要办的：打勾的卡片写着下一次是哪天，点标题去那一�
   assert.match(wordsOf(html), /办完了 交电费 每月 下一次 没有 1月25日 撤销/);
   assert.ok(html.includes('href="/todos/7"'));
 });
+
+test("盯着的：点标题去那一件；删掉的不能点", () => {
+  const item = { label: "耳机的价格", detail: null, watch_id: 12 };
+  const linked = (change: Partial<Change>) => render(createElement(ChangeCard, { change: { ...base, kind: "watch", title: "改了盯着的", item, ...change } })).includes('href="/me/watches/12"');
+  assert.deepEqual([linked({}), linked({ action: "deleted" })], [true, false]);
+});

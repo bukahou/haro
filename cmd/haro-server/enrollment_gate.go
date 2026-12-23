@@ -21,7 +21,9 @@ import (
 //   - 带了设备凭证、是管理员的终端：照旧，名字由终端填；
 //   - 带了设备凭证、是别的账号的终端：只能登记成这个账号的本人（名字由服务端定，终端填的不算）；
 //     回给它的结果里「认得哪些人」只留它自己（别的账号的声纹名不外露）；
-//   - 没带凭证：局域网的入口照旧（过渡期），公网的入口（requireCredential）拒绝；凭证不对的一律拒绝。
+//   - 没带凭证：入口要凭证的（requireCredential：公网的，局域网的由配置定）拒绝，不要的照旧收；凭证不对的一律拒绝。
+//
+// 入口要凭证时，要读的句子也经它：没配对的在开始录之前就知道登记不了。
 type enrollmentGate struct {
 	asr               *httputil.ReverseProxy
 	terminals         brainserver.Authenticator // nil = 没有账号库（带了凭证的一律拒绝）
@@ -34,7 +36,7 @@ func (g enrollmentGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	credential = strings.TrimSpace(credential)
 	switch {
 	case !hasCredential && g.requireCredential:
-		g.refuse(w, r, "这个入口登记声纹要设备凭证：先配对这台终端（haro -pair）")
+		g.refuse(w, r, brainserver.NotPairedMessage)
 		return
 	case !hasCredential:
 		g.forwardAtHome(w, r)

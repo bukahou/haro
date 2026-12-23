@@ -188,7 +188,8 @@ func (d *terminal) said() string {
 // occasion 是一件这一类的事；结果送进 results。
 func occasion(kind outreach.Kind, results chan<- brain.AnnouncementOutcome) brain.Announcement {
 	message := map[outreach.Kind]*brain.Outreach{outreach.KindReminder: outreach.ReminderMessage("ev1", 0, noon), outreach.KindTodo: outreach.TodoMessage(noon),
-		outreach.KindResearch: outreach.ResearchMessage(7), outreach.KindBriefing: outreach.BriefingMessage(noon, outreach.EditionMorning)}[kind]
+		outreach.KindResearch: outreach.ResearchMessage(7), outreach.KindBriefing: outreach.BriefingMessage(noon, outreach.EditionMorning),
+		outreach.KindWatch: outreach.WatchMessage(3, 9)}[kind]
 	return brain.Announcement{Person: "主人", Text: "该吃药了。", About: "到点提醒 #1", Note: "到点提醒 #1：说出来的", Outreach: message,
 		Done: func(outcome brain.AnnouncementOutcome) { results <- outcome }}
 }
@@ -241,7 +242,7 @@ func TestEveryWayOfReachingTheOwner(t *testing.T) {
 						}
 						results := make(chan brain.AnnouncementOutcome, 1)
 						asked := occasion(kind, results)
-						if kind == outreach.KindResearch { // 没有调度管着的：一直试到告诉成了；这里只等 0 秒
+						if kind == outreach.KindResearch || kind == outreach.KindWatch { // 没有调度管着的：一直试到告诉成了；这里只等 0 秒
 							h.reach.Tell(asked, route, time.Unix(h.now.Load(), 0))
 						} else {
 							h.choose(kind, route)
@@ -534,5 +535,36 @@ func unwrite(t *testing.T, path, statement string, args ...any) {
 	defer db.Close()
 	if _, err := db.Exec(statement, args...); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 只能跟本人说的（盯邮箱）：主人把这一类设成说出来、这一件还说过马上说，家里也只响一声、不念；设成只放 App 的照旧不出声。
+func TestOwnerOnlyIsNeverSpoken(t *testing.T) {
+	h := newHome(t, "")
+	device := h.connect(voice{}, false)
+	results := make(chan brain.AnnouncementOutcome, 1)
+	tell := func(asked outreach.Route, id int64) brain.AnnouncementOutcome {
+		a := occasion(outreach.KindWatch, results)
+		a.Outreach, a.OwnerOnly = outreach.WatchMessage(3, id), true
+		h.reach.Tell(a, asked, noon)
+		return wait(t, results)
+	}
+	h.choose(outreach.KindWatch, outreach.RouteSpeak)
+	for i, asked := range []outreach.Route{"", outreach.RouteSpeak} {
+		if outcome := tell(asked, int64(i+1)); outcome != brain.AnnouncementChimed || device.said() != "" || device.rung() != int32(i+1) {
+			t.Errorf("要求 %q：%v，念了 %q，响了 %d 声", asked, outcome, device.said(), device.rung())
+		}
+	}
+	h.choose(outreach.KindWatch, outreach.RouteApp)
+	if outcome := tell("", 9); outcome != brain.AnnouncementPosted || device.rung() != 2 {
+		t.Errorf("只放 App：%v，响了 %d 声", outcome, device.rung())
+	}
+	if watch, check, ok := outreach.WatchCheckIn(outreach.WatchMessage(12, 345).ID); !ok || watch != 12 || check != 345 {
+		t.Errorf("从编号取回：%d %d %v", watch, check, ok)
+	}
+	for _, id := range []string{outreach.WatchStoppedMessage(12, noon).ID, "reminder-1-2", "watch-", "watch-a-1"} {
+		if _, _, ok := outreach.WatchCheckIn(id); ok {
+			t.Errorf("%s 不是告诉有变化的那种", id)
+		}
 	}
 }

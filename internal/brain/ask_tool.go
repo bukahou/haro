@@ -34,5 +34,5 @@ func AskTool[T any](ctx context.Context, model ChatModel, messages []ChatMessage
 			messages = append(messages, ChatMessage{Role: RoleUser, Text: "用 " + spec.Name + " 交回来，不要写成文字。", Synthetic: true})
 		}
 	}
-	return nothing, fmt.Errorf("代理交回的不对: %w", problem)
+	return nothing, fmt.Errorf("%w: %w", ErrUnusableAnswer, problem)
 }

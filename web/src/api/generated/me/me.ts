@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.34.0
+ * OpenAPI spec version: 0.35.0
  */
 import type {
   ClientConfig,
@@ -95,6 +95,8 @@ export const getOverview = (
  *   `target` 里的 conversation_id、action_id 调 decideConfirmation。家里提出的，对着终端说也算；先到的算数。处理了、过期了的就不在清单里了
  * - terminal、account：等管理员批的新终端、等管理员同意的新账号。只有管理员的清单里有，别的账号的清单、总数里都不算
  * - receipt：读好了等核对的、没读成要重拍的小票（和 Overview.expenses.pending_receipts 是同样的几张）
+ * - watch：盯到期了的，问你要不要接着盯（0.35.0）。两个按钮：继续盯 = updateWatch `{"paused": false}`（从今天起重新算天数，没写 `days` 的按默认）；
+ *   不盯了 = updateWatch `{"let_go": true}`。只问一次：7 天没理就不再列（`expires_at`），那一件停着，在「盯着的」里照样能重开。你自己停的、读不到停了的、等到了的不在这里
  * 哪一类的数据现在读不出来，只少那一类，写在 `unavailable` 里，别的照常。只要总数时用 Overview.pending，不用取这个清单。
  * @summary 等你处理：各处等着这个账号处理的事，合在一个清单里（要先处理的在前，标题、说明、点了去哪都写好了）
  */

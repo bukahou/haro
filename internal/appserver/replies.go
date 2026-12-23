@@ -164,3 +164,10 @@ func (p problemReply) VisitGetOutreachSettingsResponse(w http.ResponseWriter) er
 func (p problemReply) VisitUpdateOutreachSettingsResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }
+
+func (p problemReply) VisitListWatchesResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitCreateWatchResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitGetWatchResponse(w http.ResponseWriter) error        { return p.write(w) }
+func (p problemReply) VisitUpdateWatchResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitDeleteWatchResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitListWatchChecksResponse(w http.ResponseWriter) error { return p.write(w) }

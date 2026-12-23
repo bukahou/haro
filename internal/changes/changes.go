@@ -34,6 +34,7 @@ const (
 	KindExpense  Kind = "expense"  // 账目
 	KindMemory   Kind = "memory"   // 记住的事
 	KindTodo     Kind = "todo"     // 要办的
+	KindWatch    Kind = "watch"    // 盯着的
 )
 
 // Action 是做了什么。
@@ -66,6 +67,7 @@ var (
 	ErrNotUndone = errors.New("这次改动没有撤销，不用找回")
 	ErrExpired   = errors.New("已经彻底删掉了，找不回来")
 	ErrPast      = errors.New("时间已经过了，撤回去也不会响：要的话重新定一个")
+	ErrFull      = errors.New("已经到最多几件的上限了，放不回去：先停掉、删掉一些")
 )
 
 // About 写明一次改动是谁做的、动了哪一类、做了什么。

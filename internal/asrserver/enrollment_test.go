@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,6 +66,52 @@ func TestEnrollmentSavesAndTakesEffect(t *testing.T) {
 	}
 	if response, _ := postEnrollment(t, handler, "主人", realtimeproto.VoiceprintEnrollment{Append: new(false), Clips: clips[:1]}); response.StatusCode != http.StatusBadRequest {
 		t.Errorf("句子太少应拒绝：%d", response.StatusCode)
+	}
+}
+
+// scriptedEmbedder 按声音的第一个样本给向量：同一个数的是同一个人。
+type scriptedEmbedder struct{}
+
+func (scriptedEmbedder) Embed(samples []float32) ([]float32, error) {
+	embedding := make([]float32, 8)
+	embedding[int(samples[0]*32768)] = 1
+	return embedding, nil
+}
+
+// voiceOf 是第 n 个人的一段声音。
+func voiceOf(n byte) string {
+	return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{n, 0}, 1600))
+}
+
+// 几句里有一句不像别的：不存、原来的不动（重新登记、补录都是），写明重读哪一句；重读好了照常存。门槛是 0 时不核对。
+func TestEnrollmentRefusesUnlikeSentences(t *testing.T) {
+	dir := t.TempDir()
+	original := voiceprint.Voiceprint{Name: "主人", Model: "m", Embeddings: [][]float32{{0, 0, 0, 0, 0, 0, 0, 1}}}
+	if _, err := voiceprint.Save(dir, original); err != nil {
+		t.Fatal(err)
+	}
+	speakers := &SpeakerCheck{Embedder: scriptedEmbedder{}, Threshold: 0.5, MinEnrollmentSimilarity: 0.4, Dir: dir, Model: "m"}
+	handler := NewHandler(Dependencies{Speakers: speakers, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	bad := []string{voiceOf(1), voiceOf(2), voiceOf(1)}
+	for _, appendMode := range []bool{false, true} {
+		body, _ := json.Marshal(realtimeproto.VoiceprintEnrollment{Append: new(appendMode), Clips: bad})
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, realtimeproto.VoiceprintPath+"主人", bytes.NewReader(body)))
+		var failure realtimeproto.HTTPError
+		if err := json.Unmarshal(recorder.Body.Bytes(), &failure); err != nil || recorder.Code != http.StatusBadRequest || failure.Error.Code != realtimeproto.CodeVoiceprintUnlike ||
+			!slices.Equal(failure.Error.Reread, []int{2}) || !strings.Contains(failure.Error.Message, "第 2 句") || !strings.Contains(failure.Error.Message, "没有存") {
+			t.Errorf("补录 %v：%d %s", appendMode, recorder.Code, recorder.Body)
+		}
+	}
+	if saved, err := voiceprint.Load(dir, "主人"); err != nil || len(saved.Embeddings) != 1 || saved.Embeddings[0][7] != 1 {
+		t.Errorf("原来的不应被动：%+v %v", saved, err)
+	}
+	if response, result := postEnrollment(t, handler, "主人", realtimeproto.VoiceprintEnrollment{Append: new(false), Clips: []string{voiceOf(1), voiceOf(1), voiceOf(1)}}); response.StatusCode != http.StatusOK || result.Sentences != 3 {
+		t.Errorf("重读好了：%d %+v", response.StatusCode, result)
+	}
+	speakers.MinEnrollmentSimilarity = 0
+	if response, _ := postEnrollment(t, handler, "主人", realtimeproto.VoiceprintEnrollment{Append: new(false), Clips: bad}); response.StatusCode != http.StatusOK {
+		t.Errorf("门槛是 0 时不核对：%d", response.StatusCode)
 	}
 }
 

@@ -1,4 +1,4 @@
-// Package outreach 是「haro 来找主人」的一处决定：提醒到点、要办的到期没办、调查查完了、早晚的简报，走哪条路告诉他只在这里定。
+// Package outreach 是「haro 来找主人」的一处决定：提醒到点、要办的到期没办、调查查完了、早晚的简报、盯着的有变化，走哪条路告诉他只在这里定。
 //
 // 别处只说「有一件这一类的事要告诉这个人」（brain.Announcement，写明是哪一类、同一次的编号），这里按下面的先后定：
 //
@@ -13,6 +13,7 @@ package outreach
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -26,6 +27,7 @@ const (
 	KindTodo     Kind = "todo"     // 要办的到期没办
 	KindResearch Kind = "research" // 后台调查查完了（没查成的也算）
 	KindBriefing Kind = "briefing" // 早晚的简报（internal/briefing）
+	KindWatch    Kind = "watch"    // 盯着的有变化、停下来了（internal/watches）
 )
 
 // Route 是走哪条路。
@@ -54,6 +56,7 @@ var kindRules = []kindRule{
 	{kind: KindTodo, fallback: RouteSpeak},
 	{kind: KindResearch, fallback: RouteChime},
 	{kind: KindBriefing, fallback: RouteApp},
+	{kind: KindWatch, fallback: RouteChime},
 }
 
 // Kinds 是全部几类，照给主人看的顺序。
@@ -81,10 +84,11 @@ const (
 	ScreenResearchTask  = "research_task"  // 哪个调查
 	ScreenBriefing      = "briefing"       // 哪一份简报（Edition）
 	ScreenReceipts      = "receipts"       // 等核对的小票
+	ScreenWatch         = "watch"          // 盯着的哪一件
 )
 
 // Screens 是全部（顺序和契约一样）。
-var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask, ScreenBriefing, ScreenReceipts}
+var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask, ScreenBriefing, ScreenReceipts, ScreenWatch}
 
 // 编号：同一次找他总是同一个，由「是什么、哪一次」算出来，不另外发号 —— 再说一遍、重启以后再来一次都对得上，主对话里不会多出一轮。
 
@@ -103,4 +107,25 @@ func TodoMessage(at time.Time) *brain.Outreach {
 func ResearchMessage(taskID int64) *brain.Outreach {
 	id := strconv.FormatInt(taskID, 10)
 	return &brain.Outreach{ID: "research-" + id, Kind: string(KindResearch), Target: brain.OutreachTarget{Screen: ScreenResearchTask, ID: id}}
+}
+
+// WatchMessage 是盯着的一件有变化：checkID 是哪一次看到的。
+func WatchMessage(watchID, checkID int64) *brain.Outreach {
+	id := strconv.FormatInt(watchID, 10)
+	return &brain.Outreach{ID: "watch-" + id + "-" + strconv.FormatInt(checkID, 10), Kind: string(KindWatch), Target: brain.OutreachTarget{Screen: ScreenWatch, ID: id}}
+}
+
+// WatchCheckIn 从编号里取出是盯着的哪一件、哪一次看到的；不是 WatchMessage 的编号 ok 为 false。
+func WatchCheckIn(messageID string) (watchID, checkID int64, ok bool) {
+	rest, isWatch := strings.CutPrefix(messageID, "watch-")
+	watch, check, both := strings.Cut(rest, "-")
+	watchID, errWatch := strconv.ParseInt(watch, 10, 64)
+	checkID, errCheck := strconv.ParseInt(check, 10, 64)
+	return watchID, checkID, isWatch && both && errWatch == nil && errCheck == nil
+}
+
+// WatchStoppedMessage 是盯着的一件在 at 停下来了（到期、连着几次读不到）。
+func WatchStoppedMessage(watchID int64, at time.Time) *brain.Outreach {
+	id := strconv.FormatInt(watchID, 10)
+	return &brain.Outreach{ID: "watch-" + id + "-stopped-" + strconv.FormatInt(at.Unix(), 10), Kind: string(KindWatch), Target: brain.OutreachTarget{Screen: ScreenWatch, ID: id}}
 }

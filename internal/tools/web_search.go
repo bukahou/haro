@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -29,6 +30,22 @@ type WebSearcher interface {
 	// SearchCredits / ReadCredits 是一次请求要用的积分（记账、查额度用）。
 	SearchCredits() int
 	ReadCredits(pages int) int
+}
+
+// RecentSearcher 是能只要最近内容的搜索（可选的能力，盯话题用）：recentDays 天以内发布、更新的。
+type RecentSearcher interface {
+	SearchRecent(ctx context.Context, query string, maxResults int, record SearchRecorder) ([]SearchResult, error)
+}
+
+// recentDays 是「最近」有多久。定值：盯话题最少一天看一次，留够停了几天再接着看的余地
+const recentDays = 7
+
+// SearchRecentWith 有 RecentSearcher 的只要最近的，没有的照平常搜。
+func SearchRecentWith(ctx context.Context, searcher WebSearcher, query string, maxResults int, record SearchRecorder) ([]SearchResult, error) {
+	if recent, ok := searcher.(RecentSearcher); ok {
+		return recent.SearchRecent(ctx, query, maxResults, record)
+	}
+	return searcher.Search(ctx, query, maxResults, record)
 }
 
 // SearchResult 是搜索结果里的一条：只留标题、网址、摘要（request_id、图片等杂项不要，省 token）。
@@ -160,10 +177,20 @@ func (t *TavilySearcher) queryText(query string) string {
 
 // Search 按档位搜、不带网页全文（快）。Tavily 的回复认不出（不是约定的 JSON、没有 results）时报错。
 func (t *TavilySearcher) Search(ctx context.Context, query string, maxResults int, record SearchRecorder) ([]SearchResult, error) {
+	return t.search(ctx, query, maxResults, nil, record)
+}
+
+// SearchRecent 实现 RecentSearcher：time_range = week（按网页的发布、更新时间）。服务没声明这个参数时不带，照平常搜。
+func (t *TavilySearcher) SearchRecent(ctx context.Context, query string, maxResults int, record SearchRecorder) ([]SearchResult, error) {
+	return t.search(ctx, query, maxResults, map[string]any{"time_range": "week"}, record)
+}
+
+func (t *TavilySearcher) search(ctx context.Context, query string, maxResults int, extra map[string]any, record SearchRecorder) ([]SearchResult, error) {
 	arguments := map[string]any{"query": t.queryText(query), "max_results": maxResults, "search_depth": t.depth(), "include_raw_content": false}
 	if t.options.Country != "" {
 		arguments["country"] = t.options.Country
 	}
+	maps.Copy(arguments, extra)
 	text, err := t.call(ctx, "tavily_search", arguments, t.SearchCredits(), record)
 	if err != nil {
 		return nil, err

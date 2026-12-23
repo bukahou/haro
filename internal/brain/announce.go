@@ -43,6 +43,8 @@ type Announcement struct {
 	Aloud string
 	// Again：同一条「haro 找你」再说一遍，原来那一轮已经说完整了 —— 不改它，也不多记一轮
 	Again bool
+	// OwnerOnly：这件事只能跟本人说：家里最多响一声、不念（internal/outreach），之后没认出是本人的那一轮里模型也看不到它（ChatMessage.OwnerOnly）
+	OwnerOnly bool
 	// Heard 在终端报播完了、没被打断时调用，在 Done 之前（同一个 goroutine）。可以为 nil
 	Heard func()
 }

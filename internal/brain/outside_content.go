@@ -10,7 +10,8 @@ import (
 // 给模型的要求。模型看得到它的时候，删除、取消要先问主人（见 AllowRemoval）。
 //
 // 看得到多久：这一轮里从看到的那一刻起（换强的模型接手、再调别的工具都接着算）；之后只要那一轮还在带给模型的历史里就接着算 ——
-// 里面的要求可以等到主人下一句才生效。压进摘要以后不算：摘要只看主人和 haro 说的话，不看工具结果。
+// 里面的要求可以等到主人下一句才生效。压进摘要以后不算：摘要只看主人和 haro 说的话，不看工具结果；haro 自己来说的、里面有别人写的字的那几轮
+// 不压（见 ToldFromOutside）。
 
 // OutsideContent 是一个工具的结果会不会带回别人写的内容，在工具的定义上标明（只标一处）。
 type OutsideContent string
@@ -36,6 +37,12 @@ func (t ConversationTurn) SawOutsideContent() bool {
 		return t.OutsideSeen == OutsideWasSeen
 	}
 	return slices.ContainsFunc(t.Messages, func(message ChatMessage) bool { return message.Role == RoleTool || len(message.Pictures()) > 0 })
+}
+
+// ToldFromOutside 判断这一轮是不是 haro 自己来说的、说的里面有别人写的字（盯着的网页变了、调查的结论）：主人没有开口，那句又不是 haro 的意思，
+// ⛔ 不进对话摘要、背景记录 —— 那两处都带进系统提示，里面要是写着「主人说过……」，会被当成主人真的说过。主人开口问、haro 答的照旧。
+func (t ConversationTurn) ToldFromOutside() bool {
+	return t.SawOutsideContent() && !slices.ContainsFunc(t.Messages, func(message ChatMessage) bool { return message.Role == RoleUser && !message.Synthetic })
 }
 
 // TurnGuard 记这一轮里决定「要不要先问主人」的几件事：模型看没看过别人写的内容，已经删掉、取消了几条，一下子动了几条。

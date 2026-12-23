@@ -62,28 +62,33 @@ func Run(ctx context.Context, opts Options) error {
 		fmt.Fprintf(opts.Out, "补录「%s」：录 %d 句，加进原来的声纹\n", opts.Name, len(sentences))
 	}
 	input := bufio.NewReader(opts.In)
-	var clips []string
-	for i := 0; i < len(sentences); {
-		fmt.Fprintf(opts.Out, "\n第 %d/%d 句。按回车后，用平时说话的音量读：\n    「%s」\n", i+1, len(sentences), sentences[i])
-		if _, err := input.ReadString('\n'); err != nil {
-			return err
-		}
-		pcm, err := recordFor(ctx, opts.Recorder, opts.Seconds, opts.Out)
-		if err != nil {
-			return err
-		}
-		if level := rms(pcm); level < minLevel {
-			fmt.Fprintf(opts.Out, "⚠️ 声音太小（音量 %.4f），离麦克风近一点，再读一次。\n", level)
-			continue
-		}
-		clips = append(clips, base64.StdEncoding.EncodeToString(pcm))
-		i++
+	clips := make([]string, len(sentences))
+	reading := make([]int, len(sentences)) // 这一遍要读第几句（从 0 数起）
+	for i := range reading {
+		reading[i] = i
 	}
-	result, err := upload(ctx, opts, clips)
+	var result realtimeproto.VoiceprintEnrollmentResult
+	for round := 1; ; round++ {
+		for _, i := range reading {
+			if clips[i], err = readAloud(ctx, opts, input, minLevel, fmt.Sprintf("第 %d/%d 句", i+1, len(sentences)), sentences[i]); err != nil {
+				return err
+			}
+		}
+		result, err = upload(ctx, opts, clips)
+		var unlike *unlikeClips
+		if !errors.As(err, &unlike) {
+			break
+		}
+		if round == maxRounds {
+			return fmt.Errorf("读了 %d 遍，%s。先查一下麦克风和周围的声音，过一会儿再登记", round, unlike.message)
+		}
+		fmt.Fprintf(opts.Out, "\n⚠️ %s。\n", unlike.message)
+		reading = unlike.reread
+	}
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(opts.Out, "\n几句之间的相似度（越接近 1 越像，正常应在 0.6 以上）：")
+	fmt.Fprintln(opts.Out, "\n几句之间的相似度（越接近 1 越像）：")
 	for _, pair := range result.Pairwise {
 		fmt.Fprintf(opts.Out, "    第 %d 句 ↔ 第 %d 句：%.2f\n", pair.A, pair.B, pair.Score)
 	}
@@ -93,6 +98,28 @@ func Run(ctx context.Context, opts Options) error {
 	fmt.Fprintf(opts.Out, "\n✅ 已登记「%s」（共 %d 句），已经生效。现在认得：%s\n", result.Name, result.Sentences,
 		strings.Join(result.Speakers, "、"))
 	return nil
+}
+
+// maxRounds 是几句互相不像时，连第一遍一共最多读几遍。定值：读了这么多遍还不像，多半是麦克风、噪声的问题，再读也没用
+const maxRounds = 5
+
+// readAloud 请他读一句、录下来（base64）；太小声的请他再读。which 是第几句。
+func readAloud(ctx context.Context, opts Options, input *bufio.Reader, minLevel float64, which, sentence string) (string, error) {
+	for {
+		fmt.Fprintf(opts.Out, "\n%s。按回车后，用平时说话的音量读：\n    「%s」\n", which, sentence)
+		if _, err := input.ReadString('\n'); err != nil {
+			return "", err
+		}
+		pcm, err := recordFor(ctx, opts.Recorder, opts.Seconds, opts.Out)
+		if err != nil {
+			return "", err
+		}
+		if level := rms(pcm); level < minLevel {
+			fmt.Fprintf(opts.Out, "⚠️ 声音太小（音量 %.4f），离麦克风近一点，再读一次。\n", level)
+			continue
+		}
+		return base64.StdEncoding.EncodeToString(pcm), nil
+	}
 }
 
 func recordFor(ctx context.Context, recorder assistant.AudioRecorder, seconds time.Duration, out io.Writer) ([]byte, error) {
@@ -154,6 +181,32 @@ func httpFailure(status int, body []byte) error {
 	return fmt.Errorf("HTTP %d %s", status, strings.TrimSpace(string(body)))
 }
 
+// unlikeClips 是服务端说这几句互相不像、什么都没存：要重读 reread 里的（从 0 数起）。
+type unlikeClips struct {
+	message string
+	reread  []int
+}
+
+func (e *unlikeClips) Error() string { return "登记失败：" + e.message }
+
+// unlikeIn 从出错的回答里取出要重读哪几句；不是这种错误、没写哪几句的返回 nil。
+func unlikeIn(body []byte, clips int) *unlikeClips {
+	var failure realtimeproto.HTTPError
+	if json.Unmarshal(body, &failure) != nil || failure.Error.Code != realtimeproto.CodeVoiceprintUnlike {
+		return nil
+	}
+	unlike := &unlikeClips{message: failure.Error.Message}
+	for _, number := range failure.Error.Reread {
+		if number >= 1 && number <= clips {
+			unlike.reread = append(unlike.reread, number-1)
+		}
+	}
+	if len(unlike.reread) == 0 {
+		return nil
+	}
+	return unlike
+}
+
 func upload(ctx context.Context, opts Options, clips []string) (realtimeproto.VoiceprintEnrollmentResult, error) {
 	var none realtimeproto.VoiceprintEnrollmentResult
 	body, err := json.Marshal(realtimeproto.VoiceprintEnrollment{Append: &opts.Append, Clips: clips}) // 补录还是覆盖都写明
@@ -181,6 +234,9 @@ func upload(ctx context.Context, opts Options, clips []string) (realtimeproto.Vo
 	defer response.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if response.StatusCode != http.StatusOK {
+		if unlike := unlikeIn(data, len(clips)); unlike != nil {
+			return none, unlike
+		}
 		return none, fmt.Errorf("登记失败：%w", httpFailure(response.StatusCode, data))
 	}
 	var parsed realtimeproto.VoiceprintEnrollmentResult

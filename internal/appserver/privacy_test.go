@@ -11,6 +11,7 @@ import (
 
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/watches"
 )
 
 // privacyFixture 是带着隐私政策设置的接口。
@@ -101,6 +102,34 @@ func TestPrivacyPolicyFacts(t *testing.T) {
 			if !strings.Contains(presets, scope) {
 				t.Errorf("常用服务 %s 的权限 %s 没写上：%s", preset.Key, scope, presets)
 			}
+		}
+	}
+}
+
+// 盯着的：谁会看到服务器的地址、什么交给模型、什么时候自己去看邮箱、留多久都写明了，天数照代码里的；连接器那一节不再说「只在你提出要求时」。
+func TestPrivacyWatches(t *testing.T) {
+	policy := privacyOf(t)
+	appTexts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped, deleted := daysText(watches.KeepStopped), daysText(watches.KeepDeleted)
+	for language, want := range map[string][]string{
+		"zh": {"公网地址", "发件人、标题和开头", "定时把搜索词发给搜索服务", "满 " + stopped + " 天的", "满 " + deleted + " 天的"},
+		"ja": {"グローバル IP アドレス", "差出人、件名、冒頭", "定期的に検索語", stopped + " 日", deleted + " 日"},
+		"en": {"public IP address", "sender, subject and opening lines", "regularly sends the search terms", stopped + " days", deleted + " days"},
+	} {
+		sections := map[string]string{}
+		for _, section := range policy.render(language, PrivacyFacts{}, appTexts).Sections {
+			sections[section.Key] = strings.Join(section.Paragraphs, "\n")
+		}
+		for _, part := range want {
+			if !strings.Contains(sections["watches"], part) {
+				t.Errorf("%s 没写「%s」：%s", language, part, sections["watches"])
+			}
+		}
+		if only := map[string]string{"zh": "haro 只在你提出要求时才", "ja": "あなたが求めたときだけ", "en": "only when you ask."}[language]; strings.Contains(sections[privacyConnectors], only) {
+			t.Errorf("%s 还写着「%s」", language, only)
 		}
 	}
 }

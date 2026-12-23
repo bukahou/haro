@@ -34,7 +34,11 @@ func TestBuiltinDefinitions(t *testing.T) {
 		agents.ReceiptMatch:    {agents.ModeSubtask, agents.TierBase, "vision"},   // 读小票的一部分
 		agents.ResearchCareful: {agents.ModeSubtask, agents.TierBase, "research"},
 		agents.ResearchWriter:  {agents.ModeSubtask, agents.TierHard, "research"}, // 花费另按「哪一档」合计
-		agents.WebSearch:       {agents.ModeSubtask, agents.TierBase, "search"},   // 后台调查用时由装配处改记调查
+		agents.Watch:           {agents.ModeSubtask, agents.TierBase, "watch"},    // 单独一类，每天有上限
+		agents.WatchTopic:      {agents.ModeSubtask, agents.TierBase, "watch"},
+		agents.WatchMail:       {agents.ModeSubtask, agents.TierBase, "watch"},
+		agents.WatchEnding:     {agents.ModeSubtask, agents.TierBase, "watch"},
+		agents.WebSearch:       {agents.ModeSubtask, agents.TierBase, "search"}, // 后台调查用时由装配处改记调查
 		agents.WebRead:         {agents.ModeSubtask, agents.TierBase, "search"},
 	}
 	if len(catalog) != len(want) {

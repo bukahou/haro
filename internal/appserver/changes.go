@@ -17,6 +17,7 @@ import (
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/todos"
+	"github.com/bukahou/haro/internal/watches"
 )
 
 // 最近的改动：对话、App、网页里做的新增、修改、删除，和撤销、找回。对话里的改动卡片、接口给的是同一个 appapi.Change，都写好了能直接显示。
@@ -31,9 +32,10 @@ type Changes interface {
 
 // blocks 里写的「认得哪些改动的卡片」（契约参数 Blocks）。旧版 App 遇到不认得的类别会出错，所以每加一类用一个新的值，写明了才给。
 const (
-	blockChange     = "change"      // 0.27.0 的四类
-	blockTodoChange = "change_todo" // 要办的
-	blockReceipt    = "receipt"     // 对话里交的小票
+	blockChange     = "change"       // 0.27.0 的四类
+	blockTodoChange = "change_todo"  // 要办的
+	blockWatch      = "change_watch" // 盯着的
+	blockReceipt    = "receipt"      // 对话里交的小票
 )
 
 // contractKinds 是契约里有的几类改动，各自要在 blocks 里写哪个值才给卡片。这里没有的（还没写进契约）一律不给。
@@ -41,7 +43,7 @@ var contractKinds = []struct {
 	kind  changes.Kind
 	block string
 }{{changes.KindEvent, blockChange}, {changes.KindReminder, blockChange}, {changes.KindExpense, blockChange}, {changes.KindMemory, blockChange},
-	{changes.KindTodo, blockTodoChange}}
+	{changes.KindTodo, blockTodoChange}, {changes.KindWatch, blockWatch}}
 
 // firstKinds 是最早的四类：最近的改动没写明要哪几类时只给它们，后来加的要写明。
 var firstKinds = kindsOfBlock(blockChange)
@@ -240,6 +242,21 @@ func (w *changeWriter) items(ctx context.Context, change changes.Change) (item, 
 			return nil, nil, err
 		}
 		return item, w.todoItem(was), nil
+	case changes.KindWatch:
+		watch, err := watches.WatchInChange(change, main, now)
+		if err != nil {
+			return nil, nil, err
+		}
+		item = w.item(changeview.WatchItem(watch))
+		item.WatchId = &watch.ID
+		if !updated {
+			return item, nil, nil
+		}
+		was, err := watches.WatchInChange(change, main, main.Before)
+		if err != nil {
+			return nil, nil, err
+		}
+		return item, w.item(changeview.WatchItem(was)), nil
 	case changes.KindMemory:
 		show := func(state []byte) (*appapi.ChangeItem, error) {
 			note, err := notes.NoteInChange(change, main, state)
@@ -320,7 +337,7 @@ var undoRefusals = []struct {
 	err  error
 	text string
 }{{changes.ErrChanged, "change.reason.changed"}, {changes.ErrUndone, "change.reason.undone"}, {changes.ErrNotUndone, "change.reason.not_undone"},
-	{changes.ErrExpired, "change.reason.expired"}, {changes.ErrPast, "change.reason.past"}}
+	{changes.ErrExpired, "change.reason.expired"}, {changes.ErrPast, "change.reason.past"}, {changes.ErrFull, "change.reason.full"}}
 
 // reason 是撤不了的原因；不是那几种的（问模块的时候出错了）是「现在撤不了」。
 func (w *changeWriter) reason(err error) string {
