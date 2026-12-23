@@ -3,19 +3,20 @@
 // 一轮的显示：主人说的、haro 的回答（文字、用了的工具、卡片、出处）、没答完的说明、下面的按钮（复制、重新回答、接着写、翻以前的回答）。
 // 存好了的是 TurnView（正在重新回答、接着写时也是它），正在答的是 LiveView。
 import clsx from "clsx";
-import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, ChevronRight, Copy, PenLine, RefreshCw, Square } from "lucide-react";
+import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, ChevronRight, Copy, PenLine, RefreshCw, Sparkles, Square } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 
-import type { Change, CitedSource, ConfirmationCard, Outreach, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
+import type { Change, CitedSource, ConfirmationCard, MemoryCard, Outreach, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
 import { ChangeCard } from "@/components/changes/ChangeCard";
 import { ReceiptCardView } from "@/components/expenses/ReceiptCard";
 import { OfferedActions } from "@/components/OfferedActions";
 import { OutreachCard } from "@/components/outreach/OutreachCard";
+import { turnAnchor } from "@/components/outreach/target";
 import { confirmDialog, openDialog, showToast } from "@/components/overlay";
 import { SourceList } from "@/components/SourceList";
-import { Banner, Button, Spinner, Tag } from "@/components/ui";
+import { Banner, Button, Group, ListRow, Spinner, Tag } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
 import { useChat } from "@/stores/chat";
 import { answerMark, dailyRetry, draftOf, revisionOf, type LiveBlock, type LiveTurn, type RevisionRequest, type ThinkingSpan } from "@/stores/liveTurn";
@@ -26,6 +27,7 @@ import { ConfirmationCardView, ToolLine } from "./Cards";
 import { answerTextOf, type CitationMark } from "./citationMarks";
 import { Markdown } from "./Markdown";
 import { SendingPictures, SentPictures } from "./Pictures";
+import { RememberTurn } from "./RememberTurn";
 import { ResearchCardView } from "./ResearchCard";
 import { VersionPager } from "./VersionPager";
 
@@ -38,6 +40,7 @@ type Shown =
   | { type: "confirmation"; confirmation: ConfirmationCard }
   | { type: "change"; change: Change }
   | { type: "receipt"; receipt: ReceiptCard }
+  | { type: "memory"; memory: MemoryCard } // 「haro 记得的」那一页的入口
   | { type: "outreach"; outreach: Outreach; text: string }; // haro 来找你的：说的话是后面那块文字，画在同一张卡片里
 
 // 记录里的回答 → 要显示的几块：连着的工具合成一组；以后加的、这个版本不认识的块跳过
@@ -69,6 +72,8 @@ function shownOfReply(blocks: ReplyBlock[]): Shown[] {
       shown.push({ type: "change", change: block.change });
     } else if (block.type === "receipt" && block.receipt) {
       shown.push({ type: "receipt", receipt: block.receipt });
+    } else if (block.type === "memory" && block.memory) {
+      shown.push({ type: "memory", memory: block.memory });
     }
   });
   return shown;
@@ -172,6 +177,12 @@ function ShownBlocks({ shown, conversationId, busy, seq }: { shown: Shown[]; con
             return <ChangeCard key={block.change.change_id} change={block.change} />;
           case "receipt":
             return <ReceiptCardView key={index} card={block.receipt} />;
+          case "memory":
+            return (
+              <Group key={index} className="memory-card">
+                <ListRow href="/me/memory" icon={Sparkles} title={block.memory.title} sub={block.memory.detail} />
+              </Group>
+            );
           case "outreach":
             return <OutreachCard key={block.outreach.outreach_id} outreach={block.outreach} text={block.text} seq={seq} />;
         }
@@ -327,7 +338,12 @@ function Answer({ turn, conversationId, busy, explained, live, revisable, offere
                 ]
               : []
           }
-          after={(turn.versions ?? 0) > 0 && <VersionPager conversationId={conversationId} seq={turn.seq} count={turn.versions ?? 0} onShow={setOld} />}
+          after={
+            <>
+              {(turn.versions ?? 0) > 0 && <VersionPager conversationId={conversationId} seq={turn.seq} count={turn.versions ?? 0} onShow={setOld} />}
+              {turn.said && !old && <RememberTurn turn={turn} conversationId={conversationId} />}
+            </>
+          }
         />
       )}
     </>
@@ -343,7 +359,11 @@ export const TurnView = memo(function TurnView(props: AnswerProps) {
   return (
     <>
       <SentPictures ids={attached} />
-      {turn.said && <div className="me-msg">{turn.said}</div>}
+      {turn.said && (
+        <div className="me-msg" id={turnAnchor(turn.seq)} tabIndex={-1}>
+          {turn.said}
+        </div>
+      )}
       {turn.said && turn.terminal?.name && <p className="cap text-right">{t("saidOn", { name: turn.terminal.name })}</p>}
       <Answer key={answerMark(turn)} {...props} />
     </>

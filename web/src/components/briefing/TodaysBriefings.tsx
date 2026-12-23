@@ -9,10 +9,10 @@ import { useCallback, useEffect, useId, useRef } from "react";
 
 import type { Briefing, BriefingLine, BriefingSetting } from "@/api/generated/model";
 import { openingOf } from "@/components/outreach/target";
-import { useSeen } from "@/components/outreach/useSeen";
 import { Failure, Group, Ico, Loading, Tag } from "@/components/ui";
 import { dateOfKey } from "@/lib/calendarDays";
 import { useRereading } from "@/lib/rereading";
+import { useSeen } from "@/lib/useSeen";
 import { foldKeyOf, useBriefings } from "@/stores/briefings";
 import { useChanges } from "@/stores/changes";
 import { useOutreach } from "@/stores/outreach";
@@ -35,7 +35,7 @@ function BriefingContent({ briefing, id }: { briefing: Briefing; id: string }) {
   const box = useRef<HTMLDivElement>(null);
   const { outreach_id: outreachId, sections } = briefing;
   const seen = useOutreach((state) => (outreachId !== null && state.known[outreachId]?.outreach.seen) ?? false);
-  useSeen(box, outreachId, seen);
+  useSeen(box, outreachId, seen, useOutreach.getState().saw);
   return (
     <div className="brief-body" id={id} ref={box}>
       {sections.map((section, index) => (

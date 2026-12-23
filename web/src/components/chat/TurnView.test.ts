@@ -11,6 +11,7 @@ const browser = await openBrowser();
 const { createElement } = await import("react");
 const { render, wordsOf } = await import("../../testing/render.ts");
 const { LiveView, TurnView } = await import("./TurnView.tsx");
+const { applyEvent } = await import("../../stores/liveTurn.ts");
 const { useTiers } = await import("../../stores/tiers.ts");
 after(() => browser.close());
 
@@ -51,6 +52,24 @@ test("没答完：写说明；系统补的那句不再写一遍，也不给复�
   assert.ok(!shown.includes("<button"));
   assert.equal(words(reply, { ending: null, ending_note: null }), "删掉 （没有回答）");
   assert.equal(words([], { ending: "failed", ending_note: "出错了，没有答完" }, true), "删掉");
+});
+
+test("「haro 记得的」入口：记录里、正在答的时候都有，点了去那一页", () => {
+  const memory = { title: "haro 记得的", detail: "一共 23 条，有 2 条是新记的", unseen: 2 };
+  const shown = html([{ type: "memory", memory }, { type: "text", text: "记得这几件" }]);
+  assert.match(wordsOf(shown), /haro 记得的 一共 23 条，有 2 条是新记的 记得这几件/);
+  assert.ok(shown.includes('href="/me/memory"'));
+  assert.deepEqual(applyEvent([], { type: "memory", memory }), [{ type: "memory", memory }]);
+});
+
+test("别记这一轮：按钮上的字是服务端给的；标着没记的写明、能改回来；无痕的、haro 自己来说的没有；从记忆页点过来找得到这一轮", () => {
+  const remembering = { remember: true, label: null, action_label: "别记这一轮" };
+  const reply: ReplyBlock[] = [{ type: "text", text: "好" }];
+  const shown = html(reply, { seq: 7, remembering });
+  assert.ok(shown.includes('aria-label="别记这一轮"') && shown.includes('id="turn-7"'));
+  const skipped = html(reply, { remembering: { remember: false, label: "这一轮没记", action_label: "可以记" } });
+  assert.match(wordsOf(skipped), /这一轮没记 可以记/);
+  for (const turn of [{ remembering: null }, {}, { said: "", remembering }]) assert.ok(!html(reply, turn).includes("别记这一轮"));
 });
 
 test("haro 来找你的那一轮：说的话画在卡片里、只有一遍，从「找你的」点过来找得到这一轮；不写 outreach 的服务端照旧是一段话", () => {

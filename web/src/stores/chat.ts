@@ -192,16 +192,15 @@ export const useChat = create<ChatState>((set, get) => {
     const live = thread(conversationId).live;
     const stored = live?.request === request ? storedTurn(thread(conversationId).turns, live) : undefined;
     if (!live || !stored) return false;
-    // 这一轮改了东西、点了卡片：前面几轮里说同一样东西的卡片也变了，一起重新读
-    if (request.kind === "decision") await get().rereadCard(conversationId, request.actionId);
-    if (changesIn([stored]).length) await get().reread(conversationId);
-    if (thread(conversationId).live !== live) return true; // 读的时候又说了别的、收起来了
     if (live.failure?.kind === "problem" || (live.ending && !stored.ending)) {
       patch(conversationId, { live: { ...live, storedSeq: stored.seq } }); // 话和回答已经在记录里了，只留说明
     } else {
       patch(conversationId, { live: null });
     }
     usePictures.getState().release(picturesIn(live)); // 图也看记录里的了
+    // 这一轮改了东西、点了卡片、说了「刚才那段别记」：前面几轮里说同一样东西的卡片、标没标没记也变了，一起重新读。先换上记录再读，不然这一轮会摆两份
+    if (request.kind === "decision") await get().rereadCard(conversationId, request.actionId);
+    if (changesIn([stored]).length || stored.remembering?.remember === false) await get().reread(conversationId);
     return true;
   };
 

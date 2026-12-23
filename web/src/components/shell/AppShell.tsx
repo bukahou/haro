@@ -40,10 +40,10 @@ import { sectionsOf } from "./sections";
 
 const sidebarSearchId = "sidebar-search";
 
-// 地址里的对话编号（/chat/<id>；new、search、backstory 不是对话）
+// 地址里的对话编号（/chat/<id>；new、search 不是对话）
 function activeConversation(pathname: string): string | null {
   const match = pathname.match(/^\/chat\/([^/]+)$/);
-  return match && !["new", "search", "backstory"].includes(match[1]) ? match[1] : null;
+  return match && !["new", "search"].includes(match[1]) ? match[1] : null;
 }
 
 function MeMenu({ onClose, collapsed }: { onClose: () => void; collapsed: boolean }) {
