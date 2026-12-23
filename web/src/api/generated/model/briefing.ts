@@ -46,4 +46,14 @@ export interface Briefing {
      * @nullable
      */
   outreach_id: string | null;
+  /**
+     * 现在该看的是不是这一份：开着的里面最近到了点的那一份（晚上那份到点以前是早上的，之后是晚上的）；都还没到点的是最早的那一份，所以只开着晚上那份的，白天就是它。
+     * 两份都关着时都是 false。摆在一起时展开这一份，别的收着
+     */
+  current: boolean;
+  /**
+     * 写好的一句：关着（「关着，不会自动出」）、还没到点（「21:00 出」）；出了的、到了点没有要说的是 null
+     * @nullable
+     */
+  state_note: string | null;
 }

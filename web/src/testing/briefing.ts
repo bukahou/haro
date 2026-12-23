@@ -1,8 +1,8 @@
-// 测试用的早晚简报：不说的几项照早上那份、开着、已经出了的填。
+// 测试用的早晚简报：不说的几项照早上那份、开着、已经出了、现在该看它的填。
 import type { Briefing, BriefingSetting } from "@/api/generated/model";
 
 export const briefingOf = (more: Partial<Briefing> = {}): Briefing => ({
-  edition: "morning", title: "早上的简报", date: "2026-12-23", empty_note: null, outreach_id: "briefing-2026-12-23-morning",
+  edition: "morning", title: "早上的简报", date: "2026-12-23", empty_note: null, outreach_id: "briefing-2026-12-23-morning", current: true, state_note: null,
   sections: [
     { kind: "schedule", label: "今天的安排", lines: [{ text: "10:00 看牙医", target: { screen: "calendar_event", event_id: "ev1", occurrence_start: "2026-12-23T01:00:00Z", todo_id: null, research_task_id: null, briefing_edition: null } }], more_note: "还有 2 件" },
     { kind: "weather", label: "天气", lines: [{ text: "要带伞，降水概率 70%", target: null }], more_note: null },

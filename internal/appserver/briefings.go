@@ -37,7 +37,7 @@ func (s *Server) GetBriefing(ctx context.Context, request appapi.GetBriefingRequ
 		return s.internalError(ctx, "取简报", err), nil
 	}
 	out := appapi.Briefing{Edition: string(shown.Edition), Title: shown.Title, Date: openapi_types.Date{Time: shown.Day}, Sections: []appapi.BriefingSection{},
-		EmptyNote: optional(shown.EmptyNote), OutreachId: optional(shown.OutreachID)}
+		EmptyNote: optional(shown.EmptyNote), OutreachId: optional(shown.OutreachID), Current: shown.Current, StateNote: optional(shown.StateNote)}
 	for _, section := range shown.Sections {
 		written := appapi.BriefingSection{Kind: string(section.Kind), Label: section.Label, Lines: []appapi.BriefingLine{}, MoreNote: optional(s.opts.Briefings.MoreNote(language, section))}
 		for _, line := range section.Lines {

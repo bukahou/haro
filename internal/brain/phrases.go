@@ -115,6 +115,8 @@ const (
 	PhraseBriefingTitle          = "briefing_title_"
 	PhraseBriefingEmpty          = "briefing_empty_"
 	PhraseBriefingSection        = "briefing_section_"
+	PhraseBriefingClosed         = "briefing_closed"    // App 里打开看的：这一份关着
+	PhraseBriefingComing         = "briefing_coming"    // {time}：还没到点
 	PhraseBriefingHeading        = "briefing_heading"   // {title} {date}
 	PhraseBriefingRow            = "briefing_row"       // {label} {items}：主对话里的一行
 	PhraseBriefingSeparator      = "briefing_separator" // 一节里几件之间
@@ -199,7 +201,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseBriefingHeading, PhraseBriefingRow, PhraseBriefingSeparator, PhraseBriefingMore, PhraseBriefingAloud, PhraseBriefingAloudRow, PhraseBriefingAllDay,
 	PhraseBriefingAt, PhraseBriefingUntil, PhraseBriefingDueToday, PhraseBriefingDueTodayBy, PhraseBriefingOverdue, PhraseBriefingDueTomorrow, PhraseBriefingOutside,
 	PhraseBriefingUmbrella, PhraseBriefingUmbrellaAmount, PhraseBriefingDegrees, PhraseBriefingHighLow, PhraseBriefingHigh, PhraseBriefingLow, PhraseBriefingWeatherUnknown,
-	PhraseBriefingLeft, PhraseBriefingUnconfirmed, PhraseBriefingLeftCount, PhraseBriefingReceipts,
+	PhraseBriefingLeft, PhraseBriefingUnconfirmed, PhraseBriefingLeftCount, PhraseBriefingReceipts, PhraseBriefingClosed, PhraseBriefingComing,
 	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone, PhraseTodoOpen, PhraseTodoDone, PhraseTodoNagTodayOne, PhraseTodoNagTodayMany,
 	PhraseTodoNagTodayMore, PhraseTodoNagLeftOne, PhraseTodoNagLeftMany, PhraseTodoNagLeftMore, PhraseTodoNagBy, PhraseTodoNagSeparator,
 	PhraseTodoNagEarly, PhraseTodoNagEarlyMore, PhraseTodoNagByTomorrow, PhraseTodoNagByMidnight, PhraseTodoNagTodayAndEarly}

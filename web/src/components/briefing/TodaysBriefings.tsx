@@ -1,8 +1,7 @@
 "use client";
 
 // 今天的简报，放在「找你的」最上面：设置里有哪几份就列哪几份，按节列，每行点得开。字都是服务端写好的。
-// 已经出了的展开着，还没出的收着（点开是照现在算的）；从主对话里点「打开」来的（opened）只展开那一份。展开看见了就算看过。
-// 关着的只写一句、不去取（取一次服务端可能要查一次天气），除非点名要看它。
+// 展开的是服务端说现在该看的那一份（current），别的收着；从主对话里点「打开」来的（opened）展开那一份。展开看见了就算看过。
 import { ChevronDown, ChevronRight, Moon, Newspaper, Sunrise, type LucideIcon } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
@@ -57,22 +56,17 @@ function BriefingContent({ briefing, id }: { briefing: Briefing; id: string }) {
   );
 }
 
-// isRead 说这一份取不取内容：开着的，或者点名要看的
-export const isRead = (setting: BriefingSetting, opened: string | null) => setting.enabled || setting.edition === opened;
-
 // opened：地址里点名要看哪一份；null = 没有点名
 export function BriefingView({ setting, opened }: { setting: BriefingSetting; opened: string | null }) {
-  const t = useTranslations();
+  const t = useTranslations("outreach");
   const format = useFormatter();
   const contentId = useId();
   const box = useRef<HTMLElement>(null);
-  const wanted = isRead(setting, opened);
-  const briefing = useBriefings((state) => (wanted ? state.today[setting.edition] : undefined));
+  const briefing = useBriefings((state) => state.today[setting.edition]);
   const failed = useBriefings((state) => setting.edition in state.errors); // 原因写在下面，几份一样的只写一遍
   const chosen = useBriefings((state) => (briefing ? state.unfolded[foldKeyOf(briefing)] : undefined));
   const unseen = useOutreach((state) => !!briefing?.outreach_id && state.known[briefing.outreach_id]?.outreach.seen === false);
-  const foldable = !!briefing?.sections.length; // 没有要说的只有一句，不用收
-  const unfolded = !foldable || (chosen ?? (opened === null ? briefing.outreach_id !== null : opened === setting.edition));
+  const unfolded = !!briefing && (chosen ?? (opened === null ? briefing.current : opened === setting.edition));
   const arrived = opened === setting.edition && !!briefing;
   useEffect(() => {
     if (!arrived || !box.current) return;
@@ -85,19 +79,21 @@ export function BriefingView({ setting, opened }: { setting: BriefingSetting; op
       <Ico icon={editionIcons[setting.edition] ?? Newspaper} />
       <span className="grow">
         <span className="block">{briefing?.title ?? setting.label}</span>
-        <span className="cap num block">
-          {[briefing && format.dateTime(dateOfKey(briefing.date), { month: "long", day: "numeric" }), setting.enabled ? t("briefing.daily", { time: setting.time }) : t("briefing.off")].filter(Boolean).join(" · ")}
-        </span>
+        {briefing && (
+          <span className="cap num block">
+            {[format.dateTime(dateOfKey(briefing.date), { month: "long", day: "numeric" }), briefing.state_note].filter(Boolean).join(" · ")}
+          </span>
+        )}
       </span>
     </>
   );
   return (
     <section className="brief" ref={box} tabIndex={-1} aria-label={briefing?.title ?? setting.label}>
       <h2>
-        {foldable ? (
+        {briefing ? (
           <button type="button" className="row" aria-expanded={unfolded} aria-controls={contentId} onClick={() => useBriefings.getState().fold(briefing, !unfolded)}>
             {head}
-            {unseen && !unfolded && <Tag tone="accent">{t("outreach.new")}</Tag>}
+            {unseen && !unfolded && <Tag tone="accent">{t("new")}</Tag>}
             <span className="chev">
               <ChevronDown size={18} className={unfolded ? "rotate-180" : undefined} aria-hidden />
             </span>
@@ -107,7 +103,7 @@ export function BriefingView({ setting, opened }: { setting: BriefingSetting; op
         )}
       </h2>
       {briefing && unfolded && <BriefingContent briefing={briefing} id={contentId} />}
-      {wanted && !briefing && !failed && (
+      {!briefing && !failed && (
         <div className="brief-body" aria-busy="true">
           <div className="sk" style={{ width: "60%" }} />
         </div>
@@ -123,7 +119,7 @@ export function TodaysBriefings({ asked, failure }: { asked: string | null; fail
   const touched = useChanges((changes) => changes.touched); // 日程、要办的在别处改了
   const listed = settings?.briefings ?? []; // 没开简报的、以前的服务端没有
   const opened = listed.some((setting) => setting.edition === asked) ? asked : null; // 不认得的当成没点名
-  const editions = listed.filter((setting) => isRead(setting, opened)).map((setting) => setting.edition).join(" ");
+  const editions = listed.map((setting) => setting.edition).join(" ");
   const read = useCallback(() => {
     for (const edition of editions.split(" ").filter(Boolean)) void useBriefings.getState().load(edition);
   }, [editions]);
@@ -140,7 +136,7 @@ export function TodaysBriefings({ asked, failure }: { asked: string | null; fail
   }, [opened]);
   if (!settings) return error ? <Failure message={error === failure ? null : error} /> : <Loading lines={2} />;
   if (!listed.length) return null;
-  const troubles = new Set(listed.filter((setting) => isRead(setting, opened)).flatMap((setting) => errors[setting.edition] ?? []));
+  const troubles = new Set(listed.flatMap((setting) => errors[setting.edition] ?? []));
   return (
     <div className="stack mb-3">
       <Group>

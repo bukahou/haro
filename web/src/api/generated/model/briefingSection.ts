@@ -27,7 +27,7 @@ import type { BriefingLine } from './briefingLine';
 export interface BriefingSection {
   /**
      * schedule = 安排（早上是今天的，晚上是明天的）；todos = 要办的；weather = 天气（只在要带伞、明显变冷变热，或者没查到时有）；
-     * overnight = 昨晚留下的（只放进 App、还没看的，没确认的）；receipts = 等核对的小票。以后可能加，不认识的照 `label`、`lines` 显示
+     * overnight = 昨晚留下的（早上那份的钟点以前只放进 App、还没看的，和没确认的要紧提醒）；receipts = 等核对的小票。以后可能加，不认识的照 `label`、`lines` 显示
      */
   kind: string;
   /** 这一节的名字 */

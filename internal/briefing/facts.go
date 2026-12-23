@@ -80,13 +80,14 @@ func firstTrue(a, b bool) int {
 	return 1
 }
 
-// overnight 是昨晚留下的：前一天晚上那份的钟点以后找过他、还没看过的，和没确认的要紧提醒（多早的都算）。早的在前。
+// overnight 是昨晚留下的：前一天晚上那份的钟点以后、早上这份的钟点以前找过他、还没看过的，和没确认的要紧提醒（什么时候的都算）。早的在前。
 // 要办的不在里面（自己有一节），简报也不在里面。
 func (s *Service) overnight(ctx context.Context, person string, day time.Time) ([]conversationstore.OutreachMessage, error) {
 	if s.opts.Messages == nil {
 		return nil, nil
 	}
 	since := clockOn(day.AddDate(0, 0, -1), s.opts.Settings.BriefingOf(person, outreach.EditionEvening).At)
+	until := clockOn(day, s.opts.Settings.BriefingOf(person, outreach.EditionMorning).At)
 	unseen, err := s.opts.Messages.OutreachMessages(ctx, person, conversationstore.OutreachQuery{Unseen: true, Limit: overnightScanned})
 	unconfirmed, unconfirmedErr := s.opts.Messages.UnconfirmedOutreach(ctx, person, "")
 	if err := errors.Join(err, unconfirmedErr); err != nil {
@@ -95,7 +96,7 @@ func (s *Service) overnight(ctx context.Context, person string, day time.Time) (
 	left := unconfirmed
 	for _, message := range unseen {
 		kind := outreach.Kind(message.Kind)
-		if message.At.Before(since) || kind == outreach.KindBriefing || kind == outreach.KindTodo || message.Answer.Unconfirmed() {
+		if message.At.Before(since) || !message.At.Before(until) || kind == outreach.KindBriefing || kind == outreach.KindTodo || message.Answer.Unconfirmed() {
 			continue
 		}
 		left = append(left, message)

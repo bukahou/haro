@@ -523,7 +523,7 @@ func TestGetBriefing(t *testing.T) {
 	briefings := &scriptedBriefings{}
 	f := newChatFixtureWith(t, echoModel{}, nil, func(options *Options) { options.Briefings = briefings })
 	start := time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)
-	briefings.shown = briefing.Shown{Day: time.Date(2026, 12, 23, 0, 0, 0, 0, time.Local), Title: "早上的简报", OutreachID: "briefing-2026-12-23-morning", Sections: []briefing.Section{
+	briefings.shown = briefing.Shown{Day: time.Date(2026, 12, 23, 0, 0, 0, 0, time.Local), Title: "早上的简报", OutreachID: "briefing-2026-12-23-morning", Current: true, Sections: []briefing.Section{
 		{Kind: briefing.SectionSchedule, Label: "今天的安排", More: 2, Lines: []briefing.Line{{Text: "10:00 看牙医", Target: brain.OutreachTarget{Screen: outreach.ScreenCalendarEvent, ID: "ev1", OccurrenceStart: start}}}},
 		{Kind: briefing.SectionWeather, Label: "天气", Lines: []briefing.Line{{Text: "要带伞，降水概率 70%"}}},
 	}}
@@ -532,17 +532,17 @@ func TestGetBriefing(t *testing.T) {
 		return f.call(t, "GET", "/api/v1/briefings/"+edition, f.adminKey.AccessToken, "", "Accept-Language", "zh")
 	}
 	status, body := get("morning")
-	const want = `{"date":"2026-12-23","edition":"morning","empty_note":null,"outreach_id":"briefing-2026-12-23-morning","sections":[` +
+	const want = `{"current":true,"date":"2026-12-23","edition":"morning","empty_note":null,"outreach_id":"briefing-2026-12-23-morning","sections":[` +
 		`{"kind":"schedule","label":"今天的安排","lines":[{"target":{"briefing_edition":null,"event_id":"ev1","occurrence_start":"2026-12-23T01:00:00Z","research_task_id":null,"screen":"calendar_event","todo_id":null},"text":"10:00 看牙医"}],"more_note":"还有 2 件"},` +
-		`{"kind":"weather","label":"天气","lines":[{"target":null,"text":"要带伞，降水概率 70%"}],"more_note":null}],"title":"早上的简报"}`
+		`{"kind":"weather","label":"天气","lines":[{"target":null,"text":"要带伞，降水概率 70%"}],"more_note":null}],"state_note":null,"title":"早上的简报"}`
 	if got := mustJSON(body); status != 200 || got != want {
 		t.Errorf("%d\n%s\n应是\n%s", status, got, want)
 	}
 	if !slices.Equal(briefings.asked, []string{"主人 morning zh"}) {
 		t.Errorf("取的是 %q", briefings.asked)
 	}
-	briefings.shown = briefing.Shown{Day: time.Date(2026, 12, 23, 0, 0, 0, 0, time.Local), Title: "晚上的简报", EmptyNote: "明天没有要特别说的"}
-	if status, body := get("evening"); status != 200 || body["outreach_id"] != nil || body["empty_note"] != "明天没有要特别说的" || len(body["sections"].([]any)) != 0 {
+	briefings.shown = briefing.Shown{Day: time.Date(2026, 12, 23, 0, 0, 0, 0, time.Local), Title: "晚上的简报", EmptyNote: "明天没有要特别说的", StateNote: "21:00 出"}
+	if status, body := get("evening"); status != 200 || body["outreach_id"] != nil || body["empty_note"] != "明天没有要特别说的" || body["current"] != false || body["state_note"] != "21:00 出" || len(body["sections"].([]any)) != 0 {
 		t.Errorf("都没有：%d %v", status, body)
 	}
 	if status, _ := get("noon"); status != 404 {

@@ -737,10 +737,6 @@
     "empty": "haro 还没有找过你。",
     "emptyUnseen": "都看过了。"
   },
-  "briefing": {
-    "daily": "每天 {time} 出",
-    "off": "关着，不会自动出"
-  },
   "expenses": {
     "title": "记账",
     "new": "记一笔",

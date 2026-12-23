@@ -7,7 +7,6 @@ package briefing
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -267,54 +266,6 @@ func (s *Service) record(ctx context.Context, key issue, day time.Time, outcome 
 // writer 照 language 写 found：App 里看的、主对话里的那种写法。
 func (s *Service) writer(found facts, language string) writer {
 	return writer{facts: found, phrases: s.opts.Phrases, language: language, location: s.opts.Location, titleWidth: shownTitle, lines: shownLines}
-}
-
-// Shown 是 App 里打开看的一份。
-type Shown struct {
-	Edition    outreach.Edition
-	Day        time.Time
-	Title      string
-	Sections   []Section
-	EmptyNote  string // 哪一节都没有时的一句
-	OutreachID string // 放进主对话的那一条；空 = 还没出、那时没有要说的
-}
-
-// ErrUnknownEdition 表示没有这一份。
-var ErrUnknownEdition = outreach.ErrUnknownEdition
-
-// Current 是今天这一份现在的样子（照 language 写）。
-func (s *Service) Current(ctx context.Context, person string, edition outreach.Edition, language string) (Shown, error) {
-	if edition.Expires() == 0 {
-		return Shown{}, fmt.Errorf("%w：%s", ErrUnknownEdition, edition)
-	}
-	ctx, cancel := context.WithTimeout(ctx, collectTimeout+openingWait)
-	defer cancel()
-	day := s.today()
-	found, err := s.collect(ctx, person, edition, day, lookupOpening)
-	if err != nil {
-		return Shown{}, err
-	}
-	written := s.writer(found, language)
-	shown := Shown{Edition: edition, Day: day, Title: written.say(brain.PhraseBriefingTitle+string(edition), nil), Sections: written.sections()}
-	if len(shown.Sections) == 0 {
-		shown.EmptyNote = written.say(brain.PhraseBriefingEmpty+string(edition), nil)
-	}
-	outcome, _, err := s.opts.Store.outcome(ctx, person, day, edition)
-	if err != nil {
-		return Shown{}, err
-	}
-	if outcome != OutcomeNone && outcome != OutcomeEmpty {
-		shown.OutreachID = outreach.BriefingMessage(day, edition).ID
-	}
-	return shown, nil
-}
-
-// MoreNote 是一节没都列出来时的一句；都列了的为空。
-func (s *Service) MoreNote(language string, section Section) string {
-	if section.More == 0 {
-		return ""
-	}
-	return s.writer(facts{}, language).more(section)
 }
 
 // ErasePerson 删掉这个人的（彻底删账号时用）。

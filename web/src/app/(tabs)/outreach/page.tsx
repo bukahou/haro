@@ -8,7 +8,7 @@ import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect } from "react";
 
-import { isRead, TodaysBriefings } from "@/components/briefing/TodaysBriefings";
+import { TodaysBriefings } from "@/components/briefing/TodaysBriefings";
 import { OutreachCard } from "@/components/outreach/OutreachCard";
 import { Button, Empty, Failure, Loading, Page, SecTitle, Seg, Spinner } from "@/components/ui";
 import { useRereading } from "@/lib/rereading";
@@ -36,10 +36,10 @@ function OlderButton({ view }: { view: OutreachView }) {
 }
 
 // 今天的简报，已经摆在最上面了的是哪几条：清单里不再列一遍
-function useBriefingsAbove(asked: string | null): string[] {
+function useBriefingsAbove(): string[] {
   const listed = useOutreachSettings((state) => state.settings?.briefings) ?? [];
   const today = useBriefings((state) => state.today);
-  return listed.filter((setting) => isRead(setting, asked)).flatMap((setting) => today[setting.edition]?.outreach_id ?? []);
+  return listed.flatMap((setting) => today[setting.edition]?.outreach_id ?? []);
 }
 
 function OutreachPanel() {
@@ -70,7 +70,7 @@ function OutreachPanel() {
       void useAccount.getState().refresh(); // 侧栏上的数跟着这一页
     }, [read]),
   );
-  const briefings = useBriefingsAbove(asked);
+  const briefings = useBriefingsAbove();
   const above = new Set([...open.map((item) => item.outreach.outreach_id), ...briefings]);
   const rest = list?.items.filter((item) => !above.has(item.outreach.outreach_id)) ?? [];
   const onlyBriefings = !!list?.items.length && list.items.every((item) => briefings.includes(item.outreach.outreach_id));

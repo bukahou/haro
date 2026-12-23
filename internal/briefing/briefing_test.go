@@ -606,7 +606,58 @@ func TestOutsideTitlesStayOutOfTheConversation(t *testing.T) {
 	}
 }
 
-// 昨晚留下的：昨晚那份的钟点以后找过他、还没看过的，和没确认的（多早的都算）；更早的没看过的、看过的、要办的、简报自己都不在里面。
+// 现在该看哪一份：晚上那份到点以前是早上的，之后是晚上的；只开着一份就一直是它；都关着时哪一份都不是。关着、还没到点的各有一句，出了的没有；关着的不去查天气。
+func TestWhichOneToLookAt(t *testing.T) {
+	h := newDisk(t).start(t, at(23, 6, 0), nil)
+	h.event("主人", "开会", at(23, 15, 0), at(23, 16, 0))
+	h.event("主人", "再开会", at(24, 15, 0), at(24, 16, 0))
+	switchTo := func(morning, evening bool) {
+		h.change("主人", outreach.Change{Briefings: map[outreach.Edition]outreach.BriefingChange{outreach.EditionMorning: {Enabled: &morning}, outreach.EditionEvening: {Enabled: &evening}}})
+	}
+	look := func() string {
+		var out []string
+		for _, edition := range outreach.Editions() {
+			shown, _ := h.shown("主人", edition)
+			mark := " "
+			if shown.Current {
+				mark = "*"
+			}
+			out = append(out, string(edition)+mark+shown.StateNote)
+		}
+		return strings.Join(out, "|")
+	}
+	for _, c := range []struct {
+		now              time.Time
+		morning, evening bool
+		issued           int // 主对话里到这时一共几条
+		want             string
+	}{
+		{at(23, 6, 0), true, true, 0, "morning*07:00 出|evening 21:00 出"},
+		{at(23, 7, 0), true, true, 1, "morning*|evening 21:00 出"},
+		{at(23, 20, 59), true, true, 1, "morning*|evening 21:00 出"},
+		{at(23, 20, 59), true, false, 1, "morning*|evening 关着，不会自动出"},
+		{at(23, 20, 59), false, true, 1, "morning 关着，不会自动出|evening*21:00 出"},
+		{at(23, 20, 59), false, false, 1, "morning 关着，不会自动出|evening 关着，不会自动出"},
+		{at(23, 21, 0), true, true, 2, "morning |evening*"},
+		{at(23, 23, 0), true, false, 2, "morning*|evening 关着，不会自动出"},
+		{at(24, 0, 0), true, true, 2, "morning*07:00 出|evening 21:00 出"},
+	} {
+		switchTo(c.morning, c.evening)
+		h.goTo(c.now)
+		h.waitFor("主人", c.issued)
+		if got := look(); got != c.want {
+			t.Errorf("%s 早上 %v 晚上 %v：%q，应是 %q", c.now.Format("15:04"), c.morning, c.evening, got, c.want)
+		}
+	}
+	switchTo(false, false)
+	h.goTo(at(24, 20, 0)) // 手上的天气早就旧了
+	if asked := h.sky.asked.Load(); look() == "" || h.sky.asked.Load() != asked {
+		t.Errorf("关着的去查了天气：%d 次变成 %d 次", asked, h.sky.asked.Load())
+	}
+}
+
+// 昨晚留下的：昨晚那份的钟点以后、早上这份的钟点以前找过他、还没看过的，和没确认的（什么时候的都算）；更早的没看过的、白天的、看过的、要办的、
+// 简报自己都不在里面。
 func TestLeftOvernight(t *testing.T) {
 	h := newDisk(t).start(t, at(22, 20, 0), nil)
 	h.event("主人", "明天的", at(23, 15, 0), at(23, 16, 0))
@@ -638,6 +689,18 @@ func TestLeftOvernight(t *testing.T) {
 	want := []string{"schedule：15:00 明天的", "overnight：没确认：该吃药了。", "overnight：调查「哪种好」查完了。"}
 	if !slices.Equal(lines, want) || shown.Sections[1].Lines[1].Target.Screen != "research_task" {
 		t.Errorf("%q，应是 %q", lines, want)
+	}
+	noon := outreach.ReminderMessage("ev2", 0, at(23, 12, 30))
+	noon.Important = true
+	put(at(23, 7, 0), outreach.ResearchMessage(4), "刚好到点时查完的。")
+	put(at(23, 12, 0), outreach.ResearchMessage(5), "中午查完的。")
+	put(at(23, 12, 30), noon, "中午的药。")
+	if err := h.conversations.GiveUpOutreachAnswer(t.Context(), "主人", noon.ID, "missed", at(23, 12, 40)); err != nil {
+		t.Fatal(err)
+	}
+	h.goTo(at(23, 15, 0))
+	if _, lines := h.shown("主人", outreach.EditionMorning); !slices.Equal(lines, append(want, "overnight：没确认：中午的药。")) {
+		t.Errorf("下午打开：%q", lines)
 	}
 }
 
