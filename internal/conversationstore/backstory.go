@@ -85,8 +85,10 @@ func (s *SQLiteStore) BackstoryPeople(ctx context.Context) ([]string, error) {
 	return people, rows.Err()
 }
 
-// ReplaceGenerated 换掉这个人后台生成的条目（主人改过的原样留着、排在前面），记下并到第几轮、整理的时间（consolidated 为 nil 时不改）。
-func (s *SQLiteStore) ReplaceGenerated(ctx context.Context, person string, generated []BackstoryItem, mergedSeq int64,
+// ReplaceGenerated 换掉这个人后台生成的条目（主人改过的原样留着、排在前面），记下整理的时间（consolidated 为 nil 时不改）。
+// merged 是这次并进去的几轮（TurnsToMerge 读出来的，旧的在前；只是整理时为空）：并到第几轮只往后记，不往回退；
+// 读出来以后又换了回答的（重新回答、接着写），并进去的是旧的 —— 记下这一轮要照新的再并。
+func (s *SQLiteStore) ReplaceGenerated(ctx context.Context, person string, generated []BackstoryItem, merged []FoundTurn,
 	consolidated *time.Time, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -111,12 +113,20 @@ func (s *SQLiteStore) ReplaceGenerated(ctx context.Context, person string, gener
 			return fmt.Errorf("换背景记录池: %w", err)
 		}
 	}
+	var mergedSeq int64
+	for _, turn := range merged {
+		mergedSeq = max(mergedSeq, turn.Seq)
+		if _, err := tx.ExecContext(ctx, `UPDATE transcript SET remerge = (answered_at IS NOT ?) WHERE person = ? AND seq = ? AND remerge >= 0`,
+			answerColumnsOf(turn.AnsweredAt, nil).at, person, turn.Seq); err != nil {
+			return fmt.Errorf("记并进去的几轮: %w", err)
+		}
+	}
 	var consolidatedAt any
 	if consolidated != nil {
 		consolidatedAt = consolidated.Unix()
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO backstory_state (person, merged_seq, consolidated_at) VALUES (?, ?, ?)
-		ON CONFLICT (person) DO UPDATE SET merged_seq = excluded.merged_seq,
+		ON CONFLICT (person) DO UPDATE SET merged_seq = MAX(backstory_state.merged_seq, excluded.merged_seq),
 			consolidated_at = COALESCE(excluded.consolidated_at, backstory_state.consolidated_at)`,
 		person, mergedSeq, consolidatedAt); err != nil {
 		return fmt.Errorf("记背景记录池并到哪了: %w", err)
@@ -126,17 +136,29 @@ func (s *SQLiteStore) ReplaceGenerated(ctx context.Context, person string, gener
 
 // EditBackstoryItem 是主人改一条（之后后台不改、不删它）。
 func (s *SQLiteStore) EditBackstoryItem(ctx context.Context, person, id, text string, now time.Time) error {
-	return s.changeBackstoryItem(ctx, `UPDATE backstory_items SET text = ?, edited = 1, updated_at = ? WHERE id = ? AND person = ?`,
+	return changeBackstoryItem(ctx, s.db, `UPDATE backstory_items SET text = ?, edited = 1, updated_at = ? WHERE id = ? AND person = ?`,
 		text, now.Unix(), id, person)
 }
 
-// DeleteBackstoryItem 是主人删一条。
+// DeleteBackstoryItem 是主人删一条；它来自哪一轮，那一轮以后换了回答也不再并（不然删掉的又回来）。
 func (s *SQLiteStore) DeleteBackstoryItem(ctx context.Context, person, id string) error {
-	return s.changeBackstoryItem(ctx, `DELETE FROM backstory_items WHERE id = ? AND person = ?`, id, person)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE transcript SET remerge = -1 WHERE person = ? AND seq =
+		(SELECT source_seq FROM backstory_items WHERE id = ? AND person = ?)`, person, id, person); err != nil {
+		return fmt.Errorf("改背景记录池: %w", err)
+	}
+	if err := changeBackstoryItem(ctx, tx, `DELETE FROM backstory_items WHERE id = ? AND person = ?`, id, person); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func (s *SQLiteStore) changeBackstoryItem(ctx context.Context, query string, args ...any) error {
-	result, err := s.db.ExecContext(ctx, query, args...)
+func changeBackstoryItem(ctx context.Context, db executor, query string, args ...any) error {
+	result, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("改背景记录池: %w", err)
 	}
@@ -159,12 +181,13 @@ type PendingPerson struct {
 	LastSeq int64
 }
 
-// PeopleToMerge 是有还没并进背景记录池的轮次、而且最近一轮早于 idleBefore（闲下来了）的人；关了背景记录池的不算。
+// PeopleToMerge 是有还没并进背景记录池的轮次（换了回答、要重新并的也算），而且最近一次说话、换回答早于 idleBefore（闲下来了）的人；
+// 关了背景记录池的不算。
 // 无痕、删了的对话里的轮次不算。
 func (s *SQLiteStore) PeopleToMerge(ctx context.Context, idleBefore time.Time) ([]PendingPerson, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.person, MAX(t.seq), MAX(t.at) FROM transcript t
+	rows, err := s.db.QueryContext(ctx, `SELECT t.person, MAX(t.seq), MAX(MAX(t.at, COALESCE(t.answered_at / 1000, 0))) FROM transcript t
 		LEFT JOIN backstory_state b ON b.person = t.person
-		WHERE `+notIncognito+` AND `+notDeletedThread+` AND COALESCE(b.enabled, 1) = 1 AND t.seq > COALESCE(b.merged_seq, 0)
+		WHERE `+notIncognito+` AND `+notDeletedThread+` AND COALESCE(b.enabled, 1) = 1 AND (t.seq > COALESCE(b.merged_seq, 0) OR t.remerge = 1)
 		GROUP BY t.person`)
 	if err != nil {
 		return nil, fmt.Errorf("找要并的人: %w", err)
@@ -184,8 +207,9 @@ func (s *SQLiteStore) PeopleToMerge(ctx context.Context, idleBefore time.Time) (
 	return people, rows.Err()
 }
 
-// TurnsAfter 是这个人编号大于 after 的轮次（旧的在前，最多 limit 轮）；无痕、删了的对话里的不算。
-func (s *SQLiteStore) TurnsAfter(ctx context.Context, person string, after int64, limit int) ([]FoundTurn, error) {
+// TurnsToMerge 是这个人要并进背景记录池的轮次：换了回答、要重新并的，加上编号大于 after 的（旧的在前，最多 limit 轮）；
+// 无痕、删了的对话里的不算。
+func (s *SQLiteStore) TurnsToMerge(ctx context.Context, person string, after int64, limit int) ([]FoundTurn, error) {
 	return s.foundTurns(ctx, foundTurnsQuery+`
-		WHERE t.person = ? AND t.seq > ? AND `+notIncognito+` AND `+notDeletedThread+` ORDER BY t.seq LIMIT ?`, person, after, limit)
+		WHERE t.person = ? AND (t.seq > ? OR t.remerge = 1) AND `+notIncognito+` AND `+notDeletedThread+` ORDER BY t.seq LIMIT ?`, person, after, limit)
 }

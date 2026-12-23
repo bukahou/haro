@@ -1,0 +1,177 @@
+{
+ "running_task": {
+  "conclusion": null,
+  "created_at": "\u003c时刻\u003e",
+  "question": "还在查的",
+  "sources": [],
+  "status": "running",
+  "status_label": "在查",
+  "stop_reason": null,
+  "task_id": 2
+ },
+ "stream": [
+  {
+   "turn_id": "\u003c编号\u003e",
+   "type": "started"
+  },
+  {
+   "text": "旧的。",
+   "type": "text"
+  },
+  {
+   "text": "依据是甲。",
+   "type": "text"
+  },
+  {
+   "status": "completed",
+   "type": "done"
+  }
+ ],
+ "tasks": [
+  {
+   "conclusion": null,
+   "created_at": "\u003c时刻\u003e",
+   "question": "还在查的",
+   "sources": [],
+   "status": "running",
+   "status_label": "在查",
+   "stop_reason": null,
+   "task_id": 2
+  },
+  {
+   "conclusion": "甲好。",
+   "created_at": "\u003c时刻\u003e",
+   "question": "查完的",
+   "sources": [
+    "https://a.example/1"
+   ],
+   "status": "done",
+   "status_label": "查完了",
+   "stop_reason": null,
+   "task_id": 1
+  }
+ ],
+ "turns": {
+  "answering": false,
+  "next_after": null,
+  "next_before": null,
+  "turns": [
+   {
+    "answered_at": null,
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "continue_writing": null,
+    "ending": "completed",
+    "ending_note": null,
+    "regenerate": null,
+    "reply": [
+     {
+      "tail_note": null,
+      "text": "旧的。依据是甲。",
+      "type": "text"
+     }
+    ],
+    "said": "第一句",
+    "seq": 1,
+    "terminal": null,
+    "versions": 0,
+    "via": "app"
+   },
+   {
+    "answered_at": "\u003c时刻\u003e",
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "continue_writing": null,
+    "ending": "completed",
+    "ending_note": null,
+    "regenerate": {
+     "available": true,
+     "reason": null
+    },
+    "reply": [
+     {
+      "tail_note": null,
+      "text": "新的回答。依据是甲。",
+      "type": "text"
+     }
+    ],
+    "said": "第二句",
+    "seq": 2,
+    "terminal": null,
+    "versions": 1,
+    "via": "app"
+   }
+  ]
+ },
+ "turns_change": {
+  "answering": false,
+  "next_after": null,
+  "next_before": null,
+  "turns": [
+   {
+    "answered_at": null,
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "continue_writing": null,
+    "ending": "completed",
+    "ending_note": null,
+    "regenerate": null,
+    "reply": [
+     {
+      "tail_note": null,
+      "text": "旧的。依据是甲。",
+      "type": "text"
+     }
+    ],
+    "said": "第一句",
+    "seq": 1,
+    "terminal": null,
+    "versions": 0,
+    "via": "app"
+   },
+   {
+    "answered_at": "\u003c时刻\u003e",
+    "at": "\u003c时刻\u003e",
+    "attachment": null,
+    "continue_writing": null,
+    "ending": "completed",
+    "ending_note": null,
+    "regenerate": {
+     "available": true,
+     "reason": null
+    },
+    "reply": [
+     {
+      "tail_note": null,
+      "text": "新的回答。依据是甲。",
+      "type": "text"
+     }
+    ],
+    "said": "第二句",
+    "seq": 2,
+    "terminal": null,
+    "versions": 1,
+    "via": "app"
+   }
+  ]
+ },
+ "versions": {
+  "kept_max": 10,
+  "versions": [
+   {
+    "at": "\u003c时刻\u003e",
+    "cost_label": null,
+    "ending": "completed",
+    "ending_note": null,
+    "reply": [
+     {
+      "tail_note": null,
+      "text": "第二句的回答。依据是甲。",
+      "type": "text"
+     }
+    ],
+    "version": 1
+   }
+  ]
+ }
+}

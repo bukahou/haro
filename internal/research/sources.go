@@ -1,10 +1,11 @@
 package research
 
 import (
-	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/bukahou/haro/internal/webaddress"
 )
 
 // 调查时按网址记下拿到的资料：审查时从这里取草稿列出的那几个来源的摘录（不给调查过程）。读到的正文优先，没读到的用搜索结果的
@@ -28,7 +29,7 @@ const (
 	noteTruncation = "太长，后面没有附上"
 )
 
-// sourceNotes 是按网址记下的资料（键是 sourceKey）。
+// sourceNotes 是按网址记下的资料（键是 webaddress.Key）。
 type sourceNotes map[string]sourceNote
 
 type sourceNote struct {
@@ -40,7 +41,7 @@ type sourceNote struct {
 // addHits 记下搜索结果：同一个网址的标题、摘要留第一次的（读到的正文另记，优先用）。
 func (n sourceNotes) addHits(hits []SearchHit) {
 	for _, hit := range hits {
-		key := sourceKey(hit.URL)
+		key := webaddress.Key(hit.URL)
 		if key == "" {
 			continue
 		}
@@ -61,7 +62,7 @@ func (n sourceNotes) addHits(hits []SearchHit) {
 // addPages 记下读到的正文（没读到的那页不记）。
 func (n sourceNotes) addPages(pages []Page) {
 	for _, page := range pages {
-		key := sourceKey(page.URL)
+		key := webaddress.Key(page.URL)
 		if key == "" || page.Error != "" || strings.TrimSpace(page.Content) == "" {
 			continue
 		}
@@ -78,7 +79,7 @@ func (n sourceNotes) addPages(pages []Page) {
 // 还返回去掉了几个。来源会给主人看，前台的模型也照着它打开网页：模型自己写的网址（多半是从问题、网页里抄来的）不能当来源。
 func (n sourceNotes) obtained(urls []string) (sources []string, dropped int) {
 	for _, raw := range urls {
-		note, found := n[sourceKey(raw)]
+		note, found := n[webaddress.Key(raw)]
 		switch {
 		case !found || note.url == "":
 			dropped++
@@ -88,6 +89,18 @@ func (n sourceNotes) obtained(urls []string) (sources []string, dropped int) {
 	}
 	return sources, dropped
 }
+
+// titlesOf 是这几个来源的标题（搜索结果里的；没有的为空），一一对应。
+func (n sourceNotes) titlesOf(sources []string) []string {
+	titles := make([]string, len(sources))
+	for i, source := range sources {
+		titles[i], _ = truncateRunes(n[webaddress.Key(source)].title, maxTitleRunes)
+	}
+	return titles
+}
+
+// maxTitleRunes 是存下的来源标题最多多少字（别的网站写的，可能很长）。定值
+const maxTitleRunes = 200
 
 // sourceExcerpt 是草稿列出的一个来源给审查看的摘录。
 type sourceExcerpt struct {
@@ -105,7 +118,7 @@ func (n sourceNotes) excerptsFor(urls []string) []sourceExcerpt {
 	seen := map[string]bool{}
 	remaining := maxReviewSourceRunes
 	for _, raw := range urls {
-		key := sourceKey(raw)
+		key := webaddress.Key(raw)
 		if key == "" || seen[key] {
 			continue
 		}
@@ -133,20 +146,6 @@ func (n sourceNotes) excerptsFor(urls []string) []sourceExcerpt {
 		excerpts = append(excerpts, excerpt)
 	}
 	return excerpts
-}
-
-// sourceKey 是网址拿来对照的写法：按结构解析后协议、主机名不分大小写，去掉 # 后面的部分和路径末尾的 /（模型抄网址时常差在这些
-// 地方）；解析不出主机名的照原样（去掉首尾空白）。
-func sourceKey(raw string) string {
-	raw = strings.TrimSpace(raw)
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" {
-		return raw
-	}
-	parsed.Scheme, parsed.Host = strings.ToLower(parsed.Scheme), strings.ToLower(parsed.Host)
-	parsed.Fragment, parsed.RawFragment = "", ""
-	parsed.Path, parsed.RawPath = strings.TrimSuffix(parsed.Path, "/"), strings.TrimSuffix(parsed.RawPath, "/")
-	return parsed.String()
 }
 
 // truncateRunes 截到 limit 个字（按字符，不切坏中文）；返回有没有截。

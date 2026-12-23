@@ -60,11 +60,15 @@ type turnRecord struct {
 	// endConversation：模型调用了 end_conversation（主人要结束这次对话）：这一轮说完，终端播完就休眠
 	endConversation bool
 	question        string      // 主人的原话（不含每轮附带的情况说明）
+	lookup          *ToolCall   // 主人这句是接着什么问的（TextInput.Lookup）
 	attachment      string      // 主人这句带的图片（App 上传的附件编号）；历史里记编号，不记图片
 	rounds          []toolRound // 调用了工具的那几段（按顺序）
 	// final 是最后一段（不再调用工具时）说的话。段号：第 i 段工具往来是第 i 段，最后一段的段号 = 工具往来的段数
 	// （和说出口的句子上的段号对上：被打断时只算最后一段里听到的）
 	final strings.Builder
+	// finalCited：final 里的引用（位置按 final 算）；draft：正在写的那一段（写完并进 final，或者归工具往来那一段）
+	finalCited Citations
+	draft      *roundDraft
 	// proposed：这一轮新存下的待确认的操作（问话没说完就被打断时作废）；asking：这一轮的最后要问主人的（加上要再问一遍的）；
 	// asked：其中真的交出去了的（念了、出了卡片；模型中途出错时一件都没有）
 	proposed, asking, asked []string
@@ -96,6 +100,12 @@ type turnRecord struct {
 	interrupted []func()
 	// decision：主人在确认卡片上点的（打字会话）：这一轮先按它确认或取消，再请模型说结果
 	decision *Decision
+	// cost：这一轮花了多少（记账的那一层加进来）
+	cost *TurnSpending
+	// revision：正在换哪一轮的回答（重新回答、接着写）；nil = 平常的一轮
+	revision *revision
+	// noTools：这一轮不许调用工具（接着写）：定义照给，提示词缓存不失效
+	noTools bool
 }
 
 // toolRound 是模型一次要求调用工具：调用前说的话、要求的调用、各自的结果。
@@ -107,10 +117,11 @@ type toolRound struct {
 	frameShown bool              // 这一段把摄像头画面直接交给了模型（历史里只留一句「当时看了画面」）
 	cards      map[string]Card   // 按调用编号：这次调用在聊天里出的卡片（记在历史里那次结果上）
 	changes    map[string][]ChangeRef
+	cited      *Citations // 调用前说的话里的引用
 }
 
 func newTurnRecord(question string) *turnRecord {
-	return &turnRecord{turn: turnCounter.Add(1), startedAt: time.Now(), question: question, guard: NewTurnGuard(false)}
+	return &turnRecord{turn: turnCounter.Add(1), startedAt: time.Now(), question: question, guard: NewTurnGuard(false), cost: &TurnSpending{}}
 }
 
 // finalRound 是最后一段的段号（之前每段工具往来各占一个段号）。
@@ -120,6 +131,23 @@ func (r *turnRecord) finalRound() int { return len(r.rounds) }
 func (r *turnRecord) beginRound(text string, calls []ToolCall) int {
 	r.rounds = append(r.rounds, toolRound{text: text, calls: calls, results: make(map[string]string, len(calls))})
 	return len(r.rounds) - 1
+}
+
+// finishDraft 把正在写的那一段并进最后的回答。
+func (r *turnRecord) finishDraft() {
+	if joined := r.finalCited.joined(&r.draft.citations, r.final.Len()); joined != nil {
+		r.finalCited = *joined
+	}
+	r.final.WriteString(r.draft.text.String())
+	r.draft = nil
+}
+
+// citedIn 是最后的回答 answer（收尾时整理过的、被打断时只剩说出去的）里的引用。
+func (r *turnRecord) citedIn(answer string) *Citations {
+	if r.draft != nil && r.final.Len() == 0 { // 写到一半停下的
+		return r.draft.citations.movedTo(r.draft.text.String(), answer)
+	}
+	return r.finalCited.movedTo(r.final.String(), answer)
 }
 
 func (r *turnRecord) recordResult(round int, call ToolCall, result string) {
@@ -191,9 +219,9 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 	case turnRestarted:
 		notRun = toolNotRunRestarted
 	}
-	turn := []ChatMessage{{Role: RoleUser, Text: r.question, Attachment: r.attachment}}
+	turn := []ChatMessage{{Role: RoleUser, Text: r.question, Attachment: r.attachment, Lookup: r.lookup}}
 	for _, round := range r.rounds {
-		turn = append(turn, ChatMessage{Role: RoleAssistant, Text: round.text, ToolCalls: round.calls})
+		turn = append(turn, ChatMessage{Role: RoleAssistant, Text: round.text, ToolCalls: round.calls, Citations: round.cited})
 		for _, call := range round.calls {
 			result, ok := round.results[call.ID]
 			switch remembered, replaced := round.remembered[call.ID]; {
@@ -213,7 +241,14 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 			turn = append(turn, ChatMessage{Role: RoleUser, Text: frameRecalledNote, Synthetic: true})
 		}
 	}
-	return append(turn, ChatMessage{Role: RoleAssistant, Text: answer, StandIn: standIn})
+	last := ChatMessage{Role: RoleAssistant, Text: answer, StandIn: standIn}
+	if ending == turnTruncated {
+		last.SystemTail = len(answerTruncated)
+	}
+	if !standIn {
+		last.Citations = r.citedIn(answer)
+	}
+	return append(turn, last)
 }
 
 // closeTurn 收尾：按这一轮怎么结束整理出最后的回答，连同工具往来一起写进历史。
@@ -266,8 +301,11 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 		dropped, err := conversation.confirmations.CancelConfirmations(conversation.Person(), conversation.Thread(), record.proposed, ReasonNotAsked, time.Now())
 		s.logger.Info("问确认时被打断：撤掉这一轮存下的待确认操作", "dropped", dropped, "err", err)
 	}
-	s.rememberTurn(record.turn, ConversationTurn{At: record.startedAt, Messages: record.messages(ending, answer, standIn != ""),
-		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(), Ending: ending.stored()}, record.contextTokens, record.contextUnknown)
+	messages := record.messages(ending, answer, standIn != "")
+	s.showSources(messages)
+	s.rememberTurn(record.turn, ConversationTurn{At: record.startedAt, Messages: messages,
+		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(), Ending: ending.stored(), Cost: record.cost.total()},
+		record.contextTokens, record.contextUnknown)
 	cut := ending == turnInterrupted
 	if ending == turnCompleted && s.parts.TextOnly { // 打字：文字发出去就是告诉了（没有播放可等；打字会话答完这一句就关，留到下一轮会丢）
 		for _, delivered := range record.delivered {
@@ -296,10 +334,18 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 
 // keepOpenTurn 这一轮做完了一个工具（打字的一开始就）：先按「服务端重启、没说完」的样子存一份。之后正常收尾时被替换掉；
 // 万一服务端在这一轮中途重启，下次读到它照实接进历史（做过的工具不会丢）。
+// 重新回答时原来的那份还在，只有新的这次已经改了东西才存（见 recoverRevision）。
 func (s *Session) keepOpenTurn(record *turnRecord) {
+	revises := 0
+	if record.revision != nil {
+		if len(record.changed) == 0 {
+			return
+		}
+		revises = record.revision.Seq
+	}
 	s.currentConversation().keepOpenTurn(record.turn, ConversationTurn{At: record.startedAt, Via: s.via(), TerminalID: s.parts.TerminalID,
 		Messages: record.messages(turnRestarted, restartedUnfinished, true), ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(),
-		Ending: turnRestarted.stored()})
+		Ending: turnRestarted.stored(), Cost: record.cost.total(), Revises: revises})
 }
 
 func endingLabel(ending turnEnding) string {

@@ -20,9 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
+import type { AnswerAction } from './answerAction';
+import type { ResearchProgress } from './researchProgress';
 import type { ResearchStatus } from './researchStatus';
+import type { WebSource } from './webSource';
 
 export interface ResearchTask {
   task_id: number;
@@ -42,4 +45,14 @@ export interface ResearchTask {
      */
   stop_reason: string | null;
   created_at: string;
+  /** 主人后来补的条件，按补的先后（0.29.0）；和 `question` 合起来才是要查的 */
+  conditions?: string[];
+  /** 在排队、在查的查到哪一步（0.29.0）；结束了是 null */
+  progress?: ResearchProgress | null;
+  /** 「取消」这个按钮（0.29.0，cancelResearchTask）；null = 不显示（结束了） */
+  cancel?: AnswerAction | null;
+  /** 「补一句条件」（0.29.0，addResearchCondition）；null = 不显示（结束了）。在写结论、核对了就补不了，`reason` 写明 */
+  add_condition?: AnswerAction | null;
+  /** 来源，和 `sources` 是同样的几条，多了标题和网站名（0.29.0） */
+  source_list?: WebSource[];
 }

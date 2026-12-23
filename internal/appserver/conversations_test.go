@@ -256,7 +256,7 @@ func TestChatOverHTTP(t *testing.T) {
 	if status, _ := f.call(t, "POST", "/api/v1/conversations/"+id+"/turns/x/stop", key, ""); status != 404 {
 		t.Errorf("停一个不存在的轮：%d", status)
 	}
-	if maxMessageRunes != 4000 {
+	if maxMessageRunes != 30_000 {
 		t.Error("和契约 MessageSend.text 的 maxLength 对不上")
 	}
 }

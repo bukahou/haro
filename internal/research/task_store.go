@@ -70,7 +70,20 @@ type Task struct {
 	CreatedAt  time.Time `json:"created_at"`
 	FinishedAt time.Time `json:"-"`
 	Reported   bool      `json:"-"` // 结论（或失败）已经告诉过主人
+
+	// Conditions 是主人查到一半补的条件（按补的先后）：和 Question 合起来才是要查的
+	Conditions []string `json:"conditions,omitempty"`
+	// SourceTitles 是 Sources 各自的标题（一一对应；没有标题的、开始记之前的为空）
+	SourceTitles []string `json:"-"`
+	// Progress 是在查的查到哪一步（Runner 填；结束了的是 nil），ProgressText 是它写成的一句，交给对话里的模型
+	Progress     *Progress `json:"-"`
+	ProgressText string    `json:"progress,omitempty"`
+	// ConditionBlock：现在为什么不能补条件；空 = 能（Runner 填）
+	ConditionBlock ConditionBlock `json:"-"`
 }
+
+// FullQuestion 是带上补的条件的问题。
+func (t Task) FullQuestion() string { return questionWith(t.Question, t.Conditions) }
 
 // TaskStore 是任务账本。
 type TaskStore interface {
@@ -80,6 +93,10 @@ type TaskStore interface {
 	MarkRunning(ctx context.Context, id int64) (bool, error)
 	// Finish 结束一个还在排队或在查的任务；返回这次有没有结束它（已经结束的不改：取消和查完同时到时，先到的算数）。
 	Finish(ctx context.Context, id int64, status Status, conclusion string, sources []string, reason string) (bool, error)
+	// AddCondition 给一个还在排队或在查的任务补一个条件；返回有没有加上（已经结束的不加）。
+	AddCondition(ctx context.Context, id int64, condition string) (bool, error)
+	// SaveSourceTitles 存下来源的标题（和 Finish 的 sources 一一对应）；只是给人看的，没存上不影响结论。
+	SaveSourceTitles(ctx context.Context, id int64, titles []string) error
 	// Active 是所有人排队中、在查的任务（按派出顺序）。
 	Active(ctx context.Context) ([]Task, error)
 	// Recent 是某人最近的任务（新的在前）。
@@ -118,23 +135,27 @@ type sqliteTaskStore struct {
 	db *sql.DB
 }
 
-const taskColumns = `id, person, question, status, conclusion, sources, stop_reason, created_at, finished_at, reported`
+const taskColumns = `id, person, question, status, conclusion, sources, stop_reason, created_at, finished_at, reported,
+	conditions, source_titles`
 
 func scanTasks(rows *sql.Rows) ([]Task, error) {
 	defer rows.Close()
 	var tasks []Task
 	for rows.Next() {
 		var task Task
-		var status, sources string
+		var status, sources, conditions, titles string
 		var created, finished int64
 		var reported int
 		if err := rows.Scan(&task.ID, &task.Person, &task.Question, &status, &task.Conclusion, &sources, &task.StopReason,
-			&created, &finished, &reported); err != nil {
+			&created, &finished, &reported, &conditions, &titles); err != nil {
 			return nil, err
 		}
 		task.Status, task.StatusText = Status(status), Status(status).Label()
 		if err := json.Unmarshal([]byte(sources), &task.Sources); err != nil {
 			return nil, fmt.Errorf("解析调查 %d 的来源: %w", task.ID, err)
+		}
+		if err := errors.Join(json.Unmarshal([]byte(conditions), &task.Conditions), json.Unmarshal([]byte(titles), &task.SourceTitles)); err != nil {
+			return nil, fmt.Errorf("解析调查 %d 补的条件、来源的标题: %w", task.ID, err)
 		}
 		task.CreatedAt = time.Unix(created, 0)
 		if finished > 0 {
@@ -210,6 +231,26 @@ func (s *sqliteTaskStore) Finish(ctx context.Context, id int64, status Status, c
 	}
 	changed, err := result.RowsAffected()
 	return changed == 1, err
+}
+
+func (s *sqliteTaskStore) AddCondition(ctx context.Context, id int64, condition string) (bool, error) {
+	result, err := s.db.ExecContext(ctx,
+		`UPDATE research_tasks SET conditions = json_insert(conditions, '$[#]', ?) WHERE id = ? AND status IN (?, ?)`,
+		condition, id, string(StatusQueued), string(StatusRunning))
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed == 1, err
+}
+
+func (s *sqliteTaskStore) SaveSourceTitles(ctx context.Context, id int64, titles []string) error {
+	encoded, err := json.Marshal(titles)
+	if err != nil {
+		return fmt.Errorf("编调查 %d 的来源的标题: %w", id, err)
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE research_tasks SET source_titles = ? WHERE id = ?`, string(encoded), id)
+	return err
 }
 
 func (s *sqliteTaskStore) Active(ctx context.Context) ([]Task, error) {

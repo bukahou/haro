@@ -51,7 +51,8 @@
     "edit": "改",
     "delete": "删除",
     "back": "返回",
-    "copyFailed": "没复制成，请手动选中复制"
+    "copyFailed": "没复制成，请手动选中复制",
+    "notNow": "现在做不了"
   },
   "me": {
     "title": "我的",
@@ -374,7 +375,6 @@
     },
     "research": {
       "title": "后台调查",
-      "running": "在查，查完卡片上会显示结论",
       "open": "看完整结论",
       "details": "看调查"
     },
@@ -388,7 +388,32 @@
       "until": "{time} 前没确认就作废，什么都不会做",
       "retry": "再来一次",
       "retryHint": "重新问一次，还要再点确认才会做"
-    }
+    },
+    "regenerate": "重新回答",
+    "continueWriting": "接着写",
+    "following": "接着这个调查问：{question}",
+    "unfollow": "不接着它问",
+    "charsLeft": "还能写 {count} 字",
+    "charsOver": "超了 {count} 字，删短一点才能发",
+    "versions": {
+      "title": "这一轮的几份回答",
+      "old": "以前的回答",
+      "place": "{at} / {total}",
+      "previous": "上一份",
+      "next": "下一份",
+      "failed": "没读到以前的回答：{message}"
+    },
+    "revision": {
+      "stopped": "停下了，还是原来的回答",
+      "notRegenerated": "没有换成新的回答",
+      "notContinued": "没有接着写成",
+      "partly": "没有写完",
+      "kept": "原来的回答还在，可以再点一次。",
+      "cut": "haro 照样会写完，写完自己换上。没写成的话，原来的回答还在。",
+      "unsure": "不知道 haro 收到没有，正在查。原来的回答还在。",
+      "unknown": "一直没连上，不知道写了没有。连上以后会显示现在的回答。"
+    },
+    "followFailed": "没读到要接着问的那个调查：{message}"
   },
   "changes": {
     "title": "最近的改动",
@@ -477,7 +502,19 @@
     "empty": "还没有调查",
     "detailTitle": "调查结论",
     "running": "还在查，查完 haro 会说一声",
-    "sources": "来源"
+    "sources": "来源",
+    "conditions": "补的条件",
+    "addCondition": "补一句条件",
+    "conditionPlaceholder": "例如：只看两万日元以下的",
+    "conditionHint": "从下一步起照它查。",
+    "add": "加上",
+    "notNow": "先不加",
+    "conditionAdded": "加上了",
+    "cancel": "取消调查",
+    "cancelTitle": "取消这个调查？",
+    "cancelBody": "取消以后不能接着查，要查的话得重新派一个。",
+    "cancelKeep": "让它接着查",
+    "follow": "接着问"
   },
   "calendar": {
     "title": "日历",
@@ -800,5 +837,10 @@
     "retry": "再试一次",
     "home": "回到聊天",
     "reply": "这条回答显示不出来。"
+  },
+  "sources": {
+    "title": "出处",
+    "all": "看全部 {count} 个",
+    "cite": "出处 {number}"
   }
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"slices"
 	"sync"
@@ -25,6 +26,7 @@ type fakeSession struct {
 	once    sync.Once
 	closed  atomic.Bool
 	said    string
+	input   brain.TextInput
 }
 
 func newFakeSession() *fakeSession {
@@ -36,7 +38,7 @@ func (f *fakeSession) ProposeAgain(context.Context, string, string, string) (bra
 }
 
 func (f *fakeSession) SubmitText(input brain.TextInput) error {
-	f.said = input.Text
+	f.said, f.input = input.Text, input
 	go func() {
 		f.events <- realtimeproto.ResponseCreated{}
 		f.events <- realtimeproto.ResponseOutputAudioTranscriptDelta{Delta: "好的"}
@@ -191,5 +193,66 @@ func TestRetryNotFound(t *testing.T) {
 	}
 	if session := <-opened; !session.closed.Load() {
 		t.Error("会话没关")
+	}
+}
+
+// memoryImages 是只在内存里的图片。
+type memoryImages map[string][]byte
+
+func (m memoryImages) Write(id string, data []byte) error { m[id] = data; return nil }
+func (m memoryImages) Read(id string) ([]byte, error) {
+	if data, ok := m[id]; ok {
+		return data, nil
+	}
+	return nil, fs.ErrNotExist
+}
+
+// 重新回答一句带图片的：图片照样交给模型；图片没有了就说清楚、不开始；接着写不用图片。不是这个人的、没有这一轮的当成没有。
+func TestReviseATurnWithAnImage(t *testing.T) {
+	service, store, opened := newService(t)
+	images := memoryImages{"图": []byte("jpeg")}
+	service.images = images
+	if _, err := store.CreateThread(t.Context(), "主人", "t1", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddAttachment(t.Context(), conversationstore.Attachment{ID: "图", Person: "主人", Thread: "t1", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveConversation(brain.ConversationRecord{Person: "主人", Thread: "t1", TurnCount: 1, History: []brain.ConversationTurn{{Seq: 1, At: time.Now(),
+		Via: brain.ViaApp, Ending: brain.EndingIncomplete, Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "这是什么", Attachment: "图"}, {Role: brain.RoleAssistant, Text: "杯"}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	revise := func(person string, kind brain.RevisionKind, seq int) error {
+		turn, err := service.Revise(t.Context(), Speaker{Owner: person}, "t1", brain.RevisionRequest{Kind: kind, Seq: seq}, "zh")
+		if err == nil {
+			turn.Detach()
+			if err := service.Stop(t.Context(), person, "t1", turn.ID); err != nil {
+				t.Fatal(err)
+			}
+			for service.Answering(person, "t1") {
+				time.Sleep(time.Millisecond)
+			}
+			service.work.Wait()
+		}
+		return err
+	}
+	if err := revise("主人", brain.Regenerate, 1); err != nil {
+		t.Fatal(err)
+	}
+	if session := <-opened; string(session.input.Image) != "jpeg" || session.input.Revision == nil || session.input.Text != "" {
+		t.Errorf("%+v", session.input)
+	}
+	delete(images, "图")
+	var blocked *brain.RevisionError
+	if err := revise("主人", brain.Regenerate, 1); !errors.As(err, &blocked) || blocked.Block != brain.BlockImageGone || len(opened) != 0 {
+		t.Errorf("图片没有了：%v", err)
+	}
+	if err := revise("主人", brain.ContinueAnswer, 1); err != nil {
+		t.Errorf("接着写不用图片：%v", err)
+	}
+	for _, missing := range []error{revise("主人", brain.Regenerate, 2), revise("别人", brain.Regenerate, 1)} {
+		if !errors.Is(missing, ErrNotFound) {
+			t.Errorf("%v", missing)
+		}
 	}
 }

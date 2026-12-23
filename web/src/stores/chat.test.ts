@@ -202,7 +202,7 @@ const open = (...held: Turn[]) => {
 
 test("改动的卡片：读记录、收事件流时都有，重复的事件不出两张；答完以后，前面说同一样东西的卡片也换成现在的样子", async () => {
   await open(turnOf(1, "记一条", [changeBlock("c1", "current")]));
-  assert.equal(asked[0], "?blocks=change&blocks=change_todo"); // 要办的卡片要另外写明才给
+  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=sources"); // 要办的卡片、出处要另外写明才给
   const before = useChanges.getState().touched;
   let duringStream: string[] = [];
   onMessage = (response) => {
@@ -214,7 +214,7 @@ test("改动的卡片：读记录、收事件流时都有，重复的事件不�
   await useChat.getState().send(conversationId, said, null);
   stop();
   assert.deepEqual(duringStream, ["tool", "change"]);
-  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo"]);
+  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=sources"]);
   assert.ok(useChanges.getState().touched > before); // 开着的日历、账目那几页据此重新读
   assert.equal(live(), null);
   assert.deepEqual(turns().map((turn) => turn.reply[0].change?.change_id), ["c1", "c2"]);
@@ -232,7 +232,7 @@ test("点了确认：那张卡片在往前翻出来的一页里，也重新取",
   const before = overviews;
   await useChat.getState().decide(conversationId, "act_1", true);
   await new Promise((resolve) => realSetTimeout(resolve, 20));
-  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo"], true]); // 「等你处理」少了一件
+  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=sources"], true]); // 「等你处理」少了一件
   assert.deepEqual(Object.keys(useChat.getState().decided).filter((key) => key.startsWith(conversationId)), [cardKey(conversationId, "act_1")]);
   assert.equal(shownCard()?.state, "confirmed");
   assert.equal(live(), null);
@@ -342,4 +342,228 @@ test("并进新读到的几轮：一样的原样交回（画面不动），更�
   const merged = mergeTurns(held, [turnOf(3, "三，答完了"), turnOf(4, "四")]);
   assert.deepEqual(merged.map((turn) => turn.said), ["二", "三，答完了", "四"]);
   assert.equal(merged[0], held[0]);
+});
+
+// ---------- 换最后一轮的回答：重新回答、接着写 ----------
+
+const { answerMark, canRevise, draftOf } = await import("./liveTurn.ts");
+const offered = { available: true, reason: null };
+const firstAnswer = (more: Partial<Turn> = {}): Turn => ({ ...turnOf(1, said, [{ type: "text", text: "原来的" }]), versions: 0, answered_at: null, regenerate: offered, continue_writing: null, ...more });
+const newAnswer = (text = "新的") => firstAnswer({ reply: [{ type: "text", text }], versions: 1, answered_at: "2026-12-23T01:00:00Z" });
+const replies = () => turns().map((turn) => turn.reply.map((block) => block.text).join(""));
+const regenerate = () => useChat.getState().revise(conversationId, { kind: "regenerate", seq: 1 });
+const draftText = () => draftOf(live())?.map((block) => (block.type === "text" ? block.text : block.type)).join("|") ?? null;
+// 开着流不收尾，交回接着写事件、收尾、断开的办法
+const openStream = (response: ServerResponse, accept = true) => {
+  response.writeHead(200, { "Content-Type": "text/event-stream" });
+  const write = (event: object) => void response.write(`data: ${JSON.stringify(event)}\n\n`);
+  if (accept) write({ type: "started", turn_id: "t1" });
+  else response.flushHeaders();
+  return { write, cut: () => response.destroy() };
+};
+const soon = () => new Promise((resolve) => realSetTimeout(resolve, 30));
+
+test("重新回答：服务端收下以后才拿掉原来的，新的慢慢出来，答完换上，不多一轮；连点只发一次", async () => {
+  await open(firstAnswer());
+  let stream: ReturnType<typeof openStream> | undefined;
+  let path = "";
+  onMessage = (response, to) => {
+    path = to;
+    stream = openStream(response, false);
+  };
+  const [first, second] = [regenerate(), regenerate()];
+  await soon();
+  assert.equal(posted, 1);
+  assert.deepEqual([live()?.answering, draftText(), canRevise(live())], [true, null, false]); // 还没收下：画的是原来的
+  stream?.write({ type: "started", turn_id: "t1" });
+  await soon();
+  assert.equal(draftText(), ""); // 收下了：原来的拿掉，「haro 在想」
+  stream?.write({ type: "tool_started", call_id: "k", label: "在搜索" });
+  stream?.write({ type: "text", text: "新" });
+  await soon();
+  assert.equal(draftText(), "tool|新");
+  stored = [newAnswer()];
+  stream?.write({ type: "done", status: "completed", turn_changed: true });
+  assert.deepEqual(await Promise.all([first, second]), [false, false]);
+  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=sources"]);
+  assert.deepEqual([live(), replies()], [null, ["新的"]]);
+});
+
+test("重新回答时停下：新写的半截不要，马上画回原来的，不写出错", async () => {
+  await open(firstAnswer());
+  const paths: string[] = [];
+  let stream: ReturnType<typeof openStream> | undefined;
+  onMessage = (response, path) => {
+    paths.push(path.split("/").slice(-2).join("/"));
+    if (path.endsWith("/stop")) {
+      response.writeHead(204).end();
+      stream?.write({ type: "done", status: "cancelled", turn_changed: false });
+      return;
+    }
+    stream = openStream(response, false);
+    realSetTimeout(() => stream?.write({ type: "started", turn_id: "t1" }), 20);
+  };
+  const ended = regenerate();
+  await useChat.getState().stop(conversationId); // 服务端还没说收下就按了停止：等能停时马上停
+  assert.equal(await ended, true); // 交给画面说一句「还是原来的回答」
+  assert.deepEqual([paths, live(), replies()], [["1/regenerate", "t1/stop"], null, ["原来的"]]);
+});
+
+test("没答成：写服务端的原因，画的是原来的；可以再点", async () => {
+  await open(firstAnswer());
+  onMessage = (response) => stream(response, [{ type: "text", text: "半截" }, { type: "failed", code: "generation_failed", message: "没答成，原来的回答还在", turn_changed: false }]);
+  await regenerate();
+  assert.deepEqual([live()?.failure, live()?.storedSeq, draftText(), canRevise(live())], [{ kind: "problem", message: "没答成，原来的回答还在" }, 1, null, true]);
+  onMessage = (response) => {
+    stored = [newAnswer()];
+    stream(response, [{ type: "done", status: "completed", turn_changed: true }]);
+  };
+  await regenerate();
+  assert.deepEqual([live(), replies()], [null, ["新的"]]);
+});
+
+test("两个标签页：这边说正在答，写原因；那边换好了，这边跟着变，说明收起来", async () => {
+  await open(firstAnswer());
+  onMessage = busy;
+  await regenerate();
+  assert.deepEqual([live()?.failure, live()?.turnId, draftText()], [{ kind: "problem", message: "上一句还在答" }, null, null]);
+  await useChat.getState().catchUp(conversationId); // 还没换好：说明留着
+  assert.notEqual(live(), null);
+  stored = [newAnswer()];
+  await useChat.getState().catchUp(conversationId);
+  assert.deepEqual([live(), replies()], [null, ["新的"]]);
+});
+
+test("重新回答到一半断了：那边还在写就等着，写好了换上；没写成的说原来的还在", async () => {
+  for (const [after, texts, failure] of [[newAnswer(), ["新的"], undefined], [firstAnswer(), ["原来的"], "kept"]] as const) {
+    answering = false;
+    await open(firstAnswer());
+    answering = true;
+    onMessage = (response) => {
+      const stream = openStream(response);
+      stream.write({ type: "text", text: "新" });
+      realSetTimeout(stream.cut, 20);
+    };
+    await regenerate();
+    await pass(10);
+    assert.deepEqual([live()?.failure?.kind, draftText(), canRevise(live())], ["cut", "新", false]);
+    [answering, stored] = [false, [after]];
+    await pass(5);
+    assert.deepEqual([live()?.failure?.kind, draftText(), replies()], [failure, null, texts]);
+    useChat.getState().dismiss(conversationId);
+    conversationId = crypto.randomUUID();
+  }
+});
+
+test("点了以后没收到回答：查过两次没换才说还是原来的；没网时不算查过", async () => {
+  await open(firstAnswer());
+  onMessage = cut;
+  offline = true;
+  await regenerate();
+  await pass(20);
+  assert.deepEqual([live()?.failure?.kind, canRevise(live()), draftText()], ["unsure", false, null]);
+  offline = false;
+  await pass(10);
+  assert.deepEqual([live()?.failure?.kind, live()?.storedSeq, canRevise(live()), posted], ["kept", 1, true, 1]);
+  const requests = asked.length;
+  await pass(20);
+  assert.equal(asked.length, requests); // 查清了，不再查
+  await regenerate();
+  stored = [newAnswer()]; // 其实收到了
+  await pass(5);
+  assert.deepEqual([live(), replies()], [null, ["新的"]]);
+});
+
+test("答完了、只是读记录那一下没网：写好的留在画面上，读到了再换上，不出两份", async () => {
+  await open(firstAnswer());
+  onMessage = (response) => {
+    [stored, offline] = [[newAnswer()], true];
+    stream(response, [{ type: "text", text: "新的" }, { type: "done", status: "completed", turn_changed: true }]);
+  };
+  await regenerate();
+  assert.deepEqual([draftText(), replies(), canRevise(live())], ["新的", ["原来的"], false]);
+  offline = false;
+  await pass(5);
+  assert.deepEqual([live(), replies()], [null, ["新的"]]);
+});
+
+test("说一句也一样：答完了、读记录那一下没网，读到了再换上，不出两份", async () => {
+  onMessage = (response) => {
+    offline = true;
+    answer(response);
+  };
+  await useChat.getState().send(conversationId, said, null);
+  assert.equal(live()?.blocks.length, 1);
+  offline = false;
+  await pass(5);
+  assert.deepEqual([live(), turns().length], [null, 1]);
+});
+
+test("正在重新回答时家里又说了一句：原来的还在，后面多一轮；再也不能换", async () => {
+  await open(firstAnswer());
+  onMessage = (response) => {
+    stored = [firstAnswer({ regenerate: null }), turnOf(2, "家里说的")];
+    answering = true; // 家里那一句正在答：不影响这边收尾
+    stream(response, [{ type: "failed", code: "generation_failed", message: "后面又说过话了", turn_changed: false }]);
+  };
+  await regenerate();
+  assert.deepEqual([live()?.failure, turns().map((turn) => turn.seq), turns()[0].regenerate], [{ kind: "problem", message: "后面又说过话了" }, [1, 2], null]);
+});
+
+test("接着写：又到上限的还能再接；一次一段都算同一轮", async () => {
+  const half = (text: string, times: number) => firstAnswer({ reply: [{ type: "text", text: `${text}（没说完）`, tail_note: "（没说完）" }], ending: "incomplete", continue_writing: offered, answered_at: times ? `2026-12-23T0${times}:00:00Z` : null });
+  await open(half("一", 0));
+  const go = () => useChat.getState().revise(conversationId, { kind: "continue", seq: 1 });
+  onMessage = (response, path) => {
+    assert.ok(path.endsWith("/turns/1/continue"));
+    stored = [half("一二", 1)];
+    stream(response, [{ type: "text", text: "二" }, { type: "done", status: "incomplete", turn_changed: true }]);
+  };
+  await go();
+  assert.deepEqual([live(), replies(), turns()[0].continue_writing], [null, ["一二（没说完）"], offered]);
+  onMessage = (response) => {
+    stored = [half("一二三", 2)];
+    stream(response, [{ type: "text", text: "三" }, { type: "failed", code: "generation_failed", message: "写到一半出错了：写出来的留着", turn_changed: true }]);
+  };
+  await go();
+  assert.deepEqual([live()?.failure?.kind, live()?.turnChanged, replies()], ["problem", true, ["一二三（没说完）"]]);
+});
+
+test("先发出去的那次读后到：不把换好的回答盖回旧的", async () => {
+  await open(firstAnswer());
+  let late: ServerResponse | undefined;
+  browser.serve((_request, _body, response) => void (late = response));
+  const slow = useChat.getState().catchUp(conversationId);
+  await soon();
+  browser.serve((_request, _body, response) => json(response, { turns: [newAnswer()], answering: false, next_before: null, next_after: null }));
+  await useChat.getState().catchUp(conversationId);
+  json(late!, { turns: [firstAnswer()], answering: true, next_before: null, next_after: null });
+  await slow;
+  assert.deepEqual([replies(), useChat.getState().threads[conversationId].answering], [["新的"], false]);
+});
+
+test("有一句还没发出去时不给重新回答：点了会把那句丢掉；少了这些字段的旧服务端照样认", async () => {
+  await open(turnOf(1, "以前的"));
+  onMessage = busy;
+  await useChat.getState().send(conversationId, said, null);
+  assert.equal(canRevise(live()), false);
+  assert.equal(canRevise(null), true);
+  assert.equal(answerMark(turnOf(1, "x")), "/0");
+});
+
+test("接着一个调查问：带上是哪个调查；没发出去、重发的那句也带着；下一句不带", async () => {
+  const bodies: unknown[] = [];
+  const research = { task_id: 7, question: "哪个好" };
+  await open(turnOf(1, "派调查"));
+  onMessage = busy;
+  browser.serve((request, body, response) => {
+    if (request.method !== "POST") return json(response, { turns: stored, answering: false, next_before: null, next_after: null });
+    bodies.push(JSON.parse(body));
+    onMessage(response, "");
+  });
+  await useChat.getState().send(conversationId, said, null, research);
+  onMessage = answer;
+  await useChat.getState().retry(conversationId);
+  await useChat.getState().send(conversationId, said, null);
+  assert.deepEqual(bodies, [{ text: said, attachment: null, research_task_id: 7 }, { text: said, attachment: null, research_task_id: 7 }, { text: said, attachment: null }]);
 });

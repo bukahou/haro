@@ -172,15 +172,10 @@ func (p Phrases) itemTime(language string, at time.Time, allDay bool) string {
 	return text + " " + at.Format(clockLayout)
 }
 
-// plainLine 让一段可能是别人写的文字只占一行：换行、控制字、看不见的字（改变显示方向的也是）换成空格或去掉，
-// 「」换成『』（念的时候整段放在「」里，它自己跳不出来），超过 limit 个字的截短、写明一共多少字。
-func (p Phrases) plainLine(language, text string, limit int) string {
+// VisibleLine 让一段可能是别人写的文字只占一行：换行、控制字换成空格，看不见的字（改变显示方向的也是）去掉。
+func VisibleLine(text string) string {
 	text = strings.Map(func(r rune) rune {
 		switch {
-		case r == '「':
-			return '『'
-		case r == '」':
-			return '』'
 		case unicode.IsSpace(r), unicode.Is(unicode.Zl, r), unicode.Is(unicode.Zp, r), unicode.Is(unicode.Cc, r):
 			return ' '
 		case unicode.Is(unicode.Cf, r):
@@ -188,7 +183,15 @@ func (p Phrases) plainLine(language, text string, limit int) string {
 		}
 		return r
 	}, text)
-	text = strings.Join(strings.Fields(text), " ")
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// quotesInside 把「」换成『』：念的时候整段放在「」里，它自己跳不出来。
+var quotesInside = strings.NewReplacer("「", "『", "」", "』")
+
+// plainLine 是给主人看、念的一段可能是别人写的文字：只占一行（VisibleLine），超过 limit 个字的截短、写明一共多少字。
+func (p Phrases) plainLine(language, text string, limit int) string {
+	text = quotesInside.Replace(VisibleLine(text))
 	total := utf8.RuneCountInString(text)
 	if total <= limit {
 		return text

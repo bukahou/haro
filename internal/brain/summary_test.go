@@ -171,12 +171,12 @@ func TestOverlongSummaryIsShortenedNotCut(t *testing.T) {
 	turns := []ConversationTurn{{Messages: []ChatMessage{{Role: RoleUser, Text: "车停在 B2"}, {Role: RoleAssistant, Text: "好的。"}}}}
 	long := strings.Repeat("长", summaryChars*summaryHardFactor+1)
 	model := &sequenceModel{replies: []string{long, "主人的车停在 B2。"}}
-	got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns)
+	got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns, summaryChars)
 	if err != nil || got != "主人的车停在 B2。" || len(model.asked) != 2 {
 		t.Errorf("应请它压短一次并用压短后的：%q err=%v 请求 %d 次", got, err, len(model.asked))
 	}
 	model = &sequenceModel{replies: []string{long, long}}
-	if got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns); err == nil {
+	if got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns, summaryChars); err == nil {
 		t.Errorf("压短后还太长不该用：%d 字", len([]rune(got)))
 	}
 }

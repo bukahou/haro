@@ -264,12 +264,13 @@ func newClaudeAPI(settings config.ServerSettings, httpClient *http.Client) (*llm
 type cloudModelSpec struct {
 	model              string
 	maxTokens          int
-	effort, thinking   string        // 只对 anthropic 有效
-	cacheTTL           string        // 提示词缓存留多久（只对 anthropic 有效；空 = 5 分钟）
-	retries            int           // SDK 在 429 / 5xx / 断线时自己重试几次
-	firstTokenTimeout  time.Duration // 等开始回答最多多久；0 = 不限
-	firstOutputTimeout time.Duration // 等它开口（说话或调工具）最多多久；0 = 不限
-	requestTimeout     time.Duration // 整次请求最多多久；0 = 只受调用方的 context 管
+	effort, thinking   string               // 只对 anthropic 有效
+	cacheTTL           string               // 提示词缓存留多久（只对 anthropic 有效；空 = 5 分钟）
+	retries            int                  // SDK 在 429 / 5xx / 断线时自己重试几次
+	firstTokenTimeout  time.Duration        // 等开始回答最多多久；0 = 不限
+	firstOutputTimeout time.Duration        // 等它开口（说话或调工具）最多多久；0 = 不限
+	requestTimeout     time.Duration        // 整次请求最多多久；0 = 只受调用方的 context 管
+	citable            brain.CitableResults // 不为 nil = 开引用（只对 anthropic 有效）
 }
 
 // newCloudChatModel 按 HARO_CLOUD_LLM_API 创建云端的 model：openai = OpenAI 兼容接口（用 client），
@@ -280,7 +281,7 @@ func newCloudChatModel(settings config.ServerSettings, claude *llm.ClaudeAPI, sp
 		return llm.WithRequestTelemetry(llm.NewAnthropicChatModel(llm.AnthropicOptions{API: claude, Model: spec.model,
 			MaxTokens: spec.maxTokens, Effort: spec.effort, Thinking: spec.thinking, MaxRetries: spec.retries,
 			FirstTokenTimeout: spec.firstTokenTimeout, FirstOutputTimeout: spec.firstOutputTimeout, RequestTimeout: spec.requestTimeout,
-			CacheTTL: spec.cacheTTL}),
+			CacheTTL: spec.cacheTTL, Citable: spec.citable}),
 			llm.ProviderAnthropic, spec.model)
 	}
 	return llm.WithRequestTelemetry(llm.NewOpenAIChatModel(llm.OpenAIOptions{BaseURL: settings.CloudLLMURL, Model: spec.model,

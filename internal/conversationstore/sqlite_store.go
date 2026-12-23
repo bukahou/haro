@@ -3,6 +3,14 @@
 // 对话里是家里人说过的话：库文件权限 0600。保存一个人的对话时在一个事务里整份替换（几轮而已），
 // 写到一半出错不会留下半份；同一个事务里把这几轮写进完整的对话记录（transcript：按轮次编号，只增不删）。
 // 时间按 UTC 的 Unix 秒存，显示时才换成本地时间。
+//
+// 一轮有三个地方：
+//   - turns：带给模型的那几轮，跟着对话整份替换；
+//   - transcript：每一轮一行，主人翻到的、搜到的、并进背景记录的都是它；同一编号、同一时间、同一条对话才算同一轮，才更新；
+//   - turn_versions：重新回答以后换掉的回答，只有翻看旧版本时读（见 ReviseTurn）。
+//
+// 换掉一轮的回答（重新回答、接着写）只经 ReviseTurn，在一个事务里做完：先核对记录里这个编号还是这一轮，再存旧的、写新的。
+// 写库失败、答到一半被强制结束，都还是原来的样子：新的回答在写成之前不进这几张表。
 package conversationstore
 
 import (
@@ -68,7 +76,8 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 			return brain.ConversationRecord{}, false, fmt.Errorf("解析 %s 没收尾的一轮: %w", person, err)
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id, results_withheld, outside_seen, ending FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
+	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id, results_withheld, outside_seen, ending,
+		answered_at, cost_micros, cost_currency, continued FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
 		person, thread)
 	if err != nil {
 		return brain.ConversationRecord{}, false, err
@@ -78,9 +87,12 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 		var part, messages string
 		var seq, at sql.NullInt64
 		var turn brain.ConversationTurn
-		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID, &turn.ResultsWithheld, &turn.OutsideSeen, &turn.Ending); err != nil {
+		var answer answerColumns
+		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID, &turn.ResultsWithheld, &turn.OutsideSeen, &turn.Ending,
+			&answer.at, &answer.micros, &answer.currency, &turn.Continued); err != nil {
 			return brain.ConversationRecord{}, false, err
 		}
+		turn.AnsweredAt, turn.Cost = answer.values()
 		turn.Seq = int(seq.Int64) // NULL（迁移之前没编号的）= 0：大脑读出来时补编号
 		if at.Valid {
 			turn.At = time.Unix(at.Int64, 0)
@@ -104,78 +116,14 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 func (s *SQLiteStore) SaveConversation(record brain.ConversationRecord) error {
 	ctx, cancel := context.WithTimeout(context.Background(), operationTimeout)
 	defer cancel()
-	var openTurn sql.NullString
-	if len(record.OpenTurns) > 0 {
-		data, err := encodeOpenTurns(record.OpenTurns)
-		if err != nil {
-			return err
-		}
-		openTurn = sql.NullString{String: string(data), Valid: true}
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO conversations (person, thread, persona_id, summary, tool_call_count, action_count, turn_count, open_turn,
-		updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (person, thread) DO UPDATE SET persona_id = excluded.persona_id, summary = excluded.summary,
-			tool_call_count = excluded.tool_call_count, action_count = excluded.action_count, turn_count = excluded.turn_count, open_turn = excluded.open_turn,
-			updated_at = excluded.updated_at`,
-		record.Person, record.Thread, record.PersonaID, record.Summary, record.ToolCallCount, record.ActionCount, record.TurnCount, openTurn,
-		record.UpdatedAt.Unix()); err != nil {
+	kept, err := saveConversation(ctx, tx, record)
+	if err != nil {
 		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM turns WHERE person = ? AND thread = ?`, record.Person, record.Thread); err != nil {
-		return err
-	}
-	var kept []int64 // 完整记录里已经是另一轮、没有覆盖的编号
-	for _, part := range []struct {
-		name  string
-		turns []brain.ConversationTurn
-	}{{partHistory, record.History}, {partUnsummarized, record.Unsummarized}} {
-		for position, turn := range part.turns {
-			messages, err := json.Marshal(turn.Messages)
-			if err != nil {
-				return err
-			}
-			var at sql.NullInt64
-			if !turn.At.IsZero() {
-				at = sql.NullInt64{Int64: turn.At.Unix(), Valid: true}
-			}
-			var seq sql.NullInt64
-			if turn.Seq > 0 {
-				seq = sql.NullInt64{Int64: int64(turn.Seq), Valid: true}
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, results_withheld, outside_seen, ending)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID, turn.ResultsWithheld, turn.OutsideSeen,
-				turn.Ending); err != nil {
-				return err
-			}
-			if !seq.Valid { // 没编号的不进完整记录（大脑读出来时会补编号，下次保存再写）
-				continue
-			}
-			// 完整记录：只增不删；同一轮再写一次（被打断、改成主人听到的部分）时跟着更新。
-			// 同一轮 = 说话的时间相同（IS：旧记录里都不知道时间的也算同一轮）；不同时改 0 行
-			// 同一个人的编号所有线程共用：同一编号、同一时间、同一线程才算同一轮
-			result, err := tx.ExecContext(ctx, `INSERT INTO transcript (person, seq, thread, at, messages, via, terminal_id, outside_seen, ending)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (person, seq) DO UPDATE SET messages = excluded.messages,
-					ending = CASE excluded.ending WHEN '' THEN transcript.ending ELSE excluded.ending END
-				WHERE transcript.at IS excluded.at AND transcript.thread = excluded.thread`,
-				record.Person, seq, record.Thread, at, string(messages), turn.Via, turn.TerminalID, turn.OutsideSeen, turn.Ending)
-			if err != nil {
-				return err
-			}
-			changed, err := result.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if changed == 0 {
-				kept = append(kept, seq.Int64)
-			}
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -184,6 +132,84 @@ func (s *SQLiteStore) SaveConversation(record brain.ConversationRecord) error {
 		return &TranscriptKeptError{Person: record.Person, Seqs: kept}
 	}
 	return nil
+}
+
+// saveConversation 在事务里整份替换一个人的对话、写完整的记录；kept 是记录里已经是另一轮、没有覆盖的编号。
+func saveConversation(ctx context.Context, tx *sql.Tx, record brain.ConversationRecord) (kept []int64, err error) {
+	var openTurn sql.NullString
+	if len(record.OpenTurns) > 0 {
+		data, err := encodeOpenTurns(record.OpenTurns)
+		if err != nil {
+			return nil, err
+		}
+		openTurn = sql.NullString{String: string(data), Valid: true}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO conversations (person, thread, persona_id, summary, tool_call_count, action_count, turn_count, open_turn,
+		updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (person, thread) DO UPDATE SET persona_id = excluded.persona_id, summary = excluded.summary,
+			tool_call_count = excluded.tool_call_count, action_count = excluded.action_count, turn_count = excluded.turn_count, open_turn = excluded.open_turn,
+			updated_at = excluded.updated_at`,
+		record.Person, record.Thread, record.PersonaID, record.Summary, record.ToolCallCount, record.ActionCount, record.TurnCount, openTurn,
+		record.UpdatedAt.Unix()); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM turns WHERE person = ? AND thread = ?`, record.Person, record.Thread); err != nil {
+		return nil, err
+	}
+	for _, part := range []struct {
+		name  string
+		turns []brain.ConversationTurn
+	}{{partHistory, record.History}, {partUnsummarized, record.Unsummarized}} {
+		for position, turn := range part.turns {
+			messages, err := json.Marshal(turn.Messages)
+			if err != nil {
+				return nil, err
+			}
+			var at sql.NullInt64
+			if !turn.At.IsZero() {
+				at = sql.NullInt64{Int64: turn.At.Unix(), Valid: true}
+			}
+			answer := answerColumnsOf(turn.AnsweredAt, turn.Cost)
+			var seq sql.NullInt64
+			if turn.Seq > 0 {
+				seq = sql.NullInt64{Int64: int64(turn.Seq), Valid: true}
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, results_withheld, outside_seen, ending,
+				answered_at, cost_micros, cost_currency, continued) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID, turn.ResultsWithheld, turn.OutsideSeen,
+				turn.Ending, answer.at, answer.micros, answer.currency, turn.Continued); err != nil {
+				return nil, err
+			}
+			if !seq.Valid { // 没编号的不进完整记录（大脑读出来时会补编号，下次保存再写）
+				continue
+			}
+			// 完整记录：只增不删；同一轮再写一次（被打断、改成主人听到的部分）时跟着更新。
+			// 同一轮 = 说话的时间相同（IS：旧记录里都不知道时间的也算同一轮）；不同时改 0 行
+			// 同一个人的编号所有线程共用：同一编号、同一时间、同一线程才算同一轮
+			result, err := tx.ExecContext(ctx, `INSERT INTO transcript (person, seq, thread, at, messages, via, terminal_id, outside_seen, ending,
+				answered_at, cost_micros, cost_currency, continued) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (person, seq) DO UPDATE SET messages = excluded.messages,
+					ending = CASE excluded.ending WHEN '' THEN transcript.ending ELSE excluded.ending END,
+					answered_at = COALESCE(excluded.answered_at, transcript.answered_at),
+					cost_currency = CASE WHEN excluded.cost_micros IS NULL THEN transcript.cost_currency ELSE excluded.cost_currency END,
+					cost_micros = COALESCE(excluded.cost_micros, transcript.cost_micros),
+					continued = MAX(excluded.continued, transcript.continued)
+				WHERE transcript.at IS excluded.at AND transcript.thread = excluded.thread`,
+				record.Person, seq, record.Thread, at, string(messages), turn.Via, turn.TerminalID, turn.OutsideSeen, turn.Ending,
+				answer.at, answer.micros, answer.currency, turn.Continued)
+			if err != nil {
+				return nil, err
+			}
+			changed, err := result.RowsAffected()
+			if err != nil {
+				return nil, err
+			}
+			if changed == 0 {
+				kept = append(kept, seq.Int64)
+			}
+		}
+	}
+	return kept, nil
 }
 
 // encodeOpenTurns 编没收尾的几轮：只有一轮时写成对象（以前只能存一轮，这样退回旧版也读得了），几轮时写成数组。
@@ -228,7 +254,7 @@ func (e *TranscriptKeptError) Error() string {
 	return fmt.Sprintf("完整的对话记录里 %s 的第 %v 轮已经是另一轮（说话的时间不同），没有覆盖；这份对话照样存下了", e.Person, e.Seqs)
 }
 
-// ErasePerson 删掉这个人的全部对话（各条线程、完整记录和向量、背景记录池、等确认的操作、附件的记录），返回附件的编号（文件由调用方删）。彻底删账号时用。
+// ErasePerson 删掉这个人的全部对话（各条线程、完整记录和向量、换掉的回答、背景记录池、等确认的操作、附件的记录），返回附件的编号（文件由调用方删）。彻底删账号时用。
 func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM attachments WHERE person = ?`, person)
 	if err != nil {
@@ -248,7 +274,7 @@ func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) ([]string,
 		return nil, err
 	}
 	err = sqliteschema.ErasePerson(ctx, s.db, person,
-		`DELETE FROM transcript_vectors WHERE person = ?`, `DELETE FROM transcript WHERE person = ?`,
+		`DELETE FROM transcript_vectors WHERE person = ?`, `DELETE FROM turn_versions WHERE person = ?`, `DELETE FROM transcript WHERE person = ?`,
 		`DELETE FROM turns WHERE person = ?`, `DELETE FROM conversations WHERE person = ?`, `DELETE FROM threads WHERE person = ?`,
 		`DELETE FROM attachments WHERE person = ?`, `DELETE FROM backstory_items WHERE person = ?`, `DELETE FROM backstory_state WHERE person = ?`,
 		`DELETE FROM confirmations WHERE person = ?`)

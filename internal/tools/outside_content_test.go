@@ -2,13 +2,17 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/notes"
 )
 
 // syncedDay 是手机日历里有一条别人发的邀请的一天。
@@ -53,11 +57,12 @@ func TestCalendarToolsReportSyncedEvents(t *testing.T) {
 // recalled 是固定的查找结果。
 type recalled struct {
 	MemoryDesk
+	notes []notes.Note
 	turns []conversationstore.TranscriptTurn
 }
 
 func (r recalled) Recall(context.Context, string, string) (memory.Recollection, error) {
-	return memory.Recollection{Turns: r.turns}, nil
+	return memory.Recollection{Notes: r.notes, Turns: r.turns}, nil
 }
 
 // 找到的以前的对话里，haro 那时看过网页、邮件的，说的可能是转述：算看过别人写的内容。
@@ -76,5 +81,39 @@ func TestRecallReportsRetoldContent(t *testing.T) {
 		if guard.SawOutside() != outside {
 			t.Errorf("那一轮看过 %v，这次记的是 %v", outside, guard.SawOutside())
 		}
+	}
+}
+
+// 找到的几轮里有贴了长文的：每一轮只取一段、写明没给全，别的几轮和记忆都还在，结果还是完整的 JSON、没到一次工具结果的上限。
+func TestRecallKeepsEveryResultNextToALongTurn(t *testing.T) {
+	long := strings.Repeat("<b>长\"文\"</b>\n", 2500)
+	desk := recalled{turns: []conversationstore.TranscriptTurn{{Seq: 1, Said: long, Answered: "看完了。"}, {Seq: 2, Said: "写长一点", Answered: long},
+		{Seq: 3, Said: "我车停哪了", Answered: "地下二层 B12。"}}}
+	for id := range 5 {
+		desk.notes = append(desk.notes, notes.Note{ID: int64(id + 1), Content: strings.Repeat("记", memory.MaxContentRunes)})
+	}
+	box, err := NewToolbox(t.Context(), quietLogger, MemoryTools(desk, time.UTC, quietLogger))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer box.Close()
+	result, err := box.Call(ownerTurn(), brain.ToolCall{Name: RecallTool, Arguments: map[string]any{"query": "车停在哪"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runes := utf8.RuneCountInString(result); runes > 20_000 { // brain 的 maxToolResultRunes：再长后面的就没了
+		t.Errorf("结果 %d 字", runes)
+	}
+	var out recallOutput
+	if err := json.Unmarshal([]byte(result), &out); err != nil || len(out.Memories) != 5 || len(out.Conversations) != 3 {
+		t.Fatalf("%d 条记忆、%d 轮对话 %v", len(out.Memories), len(out.Conversations), err)
+	}
+	pasted, written, short := out.Conversations[0], out.Conversations[1], out.Conversations[2]
+	if pasted.Said != brain.HeadRunes(long, maxPastTextRunes) || pasted.Answered != "看完了。" || pasted.Note != pastTurnCutNote ||
+		written.Said != "写长一点" || written.Answered != brain.HeadRunes(long, maxPastTextRunes) || written.Note != pastTurnCutNote {
+		t.Errorf("长的只取开头、写明：%+v", out.Conversations[:2])
+	}
+	if short.Answered != "地下二层 B12。" || short.Note != "" {
+		t.Errorf("短的原样给：%+v", short)
 	}
 }

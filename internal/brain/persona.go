@@ -103,15 +103,15 @@ func (s *Session) currentPersona() *Persona {
 }
 
 // switchPersona 执行 switch_persona，返回交给模型的结果文字。
-func (s *Session) switchPersona(arguments map[string]any) string {
+func (s *Session) switchPersona(arguments map[string]any) (result string, switched bool) {
 	in, err := DecodeArguments[switchPersonaInput](arguments)
 	if err != nil {
-		return "没有切换：" + err.Error()
+		return "没有切换：" + err.Error(), false
 	}
 	persona := findPersona(s.opts.Personas, in.Persona)
 	if persona == nil {
 		s.logger.Info("调用工具", "tool", switchPersonaTool, "persona", in.Persona, "err", "没有这个性格")
-		return fmt.Sprintf("没有编号为「%s」的性格，没有切换。", in.Persona)
+		return fmt.Sprintf("没有编号为「%s」的性格，没有切换。", in.Persona), false
 	}
 	s.currentConversation().setPersona(persona) // 只换这个人的
 	if s.opts.PersonaState != nil {             // 也记成全家「上次选的」：新的人从它开始
@@ -120,7 +120,7 @@ func (s *Session) switchPersona(arguments map[string]any) string {
 		}
 	}
 	s.logger.Info("调用工具", "tool", switchPersonaTool, "persona", persona.Name)
-	return fmt.Sprintf("已切换为「%s」，从这句起按新的性格说话。", persona.Name)
+	return fmt.Sprintf("已切换为「%s」，从这句起按新的性格说话。", persona.Name), true
 }
 
 // systemPrompt 拼出系统提示词：前台的基础规则 + 工具介绍 + 主人资料 + 当前性格的风格（+ 之前聊过的摘要 summary）。
@@ -169,7 +169,7 @@ func (s *Session) briefing(conversation *Conversation, record *turnRecord) strin
 	if line := s.parts.Residents.speakerLine(person); line != "" {
 		lines = append(lines, line)
 	}
-	if last := conversation.lastTurnAt(); !last.IsZero() { // 历史不按轮数截、会跨好几天：一眼看出是接着聊还是隔了很久
+	if last := conversation.lastTurnAt(); !last.IsZero() && record.revision == nil { // 换回答时最近一轮就是它自己，另有附注写明； 历史不按轮数截、会跨好几天：一眼看出是接着聊还是隔了很久
 		lines = append(lines, "离上一次说话过了 "+ElapsedText(time.Since(last))+"。")
 	}
 	switch {

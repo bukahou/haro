@@ -20,11 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
 import type { Change } from './change';
 import type { ChatEventStatus } from './chatEventStatus';
 import type { ChatEventType } from './chatEventType';
+import type { CitedSource } from './citedSource';
 import type { ConfirmationCard } from './confirmationCard';
 import type { ResearchCard } from './researchCard';
 
@@ -47,4 +48,8 @@ export interface ChatEvent {
   code?: string;
   /** failed：给人看的说明（按 Accept-Language）；code 是 generation_failed（模型出错）或 internal */
   message?: string;
+  /** sources：这份回答引用到的资料（接着写的，连原来那部分的一起）。哪一段引用了哪几条，答完后重新取这一轮，在文字块的 `passages` 里 */
+  sources?: CitedSource[];
+  /** done、failed：重新回答、接着写的流里才有：存着的这一轮变了没有。false = 原来的回答还在 */
+  turn_changed?: boolean;
 }

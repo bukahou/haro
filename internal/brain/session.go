@@ -169,7 +169,7 @@ func NewSession(parts Components, opts Options, logger *slog.Logger) *Session {
 	if parts.TextOnly { // 打字：模型写的原样发出（不按念出来的要求切句、去掉 Markdown）
 		parts.NewSegmenter = func() TextSegmenter { return &wholeText{} }
 	}
-	conversation := parts.Conversations.ConversationIn(parts.Residents.shared(), parts.Thread) // 第一句话认出是谁之前先用全家的（分账号时是访客的）
+	conversation := parts.Conversations.enter(parts.Residents.shared(), parts.Thread) // 第一句话认出是谁之前先用全家的（分账号时是访客的）
 	if persona := conversation.currentPersona(); persona != nil {
 		logger.Info("当前性格", "persona", persona.Name, "available", len(opts.Personas))
 	}
@@ -215,6 +215,7 @@ func (s *Session) Close() error {
 		if played {
 			s.cutUnheardAnswer(playedMs)
 		}
+		s.parts.Conversations.leave(s.currentConversation())
 	})
 	return nil
 }
@@ -379,9 +380,9 @@ func (s *Session) tryEmit(event realtimeproto.ServerEvent) bool {
 }
 
 // historyWithInstructions 返回「系统提示词 + 当前说话人的历史」的副本，和提示词里带的摘要（这一轮途中重写提示词时照用）、
-// 历史里有没有别人写的内容。
-func (s *Session) historyWithInstructions() (messages []ChatMessage, summary string, outside bool) {
-	summary, history, outside := s.currentConversation().snapshot()
+// 历史里有没有别人写的内容。revising 是正在换的那一轮（见 Conversation.snapshot）。
+func (s *Session) historyWithInstructions(revising *revision) (messages []ChatMessage, summary string, outside bool) {
+	summary, history, outside := s.currentConversation().snapshot(revising)
 	if prompt := s.systemPrompt(summary); prompt != "" {
 		messages = append(messages, ChatMessage{Role: RoleSystem, Text: prompt})
 	}
@@ -395,16 +396,17 @@ func (s *Session) currentConversation() *Conversation {
 	return s.conversation
 }
 
-// conversationFor 是这个人的对话；访客的是只在内存里的那一份（换了人、睡着以后重新来）。
+// conversationFor 是这个人的对话（占着，用完要 leave）；访客的是只在内存里的那一份（换了人、睡着以后重新来）。
 func (s *Session) conversationFor(person string) *Conversation {
 	if person != VisitorPerson {
-		return s.parts.Conversations.ConversationIn(person, s.parts.Thread)
+		return s.parts.Conversations.enter(person, s.parts.Thread)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.visitor == nil {
 		s.visitor = s.parts.Conversations.Unsaved(VisitorPerson)
 	}
+	s.parts.Conversations.hold(s.visitor)
 	return s.visitor
 }
 
@@ -412,9 +414,11 @@ func (s *Session) conversationFor(person string) *Conversation {
 func (s *Session) useConversationOf(person string) {
 	conversation := s.conversationFor(person)
 	s.mu.Lock()
-	changed := s.conversation != conversation
+	previous := s.conversation
+	changed := previous != conversation
 	s.conversation = conversation
 	s.mu.Unlock()
+	s.parts.Conversations.leave(previous)
 	if s.parts.Notices != nil {
 		s.parts.Notices.spoke(s, conversation.Person())
 	}

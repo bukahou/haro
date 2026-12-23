@@ -196,7 +196,8 @@ func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Ti
 	if q.r.agents.Reviewer == nil {
 		return
 	}
-	verdict, tokens, err := q.r.review(ctx, q.question, draft, q.sources, now)
+	q.at(StepChecking, 0)
+	verdict, tokens, err := q.r.review(ctx, questionWith(q.question, q.conditions), draft, q.sources, now)
 	report.reviewTokens = tokens
 	if err != nil {
 		if ctx.Err() != nil {
@@ -212,6 +213,7 @@ func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Ti
 		report.review = reviewPassed
 		return
 	}
+	q.rechecking = true
 	revised, err := q.recheck(ctx, verdict.Doubts)
 	if err != nil {
 		if ctx.Err() != nil {

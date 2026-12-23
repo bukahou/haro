@@ -100,17 +100,36 @@ func describe(kept, current []Entry, turns []conversationstore.FoundTurn) string
 		if !turn.At.IsZero() {
 			text.WriteString("（" + turn.At.Local().Format("2006-01-02 15:04") + "）")
 		}
+		if turn.Remerge {
+			text.WriteString(remergeNote)
+		}
 		text.WriteString("\n")
 		for _, message := range turn.Messages {
 			switch {
 			case message.Role == brain.RoleUser && !message.Synthetic && message.Text != "":
-				text.WriteString("主人：" + message.Text + "\n")
+				text.WriteString("主人：" + shortened(message.Text) + "\n")
 			case message.Role == brain.RoleAssistant && message.Text != "":
-				text.WriteString("haro：" + message.Text + "\n")
+				text.WriteString("haro：" + shortened(message.Text) + "\n")
 			}
 		}
 	}
 	return text.String()
+}
+
+// remergeNote 标在换了回答、重新并一次的那一轮上：它比清单里别的条目可能旧得多，主人说的那句也已经并过。
+const remergeNote = "（以前并过，后来换了回答：只照新的回答更正清单里的条目。主人说的已经并过，清单里没有的可能是主人删掉的，不要加回来；" +
+	"和更晚的说法冲突时以更晚的为准）"
+
+// maxMessageRunes：一段话最多交给代理这么多字。一次并几十轮，一句最多几万字：全带上会超过模型的上限，这批轮次就一直并不进去；
+// 贴进来的长文多半也不是主人自己的事。定值
+const maxMessageRunes = 4000
+
+func shortened(text string) string {
+	head := brain.HeadRunes(text, maxMessageRunes)
+	if head == text {
+		return text
+	}
+	return head + "……（后面还有，没有带上）"
 }
 
 func total(entries []Entry) int {

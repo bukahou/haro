@@ -303,20 +303,6 @@ func TestReviewExcerptsHaveATotalLimit(t *testing.T) {
 	}
 }
 
-// 网址按结构对照：协议、主机名的大小写，# 后面的部分，路径末尾的 / 不同，算同一个来源。
-func TestSourceKeyIgnoresCosmeticDifferences(t *testing.T) {
-	want := sourceKey("https://example.com/item/1")
-	for _, variant := range []string{"HTTPS://Example.COM/item/1", "https://example.com/item/1/", "https://example.com/item/1#top",
-		" https://example.com/item/1 "} {
-		if got := sourceKey(variant); got != want {
-			t.Errorf("%q 应和 %q 算同一个来源：%q", variant, want, got)
-		}
-	}
-	if sourceKey("https://example.com/item/1?page=2") == want || sourceKey("https://example.com/item/2") == want {
-		t.Error("查询参数、路径不同的是不同的来源")
-	}
-}
-
 // 系统提示词逐字不变（现在的日期每天不同，放在任务的消息里）：隔天派的调查，系统提示词一样，任务里写着各自的日期。
 func TestSystemPromptIsStableAndTodayIsInTheTask(t *testing.T) {
 	model := &scriptedModel{replies: []brain.ReplyDelta{call("search_web", map[string]any{"query": "A"}),

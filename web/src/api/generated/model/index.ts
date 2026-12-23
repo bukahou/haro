@@ -20,13 +20,14 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
 
 export * from './acceptLanguageParameter';
 export * from './accountStatus';
 export * from './accountSummary';
 export * from './accountUpdate';
+export * from './answerAction';
 export * from './attachmentInfo';
 export * from './backstory';
 export * from './backstoryItem';
@@ -52,6 +53,7 @@ export * from './changeUndo';
 export * from './chatEvent';
 export * from './chatEventStatus';
 export * from './chatEventType';
+export * from './citedSource';
 export * from './clientConfig';
 export * from './clientMetadataDocument';
 export * from './confirmationCard';
@@ -75,6 +77,7 @@ export * from './connectorToolChange';
 export * from './connectorToolChanges';
 export * from './connectorUnreachableResponse';
 export * from './connectorUnsupportedResponse';
+export * from './continueTurnParams';
 export * from './conversation';
 export * from './conversationCreate';
 export * from './conversationKind';
@@ -122,6 +125,7 @@ export * from './listPhoneAlertsParams';
 export * from './listTodosParams';
 export * from './listTodosState';
 export * from './listTurnsParams';
+export * from './listTurnVersionsParams';
 export * from './me';
 export * from './messageSend';
 export * from './meUpdate';
@@ -174,9 +178,13 @@ export * from './receiptField';
 export * from './receiptItemField';
 export * from './receiptStatus';
 export * from './refreshRequest';
+export * from './regenerateTurn';
+export * from './regenerateTurnParams';
 export * from './replyBlock';
 export * from './replyBlockType';
 export * from './researchCard';
+export * from './researchCondition';
+export * from './researchProgress';
 export * from './researchStatus';
 export * from './researchTask';
 export * from './residentUsage';
@@ -198,6 +206,7 @@ export * from './syncedEvent';
 export * from './terminal';
 export * from './terminalNetwork';
 export * from './terminalUpdate';
+export * from './textPassage';
 export * from './todo';
 export * from './todoCompletion';
 export * from './todoDue';
@@ -214,6 +223,8 @@ export * from './turnEnding';
 export * from './turnPage';
 export * from './turnRef';
 export * from './turnTerminal';
+export * from './turnVersion';
+export * from './turnVersions';
 export * from './turnVia';
 export * from './unauthorizedResponse';
 export * from './unavailableFeature';
@@ -221,3 +232,4 @@ export * from './updateEventParams';
 export * from './uploadReceiptBodyOne';
 export * from './uploadReceiptParams';
 export * from './validationFailedResponse';
+export * from './webSource';

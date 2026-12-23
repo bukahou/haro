@@ -444,9 +444,11 @@ func TestInvalidArgumentsAreMarked(t *testing.T) {
 // shownCards 收 App 该看到的卡片。
 type shownCards struct{ cards []brain.Card }
 
-func (*shownCards) ToolStarted(string, string)  {}
-func (*shownCards) ToolFinished(string)         {}
-func (s *shownCards) CardShown(card brain.Card) { s.cards = append(s.cards, card) }
+func (*shownCards) ToolStarted(string, string)              {}
+func (*shownCards) ToolFinished(string)                     {}
+func (s *shownCards) SourcesCited([]brain.Source)           {}
+func (s *shownCards) RevisionSettled(brain.RevisionOutcome) {}
+func (s *shownCards) CardShown(card brain.Card)             { s.cards = append(s.cards, card) }
 
 // 内置工具在自己的服务里执行，照样能出卡片（App 的打字对话），也看得到这一轮的对话。
 func TestBuiltinToolsCanShowCards(t *testing.T) {

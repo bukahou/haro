@@ -409,3 +409,63 @@ func TestTurnEndingIsKept(t *testing.T) {
 		}
 	}
 }
+
+// 第 12 版的库升上来：并过的轮次不会都变成要重新并；换了回答的只记那一轮。退回旧版：照旧写得了；再升回来，记着的还在。
+func TestRemergeMigration(t *testing.T) {
+	ctx, file := t.Context(), filepath.Join(t.TempDir(), "conversations.db")
+	asOldVersion := func(statement string) {
+		t.Helper()
+		db, err := sqliteschema.Open(ctx, file, migrationsBefore(t, "00012_turn_versions.sql"), sqliteschema.Options{ForeignKeys: true})
+		if err != nil {
+			t.Fatalf("旧版打不开：%v", err)
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("旧版写不了：%v", err)
+		}
+	}
+	toMerge := func(change func(*SQLiteStore)) (seqs []int64) {
+		t.Helper()
+		store, err := OpenSQLite(ctx, file)
+		if err != nil {
+			t.Fatalf("升级：%v", err)
+		}
+		defer store.Close()
+		if change != nil {
+			change(store)
+		}
+		pool, err := store.BackstoryOf(ctx, "主人")
+		if err != nil {
+			t.Fatal(err)
+		}
+		turns, err := store.TurnsToMerge(ctx, "主人", pool.MergedSeq, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, turn := range turns {
+			seqs = append(seqs, turn.Seq)
+		}
+		return seqs
+	}
+	const messages = `'[{"role":"user","text":"问"},{"role":"assistant","text":"答"}]'`
+	asOldVersion(`INSERT INTO transcript (person, seq, thread, at, messages) VALUES ('主人', 1, 't1', 100, ` + messages + `), ('主人', 2, '', 200, ` + messages + `);
+		INSERT INTO backstory_state (person, merged_seq) VALUES ('主人', 2)`)
+	if seqs := toMerge(nil); len(seqs) != 0 {
+		t.Errorf("升上来：并过的不重来，%v", seqs)
+	}
+	revise := func(store *SQLiteStore) {
+		revised := numberedTurn(1, "问", "新的答")
+		revised.At, revised.AnsweredAt = time.Unix(100, 0), time.Unix(300, 0)
+		if err := store.ReviseTurn(brain.ConversationRecord{Person: "主人", Thread: "t1", TurnCount: 1, UpdatedAt: time.Unix(300, 0),
+			History: []brain.ConversationTurn{revised}}, 1, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if seqs := toMerge(revise); !slices.Equal(seqs, []int64{1}) {
+		t.Errorf("换了第 1 轮的回答：要重新并 %v", seqs)
+	}
+	asOldVersion(`INSERT INTO transcript (person, seq, thread, at, messages) VALUES ('主人', 3, '', 400, ` + messages + `)`)
+	if seqs := toMerge(nil); !slices.Equal(seqs, []int64{1, 3}) {
+		t.Errorf("退回旧版再升回来：要并 %v", seqs)
+	}
+}

@@ -1,80 +1,17 @@
 "use client";
 
-// 聊天里的卡片：派出去的后台调查（进度和结论从调查的接口读）、要主人确认的操作（点确认 / 取消 / 再来一次，交给后端）。
-// 改动的卡片在 components/changes/（「最近的改动」那一页也用）。
-import { AlertTriangle, Check, FlaskConical, History, X, type LucideIcon } from "lucide-react";
+// 聊天里的卡片：要主人确认的操作（点确认 / 取消 / 再来一次，交给后端）。改动的卡片在 components/changes/（「最近的改动」那一页也用），
+// 后台调查的在 ResearchCard.tsx。
+import { AlertTriangle, Check, History, X, type LucideIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
-import { getResearchTask } from "@/api/generated/memory/memory";
-import type { ConfirmationCard as Confirmation, ResearchCard as Research, ResearchTask } from "@/api/generated/model";
+import type { ConfirmationCard as Confirmation } from "@/api/generated/model";
 import { FieldChanges, LongText, StepNote } from "@/components/changes/parts";
 import { cardAnchor } from "@/components/chat/cardAnchor";
-import { Markdown } from "@/components/chat/Markdown";
-import { researchTone } from "@/components/me/researchTone";
 import { Button, Ico, Spinner, Tag, type IcoTone } from "@/components/ui";
 import { timeOf } from "@/lib/calendarDays";
 import { cardKey, useChat } from "@/stores/chat";
-
-// 调查还在查时，多久再读一次进度
-const researchPollMillis = 15_000;
-
-export function ResearchCardView({ research }: { research: Research }) {
-  const t = useTranslations("chat.research");
-  const [task, setTask] = useState<ResearchTask | null>(null);
-  useEffect(() => {
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = () =>
-      getResearchTask(research.task_id).then(
-        (latest) => {
-          if (!alive) return;
-          setTask(latest);
-          if (latest.status === "queued" || latest.status === "running") timer = setTimeout(read, researchPollMillis);
-        },
-        () => {
-          if (alive) timer = setTimeout(read, researchPollMillis); // 一次没读到：卡片先显示问题，过一会儿再读
-        },
-      );
-    void read();
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [research.task_id]);
-  const running = !task || task.status === "queued" || task.status === "running";
-  return (
-    <div className="res-card">
-      <div className="between">
-        <span className="hstack sub">
-          <FlaskConical size={16} aria-hidden />
-          {t("title")}
-        </span>
-        {task ? (
-          <Tag tone={researchTone[task.status]}>
-            {running && <Spinner />}
-            {task.status_label}
-          </Tag>
-        ) : (
-          <Spinner />
-        )}
-      </div>
-      <div className="b">{research.question}</div>
-      {task?.conclusion && (
-        <div className="ai-msg excerpt two">
-          <Markdown text={task.conclusion} />
-        </div>
-      )}
-      {task?.stop_reason && !task.conclusion && <div className="cap">{task.stop_reason}</div>}
-      {running && <div className="cap">{t("running")}</div>}
-      <div>
-        <Button small href={`/me/research/${research.task_id}`}>
-          {task?.conclusion ? t("open") : t("details")}
-        </Button>
-      </div>
-    </div>
-  );
-}
 
 // 确认卡片每种状态的图标；状态以后会加新的值，没见过的用一般的样子
 const confirmationLooks: Record<string, { icon: LucideIcon; tone: IcoTone }> = {

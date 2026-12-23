@@ -40,13 +40,13 @@ const (
 type Store interface {
 	BackstoryOf(ctx context.Context, person string) (conversationstore.Backstory, error)
 	BackstoryPeople(ctx context.Context) ([]string, error)
-	ReplaceGenerated(ctx context.Context, person string, generated []conversationstore.BackstoryItem, mergedSeq int64,
+	ReplaceGenerated(ctx context.Context, person string, generated []conversationstore.BackstoryItem, merged []conversationstore.FoundTurn,
 		consolidated *time.Time, now time.Time) error
 	EditBackstoryItem(ctx context.Context, person, id, text string, now time.Time) error
 	DeleteBackstoryItem(ctx context.Context, person, id string) error
 	SetBackstoryEnabled(ctx context.Context, person string, enabled bool) error
 	PeopleToMerge(ctx context.Context, idleBefore time.Time) ([]conversationstore.PendingPerson, error)
-	TurnsAfter(ctx context.Context, person string, after int64, limit int) ([]conversationstore.FoundTurn, error)
+	TurnsToMerge(ctx context.Context, person string, after int64, limit int) ([]conversationstore.FoundTurn, error)
 }
 
 // Entry 是交给代理、代理交回的一条。
@@ -216,7 +216,7 @@ func (s *Service) Tick(ctx context.Context) {
 	}
 }
 
-// mergeNew 把这个人还没并的轮次（一次最多 mergeBatch 轮）并进去；lastSeq 是这个人最新一轮的编号。
+// mergeNew 把这个人还没并的、换了回答要重新并的轮次（一次最多 mergeBatch 轮）并进去；lastSeq 是这个人最新一轮的编号。
 // 第一次（还什么都没有）只从最近 firstBackfill 轮开始。
 func (s *Service) mergeNew(ctx context.Context, person string, lastSeq int64) error {
 	ctx, cancel := context.WithTimeout(ctx, mergeTimeout)
@@ -230,7 +230,7 @@ func (s *Service) mergeNew(ctx context.Context, person string, lastSeq int64) er
 	if after == 0 && len(backstory.Items) == 0 {
 		after = max(0, lastSeq-firstBackfill)
 	}
-	turns, err := s.store.TurnsAfter(ctx, person, after, mergeBatch)
+	turns, err := s.store.TurnsToMerge(ctx, person, after, mergeBatch)
 	if err != nil || len(turns) == 0 {
 		return err
 	}
@@ -243,7 +243,7 @@ func (s *Service) mergeNew(ctx context.Context, person string, lastSeq int64) er
 	for _, turn := range turns {
 		threads[turn.Seq] = turn.Thread
 	}
-	if saved, err := s.save(ctx, person, entries, threads, turns[len(turns)-1].Seq, nil, edits); err != nil || !saved {
+	if saved, err := s.save(ctx, person, entries, threads, turns, nil, edits); err != nil || !saved {
 		return err
 	}
 	s.logger.Info("背景记录池并入了新的对话", "person", person, "turns", len(turns), "items", len(entries))
@@ -275,7 +275,7 @@ func (s *Service) consolidateIfDue(ctx context.Context, person string) error {
 	for _, item := range backstory.Items {
 		threads[item.SourceSeq] = item.SourceThread
 	}
-	if saved, err := s.save(ctx, person, entries, threads, backstory.MergedSeq, &now, edits); err != nil || !saved {
+	if saved, err := s.save(ctx, person, entries, threads, nil, &now, edits); err != nil || !saved {
 		return err
 	}
 	s.logger.Info("背景记录池整理了", "person", person, "before", len(current), "after", len(entries))
@@ -289,10 +289,10 @@ func (s *Service) editsOf(person string) int64 {
 	return s.edits[person]
 }
 
-// save 存下后台生成的新清单（主人改过的不动），重新算提示词那一段。edits 是读清单时主人动过几次：等模型的这段时间里
+// save 存下后台生成的新清单（主人改过的不动）和并进去了哪几轮（merged），重新算提示词那一段。edits 是读清单时主人动过几次：等模型的这段时间里
 // 主人又改了、删了、关了，这份清单就不对了，不写回（返回 false，下一轮再并）。
-func (s *Service) save(ctx context.Context, person string, entries []Entry, threads map[int64]string, mergedSeq int64,
-	consolidated *time.Time, edits int64) (bool, error) {
+func (s *Service) save(ctx context.Context, person string, entries []Entry, threads map[int64]string,
+	merged []conversationstore.FoundTurn, consolidated *time.Time, edits int64) (bool, error) {
 	items := make([]conversationstore.BackstoryItem, 0, len(entries))
 	for _, entry := range entries {
 		text := strings.TrimSpace(entry.Text)
@@ -315,7 +315,7 @@ func (s *Service) save(ctx context.Context, person string, entries []Entry, thre
 		s.logger.Info("整理期间主人动过背景记录：这次的结果不要，下一轮再并", "person", person)
 		return false, nil
 	}
-	if err := s.store.ReplaceGenerated(ctx, person, items, mergedSeq, consolidated, s.now()); err != nil {
+	if err := s.store.ReplaceGenerated(ctx, person, items, merged, consolidated, s.now()); err != nil {
 		return false, err
 	}
 	return true, s.refresh(ctx, person)

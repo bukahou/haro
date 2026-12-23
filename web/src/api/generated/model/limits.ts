@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
 
 export interface Limits {
@@ -32,6 +32,8 @@ export interface Limits {
   todo_title_max_chars: number;
   /** 要办的备注最多几个字 */
   todo_notes_max_chars: number;
+  /** 给调查补的一句条件最多几个字（addResearchCondition，0.29.0） */
+  research_condition_max_chars?: number;
   /**
      * 删掉的账目（和从账目里去掉的图）这么多天内能找回，之后彻底删掉；null = 一直留着，或者没开记账
      * @nullable

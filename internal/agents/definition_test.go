@@ -23,6 +23,7 @@ func TestBuiltinDefinitions(t *testing.T) {
 		agents.Strong:         {agents.ModeHandoff, agents.TierStrong, "strong"},
 		agents.Vision:         {agents.ModeSubtask, agents.TierStrong, "vision"},
 		agents.Summary:        {agents.ModeSubtask, agents.TierBase, "summary"},
+		agents.SummaryTyped:   {agents.ModeSubtask, agents.TierBase, "summary"},
 		agents.OverBudget:     {agents.ModeSubtask, agents.TierBase, "chat"},
 		agents.Research:       {agents.ModeSubtask, agents.TierBase, "research"},
 		agents.ResearchReview: {agents.ModeSubtask, agents.TierBase, "research"}, // 审查和调查记在一起，受每天的调查额度管；用哪档由配置换

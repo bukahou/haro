@@ -250,7 +250,9 @@ type ChatMessage struct {
 	Text  string   `json:"text,omitempty"`
 	Image []byte   `json:"-"` // JPEG；nil 表示没有图片
 	// Attachment：user：主人在 App 里发的图片的编号（图片本身不存盘、之后的轮次不重发，和摄像头的画面一样；App 按编号取图）
-	Attachment string     `json:"attachment,omitempty"`
+	Attachment string `json:"attachment,omitempty"`
+	// Lookup：user：这一句是接着某样东西问的，先查了它（TextInput.Lookup）；重新回答时照样先查。不交给模型
+	Lookup     *ToolCall  `json:"lookup,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // assistant：这一轮模型要求调用的工具
 	ToolName   string     `json:"tool_name,omitempty"`    // tool：这条是哪个工具的结果
 	ToolCallID string     `json:"tool_call_id,omitempty"` // tool：对应哪一次调用（ToolCall.ID）
@@ -267,6 +269,10 @@ type ChatMessage struct {
 	Changed bool `json:"changed,omitempty"`
 	// StandIn：assistant：这段字不是模型说的，是系统补的说明（停下、出错、没说话的一轮）
 	StandIn bool `json:"stand_in,omitempty"`
+	// SystemTail：assistant：Text 末尾有几个字节是系统补的说明（到了输出上限那句），不是模型写的。接着写时从它前面接
+	SystemTail int `json:"system_tail,omitempty"`
+	// Citations：assistant：这段话的哪几处引用了哪些资料；没有引用时为 nil。不交给模型；旧版程序不认得，重写历史时会丢掉
+	Citations *Citations `json:"citations,omitempty"`
 }
 
 // ReplyDelta 是模型流式输出的一段。
@@ -276,6 +282,7 @@ type ReplyDelta struct {
 	Usage     *ReplyUsage     // 只在最后一段上有
 	Stop      StopReason      // 只在最后一段上有意义（最后一段是 StopUnknown = 没说为什么停）
 	Replay    *ProviderReplay // 只在最后一段上有：要原样带回的内容（没有时为 nil）
+	Cited     *CitedText      // 刚交出的文字里，一处引用写完了：引用了哪几份资料（只有开着引用的服务有）
 }
 
 // ToolSpec 描述一个可以给模型用的工具。

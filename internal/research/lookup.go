@@ -43,11 +43,12 @@ func (q *inquiry) runTool(ctx context.Context, call brain.ToolCall, searchCap in
 			return failureText(errors.Join(errors.New("query 不能为空"), err))
 		}
 		var hits []SearchHit
+		report.searches++
+		q.at(StepSearching, 0)
 		err = r.withinBudget(ctx, r.searcher.SearchCredits(), func() (err error) {
 			hits, err = r.searcher.Search(ctx, in.Query, searchResults, r.meter)
 			return err
 		})
-		report.searches++
 		r.logger.Info("调查：搜索", "query", brain.LogText(ctx, in.Query), "results", len(hits), "err", brain.LogError(ctx, err))
 		if err == nil {
 			q.sources.addHits(hits)
@@ -74,11 +75,13 @@ func (q *inquiry) runTool(ctx context.Context, call brain.ToolCall, searchCap in
 			urls, skipped = urls[:maxPagesPerRead], urls[maxPagesPerRead:]
 		}
 		var pages []Page
+		q.at(StepReading, len(urls))
 		err = r.withinBudget(ctx, r.searcher.ReadCredits(len(urls)), func() (err error) {
-			pages, err = r.searcher.ReadPages(ctx, urls, pageRunes, q.question, r.meter)
+			pages, err = r.searcher.ReadPages(ctx, urls, pageRunes, strings.Join(append([]string{q.question}, q.conditions...), "\n"), r.meter)
 			return err
 		})
 		report.reads++
+		q.pages += len(urls)
 		r.logger.Info("调查：读网页", "urls", len(urls), "skipped", len(skipped), "err", brain.LogError(ctx, err))
 		if err == nil {
 			q.sources.addPages(pages)

@@ -27,7 +27,16 @@ type TranscriptTurn struct {
 	Outside  bool      // 那一轮里模型看过别人写的内容：haro 说的可能是转述（见 brain.ConversationTurn.SawOutsideContent）
 }
 
-// Text 是拿去算向量的文字：主人说的 + haro 答的（各一行）。
+// maxIndexedRunes 是主人说的、haro 答的各自最多拿多少字去算向量：嵌入模型只看开头几百个 token，太长的整段会被服务拒收。定值
+const maxIndexedRunes = 4000
+
+// IndexedText 是拿去算向量的文字：同 Text，太长的只取开头。
+func (t TranscriptTurn) IndexedText() string {
+	t.Said, t.Answered = brain.HeadRunes(t.Said, maxIndexedRunes), brain.HeadRunes(t.Answered, maxIndexedRunes)
+	return t.Text()
+}
+
+// Text 是这一轮的文字：主人说的 + haro 答的（各一行）。
 func (t TranscriptTurn) Text() string {
 	var parts []string
 	if t.Said != "" {
@@ -52,8 +61,8 @@ type TurnVector struct {
 	Vector []float32
 }
 
-// recheckRecentTurns：每次找要算向量的轮次时，最近这么多轮即使有向量也重新核对一遍摘要。文字只在刚说完的那一轮被改
-// （播放中被打断时改成听到的部分），更早的不会再变，不用每次全表核对；定值
+// recheckRecentTurns：每次找要算向量的轮次时，最近说的、最近换过回答的这么多轮即使有向量也重新核对一遍摘要。文字只在刚说完的那一轮被改
+// （播放中被打断时改成听到的部分），或者换了回答，别的不会再变，不用每次全表核对；定值
 const recheckRecentTurns = 50
 
 // notIncognito 是「不在无痕线程里」的条件（t 是 transcript）：无痕线程的轮次不算向量，长期记忆按意思找不到它们。
@@ -70,7 +79,7 @@ func (s *SQLiteStore) UnindexedTurns(ctx context.Context, model string, limit in
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT t.person, t.seq, t.at, t.messages, t.outside_seen, v.digest FROM transcript t
 		JOIN transcript_vectors v ON v.person = t.person AND v.seq = t.seq AND v.model = ?
-		ORDER BY t.at DESC, t.seq DESC LIMIT ?`, model, recheckRecentTurns)
+		ORDER BY MAX(t.at, COALESCE(t.answered_at / 1000, 0)) DESC, t.seq DESC LIMIT ?`, model, recheckRecentTurns)
 	if err != nil {
 		return nil, err
 	}

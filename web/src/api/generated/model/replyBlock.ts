@@ -20,12 +20,14 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
 import type { Change } from './change';
+import type { CitedSource } from './citedSource';
 import type { ConfirmationCard } from './confirmationCard';
 import type { ReplyBlockType } from './replyBlockType';
 import type { ResearchCard } from './researchCard';
+import type { TextPassage } from './textPassage';
 
 export interface ReplyBlock {
   type: ReplyBlockType;
@@ -40,4 +42,17 @@ export interface ReplyBlock {
   change?: Change;
   /** type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它 */
   placeholder?: boolean;
+  /**
+     * type = text：`text` 的末尾由系统补的那句说明的原文（到了输出上限，没说完）；没有是 null。`text` 里照样带着它：
+     * 认得这一项的客户端把它从 `text` 末尾去掉，另外显示，接着写的文字接在去掉以后的后面
+     * @nullable
+     */
+  tail_note?: string | null;
+  /**
+     * type = text：`text` 按引用分成的几段，按顺序接起来就是 `text`；想在句子后面标出处时用它，不标就照旧用 `text`。
+     * 只给在 `blocks` 里写了 sources 的；这段文字没引用资料时没有这一项
+     */
+  passages?: TextPassage[];
+  /** type = sources：引用到的资料，按第一次引用的先后，同一个网址一条 */
+  sources?: CitedSource[];
 }

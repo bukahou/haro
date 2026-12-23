@@ -141,9 +141,22 @@ func (t *TavilySearcher) call(ctx context.Context, name string, arguments map[st
 	})
 }
 
+// maxTavilyQueryRunes 是交给 Tavily 的 query（搜索词、读网页时要找的内容）最多多少字：太长的请求会被它拒收。官方文档（Best Practices
+// for Search）写搜索词要少于 1500 个字符；读网页的没写，按同一个数。
+const maxTavilyQueryRunes = 1499
+
+// queryText 把 query 截到 Tavily 收的长度：取开头（调查读网页时，先是问题、再是主人补的条件）。
+func (t *TavilySearcher) queryText(query string) string {
+	head := brain.HeadRunes(query, maxTavilyQueryRunes)
+	if head != query {
+		t.logger.Info("交给 Tavily 的搜索词太长：只取了开头", "runes", utf8.RuneCountInString(query), "kept", maxTavilyQueryRunes)
+	}
+	return head
+}
+
 // Search 按档位搜、不带网页全文（快）。Tavily 的回复认不出（不是约定的 JSON、没有 results）时报错。
 func (t *TavilySearcher) Search(ctx context.Context, query string, maxResults int, record SearchRecorder) ([]SearchResult, error) {
-	arguments := map[string]any{"query": query, "max_results": maxResults, "search_depth": t.depth(), "include_raw_content": false}
+	arguments := map[string]any{"query": t.queryText(query), "max_results": maxResults, "search_depth": t.depth(), "include_raw_content": false}
 	if t.options.Country != "" {
 		arguments["country"] = t.options.Country
 	}
@@ -175,7 +188,7 @@ func (t *TavilySearcher) Search(ctx context.Context, query string, maxResults in
 func (t *TavilySearcher) ReadPages(ctx context.Context, urls []string, maxRunesPerPage int, focus string, record SearchRecorder) ([]PageContent, error) {
 	arguments := map[string]any{"urls": urls, "extract_depth": t.depth(), "format": "text"}
 	if focus != "" {
-		arguments["query"] = focus
+		arguments["query"] = t.queryText(focus)
 	}
 	text, err := t.call(ctx, "tavily_extract", arguments, t.ReadCredits(len(urls)), record)
 	if err != nil {

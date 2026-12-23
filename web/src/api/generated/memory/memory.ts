@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
 import type {
   Backstory,
@@ -30,6 +30,7 @@ import type {
   Note,
   NoteList,
   NoteUpdate,
+  ResearchCondition,
   ResearchTask,
   SearchNotesParams
 } from '../model';
@@ -173,6 +174,34 @@ export const getResearchTask = (
     },
       );
     }
+  /**
+ * 已经结束的回 409（`detail` 写明原因），重新取它看现在怎样。
+ * @summary 取消一个在排队、在查的调查；返回取消以后的样子
+ */
+export const cancelResearchTask = (
+    taskId: number,
+ ) => {
+      return apiRequest<ResearchTask>(
+      {url: `/api/v1/research/tasks/${taskId}/cancel`, method: 'POST'
+    },
+      );
+    }
+  /**
+ * 从下一步起照它查，结论也照它。补上了才回 200。已经在写结论、核对，或者结束了的来不及：回 409，`detail` 写明原因，这个条件没有加上；
+ * 可以等查完接着问（sendMessage 的 research_task_id），或者带着条件重新派一个。
+ * @summary 给一个在排队、在查的调查补一句条件；返回补上以后的样子
+ */
+export const addResearchCondition = (
+    taskId: number,
+    researchCondition: ResearchCondition,
+ ) => {
+      return apiRequest<ResearchTask>(
+      {url: `/api/v1/research/tasks/${taskId}/conditions`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: researchCondition
+    },
+      );
+    }
   export type GetBackstoryResult = NonNullable<Awaited<ReturnType<typeof getBackstory>>>
 export type UpdateBackstoryResult = NonNullable<Awaited<ReturnType<typeof updateBackstory>>>
 export type EditBackstoryItemResult = NonNullable<Awaited<ReturnType<typeof editBackstoryItem>>>
@@ -184,3 +213,5 @@ export type ForgetNoteResult = NonNullable<Awaited<ReturnType<typeof forgetNote>
 export type RestoreNoteResult = NonNullable<Awaited<ReturnType<typeof restoreNote>>>
 export type ListResearchTasksResult = NonNullable<Awaited<ReturnType<typeof listResearchTasks>>>
 export type GetResearchTaskResult = NonNullable<Awaited<ReturnType<typeof getResearchTask>>>
+export type CancelResearchTaskResult = NonNullable<Awaited<ReturnType<typeof cancelResearchTask>>>
+export type AddResearchConditionResult = NonNullable<Awaited<ReturnType<typeof addResearchCondition>>>

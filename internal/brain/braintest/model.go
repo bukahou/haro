@@ -24,15 +24,16 @@ type Reporter interface {
 // Reply 是模型某一次被调用时的回答。各部分按字段顺序吐出：文字片段 → 工具调用 → 最后一段（用量、为什么停）→ 错误。
 // 没有错误、没有 Hang 时最后一段说明为什么停：说完了（StopCompleted），Truncated 时被截断。
 type Reply struct {
-	Chunks    []string              // 依次吐出的文字片段
-	ToolCalls []brain.ToolCall      // 文字之后要求调用的工具
-	Usage     *brain.ReplyUsage     // 最后报告的用量；nil = 不报
-	Err       error                 // 吐完以上内容后返回的错误
-	Delay     time.Duration         // 每个文字片段之前等多久（测打断、取消用）
-	Hang      bool                  // 吐完之后不结束，直到被取消（模拟还在生成）
-	Truncated bool                  // 输出到了上限被截断：最后一段标 StopMaxTokens
-	NoStop    bool                  // 流正常结束，最后一段却不说为什么停（Stop 留在 StopUnknown）
-	Replay    *brain.ProviderReplay // 最后一段带上的要原样带回的内容（模拟开着思考的模型）
+	Chunks    []string               // 依次吐出的文字片段
+	Cited     map[int][]brain.Source // 第几个片段（从 0 数）引用了哪几份资料（模拟开着引用的模型）：吐完那一片就说
+	ToolCalls []brain.ToolCall       // 文字之后要求调用的工具
+	Usage     *brain.ReplyUsage      // 最后报告的用量；nil = 不报
+	Err       error                  // 吐完以上内容后返回的错误
+	Delay     time.Duration          // 每个文字片段之前等多久（测打断、取消用）
+	Hang      bool                   // 吐完之后不结束，直到被取消（模拟还在生成）
+	Truncated bool                   // 输出到了上限被截断：最后一段标 StopMaxTokens
+	NoStop    bool                   // 流正常结束，最后一段却不说为什么停（Stop 留在 StopUnknown）
+	Replay    *brain.ProviderReplay  // 最后一段带上的要原样带回的内容（模拟开着思考的模型）
 }
 
 // stop 是这条回答最后一段的 Stop。
@@ -168,7 +169,7 @@ func (m *Model) StreamReply(ctx context.Context, request brain.ChatRequest) iter
 		return func(yield func(brain.ReplyDelta, error) bool) { yield(brain.ReplyDelta{}, ErrScriptExhausted) }
 	}
 	return func(yield func(brain.ReplyDelta, error) bool) {
-		for _, chunk := range reply.Chunks {
+		for i, chunk := range reply.Chunks {
 			if reply.Delay > 0 {
 				select {
 				case <-time.After(reply.Delay):
@@ -178,6 +179,9 @@ func (m *Model) StreamReply(ctx context.Context, request brain.ChatRequest) iter
 				}
 			}
 			if !yield(brain.ReplyDelta{Text: chunk}, nil) {
+				return
+			}
+			if sources := reply.Cited[i]; len(sources) > 0 && !yield(brain.ReplyDelta{Cited: &brain.CitedText{Bytes: len(chunk), Sources: sources}}, nil) {
 				return
 			}
 		}

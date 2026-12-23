@@ -2,10 +2,13 @@
 
 // haro 的回答是 Markdown（契约 ReplyBlock.text）。不渲染里面的 HTML（react-markdown 默认不渲染）；链接在新标签页打开。
 // 表格：宽屏是普通的表格；手机上每一行拆成一张卡片（各项目同一个规矩），每个格子前面写上它那一列的标题（labelTableCells 记在 data-th 上）。
-import { Children, Component, isValidElement } from "react";
+// 出处：marks 给了的，在那几处放编号，点了交给 onCite（下面的出处那一条）；没给时和没有出处的一模一样。
+import { Children, Component, createContext, isValidElement, useContext } from "react";
 import { useTranslations } from "next-intl";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+
+import { placeCitations, type CitationMark, type HastNode } from "./citationMarks";
 
 // 链接写着的字可以是任何东西（包括另一个网址），内容又可能来自外面的网页：字里看不出去哪个网站时，在后面写明
 function siteOf(href: string | undefined): string | null {
@@ -33,7 +36,28 @@ function OutsideLink({ href, children }: { href?: string; children?: React.React
   );
 }
 
+const CiteContext = createContext<(number: number) => void>(() => undefined);
+
+// 一处引用了哪几条：每条一个小编号
+function Cites({ numbers }: { numbers: number[] }) {
+  const t = useTranslations("sources");
+  const onCite = useContext(CiteContext);
+  return (
+    <sup className="cites">
+      {numbers.map((number) => (
+        <button key={number} type="button" className="cite num" aria-label={t("cite", { number })} onClick={() => onCite(number)}>
+          {number}
+        </button>
+      ))}
+    </sup>
+  );
+}
+
 const components: Components = {
+  sup: ({ node, children }) => {
+    const cites = node?.properties.dataCites;
+    return typeof cites === "string" ? <Cites numbers={cites.split(" ").map(Number)} /> : <sup>{children}</sup>;
+  },
   a: ({ href, children }) => <OutsideLink href={href}>{children}</OutsideLink>,
   // 图片不自动加载：回答里的内容可能来自外面的网页，一加载就等于去访问那个地址。只给一个链接
   img: ({ src, alt }) =>
@@ -48,15 +72,6 @@ const components: Components = {
     </div>
   ),
 };
-
-// HAST（rehype 的语法树）里用到的那几样字段
-interface HastNode {
-  type: string;
-  tagName?: string;
-  value?: string;
-  properties?: Record<string, unknown>;
-  children?: HastNode[];
-}
 
 const childrenOf = (node: HastNode, ...tags: string[]) =>
   (node.children ?? []).filter((child) => child.type === "element" && tags.includes(child.tagName ?? ""));
@@ -92,13 +107,16 @@ class ReplyBoundary extends Component<{ fallback: React.ReactNode; children: Rea
   }
 }
 
-export function Markdown({ text }: { text: string }) {
+const plugins = [labelTableCells];
+
+export function Markdown({ text, marks, onCite }: { text: string; marks?: CitationMark[]; onCite?: (number: number) => void }) {
   const t = useTranslations("crash");
-  return (
+  const page = (
     <ReplyBoundary fallback={<span className="cap">{t("reply")}</span>}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[labelTableCells]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={marks?.length ? [...plugins, [placeCitations, { marks }]] : plugins} components={components}>
         {text}
       </ReactMarkdown>
     </ReplyBoundary>
   );
+  return onCite ? <CiteContext value={onCite}>{page}</CiteContext> : page;
 }

@@ -44,7 +44,7 @@ func TestAnthropicThinkingBlocksAreReplayed(t *testing.T) {
 	}
 
 	answer := brain.ChatMessage{Role: brain.RoleAssistant, Text: reply.Text, ToolCalls: reply.ToolCalls, Replay: reply.Replay}
-	_, messages := toAnthropicMessages([]brain.ChatMessage{
+	_, messages := withoutCitations([]brain.ChatMessage{
 		{Role: brain.RoleUser, Text: "东京天气"},
 		answer,
 		{Role: brain.RoleTool, ToolName: "search_web", ToolCallID: "toolu_07", Text: "晴"},
@@ -91,14 +91,14 @@ func TestAnthropicReplayFallsBackWhenItDoesNotMatch(t *testing.T) {
 		if name == "调用对不上" {
 			messages[2].ToolCallID = "t2"
 		}
-		_, converted := toAnthropicMessages(messages)
+		_, converted := withoutCitations(messages)
 		if wire := marshalMessages(t, converted); strings.Contains(wire, `"type":"thinking"`) {
 			t.Errorf("%s：不该带思考块：%s", name, wire)
 		}
 	}
 
 	unanswered := brain.ChatMessage{Role: brain.RoleAssistant, Text: "我搜一下。", ToolCalls: []brain.ToolCall{call}, Replay: recorded}
-	_, converted := toAnthropicMessages([]brain.ChatMessage{{Role: brain.RoleUser, Text: "东京天气"}, unanswered})
+	_, converted := withoutCitations([]brain.ChatMessage{{Role: brain.RoleUser, Text: "东京天气"}, unanswered})
 	wire := marshalMessages(t, converted)
 	if !strings.Contains(wire, `"signature":"sig-1"`) || strings.Contains(wire, `"tool_use"`) {
 		t.Errorf("没跟着结果的调用去掉、思考块留着：%s", wire)

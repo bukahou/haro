@@ -111,7 +111,7 @@ func TestAnthropicStreamsTextToolCallsAndCacheUsage(t *testing.T) {
 // 看画面那一轮：工具结果和画面并进同一条用户消息（工具结果在前），工具调用 ID 重写成 call_N 且前后一致。
 func TestAnthropicMessagesForCameraTurn(t *testing.T) {
 	frame := []byte{0xff, 0xd8, 0xff, 0xd9}
-	system, messages := toAnthropicMessages([]brain.ChatMessage{
+	system, messages := withoutCitations([]brain.ChatMessage{
 		{Role: brain.RoleSystem, Text: "你是 haro。"},
 		{Role: brain.RoleUser, Text: "桌上有什么"},
 		{Role: brain.RoleAssistant, ToolCalls: []brain.ToolCall{{ID: "functions.look_at_camera:0", Name: "look_at_camera"}}},
@@ -134,7 +134,7 @@ func TestAnthropicMessagesForCameraTurn(t *testing.T) {
 
 // 配不上对的工具往来（Claude 对此直接 400）：没有结果的调用去掉，没有调用的结果改成普通文字。
 func TestAnthropicMessagesDropUnpairedToolBlocks(t *testing.T) {
-	_, messages := toAnthropicMessages([]brain.ChatMessage{
+	_, messages := withoutCitations([]brain.ChatMessage{
 		{Role: brain.RoleUser, Text: "记一下，再查天气"},
 		{Role: brain.RoleAssistant, Text: "好。", ToolCalls: []brain.ToolCall{
 			{ID: "a", Name: "save_note", Arguments: map[string]any{"text": "买牛奶"}},

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bukahou/haro/internal/brain"
 )
@@ -78,8 +80,11 @@ type Runner struct {
 
 	mu       sync.Mutex
 	cancels  map[int64]context.CancelFunc // 在查的任务 → 取消它
+	live     map[int64]*liveTask          // 排队中、在查的任务：走到哪一步、补的条件
 	private  map[int64]bool               // 内容不写进日志的任务（派它的那一轮标了 brain.WithPrivateLog）
 	finished func(Task)                   // 任务结束（查完 / 没查完 / 失败）时调用；主人取消的不调用
+
+	phrases brain.Phrases // 查到哪一步的那句话（UsePhrases 可以换）
 
 	cuts brain.BriefingCuts // 任务板附上「查完了」的那一轮被主人打断了几次：被打断后最多再附上一次
 }
@@ -91,10 +96,17 @@ func (r *Runner) OnFinished(callback func(Task)) {
 	r.finished = callback
 }
 
+// UsePhrases 换掉「查到哪一步」用的固定的话（组装时、开始接待之前调用一次）。
+func (r *Runner) UsePhrases(phrases brain.Phrases) { r.phrases = phrases }
+
 // NewRunner 创建调查执行器；要再调用 Run 才开始干活。代理（见 Agents.check）、上限不对时报错。
 func NewRunner(store TaskStore, agents Agents, searcher Searcher, meter Meter, budget Budget, limits Limits,
 	logger *slog.Logger) (*Runner, error) {
 	if err := errors.Join(agents.check(), limits.check()); err != nil {
+		return nil, err
+	}
+	phrases, err := brain.LoadPhrases("")
+	if err != nil {
 		return nil, err
 	}
 	r := &Runner{store: store, agents: agents, searcher: searcher, meter: meter, budget: budget, limits: limits,
@@ -102,7 +114,7 @@ func NewRunner(store TaskStore, agents Agents, searcher Searcher, meter Meter, b
 		investigationSpecs: offered(agents.Investigator, searchWebSpec, readPagesSpec, submitConclusionSpec),
 		submitSpecs:        offered(agents.Investigator, submitConclusionSpec),
 		queue:              make(chan int64, queueCapacity), ready: make(chan struct{}), cancels: map[int64]context.CancelFunc{},
-		private: map[int64]bool{}}
+		live: map[int64]*liveTask{}, private: map[int64]bool{}, phrases: phrases}
 	if agents.Reviewer != nil {
 		r.reviewSpecs = offered(*agents.Reviewer, submitReviewSpec)
 	}
@@ -164,11 +176,12 @@ func (r *Runner) Start(ctx context.Context, person, question string) (Task, int,
 	if err != nil {
 		return Task{}, 0, err
 	}
+	r.mu.Lock()
+	r.live[task.ID] = newLiveTask()
 	if brain.PrivateLogFrom(ctx) {
-		r.mu.Lock()
 		r.private[task.ID] = true
-		r.mu.Unlock()
 	}
+	r.mu.Unlock()
 	r.queue <- task.ID // 只有这里往队列里放（creating 锁着），上面看过有位置：不会等
 	r.logger.Info("派出调查", "id", task.ID, "person", person, "question", brain.LogText(ctx, question), "ahead", len(active))
 	return task, len(active), nil
@@ -177,8 +190,8 @@ func (r *Runner) Start(ctx context.Context, person, question string) (Task, int,
 // errQueueFull 是排队的队列满了、这次没派（没建任务）。
 var errQueueFull = errors.New("调查队列满了（刚才取消的调查还没清掉），过一会儿再派")
 
-// Cancel 取消某人的一个调查；id 为 0 时取消他最近一个没结束的。
-func (r *Runner) Cancel(ctx context.Context, person string, id int64) (Task, error) {
+// taskOf 是某人的一个调查（别人的当成没有）；id 为 0 时是他最近一个没结束的。
+func (r *Runner) taskOf(ctx context.Context, person string, id int64) (Task, error) {
 	if id == 0 {
 		recent, err := r.store.Recent(ctx, person, 10)
 		if err != nil {
@@ -199,10 +212,94 @@ func (r *Runner) Cancel(ctx context.Context, person string, id int64) (Task, err
 		return Task{}, err
 	}
 	if task.Person != person {
-		return Task{}, ErrTaskNotFound // 不能取消别人的
+		return Task{}, ErrTaskNotFound
 	}
+	return task, nil
+}
+
+// AddCondition 给某人的一个在排队、在查的调查补一个条件（id 为 0 = 他最近一个没结束的）：存进任务账本，查的模型从下一步起照它查，
+// 结论也照它。已经开始写结论、核对的不收，返回 *ConditionError：主人要知道没加上。
+func (r *Runner) AddCondition(ctx context.Context, person string, id int64, condition string) (Task, error) {
+	condition = strings.TrimSpace(condition)
+	if length := utf8.RuneCountInString(condition); length == 0 || length > MaxConditionRunes {
+		return Task{}, brain.InvalidArguments(fmt.Errorf("condition 不能为空、最多 %d 个字", MaxConditionRunes))
+	}
+	task, err := r.taskOf(ctx, person, id)
+	if err != nil {
+		return Task{}, err
+	}
+	id = task.ID
+	live := r.liveOf(id)
+	if live == nil {
+		return Task{}, &ConditionError{Block: ConditionFinished, ID: id}
+	}
+	live.mu.Lock() // 看能不能收、存进账本、交给在查的那一步，连在一起做：收下了的一定用得上
+	defer live.mu.Unlock()
+	if live.closed {
+		return Task{}, &ConditionError{Block: ConditionConcluding, ID: id}
+	}
+	if task, err = r.store.Get(ctx, id); err != nil {
+		return Task{}, err
+	}
+	if len(task.Conditions) >= MaxConditions {
+		return Task{}, &ConditionError{Block: ConditionFull, ID: id}
+	}
+	added, err := r.store.AddCondition(ctx, id, condition)
+	if err != nil {
+		return Task{}, err
+	}
+	if !added {
+		return Task{}, &ConditionError{Block: ConditionFinished, ID: id}
+	}
+	live.pending = append(live.pending, condition)
+	r.logger.Info("调查补了条件", "id", id, "chars", utf8.RuneCountInString(condition), "step", live.progress.Step)
+	task.Conditions = append(task.Conditions, condition)
+	task.Progress = new(live.progress)
+	return task, nil
+}
+
+func (r *Runner) liveOf(id int64) *liveTask {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.live[id]
+}
+
+// withProgress 给在排队、在查的任务填上查到哪一步、还能不能补条件。
+func (r *Runner) withProgress(language string, tasks ...Task) []Task {
+	for i := range tasks {
+		task := &tasks[i]
+		if task.Status.Finished() {
+			task.ConditionBlock = ConditionFinished
+			continue
+		}
+		live := r.liveOf(task.ID)
+		if live == nil { // 刚好结束，或者上次没查完、还没标成被中断
+			task.ConditionBlock = ConditionFinished
+			continue
+		}
+		live.mu.Lock()
+		task.Progress = new(live.progress)
+		switch {
+		case live.closed:
+			task.ConditionBlock = ConditionConcluding
+		case len(task.Conditions) >= MaxConditions:
+			task.ConditionBlock = ConditionFull
+		}
+		live.mu.Unlock()
+		task.ProgressText = task.Progress.Line(r.phrases, language)
+	}
+	return tasks
+}
+
+// Cancel 取消某人的一个调查；id 为 0 时取消他最近一个没结束的。已经结束的返回 *FinishedError。
+func (r *Runner) Cancel(ctx context.Context, person string, id int64) (Task, error) {
+	task, err := r.taskOf(ctx, person, id)
+	if err != nil {
+		return Task{}, err
+	}
+	id = task.ID
 	if task.Status.Finished() {
-		return task, fmt.Errorf("调查 #%d 已经%s，不用取消", id, task.Status.Label())
+		return task, &FinishedError{ID: id, Status: task.Status}
 	}
 	cancelled, err := r.store.Finish(ctx, id, StatusCancelled, "", nil, "主人说不查了")
 	if err != nil { // 没记上就不停：停了又没记上的话，它会一直算「在查」、占着名额
@@ -219,7 +316,7 @@ func (r *Runner) Cancel(ctx context.Context, person string, id int64) (Task, err
 		if err != nil {
 			return Task{}, err
 		}
-		return task, fmt.Errorf("调查 #%d 刚好已经%s，没取消", id, task.Status.Label())
+		return task, &FinishedError{ID: id, Status: task.Status}
 	}
 	_ = r.store.MarkReported(ctx, id)
 	r.logger.Info("取消调查", "id", id)
@@ -230,9 +327,17 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 	defer func() {
 		r.mu.Lock()
 		delete(r.private, id)
+		delete(r.live, id)
 		r.mu.Unlock()
 	}()
+	live := r.liveOf(id)
+	if live == nil { // 不是 Start 派的（现在没有）：照样查，只是没人补得了条件
+		live = newLiveTask()
+	}
+	live.mu.Lock() // 排队时补的条件都在账本里了：和读任务连在一起，不会再交一遍
 	task, err := r.store.Get(ctx, id)
+	live.pending = nil
+	live.mu.Unlock()
 	switch {
 	case errors.Is(err, ErrTaskNotFound):
 		r.logger.Warn("排队的调查在任务账本里找不到了：跳过", "id", id)
@@ -272,7 +377,7 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 		return
 	}
 	started := time.Now()
-	report := r.investigate(taskCtx, task.Question)
+	report := r.investigate(taskCtx, task, live)
 	if taskCtx.Err() != nil && ctx.Err() == nil { // 主人取消了：Cancel 已经记过
 		r.logger.Info("调查已取消", "id", id, "elapsed", time.Since(started).Round(time.Second))
 		return
@@ -281,6 +386,11 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 		return
 	}
 	status := report.status
+	if len(report.sources) > 0 {
+		if err := r.store.SaveSourceTitles(context.WithoutCancel(ctx), id, report.titles); err != nil {
+			r.logger.Warn("来源的标题没存上：只给网址", "id", id, "err", err)
+		}
+	}
 	finished, err := r.store.Finish(context.WithoutCancel(ctx), id, status, report.conclusion, report.sources, report.reason)
 	if err != nil {
 		// 结论没存上就不报「查完了」（任务板上没有它）：改记成失败（只写原因，写得进的可能大些），记上了才通知，

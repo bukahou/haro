@@ -19,6 +19,7 @@ import (
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
+	"github.com/bukahou/haro/internal/tools"
 	"github.com/bukahou/haro/internal/vision"
 )
 
@@ -80,8 +81,10 @@ type conversationAgents struct {
 	handoff   brain.Handoff     // 主人纠正时（或看画面接手时）接手的强模型；没配时为零值
 	expert    brain.FrameExpert // 看画面的专家；没配时为 nil
 	summary   *brain.Agent      // 写滚动摘要；没开时为 nil
-	title     *brain.Agent      // App 里的对话起标题
-	backstory *brain.Agent      // 背景记录池
+	// summaryTyped 写打字对话的摘要（留得更多、写得更长）；没开时为 nil
+	summaryTyped *brain.Agent
+	title        *brain.Agent // App 里的对话起标题
+	backstory    *brain.Agent // 背景记录池
 	// overBudget：月度上限到了以后判断主人要不要临时提高（不受额度管、按天限次数）；不能口头提高时为 nil
 	overBudget *brain.Agent
 	// breaker：前台和接手的模型共用的「连不上」熔断；刚恢复时由它告诉模型断过多久（每轮的情况说明）
@@ -112,6 +115,9 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 		frontText.Instructions += "\n\n" + s.ExtraSystemPrompt
 	}
 	built.front, built.frontText = front, frontText
+	if s.Citations {
+		a.logger.Info("回答的出处：开着", "supported", s.UsesCloudLLM() && s.CloudLLMAPI == config.CloudAPIAnthropic)
+	}
 
 	if correction, frames := s.StrongLLMFor(config.StrongForCorrection), s.VisionTakeover(); correction || frames {
 		definition := a.catalog[agents.Strong]
@@ -171,19 +177,25 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 	built.backstory = &pool
 
 	if s.ConversationSummary {
-		definition := a.catalog[agents.Summary]
-		if len(definition.Tools) > 0 { // 写摘要不调用工具：写了名单也不会生效，不如起不来
-			return built, fmt.Errorf("代理 %s（%s）写摘要不用工具，tools 要留空：%v", definition.Name, definition.Source, definition.Tools)
+		for _, kind := range []struct {
+			name   string
+			values map[string]any
+			into   **brain.Agent
+		}{{agents.Summary, brain.SummaryPromptValues(), &built.summary}, {agents.SummaryTyped, brain.TypedSummaryPromptValues(), &built.summaryTyped}} {
+			definition := a.catalog[kind.name]
+			if len(definition.Tools) > 0 { // 写摘要不调用工具：写了名单也不会生效，不如起不来
+				return built, fmt.Errorf("代理 %s（%s）写摘要不用工具，tools 要留空：%v", definition.Name, definition.Source, definition.Tools)
+			}
+			summaryModel, _, err := a.metered(definition)
+			if err != nil {
+				return built, err
+			}
+			summary, err := a.agent(definition, spending.NewBudgetedChatModel(summaryModel, a.guard, a.logger), kind.values, nil)
+			if err != nil {
+				return built, err
+			}
+			*kind.into = &summary
 		}
-		summaryModel, _, err := a.metered(definition)
-		if err != nil {
-			return built, err
-		}
-		summary, err := a.agent(definition, spending.NewBudgetedChatModel(summaryModel, a.guard, a.logger), brain.SummaryPromptValues(), nil)
-		if err != nil {
-			return built, err
-		}
-		built.summary = &summary
 	}
 
 	if s.CanRaiseMonthlyCap() {
@@ -327,6 +339,9 @@ func (a agentAssembly) meteredAs(definition agents.Definition, background bool) 
 		if definition.Name == agents.Front {
 			spec.firstOutputTimeout = s.CloudLLMOutputTimeout
 		}
+	}
+	if s.Citations && (definition.Name == agents.Front || definition.Name == agents.Strong) { // 回答主人的两个
+		spec.citable = tools.CitableResults
 	}
 	if definition.NoThinking && spec.thinking == llm.ThinkingAdaptive {
 		spec.thinking = llm.ThinkingDisabled

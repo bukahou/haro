@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.28.0
+  version: 0.29.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -517,7 +517,8 @@ paths:
           in: query
           required: false
           description: |
-            客户端认得哪些后来加的改动卡片（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件。
+            客户端认得哪些后来加的（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件；
+            写了 `sources` 的，流里才有 `sources` 事件（0.29.0）。
             别的几类的 `change` 事件不写也给。不认识的值忽略
           style: form
           explode: true
@@ -630,6 +631,113 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/conversations/{conversationId}/turns/{seq}/regenerate:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - $ref: '#/components/parameters/TurnSeq'
+    post:
+      tags: [conversations]
+      operationId: regenerateTurn
+      summary: 重新回答最后一轮；新的回答以 Server-Sent Events 流回来
+      description: |
+        用当时那句话从头再答一次，换掉这一轮的回答（`seq`、`at` 不变），不加新的一轮；换掉的那份用 listTurnVersions 取。
+        能不能点看 `Turn.regenerate`；真的点了以后服务端再核对一遍，不能时回 409，`detail` 写明原因，什么都没动。
+        流和 sendMessage 的一样（`started` 里的 turn_id 照样用来停止）。最后的 `done` / `failed` 带 `turn_changed`：
+        true = 换成新的了；false = 停下了、没答成，原来的回答还在（`failed` 的 `message` 写明原因）。不管哪种，结束以后重新取这一轮
+        （`listTurns` 带 `after` = seq - 1）；断线的也这样取。很少见的一种：没换上、但这一次已经改了东西，那一次另记成后面新的一轮，一起取得到。
+      parameters:
+        - name: blocks
+          in: query
+          required: false
+          description: 同 sendMessage 的 blocks
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegenerateTurn'
+      responses:
+        '200':
+          description: 事件流
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/ChatEvent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/conversations/{conversationId}/turns/{seq}/continue:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - $ref: '#/components/parameters/TurnSeq'
+    post:
+      tags: [conversations]
+      operationId: continueTurn
+      summary: 接着写到输出上限停下的最后一轮；写出来的以 Server-Sent Events 流回来
+      description: |
+        接在同一轮的回答后面，不加新的一轮、不留旧版本。能不能点看 `Turn.continue_writing`；不能时回 409，`detail` 写明原因。
+        流里的 `text` 接在这一轮最后一段文字后面（先从末尾去掉 `ReplyBlock.tail_note`），从断开的地方直接往下写，要换行的自己带着换行。
+        `done` 的 `status`：completed = 写完了；incomplete = 又到了上限，还能再接（次数有上限）；cancelled = 停下了。停下、`failed` 时已经写出来的留着，
+        还能再接；`turn_changed` 是 false = 一个字都没写出来，和原来一样。结束以后重新取这一轮。
+      parameters:
+        - name: blocks
+          in: query
+          required: false
+          description: 同 sendMessage 的 blocks
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 事件流
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/ChatEvent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/conversations/{conversationId}/turns/{seq}/versions:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+      - $ref: '#/components/parameters/TurnSeq'
+    get:
+      tags: [conversations]
+      operationId: listTurnVersions
+      summary: 这一轮换掉了的回答（重新回答以前的），旧的在前；现在的那份在 listTurns 里
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+        - $ref: '#/components/parameters/Blocks'
+      responses:
+        '200':
+          description: 换掉了的回答；没换过是空的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TurnVersions'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/conversations/{conversationId}/turns/{turnId}/stop:
     parameters:
       - $ref: '#/components/parameters/ConversationId'
@@ -966,6 +1074,76 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/research/tasks/{taskId}/cancel:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    post:
+      tags: [memory]
+      operationId: cancelResearchTask
+      summary: 取消一个在排队、在查的调查；返回取消以后的样子
+      description: 已经结束的回 409（`detail` 写明原因），重新取它看现在怎样。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 取消了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchTask'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
+  /api/v1/research/tasks/{taskId}/conditions:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    post:
+      tags: [memory]
+      operationId: addResearchCondition
+      summary: 给一个在排队、在查的调查补一句条件；返回补上以后的样子
+      description: |
+        从下一步起照它查，结论也照它。补上了才回 200。已经在写结论、核对，或者结束了的来不及：回 409，`detail` 写明原因，这个条件没有加上；
+        可以等查完接着问（sendMessage 的 research_task_id），或者带着条件重新派一个。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResearchCondition'
+      responses:
+        '200':
+          description: 补上了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchTask'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
   /api/v1/changes:
     get:
       tags: [changes]
@@ -2700,6 +2878,7 @@ components:
       description: |
         客户端认得哪些新的块（可以重复，例如 `blocks=change`）。没写的不给：旧版 App 遇到不认识的 `ReplyBlock.type` 会整页读不出来。
         滤掉以后 `reply` 可以是空数组。不认识的值忽略，不回 400（App 可以比服务端新）。text / tool / research / confirmation 总是给。
+        - `sources`：回答的出处（0.29.0）：`ReplyBlock.type` = sources 的一块，和文字块上的 `passages`
         - `change_todo`：要办的改动卡片（`ReplyBlock.type` 也是 change，`Change.kind` 是 todo）。和 `change` 各管各的：两样都要就都写
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
           家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
@@ -2732,6 +2911,15 @@ components:
       schema:
         type: integer
         format: int64
+    TurnSeq:
+      name: seq
+      in: path
+      required: true
+      description: 哪一轮（Turn.seq）
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
     ConversationId:
       name: conversationId
       in: path
@@ -3494,6 +3682,9 @@ components:
         todo_notes_max_chars:
           type: integer
           description: 要办的备注最多几个字
+        research_condition_max_chars:
+          type: integer
+          description: 给调查补的一句条件最多几个字（addResearchCondition，0.29.0）
         expense_keep_deleted_days:
           type: integer
           nullable: true
@@ -4282,6 +4473,84 @@ components:
           type: string
           nullable: true
           description: 没说完时给人看的一句（例如「停下了，没有说完」），放在这一轮的最后；说完的、不知道的、incomplete（回答的最后已经写明）是 null
+        answered_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            回答换过（重新回答、接着写）时，现在这份是什么时候定下的；没换过、0.29.0 之前的服务端是 null。
+            别的设备换了回答，手上这一轮的 seq 不变，看它变没变就知道要不要重画
+        versions:
+          type: integer
+          description: 留着几份换掉的回答（用 listTurnVersions 取）；没有是 0
+        regenerate:
+          nullable: true
+          description: 「重新回答」这个按钮；null = 不显示（不是这条对话的最后一轮，或者家里说的）。搜索的结果里总是 null
+          allOf:
+            - $ref: '#/components/schemas/AnswerAction'
+        continue_writing:
+          nullable: true
+          description: 「接着写」这个按钮；null = 不显示（不是最后一轮，或者不是到输出上限停下的）。搜索的结果里总是 null
+          allOf:
+            - $ref: '#/components/schemas/AnswerAction'
+    AnswerAction:
+      type: object
+      description: 对这一轮的回答能做的一件事
+      required: [available, reason]
+      properties:
+        available:
+          type: boolean
+          description: 现在能不能点
+        reason:
+          type: string
+          nullable: true
+          description: 不能点的原因，写好的一句；能点是 null
+    RegenerateTurn:
+      type: object
+      description: 重新回答的选项。现在没有可选的，可以不带；以后加（例如换一档更强的模型来答），不认识的字段忽略
+    TurnVersions:
+      type: object
+      required: [versions, kept_max]
+      properties:
+        versions:
+          type: array
+          description: 旧的在前
+          items:
+            $ref: '#/components/schemas/TurnVersion'
+        kept_max:
+          type: integer
+          description: 一轮最多留几份，多了去掉最旧的
+    TurnVersion:
+      type: object
+      description: 换掉了的一份回答
+      required: [version, at, reply, ending, ending_note, cost_label]
+      properties:
+        version:
+          type: integer
+          description: 这一轮的第几份（1 起；去掉最旧的以后不重新编号）
+        at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 什么时候答的
+        reply:
+          type: array
+          description: 和 Turn.reply 同样的写法；里面的卡片显示的是现在的样子
+          items:
+            $ref: '#/components/schemas/ReplyBlock'
+        ending:
+          nullable: true
+          description: 怎么结束的（同 Turn.ending）
+          allOf:
+            - $ref: '#/components/schemas/TurnEnding'
+        ending_note:
+          type: string
+          nullable: true
+          description: 同 Turn.ending_note
+        cost_label:
+          type: string
+          nullable: true
+          description: 花了多少，写好的（例如「约 0.05 JPY」）；不知道的是 null
     TurnEnding:
       type: string
       description: completed = 说完了；stopped = 被打断、主人停下的；failed = 出错了；incomplete = 到了输出上限，没说完。以后可能加新的值
@@ -4300,8 +4569,9 @@ components:
       type: string
       description: |
         text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）；
-        change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）
-      enum: [text, tool, research, confirmation, change]
+        change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）；
+        sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没引用资料的回答没有）
+      enum: [text, tool, research, confirmation, change, sources]
     ReplyBlock:
       type: object
       required: [type]
@@ -4326,6 +4596,61 @@ components:
         placeholder:
           type: boolean
           description: type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它
+        tail_note:
+          type: string
+          nullable: true
+          description: |
+            type = text：`text` 的末尾由系统补的那句说明的原文（到了输出上限，没说完）；没有是 null。`text` 里照样带着它：
+            认得这一项的客户端把它从 `text` 末尾去掉，另外显示，接着写的文字接在去掉以后的后面
+        passages:
+          type: array
+          description: |
+            type = text：`text` 按引用分成的几段，按顺序接起来就是 `text`；想在句子后面标出处时用它，不标就照旧用 `text`。
+            只给在 `blocks` 里写了 sources 的；这段文字没引用资料时没有这一项
+          items:
+            $ref: '#/components/schemas/TextPassage'
+        sources:
+          type: array
+          description: type = sources：引用到的资料，按第一次引用的先后，同一个网址一条
+          items:
+            $ref: '#/components/schemas/CitedSource'
+    TextPassage:
+      type: object
+      required: [text, sources]
+      properties:
+        text:
+          type: string
+        sources:
+          type: array
+          description: 这一段引用了哪几条（`CitedSource.number`，从小到大）；空 = 没引用
+          items:
+            type: integer
+    CitedSource:
+      type: object
+      description: 回答里真引用到的一份资料（由模型服务的引用信息得出，不是从文字里找的）
+      required: [number, kind, title, site, url, research_task_id]
+      properties:
+        number:
+          type: integer
+          description: 在这份回答里的编号，从 1 起
+        kind:
+          type: string
+          description: web 网页；research 一次后台调查的结论。以后会加，不认识的照样显示 title、site
+          x-extensible-enum: [web, research]
+        title:
+          type: string
+        site:
+          type: string
+          description: 标题下面的小字：网站名；research 是「后台调查」（按 Accept-Language）
+        url:
+          type: string
+          nullable: true
+          description: 点了打开的网址（http / https）；research 是 null
+        research_task_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: kind = research：哪一个调查（点了打开它；它自己的来源在 ResearchTask.source_list）
     ResearchCard:
       type: object
       description: 派出去的后台调查（进度和结论用 getResearchTask 取）
@@ -4599,12 +4924,19 @@ components:
         text:
           type: string
           minLength: 1
-          maxLength: 4000
+          maxLength: 30000
         attachment:
           type: string
           nullable: true
           maxLength: 64
           description: 这一句带的图片（先在这条对话里上传拿到的 attachment_id；先只收一张）
+        research_task_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: |
+            这一句是接着哪个调查问的（0.29.0）：haro 先取出它的结论和来源再答（还没查完的，取出查到哪一步），之后也能打开来源里的网址。
+            没有这个调查回 400（`detail` 是 research_task_id）
     ConfirmationDecision:
       type: object
       required: [decision]
@@ -4614,8 +4946,10 @@ components:
           enum: [confirm, cancel]
     ChatEventType:
       type: string
-      description: started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ done 或 failed
-      enum: [started, text, tool_started, tool_finished, research, confirmation, change, done, failed]
+      description: |
+        started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ sources → done 或 failed。
+        sources 只给在地址里写了 `blocks=sources` 的，回答没引用资料时没有
+      enum: [started, text, tool_started, tool_finished, research, confirmation, change, sources, done, failed]
     ChatEvent:
       type: object
       required: [type]
@@ -4651,6 +4985,16 @@ components:
         message:
           type: string
           description: failed：给人看的说明（按 Accept-Language）；code 是 generation_failed（模型出错）或 internal
+        sources:
+          type: array
+          description: |
+            sources：这份回答引用到的资料（接着写的，连原来那部分的一起）。哪一段引用了哪几条，答完后重新取这一轮，在文字块的 `passages` 里
+          items:
+            $ref: '#/components/schemas/CitedSource'
+        turn_changed:
+          type: boolean
+          description: |
+            done、failed：重新回答、接着写的流里才有：存着的这一轮变了没有。false = 原来的回答还在
     AttachmentInfo:
       type: object
       required: [attachment_id, width, height]
@@ -4849,6 +5193,72 @@ components:
         created_at:
           type: string
           format: date-time
+        conditions:
+          type: array
+          description: 主人后来补的条件，按补的先后（0.29.0）；和 `question` 合起来才是要查的
+          items:
+            type: string
+        progress:
+          description: 在排队、在查的查到哪一步（0.29.0）；结束了是 null
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ResearchProgress'
+        cancel:
+          description: 「取消」这个按钮（0.29.0，cancelResearchTask）；null = 不显示（结束了）
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/AnswerAction'
+        add_condition:
+          description: 「补一句条件」（0.29.0，addResearchCondition）；null = 不显示（结束了）。在写结论、核对了就补不了，`reason` 写明
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/AnswerAction'
+        source_list:
+          type: array
+          description: 来源，和 `sources` 是同样的几条，多了标题和网站名（0.29.0）
+          items:
+            $ref: '#/components/schemas/WebSource'
+    WebSource:
+      type: object
+      required: [title, site, url]
+      properties:
+        title:
+          type: string
+          description: 标题；不知道时是网站名
+        site:
+          type: string
+          description: 网站名
+        url:
+          type: string
+          nullable: true
+          description: 点了打开的网址（http / https）；不是网址的是 null
+    ResearchProgress:
+      type: object
+      required: [step, label, updated_at, refresh_after_seconds]
+      properties:
+        step:
+          type: string
+          description: 走到哪一步（程序用，例如选图标）；以后会加，不认识的只显示 `label`
+          x-extensible-enum: [queued, planning, searching, reading, thinking, writing, checking, rechecking]
+        label:
+          type: string
+          description: 写好的一句（按 Accept-Language），直接显示，例如「在读第 4 页」。家里问「查得怎样了」时说的是同一句
+        updated_at:
+          type: string
+          format: date-time
+          description: 什么时候走到这一步的
+        refresh_after_seconds:
+          type: integer
+          description: 正显示着它时，隔几秒再取一次（getResearchTask）；不在前台时不用取
+    ResearchCondition:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 补的一句条件，例如「只看两万日元以下的」
     EventInput:
       type: object
       required: [title, start, end, all_day, alerts, alert_terminal, alert_phone]

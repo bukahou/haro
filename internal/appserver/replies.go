@@ -51,6 +51,9 @@ func (p problemReply) VisitRestoreConversationResponse(w http.ResponseWriter) er
 }
 func (p problemReply) VisitListTurnsResponse(w http.ResponseWriter) error { return p.write(w) }
 func (p problemReply) VisitStopTurnResponse(w http.ResponseWriter) error  { return p.write(w) }
+func (p problemReply) VisitListTurnVersionsResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
 
 func (p problemReply) VisitSearchTurnsResponse(w http.ResponseWriter) error { return p.write(w) }
 
@@ -138,3 +141,9 @@ func (p problemReply) VisitUpdateTodoResponse(w http.ResponseWriter) error   { r
 func (p problemReply) VisitDeleteTodoResponse(w http.ResponseWriter) error   { return p.write(w) }
 func (p problemReply) VisitCompleteTodoResponse(w http.ResponseWriter) error { return p.write(w) }
 func (p problemReply) VisitReopenTodoResponse(w http.ResponseWriter) error   { return p.write(w) }
+func (p problemReply) VisitCancelResearchTaskResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitAddResearchConditionResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}

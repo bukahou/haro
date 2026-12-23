@@ -20,11 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.28.0
+ * OpenAPI spec version: 0.29.0
  */
 
 /**
- * started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ done 或 failed
+ * started → 若干 text / tool_started / tool_finished / research / confirmation / change（按发生的顺序）→ sources → done 或 failed。
+ * sources 只给在地址里写了 `blocks=sources` 的，回答没引用资料时没有
  */
 export type ChatEventType = typeof ChatEventType[keyof typeof ChatEventType];
 
@@ -37,6 +38,7 @@ export const ChatEventType = {
   research: 'research',
   confirmation: 'confirmation',
   change: 'change',
+  sources: 'sources',
   done: 'done',
   failed: 'failed',
 } as const;

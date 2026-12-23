@@ -602,7 +602,7 @@ type serverToolsFront struct {
 
 func (m *serverToolsFront) StreamReply(ctx context.Context, request brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
 	return func(yield func(brain.ReplyDelta, error) bool) {
-		params, err := m.front.request(request)
+		params, _, err := m.front.request(request)
 		if err != nil {
 			yield(brain.ReplyDelta{}, err)
 			return
