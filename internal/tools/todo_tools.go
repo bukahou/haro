@@ -3,12 +3,15 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/changeview"
 	"github.com/bukahou/haro/internal/todos"
 )
@@ -50,14 +53,12 @@ const (
 	showDoneTodos    = "done"
 )
 
-// TodoTools 是要办的五个工具：查、加、改（看过别人写的内容时先问）、打勾和取消打勾（不问，改得回来）、删（能找回，有时要先问主人，见
-// AddRemovalTool）。日程、提醒、要办的、记住的怎么分写在加的说明里，由模型判断。nags：到期那天没办的会自己说一声。
-func TodoTools(desk TodoDesk, nags bool, logger *slog.Logger) Builtin {
+// TodoTools 是要办的五个工具：查、加、改（看过别人写的内容时先问）、打勾和取消打勾（改得回来；看过别人写的内容、一下子又很多件时才问，见
+// AddBatchTool）、删（能找回，有时要先问主人，见 AddRemovalTool）。日程、提醒、要办的、记住的怎么分写在加的说明里，由模型判断。
+// nagClocks 是到期那天几点催（todos.Service.NagClocks）；空 = 不催。
+func TodoTools(desk TodoDesk, nagClocks []time.Duration, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "todos")
-	nagNote := ""
-	if nags {
-		nagNote = "到期那天没办完你会自己提醒他，不用再定提醒。"
-	}
+	nagNote := nagNoteFor(nagClocks)
 	return func(server *mcp.Server) {
 		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ListTodosTool, Annotations: ReadOnly,
 			Description: "查主人要办的（先到期的在前）。主人问还有什么没办，或者要打勾、改、删某一件而情况说明里没有它的编号时用。"}),
@@ -91,7 +92,7 @@ func TodoTools(desk TodoDesk, nags bool, logger *slog.Logger) Builtin {
 				if err != nil {
 					return nil, todoFailure(err)
 				}
-				return append([]brain.ActionItem{changeview.TodoItem(before)}, changeview.TodoFields(before, after, desk.Location())...), nil
+				return append([]brain.ActionItem{changeview.TodoItem(before, in.scope())}, changeview.TodoFields(before, after, desk.Location())...), nil
 			},
 			func(ctx context.Context, in updateTodoInput) (todoOutput, error) {
 				patch, err := in.patch(ctx)
@@ -105,8 +106,11 @@ func TodoTools(desk TodoDesk, nags bool, logger *slog.Logger) Builtin {
 				}
 				return todoOutput{Todo: todoView(ctx, desk, todo)}, nil
 			})
-		AddTool(server, &mcp.Tool{Name: CompleteTodosTool, Annotations: Changes,
-			Description: "主人说办完了，就给那几件打勾，不用先问；打错了 undo 填 true 取消。重复的会自己出下一次（next_due），告诉他下一次是什么时候。"},
+		AddBatchTool(server, &mcp.Tool{Name: CompleteTodosTool,
+			Description: "主人说办完了，就给那几件打勾；打错了 undo 填 true 取消。重复的会自己出下一次（next_due），告诉他下一次是什么时候。"},
+			func(ctx context.Context, in completeTodosInput) ([]brain.ActionItem, error) {
+				return in.describe(ctx, desk)
+			},
 			func(ctx context.Context, in completeTodosInput) (completeTodosOutput, error) {
 				return in.tick(ctx, desk, logger)
 			})
@@ -125,7 +129,7 @@ func TodoTools(desk TodoDesk, nags bool, logger *slog.Logger) Builtin {
 					if err != nil {
 						return nil, err
 					}
-					items = append(items, changeview.TodoItem(todo))
+					items = append(items, changeview.TodoItem(todo, calendar.ScopeAll))
 				}
 				return items, nil
 			},
@@ -146,6 +150,20 @@ func TodoTools(desk TodoDesk, nags bool, logger *slog.Logger) Builtin {
 				return out, nil
 			})
 	}
+}
+
+// nagNoteFor 是加的说明里「会自己提醒」的那几句：钟点照配置写。
+func nagNoteFor(clocks []time.Duration) string {
+	if len(clocks) == 0 {
+		return ""
+	}
+	var times []string
+	for _, clock := range clocks {
+		times = append(times, fmt.Sprintf("%02d:%02d", int(clock.Hours()), int(clock.Minutes())%60))
+	}
+	first, last := times[0], times[len(times)-1]
+	return "到期那天 " + strings.Join(times, "、") + " 还没办，你会自己提醒他（" + first + " 或更早到期的，前一天 " + last + " 先说），不用再定提醒；" +
+		"前一天 " + last + " 以后才记下、第二天 " + first + " 或更早就到期的赶不上，问他要不要另定一个提醒。"
 }
 
 var errNoTodoIDs = brain.InvalidArguments(errors.New("ids 不能为空：要说清楚是哪几件"))
@@ -244,7 +262,7 @@ func deadlineOf(text string) (todos.Deadline, error) {
 type addTodoInput struct {
 	Title string `json:"title" jsonschema:"要办什么：简短，用主人说话的语言"`
 	Notes string `json:"notes,omitempty" jsonschema:"备注（主人说了要记的细节）"`
-	Due   string `json:"due,omitempty" jsonschema:"期限（主人说了才填）：日期 YYYY-MM-DD，说了几点前的用 RFC 3339、带时区偏移"`
+	Due   string `json:"due,omitempty" jsonschema:"期限（主人说了才填）：日期 YYYY-MM-DD，说了几点前的用 RFC 3339、带时区偏移；「今晚 12 点前」这样到一天结束为止的写那天的 23:59，不写第二天 0 点"`
 	RRule string `json:"rrule,omitempty" jsonschema:"重复的：RFC 5545 一行（例如 FREQ=WEEKLY;BYDAY=MO；每月最后一天用 BYMONTHDAY=-1），due 填这一次"`
 }
 
@@ -258,6 +276,17 @@ type updateTodoInput struct {
 	Notes *string `json:"notes,omitempty" jsonschema:"整段换掉；空串 = 去掉"`
 	Due   *string `json:"due,omitempty" jsonschema:"写法同记的时候；空串 = 去掉期限"`
 	RRule *string `json:"rrule,omitempty" jsonschema:"空串 = 不再重复"`
+}
+
+// scope 是重复的这样改动到哪：只给期限的只挪这一次；标题、备注以后也跟着，规则给了的是以后都改。又改字又只挪这一次的说不成一句，不写。
+func (in updateTodoInput) scope() string {
+	switch {
+	case in.Due == nil || in.RRule != nil:
+		return calendar.ScopeAll
+	case in.Title == "" && in.Notes == nil:
+		return calendar.ScopeThis
+	}
+	return ""
 }
 
 // patch 把参数换成要改的几项；一项都没给时报错。
@@ -301,12 +330,31 @@ type skipped struct {
 	Reason string `json:"reason"`
 }
 
+// describe 是要动的几件：没有的、本来就是那样的不算（做的时候写明为什么没做）。
+func (in completeTodosInput) describe(ctx context.Context, desk TodoDesk) ([]brain.ActionItem, error) {
+	if len(in.IDs) == 0 {
+		return nil, errNoTodoIDs
+	}
+	var items []brain.ActionItem
+	for _, id := range uniqueIDs(in.IDs) {
+		todo, err := desk.Get(ctx, brain.SpeakerFrom(ctx), id)
+		switch {
+		case errors.Is(err, todos.ErrNotFound), err == nil && todo.Done() != in.Undo:
+			continue
+		case err != nil:
+			return nil, err
+		}
+		items = append(items, changeview.TodoItem(todo, calendar.ScopeThis))
+	}
+	if in.Undo && len(items) > 0 {
+		items = append(items, changeview.TodoReopened())
+	}
+	return items, nil
+}
+
 // tick 逐件打勾、取消打勾；做不了的那几件写明为什么，别的照做。
 func (in completeTodosInput) tick(ctx context.Context, desk TodoDesk, logger *slog.Logger) (completeTodosOutput, error) {
 	out := completeTodosOutput{Changed: []tickedTodo{}}
-	if len(in.IDs) == 0 {
-		return out, errNoTodoIDs
-	}
 	for _, id := range uniqueIDs(in.IDs) {
 		var done todos.Completion
 		var err error

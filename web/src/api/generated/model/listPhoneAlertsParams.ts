@@ -28,8 +28,8 @@ export type ListPhoneAlertsParams = {
   until: string;
   /**
    * 日程和提醒（kind = event）总是给；别的类别写明才给（可以重复，例如 `include=todo`，值见 PhoneAlertKind）。不认识的值忽略，不回 400。
-   * - `todo`：要办的到期那天催的那几次（几点催见 ClientConfig.todos.nag_times）。几件并成一条；那天没有没办的就没有。按现在的情况算：
-   *   打了勾、改了期限以后要重新取一遍，不然到时候响的是旧的
+   * - `todo`：要办的到期那天催的那几次（几点催见 ClientConfig.todos.nag_times）；有钟点、不晚于那天第一次催的，前一天最后一次先说。几件并成
+   *   一条；没有要说的就没有。重复的还没打勾的，以后每次轮到的那天都有。按现在的情况算：打了勾、改了期限以后要重新取一遍，不然到时候响的是旧的
    * @maxItems 20
    * @items.maxLength 64
    */

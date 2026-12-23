@@ -267,7 +267,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		kit.briefers = append(kit.briefers, keeper) // 常驻记忆：每轮附在情况说明里
 	}
 	if settings.ToolGroupOn(config.ToolGroupReminders) {
-		kept, err := startReminders(ctx, settings, kit.notices, logger)
+		kept, err := startReminders(ctx, settings, kit.notices, deps.accounts.terminalLookup(ctx, logger), logger)
 		if err != nil {
 			return kit, err
 		}
@@ -278,7 +278,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		// 语音的提醒工具接在日历上：定提醒同时建日程（App 里看得到）；「查日程」给模型
 		builtins = append(builtins, tools.ReminderTools(calendar.ReminderDesk{Calendar: kept.calendar, Scheduler: kept.scheduler}, logger),
 			tools.CalendarTools(kept.calendar, kept.scheduler.Location(), logger),
-			tools.TodoTools(kept.todos, len(settings.TodoNagTimes) > 0, logger))
+			tools.TodoTools(kept.todos, kept.todos.NagClocks(), logger))
 		kit.briefers = append(kit.briefers, kept.scheduler, kept.todos) // 错过的提醒（主人下次开口时告诉他）；今天到期、过期没办的
 	}
 	if settings.ToolGroupOn(config.ToolGroupWeather) { // 天气：Open-Meteo 为主（备用按 HARO_WEATHER_BACKUP）；都不用密钥

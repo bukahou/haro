@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/todos"
 )
@@ -67,8 +68,10 @@ func TestFieldsOfTodoChanges(t *testing.T) {
 		}
 	}
 	for want, item := range map[string]brain.ActionItem{
-		"倒垃圾：1月5日，整个系列": TodoItem(todo),
-		"买牛奶":           TodoItem(todos.Todo{Title: "买牛奶"}),
+		"倒垃圾：1月5日，整个系列": TodoItem(todo, calendar.ScopeAll),
+		"倒垃圾：1月5日，只这一次": TodoItem(todo, calendar.ScopeThis),
+		"倒垃圾：1月5日":      TodoItem(todo, ""),
+		"买牛奶":           TodoItem(todos.Todo{Title: "买牛奶"}, calendar.ScopeAll),
 	} {
 		if got := words(t, []brain.ActionItem{item}); got[0] != want {
 			t.Errorf("给主人看的是 %q，应是 %q", got[0], want)

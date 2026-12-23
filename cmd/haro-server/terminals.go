@@ -71,6 +71,26 @@ func (r terminalRegistrar) PollRegistration(ctx context.Context, pollToken strin
 	return outcome, nil
 }
 
+// terminalLookup 判断一个人的账号名下有没有终端（要办的催用）。管理员家的总算有：它的终端可以不带设备凭证，账号库里数不出来；
+// 读不出来的也当成有（照常试）。没开 App 的接口时返回 nil：只有管理员一家。
+func (a appAccounts) terminalLookup(ctx context.Context, logger *slog.Logger) func(person string) bool {
+	if a.store == nil {
+		return nil
+	}
+	return func(person string) bool {
+		account := accounts.BillingAccountOf(person)
+		if account == "" {
+			return true
+		}
+		owned, err := a.store.TerminalsOf(ctx, account)
+		if err != nil {
+			logger.Warn("看账号名下有没有终端失败：当成有", "account", account, "err", err)
+			return true
+		}
+		return len(owned) > 0
+	}
+}
+
 // residentsOf 是这条连接的终端所属账号的两个人：管理员账号的终端、没带设备凭证的终端不分账号（声纹名照用，
 // 别的账号的人算访客）。
 func residentsOf(terminal brainserver.Terminal) brain.Residents {

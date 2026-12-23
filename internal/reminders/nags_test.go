@@ -1,9 +1,12 @@
 package reminders
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -62,7 +65,7 @@ func newNagging(t *testing.T, people ...string) (*Scheduler, *fakeAnnouncer, *cl
 	at := now.Now().UTC()
 	nags := &fakeNags{people: people, line: "今天要办一件事：交电费。", recorded: map[Nag]bool{},
 		times: []time.Time{at.Add(2 * time.Hour), at.Add(13 * time.Hour)}}
-	s.UseNags(nags)
+	s.UseNags(nags, nil)
 	return s, announcer, now, nags
 }
 
@@ -229,4 +232,30 @@ func (q *smallQueue) Announce(a brain.Announcement) bool {
 	}
 	q.used++
 	return q.fakeAnnouncer.Announce(a)
+}
+
+// 账号名下一台终端都没有的（只用 App）：不试、不隔一会儿再看、不记警告；别的账号照常说。半小时以内配上了一台，连上时照样补说。
+func TestNagsForAccountsWithoutTerminals(t *testing.T) {
+	var logged bytes.Buffer
+	paired := map[string]bool{"主人": true}
+	s, announcer, now, nags := newNagging(t, "主人", "客人")
+	s.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	s.UseNags(nags, func(person string) bool { return paired[person] })
+	now.advance(2 * time.Hour)
+	if got := nagged(t, s, announcer, brain.AnnouncementSpoken); !slices.Equal(got, []string{"主人"}) {
+		t.Errorf("只有名下有终端的说：%v", got)
+	}
+	announcer.online = false // 现在哪家的终端都没连着
+	if sleep := s.handleNags(t.Context()); sleep == s.retry {
+		t.Errorf("没有终端的不隔 %v 再试", s.retry)
+	}
+	if strings.Contains(logged.String(), "WARN") {
+		t.Errorf("记了警告：%s", logged.String())
+	}
+	now.advance(20 * time.Minute)
+	paired["客人"] = true
+	announcer.online = true
+	if got := nagged(t, s, announcer, brain.AnnouncementSpoken); !slices.Equal(got, []string{"客人"}) {
+		t.Errorf("配上终端以后补说：%v", got)
+	}
 }

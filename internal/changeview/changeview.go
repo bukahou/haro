@@ -40,11 +40,12 @@ func ExpenseItem(expense expenses.Expense) brain.ActionItem {
 	return brain.ActionItem{Label: expense.Merchant, At: expense.SpentAt, Amount: expense.Total, FromOutside: expense.FromOutside}
 }
 
-// TodoItem 是给主人看的一件要办的；重复的动的是整个（删了以后不再出）。
-func TodoItem(todo todos.Todo) brain.ActionItem {
+// TodoItem 是给主人看的一件要办的；scope 是重复的动到哪（calendar.ScopeAll 整个系列、ScopeThis 只这一次，空 = 不写），办完了的、
+// 不重复的都不写。
+func TodoItem(todo todos.Todo, scope string) brain.ActionItem {
 	item := brain.ActionItem{Label: todo.Title, At: todo.Due.At, AllDay: todo.Due.DateOnly, FromOutside: todo.FromOutside}
 	if todo.Repeats() && !todo.Done() {
-		item.Scope = calendar.ScopeAll
+		item.Scope = scope
 	}
 	return item
 }
@@ -87,11 +88,11 @@ func Fields(change changes.Change, location *time.Location, categories CategoryN
 		after, err := expenses.ExpenseInChange(change, main, main.After)
 		return ExpenseFields(before, after, categories), err
 	case changes.KindTodo:
-		before, err := todos.TodoInChange(change, main, main.Before)
+		before, err := todos.TodoInChange(change, main, main.Before, location)
 		if err != nil {
 			return nil, err
 		}
-		after, err := todos.TodoInChange(change, main, main.After)
+		after, err := todos.TodoInChange(change, main, main.After, location)
 		return TodoFields(before, after, location), err
 	}
 	sides, err := calendar.SidesOfChange(change)
@@ -206,6 +207,12 @@ func TodoFields(before, after todos.Todo, location *time.Location) []brain.Actio
 	fields.add(brain.FieldRepeat, before.Repeat.Rule != after.Repeat.Rule && !was.Same(now), repeatValue(was), repeatValue(now))
 	fields.text(brain.FieldNotes, before.Notes, after.Notes)
 	return fields
+}
+
+// TodoReopened 是要动的几件都改成没办的那一项（取消打勾时接在后面，写明不是打勾）。
+func TodoReopened() brain.ActionItem {
+	return brain.ActionItem{Kind: brain.ItemField, Label: brain.FieldDone, Was: brain.ItemValue{Phrase: brain.PhraseTodoDone},
+		Now: brain.ItemValue{Phrase: brain.PhraseTodoOpen}}
 }
 
 func doneValue(todo todos.Todo) brain.ItemValue {

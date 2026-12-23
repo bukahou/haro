@@ -147,7 +147,7 @@ func (w *changeWriter) write(ctx context.Context, change changes.Change) (appapi
 	}
 	var tick todos.Tick
 	if change.Kind == changes.KindTodo {
-		if tick, err = todos.TickOf(change); err != nil {
+		if tick, err = todos.TickOf(change, w.location()); err != nil {
 			return appapi.Change{}, err
 		}
 	}
@@ -217,17 +217,21 @@ func (w *changeWriter) items(ctx context.Context, change changes.Change) (item, 
 	updated := change.Action == changes.ActionUpdated
 	switch change.Kind {
 	case changes.KindTodo:
-		show := func(state []byte) (*appapi.ChangeItem, error) {
-			todo, err := todos.TodoInChange(change, main, state)
-			if err != nil {
-				return nil, err
-			}
-			return w.todoItem(todo), nil
+		todo, err := todos.TodoInChange(change, main, now, w.location())
+		if err != nil {
+			return nil, nil, err
 		}
-		if item, err = show(now); err == nil && updated {
-			before, err = show(main.Before)
+		if main.Current != nil && change.Action != changes.ActionDeleted { // 还在的写现在的样子，和清单里的一致
+			todo = w.server.opts.Todos.Current(todo)
 		}
-		return item, before, err
+		if item = w.todoItem(todo); !updated {
+			return item, nil, nil
+		}
+		was, err := todos.TodoInChange(change, main, main.Before, w.location())
+		if err != nil {
+			return nil, nil, err
+		}
+		return item, w.todoItem(was), nil
 	case changes.KindMemory:
 		show := func(state []byte) (*appapi.ChangeItem, error) {
 			note, err := notes.NoteInChange(change, main, state)

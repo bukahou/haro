@@ -24,6 +24,6 @@
  */
 
 /**
- * event = 日程、提醒；todo = 要办的到期那天的催（写了 include=todo 才给）。以后可能加新的值，同样要写明才给
+ * event = 日程、提醒；todo = 要办的催（写了 include=todo 才给）。以后可能加新的值，同样要写明才给
  */
 export type PhoneAlertKind = string;

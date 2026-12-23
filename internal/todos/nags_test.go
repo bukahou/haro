@@ -392,7 +392,7 @@ func TestNagsGoThroughTheScheduler(t *testing.T) {
 	defer store.Close()
 	terminal := &speaker{}
 	scheduler := reminders.NewScheduler(store, terminal, reminders.SchedulerOptions{Location: tokyo, Now: now}, quiet)
-	scheduler.UseNags(s)
+	scheduler.UseNags(s, nil)
 	ctx, stop := context.WithCancel(t.Context())
 	stopped := make(chan struct{})
 	go func() { scheduler.Run(ctx); close(stopped) }()

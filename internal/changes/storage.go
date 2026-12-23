@@ -189,6 +189,21 @@ func selectItems(ctx context.Context, tx *sql.Tx, changeID string) ([]Item, erro
 	return items, rows.Err()
 }
 
+// CreatedState 是一样东西刚建出来时的样子（记录里最早的那次新建）：看它后来动没动过，比更新时间准（撤销了又找回来的，时间变了、内容没变）。
+// 没记过、内容清掉了的返回 nil。db 是存它的那个库（或者它的事务）。
+func CreatedState(ctx context.Context, db sqliteschema.Querier, itemType, id string) (json.RawMessage, error) {
+	var state sql.NullString
+	err := db.QueryRowContext(ctx, `SELECT i.after_state FROM change_items i JOIN changes c ON c.id = i.change_id
+		WHERE i.item_type = ? AND i.item_id = ? AND i.before_state IS NULL ORDER BY c.seq LIMIT 1`, itemType, id).Scan(&state)
+	switch {
+	case errors.Is(err, sql.ErrNoRows), err == nil && !state.Valid:
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("读建的时候的样子: %w", err)
+	}
+	return json.RawMessage(state.String), nil
+}
+
 // lastWasUndoOf 判断最近动到这一条的那次改动是不是在撤销 id 那一次（撤销以后又找回、再撤销……的，顺着往回找）。
 func lastWasUndoOf(ctx context.Context, tx *sql.Tx, item Item, id string) (bool, error) {
 	var undoes string
