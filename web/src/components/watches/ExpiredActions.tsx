@@ -18,7 +18,7 @@ export function ExpiredActions({ watchId }: { watchId: number }) {
     void useAccount.getState().refresh(); // 侧栏上的数
   };
   return (
-    <div className="card-acts pending-acts">
+    <div className="card-acts">
       <Button small disabled={acting} onClick={() => void answer(true)}>
         {acting && <Spinner />}
         {t("goOn")}

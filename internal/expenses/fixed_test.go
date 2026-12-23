@@ -572,6 +572,10 @@ func TestHabits(t *testing.T) {
 func TestFixedCostsPerPerson(t *testing.T) {
 	l := newCashbook(t, on(2026, 11, 1, 9))
 	l.add("房租", "80000", "FREQ=MONTHLY", date(2026, 11, 27))
+	l.add("电费", "", "FREQ=MONTHLY", date(2026, 11, 27))
+	if err := l.SetMonthlyTotal(t.Context(), "主人", new(money.Of(200000, "JPY"))); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := l.CreateFixed(t.Context(), "别人", FixedInput{Name: "房租", Amount: "500", Currency: "USD", Rule: "FREQ=MONTHLY", Start: date(2026, 11, 27)}); err != nil {
 		t.Fatal(err)
 	}
@@ -584,6 +588,12 @@ func TestFixedCostsPerPerson(t *testing.T) {
 	l.expect("房租", "11-27 80000", "12-27 80000")
 	if err := l.ErasePerson(t.Context(), "主人"); err != nil {
 		t.Fatal(err)
+	}
+	for _, table := range []string{"fixed_costs", "fixed_cost_slots", "fixed_cost_hints", "expense_settings", "expenses"} {
+		var left int
+		if err := l.store.db.QueryRow(`SELECT COUNT(*) FROM ` + table + ` WHERE person = '主人'`).Scan(&left); err != nil || left != 0 {
+			t.Errorf("彻底删账号以后 %s 里还有 %d 行 %v", table, left, err)
+		}
 	}
 	mine, _ := l.FixedCosts(t.Context(), "主人")
 	theirs, err := l.FixedCosts(t.Context(), "别人")

@@ -44,9 +44,9 @@
           "key": "calendar_expenses",
           "heading": "日历、提醒与记账",
           "paragraphs": [
-            "你让 haro 记的日程、提醒和要办的事，以及记账的账目保存在运营者的服务器上，你可以查看、修改、删除。",
+            "你让 haro 记的日程、提醒和要办的事，以及记账的账目、固定支出和你给自己定的每月总额保存在运营者的服务器上，你可以查看、修改、删除。固定支出到日子由 haro 自动记成账目，或者问你这次多少。",
             "手机 App 可以把手机系统日历里的日程同步给 haro，让它回答时知道你的安排。同步是单向的：haro 不往手机的日历里写。",
-            "记账时拍的、在对话里让 haro 记的小票，交给云端模型读出金额和明细，图片在账目里另存一份；读得清楚、对得上的直接记成账目，你可以撤销。交上来 {receipt_keep_days} 天还没记成账目的小票连同图片删除；记成账目的，图片跟着那笔账目保存。删掉的账目（连同图片）先留 {expense_keep_days} 天，这期间可以找回，之后彻底删除。"
+            "记账时拍的、在对话里让 haro 记的小票，交给云端模型读出金额和明细，图片在账目里另存一份；读得清楚、对得上的直接记成账目，你可以撤销。交上来 {receipt_keep_days} 天还没记成账目的小票连同图片删除；记成账目的，图片跟着那笔账目保存。删掉的账目（连同图片）和固定支出先留 {expense_keep_days} 天，这期间可以找回，之后彻底删除。"
           ]
         },
         {
@@ -93,7 +93,7 @@
           "paragraphs": [
             "这些数据保存在运营者的服务器上，保存到你删除为止（小票按上面说的天数）。",
             "要你点头才做的事，在你确认、取消或者过期以后，具体内容再留 {confirmation_days} 天，之后只留结果。",
-            "你可以自己删除的有：对话、背景记录、haro 里的日程、要办的事、盯着的、账目和图片、连接器的授权；提醒可以取消，记忆可以让 haro 忘掉。",
+            "你可以自己删除的有：对话、背景记录、haro 里的日程、要办的事、盯着的、账目和图片、固定支出、连接器的授权；提醒可以取消，记忆可以让 haro 忘掉。",
             "要删除整个账号，请联系管理员。账号先停用，{deletion_grace_days} 天后连同这个账号的全部数据（对话、记忆、日程、要办的事、盯着的、账目、声纹、连接器的授权等）彻底删除；在这之前可以撤销。"
           ]
         },
@@ -167,9 +167,9 @@
           "key": "calendar_expenses",
           "heading": "予定・リマインダー・家計簿",
           "paragraphs": [
-            "haro に頼んだ予定やリマインダー、やること、家計簿の記録は運営者のサーバーに保存され、確認・変更・削除できます。",
+            "haro に頼んだ予定やリマインダー、やること、家計簿の記録、固定費、自分で決めた毎月の予算は運営者のサーバーに保存され、確認・変更・削除できます。固定費は、その日になると haro が自動で記録するか、今回の金額をお聞きします。",
             "スマートフォンのアプリは、端末のカレンダーの予定を haro に同期できます。応答の際にあなたの予定を把握するためのものです。同期は一方向で、haro がスマートフォンのカレンダーに書き込むことはありません。",
-            "家計簿で撮影したレシートや、会話で haro に記録を頼んだレシートは、金額や明細を読み取るためにクラウドのモデルに渡し、画像は家計簿側にも保存します。はっきり読み取れて金額が合うものはそのまま記録し、取り消すこともできます。提出から {receipt_keep_days} 日たっても記録になっていないレシートは画像ごと削除します。記録になったものは、画像もその記録と一緒に保存されます。削除した記録は画像とともに {expense_keep_days} 日間残り、その間は元に戻せます。その後、完全に削除されます。"
+            "家計簿で撮影したレシートや、会話で haro に記録を頼んだレシートは、金額や明細を読み取るためにクラウドのモデルに渡し、画像は家計簿側にも保存します。はっきり読み取れて金額が合うものはそのまま記録し、取り消すこともできます。提出から {receipt_keep_days} 日たっても記録になっていないレシートは画像ごと削除します。記録になったものは、画像もその記録と一緒に保存されます。削除した記録（画像を含む）と固定費は {expense_keep_days} 日間残り、その間は元に戻せます。その後、完全に削除されます。"
           ]
         },
         {
@@ -216,7 +216,7 @@
           "paragraphs": [
             "これらのデータは運営者のサーバーに、あなたが削除するまで保存します（レシートは上記の日数）。",
             "あなたの確認が必要な操作は、確認・取り消し・期限切れのあと、詳しい内容を {confirmation_days} 日間だけ残し、その後は結果だけを残します。",
-            "自分で削除できるもの：会話、背景の記録、haro の予定、やること、見張り、家計簿の記録と画像、コネクタの許可。リマインダーは取り消せ、記憶は haro に忘れるよう頼めます。",
+            "自分で削除できるもの：会話、背景の記録、haro の予定、やること、見張り、家計簿の記録と画像、固定費、コネクタの許可。リマインダーは取り消せ、記憶は haro に忘れるよう頼めます。",
             "アカウントごと削除したいときは管理者に連絡してください。アカウントはまず停止され、{deletion_grace_days} 日後にそのアカウントのすべてのデータ（会話、記憶、予定、やること、見張り、家計簿、声紋、コネクタの許可など）を完全に削除します。それまでは取り消せます。"
           ]
         },
@@ -290,9 +290,9 @@
           "key": "calendar_expenses",
           "heading": "Calendar, reminders and expenses",
           "paragraphs": [
-            "Events, reminders, to-dos and expense records you ask haro to keep are stored on the operator's server; you can view, change and delete them.",
+            "Events, reminders, to-dos, expense records, fixed costs and the monthly limit you set for yourself are stored on the operator's server; you can view, change and delete them. When a fixed cost is due, haro records it automatically or asks you how much it was.",
             "The mobile app can sync events from your phone's calendar to haro so it knows your schedule when answering. Sync is one-way: haro never writes to your phone's calendar.",
-            "Receipts you photograph for your expenses, or ask haro to record in a conversation, are sent to the cloud model to read the amounts and items, and a separate copy of the images is kept with your expenses. Receipts that are read clearly and add up are recorded right away, and you can undo that. Receipts not recorded within {receipt_keep_days} days are deleted along with their images; for recorded receipts, the images stay with the resulting expense. A deleted expense and its images are kept for {expense_keep_days} days, during which you can bring them back, and are then permanently deleted."
+            "Receipts you photograph for your expenses, or ask haro to record in a conversation, are sent to the cloud model to read the amounts and items, and a separate copy of the images is kept with your expenses. Receipts that are read clearly and add up are recorded right away, and you can undo that. Receipts not recorded within {receipt_keep_days} days are deleted along with their images; for recorded receipts, the images stay with the resulting expense. Deleted expenses, with their images, and deleted fixed costs are kept for {expense_keep_days} days, during which you can bring them back, and are then permanently deleted."
           ]
         },
         {
@@ -339,7 +339,7 @@
           "paragraphs": [
             "This data is stored on the operator's server until you delete it (receipts as described above).",
             "For actions that need your confirmation, the details are kept for {confirmation_days} days after you confirm or cancel them or they expire; after that only the outcome is kept.",
-            "You can delete these yourself: conversations, background notes, haro's calendar events and to-dos, watches, expense records and images, and connector authorizations. Reminders can be cancelled, and you can ask haro to forget memories.",
+            "You can delete these yourself: conversations, background notes, haro's calendar events and to-dos, watches, expense records and images, fixed costs, and connector authorizations. Reminders can be cancelled, and you can ask haro to forget memories.",
             "To delete your whole account, contact the administrator. The account is disabled first, and after {deletion_grace_days} days all of its data (conversations, memories, calendar, to-dos, watches, expenses, voiceprint, connector authorizations and so on) is permanently deleted. Until then, the deletion can be undone."
           ]
         },

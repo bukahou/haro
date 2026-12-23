@@ -183,7 +183,9 @@ func (s *Service) normalizeFixed(ctx context.Context, f *FixedCost, current stri
 		return err
 	}
 	f.Rule = strings.ToUpper(f.Rule)
-	if err := fixedRule.Check(f.Rule, f.Start, time.UTC, s.now()); err != nil {
+	if err := fixedRule.Check(f.Rule, f.Start, time.UTC, s.now()); recurrence.IsOffRule(err) {
+		return invalid("fixed_start", nil, "第一次的日子不是规则里的一次（例如「每月最后一天」的要写月底那天）", "start")
+	} else if err != nil {
 		return err
 	}
 	rule, err := f.rule()

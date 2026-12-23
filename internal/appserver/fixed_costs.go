@@ -53,6 +53,11 @@ func dateOrNil(day time.Time) *openapi_types.Date {
 	return &openapi_types.Date{Time: day}
 }
 
+// homeMidnight 是家里的日子 day（00:00 UTC）那天零点：「什么时候的事」照它写，不然当天早上会写成几小时以后。
+func homeMidnight(day time.Time) time.Time {
+	return time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.Local)
+}
+
 func dateOf(day *openapi_types.Date) time.Time {
 	if day == nil {
 		return time.Time{}
@@ -493,7 +498,7 @@ func (f fixedCostsAsking) list(ctx context.Context, account accounts.Account, li
 		id, code, symbol := asking.ID, asking.Currency, currencySymbol(asking.Currency)
 		for _, day := range slices.Backward(asking.Asks) { // 最近的在前
 			items = append(items, appapi.PendingItem{PendingId: pendingFixedCost + ":" + id + ":" + day.Format(time.DateOnly), Kind: pendingFixedCost, Title: f.s.pendingText(ctx, "fixed_cost.title", nil),
-				Detail: &asking.Name, Note: optional(f.s.pendingText(ctx, "fixed_cost.note", map[string]string{"day": words.Day(language, day)})), At: day,
+				Detail: &asking.Name, Note: optional(f.s.pendingText(ctx, "fixed_cost.note", map[string]string{"day": words.Day(language, day)})), At: homeMidnight(day),
 				Target: appapi.PendingTarget{Screen: screenFixedCost, FixedCostId: &id, DueOn: &openapi_types.Date{Time: day}, Currency: &code, CurrencySymbol: &symbol}})
 		}
 	}
@@ -522,7 +527,7 @@ func (f fixedCostHints) list(ctx context.Context, account accounts.Account, limi
 	for _, habit := range list[:min(len(list), limit)] {
 		id := habit.ID
 		items = append(items, appapi.PendingItem{PendingId: pendingFixedCostHint + ":" + id, Kind: pendingFixedCostHint, Title: f.s.pendingText(ctx, "fixed_cost_hint.title", nil), Detail: &habit.Name,
-			Note: optional(words.HabitDays(language, habit)), At: habit.Days[len(habit.Days)-1], Target: appapi.PendingTarget{Screen: screenFixedCosts, HintId: &id}})
+			Note: optional(words.HabitDays(language, habit)), At: homeMidnight(habit.Days[len(habit.Days)-1]), Target: appapi.PendingTarget{Screen: screenFixedCosts, HintId: &id}})
 	}
 	return items, nil
 }

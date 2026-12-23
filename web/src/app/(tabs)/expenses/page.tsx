@@ -1,16 +1,17 @@
 "use client";
 
 // 记账：一个月的账目（合计、和上个月比、按分类筛、按天列），刚读好直接入账的小票（能撤销）、还没入账的几张在顶上。合计、换算都是后端算好的。
-import { BarChart3, Camera, Pencil, Receipt as ReceiptIcon, Search } from "lucide-react";
+import { BarChart3, Camera, Pencil, Receipt as ReceiptIcon, Repeat, Search } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { listExpenses, listReceipts, summarizeExpenses } from "@/api/generated/expenses/expenses";
 import type { Expense } from "@/api/generated/model";
 import { ExpenseRow } from "@/components/expenses/ExpenseRow";
 import { MonthSwitch } from "@/components/expenses/month";
 import { ReceiptCardView, useReceipt } from "@/components/expenses/ReceiptCard";
-import { Banner, Button, Chip, Empty, Failure, Loading, MoneyAmount, Page } from "@/components/ui";
+import { Banner, Button, Chip, Empty, Failure, Group, ListRow, Loading, MoneyAmount, Page } from "@/components/ui";
 import { dateOfKey, dayKeyOf } from "@/lib/calendarDays";
 import { useMoneyFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
@@ -72,12 +73,13 @@ function OpenReceipts() {
   );
 }
 
-export default function ExpensesPage() {
+function Ledger() {
   const t = useTranslations("expenses");
   const format = useFormatter();
   const money = useMoneyFormat();
-  const [month, setMonth] = useState<string | undefined>(undefined); // 不带 = 服务端的这个月
-  const [category, setCategory] = useState<string | null>(null);
+  const query = useSearchParams(); // 从统计里点过来的：看哪个月、哪个分类的
+  const [month, setMonth] = useState(query.get("month") ?? undefined); // 不带 = 服务端的这个月
+  const [category, setCategory] = useState(query.get("category"));
   const summary = useApi(useCallback(() => summarizeExpenses(month ? { month } : undefined), [month]), { live: true });
   const shownMonth = month ?? summary.data?.month;
   const list = useApi(useCallback(() => listExpenses({ ...(month ? { month } : {}), ...(category ? { category } : {}) }), [month, category]), { live: true });
@@ -130,10 +132,19 @@ export default function ExpensesPage() {
             <p className="cap">
               {t("count", { count: summary.data.count })} · {t("previous", { amount: money(summary.data.previous.total) })}
             </p>
+            {summary.data.budget && <p className="cap whitespace-pre-line">{summary.data.budget.note}</p>}
           </div>
         )}
         <Failure message={summary.error} />
       </div>
+      <Group>
+        <ListRow
+          href="/expenses/fixed"
+          icon={Repeat}
+          title={t("fixedCosts")}
+          sub={summary.data?.fixed_costs.by_currency.length ? t("fixedCostsRecorded", { amount: money(summary.data.fixed_costs.total) }) : t("fixedCostsSub")}
+        />
+      </Group>
       {summary.data && summary.data.categories.some((group) => group.key) && (
         <div className="wrap mt-3.5 mb-0.5">
           <Chip on={!category} onClick={() => setCategory(null)}>
@@ -181,5 +192,13 @@ export default function ExpensesPage() {
           </div>
         ))}
     </Page>
+  );
+}
+
+export default function ExpensesPage() {
+  return (
+    <Suspense>
+      <Ledger />
+    </Suspense>
   );
 }

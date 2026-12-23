@@ -37,6 +37,12 @@ export function problemMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// onlyFieldMessage 是只有一个框的地方（填这次多少、每月总额）写的说明：哪一项不对就在框下面，不用再说是哪一项
+export function onlyFieldMessage(message: string, problems: FieldProblems): string {
+  const details = [...new Set(Object.values(problems))];
+  return details.length ? details.join("；") : message;
+}
+
 // FieldProblems 是「哪一项不对」：请求体里的位置（JSON Pointer，例如 /end、/items/0/name）或查询参数名 → 那一项的说明。
 // 表单把说明显示在对应的输入框下面；没有 errors 的出错（整体的）是空的。
 export type FieldProblems = Record<string, string>;

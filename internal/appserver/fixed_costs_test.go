@@ -164,6 +164,9 @@ func TestAskingHowMuchOverHTTP(t *testing.T) {
 		target["due_on"] != localDay(0) || target["currency"] != "JPY" || target["currency_symbol"] != "¥" {
 		t.Fatalf("等你处理：%v %v", kinds, item)
 	}
+	if at, err := time.Parse(time.RFC3339, fmt.Sprint(item["at"])); err != nil || at.After(time.Now()) || at.Before(time.Now().Add(-25*time.Hour)) {
+		t.Errorf("今天零点到的日子：%v", item["at"])
+	}
 	if _, me := f.owner(t, "GET", "/api/v1/me/overview", ""); fmt.Sprint(me["pending"].(map[string]any)["total"]) != "1" {
 		t.Errorf("总览里的件数：%v", me["pending"])
 	}
