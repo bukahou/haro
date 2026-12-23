@@ -10,16 +10,19 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { deleteConversation, restoreConversation } from "@/api/generated/conversations/conversations";
 import type { Conversation } from "@/api/generated/model";
+import { problemMessage } from "@/api/problem";
 import { openDialog, showToast } from "@/components/overlay";
 import { MenuButton } from "@/components/shell/MenuButton";
 import { Banner, Button, Spinner, Tag } from "@/components/ui";
 import { useChanges } from "@/stores/changes";
 import { useChat } from "@/stores/chat";
 import { useConversations } from "@/stores/conversations";
-import { canRevise, revisionOf } from "@/stores/liveTurn";
+import { canRevise, dailyRetry, revisionOf } from "@/stores/liveTurn";
+import { knownTier } from "@/stores/tiers";
 
 import { Composer } from "./Composer";
 import { useConversationTitle } from "./ConversationList";
+import { TierPicker } from "./TierPicker";
 import { LiveView, TurnView } from "./TurnView";
 
 function ThreadHead({ conversation, conversationId }: { conversation: Conversation | undefined; conversationId: string }) {
@@ -63,6 +66,17 @@ function ThreadHead({ conversation, conversationId }: { conversation: Conversati
       <div className="title ell">
         {titleOf(conversation)} {conversation?.incognito && <Tag>{t("chat.incognito")}</Tag>}
       </div>
+      {conversation && (
+        <TierPicker
+          conversationId={conversationId}
+          current={knownTier(conversation.tier)}
+          onKeep={async (tier) => {
+            await useConversations.getState().changeTier(conversationId, tier);
+            useChat.getState().pickNextTier(conversationId, null); // 单独选的那一句不再另算
+          }}
+          onNext={(tier) => useChat.getState().pickNextTier(conversationId, tier)}
+        />
+      )}
       {conversation && !voice && (
         <button type="button" className="icon-btn mut" onClick={askDelete} aria-label={t("chat.more")} title={t("chat.deleteTitle")}>
           <MoreHorizontal size={20} />
@@ -80,7 +94,7 @@ export function Thread({ conversationId }: { conversationId: string }) {
   const t = useTranslations("chat");
   const conversation = useConversations((state) => state.list?.find((item) => item.conversation_id === conversationId));
   const state = useChat((store) => store.threads[conversationId]);
-  const { load, loadOlder, catchUp, reread, send, retry, stop, dismiss, follow } = useChat.getState();
+  const { load, loadOlder, catchUp, reread, send, retry, stop, dismiss, dismissReturned, follow, pickNextTier } = useChat.getState();
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true); // 在底部时，新内容进来跟着滚到底
   const olderAnchor = useRef<number | null>(null);
@@ -202,6 +216,7 @@ export function Thread({ conversationId }: { conversationId: string }) {
               explained={!!live?.failure && !revision && live.storedSeq === turn.seq}
               live={revision?.seq === turn.seq ? live : null}
               revisable={canRevise(live)}
+              offeredBelow={dailyRetry(live) === turn.seq}
             />
           ))}
           {answeringElsewhere && (
@@ -225,11 +240,18 @@ export function Thread({ conversationId }: { conversationId: string }) {
         placeholder={t("placeholder")}
         following={following?.question}
         onUnfollow={() => follow(conversationId, null)}
+        nextTier={state?.nextTier}
+        onClearNextTier={() => pickNextTier(conversationId, null)}
+        returned={state?.returned}
+        onDismissReturned={() => dismissReturned(conversationId)}
+        resend={!voice && knownTier(conversation?.tier) !== "daily" ? "both" : "once"}
         onStop={() => void stop(conversationId)}
-        onSend={(text, image) => {
+        onSend={(text, image, change) => {
           pinned.current = true;
-          follow(conversationId, null);
-          void send(conversationId, text, image, following);
+          void send(conversationId, text, image, { research: following, tier: change ? change.tier : state?.nextTier });
+          if (change?.keep) {
+            void useConversations.getState().changeTier(conversationId, change.tier).catch((failure: unknown) => showToast(problemMessage(failure)));
+          }
         }}
       />
     </section>

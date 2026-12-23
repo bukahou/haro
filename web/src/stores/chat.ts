@@ -6,7 +6,7 @@ import { create } from "zustand";
 
 import { knownBlocks as blocks } from "@/api/blocks";
 import { createConversation, listTurns, retryConfirmation, stopTurn, uploadAttachment } from "@/api/generated/conversations/conversations";
-import type { ChatEvent, Conversation, ReplyBlock, ResearchCard, Turn, TurnPage } from "@/api/generated/model";
+import type { AnswerTier, ChatEvent, Conversation, ReplyBlock, ResearchCard, Turn, TurnPage } from "@/api/generated/model";
 import { problemMessage, problemOf } from "@/api/problem";
 import { decideStream, reviseStream, sendMessageStream, StreamCutError } from "@/api/stream";
 import { without } from "@/lib/without";
@@ -15,6 +15,20 @@ import { useAccount } from "./account";
 import { nextRead, useChanges, type StepTrouble } from "./changes";
 import { useConversations } from "./conversations";
 import { answerMark, applyEvent, revisionOf, type LiveBlock, type LiveRequest, type LiveTurn, type RevisionRequest } from "./liveTurn";
+import { canAskDaily } from "./tiers";
+
+// 没发出去、交回输入框的那一句：选的那一档不给用（到上限了、没开……）。字和图片原样放回去，要不要换一档由主人点
+export interface ReturnedMessage {
+  text: string;
+  image: File | null;
+  message: string; // 服务端写好的说明
+  code: string | null;
+}
+
+export interface SendOptions {
+  research?: ResearchCard | null; // 接着哪个调查问
+  tier?: AnswerTier | null; // 只有这一句用哪一档
+}
 
 export interface ThreadState {
   turns: Turn[]; // 旧的在前
@@ -26,9 +40,11 @@ export interface ThreadState {
   answering: boolean; // 服务端说这条对话现在有一轮正在答（家里说的、别的设备上打的、刷新页面之前说的都算）
   live: LiveTurn | null;
   following: ResearchCard | null; // 下一句接着哪个调查问
+  nextTier: AnswerTier | null; // 只有下一句用哪一档；null = 照这条对话的
+  returned: ReturnedMessage | null;
 }
 
-const emptyThread: ThreadState = { turns: [], nextBefore: null, loaded: false, missing: false, error: null, loadingOlder: false, answering: false, live: null, following: null };
+const emptyThread: ThreadState = { turns: [], nextBefore: null, loaded: false, missing: false, error: null, loadingOlder: false, answering: false, live: null, following: null, nextTier: null, returned: null };
 
 // 连接断了以后，隔多久看一次这一轮存好了没有、最多看多久（服务端照样会答完）
 const recoverEveryMillis = 5000;
@@ -79,14 +95,16 @@ interface ChatState {
   rereadCard: (conversationId: string, actionId: string) => Promise<void>;
   reopen: (conversationId: string, actionId: string) => Promise<void>;
   recheckCard: (conversationId: string, actionId: string) => Promise<void>;
-  start: (incognito: boolean) => Promise<Conversation>;
+  start: (incognito: boolean, tier?: AnswerTier) => Promise<Conversation>;
   follow: (conversationId: string, research: ResearchCard | null) => void;
-  send: (conversationId: string, text: string, image: File | null, research?: ResearchCard | null) => Promise<void>;
+  pickNextTier: (conversationId: string, tier: AnswerTier | null) => void;
+  send: (conversationId: string, text: string, image: File | null, options?: SendOptions) => Promise<void>;
   revise: (conversationId: string, request: RevisionRequest) => Promise<boolean>;
   decide: (conversationId: string, actionId: string, confirm: boolean) => Promise<void>;
   retry: (conversationId: string) => Promise<void>;
   stop: (conversationId: string) => Promise<void>;
   dismiss: (conversationId: string) => void;
+  dismissReturned: (conversationId: string) => void;
 }
 
 export const useChat = create<ChatState>((set, get) => {
@@ -186,12 +204,15 @@ export const useChat = create<ChatState>((set, get) => {
     if (previous?.imageURL && !reuse) URL.revokeObjectURL(previous.imageURL);
     const imageURL = image ? (reuse ? previous.imageURL : URL.createObjectURL(image)) : null;
     patch(conversationId, {
-      live: { request, imageURL, blocks: [], turnId: null, answering: true, ending: null, failure: null, notSent: false, storedSeq: null,
+      returned: null,
+      live: { request, imageURL, blocks: [], thinking: null, turnId: null, answering: true, ending: null, failure: null, notSent: false, storedSeq: null,
         sinceSeq: thread(conversationId).turns.at(-1)?.seq ?? 0, stopping: false,
         replaces: answerMark(turnAt(conversationId, revisionOf(request)?.seq ?? 0)), turnChanged: null },
     });
     let accepted = false;
     const onEvent = (event: ChatEvent) => {
+      if (event.type === "thinking") return patchLive(conversationId, { thinking: { label: event.label ?? "", seconds: event.elapsed_seconds ?? 0, at: Date.now() } });
+      if (thread(conversationId).live?.thinking) patchLive(conversationId, { thinking: null }); // 来了别的事件就是想完了
       switch (event.type) {
         case "started":
           accepted = true;
@@ -203,7 +224,7 @@ export const useChat = create<ChatState>((set, get) => {
           patchLive(conversationId, { ending: event.status === "completed" || !event.status ? null : event.status, turnChanged: event.turn_changed ?? null });
           return;
         case "failed":
-          patchLive(conversationId, { failure: { kind: "problem", message: event.message ?? "" }, turnChanged: event.turn_changed ?? null });
+          patchLive(conversationId, { failure: { kind: "problem", message: event.message ?? "", code: event.code ?? null }, turnChanged: event.turn_changed ?? null });
           return;
         default:
           patchLive(conversationId, (live) => ({ blocks: applyEvent(live.blocks, event) }));
@@ -221,21 +242,28 @@ export const useChat = create<ChatState>((set, get) => {
           patchLive(conversationId, { answering: false, ending: "cancelled" });
           return null;
         }
-        await sendMessageStream(conversationId, { text: request.text, attachment, ...(request.research && { research_task_id: request.research.task_id }) }, onEvent);
+        await sendMessageStream(conversationId, { text: request.text, attachment, ...(request.research && { research_task_id: request.research.task_id }), ...(request.tier && { tier: request.tier }) }, onEvent);
       } else if (request.kind !== "decision") {
-        await reviseStream(conversationId, request.seq, request.kind, onEvent);
+        await reviseStream(conversationId, request, onEvent);
       } else {
         await decideStream(conversationId, request.actionId, { decision: request.confirm ? "confirm" : "cancel" }, onEvent);
       }
     } catch (failure) {
       // 再发时服务端说上一句还在答：多半就是上次那句，它收到了
-      const lost = failure instanceof StreamCutError || (wasUnsure && problemOf(failure)?.code === "conflict");
+      const code = problemOf(failure)?.code ?? null;
+      const lost = failure instanceof StreamCutError || (wasUnsure && code === "conflict");
+      if (request.kind === "message" && !accepted && canAskDaily(code)) { // 选的那一档不给用：这一句放回输入框，照原来选的摆着，不自己换
+        if (imageURL) URL.revokeObjectURL(imageURL);
+        const { text, image, research, tier } = request;
+        patch(conversationId, { live: null, returned: { text, image, message: problemMessage(failure), code }, following: research, nextTier: tier });
+        return null;
+      }
       patchLive(conversationId, {
-        failure: lost ? { kind: accepted ? "cut" : "unsure" } : { kind: "problem", message: problemMessage(failure) },
+        failure: lost ? { kind: accepted ? "cut" : "unsure" } : { kind: "problem", message: problemMessage(failure), code },
         notSent: !accepted && !lost,
       });
     }
-    patchLive(conversationId, { answering: false });
+    patchLive(conversationId, { answering: false, thinking: null });
     const ended = thread(conversationId).live;
     // 点卡片没点成：把那张卡片重新取一次，看它现在怎样（收下了的由 settle 取）
     if (request.kind === "decision" && !accepted) await get().rereadCard(conversationId, request.actionId);
@@ -365,8 +393,8 @@ export const useChat = create<ChatState>((set, get) => {
       set((state) => ({ cardTroubles: card?.can_retry ? { ...state.cardTroubles, [key]: { kind: "notDone" } } : without(state.cardTroubles, key) }));
     },
 
-    start: async (incognito) => {
-      const conversation = await createConversation({ incognito });
+    start: async (incognito, tier) => {
+      const conversation = await createConversation({ incognito, ...(tier && { tier }) });
       useConversations.getState().upsert(conversation);
       patch(conversation.conversation_id, { loaded: true });
       return conversation;
@@ -374,7 +402,13 @@ export const useChat = create<ChatState>((set, get) => {
 
     follow: (conversationId, research) => patch(conversationId, { following: research }),
 
-    send: async (conversationId, text, image, research = null) => void (await run(conversationId, { kind: "message", text, image, research })),
+    pickNextTier: (conversationId, tier) => patch(conversationId, { nextTier: tier }),
+
+    // 说一句：接着的调查、单独选的那一档只管这一句
+    send: async (conversationId, text, image, { research = null, tier = null } = {}) => {
+      patch(conversationId, { following: null, nextTier: null });
+      await run(conversationId, { kind: "message", text, image, research, tier });
+    },
 
     // revise 换最后一轮的回答（重新回答、接着写）。交回是不是停下了、原来的还在（出错的说明在 live 里）
     revise: async (conversationId, request) => {
@@ -406,5 +440,7 @@ export const useChat = create<ChatState>((set, get) => {
       if (live?.imageURL) URL.revokeObjectURL(live.imageURL);
       patch(conversationId, { live: null });
     },
+
+    dismissReturned: (conversationId) => patch(conversationId, { returned: null }),
   };
 });

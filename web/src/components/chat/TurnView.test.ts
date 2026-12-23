@@ -10,6 +10,7 @@ const browser = await openBrowser();
 const { createElement } = await import("react");
 const { render, wordsOf } = await import("../../testing/render.ts");
 const { LiveView, TurnView } = await import("./TurnView.tsx");
+const { useTiers } = await import("../../stores/tiers.ts");
 after(() => browser.close());
 
 const html = (reply: ReplyBlock[], turn: Partial<Turn> = {}, explained = false, live: LiveTurn | null = null, revisable = true) =>
@@ -108,15 +109,15 @@ test("到了输出上限的：系统补的那句另外写，不在回答里", ()
 });
 
 const liveOf = (kind: "regenerate" | "continue", blocks: LiveBlock[], more: Partial<LiveTurn> = {}): LiveTurn => ({
-  request: { kind, seq: 1 }, imageURL: null, blocks, turnId: "t1", answering: true, ending: null, failure: null, notSent: false, storedSeq: null, sinceSeq: 1, stopping: false,
+  request: { kind, seq: 1 }, imageURL: null, blocks, thinking: null, turnId: "t1", answering: true, ending: null, failure: null, notSent: false, storedSeq: null, sinceSeq: 1, stopping: false,
   replaces: "/0", turnChanged: null, ...more,
 });
 const during = (kind: "regenerate" | "continue", blocks: LiveBlock[], more: Partial<LiveTurn> = {}, reply = answered) => html(reply, { regenerate: offered }, false, liveOf(kind, blocks, more), false);
 
 test("正在重新回答：还没收下时画原来的，收下了拿掉、说在想，然后是新写的；没换成的画回原来的；期间没有按钮", () => {
   const text: LiveBlock[] = [{ type: "text", text: "新的" }];
-  assert.equal(wordsOf(during("regenerate", [], { turnId: null })), "删掉 原来的回答 haro 在想……");
-  assert.equal(wordsOf(during("regenerate", [])), "删掉 haro 在想……");
+  assert.equal(wordsOf(during("regenerate", [], { turnId: null })), "删掉 原来的回答 haro 在想…… 停止");
+  assert.equal(wordsOf(during("regenerate", [])), "删掉 haro 在想…… 停止");
   assert.equal(wordsOf(during("regenerate", text)), "删掉 新的");
   assert.ok(!during("regenerate", text).includes("<button"));
   assert.equal(wordsOf(during("regenerate", text, { answering: false, turnChanged: false })), "删掉 原来的回答");
@@ -126,7 +127,7 @@ test("正在重新回答：还没收下时画原来的，收下了拿掉、说�
 
 test("正在接着写：接在原来最后一段后面，补的那句拿掉；标还在原来的地方，出处换成新给的", () => {
   const half = cited([web], { text: "甲便宜。乙（没写完）", tail_note: "（没写完）", passages: [{ text: "甲便宜。", sources: [1] }, { text: "乙（没写完）", sources: [] }] });
-  assert.match(wordsOf(during("continue", [], {}, half)), /甲便宜。 1 乙 出处 1 甲的价格 a\.example haro 在想……$/);
+  assert.match(wordsOf(during("continue", [], {}, half)), /甲便宜。 1 乙 出处 1 甲的价格 a\.example haro 在想…… 停止$/);
   const page = wordsOf(during("continue", [{ type: "text", text: "贵。" }], {}, half));
   assert.match(page, /甲便宜。 1 乙贵。 出处 1 甲的价格 a\.example$/);
   const more = wordsOf(during("continue", [{ type: "text", text: "贵。" }, { type: "sources", sources: [web, { ...web, number: 2, title: "乙的价格" }] }], {}, half));
@@ -136,10 +137,71 @@ test("正在接着写：接在原来最后一段后面，补的那句拿掉；�
 test("没换成时的说明：写原因、原来的还在，没有「重发」；说一句的照旧能重发", () => {
   const note = (live: LiveTurn) => wordsOf(render(createElement(LiveView, { live, conversationId: "c", onResend: () => undefined, onDismiss: () => undefined })));
   const ended = { answering: false, notSent: true };
-  assert.equal(note(liveOf("regenerate", [], { ...ended, failure: { kind: "problem", message: "正在答：等它答完再试" } })), "没有换成新的回答 正在答：等它答完再试 知道了");
+  assert.equal(note(liveOf("regenerate", [], { ...ended, failure: { kind: "problem", message: "正在答：等它答完再试", code: "conflict" } })), "没有换成新的回答 正在答：等它答完再试 知道了");
   assert.equal(note(liveOf("regenerate", [], { ...ended, failure: { kind: "kept" } })), "没有换成新的回答 原来的回答还在，可以再点一次。 知道了");
-  assert.match(note(liveOf("continue", [], { answering: false, turnChanged: true, failure: { kind: "problem", message: "写到一半出错了" } })), /^没有写完 写到一半出错了/);
+  assert.match(note(liveOf("continue", [], { answering: false, turnChanged: true, failure: { kind: "problem", message: "写到一半出错了", code: "generation_failed" } })), /^没有写完 写到一半出错了/);
   for (const kind of ["cut", "unsure"] as const) assert.match(note(liveOf("continue", [], { answering: false, failure: { kind } })), /^连接断了 .*原来的回答还在/);
   assert.equal(note(liveOf("regenerate", [{ type: "text", text: "新" }])), ""); // 还在写：画在那一轮里
-  assert.match(note({ ...liveOf("regenerate", []), ...ended, request: { kind: "message", text: "你好", image: null, research: null }, failure: { kind: "problem", message: "正在答" } }), /^你好 这一句没发出去 正在答 重发 知道了$/);
+  assert.match(note({ ...liveOf("regenerate", []), ...ended, request: { kind: "message", text: "你好", image: null, research: null, tier: null }, failure: { kind: "problem", message: "正在答", code: "conflict" } }), /^你好 这一句没发出去 正在答 重发 知道了$/);
+});
+
+// ---------- 哪一档、正在想 ----------
+
+const choice = (tier: string, label: string) => ({ tier, label, description: "", available: true, reason: null, switch_note: null });
+const withTiers = (labels: [string, string][], run: () => void) => {
+  const initial = useTiers.getInitialState(); // 渲染成 HTML 时 zustand 交出的是最初的状态：直接改它
+  initial.choices = labels.map(([tier, label]) => choice(tier, label));
+  try {
+    run();
+  } finally {
+    initial.choices = [];
+  }
+};
+
+test("难题答的标出来；最后一轮能换另一档重新回答：没有另一档的不给，下面的说明里已经有的不重复给", () => {
+  assert.match(words(answered, { tier: "hard", tier_label: "难题" }), /原来的回答 难题$/);
+  assert.equal(words(answered, { tier: "daily", tier_label: null }), "删掉 原来的回答");
+  assert.deepEqual(buttons(html(answered, { regenerate: offered })), ["复制", "重新回答"]); // 还没读到能选哪几档
+  withTiers([["daily", "日常"]], () => {
+    assert.deepEqual(buttons(html(answered, { regenerate: offered })), ["复制", "重新回答"]);
+    assert.deepEqual(buttons(html(answered, { regenerate: offered, tier: "hard" })), ["复制", "重新回答", "用「日常」重新回答"]); // 难题用不了了，以前难题答的还能换回日常
+  });
+  withTiers([["daily", "日常"], ["hard", "难题"]], () => {
+    assert.deepEqual(buttons(html(answered, { regenerate: offered })), ["复制", "重新回答", "用「难题」重新回答"]); // 以前答的不知道哪一档：当成日常
+    assert.deepEqual(buttons(html(answered, { regenerate: offered, tier: "hard" })), ["复制", "重新回答", "用「日常」重新回答"]);
+    assert.deepEqual(buttons(html(answered)), ["复制"]);
+    const failed = render(createElement(TurnView, { turn: { seq: 1, at: null, said: "删掉", reply: answered, regenerate: offered, tier: "hard" }, conversationId: "c", busy: false, explained: true, live: null, revisable: true, offeredBelow: true }));
+    assert.deepEqual(buttons(failed), ["复制", "重新回答"]);
+  });
+});
+
+test("正在想：写服务端给的字和想了多久，旁边能停；读屏不跟着每秒念；写到一半又想的也写", () => {
+  const thinking = (seconds: number) => ({ label: "正在想", seconds, at: Date.now() });
+  const page = during("regenerate", [], { thinking: thinking(7) });
+  assert.equal(wordsOf(page), "删掉 正在想 7 秒 停止");
+  assert.match(page, /<span role="status">正在想<\/span><span class="num" role="timer">/);
+  assert.match(wordsOf(during("regenerate", [], { thinking: thinking(125) })), /正在想 2 分 5 秒 停止$/);
+  const again = during("regenerate", [{ type: "text", text: "先查一下" }], { thinking: thinking(3) });
+  assert.match(wordsOf(again), /先查一下 正在想 3 秒 停止$/);
+  assert.ok(!again.includes("streaming")); // 在想的时候光标不闪
+});
+
+test("难题答到一半停了：说明下面给「用日常重新回答」；别的原因、接着写的不给", () => {
+  const note = (live: LiveTurn) => buttons(render(createElement(LiveView, { live, conversationId: "c", onResend: () => undefined, onDismiss: () => undefined })));
+  const failed = (code: string | null) => ({ answering: false, storedSeq: 1, failure: { kind: "problem" as const, message: "停了", code } });
+  const message = { kind: "message" as const, text: "你好", image: null, research: null, tier: null };
+  withTiers([["daily", "日常"], ["hard", "难题"]], () => {
+    for (const code of ["thinking_timeout", "hard_budget_reached", "hard_unavailable"]) assert.deepEqual(note({ ...liveOf("regenerate", [], failed(code)), request: message }), ["用「日常」重新回答", "知道了"]);
+    assert.deepEqual(note({ ...liveOf("regenerate", [], failed("generation_failed")), request: message }), ["知道了"]);
+    assert.deepEqual(note(liveOf("regenerate", [], failed("hard_budget_reached"))), ["用「日常」重新回答", "知道了"]);
+    assert.deepEqual(note(liveOf("continue", [], failed("hard_budget_reached"))), ["知道了"]);
+  });
+});
+
+test("出处的标题照服务端写的；这次看过的网页不写编号", () => {
+  const listed = (kind: string, label: string): ReplyBlock[] => [{ type: "text", text: "甲便宜。" }, { type: "sources", sources: [web], sources_kind: kind, sources_label: label }];
+  assert.match(words(listed("consulted", "这次看过的网页")), /这次看过的网页 甲的价格 a\.example$/);
+  assert.match(words(listed("cited", "引用的资料")), /引用的资料 1 甲的价格 a\.example$/);
+  const live = during("regenerate", [{ type: "sources", sources: [web], kind: "consulted", label: "这次看过的网页" }]);
+  assert.match(wordsOf(live), /这次看过的网页 甲的价格 a\.example$/);
 });

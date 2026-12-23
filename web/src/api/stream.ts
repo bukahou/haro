@@ -2,15 +2,15 @@
 // 重新回答和接着写最后一轮（POST …/turns/{seq}/regenerate、…/continue），响应都是 text/event-stream。浏览器的 EventSource 不能 POST、不能带令牌，所以用 fetch 读响应体，交给 eventsource-parser
 // 切成事件。令牌和刷新与别的接口同一套（request.ts）。
 //
-// 约定（契约 ChatEvent）：started → 按发生的顺序若干 text / tool_started / tool_finished / research / confirmation / change → sources → done 或 failed。
+// 约定（契约 ChatEvent）：started → 按发生的顺序若干 thinking / text / tool_started / tool_finished / research / confirmation / change → sources → done 或 failed。
 // 流没以 done / failed 收尾 = 失败（连接断了），由调用方当出错处理（服务端照样会答完、存好，重新读这条对话就能看到）。
 import { createParser } from "eventsource-parser";
 
 import { useSession } from "@/auth/session";
 
-import { knownBlocks } from "./blocks";
+import { streamBlocks } from "./blocks";
 import { apiBaseURL } from "./config";
-import type { ChatEvent, ConfirmationDecision, MessageSend, Problem, RegenerateTurn } from "./generated/model";
+import type { AnswerTier, ChatEvent, ConfirmationDecision, MessageSend, Problem, RegenerateTurn } from "./generated/model";
 import { ProblemError } from "./problem";
 import { interfaceLanguage, refreshTokens } from "./request";
 
@@ -49,7 +49,7 @@ async function problemFrom(response: Response): Promise<ProblemError | StreamCut
 
 const conversationPath = (conversationId: string) => `/api/v1/conversations/${encodeURIComponent(conversationId)}`;
 
-const blocksQuery = `?${new URLSearchParams(knownBlocks.map((block) => ["blocks", block])).toString()}`;
+const blocksQuery = `?${new URLSearchParams(streamBlocks.map((block) => ["blocks", block])).toString()}`;
 
 // sendMessageStream 发一句；decideStream 是在确认卡片上点了确认 / 取消。每收到一个事件调一次 onEvent；
 // 以 done / failed 收尾时正常返回；服务端说不行抛 ProblemError，连接断了（请求发出去了没有回答也算）抛 StreamCutError。
@@ -61,9 +61,9 @@ export function decideStream(conversationId: string, actionId: string, body: Con
   return readStream(`${conversationPath(conversationId)}/confirmations/${encodeURIComponent(actionId)}${blocksQuery}`, body, onEvent, signal);
 }
 
-// reviseStream 换最后一轮的回答：重新回答，或者接着写。
-export function reviseStream(conversationId: string, seq: number, how: "regenerate" | "continue", onEvent: (event: ChatEvent) => void, signal?: AbortSignal) {
-  return readStream(`${conversationPath(conversationId)}/turns/${seq}/${how}${blocksQuery}`, {}, onEvent, signal);
+// reviseStream 换最后一轮的回答：重新回答（写了 tier 的换那一档来答），或者接着写。
+export function reviseStream(conversationId: string, revision: { seq: number; kind: "regenerate" | "continue"; tier?: AnswerTier }, onEvent: (event: ChatEvent) => void, signal?: AbortSignal) {
+  return readStream(`${conversationPath(conversationId)}/turns/${revision.seq}/${revision.kind}${blocksQuery}`, revision.tier ? { tier: revision.tier } : {}, onEvent, signal);
 }
 
 async function readStream(
