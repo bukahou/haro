@@ -122,7 +122,7 @@ func TestAdminOverHTTP(t *testing.T) {
 	if status, _ := f.call(t, "PATCH", path, key, `{"monthly_cap":{"amount":"1000","currency":"JPY"}}`); status != 200 {
 		t.Fatal(status)
 	}
-	for _, unclear := range []string{`{}`, `{"clear_monthly_cap":false}`, `{"clear_monthly_cap":true,"monthly_cap":{"amount":"5","currency":"JPY"}}`} {
+	for _, unclear := range []string{`{}`, `{"monthly_caps":{"amount":"5000","currency":"JPY"}}`, `{"clear_monthly_cap":false}`, `{"clear_monthly_cap":true,"monthly_cap":{"amount":"5","currency":"JPY"}}`} {
 		if status, body := f.call(t, "PATCH", path, key, unclear); status != 400 {
 			t.Errorf("%s 说不清要做什么，应回 400：%d %v", unclear, status, body)
 		}

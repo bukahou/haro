@@ -42,7 +42,7 @@ func (r Receipt) HeldBecause(now time.Time) string {
 		return HeldRemarked
 	case draft.Unsure():
 		return HeldUnsure
-	case draft.SpentAt == nil || draft.SpentAt.After(now.Add(futureSlack)):
+	case draft.SpentAt == nil || draft.SpentAt.After(now.Add(futureSlack)) || draft.SpentAt.Before(now.Add(-oldestUnasked)):
 		return HeldTime
 	}
 	return ""

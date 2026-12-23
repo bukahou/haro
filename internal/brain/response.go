@@ -525,6 +525,16 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 				}
 			}
 		}
+		if errors.Is(err, ErrAnswerRefused) && ctx.Err() == nil && draft.text.Len() == 0 && len(calls) == 0 { // 多半是以前发的某张图：不去掉的话，之后每一句都答不了
+			if slimmed, pictures := withoutHistoryPictures(messages, turnStart); pictures > 0 {
+				s.logger.Warn("模型拒绝回答：去掉以前的图再问一次", "history_pictures", pictures)
+				request.Messages, accepted = slimmed, false
+				if err = receive(request); accepted {
+					messages = slimmed
+					s.currentConversation().withholdPictures()
+				}
+			}
+		}
 		if err != nil {
 			recordSpanError(span, err)
 			return usage.add(roundUsage), err

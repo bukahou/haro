@@ -17,6 +17,7 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/conversationstore"
+	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/realtimeproto"
 )
 
@@ -269,6 +270,51 @@ func TestRejectedPicturesDoNotPoisonTheConversation(t *testing.T) {
 	run(brain.TextInput{Text: "第三句"}, brain.TextInput{Text: "第四句"})
 	if got := picturesIn(model.LastRequest()); model.rejected != 1 || !slices.Equal(got, []string{"第二句｜图c"}) {
 		t.Errorf("之后：拒收 %d 次，带的图 %q", model.rejected, got)
+	}
+}
+
+// refusesPictureModel 是看到某张图就由安全审核拒答的模型。
+type refusesPictureModel struct {
+	*braintest.Model
+	picture string
+	refused int
+}
+
+func (m *refusesPictureModel) StreamReply(ctx context.Context, request brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
+	for _, message := range request.Messages {
+		for _, image := range message.Images {
+			if string(image) == m.picture {
+				m.refused++
+				return func(yield func(brain.ReplyDelta, error) bool) {
+					yield(brain.ReplyDelta{}, &llm.RefusalError{Category: "x"})
+				}
+			}
+		}
+	}
+	return m.Model.StreamReply(ctx, request)
+}
+
+// 发了一张模型拒答的图：那一句拒答；之后没带图的，去掉以前的图再问一次就答得了，也不再带它们。这一句自己的图引起的不去掉。
+func TestRefusedPictureDoesNotPoisonTheConversation(t *testing.T) {
+	shelf := pictureShelf{}
+	book := pictureBook(t, openTestConversations(t), shelf)
+	bad := shelf.sent("bad")
+	model := &refusesPictureModel{picture: string(shelf["bad"]), Model: braintest.NewModel(t, braintest.Say("好。"), braintest.Say("好。"))}
+	for i, step := range []struct {
+		input             brain.TextInput
+		refused, answered int // 到这一句为止一共拒答几次、答了几次
+	}{
+		{brain.TextInput{Text: "第一句", Pictures: bad}, 1, 0},
+		{brain.TextInput{Text: "第二句"}, 2, 1},
+		{brain.TextInput{Text: "第三句"}, 2, 2},
+	} {
+		step.input.Person, step.input.Language = "主人", "zh"
+		session := newTextSession(t, book, model, "t1", nil, nil)
+		textInput(t, session, step.input)
+		_ = session.Close()
+		if answered := len(model.Requests()); model.refused != step.refused || answered != step.answered {
+			t.Errorf("第 %d 句以后：拒答 %d 次、答了 %d 次", i+1, model.refused, answered)
+		}
 	}
 }
 

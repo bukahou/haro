@@ -62,3 +62,14 @@ func withoutOutsideTools(specs []ToolSpec) ([]ToolSpec, int) {
 func refusedByService(err error) bool {
 	return errors.Is(err, ErrRequestRejected) || errors.Is(err, ErrModelRefused)
 }
+
+// withoutHistoryPictures 去掉 historyEnd 之前的图（这一轮的留着），返回去掉了几张；原来的不改。
+func withoutHistoryPictures(messages []ChatMessage, historyEnd int) (slimmed []ChatMessage, pictures int) {
+	slimmed = slices.Clone(messages)
+	for i := range historyEnd {
+		if n := len(slimmed[i].Images); n > 0 {
+			slimmed[i], pictures = withoutPictures(slimmed[i]), pictures+n
+		}
+	}
+	return slimmed, pictures
+}

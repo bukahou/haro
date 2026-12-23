@@ -207,8 +207,16 @@ func returnReceipt(ctx context.Context, tx *sql.Tx, fallback Receipt, expenseID 
 // refileReceipt 找回撤销了的入账：小票再标成已入账（图已经由账目那边写回去了）。小票在这期间动过的（imagesAvailable 先核对过）报 ErrChanged。
 func refileReceipt(ctx context.Context, tx *sql.Tx, receipt Receipt, at time.Time) error {
 	err := oneReceipt(tx.ExecContext(ctx, `UPDATE receipts SET status = ?, expense_id = ?, filed_by = ?, merged = ?, change_id = ?, updated_at = ?
-		WHERE id = ? AND status = ?`, StatusConfirmed, receipt.ExpenseID, receipt.FiledBy, receipt.Merged, receipt.ChangeID, at.Unix(), receipt.ID, StatusReady))
+		WHERE id = ? AND (status = ? OR status = ? AND expense_id = ?)`, StatusConfirmed, receipt.ExpenseID, receipt.FiledBy, receipt.Merged, receipt.ChangeID,
+		at.Unix(), receipt.ID, StatusReady, StatusConfirmed, receipt.ExpenseID)) // 旧版撤销时只删账目，小票还标着入的是这笔
 	if errors.Is(err, ErrState) {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM receipts WHERE id = ?)`, receipt.ID).Scan(&exists); err != nil {
+			return fmt.Errorf("查小票还在不在: %w", err)
+		}
+		if !exists { // 旧版撤销的，小票的记录满 30 天清掉了：图还在账目这边，只找回账目
+			return nil
+		}
 		return changes.ErrChanged
 	}
 	if err != nil {

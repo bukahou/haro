@@ -135,6 +135,8 @@ func (d Draft) addUp() (result, reason string) {
 	switch {
 	case !ok:
 		return ReconciledUnverifiable, UnverifiableItems
+	case sum == read.total && read.excluded && !read.hasTax: // 明细不含税，合计却和明细一样：税没读到，或者把小计当成了合计
+		return ReconciledUnverifiable, UnverifiableTax
 	case sum == read.total, !read.included && read.hasTax && sum.Micros+read.tax.Micros == read.total.Micros:
 		return ReconciledMatched, ""
 	}

@@ -44,6 +44,9 @@ var ErrRequestRejected = errors.New("模型服务不收这次请求")
 // ErrModelRefused 表示模型服务明说这个账户、这套设置用不了（欠费、没有这个模型，errors.Is 判断）：和说了什么无关，要改账户或配置。
 var ErrModelRefused = errors.New("模型服务不给用（账户或设置的问题）")
 
+// ErrAnswerRefused 表示模型的安全审核不回答这次请求（errors.Is 判断）：和请求里的内容有关，去掉引起的那一样就能答。
+var ErrAnswerRefused = errors.New("模型拒绝回答")
+
 // ErrModelUnavailable 表示连不上模型服务（网络不通、等不到回答、认证失败、限流、服务端出错或过载）：
 // 不是请求本身有问题，过一会儿再试可能就好了。适配层把厂商的错误标成它（errors.Is 判断）；
 // 大脑据此进入最低能力：不调用模型，念「连不上」和现在的时间（第 7 段）。

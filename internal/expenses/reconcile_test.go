@@ -114,19 +114,20 @@ func TestReconciliation(t *testing.T) {
 		draft          Draft
 		result, reason string
 	}{
-		"外税":           {lopia(), ReconciledMatched, ""},
-		"内税":           {Draft{Currency: "JPY", Tax: "80", Total: "1080", ItemsIncludeTax: &yes, Items: line("1100", "-20")}, ReconciledMatched, ""},
-		"看不出，加上税正好":    {Draft{Currency: "JPY", Tax: "80", Total: "1080", Items: line("1000")}, ReconciledMatched, ""},
-		"外税、没写税、正好是合计": {Draft{Currency: "JPY", Total: "1000", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledMatched, ""},
-		"差 1 块":        {Draft{Currency: "JPY", Total: "1081", ItemsIncludeTax: &yes, Items: line("1080")}, ReconciledMismatched, ""},
-		"小计对上、合计不一样":   {Draft{Currency: "JPY", Subtotal: "1000", Total: "1100", ItemsIncludeTax: &yes, Items: line("1000")}, ReconciledMismatched, ""},
-		"没有合计":         {Draft{Currency: "JPY", Subtotal: "1000", Items: line("1000")}, ReconciledUnverifiable, UnverifiableTotal},
-		"刷卡单，没有明细":     {Draft{Currency: "JPY", Total: "1000"}, ReconciledUnverifiable, UnverifiableItems},
-		"有一行没读出来":      {Draft{Currency: "JPY", Total: "1000", Items: line("500", "")}, ReconciledUnverifiable, UnverifiableItems},
-		"外税、没读到税":      {Draft{Currency: "JPY", Total: "1080", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledUnverifiable, UnverifiableTax},
-		"外税、小计对上、没读到税": {Draft{Currency: "JPY", Subtotal: "1000", Total: "1080", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledUnverifiable, UnverifiableTax},
-		"币种读不出来":       {Draft{Currency: "?", Total: "1000", Items: line("1000")}, ReconciledUnverifiable, UnverifiableCurrency},
-		"有小数的币种":       {Draft{Currency: "USD", Tax: "0.99", Total: "12.34", ItemsIncludeTax: &no, Items: line("11.35")}, ReconciledMatched, ""},
+		"外税":        {lopia(), ReconciledMatched, ""},
+		"内税":        {Draft{Currency: "JPY", Tax: "80", Total: "1080", ItemsIncludeTax: &yes, Items: line("1100", "-20")}, ReconciledMatched, ""},
+		"看不出，加上税正好": {Draft{Currency: "JPY", Tax: "80", Total: "1080", Items: line("1000")}, ReconciledMatched, ""},
+		"外税、没读到税、正好是合计": {Draft{Currency: "JPY", Total: "1000", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledUnverifiable, UnverifiableTax},
+		"外税、写着免税":       {Draft{Currency: "JPY", Tax: "0", Total: "1000", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledMatched, ""},
+		"差 1 块":         {Draft{Currency: "JPY", Total: "1081", ItemsIncludeTax: &yes, Items: line("1080")}, ReconciledMismatched, ""},
+		"小计对上、合计不一样":    {Draft{Currency: "JPY", Subtotal: "1000", Total: "1100", ItemsIncludeTax: &yes, Items: line("1000")}, ReconciledMismatched, ""},
+		"没有合计":          {Draft{Currency: "JPY", Subtotal: "1000", Items: line("1000")}, ReconciledUnverifiable, UnverifiableTotal},
+		"刷卡单，没有明细":      {Draft{Currency: "JPY", Total: "1000"}, ReconciledUnverifiable, UnverifiableItems},
+		"有一行没读出来":       {Draft{Currency: "JPY", Total: "1000", Items: line("500", "")}, ReconciledUnverifiable, UnverifiableItems},
+		"外税、没读到税":       {Draft{Currency: "JPY", Total: "1080", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledUnverifiable, UnverifiableTax},
+		"外税、小计对上、没读到税":  {Draft{Currency: "JPY", Subtotal: "1000", Total: "1080", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledUnverifiable, UnverifiableTax},
+		"币种读不出来":        {Draft{Currency: "?", Total: "1000", Items: line("1000")}, ReconciledUnverifiable, UnverifiableCurrency},
+		"有小数的币种":        {Draft{Currency: "USD", Tax: "0.99", Total: "12.34", ItemsIncludeTax: &no, Items: line("11.35")}, ReconciledMatched, ""},
 	} {
 		if result, reason := reconcile(c.draft).Reconciliation(); result != c.result || reason != c.reason {
 			t.Errorf("%s：%s %s，应为 %s %s", name, result, reason, c.result, c.reason)

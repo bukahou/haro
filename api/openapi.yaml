@@ -3785,6 +3785,7 @@ components:
       type: object
       description: 定这个账号的月上限（monthly_cap），或者去掉单独定的（clear_monthly_cap 写 true）；要写一个，两个都写回 400
       minProperties: 1
+      additionalProperties: false # 写错字段名时回 400，不能当成「去掉单独定的」
       properties:
         monthly_cap:
           description: |

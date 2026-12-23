@@ -284,6 +284,9 @@ func (e *RefusalError) Error() string {
 func (e *RefusalError) LogSafe() string { return fmt.Sprintf("模型拒绝回答（%s）", e.Category) }
 
 // Phrase 见 brain.SpokenError。
+// Is 让 errors.Is(err, brain.ErrAnswerRefused) 认得它。
+func (e *RefusalError) Is(target error) bool { return target == brain.ErrAnswerRefused }
+
 func (e *RefusalError) Phrase() (string, map[string]string) { return brain.PhraseRefused, nil }
 
 // StreamReply 流式产出文字；工具调用、用量和停下的原因在流结束时一次性产出（与 OpenAIChatModel 相同）。

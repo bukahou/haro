@@ -121,6 +121,22 @@ func TestReceiptsInConversation(t *testing.T) {
 		back["reconciliation"].(map[string]any)["result"] != "matched" {
 		t.Errorf("撤销以后：%s", mustJSON(back))
 	}
+
+	// 照说明里写好的样子确认、再撤销：说明里已经有的提醒不再接一遍
+	note := back["draft"].(map[string]any)["note"]
+	status, confirmed := f.owner(t, "POST", "/api/v1/receipts/"+first+"/confirm", mustJSON(map[string]any{"merchant": "麺屋", "spent_at": "2026-11-27T03:30:00Z",
+		"currency": "JPY", "total": "1200", "category": "dining", "note": note, "items": []any{}}))
+	if status != 201 || confirmed["note"] != note {
+		t.Fatalf("确认：%d %v", status, confirmed)
+	}
+	_, confirmedReceipt := f.owner(t, "GET", "/api/v1/receipts/"+first, "")
+	undo := confirmedReceipt["filing"].(map[string]any)["change"].(map[string]any)["change_id"].(string)
+	if status, body := f.owner(t, "POST", "/api/v1/changes/"+undo+"/undo", ""); status != 200 {
+		t.Fatalf("再撤销：%d %v", status, body)
+	}
+	if _, again := f.owner(t, "GET", "/api/v1/receipts/"+first, ""); strings.Count(again["draft"].(map[string]any)["note"].(string), "第一次用") != 1 {
+		t.Errorf("提醒写了两遍：%q", again["draft"].(map[string]any)["note"])
+	}
 	if status, _ := f.owner(t, "DELETE", "/api/v1/receipts/"+first, ""); status != 204 {
 		t.Fatal(status)
 	}

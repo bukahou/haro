@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -41,6 +42,44 @@ func TestNormalize(t *testing.T) {
 	}
 	if _, err := Normalize([]byte("不是图片")); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("解不开：%v", err)
+	}
+}
+
+// 手机原图：缩小时另占的内存不能随原图的高涨上去（服务端的容器只有 512 MiB，直接细缩一张 2400 万像素的要两百多兆）；内容和直接缩的一样。
+func TestNormalizeLargePhotoStaysSmallInMemory(t *testing.T) {
+	photo := image.NewYCbCr(image.Rect(0, 0, 5713, 4285), image.YCbCrSubsampleRatio420) // 单数：缩一半时多出来的一行一列不能挤歪
+	for y := range 4285 {
+		for x := range 5713 {
+			photo.Y[y*photo.YStride+x] = byte(x * 255 / 5713)
+		}
+	}
+	for i := range photo.Cb {
+		photo.Cb[i], photo.Cr[i] = 128, 128
+	}
+	var data bytes.Buffer
+	if err := jpeg.Encode(&data, photo, nil); err != nil {
+		t.Fatal(err)
+	}
+	photo = nil
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	picture, err := Normalize(data.Bytes())
+	runtime.ReadMemStats(&after)
+	if err != nil || picture.Width != MaxSide || picture.Height != MaxSide*4284/5712 {
+		t.Fatalf("%dx%d %v", picture.Width, picture.Height, err)
+	}
+	if used := (after.TotalAlloc - before.TotalAlloc) >> 20; used > 200 {
+		t.Errorf("整理一张一共要了 %d MiB", used)
+	}
+	small, err := jpeg.Decode(bytes.NewReader(picture.JPEG))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []int{10, 400, 800, 1200, 1550} { // 从左到右由黑到白
+		want := x * 255 / picture.Width
+		if got, _, _, _ := small.At(x, picture.Height/2).RGBA(); int(got>>8) < want-4 || int(got>>8) > want+4 {
+			t.Errorf("第 %d 列的亮度是 %d，应接近 %d", x, got>>8, want)
+		}
 	}
 }
 

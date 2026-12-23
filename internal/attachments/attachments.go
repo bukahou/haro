@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,8 @@ const (
 	// maxDecodedBytes 是解码时最多占多少内存：同样的像素数，每个像素占的字节能差十几倍（16 位的 PNG 是 8 字节，
 	// 渐进式的 JPEG 还要存下全部系数）。服务端的容器只有 512 MiB。
 	maxDecodedBytes = 240 << 20
+	// largePixels 以上的图，用完马上把内存还给系统：平常的截图、压过的图不到这么多，不值得每次都收
+	largePixels = 4_000_000
 )
 
 // decoding 让图片一张一张解码：几张大图同时解会叠加。
@@ -73,6 +76,15 @@ func Normalize(data []byte) (Picture, error) {
 	if err != nil {
 		return Picture{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
+	if config.Width*config.Height > largePixels {
+		defer debug.FreeOSMemory() // 下一张还等着（见 decoding）：这一张占的先还掉，不叠在一起
+	}
+	for longest := max(decoded.Bounds().Dx(), decoded.Bounds().Dy()); longest >= 2*MaxSide; longest /= 2 {
+		decoded = halved(decoded)
+	}
+	if config.Width*config.Height > largePixels {
+		debug.FreeOSMemory() // 解出来的原图用不着了
+	}
 	bounds := decoded.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
 	if longest := max(width, height); longest > MaxSide {
@@ -88,6 +100,17 @@ func Normalize(data []byte) (Picture, error) {
 	}
 	return Picture{JPEG: out.Bytes(), Width: decoded.Bounds().Dx(), Height: decoded.Bounds().Dy(), TakenAt: metadata.takenAt,
 		MetadataErr: metadataErr}, nil
+}
+
+// halved 是缩小一半的图：每四个像素取平均（正好一半时 ApproxBiLinear 就是这样算的），不用另占内存。大图先这样缩到差不多再细缩：
+// 直接细缩的话，临时占的是「缩好的宽 × 原图的高 × 32 字节」，4800 万像素要三百兆。
+func halved(source image.Image) image.Image {
+	bounds := source.Bounds()
+	width, height := max(1, bounds.Dx()/2), max(1, bounds.Dy()/2)
+	small := image.NewRGBA(image.Rect(0, 0, width, height))
+	even := image.Rect(bounds.Min.X, bounds.Min.Y, bounds.Min.X+min(2*width, bounds.Dx()), bounds.Min.Y+min(2*height, bounds.Dy()))
+	draw.ApproxBiLinear.Scale(small, small.Bounds(), source, even, draw.Src, nil)
+	return small
 }
 
 // Files 是存图片的目录（只有自己能读）。

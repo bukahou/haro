@@ -141,6 +141,7 @@ func TestWhatIsLeftToTheOwner(t *testing.T) {
 		"没有店名":     func(d *Draft) { d.Merchant = " " },
 		"没有时间":     func(d *Draft) { d.SpentAt = nil },
 		"时间在以后":    func(d *Draft) { d.SpentAt = new(d.SpentAt.AddDate(0, 0, 3)) },
+		"时间早得不像":   func(d *Draft) { d.SpentAt = new(d.SpentAt.AddDate(-18, 0, 0)) },
 		"时间拿不准":    func(d *Draft) { d.Uncertain = []string{"spent_at"} },
 		"一行拿不准":    func(d *Draft) { d.Items[1].Uncertain = []string{"name"} },
 		"要主人留意":    func(d *Draft) { d.Remarks = []string{"一张图里有两笔"} },
@@ -474,6 +475,32 @@ func TestReturnWhenTheReceiptRecordIsGone(t *testing.T) {
 	}
 	if expense := must[Expense](t)(l.Expense(t.Context(), "主人", said.ID)); expense.Merchant != "午饭" || len(expense.Images) != 0 {
 		t.Errorf("拆开以后的账：%+v", expense)
+	}
+}
+
+// 旧版撤销入账只删账目，小票还标着已入账（满 30 天就清掉记录）：升上来以后照样能找回，图留在账上。
+func TestRedoWhatTheOldVersionUndid(t *testing.T) {
+	for name, pruned := range map[string]bool{"小票还标着已入账": false, "小票的记录清掉了": true} {
+		l, _ := filingLedger(t, clearDraft(), none)
+		receipt := handIn(t, l.Service, images(t, 2), Hint{})
+		filed := waitParsed(t, l.Service, "主人", receipt.ID)
+		must[changes.Change](t)(l.log.Undo(t.Context(), viewer("主人"), filed.ChangeID))
+		if pruned {
+			if _, err := l.store.db.Exec(`DELETE FROM receipts`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		must[changes.Change](t)(l.RedoChange(t.Context(), "主人", filed.ChangeID))
+		if back := must[Expense](t)(l.Expense(t.Context(), "主人", filed.ExpenseID)); !slices.Equal(back.Images, receipt.Images) {
+			t.Errorf("%s：找回的账 %+v", name, back)
+		}
+		l.now = l.now.Add(31 * 24 * time.Hour)
+		l.prune(t)
+		for _, id := range receipt.Images {
+			if _, err := l.images.Read(id); err != nil {
+				t.Errorf("%s：找回来的，图不该到期清掉：%v", name, err)
+			}
+		}
 	}
 }
 

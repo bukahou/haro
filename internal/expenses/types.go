@@ -43,7 +43,9 @@ const (
 	matchTimeout = 30 * time.Second // 让模型认一次最多等多久
 	// futureSlack：读出来的消费时间比现在晚这么多，一定是读错了（留出时区和两边钟表的差）
 	futureSlack = 24 * time.Hour
-	MaxPending  = 10 // 一个人同时在解析的小票最多几张
+	// oldestUnasked：比这更早的消费不直接入账（多半是年份读错了，入了账在月账里看不到），留给主人看
+	oldestUnasked = 366 * 24 * time.Hour
+	MaxPending    = 10 // 一个人同时在解析的小票最多几张
 	// MaxImages：一笔最多几张图（一张长小票分几段拍、小票加刷卡单、订单页……）。模型一次看的图越多越慢越贵；
 	// App 经 client-config 拿到它。来历：用户 2026-11-29「照推荐」（5 张）
 	MaxImages    = 5

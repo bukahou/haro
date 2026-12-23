@@ -3,6 +3,7 @@ package appserver
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -195,6 +196,9 @@ func (s *Server) draftNote(ctx context.Context, receipt expenses.Receipt) string
 	}
 	for _, remark := range s.draftRemarks(ctx, receipt) {
 		line := s.texts.say(languageFrom(ctx), "receipt_remark.line", map[string]string{"text": remark})
+		if slices.Contains(strings.Split(note, "\n"), line) { // 确认过又撤销的：那时交回的说明里已经有了
+			continue
+		}
 		if note != "" {
 			line = "\n" + line
 		}

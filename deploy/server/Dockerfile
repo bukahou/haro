@@ -64,8 +64,10 @@ COPY --from=models asr/silero_vad.onnx ${HARO_VAD_MODEL}
 COPY --from=models asr/smart-turn-v3.2-cpu.onnx ${HARO_TURN_MODEL}
 COPY --from=models speaker/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx ${HARO_SPEAKER_MODEL}
 
+# GOMEMLIMIT：Go 用到这么多就抓紧回收（不是硬上限），按容器限 512 MiB 定；给的内存多就在部署里改大。
 # 镜像内部的路径（和镜像一起变）；环境相关的配置（TTS 地址、大模型、性格目录……）由 K8s ConfigMap 给
 ENV LD_LIBRARY_PATH=/opt/haro/lib \
+    GOMEMLIMIT=350MiB \
     HARO_SERVER_LISTEN=0.0.0.0:59130 \
     HARO_ASR_LISTEN=127.0.0.1:59126 \
     HARO_ASR_URL=http://127.0.0.1:59126 \
