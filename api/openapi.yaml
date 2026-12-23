@@ -1281,7 +1281,7 @@ paths:
           required: false
           description: |
             日程和提醒（kind = event）总是给；别的类别写明才给（可以重复，例如 `include=todo`，值见 PhoneAlertKind）。不认识的值忽略，不回 400。
-            - `todo`：要办的到期那天催的那几次（几点催见 ClientConfig.todos.nag_times）；有钟点、早于那天第一次催的，前一天最后一次先说。几件并成
+            - `todo`：要办的到期那天催的那几次（几点催见 ClientConfig.todos.nag_times）；有钟点、不晚于那天第一次催的，前一天最后一次先说。几件并成
               一条；没有要说的就没有。重复的还没打勾的，以后每次轮到的那天都有。按现在的情况算：打了勾、改了期限以后要重新取一遍，不然到时候响的是旧的
           style: form
           explode: true
@@ -3432,13 +3432,13 @@ components:
         nag_times:
           type: array
           description: |
-            到期那天还没办的，几点说一声（HH:MM，按 time_zone），早的在前；空 = 不催。落在安静时段的已经挪好了。有钟点、早于第一个的，前一天最后一个先说
+            到期那天还没办的，几点说一声（HH:MM，按 time_zone），早的在前；空 = 不催。落在安静时段的已经挪好了。有钟点、不晚于第一个的，前一天最后一个先说
           items:
             type: string
         nag_note:
           type: string
           nullable: true
-          description: 写好的一句（例如「到期那天 09:00、20:00 还没办，会提醒你；早于 09:00 到期的，前一天 20:00 先提醒」）；不催的是 null
+          description: 写好的一句（例如「到期那天 09:00、20:00 还没办，会提醒你；09:00 或更早到期的，前一天 20:00 先提醒」）；不催的是 null
     CalendarDefaults:
       type: object
       required: [timed_alerts, all_day_alerts, short_notice_seconds, short_notice_alerts]

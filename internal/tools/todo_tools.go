@@ -162,8 +162,8 @@ func nagNoteFor(clocks []time.Duration) string {
 		times = append(times, fmt.Sprintf("%02d:%02d", int(clock.Hours()), int(clock.Minutes())%60))
 	}
 	first, last := times[0], times[len(times)-1]
-	return "到期那天 " + strings.Join(times, "、") + " 还没办，你会自己提醒他（早于 " + first + " 到期的，前一天 " + last + " 先说），不用再定提醒；" +
-		"前一天 " + last + " 以后才记下、第二天 " + first + " 以前就到期的赶不上，问他要不要另定一个提醒。"
+	return "到期那天 " + strings.Join(times, "、") + " 还没办，你会自己提醒他（" + first + " 或更早到期的，前一天 " + last + " 先说），不用再定提醒；" +
+		"前一天 " + last + " 以后才记下、第二天 " + first + " 或更早就到期的赶不上，问他要不要另定一个提醒。"
 }
 
 var errNoTodoIDs = brain.InvalidArguments(errors.New("ids 不能为空：要说清楚是哪几件"))
@@ -262,7 +262,7 @@ func deadlineOf(text string) (todos.Deadline, error) {
 type addTodoInput struct {
 	Title string `json:"title" jsonschema:"要办什么：简短，用主人说话的语言"`
 	Notes string `json:"notes,omitempty" jsonschema:"备注（主人说了要记的细节）"`
-	Due   string `json:"due,omitempty" jsonschema:"期限（主人说了才填）：日期 YYYY-MM-DD，说了几点前的用 RFC 3339、带时区偏移"`
+	Due   string `json:"due,omitempty" jsonschema:"期限（主人说了才填）：日期 YYYY-MM-DD，说了几点前的用 RFC 3339、带时区偏移；「今晚 12 点前」这样到一天结束为止的写那天的 23:59，不写第二天 0 点"`
 	RRule string `json:"rrule,omitempty" jsonschema:"重复的：RFC 5545 一行（例如 FREQ=WEEKLY;BYDAY=MO；每月最后一天用 BYMONTHDAY=-1），due 填这一次"`
 }
 

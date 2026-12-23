@@ -37,7 +37,7 @@ func saidAt(t *testing.T, s *Service, hand *clock, when time.Time) string {
 	return home
 }
 
-// 有钟点、早于那天第一次催的：等到那时已经过了点，前一天最后一次先说；那天还没办的照样催。
+// 有钟点、不晚于那天第一次催的：等到那时已经来不及，前一天最后一次先说；那天还没办的照样催。
 func TestEarlyDeadlineIsSaidTheEveningBefore(t *testing.T) {
 	type said map[time.Time]string
 	on := func(d, hour int) time.Time { return at(tokyo, 2026, 12, d, hour, 0) }
@@ -60,7 +60,8 @@ func TestEarlyDeadlineIsSaidTheEveningBefore(t *testing.T) {
 			on(23, 9): "交表（08:00 前），今天到期，还没办。", on(23, 20): "交表（08:00 前），今天到期，还没办。", on(24, 9): ""}},
 		{"0 点整：今晚 12 点", []item{{"还车", At(on(24, 0)), ""}}, nil, said{on(23, 9): "", on(23, 20): "别忘了：还车（今晚 12 点前）。"}},
 		{"0 点过一分", []item{{"还车", At(at(tokyo, 2026, 12, 24, 0, 1)), ""}}, nil, said{on(23, 20): "别忘了：还车（明天 00:01 前）。"}},
-		{"正好是第一次催的时候：不算早于", []item{{"交表", At(on(23, 9)), ""}}, nil, said{on(22, 20): "", on(23, 9): "今天要办一件事：交表（09:00 前）。"}},
+		{"正好是第一次催的时候：那时才说也晚了", []item{{"交表", At(on(23, 9)), ""}}, nil, said{on(22, 20): "别忘了：交表（明天 09:00 前）。", on(23, 9): "今天要办一件事：交表（09:00 前）。"}},
+		{"第一次催以后一分钟的不提前", []item{{"交表", At(at(tokyo, 2026, 12, 23, 9, 1)), ""}}, nil, said{on(22, 20): "", on(23, 9): "今天要办一件事：交表（09:01 前）。"}},
 		{"只有日期的不提前", []item{{"交电费", OnDate(day(2026, 12, 23)), ""}}, nil, said{on(22, 20): "", on(23, 9): "今天要办一件事：交电费。"}},
 		{"和今天没办的一起说", []item{{"买菜", OnDate(day(2026, 12, 22)), ""}, {"交表", At(on(23, 8)), ""}, {"还车", At(on(23, 0)), ""}}, nil,
 			said{on(22, 9): "今天要办一件事：买菜。", on(22, 20): "买菜，今天到期，还没办。别忘了：还车（今晚 12 点前）、交表（明天 08:00 前）。",

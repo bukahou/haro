@@ -12,7 +12,7 @@ import (
 )
 
 // 催：到期那天按配置的几个时刻各说一次，几件并成一句；过了那天不再说。早上（那天的第一次）说今天要办的，之后说还没办的。
-// 期限早于那天第一次催的，等到那时已经过了点：前一天的最后一次先说。说哪几件只在 nagsAt 挑，终端和手机的通知共用。
+// 期限不晚于那天第一次催的，等到那时已经来不及：前一天的最后一次先说。说哪几件只在 nagsAt 挑，终端和手机的通知共用。
 // 怎么说出来、说不出来怎么办在 internal/reminders 的调度里（reminders.Nags）。
 
 const (
@@ -88,7 +88,7 @@ func (s *Service) DueNags(ctx context.Context, now time.Time) ([]reminders.Nag, 
 // nagList 是一次催要说的几件，各自先到期的在前。
 type nagList struct {
 	today []Todo // 今天到期、还没办的
-	early []Todo // 明天到期、早于明天第一次催的：今天最后一次先说
+	early []Todo // 明天到期、不晚于明天第一次催的：今天最后一次先说
 }
 
 func (l nagList) empty() bool { return len(l.today)+len(l.early) == 0 }
@@ -114,7 +114,7 @@ func (s *Service) nagsAt(open []Todo, at, now time.Time) nagList {
 		if first.IsZero() {
 			continue
 		}
-		if todo = s.asOf(todo, starts); todo.StandingAt(starts, s.location) == StandingToday && !todo.Due.DateOnly && todo.Due.At.Before(first) {
+		if todo = s.asOf(todo, starts); todo.StandingAt(starts, s.location) == StandingToday && !todo.Due.DateOnly && !todo.Due.At.After(first) {
 			list.early = append(list.early, todo)
 		}
 	}

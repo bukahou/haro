@@ -184,7 +184,7 @@ func TestTodoChangesAreDescribedWhenAsked(t *testing.T) {
 // 会不会自己提醒、什么时候写在加的说明里，钟点照配置：关掉催的时候不说；一早就到期、晚上才记下的赶不上也写明。
 func TestAddTodoSaysWhetherItNags(t *testing.T) {
 	for want, clocks := range map[string][]time.Duration{
-		"到期那天 07:30、12:00、21:00 还没办，你会自己提醒他（早于 07:30 到期的，前一天 21:00 先说），不用再定提醒；前一天 21:00 以后才记下、第二天 07:30 以前就到期的赶不上": {
+		"到期那天 07:30、12:00、21:00 还没办，你会自己提醒他（07:30 或更早到期的，前一天 21:00 先说），不用再定提醒；前一天 21:00 以后才记下、第二天 07:30 或更早就到期的赶不上": {
 			7*time.Hour + 30*time.Minute, 12 * time.Hour, 21 * time.Hour},
 		"": nil,
 	} {
