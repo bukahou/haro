@@ -377,13 +377,15 @@ func TestInterruptedImportantReminder(t *testing.T) {
 		t.Errorf("说完整以后：%+v %q", again, f.note())
 	}
 
-	f = newFamily(t, t.TempDir(), noon)
-	device = f.connect(voice{}, false)
-	device.barged.Store(true)
-	device.speaks = func() { f.reach.Spoke("主人") }
-	f.pills()
-	f.told()
-	f.answered("打断着说话的")
+	for _, early := range []bool{false, true} { // 认出是谁，在记下「在等他应」之后、之前
+		f = newFamily(t, t.TempDir(), noon)
+		device = f.connect(voice{}, false)
+		device.barged.Store(true)
+		device.speaks, device.early = func() { f.reach.Spoke("主人") }, early
+		f.pills()
+		f.told()
+		f.answered("打断着说话的")
+	}
 }
 
 // note 是主对话里唯一那一轮的系统附注。

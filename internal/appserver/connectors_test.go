@@ -27,7 +27,8 @@ type fakeConnectors struct {
 func (f *fakeConnectors) List(_ context.Context, person string) ([]connectors.Connector, error) {
 	f.person = person
 	return []connectors.Connector{{ID: "c1", Preset: "gmail", Name: "谷歌邮箱", URL: "https://mail.example/mcp", Status: connectors.StatusConnected,
-		CreatedAt: time.Unix(1, 0).UTC(), Tools: []connectors.Tool{{Name: "search_threads", Description: "Search", ReadOnly: true, Enabled: true}}},
+		CreatedAt: time.Unix(1, 0).UTC(), LastUsedAt: time.Unix(1_800_000_000, 0).UTC(), LastUsed: "search_threads",
+		Tools: []connectors.Tool{{Name: "search_threads", Title: "找邮件", Description: "Search", ReadOnly: true, Enabled: true}}},
 		{ID: "c9", Name: "wiki", URL: "https://wiki.example/mcp", Status: connectors.StatusExpired, CreatedAt: time.Unix(1, 0).UTC(), Unlisted: 30, Tools: []connectors.Tool{
 			{Name: "odd", ReadOnly: true, Enabled: true, Issue: connectors.IssueParameters},
 			{Name: "long", ReadOnly: true, Enabled: true, Changes: []connectors.ToolChange{connectors.ChangeDescriptionCut, connectors.ChangeParameters}}}}}, nil
@@ -117,6 +118,17 @@ func TestConnectorEndpoints(t *testing.T) {
 	status, body = f.call(t, "POST", "/api/v1/connectors", f.adminKey.AccessToken, `{"url":"https://a.example/mcp","client":"web"}`)
 	if status != 201 || body["authorize_url"] != "https://auth.example/authorize?state=x" || fake.input.Client != connectors.ClientWeb {
 		t.Errorf("添加：%d %v %+v", status, body, fake.input)
+	}
+	if working["last_used_at"] != "2027-01-15T08:00:00Z" || working["last_used_tool"] != "找邮件" || broken["last_used_at"] != nil || broken["last_used_tool"] != nil {
+		t.Errorf("上次用：%v %v；没用过的：%v", working["last_used_at"], working["last_used_tool"], broken["last_used_at"])
+	}
+	fake.addErr = connectors.ErrFull
+	if status, body := f.call(t, "POST", "/api/v1/connectors", f.adminKey.AccessToken, `{"url":"https://a.example/mcp","client":"app"}`, "Accept-Language", "zh"); status != 409 ||
+		!strings.Contains(fmt.Sprint(body["detail"]), "最多接 10 个") {
+		t.Errorf("接满了：%d %v", status, body)
+	}
+	if _, config := f.call(t, "GET", "/api/v1/client-config", "", ""); config["limits"].(map[string]any)["connectors_max"] != 10.0 {
+		t.Errorf("上限：%v", config["limits"])
 	}
 	fake.addErr = connectors.ErrUnsupported
 	if status, body := f.call(t, "POST", "/api/v1/connectors", f.adminKey.AccessToken, `{"url":"https://a.example/mcp","client":"app"}`); status != 422 ||

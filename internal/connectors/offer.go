@@ -223,6 +223,9 @@ func (s *Service) CallFor(ctx context.Context, person string, call brain.ToolCal
 			s.logger.Error("记下发给服务的网站出错", "connector", connector.ID, "err", err)
 		}
 	}
+	if err := s.store.used(ctx, connector.ID, entry.tool.Name, s.now()); err != nil {
+		s.logger.Warn("没记下上次用连接器的时间", "connector", connector.ID, "err", err)
+	}
 	text, err := connection.Call(ctx, entry.tool.Name, arguments, !entry.spec.RequiresConfirmation, nil)
 	if err != nil {
 		return "", s.callFailure(ctx, connector, err)

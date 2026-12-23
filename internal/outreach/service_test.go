@@ -110,7 +110,8 @@ type terminal struct {
 	chimes  atomic.Int32
 	cut     atomic.Bool // 说到一半（刚收到声音）就断开
 	barged  atomic.Bool // 刚开始播就被主人打断
-	speaks  func()      // 打断着说完话、认出是谁以后调用
+	speaks  func()      // 打断着说完话、认出是谁以后调用；early = 在终端报打断之前
+	early   bool
 	stopped chan struct{}
 }
 
@@ -140,9 +141,12 @@ func (h *home) connect(synth brain.SpeechSynthesizer, cut bool) *terminal {
 					}
 					_ = device.session.Send(context.Background(), realtimeproto.HaroPlaybackStarted{})
 					if device.barged.Load() {
+						if device.speaks != nil && device.early { // 播完、记下在等之前就认出来了
+							device.speaks()
+						}
 						_ = device.session.Send(context.Background(), realtimeproto.ConversationItemTruncate{AudioEndMs: 1})
 						time.Sleep(100 * time.Millisecond) // 主人在说话
-						if device.speaks != nil {
+						if device.speaks != nil && !device.early {
 							device.speaks()
 						}
 					}

@@ -211,6 +211,11 @@ func (s *Service) Add(ctx context.Context, person string, input AddInput) (Conne
 	case exists:
 		return Connector{}, "", ErrExists
 	}
+	if count, err := s.store.count(ctx, person); err != nil {
+		return Connector{}, "", err
+	} else if count >= MaxPerPerson { // 先看一眼：不用白连一次对方
+		return Connector{}, "", ErrFull
+	}
 	used, err := s.store.prefixes(ctx, person)
 	if err != nil {
 		return Connector{}, "", err

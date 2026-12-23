@@ -58,15 +58,15 @@ const (
 
 func (a authorization) required() bool { return a.Issuer != "" }
 
-const connectorColumns = `id, person, preset, name, prefix, url, status, auth, connected_at, created_at, updated_at, unlisted_tools`
+const connectorColumns = `id, person, preset, name, prefix, url, status, auth, connected_at, created_at, updated_at, unlisted_tools, last_used_at, last_used_tool`
 
 func scanConnector(row interface{ Scan(...any) error }) (Connector, error) {
 	var connector Connector
 	var auth string
-	var connected sql.NullInt64
+	var connected, used sql.NullInt64
 	var created, updated int64
 	if err := row.Scan(&connector.ID, &connector.Person, &connector.Preset, &connector.Name, &connector.prefix, &connector.URL,
-		&connector.Status, &auth, &connected, &created, &updated, &connector.Unlisted); err != nil {
+		&connector.Status, &auth, &connected, &created, &updated, &connector.Unlisted, &used, &connector.LastUsed); err != nil {
 		return Connector{}, err
 	}
 	if err := json.Unmarshal([]byte(auth), &connector.auth); err != nil {
@@ -75,22 +75,29 @@ func scanConnector(row interface{ Scan(...any) error }) (Connector, error) {
 	if connected.Valid {
 		connector.ConnectedAt = time.Unix(connected.Int64, 0).UTC()
 	}
+	if used.Valid {
+		connector.LastUsedAt = time.Unix(used.Int64, 0).UTC()
+	}
 	connector.CreatedAt, connector.UpdatedAt = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
 	return connector, nil
 }
 
+// insert 存一个新的；这个人已经有 MaxPerPerson 个了返回 ErrFull（数和存是一条语句：同时加几个也不会超）。
 func (s *store) insert(ctx context.Context, connector Connector) error {
 	auth, err := json.Marshal(connector.auth)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO connectors (id, person, preset, name, prefix, url, status, auth, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, connector.ID, connector.Person, connector.Preset, connector.Name, connector.prefix,
-		connector.URL, connector.Status, string(auth), connector.CreatedAt.Unix(), connector.UpdatedAt.Unix())
+	result, err := s.db.ExecContext(ctx, `INSERT INTO connectors (id, person, preset, name, prefix, url, status, auth, created_at, updated_at)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM connectors WHERE person = ?) < ?`, connector.ID, connector.Person, connector.Preset, connector.Name, connector.prefix,
+		connector.URL, connector.Status, string(auth), connector.CreatedAt.Unix(), connector.UpdatedAt.Unix(), connector.Person, MaxPerPerson)
 	if err != nil {
 		return fmt.Errorf("存连接器: %w", err)
 	}
-	return nil
+	if added, err := result.RowsAffected(); err != nil || added == 1 {
+		return err
+	}
+	return ErrFull
 }
 
 // connector 是一个连接器（带工具）；person 不为空时只认这个人的。
@@ -157,6 +164,12 @@ func (s *store) prefixes(ctx context.Context, person string) (map[string]bool, e
 	return used, rows.Err()
 }
 
+// count 是这个人接了几个。
+func (s *store) count(ctx context.Context, person string) (count int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM connectors WHERE person = ?`, person).Scan(&count)
+	return count, err
+}
+
 // exists 判断这个人是不是已经加过这个地址。
 func (s *store) exists(ctx context.Context, person, url string) (bool, error) {
 	var found int
@@ -186,6 +199,12 @@ func (s *store) tools(ctx context.Context, connectorID string) ([]Tool, error) {
 		tools = append(tools, tool)
 	}
 	return tools, rows.Err()
+}
+
+// used 记下刚用了它的哪个工具。
+func (s *store) used(ctx context.Context, id, tool string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE connectors SET last_used_at = ?, last_used_tool = ? WHERE id = ?`, at.Unix(), tool, id)
+	return err
 }
 
 // setStatus 改连接器的状态。

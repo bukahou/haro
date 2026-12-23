@@ -15,6 +15,7 @@ import (
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
@@ -169,8 +170,8 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 			ReceiptKeepDays:  int(expenses.ReceiptRetention / (24 * time.Hour)),
 			ReceiptMaxImages: expenses.MaxImages,
 			MessageMaxChars:  maxMessageRunes, NoteMaxChars: memory.MaxContentRunes, MessageMaxAttachments: new(brain.MaxPictures),
-			ResearchConditionMaxChars: new(research.MaxConditionRunes),
-			TodoTitleMaxChars:         todos.MaxTitleRunes, TodoNotesMaxChars: todos.MaxNotesRunes,
+			ResearchConditionMaxChars: new(research.MaxConditionRunes), ConnectorsMax: new(connectors.MaxPerPerson),
+			TodoTitleMaxChars: todos.MaxTitleRunes, TodoNotesMaxChars: todos.MaxNotesRunes,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
 		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{
 			Connectors: s.opts.Connectors != nil || s.closed(appapi.UnavailableFeatureConnectors)}, Todos: s.todoSettings(ctx)}
