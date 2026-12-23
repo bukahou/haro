@@ -137,12 +137,9 @@ func (s fixedSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *
 
 // FixedInFiling 判断一次改动是不是固定支出到日子自动记的那笔账。
 func FixedInFiling(change changes.Change) (bool, error) {
-	if change.Kind != changes.KindExpense || change.Action != changes.ActionCreated || len(change.Extra) == 0 {
+	if change.Kind != changes.KindExpense || change.Action != changes.ActionCreated {
 		return false, nil
 	}
-	var note filingNote
-	if err := json.Unmarshal(change.Extra, &note); err != nil {
-		return false, fmt.Errorf("改动记录里怎么入账的解不开: %w", err)
-	}
-	return note.FiledBy == FiledFixed, nil
+	note, err := noteOf(change)
+	return note.FiledBy == FiledFixed, err
 }

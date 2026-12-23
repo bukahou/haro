@@ -458,9 +458,9 @@ func TestFixedCostMeetsTheOwnersEntry(t *testing.T) {
 	}
 	// 小票找像的那笔时，固定支出的多看几天
 	paid := on(2027, 2, 23, 12)
-	similar, err := l.sameAmount(t.Context(), "主人", Draft{SpentAt: &paid, Currency: "JPY", Total: "80000"})
-	if err != nil || len(similar) != 1 || similar[0].FixedDay != "2027-02-27" {
-		t.Errorf("四天前付的，认得出是自动记的那笔：%+v %v", similar, err)
+	found, err := l.billings(t.Context(), Receipt{Person: "主人", Draft: &Draft{SpentAt: &paid, Currency: "JPY", Total: "80000"}})
+	if err != nil || len(found) != 1 || !found[0].Sure || found[0].Slots[0].Recorded == nil || found[0].Slots[0].Recorded.FixedDay != "2027-02-27" {
+		t.Errorf("四天前付的，认得出是自动记的那笔：%+v %v", found, err)
 	}
 }
 

@@ -3,7 +3,9 @@ package expenses
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 )
 
 // 看着像固定支出的规律：同一家店、同样的金额和币种，隔差不多一个月，连着 habitTimes 次。由代码找，不问模型；同一家店、同样金额只问一次，答过不要的不再问。
+// 店名、金额、哪几天只留到他答为止；答过以后只留一个摘要（patternOf），认得出问过了。还没答、账已经都删了的，整条不要了（dropStaleHabits）。
 
 // 怎么算有规律（定值）：每月一次的隔 28 到 31 天，遇到周末、放假前后各差几天。
 const (
@@ -41,9 +44,10 @@ const (
 	habitDismissed = "dismissed"
 )
 
-// patternOf 是哪家店、什么金额：问没问过按它认。
+// patternOf 是哪家店、什么金额的摘要：问没问过按它认，从它看不出是哪家店。
 func patternOf(expense Expense) string {
-	return nameKey(expense.Merchant) + "|" + expense.Total.Currency + "|" + strconv.FormatInt(expense.Total.Micros, 10)
+	sum := sha256.Sum256([]byte(expense.Person + "|" + nameKey(expense.Merchant) + "|" + expense.Total.Currency + "|" + strconv.FormatInt(expense.Total.Micros, 10)))
+	return hex.EncodeToString(sum[:])
 }
 
 // FindHabits 找出还没问过的规律，记下来，返回新找到的几个。
@@ -152,9 +156,31 @@ func (s *Store) habits(ctx context.Context, where string, args ...any) ([]Habit,
 	return list, rows.Err()
 }
 
-// answerHabit 记下怎么答的；不是他的、答过了的 ErrNotFound。
+// dropStaleHabits 去掉照着的账都删了、还没答的规律：店名、金额不能比账留得久。
+func (s *Service) dropStaleHabits(ctx context.Context) error {
+	open, err := s.store.habits(ctx, `answer = ''`)
+	if err != nil {
+		return err
+	}
+	for _, habit := range open {
+		same, err := s.store.expenses(ctx, liveExpenses+` AND person = ? AND currency = ? AND total_micros = ?`, habit.Person, habit.Amount.Currency, habit.Amount.Micros)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(same, func(expense Expense) bool { return sameName(expense.Merchant, habit.Name) }) {
+			continue
+		}
+		if _, err := s.store.db.ExecContext(ctx, `DELETE FROM fixed_cost_hints WHERE id = ? AND answer = ''`, habit.ID); err != nil {
+			return fmt.Errorf("去掉账都删了的规律: %w", err)
+		}
+	}
+	return nil
+}
+
+// answerHabit 记下怎么答的，店名、金额这些清空；不是他的、答过了的 ErrNotFound。
 func answerHabit(ctx context.Context, tx *sql.Tx, person, id, answer string) error {
-	result, err := tx.ExecContext(ctx, `UPDATE fixed_cost_hints SET answer = ? WHERE id = ? AND person = ? AND answer = ''`, answer, id, person)
+	result, err := tx.ExecContext(ctx, `UPDATE fixed_cost_hints SET answer = ?, name = '', category = '', payment_method = '', currency = '', amount_micros = 0, days = '[]', from_outside = 0
+		WHERE id = ? AND person = ? AND answer = ''`, answer, id, person)
 	if err != nil {
 		return fmt.Errorf("记下规律怎么答的: %w", err)
 	}

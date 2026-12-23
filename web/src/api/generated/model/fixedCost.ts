@@ -45,7 +45,7 @@ export interface FixedCost {
   currency_symbol: string;
   /** 每次多少；每次不一样、到时候问的是 null */
   amount: Money | null;
-  /** 写好的（「80000 日元」「每次不一样，到时候问你」） */
+  /** 写好的（「80,000 日元」「每次不一样，到时候问你」） */
   amount_label: string;
   rrule: string;
   /** 写好的多久一次（「每月」） */
@@ -57,7 +57,7 @@ export interface FixedCost {
      */
   next: string | null;
   /**
-     * 写好的一句（「12月27日自动记」「12月27日问你多少」「12月27日照你说的记 8123 日元」）
+     * 写好的一句（「12月27日自动记」「12月27日问你多少」「12月27日照你说的记 8,123 日元」）
      * @nullable
      */
   next_label: string | null;

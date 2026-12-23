@@ -4069,12 +4069,12 @@ components:
             - $ref: '#/components/schemas/ReceiptReconciliation'
         matches:
           type: array
-          description: 等确认的，可能和哪几笔账是同一次消费（取的时候现找；0.32.0）。确认时让主人选：合进其中一笔，还是另记
+          description: 等确认的，可能和哪几笔账是同一次消费（取的时候现找，认出来的那笔在前；0.32.0）。账单还会列出固定支出那几次已经记过的（金额可能不一样：合进去照单据的，0.36.0）。确认时让主人选：合进其中一笔，还是另记
           items:
             $ref: '#/components/schemas/ReceiptMatch'
         fixed_cost_matches:
           type: array
-          description: 等确认的，可能是哪条固定支出哪一次的单据（在等他说这次多少的；取的时候现找，0.36.0）。确认时和 `matches` 一起让主人选：是其中一次（`fixed_cost_id` + `due_on`），还是另记
+          description: 等确认的，可能是哪条固定支出哪一次的单据（还没记过的：在等他说这次多少的，或者还没到日子的下一次；取的时候现找，认出来的那条在前，0.36.0）。已经记过的那次在 `matches` 里。确认时和 `matches` 一起让主人选：是其中一次（`fixed_cost_id` + `due_on`），还是另记
           items:
             $ref: '#/components/schemas/ReceiptFixedCostMatch'
         filing:
@@ -4379,7 +4379,7 @@ components:
             - $ref: '#/components/schemas/MoneyTotal'
         comparison:
           nullable: true
-          description: 和前几个月同期比（0.36.0）；记账还不满两个完整的月、比不了的是 null
+          description: 和前几个月同期比（0.36.0）；记账还不满两个完整的月（没怎么记的月份不算）、比不了的是 null
           allOf:
             - $ref: '#/components/schemas/ExpenseComparison'
         budget:
@@ -4403,7 +4403,7 @@ components:
           description: 比到哪一天（含）；看以前的月份时是那个月的最后一天
         note:
           type: string
-          description: 写好的一句（「固定支出以外，这个月到 23 号花了 48200 日元，前三个月同期一般是 39000 日元」）
+          description: 写好的一句（「固定支出以外，这个月到 23 号花了 48,200 日元，前三个月同期一般是 39,000 日元」）
         total:
           $ref: '#/components/schemas/ExpenseComparedRow'
         categories:
@@ -4431,7 +4431,7 @@ components:
           description: true = 算花多了（多三成以上、多出的钱也不少、笔数够看得出来）；标出来就行，门槛在服务端
         note:
           type: string
-          description: 写好的一句（「外食 18400 日元，前三个月同期一般是 11200 日元」）
+          description: 写好的一句（「外食 18,400 日元，前三个月同期一般是 11,200 日元」）
         biggest:
           type: array
           description: 这个月最大的几笔（最多三笔，多的在前；固定支出不在里面）。花多了的把它们列在下面，点了看那一笔
@@ -4467,7 +4467,7 @@ components:
           description: 用了几成（1 = 正好用完，会超过 1）
         note:
           type: string
-          description: 写好的一句（「这个月的 200000 日元用了 164000 日元，还剩 36000 日元」）；有换算不了、没算进来的币种也写在这里
+          description: 写好的一句（「这个月的 200,000 日元用了 164,000 日元，还剩 36,000 日元」）；有换算不了、没算进来的币种也写在这里
     ExpenseSettings:
       type: object
       description: 记账的设置（0.36.0）
@@ -4509,7 +4509,7 @@ components:
         monthly_note:
           type: string
           nullable: true
-          description: 写好的一句：一个月合计大约多少（「一个月大约 92000 日元，另有 2 项每次不一样」）。每年、每周的摊到每个月，外币换成默认货币（没有汇率的写明没算进来），停了的不算；一条在记的都没有时为 null
+          description: 写好的一句：一个月合计大约多少（「一个月大约 92,000 日元，另有 2 项每次不一样」）。每年、每周的摊到每个月，外币换成默认货币（没有汇率的写明没算进来），停了的不算；一条在记的都没有时为 null
         repeats:
           type: array
           description: 新建、改的时候能选的多久一次（写进 `rrule`），名字都写好了；现在的不在里面的（对 haro 说的）照 `repeat_label` 显示
@@ -4554,7 +4554,7 @@ components:
             - $ref: '#/components/schemas/Money'
         amount_label:
           type: string
-          description: 写好的（「80000 日元」「每次不一样，到时候问你」）
+          description: 写好的（「80,000 日元」「每次不一样，到时候问你」）
         rrule:
           type: string
         repeat_label:
@@ -4571,7 +4571,7 @@ components:
         next_label:
           type: string
           nullable: true
-          description: 写好的一句（「12月27日自动记」「12月27日问你多少」「12月27日照你说的记 8123 日元」）
+          description: 写好的一句（「12月27日自动记」「12月27日问你多少」「12月27日照你说的记 8,123 日元」）
         next_amount:
           nullable: true
           description: 主人先说好了的下一次多少（recordFixedCost 在到日子以前写的 `amount`），到那天照它记；没说的是 null
@@ -4625,7 +4625,7 @@ components:
           $ref: '#/components/schemas/Money'
         note:
           type: string
-          description: 写好的一句（「10月3日、11月3日、12月3日都是 1490 日元」）
+          description: 写好的一句（「10月3日、11月3日、12月3日都是 1,490 日元」）
     FixedCostInput:
       type: object
       required: [name, rrule, start]

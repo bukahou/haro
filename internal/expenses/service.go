@@ -142,8 +142,9 @@ func (s *Service) Run(ctx context.Context) {
 // Prune 清到期的，一处出错不耽误另一处：
 // 小票 —— 交上来 ReceiptRetention 以后还没入账的连原图一起删；入了账的跟着账目，账目彻底删了才删。
 // 账目 —— 删掉满 keepDeleted 的连原图、改动记录里的内容一起彻底删；从账目里去掉满 keepDeleted 的图删文件。
+// 固定支出 —— 答过很久的几次、照着的账都删了的规律。
 func (s *Service) Prune(ctx context.Context) error {
-	return errors.Join(s.pruneReceipts(ctx), s.pruneDeleted(ctx))
+	return errors.Join(s.pruneReceipts(ctx), s.pruneDeleted(ctx), s.store.dropAnswered(ctx, s.today().AddDate(0, 0, -answeredKept)), s.dropStaleHabits(ctx))
 }
 
 func (s *Service) pruneReceipts(ctx context.Context) error {

@@ -19,11 +19,30 @@ import (
 
 // 到日子了：金额固定的记一笔，每次不一样的开始问。
 //
-// 和主人自己记的对上：那天前后 fixedNearDays 天以内已经有一笔同样名字、同样金额、还不属于哪条固定支出的，就是这一次，认下来、不另记。名字不一样的看不出来，
-// 照记；口头记的时候由工具提醒模型问一句（MaybeFixed、SettleWith）。之后交来的小票和自动记的那笔，由认小票那一步认出来合并（sameAmount）。
+// 和主人自己记的对上：那天前后几天（nearDays）以内已经有一笔同样名字、同样金额、还不属于哪条固定支出的，就是这一次，认下来、不另记。名字不一样的看不出来，
+// 照记；口头记的时候由工具提醒模型问一句（MaybeFixed、SettleWith）。交来的单据由认小票那一步认是哪一条、哪一次（bills.go）。
 
 // fixedNearDays：付款的日子和写明的日子最多差几天。定值：遇到周末、放假顺延，几天；再远就碰到别的账了
 const fixedNearDays = 7
+
+// nearDays 是 day 那次的付款日子最多差几天：fixedNearDays 以内，也不到和前一次、后一次间隔的一半 —— 每周一次的最多三天，每天一次的只看当天，
+// 不会把上一次记的那笔认成这一次。
+func (f FixedCost) nearDays(day time.Time) int {
+	near := fixedNearDays
+	rule, err := f.rule()
+	if err != nil { // 存之前核对过，不会有
+		return near
+	}
+	for _, other := range []time.Time{rule.Before(day, false), rule.After(day, false)} {
+		if !other.IsZero() {
+			near = min(near, (daysBetween(day, other)-1)/2)
+		}
+	}
+	return near
+}
+
+// daysBetween 是两个日子差几天。
+func daysBetween(a, b time.Time) int { return int(a.Sub(b).Abs() / (24 * time.Hour)) }
 
 // FiledFixed 是到日子自动记的（改动记录里怎么入账的）。
 const FiledFixed = "fixed"
@@ -132,18 +151,23 @@ func (s *Service) adoptRecorded(ctx context.Context, tx *sql.Tx, f FixedCost, da
 	if f.Amount == nil {
 		return false, nil
 	}
+	days := f.nearDays(day)
 	near, err := queryExpenses(ctx, tx, liveExpenses+` AND person = ? AND currency = ? AND total_micros = ? AND fixed_cost_id = '' AND spent_at >= ? AND spent_at < ?
-		ORDER BY spent_at DESC, id`, f.Person, f.Currency, f.Amount.Micros, s.startOf(day.AddDate(0, 0, -fixedNearDays)).Unix(), s.startOf(day.AddDate(0, 0, fixedNearDays+1)).Unix())
+		ORDER BY spent_at DESC, id`, f.Person, f.Currency, f.Amount.Micros, s.startOf(day.AddDate(0, 0, -days)).Unix(), s.startOf(day.AddDate(0, 0, days+1)).Unix())
 	if err != nil {
 		return false, err
 	}
-	at := slices.IndexFunc(near, func(expense Expense) bool { return sameName(expense.Merchant, f.Name) })
-	if at < 0 {
+	near = slices.DeleteFunc(near, func(expense Expense) bool { return !sameName(expense.Merchant, f.Name) })
+	if len(near) == 0 {
 		return false, nil
 	}
-	s.logger.Info("固定支出：主人自己记过这一次了", "id", f.ID, "day", dayText(day), "expense", near[at].ID)
-	return true, linkFixed(ctx, tx, near[at].ID, f.ID, day)
+	closest := slices.MinFunc(near, func(a, b Expense) int { return cmp.Compare(daysBetween(s.dayOf(a), day), daysBetween(s.dayOf(b), day)) })
+	s.logger.Info("固定支出：主人自己记过这一次了", "id", f.ID, "day", dayText(day), "expense", closest.ID)
+	return true, linkFixed(ctx, tx, closest.ID, f.ID, day)
 }
+
+// dayOf 是这笔账算在家里的哪一天。
+func (s *Service) dayOf(expense Expense) time.Time { return dayOf(expense.SpentAt.In(s.location)) }
 
 // startOf 是 day 那天 00:00（家里的时区）。
 func (s *Service) startOf(day time.Time) time.Time {
@@ -223,6 +247,19 @@ func (s *Service) AnswerFixed(ctx context.Context, person, id string, dueOn time
 	return Answered{Fixed: f, Day: day, Expense: &expense}, err
 }
 
+// JustRecorded 是 f 最近那次已经记过的那笔；没有在等的、今天离那次又比离下一次近的时候才有，不然是 nil。先拍了账单、又说「电费 8123」的，说的多半是它，不是下一次。
+func (s *Service) JustRecorded(ctx context.Context, f FixedCost) (*Expense, error) {
+	today := s.today()
+	if len(f.Asks) > 0 || f.Last.IsZero() || !f.Next.IsZero() && daysBetween(today, f.Next) <= daysBetween(today, f.Last) {
+		return nil, nil
+	}
+	list, err := s.store.expenses(ctx, liveExpenses+` AND person = ? AND fixed_cost_id = ? AND fixed_day = ?`, f.Person, f.ID, dayText(f.Last))
+	if err != nil || len(list) == 0 {
+		return nil, err
+	}
+	return &list[0], nil
+}
+
 // SkipFixed 是那一次没有（dueOn 见 slotFor）：在等的不再等；下一次的跳过去。
 func (s *Service) SkipFixed(ctx context.Context, person, id string, dueOn time.Time) (Answered, error) {
 	s.changing.Lock()
@@ -242,8 +279,8 @@ func (s *Service) SkipFixed(ctx context.Context, person, id string, dueOn time.T
 	return Answered{Fixed: f, Day: day}, err
 }
 
-// SettleWith 是「这笔账就是这条固定支出的一次」：认下来，那次不再等、不再记；已经自动记过的，自动的那笔删掉（能撤销）。dueOn 是哪一次；
-// 零值 = 日子最近的那次，离得太远的 ErrNotThisOne。
+// SettleWith 是「这笔账就是这条固定支出的一次」：认下来，那次不再等、不再记；已经自动记过的，自动的那笔删掉。撤销那次删除 = 两笔都回到原来的样子（settledPair）。
+// dueOn 是哪一次：主人已经答过的 ErrNotDue（两处同时答，后来的那处看的是旧的）；零值 = 日子最近的那次，离得太远的 ErrNotThisOne。
 func (s *Service) SettleWith(ctx context.Context, person, id, expenseID string, dueOn time.Time) (FixedCost, error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
@@ -258,12 +295,12 @@ func (s *Service) SettleWith(ctx context.Context, person, id, expenseID string, 
 	if expense.FixedCostID == f.ID {
 		return f, nil
 	}
-	spent := dayOf(expense.SpentAt.In(s.location))
+	spent := s.dayOf(expense)
 	fits := func(day time.Time) bool {
 		if !dueOn.IsZero() {
 			return day.Equal(dueOn)
 		}
-		return !day.IsZero() && spent.Sub(day).Abs() <= fixedNearDays*24*time.Hour
+		return !day.IsZero() && daysBetween(spent, day) <= f.nearDays(day)
 	}
 	recorded, err := s.store.expenses(ctx, liveExpenses+` AND person = ? AND fixed_cost_id = ? ORDER BY fixed_day DESC LIMIT ?`, person, f.ID, MaxAsks)
 	if err != nil {
@@ -294,7 +331,10 @@ func (s *Service) SettleWith(ctx context.Context, person, id, expenseID string, 
 		}
 		return FixedCost{}, ErrNotThisOne
 	}
-	this := slices.MinFunc(slots, func(a, b slot) int { return cmp.Compare(spent.Sub(a.day).Abs(), spent.Sub(b.day).Abs()) })
+	this := slices.MinFunc(slots, func(a, b slot) int { return cmp.Compare(daysBetween(spent, a.day), daysBetween(spent, b.day)) })
+	if this.already != nil && !dueOn.IsZero() && !this.already.FixedAuto {
+		return FixedCost{}, ErrNotDue
+	}
 	if this.already == nil {
 		if err := s.within(ctx, func(tx *sql.Tx) error {
 			if err := linkFixed(ctx, tx, expense.ID, f.ID, this.day); err != nil {
@@ -307,11 +347,11 @@ func (s *Service) SettleWith(ctx context.Context, person, id, expenseID string, 
 		return s.FixedCost(ctx, person, id)
 	}
 	now := s.now().UTC().Truncate(time.Second)
-	if err := s.record(ctx, person, changes.ActionDeleted, this.already.ID, func(tx *sql.Tx) error {
+	if err := s.recordWith(ctx, person, changes.ActionDeleted, filingNote{SettledBy: expense.ID}, this.already.ID, func(tx *sql.Tx) error {
 		if err := markExpenseDeleted(ctx, tx, this.already.ID, now); err != nil {
 			return err
 		}
-		return linkFixed(ctx, tx, expense.ID, f.ID, this.day)
+		return settledPair{dropped: this.already.ID, kept: expense.ID}.link(ctx, tx)
 	}); err != nil {
 		return FixedCost{}, err
 	}
@@ -337,7 +377,7 @@ func (s *Service) MaybeFixed(ctx context.Context, person string, expense Expense
 	if err != nil {
 		return Likely{}, false, err
 	}
-	spent := dayOf(expense.SpentAt.In(s.location))
+	spent := s.dayOf(expense)
 	for _, f := range list {
 		if f.Paused || !sameName(f.Name, expense.Merchant) && (f.Amount == nil || *f.Amount != expense.Total) {
 			continue
@@ -351,7 +391,7 @@ func (s *Service) MaybeFixed(ctx context.Context, person string, expense Expense
 			slots = append(slots, slot{day, false})
 		}
 		for _, slot := range append(slots, slot{f.Last, true}, slot{f.Next, false}) {
-			if slot.day.IsZero() || spent.Sub(slot.day).Abs() > fixedNearDays*24*time.Hour {
+			if slot.day.IsZero() || daysBetween(spent, slot.day) > f.nearDays(slot.day) {
 				continue
 			}
 			if slot.recorded {

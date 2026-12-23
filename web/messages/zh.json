@@ -1101,7 +1101,7 @@
     "over": "花多了",
     "biggest": "最大的几笔",
     "comparison": "和前几个月同期比",
-    "notComparable": "记满两个完整的月以后，这里会写比平常多还是少。",
+    "notComparable": "记满两个完整的月以后，这里会写比平常多还是少；没怎么记的月份不算。",
     "fixedCosts": "固定支出",
     "fixedCostsSub": "房租、水电、订阅这些，到日子自动记",
     "fixedCostsRecorded": "这个月已经记了 {amount}",

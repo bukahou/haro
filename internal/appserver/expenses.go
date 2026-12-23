@@ -28,7 +28,7 @@ type Expenses interface {
 	RemoveReceiptImage(ctx context.Context, person, id, imageID string) (expenses.Receipt, error)
 	ReorderReceiptImages(ctx context.Context, person, id string, order []string) (expenses.Receipt, error)
 	Matches(ctx context.Context, receipt expenses.Receipt) ([]expenses.Match, error)
-	Asked(ctx context.Context, receipt expenses.Receipt) ([]expenses.AskMatch, error)
+	Asked(ctx context.Context, receipt expenses.Receipt) ([]expenses.SlotMatch, error)
 	Confirm(ctx context.Context, person, id string, draft expenses.Draft, options expenses.ConfirmOptions) (expenses.Expense, error)
 	Discard(ctx context.Context, person, id string) error
 	Create(ctx context.Context, person string, draft expenses.Draft) (expenses.Expense, error)

@@ -43,6 +43,8 @@ const (
 	matchTimeout = 30 * time.Second // 让模型认一次最多等多久
 	// futureSlack：读出来的消费时间比现在晚这么多，一定是读错了（留出时区和两边钟表的差）
 	futureSlack = 24 * time.Hour
+	// billAhead：账单的扣款日、付款期限最晚在多久以后；再远多半是年份读错了。水电煤、信用卡一个月上下，留一倍
+	billAhead = 62 * 24 * time.Hour
 	// oldestUnasked：比这更早的消费不直接入账（多半是年份读错了，入了账在月账里看不到），留给主人看
 	oldestUnasked = 366 * 24 * time.Hour
 	MaxPending    = 10 // 一个人同时在解析的小票最多几张
@@ -100,6 +102,8 @@ type Draft struct {
 	Category        string   `json:"category,omitempty"`
 	Note            string   `json:"note,omitempty"`
 	Uncertain       []string `json:"uncertain,omitempty"`
+	// Bill：是账单、付款通知这类，时间写的是扣款日、付款期限或者发行日：可以在今天以后，和真的付款差得也远
+	Bill bool `json:"bill,omitempty"`
 	// Remarks：模型写的、主人核对时要留意的情况（按主人的语言，一条一句）
 	Remarks []string `json:"remarks,omitempty"`
 	// SuggestedCategory：分类清单里都不合适时模型建议的新分类名（不自动建）

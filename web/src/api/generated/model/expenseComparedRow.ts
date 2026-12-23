@@ -34,7 +34,7 @@ export interface ExpenseComparedRow {
   usual: Money;
   /** true = 算花多了（多三成以上、多出的钱也不少、笔数够看得出来）；标出来就行，门槛在服务端 */
   over: boolean;
-  /** 写好的一句（「外食 18400 日元，前三个月同期一般是 11200 日元」） */
+  /** 写好的一句（「外食 18,400 日元，前三个月同期一般是 11,200 日元」） */
   note: string;
   /** 这个月最大的几笔（最多三笔，多的在前；固定支出不在里面）。花多了的把它们列在下面，点了看那一笔 */
   biggest: ExpenseComparedItem[];

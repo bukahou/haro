@@ -89,11 +89,18 @@ func TestRecordFixedCostTool(t *testing.T) {
 		t.Errorf("记上：%+v %v", recorded, err)
 	}
 	next := recorded.FixedCost.Next
-	if early, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, RecordFixedCostTool, map[string]any{"id": id, "amount": "9000"}); err != nil || early.Expense != nil || early.DueOn != next ||
+	// 又说了一遍、没说是哪次的：说的多半还是刚记过的那次，不当成下个月的
+	for _, again := range []map[string]any{{"id": id, "amount": "8123"}, {"id": id, "skip": true}} {
+		if said, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, RecordFixedCostTool, again); err != nil || !said.AlreadyRecorded || said.DueOn != today || said.Expense == nil ||
+			said.Expense.ID != recorded.Expense.ID || said.FixedCost.NextAmount != "" || said.FixedCost.Next != next {
+			t.Errorf("%v：%+v %v", again, said, err)
+		}
+	}
+	if early, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, RecordFixedCostTool, map[string]any{"id": id, "amount": "9000", "due_on": next}); err != nil || early.Expense != nil || early.DueOn != next ||
 		early.FixedCost.NextAmount != "9000 JPY" || !strings.Contains(early.Note, "还没到日子") {
 		t.Errorf("还没到日子就说了：%+v %v", early, err)
 	}
-	if skipped, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, RecordFixedCostTool, map[string]any{"id": id, "skip": true}); err != nil || skipped.Expense != nil || skipped.FixedCost.Next <= next {
+	if skipped, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, RecordFixedCostTool, map[string]any{"id": id, "skip": true, "due_on": next}); err != nil || skipped.Expense != nil || skipped.FixedCost.Next <= next {
 		t.Errorf("下次没有：%+v %v", skipped, err)
 	}
 	if _, err := callJSONWith[fixedCostOutput](t, ownerTurn(), box, ChangeFixedCostTool, map[string]any{"id": id, "action": "stop"}); err != nil {

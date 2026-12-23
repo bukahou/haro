@@ -44,12 +44,13 @@ CREATE INDEX fixed_cost_slots_person ON fixed_cost_slots (person, state);
 ALTER TABLE expenses ADD COLUMN fixed_cost_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE expenses ADD COLUMN fixed_day TEXT NOT NULL DEFAULT '';
 ALTER TABLE expenses ADD COLUMN fixed_auto INTEGER NOT NULL DEFAULT 0; -- 1 = 到日子自动记的（不是主人说了多少、交了单据才记的）
+ALTER TABLE expenses ADD COLUMN settled_by TEXT NOT NULL DEFAULT ''; -- 自动记的这笔删掉了，因为主人说另外这一笔（编号）就是那次；找回时把那笔解开
 CREATE INDEX expenses_fixed ON expenses (fixed_cost_id, fixed_day) WHERE fixed_cost_id <> '';
--- 看着像固定支出的规律：同一家店、同样金额只问一次
+-- 看着像固定支出的规律：同一家店、同样金额只问一次。答过以后只留 pattern（摘要）和怎么答的，别的清空
 CREATE TABLE fixed_cost_hints (
 	id             TEXT    PRIMARY KEY,
 	person         TEXT    NOT NULL,
-	pattern        TEXT    NOT NULL,            -- 哪家店、什么金额（expenses.patternOf）
+	pattern        TEXT    NOT NULL,            -- 哪家店、什么金额的摘要（expenses.patternOf）
 	name           TEXT    NOT NULL,
 	category       TEXT    NOT NULL DEFAULT '',
 	payment_method TEXT    NOT NULL DEFAULT '',
@@ -73,6 +74,7 @@ DROP TABLE expense_settings;
 DROP TABLE fixed_cost_hints;
 DROP TABLE fixed_cost_slots;
 DROP INDEX expenses_fixed;
+ALTER TABLE expenses DROP COLUMN settled_by;
 ALTER TABLE expenses DROP COLUMN fixed_auto;
 ALTER TABLE expenses DROP COLUMN fixed_day;
 ALTER TABLE expenses DROP COLUMN fixed_cost_id;

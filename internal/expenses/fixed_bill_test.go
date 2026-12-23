@@ -15,7 +15,7 @@ func TestBillAnswersTheFixedCost(t *testing.T) {
 		draft.Merchant, draft.SpentAt, draft.Category, draft.Items = "東京電力", &day, "shopping", []DraftItem{{Name: "電気料金", Amount: "1200"}}
 		return draft
 	}
-	same := func(asks []Ask) Matching { return Matching{Same: asks[0].id()} }
+	same := func(billings []Billing) Matching { return Matching{Same: billings[0].id()} }
 	power := func(l *ledger, now time.Time) FixedCost { // 11-20、12-20 两次在等
 		t.Helper()
 		l.now = time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
@@ -45,7 +45,7 @@ func TestBillAnswersTheFixedCost(t *testing.T) {
 		t.Fatalf("撤销以后接着等：%v，%d 次", err, asks(l, f.ID))
 	}
 	back := l.receiptNow(t, receipt.ID)
-	matches := must[[]AskMatch](t)(l.Asked(t.Context(), back))
+	matches := must[[]SlotMatch](t)(l.Asked(t.Context(), back))
 	if back.Status != StatusReady || len(matches) != 1 || !matches[0].Likely || matches[0].Day != date(2026, 12, 20) { // 11-20 离得超过一个月
 		t.Fatalf("撤销以后让他选：%s %+v", back.Status, matches)
 	}
@@ -67,12 +67,12 @@ func TestBillAnswersTheFixedCost(t *testing.T) {
 	matcher.bill = same
 	f = power(l, now)
 	receipt = waitParsed(t, l.Service, "主人", handIn(t, l.Service, images(t, 1), Hint{}).ID)
-	if matches := must[[]AskMatch](t)(l.Asked(t.Context(), receipt)); receipt.Status != StatusReady || len(matches) != 2 || !matches[0].Likely || matches[1].Likely || asks(l, f.ID) != 2 {
+	if matches := must[[]SlotMatch](t)(l.Asked(t.Context(), receipt)); receipt.Status != StatusReady || len(matches) != 2 || !matches[0].Likely || matches[1].Likely || asks(l, f.ID) != 2 {
 		t.Errorf("对不准是哪一次：%s %+v", receipt.Status, matches)
 	}
 
 	// 模型拿不准：等他选；说不是的（超市的小票）照常入账，不连
-	for name, say := range map[string]func([]Ask) Matching{StatusReady: func([]Ask) Matching { return Matching{} }, StatusConfirmed: func(asks []Ask) Matching { return Matching{RuledOut: candidateIDs(nil, asks)} }} {
+	for name, say := range map[string]func([]Billing) Matching{StatusReady: func([]Billing) Matching { return Matching{} }, StatusConfirmed: func(billings []Billing) Matching { return Matching{RuledOut: candidateIDs(nil, billings)} }} {
 		l, matcher = filingLedger(t, bill(time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)), none)
 		matcher.bill = say
 		f = power(l, now)
@@ -85,7 +85,7 @@ func TestBillAnswersTheFixedCost(t *testing.T) {
 	dollars := bill(time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC))
 	dollars.Currency, dollars.Total, dollars.Items[0].Amount, dollars.Tax = "USD", "12", "12", ""
 	l, matcher = filingLedger(t, dollars, none)
-	matcher.bill = func([]Ask) Matching { t.Error("币种不一样，不该问"); return Matching{} }
+	matcher.bill = func([]Billing) Matching { t.Error("币种不一样，不该问"); return Matching{} }
 	power(l, now)
 	if receipt = waitParsed(t, l.Service, "主人", handIn(t, l.Service, images(t, 1), Hint{}).ID); receipt.Status != StatusConfirmed {
 		t.Errorf("照常入账：%+v", receipt)

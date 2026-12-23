@@ -155,7 +155,12 @@ func (s expenseSubject) Write(ctx context.Context, tx *sql.Tx, id string, target
 
 // record 做一次改动：write 在事务里改这一笔账，和改动记录一起提交。
 func (s *Service) record(ctx context.Context, person string, action changes.Action, id string, write func(tx *sql.Tx) error) error {
-	about := changes.About{Person: person, Actor: person, Kind: changes.KindExpense, Action: action}
+	return s.recordWith(ctx, person, action, nil, id, write)
+}
+
+// recordWith 同 record，另外在改动记录里写上 extra（nil = 没有）。
+func (s *Service) recordWith(ctx context.Context, person string, action changes.Action, extra any, id string, write func(tx *sql.Tx) error) error {
+	about := changes.About{Person: person, Actor: person, Kind: changes.KindExpense, Action: action, Extra: extra}
 	_, err := s.log.Do(ctx, func(tx *sql.Tx, recorder *changes.Recorder) (changes.About, error) {
 		if err := recorder.Watch(ctx, expenseItem, id); err != nil {
 			return about, err
@@ -165,9 +170,21 @@ func (s *Service) record(ctx context.Context, person string, action changes.Acti
 	return err
 }
 
-// filingNote 是入账的那次改动里一起记下的（changes.About.Extra）。
+// filingNote 是改动里一起记下的（changes.About.Extra）。
 type filingNote struct {
-	FiledBy string `json:"filed_by,omitempty"` // FiledByOwner、FiledAuto
+	FiledBy string `json:"filed_by,omitempty"` // 入账的：FiledByOwner、FiledAuto、FiledFixed
+	// SettledBy：删掉的是到日子自动记的那笔，因为主人说另外这一笔就是那次（见 settledPair）
+	SettledBy string `json:"settled_by,omitempty"`
+}
+
+func noteOf(change changes.Change) (note filingNote, err error) {
+	if len(change.Extra) == 0 {
+		return note, nil
+	}
+	if err := json.Unmarshal(change.Extra, &note); err != nil {
+		return note, fmt.Errorf("改动记录里怎么入账的解不开: %w", err)
+	}
+	return note, nil
 }
 
 // recordFiling 是入账的那次改动：账目 expense 是新的一笔，或者合进去以后的那一笔（receipt.Merged）。改动的编号写在小票上。
@@ -191,7 +208,18 @@ func (s *Service) recordFiling(ctx context.Context, receipt Receipt, expense Exp
 		if receipt.ChangeID, err = recorder.ChangeID(); err != nil {
 			return about, err
 		}
-		return about, fileReceipt(ctx, tx, receipt, expense)
+		if err := fileReceipt(ctx, tx, receipt, expense); err != nil || expense.FixedCostID == "" || receipt.Merged {
+			return about, err
+		}
+		day, err := parseDay(expense.FixedDay) // 新记的，是固定支出的哪一次：那次有着落了
+		if err != nil {
+			return about, err
+		}
+		fixed, err := liveFixed(ctx, tx, receipt.Person, expense.FixedCostID)
+		if err != nil {
+			return about, err
+		}
+		return about, s.settleSlot(ctx, tx, fixed, day, false)
 	})
 	return err
 }
@@ -228,30 +256,44 @@ func FilingInChange(change changes.Change) (Filing, error) {
 	if before != nil {
 		filing.images = slices.DeleteFunc(slices.Clone(after.Images), func(image string) bool { return slices.Contains(before.Images, image) })
 	}
-	if len(change.Extra) > 0 {
-		var note filingNote
-		if err := json.Unmarshal(change.Extra, &note); err != nil {
-			return Filing{}, fmt.Errorf("改动记录里怎么入账的解不开: %w", err)
+	note, err := noteOf(change)
+	filing.FiledBy = note.FiledBy
+	return filing, err
+}
+
+// alongside 是撤销（redo = 找回）一次账目的改动时跟着做的：来自的小票，认成固定支出那一次的另一笔。
+func (s *Service) alongside(redo bool) changes.Along {
+	return func(ctx context.Context, tx *sql.Tx, change changes.Change) error {
+		if change.Kind != changes.KindExpense {
+			return nil
 		}
-		filing.FiledBy = note.FiledBy
+		note, err := noteOf(change)
+		if err != nil {
+			return err
+		}
+		if note.SettledBy != "" {
+			pair := settledPair{dropped: change.Items[0].ID, kept: note.SettledBy}
+			if redo {
+				return pair.link(ctx, tx)
+			}
+			return pair.unlink(ctx, tx)
+		}
+		return s.withReceipt(ctx, tx, change, redo)
 	}
-	return filing, nil
 }
 
 // withReceipt 在撤销（redo = 找回）一次入账时带上那张小票。
-func (s *Service) withReceipt(redo bool) changes.Along {
-	return func(ctx context.Context, tx *sql.Tx, change changes.Change) error {
-		filing, err := FilingInChange(change)
-		if err != nil || filing.ReceiptID == "" {
-			return err
-		}
-		now, expenseID := s.now().UTC().Truncate(time.Second), change.Items[0].ID
-		if redo {
-			return refileReceipt(ctx, tx, Receipt{ID: filing.ReceiptID, ExpenseID: expenseID, FiledBy: filing.FiledBy, Merged: filing.Merged, ChangeID: change.ID}, now)
-		}
-		draft := DraftOf(filing.after.expense(expenseID, change.Person))
-		return returnReceipt(ctx, tx, Receipt{ID: filing.ReceiptID, Person: change.Person, Draft: &draft}, expenseID, filing.images, now)
+func (s *Service) withReceipt(ctx context.Context, tx *sql.Tx, change changes.Change, redo bool) error {
+	filing, err := FilingInChange(change)
+	if err != nil || filing.ReceiptID == "" {
+		return err
 	}
+	now, expenseID := s.now().UTC().Truncate(time.Second), change.Items[0].ID
+	if redo {
+		return refileReceipt(ctx, tx, Receipt{ID: filing.ReceiptID, ExpenseID: expenseID, FiledBy: filing.FiledBy, Merged: filing.Merged, ChangeID: change.ID}, now)
+	}
+	draft := DraftOf(filing.after.expense(expenseID, change.Person))
+	return returnReceipt(ctx, tx, Receipt{ID: filing.ReceiptID, Person: change.Person, Draft: &draft}, expenseID, filing.images, now)
 }
 
 var _ changes.Source = (*Service)(nil)
@@ -275,12 +317,12 @@ func (s *Service) Change(ctx context.Context, person, id string) (changes.Change
 
 // UndoChange 实现 changes.Source：删掉的账恢复，去掉的图放回，入了账的小票退回来；向量由后台按写回去的内容重算。
 func (s *Service) UndoChange(ctx context.Context, person, id string) (changes.Change, error) {
-	return s.rewrite(ctx, person, id, s.log.UndoAlong, s.withReceipt(false))
+	return s.rewrite(ctx, person, id, s.log.UndoAlong, s.alongside(false))
 }
 
 // RedoChange 实现 changes.Source。
 func (s *Service) RedoChange(ctx context.Context, person, id string) (changes.Change, error) {
-	return s.rewrite(ctx, person, id, s.log.RedoAlong, s.withReceipt(true))
+	return s.rewrite(ctx, person, id, s.log.RedoAlong, s.alongside(true))
 }
 
 func (s *Service) rewrite(ctx context.Context, person, id string,

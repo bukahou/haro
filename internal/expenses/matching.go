@@ -9,10 +9,9 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
-	"github.com/bukahou/haro/internal/money"
 )
 
-// 小票和先前记过的账是不是同一次消费，是不是正在等主人说多少的哪条固定支出的单据（「电费」和一张电费单）：金额、币种、日期由代码先筛，意思由模型判断。
+// 小票和先前记过的账是不是同一次消费，是不是哪条固定支出的单据（「电费」和一张电费单）：金额、币种、日期由代码先筛，意思由模型判断。
 
 // matchTool 是代理「认小票」交回判断用的工具（只在这里定义一处；正文里用 {{.MatchTool}} 引用）。
 const matchTool = "match_receipt"
@@ -30,14 +29,15 @@ const (
 type matchInput struct {
 	Verdict string `json:"verdict" jsonschema:"same = 这张小票就是其中一样（number 写是哪一样）；different = 哪一样都不是；unsure = 拿不准，或者不止一样像"`
 	Number  int    `json:"number,omitempty" jsonschema:"same 时：是第几样（清单里的编号，从 1 数）"`
+	Not     []int  `json:"not,omitempty" jsonschema:"same、unsure 时：清单里明确不是的那几样的编号；说不准的不写"`
 }
 
 var matchSpec = brain.ToolSpec{Name: matchTool, Parameters: brain.ParametersFor[matchInput](), Description: "交回判断。看完一定要调用一次。"}
 
-// Matcher 认一张读好的小票和 recorded（金额、币种一样，日子差不多的几笔账）里的哪一笔是同一次消费，或者是不是 asks（在等主人说这次多少的固定支出，
-// 每条一次）里哪一条的单据（AgentMatcher 实现）。拿不准时返回零值。
+// Matcher 认一张读好的小票和 recorded（金额、币种一样，日子差不多的几笔账）里的哪一笔是同一次消费，或者是不是 billings 里哪一条固定支出的单据
+// （AgentMatcher 实现）。拿不准时 Same 为空。
 type Matcher interface {
-	Match(ctx context.Context, draft Draft, recorded []Expense, asks []Ask) (Matching, error)
+	Match(ctx context.Context, draft Draft, recorded []Expense, billings []Billing) (Matching, error)
 }
 
 // AgentMatcher 用代理「认小票」判断。Location 是写时间用的时区。
@@ -46,21 +46,21 @@ type AgentMatcher struct {
 	Location *time.Location
 }
 
-// Match 实现 Matcher：小票和几笔账写成文字、编上号，它用 match_receipt 按编号交回。
-func (m AgentMatcher) Match(ctx context.Context, draft Draft, recorded []Expense, asks []Ask) (Matching, error) {
+// Match 实现 Matcher：小票和几样写成文字、编上号，它用 match_receipt 按编号交回。
+func (m AgentMatcher) Match(ctx context.Context, draft Draft, recorded []Expense, billings []Billing) (Matching, error) {
 	var request strings.Builder
-	total := draft.Total + " " + draft.Currency
-	request.WriteString("小票：" + m.line(draft.Merchant, draft.SpentAt, total, draftNames(draft), draft.PaymentMethod, draft.Note) + "\n")
+	what := ""
+	if draft.Bill {
+		what = "（账单、付款通知这类，时间是扣款日、付款期限或者发行日）"
+	}
+	request.WriteString("小票" + what + "：" + m.line(draft.Merchant, draft.SpentAt, draft.Total+" "+draft.Currency, draftNames(draft), draft.PaymentMethod, draft.Note) + "\n")
 	if len(recorded) > 0 {
 		request.WriteString("\n已经记过的：\n")
 	}
 	for i, expense := range recorded {
 		origin := "，主人口头说的或手写的"
-		switch {
-		case expense.ReceiptID != "":
+		if expense.ReceiptID != "" {
 			origin = "，照另一张小票记的"
-		case expense.FixedCostID != "":
-			origin = "，固定支出，到写明的日子自动记的，真正付款可能早几天、晚几天"
 		}
 		var names []string
 		for _, item := range expense.Items {
@@ -68,13 +68,19 @@ func (m AgentMatcher) Match(ctx context.Context, draft Draft, recorded []Expense
 		}
 		fmt.Fprintf(&request, "%d. %s%s\n", i+1, m.line(expense.Merchant, &expense.SpentAt, expense.Total.String(), names, expense.PaymentMethod, expense.Note), origin)
 	}
-	if len(asks) > 0 {
-		request.WriteString("\n固定支出，到日子了，还不知道这次多少的：\n")
+	if len(billings) > 0 {
+		request.WriteString("\n固定支出：\n")
 	}
-	for i, ask := range asks {
-		parts := []string{fmt.Sprintf("%q", ask.Fixed.Name), ask.Day.Format("2006-01-02") + " 该付的那次"}
-		if ask.Fixed.Note != "" {
-			parts = append(parts, fmt.Sprintf("说明 %q", ask.Fixed.Note))
+	for i, billing := range billings {
+		slot := billing.Slots[0]
+		parts := []string{fmt.Sprintf("%q", billing.Fixed.Name)}
+		if billing.Fixed.Note != "" {
+			parts = append(parts, fmt.Sprintf("说明 %q", billing.Fixed.Note))
+		}
+		if slot.Recorded != nil {
+			parts = append(parts, fmt.Sprintf("%s 那次记了 %s", slot.Day.Format(time.DateOnly), slot.Recorded.Total))
+		} else if parts = append(parts, slot.Day.Format(time.DateOnly)+" 那次还没记"); billing.Fixed.Amount != nil {
+			parts = append(parts, "平常 "+billing.Fixed.Amount.String())
 		}
 		fmt.Fprintf(&request, "%d. %s\n", len(recorded)+i+1, strings.Join(parts, "，"))
 	}
@@ -83,13 +89,20 @@ func (m AgentMatcher) Match(ctx context.Context, draft Draft, recorded []Expense
 	if err != nil {
 		return Matching{}, err
 	}
-	switch {
-	case input.Verdict == verdictDifferent:
-		return Matching{RuledOut: candidateIDs(recorded, asks)}, nil
-	case input.Verdict == verdictSame && input.Number >= 1 && input.Number <= len(recorded)+len(asks):
-		return Matching{Same: candidateIDs(recorded, asks)[input.Number-1]}, nil
+	ids := candidateIDs(recorded, billings)
+	if input.Verdict == verdictDifferent {
+		return Matching{RuledOut: ids}, nil
 	}
-	return Matching{}, nil
+	var matching Matching
+	if input.Verdict == verdictSame && input.Number >= 1 && input.Number <= len(ids) {
+		matching.Same = ids[input.Number-1]
+	}
+	for _, number := range input.Not {
+		if number >= 1 && number <= len(ids) && ids[number-1] != matching.Same {
+			matching.RuledOut = append(matching.RuledOut, ids[number-1])
+		}
+	}
+	return matching, nil
 }
 
 // line 是给模型看的一笔：店名、时间、金额，买了什么（最多几样），付款方式，说明。
@@ -122,19 +135,19 @@ func draftNames(draft Draft) []string {
 	return names
 }
 
-// judge 问模型 recorded、asks 里哪一样和这张小票是一回事。没有像的不用问；太多笔、没有 Matcher、没答出来时当成拿不准。花费算交小票的人。
-func (s *Service) judge(ctx context.Context, receipt Receipt, recorded []Expense, asks []Ask) Matching {
-	if len(recorded)+len(asks) == 0 || len(recorded) > maxMatches || s.matcher == nil {
+// judge 问模型 recorded、billings 里哪一样和这张小票是一回事。没有像的不用问；太多笔、没有 Matcher、没答出来时当成拿不准。花费算交小票的人。
+func (s *Service) judge(ctx context.Context, receipt Receipt, recorded []Expense, billings []Billing) Matching {
+	if len(recorded)+len(billings) == 0 || len(recorded) > maxMatches || s.matcher == nil {
 		return Matching{}
 	}
 	ctx, cancel := context.WithTimeout(brain.WithBillingPerson(ctx, receipt.Person), matchTimeout)
 	defer cancel()
-	matching, err := s.matcher.Match(ctx, *receipt.Draft, recorded, asks)
+	matching, err := s.matcher.Match(ctx, *receipt.Draft, recorded, billings)
 	if err != nil {
-		s.logger.Warn("没认出来小票和记过的账、在等的固定支出是不是一回事：留给主人看", "receipt", receipt.ID, "expenses", len(recorded), "asks", len(asks), "err", err)
+		s.logger.Warn("没认出来小票和记过的账、固定支出是不是一回事：留给主人看", "receipt", receipt.ID, "expenses", len(recorded), "fixed_costs", len(billings), "err", err)
 		return Matching{}
 	}
-	s.logger.Info("认过小票和记过的账、在等的固定支出是不是一回事", "receipt", receipt.ID, "expenses", len(recorded), "asks", len(asks), "same", matching.Same, "ruled_out", len(matching.RuledOut))
+	s.logger.Info("认过小票和记过的账、固定支出是不是一回事", "receipt", receipt.ID, "expenses", len(recorded), "fixed_costs", len(billings), "same", matching.Same, "ruled_out", len(matching.RuledOut))
 	return matching
 }
 
@@ -153,59 +166,11 @@ func (j *judgement) of(candidates []string, ask func() Matching) Matching {
 	return j.matching
 }
 
-// Ask 是在等主人说「这次多少」的一次，可能就是手上这张单据的。
-type Ask struct {
-	Fixed FixedCost
-	Day   time.Time
-	Sure  bool // 日子对得准：离单据的日子最近，差不出 fixedNearDays 天
-}
-
-// id 是交给模型认的时候的编号：认的是哪一条固定支出，哪一次由代码按日子对。
-func (a Ask) id() string { return "fixed:" + a.Fixed.ID }
-
 // candidateIDs 是交给模型认的几样的编号，先账目后固定支出。
-func candidateIDs(recorded []Expense, asks []Ask) []string {
+func candidateIDs(recorded []Expense, billings []Billing) []string {
 	ids := expenseIDsOf(recorded)
-	for _, ask := range asks {
-		ids = append(ids, ask.id())
+	for _, billing := range billings {
+		ids = append(ids, billing.id())
 	}
 	return ids
-}
-
-const (
-	// askWindowDays：单据上的日子和该付的日子最多差几天还拿去认。定值：账单早出、晚付，差不出一个月
-	askWindowDays = 31
-	// asksPerFixed：让主人自己选时，一条固定支出最多列几次。定值
-	asksPerFixed = 3
-)
-
-// asksFor 是在等的几次里可能是 draft 这张单据的：币种一样、日子差不出 askWindowDays 天，离得近的在前；一条固定支出最多 each 次。
-func (s *Service) asksFor(ctx context.Context, person string, draft Draft, each int) ([]Ask, error) {
-	total, err := money.ParseAmount(draft.Total, draft.Currency)
-	if err != nil || total.Micros <= 0 || draft.SpentAt == nil {
-		return nil, nil
-	}
-	asking, err := s.AskingFixed(ctx, person)
-	if err != nil {
-		return nil, err
-	}
-	spent := dayOf(draft.SpentAt.In(s.location))
-	apart := func(day time.Time) time.Duration { return spent.Sub(day).Abs() }
-	const day = 24 * time.Hour
-	var found []Ask
-	for _, f := range asking {
-		if f.Currency != total.Currency {
-			continue
-		}
-		days := slices.Clone(f.Asks)
-		slices.SortStableFunc(days, func(a, b time.Time) int { return cmp.Compare(apart(a), apart(b)) })
-		sure := apart(days[0]) <= fixedNearDays*day && (len(days) == 1 || apart(days[1]) > apart(days[0]))
-		for i, at := range days[:min(len(days), each)] {
-			if apart(at) <= askWindowDays*day {
-				found = append(found, Ask{Fixed: f, Day: at, Sure: sure && i == 0})
-			}
-		}
-	}
-	slices.SortStableFunc(found, func(a, b Ask) int { return cmp.Compare(apart(a.Day), apart(b.Day)) })
-	return found[:min(len(found), maxMatches*each)], nil
 }

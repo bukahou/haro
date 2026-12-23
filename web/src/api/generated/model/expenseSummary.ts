@@ -39,7 +39,7 @@ export interface ExpenseSummary {
   merchants: ExpenseGroup[];
   /** 这个月已经记了的里面，固定支出一共多少（0.36.0）；还没到日子的不在里面。一个月固定要付多少看 FixedCostList.monthly_note */
   fixed_costs: MoneyTotal;
-  /** 和前几个月同期比（0.36.0）；记账还不满两个完整的月、比不了的是 null */
+  /** 和前几个月同期比（0.36.0）；记账还不满两个完整的月（没怎么记的月份不算）、比不了的是 null */
   comparison: ExpenseComparison | null;
   /** 每月总额用了多少（0.36.0）；没定总额、看的不是这个月的是 null */
   budget: ExpenseBudget | null;

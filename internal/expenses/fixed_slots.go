@@ -16,12 +16,16 @@ import (
 // 固定支出的哪几次（fixed_cost_slots）：
 //
 //   - 每次不一样的，到日子了在等主人说这次多少，一直没说的一次一次留着（MaxAsks 次以内），各说各的。有一笔在用的账是那一次的，就是答过了：
-//     这是现算的，所以那笔账删了、撤销了（拍来的单据也一样），那一次又回到在等。
+//     这是现算的，所以那笔账删了、撤销了（拍来的单据也一样），那一次又回到在等。答过很久了的（answeredKept）不再留着：翻出老账来删，不会又问一遍。
+//   - 金额固定的、提前付了的那一次也留着：那笔账撤销了要接着等，不然那天既不记也不问。
 //   - 还没到日子、主人先说了这次多少的，记着这个数，到那天照它记（RecordDue），账的日子是那一天。
 //   - 攒得太多的，最早的几次去掉不等了，写进那个月的小结（Unrecorded）。
 
 // MaxAsks：一条固定支出最多留几次没说的，再多去掉最早的。来历：App 第 8 批的方案（每月一次的留一年）
 const MaxAsks = 12
+
+// answeredKept：答过的那一次再留多少天。定值：比改动记录撤得了的 30 天长，两个月前的账删了多半是在理旧账
+const answeredKept = 62
 
 // droppedKept：去掉了的记着多久：上月小结最晚次月 7 号出，留得比两个月长就够。定值
 const droppedKept = 70
@@ -100,6 +104,14 @@ func (s *Service) ask(ctx context.Context, tx *sql.Tx, f *FixedCost, day time.Ti
 	return dropSlots(ctx, tx, `state = ? AND since < ?`, slotDropped, dayText(today.AddDate(0, 0, -droppedKept)))
 }
 
+// dropAnswered 不再留着答过很久了的几次。
+func (s *Store) dropAnswered(ctx context.Context, before time.Time) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM fixed_cost_slots AS slot WHERE slot.state = ? AND slot.day < ? AND NOT (`+openSlot+`)`, slotAsked, dayText(before)); err != nil {
+		return fmt.Errorf("清掉答过很久的固定支出: %w", err)
+	}
+	return nil
+}
+
 // slotFor 是说的是哪一次。dueOn 是写明的那一天：不在等、也不是下一次的 ErrNotDue；零值 = 没说是哪次：最近在等的那次，没有在等的是下一次，都没有的 ErrState。
 func (s *Service) slotFor(f FixedCost, dueOn time.Time) (time.Time, error) {
 	next := !f.Next.IsZero() && !f.Paused
@@ -116,7 +128,7 @@ func (s *Service) slotFor(f FixedCost, dueOn time.Time) (time.Time, error) {
 	return time.Time{}, ErrState
 }
 
-// settleSlot 记下 day 那次有着落了：是下一次的，挪到再下一次。none 是这次没有：不再等了；不然那次的账删了、撤销了还会接着等（只有每次不一样的）。
+// settleSlot 记下 day 那次有着落了：是下一次的，挪到再下一次。none 是这次没有：不再等了；不然那次的账删了、撤销了还会接着等：已经挪到再下一次，不等就再也不记了。
 func (s *Service) settleSlot(ctx context.Context, tx *sql.Tx, f FixedCost, day time.Time, none bool) error {
 	if f.Next.Equal(day) {
 		rule, err := f.rule()
@@ -129,7 +141,7 @@ func (s *Service) settleSlot(ctx context.Context, tx *sql.Tx, f FixedCost, day t
 	switch asked := slices.ContainsFunc(f.Asks, day.Equal); {
 	case none:
 		err = dropSlots(ctx, tx, `fixed_cost_id = ? AND day = ?`, f.ID, dayText(day))
-	case !asked && f.Amount == nil:
+	case !asked:
 		err = putSlot(ctx, tx, f, day, slotAsked, nil, s.today())
 	}
 	if err != nil {
@@ -138,11 +150,38 @@ func (s *Service) settleSlot(ctx context.Context, tx *sql.Tx, f FixedCost, day t
 	return putFixed(ctx, tx, f)
 }
 
-// slotTaken 判断删掉的这笔账是哪条固定支出的哪一次，而那一次已经另外有一笔在用的账了。
+// slotTaken 判断删掉的这笔账是哪条固定支出的哪一次，而那一次已经另外有一笔在用的账了。因为认成同一笔才删掉的，认上的那笔不算：找回时跟着解开（settledPair）。
 func slotTaken(ctx context.Context, db sqliteschema.Querier, expenseID string) (taken bool, err error) {
 	err = db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM expenses AS gone JOIN expenses AS other ON other.fixed_cost_id = gone.fixed_cost_id AND other.fixed_day = gone.fixed_day
-		AND other.id <> gone.id AND other.deleted_at IS NULL WHERE gone.id = ? AND gone.fixed_cost_id <> '')`, expenseID).Scan(&taken)
+		AND other.id <> gone.id AND other.id <> gone.settled_by AND other.deleted_at IS NULL WHERE gone.id = ? AND gone.fixed_cost_id <> '')`, expenseID).Scan(&taken)
 	return taken, err
+}
+
+// settledPair 是主人说「就是同一笔」的两笔账：删掉的自动记的那笔 dropped，留下来、算作那一次的 kept。
+type settledPair struct{ dropped, kept string }
+
+// link 让 kept 算作 dropped 的那一次；kept 之后又算作别的一次了的，不动。
+func (p settledPair) link(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE expenses SET settled_by = ? WHERE id = ?`, p.kept, p.dropped); err != nil {
+		return fmt.Errorf("记下认成了哪一笔: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE expenses SET fixed_auto = 0, (fixed_cost_id, fixed_day) = (SELECT fixed_cost_id, fixed_day FROM expenses WHERE id = ?)
+		WHERE id = ? AND fixed_cost_id = ''`, p.dropped, p.kept); err != nil {
+		return fmt.Errorf("记下是哪条固定支出: %w", err)
+	}
+	return nil
+}
+
+// unlink 是认错了：kept 变回一笔平常的账。
+func (p settledPair) unlink(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE expenses SET fixed_cost_id = '', fixed_day = '' WHERE id = ? AND (fixed_cost_id, fixed_day) = (SELECT fixed_cost_id, fixed_day FROM expenses WHERE id = ?)`,
+		p.kept, p.dropped); err != nil {
+		return fmt.Errorf("解开认成同一笔的: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE expenses SET settled_by = '' WHERE id = ?`, p.dropped); err != nil {
+		return fmt.Errorf("解开认成同一笔的: %w", err)
+	}
+	return nil
 }
 
 // AskingFixed 是 person 在等他说「这次多少」的几条，最近轮到的在前；停了的不问。

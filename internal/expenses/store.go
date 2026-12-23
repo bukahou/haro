@@ -241,10 +241,16 @@ func (s *Store) receiptWithPhotos(ctx context.Context, person string, digests []
 	return Receipt{}, ErrNotFound
 }
 
-// sameAmount 是这个人 [from, to) 里合计正好是 total 的账目，早花的在前，最多 limit 笔。固定支出的往前往后各多看 slack：写明的日子和真的付款差几天。
-func (s *Store) sameAmount(ctx context.Context, person string, total money.Amount, from, to time.Time, slack time.Duration, limit int) ([]Expense, error) {
-	return s.expenses(ctx, liveExpenses+` AND person = ? AND currency = ? AND total_micros = ? AND (spent_at >= ? AND spent_at < ? OR fixed_cost_id <> '' AND spent_at >= ? AND spent_at < ?)
-		ORDER BY spent_at, created_at, id LIMIT ?`, person, total.Currency, total.Micros, from.Unix(), to.Unix(), from.Add(-slack).Unix(), to.Add(slack).Unix(), limit)
+// span 是 [from, to) 一段时间。
+type span struct{ from, to time.Time }
+
+// sameAmount 是这个人合计正好是 total 的账目，早花的在前，最多 limit 笔：花在 near 里的，固定支出花在 fixed 里的（写明的日子和真的付款差几天），
+// 照账单记的花在 billed 里的。
+func (s *Store) sameAmount(ctx context.Context, person string, total money.Amount, near, fixed, billed span, limit int) ([]Expense, error) {
+	return s.expenses(ctx, liveExpenses+` AND person = ? AND currency = ? AND total_micros = ? AND (spent_at >= ? AND spent_at < ? OR fixed_cost_id <> '' AND spent_at >= ? AND spent_at < ?
+			OR spent_at >= ? AND spent_at < ? AND EXISTS (SELECT 1 FROM receipts WHERE receipts.id = expenses.receipt_id AND receipts.draft ->> '$.bill'))
+		ORDER BY spent_at, created_at, id LIMIT ?`, person, total.Currency, total.Micros, near.from.Unix(), near.to.Unix(), fixed.from.Unix(), fixed.to.Unix(),
+		billed.from.Unix(), billed.to.Unix(), limit)
 }
 
 // deleteReceipt 删一张还没确认的小票和它的图的记录（不是解析好 / 解析失败的报 ErrState）。

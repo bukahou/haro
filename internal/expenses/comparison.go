@@ -30,6 +30,7 @@ const (
 	overLasting    = 5   // 连着几天都这样才说：刚好赶上一次大采购的，过几天就回到平常
 	biggestListed  = 3   // 说清是哪几笔时最多列几笔
 	fullFromDay    = 3   // 第一笔账在几号以前（含）的那个月算完整的月
+	recordedShare  = 0.5 // 那一整个月记过账的天数，至少是这个月到现在的几成才算（固定支出自己记的不算）：再少的多半是没怎么记，拿来比什么都是花多了
 )
 
 // overExcess、overExcessTotal：多出的钱至少这么多（日元，换成主人的默认货币）。三千日元：一个人在外面吃一两顿，再少的不值得说；总数里样样都在，翻三倍多
@@ -79,15 +80,18 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 	rates := map[string]float64{}
 	out := Comparison{Through: through}
 	var all []dated
-	recorded := map[int]bool{} // 哪几个月记过账：一笔没有的多半是没在记，不当成花了 0
+	recorded := map[int]map[int]bool{} // 哪几个月的哪几天记过账：一天没有、没怎么记的，不当成花得少
 	for i := range list {
 		expense := &list[i]
 		day := dayOf(expense.SpentAt.In(s.location))
 		month := (first.Year()-day.Year())*12 + int(first.Month()) - int(day.Month())
-		recorded[month] = true
 		if expense.FixedCostID != "" {
 			continue
 		}
+		if recorded[month] == nil {
+			recorded[month] = map[int]bool{}
+		}
+		recorded[month][day.Day()] = true
 		rate, known := rates[expense.Total.Currency]
 		if !known {
 			if rate, err = rateOf(converter, expense.Total.Currency, currency); err != nil {
@@ -102,7 +106,8 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 	var months []int
 	for month := 1; month <= comparedMonths; month++ {
 		start := first.AddDate(0, -month, 0)
-		if recorded[month] && (began.Before(start) || began.Before(start.AddDate(0, 0, fullFromDay))) {
+		days := len(recorded[month])
+		if days > 0 && float64(days) >= float64(len(recorded[0]))*recordedShare && (began.Before(start) || began.Before(start.AddDate(0, 0, fullFromDay))) {
 			months = append(months, month)
 		}
 	}

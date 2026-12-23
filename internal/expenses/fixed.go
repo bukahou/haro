@@ -224,7 +224,8 @@ func positiveAmount(text, currency string) (money.Amount, error) {
 	return amount, nil
 }
 
-// upcoming 是从今天起（含）的第一次。记过、问过、说了这次没有的那一期不算：25 号记了、26 号改成 27 号的，这个月不再记一次 —— 离上次不到这一期一半的跳过。
+// upcoming 是从今天起（含）的第一次；f.Next 还是原来的下一次。记过、问过、说了这次没有的那一期不算：25 号记了、26 号改成 27 号的，这个月不再记一次 ——
+// 离上次不到一期一半的跳过。换了多久一次的，一期多长看原来的（上次到原来的下一次）和新的里短的那个：每月 20 号记过、改成每年的，明年那次照记。
 func (f FixedCost) upcoming(today time.Time) (time.Time, error) {
 	rule, err := f.rule()
 	if err != nil {
@@ -237,7 +238,14 @@ func (f FixedCost) upcoming(today time.Time) (time.Time, error) {
 	next := rule.After(from, true)
 	for !next.IsZero() && !f.Last.IsZero() {
 		following := rule.After(next, false)
-		if following.IsZero() || next.Sub(f.Last) >= following.Sub(next)/2 {
+		if following.IsZero() {
+			break
+		}
+		period := following.Sub(next)
+		if f.Next.After(f.Last) {
+			period = min(period, f.Next.Sub(f.Last))
+		}
+		if next.Sub(f.Last) >= period/2 {
 			break
 		}
 		next = following

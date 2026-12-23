@@ -48,6 +48,7 @@ type FixedCostBook interface {
 	AnswerFixed(ctx context.Context, person, id string, dueOn time.Time, amount, currency string) (expenses.Answered, error)
 	SkipFixed(ctx context.Context, person, id string, dueOn time.Time) (expenses.Answered, error)
 	SettleWith(ctx context.Context, person, id, expenseID string, dueOn time.Time) (expenses.FixedCost, error)
+	JustRecorded(ctx context.Context, f expenses.FixedCost) (*expenses.Expense, error)
 	SameNamed(ctx context.Context, f expenses.FixedCost) ([]expenses.FixedCost, error)
 	MonthlyFixed(ctx context.Context, person, currency string, converter money.Converter) (expenses.MonthlyFixed, error)
 	MonthlyTotal(ctx context.Context, person string) (*money.Amount, error)
@@ -154,9 +155,11 @@ func day(t time.Time) string {
 type fixedCostOutput struct {
 	FixedCost fixedCostView `json:"fixed_cost"`
 	Deleted   bool          `json:"deleted,omitempty"`
-	Expense   *expenseView  `json:"expense,omitempty"` // 刚记的那一笔
+	Expense   *expenseView  `json:"expense,omitempty"` // 刚记的那一笔；already_recorded 时是早就记过的那笔
 	DueOn     string        `json:"due_on,omitempty"`  // 说的是哪天那次
 	Note      string        `json:"note,omitempty"`
+	// AlreadyRecorded：这次什么都没记：没说是哪次，而最近那次已经记过了（expense）
+	AlreadyRecorded bool `json:"already_recorded,omitempty"`
 	// AlreadyExists：没有加，已经有一样的（fixed_cost 就是它）；SameName：加好了，另外还有同名的这几条
 	AlreadyExists bool            `json:"already_exists,omitempty"`
 	SameName      []fixedCostView `json:"same_name,omitempty"`
@@ -392,6 +395,11 @@ func (d fixedCostDesk) record(ctx context.Context, in recordFixedCostInput) (fix
 	if err != nil {
 		return fixedCostOutput{}, err
 	}
+	if dueOn.IsZero() {
+		if out, done, err := d.recordedAlready(ctx, person, in.ID); done || err != nil {
+			return out, err
+		}
+	}
 	var answered expenses.Answered
 	if in.Skip {
 		answered, err = d.fixed.SkipFixed(ctx, person, in.ID, dueOn)
@@ -415,6 +423,24 @@ func (d fixedCostDesk) record(ctx context.Context, in recordFixedCostInput) (fix
 		out.Note += "还有别的几次在等他说多少（asking），顺便提一句。"
 	}
 	return out, nil
+}
+
+// recordedAlready 看没说是哪次的，是不是最近那次、已经记过了（先拍了账单，又说了一遍多少）：是的话 done，什么都不记，告诉模型是哪一笔。
+func (d fixedCostDesk) recordedAlready(ctx context.Context, person, id string) (out fixedCostOutput, done bool, err error) {
+	f, err := d.fixed.FixedCost(ctx, person, id)
+	if err != nil {
+		return out, false, d.failure(err)
+	}
+	recorded, err := d.fixed.JustRecorded(ctx, f)
+	if err != nil || recorded == nil {
+		return out, false, err
+	}
+	view, err := d.view(ctx, person, *recorded)
+	if err != nil {
+		return out, false, err
+	}
+	return fixedCostOutput{FixedCost: d.see(ctx, f), DueOn: day(f.Last), Expense: &view, AlreadyRecorded: true, Note: "这次没有记：" + day(f.Last) + " 那次已经记过了（expense）。他说的就是那次：数一样就告诉他已经记过，不一样的问他要不要改成新的数，改用 " +
+		UpdateExpenseTool + "；他说的是下一次（next）的，due_on 填那天再调用。"}, true, nil
 }
 
 type setMonthlyTotalInput struct {
