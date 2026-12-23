@@ -617,7 +617,11 @@ func (c *Conversation) trimLocked(maxTurns int, summarizing bool) {
 		dropped := c.history[:len(c.history)-maxTurns]
 		c.history = c.history[len(c.history)-maxTurns:]
 		if summarizing { // 写摘要时才攒（否则和以前一样直接丢掉）
-			c.unsummarized = append(c.unsummarized, dropped...)
+			for _, turn := range dropped {
+				if !turn.ToldFromOutside() {
+					c.unsummarized = append(c.unsummarized, turn)
+				}
+			}
 		}
 	}
 	if !summarizing {

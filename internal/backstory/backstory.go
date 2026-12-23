@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -216,7 +217,7 @@ func (s *Service) Tick(ctx context.Context) {
 	}
 }
 
-// mergeNew 把这个人还没并的、换了回答要重新并的轮次（一次最多 mergeBatch 轮）并进去；lastSeq 是这个人最新一轮的编号。
+// mergeNew 把这个人还没并的、换了回答要重新并的轮次（一次最多 mergeBatch 轮）并进去，haro 自己来说的、里面有别人写的字的不并（brain.ConversationTurn.ToldFromOutside）；lastSeq 是这个人最新一轮的编号。
 // 第一次（还什么都没有）只从最近 firstBackfill 轮开始。
 func (s *Service) mergeNew(ctx context.Context, person string, lastSeq int64) error {
 	ctx, cancel := context.WithTimeout(ctx, mergeTimeout)
@@ -234,13 +235,15 @@ func (s *Service) mergeNew(ctx context.Context, person string, lastSeq int64) er
 	if err != nil || len(turns) == 0 {
 		return err
 	}
-	kept, current := split(backstory.Items)
-	entries, err := s.merger.Merge(brain.WithBillingPerson(ctx, person), kept, current, turns) // 花费算这个人
-	if err != nil {
+	kept, entries := split(backstory.Items)
+	said := slices.DeleteFunc(slices.Clone(turns), func(turn conversationstore.FoundTurn) bool { return turn.ToldFromOutside() })
+	threads := map[int64]string{}
+	if len(said) == 0 { // 没有要并的：清单不变，只记下这几轮看过了
+		threads = sourcesOf(backstory.Items)
+	} else if entries, err = s.merger.Merge(brain.WithBillingPerson(ctx, person), kept, entries, said); err != nil { // 花费算这个人
 		return err
 	}
-	threads := map[int64]string{}
-	for _, turn := range turns {
+	for _, turn := range said {
 		threads[turn.Seq] = turn.Thread
 	}
 	if saved, err := s.save(ctx, person, entries, threads, turns, nil, edits); err != nil || !saved {
@@ -271,15 +274,20 @@ func (s *Service) consolidateIfDue(ctx context.Context, person string) error {
 	if err != nil {
 		return err
 	}
-	threads := map[int64]string{}
-	for _, item := range backstory.Items {
-		threads[item.SourceSeq] = item.SourceThread
-	}
-	if saved, err := s.save(ctx, person, entries, threads, nil, &now, edits); err != nil || !saved {
+	if saved, err := s.save(ctx, person, entries, sourcesOf(backstory.Items), nil, &now, edits); err != nil || !saved {
 		return err
 	}
 	s.logger.Info("背景记录池整理了", "person", person, "before", len(current), "after", len(entries))
 	return nil
+}
+
+// sourcesOf 是清单里的条目各来自哪条对话，按轮次的编号。
+func sourcesOf(items []conversationstore.BackstoryItem) map[int64]string {
+	threads := map[int64]string{}
+	for _, item := range items {
+		threads[item.SourceSeq] = item.SourceThread
+	}
+	return threads
 }
 
 // editsOf 是这个人到现在动过几次（读清单之前取，写回时核对）。

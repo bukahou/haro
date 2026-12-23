@@ -168,6 +168,13 @@ type RecordedTurn struct {
 	Tier       brain.AnswerTier // 哪一档答的；空 = 不知道
 	Continued  int              // 接着写过几次
 	Versions   int              // 留着几份换掉的回答
+	// OutsideSeen：模型在这一轮里看没看过别人写的内容（只有按编号、按文字找、并进背景记录的那几种读法给）
+	OutsideSeen brain.OutsideSeen
+}
+
+// ToldFromOutside 见 brain.ConversationTurn.ToldFromOutside。
+func (t RecordedTurn) ToldFromOutside() bool {
+	return brain.ConversationTurn{Messages: t.Messages, OutsideSeen: t.OutsideSeen}.ToldFromOutside()
 }
 
 // ThreadTurns 往前翻一条对话的完整记录：编号小于 before 的最近 limit 轮（before 为 0 = 从最新的开始），旧的在前。

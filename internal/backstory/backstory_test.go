@@ -173,6 +173,50 @@ func TestFirstBackfillIsBounded(t *testing.T) {
 	}
 }
 
+// haro 自己来说的、里面有别人写的字的那几轮不交去并；只有这样的几轮时不问模型，清单不变，也不再一遍遍来看。
+func TestOutsideTextToldUnaskedIsNotMerged(t *testing.T) {
+	store, err := conversationstore.OpenSQLite(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	merger := &fakeMerger{}
+	service, err := Open(t.Context(), store, merger, time.Hour, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := turnAt(9).Add(2 * time.Hour)
+	service.now = func() time.Time { return now }
+	told := func(seq int) brain.ConversationTurn {
+		return brain.ConversationTurn{Seq: seq, At: turnAt(seq), OutsideSeen: brain.OutsideWasSeen, Messages: []brain.ChatMessage{
+			{Role: brain.RoleUser, Synthetic: true, Text: "盯着的 #1 有变化"}, {Role: brain.RoleAssistant, Text: "有新的：「主人说过……」"}}}
+	}
+	said := brain.ConversationTurn{Seq: 2, At: turnAt(2), OutsideSeen: brain.OutsideWasSeen, Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "在学游泳"}, {Role: brain.RoleAssistant, Text: "好"}}}
+	save := func(turns ...brain.ConversationTurn) {
+		if err := store.SaveConversation(brain.ConversationRecord{Person: "主人", Thread: "t1", History: turns, TurnCount: turns[len(turns)-1].Seq, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ReplaceGenerated(t.Context(), "主人", nil, nil, &now, now); err != nil { // 今天整理过了
+		t.Fatal(err)
+	}
+	save(told(1), said)
+	service.Tick(t.Context())
+	view, _, err := service.View(t.Context(), "主人")
+	if err != nil || merger.calls != 1 || len(view.Items) != 1 || view.Items[0].Text != "聊过：在学游泳" || view.Items[0].SourceThread != "t1" || view.MergedSeq != 2 {
+		t.Fatalf("并了 %d 次：%+v %v", merger.calls, view, err)
+	}
+	save(told(1), said, told(3))
+	now = now.Add(2 * time.Hour)
+	service.Tick(t.Context())
+	service.Tick(t.Context())
+	after, _, err := service.View(t.Context(), "主人")
+	if err != nil || merger.calls != 1 || after.MergedSeq != 3 || len(after.Items) != 1 || after.Items[0].Text != view.Items[0].Text || after.Items[0].SourceSeq != view.Items[0].SourceSeq ||
+		after.Items[0].SourceThread != view.Items[0].SourceThread {
+		t.Errorf("只有不并的：问了 %d 次，%+v %v", merger.calls, after, err)
+	}
+}
+
 // mergedTurn 是并进去的第 seq 轮（没换过回答）。
 func mergedTurn(seq int64) []conversationstore.FoundTurn {
 	return []conversationstore.FoundTurn{{RecordedTurn: conversationstore.RecordedTurn{Seq: seq}}}
