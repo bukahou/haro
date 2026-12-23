@@ -12,6 +12,7 @@ import (
 
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/outreach"
 )
 
 // 日历的业务参数（client-config 给 App；定值）。
@@ -52,7 +53,7 @@ func eventOf(event calendar.Event) appapi.CalendarEvent {
 	}
 	return appapi.CalendarEvent{EventId: event.ID, Title: event.Title, Location: event.Location, Notes: event.Notes, Start: event.Start,
 		End: event.End, AllDay: event.AllDay, Rrule: optional(event.Rule), Alerts: alerts, AlertTerminal: event.AlertTerminal,
-		AlertPhone: event.AlertPhone, Source: appapi.CalendarSource(event.Source), Origin: originOf(event), CalendarName: optional(event.CalendarName),
+		AlertPhone: event.AlertPhone, Important: event.Important, Source: appapi.CalendarSource(event.Source), Origin: originOf(event), CalendarName: optional(event.CalendarName),
 		Editable: event.Editable()}
 }
 
@@ -66,7 +67,7 @@ func originOf(event calendar.Event) appapi.EventOrigin {
 
 func inputOf(ctx context.Context, body appapi.EventInput) calendar.Input {
 	input := calendar.Input{Title: body.Title, Location: deref(body.Location), Notes: deref(body.Notes), Start: body.Start, End: body.End,
-		AllDay: body.AllDay, Rule: deref(body.Rrule), AlertTerminal: body.AlertTerminal, AlertPhone: body.AlertPhone, Language: languageFrom(ctx)}
+		AllDay: body.AllDay, Rule: deref(body.Rrule), AlertTerminal: body.AlertTerminal, AlertPhone: body.AlertPhone, Important: body.Important, Language: languageFrom(ctx)}
 	for _, lead := range body.Alerts {
 		input.Alerts = append(input.Alerts, time.Duration(lead)*time.Second)
 	}
@@ -267,8 +268,13 @@ func (s *Server) ListPhoneAlerts(ctx context.Context, request appapi.ListPhoneAl
 	}
 	out := appapi.ListPhoneAlerts200JSONResponse{}
 	for _, alert := range alerts {
-		out = append(out, appapi.PhoneAlert{Kind: phoneAlertEvent, EventId: alert.Occurrence.Event.ID, Title: alert.Occurrence.Event.Title,
-			OccurrenceStart: alert.Occurrence.Start, At: alert.At, LeadSeconds: int(alert.Lead.Seconds())})
+		event := alert.Occurrence.Event
+		shown := appapi.PhoneAlert{Kind: phoneAlertEvent, EventId: event.ID, Title: event.Title, OccurrenceStart: alert.Occurrence.Start,
+			At: alert.At, LeadSeconds: int(alert.Lead.Seconds()), Important: event.Important}
+		if event.AlertTerminal { // 家里也会说这一次：同一个编号，在手机上点了「知道了」家里就不说了
+			shown.OutreachId = &outreach.ReminderMessage(event.ID, alert.Lead, alert.At).ID
+		}
+		out = append(out, shown)
 	}
 	if s.opts.Todos != nil && slices.Contains(deref(request.Params.Include), phoneAlertTodo) {
 		nags, err := s.todoAlerts(ctx, account.OwnerPerson, request.Params.Until)

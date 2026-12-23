@@ -24,6 +24,7 @@ type Patch struct {
 	When                   *When
 	Rule                   *string          // 空串 = 不再重复
 	Alerts                 *[]time.Duration // 主人说的提醒；空 = 一次都不要
+	Important              *bool            // 要不要紧
 	FromOutside            bool             // 这次给的字可能来自别人写的内容（见 Event.FromOutside）
 }
 
@@ -137,7 +138,7 @@ func (p Patch) appliedTo(original Event, from time.Time) (Input, error) {
 	length := original.End.Sub(original.Start)
 	input := Input{Title: original.Title, Location: original.Location, Notes: original.Notes, Start: from, End: from.Add(length), AllDay: original.AllDay,
 		Rule: original.Rule, Alerts: original.Alerts, AlertTerminal: original.AlertTerminal, AlertPhone: original.AlertPhone,
-		DefaultAlerts: original.AlertsDefaulted, Language: original.Language, FromOutside: original.FromOutside || p.FromOutside}
+		DefaultAlerts: original.AlertsDefaulted, Important: p.Important, Language: original.Language, FromOutside: original.FromOutside || p.FromOutside}
 	for _, field := range []struct{ target, value *string }{
 		{&input.Title, p.Title}, {&input.Location, p.Location}, {&input.Notes, p.Notes}, {&input.Rule, p.Rule},
 	} {
@@ -198,6 +199,9 @@ func (s *Service) plan(ctx context.Context, original Event, input Input, scope S
 	}
 	if err := s.validate(&input); err != nil {
 		return editPlan{}, err
+	}
+	if input.Important == nil { // 没说的照原来的：旧版 App 不认得这一项，整条交回来不能把它去掉
+		input.Important = &original.Important
 	}
 	if input.Title == original.Title && input.Location == original.Location && input.Notes == original.Notes {
 		input.FromOutside = original.FromOutside // 字没动，是谁写的照旧。主人在 App 的表单里改过字的，就是他自己的了
@@ -280,6 +284,7 @@ func (s *Service) updatedSeries(original Event, input Input) (Event, error) {
 	updated.Start, updated.End, updated.AllDay, updated.Rule = input.Start, input.End, input.AllDay, input.Rule
 	updated.Alerts, updated.AlertTerminal, updated.AlertPhone = input.Alerts, input.AlertTerminal, input.AlertPhone
 	updated.AlertsDefaulted, updated.FromOutside = keepsDefaults(original, input), input.FromOutside
+	updated.Important = *input.Important
 	updated.UpdatedAt = s.now().UTC().Truncate(time.Second)
 	if original.Rule != "" && updated.Rule == original.Rule { // 挪了时间、规则没换：写明到哪天为止的，最后一次还是原来那一次
 		var err error

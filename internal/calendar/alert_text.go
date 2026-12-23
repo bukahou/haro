@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
@@ -21,7 +22,37 @@ func (s *Service) AlertText(ctx context.Context, eventID string, lead time.Durat
 	if err != nil {
 		return brain.AnnouncementLine{}, false, err
 	}
-	return brain.AnnouncementLine{Text: s.alertText(event, lead, at, s.now()), FromOutside: event.FromOutside, Language: event.Language}, true, nil
+	return brain.AnnouncementLine{Text: s.alertText(event, lead, at, s.now()), FromOutside: event.FromOutside, Language: event.Language,
+		OccurrenceStart: s.occurrenceAlertedAt(event, lead, at), Important: event.Important}, true, nil
+}
+
+// AlertStands 判断 at 该响的那次提醒（提前 lead）还在不在：日程删了、改了时间、去掉了这个提醒、不在终端响了，都算不在了。
+func (s *Service) AlertStands(ctx context.Context, eventID string, lead time.Duration, at time.Time) (bool, error) {
+	event, err := s.store.get(ctx, eventID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if event.DeletedAt != nil || !event.AlertTerminal || !slices.Contains(event.Alerts, lead) {
+		return false, nil
+	}
+	next, _, ok, err := s.nextOccurrence(event, lead, at.Add(-time.Second))
+	return ok && next.Equal(at), err
+}
+
+// occurrenceAlertedAt 是 at 该响的那次提醒（提前 lead）说的是哪一次：那一次的开始（和 PhoneAlert 里那一次的一样）。那一次已经不在了
+// （改过时间、排除了）的，照提醒从哪往前算（alertBase）倒推回去。
+func (s *Service) occurrenceAlertedAt(event Event, lead time.Duration, at time.Time) time.Time {
+	if next, start, ok, err := s.nextOccurrence(event, lead, at.Add(-time.Second)); err == nil && ok && next.Equal(at) {
+		return start
+	}
+	base := at.Add(lead)
+	if event.AllDay {
+		return dateOnly(base.In(s.location))
+	}
+	return base
 }
 
 // alertText 是 at 该响的那次提醒（提前 lead）在 now 说的话。有钟点的：还有多久、到点了（只念标题）、已经开始了；

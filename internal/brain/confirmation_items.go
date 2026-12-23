@@ -31,28 +31,29 @@ const (
 
 // 要改的是哪一项（ItemField 的 Label；给主人看的名字在固定的话里，键是 item_field_ 加上它）。
 const (
-	FieldTitle    = "title"
-	FieldSays     = "says" // 提醒到点说的话
-	FieldTime     = "time"
-	FieldLocation = "location"
-	FieldNotes    = "notes"
-	FieldRepeat   = "repeat"
-	FieldAlerts   = "alerts"
-	FieldContent  = "content" // 记住的内容
-	FieldCarry    = "carry"   // 要不要每次都带着
-	FieldMerchant = "merchant"
-	FieldTotal    = "total"
-	FieldTax      = "tax"
-	FieldCategory = "category"
-	FieldPayment  = "payment"
-	FieldItems    = "items" // 明细
-	FieldImages   = "images"
-	FieldDue      = "due"  // 要办的期限
-	FieldDone     = "done" // 办没办
+	FieldTitle     = "title"
+	FieldSays      = "says" // 提醒到点说的话
+	FieldTime      = "time"
+	FieldLocation  = "location"
+	FieldNotes     = "notes"
+	FieldRepeat    = "repeat"
+	FieldAlerts    = "alerts"
+	FieldImportant = "important" // 日程、提醒要不要紧
+	FieldContent   = "content"   // 记住的内容
+	FieldCarry     = "carry"     // 要不要每次都带着
+	FieldMerchant  = "merchant"
+	FieldTotal     = "total"
+	FieldTax       = "tax"
+	FieldCategory  = "category"
+	FieldPayment   = "payment"
+	FieldItems     = "items" // 明细
+	FieldImages    = "images"
+	FieldDue       = "due"  // 要办的期限
+	FieldDone      = "done" // 办没办
 )
 
 // itemFields 是全部（启动时核对每种语言都有名字）。
-var itemFields = []string{FieldTitle, FieldSays, FieldTime, FieldLocation, FieldNotes, FieldRepeat, FieldAlerts, FieldContent, FieldCarry,
+var itemFields = []string{FieldTitle, FieldSays, FieldTime, FieldLocation, FieldNotes, FieldRepeat, FieldAlerts, FieldImportant, FieldContent, FieldCarry,
 	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages, FieldDue, FieldDone}
 
 // ActionItem 是一次要确认的操作要动的一条。

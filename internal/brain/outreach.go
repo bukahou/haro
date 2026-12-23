@@ -19,10 +19,18 @@ type Outreach struct {
 	ID     string // 同一次找他总是同一个
 	Kind   string // 哪一类（internal/outreach 的 Kind）
 	Target OutreachTarget
+	// Important：要紧的提醒，没人应会再说一遍（internal/outreach）。Lead、Due 是这一次提醒提前多久、在什么时候响（再说一遍之前拿它们问日历：
+	// 这一次还在不在、现在该怎么说）；不是提醒的为零值
+	Important bool
+	Lead      time.Duration
+	Due       time.Time
 }
 
-// OutreachTarget 是点开去哪：哪一页、那一页上的哪一件（空 = 就是那一页）。
-type OutreachTarget struct{ Screen, ID string }
+// OutreachTarget 是点开去哪：哪一页、那一页上的哪一件（空 = 就是那一页）；日程的还有是哪一次（那一次的开始，重复的靠它分）。
+type OutreachTarget struct {
+	Screen, ID      string
+	OccurrenceStart time.Time
+}
 
 // OutreachTurns 按编号找「haro 找你」的那一轮（对话库实现）：已经不在带给模型的历史里的、重启以前写的，靠它找。
 type OutreachTurns interface {

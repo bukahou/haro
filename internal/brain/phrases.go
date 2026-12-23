@@ -102,6 +102,9 @@ const (
 	PhraseAlertSameDay    = "alert_same_day"
 	PhraseAlertDayBefore  = "alert_day_before"
 	PhraseAlertDaysBefore = "alert_days_before"
+	// 日程、提醒要不要紧
+	PhraseImportant    = "important_yes"
+	PhraseNotImportant = "important_no"
 	// 记住的事要不要每次都带着
 	PhraseCarryEssential = "carry_essential"
 	PhraseCarryUsual     = "carry_usual"
@@ -127,6 +130,7 @@ const (
 	PhraseTodoNagTodayAndEarly = "todo_nag_today_and_early"
 	// haro 来找主人的：{time} {text} 那时该说、家里没说成的；调查（{question}）查完了、只查了一部分、没查成（念出来，和写在主对话里是同一句）
 	PhraseOutreachMissed  = "outreach_missed"
+	PhraseOutreachAgain   = "outreach_again" // {text}：要紧的提醒没人应，说第二遍时念的（只念，不记）
 	PhraseResearchDone    = "research_done"
 	PhraseResearchPartial = "research_partial"
 	PhraseResearchFailed  = "research_failed"
@@ -143,7 +147,7 @@ const (
 
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily, PhraseSearchUnusable, PhraseReadUnusable, PhraseHardDoneBefore,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerTooLong, PhraseNoAnswerDone, PhraseThinkingTimeout, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
-	PhraseOutreachMissed, PhraseResearchDone, PhraseResearchPartial, PhraseResearchFailed,
+	PhraseOutreachMissed, PhraseOutreachAgain, PhraseResearchDone, PhraseResearchPartial, PhraseResearchFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
@@ -154,6 +158,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
 	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
+	PhraseImportant, PhraseNotImportant,
 	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone, PhraseTodoOpen, PhraseTodoDone, PhraseTodoNagTodayOne, PhraseTodoNagTodayMany,
 	PhraseTodoNagTodayMore, PhraseTodoNagLeftOne, PhraseTodoNagLeftMany, PhraseTodoNagLeftMore, PhraseTodoNagBy, PhraseTodoNagSeparator,
 	PhraseTodoNagEarly, PhraseTodoNagEarlyMore, PhraseTodoNagByTomorrow, PhraseTodoNagByMidnight, PhraseTodoNagTodayAndEarly}

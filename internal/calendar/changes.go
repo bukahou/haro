@@ -43,6 +43,7 @@ type eventState struct {
 	AlertPhone      bool    `json:"alert_phone,omitempty"`
 	AlertsDefaulted bool    `json:"alerts_defaulted,omitempty"`
 	FromOutside     bool    `json:"from_outside,omitempty"`
+	Important       bool    `json:"important,omitempty"`
 	Origin          string  `json:"origin,omitempty"`
 	Language        string  `json:"language,omitempty"`
 	SplitFrom       string  `json:"split_from,omitempty"`
@@ -52,7 +53,7 @@ type eventState struct {
 func stateOf(event Event) *eventState {
 	state := &eventState{Title: event.Title, Location: event.Location, Notes: event.Notes, Start: event.Start.Unix(), End: event.End.Unix(),
 		AllDay: event.AllDay, Rule: event.Rule, AlertTerminal: event.AlertTerminal, AlertPhone: event.AlertPhone,
-		AlertsDefaulted: event.AlertsDefaulted, FromOutside: event.FromOutside, Origin: event.Origin, Language: event.Language, SplitFrom: event.SplitFrom,
+		AlertsDefaulted: event.AlertsDefaulted, FromOutside: event.FromOutside, Important: event.Important, Origin: event.Origin, Language: event.Language, SplitFrom: event.SplitFrom,
 		CreatedAt: event.CreatedAt.Unix()}
 	for _, at := range event.Exdates {
 		state.Exdates = append(state.Exdates, at.Unix())
@@ -68,6 +69,7 @@ func (s eventState) applyTo(event Event) Event {
 	event.Title, event.Location, event.Notes = s.Title, s.Location, s.Notes
 	event.Start, event.End, event.AllDay, event.Rule = time.Unix(s.Start, 0).UTC(), time.Unix(s.End, 0).UTC(), s.AllDay, s.Rule
 	event.AlertTerminal, event.AlertPhone, event.AlertsDefaulted, event.FromOutside = s.AlertTerminal, s.AlertPhone, s.AlertsDefaulted, s.FromOutside
+	event.Important = s.Important
 	event.Exdates, event.Alerts, event.DeletedAt = nil, nil, nil
 	for _, at := range s.Exdates {
 		event.Exdates = append(event.Exdates, time.Unix(at, 0).UTC())

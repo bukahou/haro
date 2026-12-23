@@ -195,6 +195,7 @@ type Request struct {
 	Rule  string        // RFC 5545 RRULE；空 = 一次性
 	// FromOutside：见 Reminder.FromOutside（由日历存在日程上）
 	FromOutside bool
+	Important   bool // 见 Reminder.Important（由日历存在日程上）
 }
 
 // Prepare 校验一条要定的提醒、算出第一次到点，还不存：要说的话不空、不太长；时间二选一、在将来、不超过 MaxAhead；重复规则合法。

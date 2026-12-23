@@ -34,6 +34,9 @@ const (
 	RestoreReminderTool = "restore_reminder"
 )
 
+// importantRule 是什么算要紧，写给模型看（定提醒、记日程共用）。
+const importantRule = "误了就补不回来的（吃药、赶车、接人）important 填 true：说完没人应，过几分钟你会再说一遍；拿不准的不填；主人说要紧就填。"
+
 // ReminderTools 是提醒的五个工具：定、查、改、取消（能找回，有时要先问主人，见 AddRemovalTool）、恢复。时间由模型算好交来（多少秒以后，或带时区的
 // RFC 3339），重复规则用 RFC 5545 的 RRULE；代码只校验和推算，不理解「明早」「每周一」这样的话。
 // 提醒按人记：只能查、取消、恢复自己的。
@@ -45,10 +48,10 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				"text 写到点时要直接对主人说的完整一句话，用主人说话的语言（例如「该吃药了」）。" +
 				"时间二选一：after_seconds（多少秒以后，「十分钟后」这种用它）；at（RFC 3339，带时区偏移，例如 2026-11-27T07:00:00+09:00，" +
 				"「明早七点」这种用它，按情况说明里现在的日期和时间算）。每天、每周这种重复的再加 rrule（RFC 5545，例如 FREQ=DAILY、" +
-				"FREQ=WEEKLY;BYDAY=MO），第一次到点的时间用 at 给。定好后简短告诉主人什么时候提醒；这不是记事，不用说「记下了」。" +
+				"FREQ=WEEKLY;BYDAY=MO），第一次到点的时间用 at 给。" + importantRule + "定好后简短告诉主人什么时候提醒；这不是记事，不用说「记下了」。" +
 				"哪天几点有什么事（看牙医、开会）是安排，用 " + AddCalendarEventTool + "（它会提前提醒）；要办完打勾的用 " + AddTodoTool + "。"},
 			func(ctx context.Context, in setReminderInput) (reminderOutput, error) {
-				request := reminders.Request{Text: in.Text, Rule: in.RRule, FromOutside: brain.SeesOutsideContent(ctx)}
+				request := reminders.Request{Text: in.Text, Rule: in.RRule, Important: in.Important, FromOutside: brain.SeesOutsideContent(ctx)}
 				if in.AfterSeconds != nil {
 					request.After = time.Duration(*in.AfterSeconds) * time.Second
 				}
@@ -85,7 +88,7 @@ func ReminderTools(desk ReminderDesk, logger *slog.Logger) Builtin {
 				return out, nil
 			})
 		AddAskedChangeTool(server, &mcp.Tool{Name: UpdateReminderTool,
-			Description: "改一个在用的提醒：时间、到点说的话、重复规则，只填要改的。id 用 " + ListRemindersTool + "、定提醒结果里的；时间的写法和定提醒一样，" +
+			Description: "改一个在用的提醒：时间、到点说的话、重复规则、要不要紧，只填要改的。id 用 " + ListRemindersTool + "、定提醒结果里的；时间的写法和定提醒一样，" +
 				"是下一次改到什么时候。重复的必须填 scope；主人没说清是只改下一次还是以后都改，先问他。改好后告诉主人什么时候提醒，之后用结果里的 id。"},
 			func(ctx context.Context, in updateReminderInput) ([]brain.ActionItem, error) {
 				edit, err := in.edit(desk.Now())
@@ -186,7 +189,7 @@ func reminderTime(text string) (time.Time, error) {
 
 // edit 把参数换成要改的几项；now 是 after_seconds 从什么时候起算。
 func (in updateReminderInput) edit(now time.Time) (reminders.Edit, error) {
-	edit := reminders.Edit{Rule: in.RRule}
+	edit := reminders.Edit{Rule: in.RRule, Important: in.Important}
 	if in.Text != "" {
 		edit.Text = &in.Text
 	}
@@ -231,6 +234,7 @@ type updateReminderInput struct {
 	AfterSeconds *int64  `json:"after_seconds,omitempty" jsonschema:"改到多少秒以后（和 at 二选一）"`
 	At           string  `json:"at,omitempty" jsonschema:"改到什么时候：RFC 3339，带时区偏移"`
 	RRule        *string `json:"rrule,omitempty" jsonschema:"新的重复规则；空串 = 不再重复"`
+	Important    *bool   `json:"important,omitempty" jsonschema:"改成要紧（true）、不要紧（false）"`
 	Scope        string  `json:"scope,omitempty" jsonschema:"重复的改哪几次：this 只改下一次、all 以后都改"`
 }
 
@@ -239,6 +243,7 @@ type setReminderInput struct {
 	AfterSeconds *int64 `json:"after_seconds,omitempty" jsonschema:"多少秒以后提醒（和 at 二选一）"`
 	At           string `json:"at,omitempty" jsonschema:"什么时候提醒：RFC 3339，带时区偏移（和 after_seconds 二选一）"`
 	RRule        string `json:"rrule,omitempty" jsonschema:"重复规则（RFC 5545 RRULE，例如 FREQ=DAILY）；不重复就不填"`
+	Important    bool   `json:"important,omitempty" jsonschema:"要紧的才填 true（什么算要紧见工具说明）"`
 }
 
 type listRemindersInput struct {
@@ -260,6 +265,7 @@ type reminderJSON struct {
 	NextAt      string `json:"next_at,omitempty"`    // 下一次到点；不会再到点时不写
 	InSeconds   *int64 `json:"in_seconds,omitempty"` // 离下一次到点还有多少秒（在用的才有）
 	RRule       string `json:"rrule,omitempty"`
+	Important   bool   `json:"important,omitempty"`
 	EventID     string `json:"event_id,omitempty"` // 是一条日程带的提醒时：那条日程的编号
 	CancelledAt string `json:"cancelled_at,omitempty"`
 }
@@ -282,7 +288,7 @@ type cancelRemindersOutput struct {
 func reminderView(ctx context.Context, reminder reminders.Reminder, desk ReminderDesk) reminderJSON {
 	noteFromOutside(ctx, reminder.FromOutside)
 	location := desk.Location()
-	view := reminderJSON{ID: reminder.ID, Text: reminder.Text, RRule: reminder.Rule}
+	view := reminderJSON{ID: reminder.ID, Text: reminder.Text, RRule: reminder.Rule, Important: reminder.Important}
 	if reminder.OfEvent {
 		view.EventID = reminder.EventID
 	}

@@ -47,6 +47,9 @@ type AnnouncementLine struct {
 	FromOutside bool
 	Language    string // 这句话是哪种语言的；空 = 不知道（照默认的）
 	TargetID    string // 说的只是一件时是哪一件（OutreachTarget.ID）；空 = 几件，或者早就写在 Announcement.Outreach 里
+	// OccurrenceStart 是说的那条日程的哪一次（OutreachTarget.OccurrenceStart）；Important：要紧的提醒（Outreach.Important）
+	OccurrenceStart time.Time
+	Important       bool
 }
 
 // AnnouncementOutcome 是一次开口的结果。

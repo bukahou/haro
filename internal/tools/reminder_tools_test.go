@@ -160,3 +160,44 @@ func TestReminderToolAnnotations(t *testing.T) {
 		}
 	}
 }
+
+// 要紧由模型填：定提醒、记日程时标上，结果、清单里写着；没填的不算；之后改得了。
+func TestImportantRemindersAndEvents(t *testing.T) {
+	box := newReminderBox(t)
+	set, err := callJSONWith[reminderOutput](t, ownerTurn(), box, SetReminderTool, map[string]any{"text": "该吃药了。", "after_seconds": 600, "important": true})
+	if err != nil || !set.Reminder.Important {
+		t.Fatalf("定的：%+v %v", set, err)
+	}
+	event, err := callJSONWith[calendarEventOutput](t, ownerTurn(), box, AddCalendarEventTool,
+		map[string]any{"title": "赶飞机", "start": "2026-11-28T08:00:00+09:00", "important": true})
+	if err != nil || !event.Event.Important {
+		t.Fatalf("记的：%+v %v", event, err)
+	}
+	if plain, err := callJSONWith[reminderOutput](t, ownerTurn(), box, SetReminderTool, map[string]any{"text": "该喝水了。", "after_seconds": 60}); err != nil || plain.Reminder.Important {
+		t.Errorf("没填的：%+v %v", plain, err)
+	}
+	listed, err := callJSONWith[listCalendarOutput](t, ownerTurn(), box, ListCalendarTool, map[string]any{"from": "2026-11-28T00:00:00+09:00", "to": "2026-11-29T00:00:00+09:00"})
+	if err != nil || len(listed.Entries) != 1 || !listed.Entries[0].Important {
+		t.Errorf("查日程：%+v %v", listed, err)
+	}
+	if updated, err := callJSONWith[calendarEventOutput](t, ownerTurn(), box, UpdateCalendarEventTool, map[string]any{"id": event.Event.ID, "important": false}); err != nil || updated.Event.Important {
+		t.Errorf("改日程：%+v %v", updated, err)
+	}
+	if updated, err := callJSONWith[reminderOutput](t, ownerTurn(), box, UpdateReminderTool, map[string]any{"id": set.Reminder.ID, "important": false}); err != nil || updated.Reminder.Important {
+		t.Errorf("改提醒：%+v %v", updated, err)
+	}
+	for _, reminder := range remindersIn(t, box) {
+		if reminder.Important {
+			t.Errorf("查提醒：%+v", reminder)
+		}
+	}
+}
+
+func remindersIn(t *testing.T, box *Toolbox) []reminderJSON {
+	t.Helper()
+	listed, err := callJSONWith[reminderListOutput](t, ownerTurn(), box, ListRemindersTool, map[string]any{})
+	if err != nil || len(listed.Reminders) == 0 {
+		t.Fatalf("查提醒：%+v %v", listed, err)
+	}
+	return listed.Reminders
+}

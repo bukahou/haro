@@ -33,6 +33,8 @@ type Reminder struct {
 	OfEvent bool
 	// FromOutside：要说的话是模型看得到别人写的内容时写下的（记在日程上，见 calendar.Event.FromOutside）。日历交回提醒时填
 	FromOutside bool
+	// Important：要紧，见 calendar.Event.Important。日历交回提醒时填
+	Important bool
 }
 
 // Edit 是改一条提醒的其中几项：nil、零值 = 不动。
@@ -40,6 +42,8 @@ type Edit struct {
 	Text *string
 	At   time.Time // 下一次改到什么时候响
 	Rule *string   // 空串 = 不再重复
+	// Important：要不要紧
+	Important *bool
 	// FromOutside：见 Reminder.FromOutside；只看这次给的 Text
 	FromOutside bool
 }

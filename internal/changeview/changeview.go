@@ -146,9 +146,17 @@ func EventFields(before, after calendar.Event, scope calendar.Scope, location *t
 	fields.add(brain.FieldRepeat, repeats, repeatValue(was), repeatValue(now))
 	fields.add(brain.FieldAlerts, before.AllDay != after.AllDay && len(before.Alerts)+len(after.Alerts) > 0 || !sameAlerts(before.Alerts, after.Alerts),
 		AlertsValue(before), AlertsValue(after))
+	fields.add(brain.FieldImportant, before.Important != after.Important, importantValue(before), importantValue(after))
 	fields.text(brain.FieldLocation, before.Location, after.Location)
 	fields.text(brain.FieldNotes, before.Notes, after.Notes)
 	return fields
+}
+
+func importantValue(event calendar.Event) brain.ItemValue {
+	if event.Important {
+		return brain.ItemValue{Phrase: brain.PhraseImportant}
+	}
+	return brain.ItemValue{Phrase: brain.PhraseNotImportant}
 }
 
 func sameDay(a, b time.Time) bool { return a.Format(time.DateOnly) == b.Format(time.DateOnly) }

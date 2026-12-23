@@ -84,6 +84,7 @@ type Input struct {
 	AlertTerminal, AlertPhone bool
 	// DefaultAlerts：主人没说要不要提醒，按默认的补上（终端、手机都响）；Alerts 是另外要加的
 	DefaultAlerts bool
+	Important     *bool // 要不要紧（见 Event.Important）；nil = 照原来的，新建的不要紧
 	Language      string
 	// FromOutside：这次写的字可能来自别人写的内容（见 Event.FromOutside）。改的时候字没变的，照原来的（见 Service.plan）
 	FromOutside bool
@@ -153,7 +154,8 @@ func (s *Service) newEvent(person string, input Input) (Event, error) {
 	now := s.now().UTC().Truncate(time.Second)
 	return Event{ID: id, Person: person, Title: input.Title, Location: input.Location, Notes: input.Notes, Start: input.Start, End: input.End,
 		AllDay: input.AllDay, Rule: input.Rule, Alerts: input.Alerts, AlertTerminal: input.AlertTerminal, AlertPhone: input.AlertPhone,
-		Source: SourceHaro, Language: input.Language, FromOutside: input.FromOutside, CreatedAt: now, UpdatedAt: now}, nil
+		Source: SourceHaro, Language: input.Language, FromOutside: input.FromOutside,
+		Important: input.Important != nil && *input.Important, CreatedAt: now, UpdatedAt: now}, nil
 }
 
 // Saved 是记下、改好的一条日程：现在的样子，和它撞上的，在终端、手机接下来各在什么时候响一次（每个提醒的下一次，时间先后）。
@@ -475,23 +477,29 @@ func (s *Service) NextAlert(ctx context.Context, eventID string, lead time.Durat
 }
 
 func (s *Service) nextAlert(event Event, lead time.Duration, after time.Time) (time.Time, bool, error) {
+	at, _, ok, err := s.nextOccurrence(event, lead, after)
+	return at, ok, err
+}
+
+// nextOccurrence 是提前 lead 的提醒在 after 之后（不含）的下一次到点 at，和它说的是哪一次（那一次的开始）；到头了 ok 为 false。
+func (s *Service) nextOccurrence(event Event, lead time.Duration, after time.Time) (at, start time.Time, ok bool, err error) {
 	ex, err := newExpander(event, s.location)
 	if err != nil {
-		return time.Time{}, false, err
+		return time.Time{}, time.Time{}, false, err
 	}
 	// 往后找第一次「提醒时刻在 after 之后」的：提醒时刻 = 那一次的基准 - lead
 	cursor := after.Add(lead).Add(-25 * time.Hour) // 全天的基准是本地 0 点，和 UTC 的日期差不到一天
 	for range maxListed {
 		start, ok := ex.after(cursor)
 		if !ok {
-			return time.Time{}, false, nil
+			return time.Time{}, time.Time{}, false, nil
 		}
 		if at := s.alertBase(event, start).Add(-lead); at.After(after) {
-			return at, true, nil
+			return at, start, true, nil
 		}
 		cursor = start
 	}
-	return time.Time{}, false, nil
+	return time.Time{}, time.Time{}, false, nil
 }
 
 // arm 按日程重新挂终端那边的提醒。出错只记日志：日程照样存下了，提醒由调度过一会儿再挂，启动时也会核对（Reconcile）。
