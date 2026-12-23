@@ -19,7 +19,7 @@ import (
 
 // Outreach 是「haro 找你」的消息（conversationstore.SQLiteStore 实现）。
 type Outreach interface {
-	OutreachMessages(ctx context.Context, person string, before int64, unseen bool, limit int) ([]conversationstore.OutreachMessage, error)
+	OutreachMessages(ctx context.Context, person string, query conversationstore.OutreachQuery) ([]conversationstore.OutreachMessage, error)
 	OutreachMessageOf(ctx context.Context, person, id string) (conversationstore.OutreachMessage, bool, error)
 	OutreachBySeq(ctx context.Context, person string, seqs []int64) (map[int64]conversationstore.OutreachMessage, error)
 	CountOutreach(ctx context.Context, person string) (unseen, unconfirmed int, err error)
@@ -127,7 +127,8 @@ func (s *Server) ListOutreach(ctx context.Context, request appapi.ListOutreachRe
 	if s.opts.Outreach == nil {
 		return s.notImplemented(ctx), nil
 	}
-	messages, err := s.opts.Outreach.OutreachMessages(ctx, account.OwnerPerson, deref(request.Params.Before), deref(request.Params.Unseen), pageSize+1)
+	messages, err := s.opts.Outreach.OutreachMessages(ctx, account.OwnerPerson, conversationstore.OutreachQuery{Before: deref(request.Params.Before),
+		Unseen: deref(request.Params.Unseen), Unconfirmed: deref(request.Params.Unconfirmed), Limit: pageSize + 1}) // 多取一条：看还有没有更早的
 	if err != nil {
 		return s.internalError(ctx, "读「找你」的消息", err), nil
 	}

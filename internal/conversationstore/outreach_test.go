@@ -34,11 +34,11 @@ func TestOutreachRecords(t *testing.T) {
 		save(t, store, "主人", outreachTurn(1, "todo-1", "交电费"), plain, outreachTurn(3, "todo-2", "还书"))
 	}
 	save(t, store, "邻居", outreachTurn(1, "todo-1", "邻居的事"))
-	list, err := store.OutreachMessages(ctx, "主人", 0, false, 10)
+	list, err := store.OutreachMessages(ctx, "主人", OutreachQuery{Limit: 10})
 	if err != nil || len(list) != 2 || list[0].ID != "todo-2" || list[0].Text != "还书" || list[1].Seq != 1 || list[1].Target.Screen != "todos" || list[1].Seen() {
 		t.Fatalf("清单：%+v %v", list, err)
 	}
-	if older, _ := store.OutreachMessages(ctx, "主人", 3, false, 10); len(older) != 1 || older[0].ID != "todo-1" {
+	if older, _ := store.OutreachMessages(ctx, "主人", OutreachQuery{Before: 3, Limit: 10}); len(older) != 1 || older[0].ID != "todo-1" {
 		t.Errorf("往前翻：%+v", older)
 	}
 	if bySeq, err := store.OutreachBySeq(ctx, "主人", []int64{1, 2}); err != nil || len(bySeq) != 1 || bySeq[1].ID != "todo-1" {
@@ -50,10 +50,10 @@ func TestOutreachRecords(t *testing.T) {
 			t.Fatal(i, seen, err)
 		}
 	}
-	if unseen, _ := store.OutreachMessages(ctx, "主人", 0, true, 10); len(unseen) != 1 || unseen[0].ID != "todo-2" {
+	if unseen, _ := store.OutreachMessages(ctx, "主人", OutreachQuery{Unseen: true, Limit: 10}); len(unseen) != 1 || unseen[0].ID != "todo-2" {
 		t.Errorf("没看过的：%+v", unseen)
 	}
-	if list, _ = store.OutreachMessages(ctx, "主人", 0, false, 10); !list[1].SeenAt.Equal(first) {
+	if list, _ = store.OutreachMessages(ctx, "主人", OutreachQuery{Limit: 10}); !list[1].SeenAt.Equal(first) {
 		t.Errorf("看过的时间应是第一次：%v", list[1].SeenAt)
 	}
 	if count, _, err := store.CountOutreach(ctx, "邻居"); err != nil || count != 1 {
@@ -66,7 +66,7 @@ func TestOutreachRecords(t *testing.T) {
 	if seq, ok, err := store.OutreachSeq("主人", "todo-1"); err != nil || !ok || seq != 1 {
 		t.Errorf("按编号找：%d %v %v", seq, ok, err)
 	}
-	if list, _ = store.OutreachMessages(ctx, "主人", 0, false, 10); list[1].Text != "电费交了吗" {
+	if list, _ = store.OutreachMessages(ctx, "主人", OutreachQuery{Limit: 10}); list[1].Text != "电费交了吗" {
 		t.Errorf("改了以后：%+v", list[1])
 	}
 	if store.RewriteTurn("主人", 9, plain) == nil {
@@ -75,7 +75,7 @@ func TestOutreachRecords(t *testing.T) {
 	if _, err := store.ErasePerson(ctx, "主人"); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ = store.OutreachMessages(ctx, "主人", 0, false, 10); len(list) != 0 {
+	if list, _ = store.OutreachMessages(ctx, "主人", OutreachQuery{Limit: 10}); len(list) != 0 {
 		t.Errorf("删了的人：%+v", list)
 	}
 	if count, _, _ := store.CountOutreach(ctx, "邻居"); count != 1 {
@@ -116,14 +116,14 @@ func TestUpgradeAddsOutreach(t *testing.T) {
 	if err != nil || !ok || len(record.History) != 1 {
 		t.Fatalf("原来的对话：%+v %v", record, err)
 	}
-	if list, err := store.OutreachMessages(t.Context(), "主人", 0, false, 10); err != nil || len(list) != 0 {
+	if list, err := store.OutreachMessages(t.Context(), "主人", OutreachQuery{Limit: 10}); err != nil || len(list) != 0 {
 		t.Errorf("以前说过的没有记录：%+v %v", list, err)
 	}
 	record.History = append(record.History, outreachTurn(2, "todo-1", "交电费"))
 	if err := store.SaveConversation(record); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ := store.OutreachMessages(t.Context(), "主人", 0, false, 10); len(list) != 1 {
+	if list, _ := store.OutreachMessages(t.Context(), "主人", OutreachQuery{Limit: 10}); len(list) != 1 {
 		t.Errorf("升级以后存的：%+v", list)
 	}
 }

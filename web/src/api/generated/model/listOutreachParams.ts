@@ -29,6 +29,8 @@ export type ListOutreachParams = {
    * @minimum 1
    */
   before?: number;
-  /** true = 只要没看过的 */
+  /** true = 只要没看过的；和 unconfirmed 一起写 = 两样都满足的 */
   unseen?: boolean;
+  /** true = 只要「没确认」的（answer = unconfirmed，看过的也算；个数和 `Overview.outreach.unconfirmed` 一样）。没人应的要一直放在最上面，用它取 */
+  unconfirmed?: boolean;
 };

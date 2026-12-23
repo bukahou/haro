@@ -206,7 +206,7 @@ func wait(t *testing.T, results <-chan brain.AnnouncementOutcome) brain.Announce
 // messages 是主人主对话里「找你」的几条，和主对话一共几轮（从库里读）。
 func (h *home) messages() (list []conversationstore.OutreachMessage, turns int) {
 	h.t.Helper()
-	list, err := h.store.OutreachMessages(h.t.Context(), "主人", 0, false, 50)
+	list, err := h.store.OutreachMessages(h.t.Context(), "主人", conversationstore.OutreachQuery{Limit: 50})
 	if err != nil {
 		h.t.Fatal(err)
 	}

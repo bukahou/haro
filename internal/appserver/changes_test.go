@@ -780,7 +780,8 @@ func TestTurnEndingsAnsweringAndErasures(t *testing.T) {
 	}
 	if _, config := f.owner(t, "GET", "/api/v1/client-config", ""); fmt.Sprint(config["calendar_defaults"]) !=
 		"map[all_day_alerts:[14400] short_notice_alerts:[0] short_notice_seconds:3600 timed_alerts:[3600]]" || config["quiet_hours"] != nil ||
-		config["limits"].(map[string]any)["message_max_chars"] != float64(maxMessageRunes) || config["limits"].(map[string]any)["expense_keep_deleted_days"] != float64(30) {
+		config["limits"].(map[string]any)["message_max_chars"] != float64(maxMessageRunes) || config["limits"].(map[string]any)["expense_keep_deleted_days"] != float64(30) ||
+		config["calendar_important_note"] != "它的提醒说完 5 分钟没人应，会再说一遍；还是没人应，就在 App 标「没确认」" {
 		t.Errorf("%v", config)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/todos"
@@ -187,6 +188,7 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 		timed, allDay := s.opts.Calendar.DefaultAlertLeads()
 		config.CalendarDefaults = &appapi.CalendarDefaults{TimedAlerts: []int{int(timed.Seconds())}, AllDayAlerts: []int{int(allDay.Seconds())},
 			ShortNoticeSeconds: int(timed.Seconds()), ShortNoticeAlerts: []int{0}}
+		config.CalendarImportantNote = optional(s.texts.say(s.languageOf(ctx), "calendar.important_note", map[string]string{"minutes": strconv.Itoa(int(outreach.AnswerWait / time.Minute))}))
 	}
 	if quiet := s.opts.QuietHours; quiet != nil {
 		start, end := clockText(quiet.Start), clockText(quiet.End)

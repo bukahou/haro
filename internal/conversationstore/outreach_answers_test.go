@@ -2,8 +2,11 @@ package conversationstore
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/bukahou/haro/internal/brain"
 )
 
 // 要紧的提醒走到哪了：存得下、读得回；等着、没确认、应过各在各的清单里；不要紧的没有这一套；两个人互不影响。
@@ -132,5 +135,65 @@ func TestOldEarlyAnswersAreForgottenOnOpen(t *testing.T) {
 	_, old, _ := store.OutreachStanding(t.Context(), "主人", "昨天以前的")
 	if _, recent, err := store.OutreachStanding(t.Context(), "主人", "刚记下的"); err != nil || old || !recent {
 		t.Errorf("昨天以前的 %v，刚记下的 %v（%v）", old, recent, err)
+	}
+}
+
+// 只要没确认的：看过的也算，那时没说成的（missed）也算；等着的、应过的、不要紧的不算；能往前翻，能再只要没看过的；几条和 CountOutreach 数的一样。
+func TestUnconfirmedOutreachList(t *testing.T) {
+	ctx, now := t.Context(), time.Unix(1_800_000_000, 0).UTC()
+	store, _ := openTestStore(t)
+	important := func(seq int, id string) brain.ConversationTurn {
+		turn := outreachTurn(seq, id, "该吃药了")
+		turn.Outreach.Important = true
+		return turn
+	}
+	save(t, store, "主人", important(1, "没人应"), important(2, "没说成"), outreachTurn(3, "不要紧", "交电费"), important(4, "看过没应"), important(5, "等着"), important(6, "应过了"))
+	save(t, store, "邻居", important(1, "邻居的"))
+	for _, err := range []error{
+		store.AwaitOutreachAnswer(ctx, "主人", "没人应", "speak", now, now), store.GiveUpOutreachAnswer(ctx, "主人", "没人应", "", now),
+		store.GiveUpOutreachAnswer(ctx, "主人", "没说成", "missed", now), store.GiveUpOutreachAnswer(ctx, "主人", "不要紧", "missed", now),
+		store.AwaitOutreachAnswer(ctx, "主人", "看过没应", "app", time.Time{}, now), store.GiveUpOutreachAnswer(ctx, "主人", "看过没应", "", now),
+		store.AwaitOutreachAnswer(ctx, "主人", "等着", "speak", now, now), store.GiveUpOutreachAnswer(ctx, "主人", "应过了", "", now),
+		store.GiveUpOutreachAnswer(ctx, "邻居", "邻居的", "", now),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.AcknowledgeOutreach(ctx, "主人", "应过了", now, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.MarkOutreachSeen(ctx, "主人", []string{"看过没应"}, now); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(query OutreachQuery) string {
+		t.Helper()
+		list, err := store.OutreachMessages(ctx, "主人", query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, message := range list {
+			ids = append(ids, message.ID)
+		}
+		return strings.Join(ids, " ")
+	}
+	for _, c := range []struct {
+		query OutreachQuery
+		want  string
+	}{
+		{OutreachQuery{Unconfirmed: true, Limit: 10}, "看过没应 没说成 没人应"},
+		{OutreachQuery{Unconfirmed: true, Limit: 2}, "看过没应 没说成"},
+		{OutreachQuery{Unconfirmed: true, Before: 2, Limit: 10}, "没人应"},
+		{OutreachQuery{Unconfirmed: true, Unseen: true, Limit: 10}, "没说成 没人应"},
+		{OutreachQuery{Limit: 10}, "应过了 等着 看过没应 不要紧 没说成 没人应"},
+	} {
+		if got := ids(c.query); got != c.want {
+			t.Errorf("%+v：%q，应是 %q", c.query, got, c.want)
+		}
+	}
+	unseen, unconfirmed, err := store.CountOutreach(ctx, "主人")
+	if all := strings.Fields(ids(OutreachQuery{Unconfirmed: true, Limit: 10})); err != nil || unconfirmed != len(all) || unseen != 5 {
+		t.Errorf("数的是没看过 %d、没确认 %d，列的是 %d %v", unseen, unconfirmed, len(all), err)
 	}
 }

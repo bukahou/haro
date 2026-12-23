@@ -49,6 +49,11 @@ export interface ClientConfig {
   /** 新建日程时先给主人填上的提醒（和对话里记日程补的同一套）；服务端没开日历时没有 */
   calendar_defaults?: CalendarDefaults | null;
   /**
+     * 日程的「要紧」（EventInput.important）是什么意思，写好的一句（按 Accept-Language，0.33.0），放在开关旁边；服务端没开日历时没有
+     * @nullable
+     */
+  calendar_important_note?: string | null;
+  /**
      * 安静时段，服务端的默认（每个账号可以自己改）：查完调查的提示音不响，主人自己的日程和提醒照响；没设时没有。
      * 这个账号实际用的是 OutreachSettings.quiet_hours（0.33.0），认得它的客户端别再用这一项
      */

@@ -76,10 +76,21 @@ func (s *SQLiteStore) RewriteTurn(person string, seq int, turn brain.Conversatio
 	return fmt.Errorf("完整的对话记录里没有 %s 的第 %d 轮", person, seq)
 }
 
-// OutreachMessages 是这个人的「找你」，新的在前：before 是只要第几轮以前的（0 = 从最新的开始），unseen 只要没看过的，最多 limit 条。
-func (s *SQLiteStore) OutreachMessages(ctx context.Context, person string, before int64, unseen bool, limit int) ([]OutreachMessage, error) {
-	return s.outreachMessages(ctx, `WHERE o.person = ?1 AND (?2 = 0 OR o.seq < ?2) AND (NOT ?3 OR o.seen_at IS NULL) ORDER BY o.seq DESC LIMIT ?4`,
-		person, before, unseen, limit)
+// OutreachQuery 是要这个人的哪些「找你」：两样都写 = 都满足的。
+type OutreachQuery struct {
+	Before      int64 // 只要第几轮以前的；0 = 从最新的开始
+	Unseen      bool  // 只要没看过的
+	Unconfirmed bool  // 只要没确认的（到现在也没应的）
+	Limit       int
+}
+
+// unconfirmedOutreach 是「没确认」：数个数、列清单、告诉他，都照这一句。
+const unconfirmedOutreach = `(o.unconfirmed_at IS NOT NULL AND o.acknowledged_at IS NULL)`
+
+// OutreachMessages 是这个人的「找你」，新的在前。
+func (s *SQLiteStore) OutreachMessages(ctx context.Context, person string, query OutreachQuery) ([]OutreachMessage, error) {
+	return s.outreachMessages(ctx, `WHERE o.person = ?1 AND (?2 = 0 OR o.seq < ?2) AND (NOT ?3 OR o.seen_at IS NULL) AND (NOT ?4 OR `+unconfirmedOutreach+`)
+		ORDER BY o.seq DESC LIMIT ?5`, person, query.Before, query.Unseen, query.Unconfirmed, query.Limit)
 }
 
 // OutreachBySeq 是这个人的这几轮里的「找你」，按轮次编号；不是的不在里面。
@@ -127,8 +138,8 @@ func (s *SQLiteStore) outreachMessages(ctx context.Context, where string, args .
 
 // CountOutreach 是这个人没看过的「找你」、没确认的要紧提醒各有几条（同一条可能两边都算）。
 func (s *SQLiteStore) CountOutreach(ctx context.Context, person string) (unseen, unconfirmed int, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE seen_at IS NULL), COUNT(*) FILTER (WHERE unconfirmed_at IS NOT NULL AND acknowledged_at IS NULL)
-		FROM outreach WHERE person = ? AND (seen_at IS NULL OR unconfirmed_at IS NOT NULL AND acknowledged_at IS NULL)`, person).Scan(&unseen, &unconfirmed)
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE o.seen_at IS NULL), COUNT(*) FILTER (WHERE `+unconfirmedOutreach+`)
+		FROM outreach o WHERE o.person = ? AND (o.seen_at IS NULL OR `+unconfirmedOutreach+`)`, person).Scan(&unseen, &unconfirmed)
 	return unseen, unconfirmed, err
 }
 

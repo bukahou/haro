@@ -59,7 +59,7 @@ func TestOutreachIsWired(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("接上以后没告诉")
 	}
-	if list, err := store.OutreachMessages(ctx, "主人", 0, true, 5); err != nil || len(list) != 1 || list[0].Target.ID != "7" {
+	if list, err := store.OutreachMessages(ctx, "主人", conversationstore.OutreachQuery{Unseen: true, Limit: 5}); err != nil || len(list) != 1 || list[0].Target.ID != "7" {
 		t.Errorf("对话库里：%+v %v", list, err)
 	}
 	shutdown.run(logger)

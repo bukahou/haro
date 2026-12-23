@@ -222,6 +222,62 @@ func outreachAnswersOf(t *testing.T, conversations *conversationstore.SQLiteStor
 	return reach
 }
 
+// 只要没确认的（unconfirmed=true）：看过的、那时没说成的都在，条数和概览的 unconfirmed 一样，一页放不下能往前翻；应了就不在了。
+func TestListUnconfirmedOutreach(t *testing.T) {
+	f := newChatFixture(t)
+	due, ctx, key := time.Unix(1_800_000_000, 0).UTC(), t.Context(), f.adminKey.AccessToken
+	var turns []brain.ConversationTurn
+	for i := range 2*pageSize + 4 { // 隔一条一条没确认的，一共 pageSize+2 条
+		message := outreach.ReminderMessage("ev", 0, due.Add(time.Duration(i)*time.Hour))
+		message.Important = i%2 == 0
+		turns = append(turns, brain.ConversationTurn{Seq: i + 1, At: due, Outreach: message, Ending: brain.EndingCompleted,
+			Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "附注", Synthetic: true}, {Role: brain.RoleAssistant, Text: "该吃药了。"}}})
+	}
+	if err := f.conversations.SaveConversation(brain.ConversationRecord{Person: "主人", History: turns, TurnCount: len(turns), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for i, turn := range turns {
+		if err := f.conversations.GiveUpOutreachAnswer(ctx, "主人", turn.Outreach.ID, []string{"missed", "", ""}[i%3], due); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, _ := f.call(t, "POST", "/api/v1/outreach/seen", key, fmt.Sprintf(`{"outreach_ids":[%q,%q]}`, turns[0].Outreach.ID, turns[2].Outreach.ID)); status != 200 {
+		t.Fatal(status)
+	}
+	list := func(query string) (ids []string, next any) {
+		t.Helper()
+		_, body := f.call(t, "GET", "/api/v1/outreach?"+query, key, "")
+		for _, item := range body["items"].([]any) {
+			shown := item.(map[string]any)["outreach"].(map[string]any)
+			if ids = append(ids, shown["outreach_id"].(string)); shown["answer"] != "unconfirmed" {
+				t.Errorf("%s 里有不是没确认的：%v", query, shown)
+			}
+		}
+		return ids, body["next_before"]
+	}
+	counted := func() float64 {
+		_, body := f.call(t, "GET", "/api/v1/me/overview", key, "")
+		return body["outreach"].(map[string]any)["unconfirmed"].(float64)
+	}
+	first, next := list("unconfirmed=true")
+	if len(first) != pageSize || next == nil {
+		t.Fatalf("第一页：%d 条，next_before %v", len(first), next)
+	}
+	rest, end := list(fmt.Sprintf("unconfirmed=true&before=%.0f", next))
+	if all := len(first) + len(rest); all != pageSize+2 || counted() != float64(all) || end != nil || rest[1] != turns[0].Outreach.ID {
+		t.Errorf("一共列出 %d 条，概览数的是 %v；最后一页 %v %v", all, counted(), rest, end)
+	}
+	if unseen, _ := list(fmt.Sprintf("unconfirmed=true&unseen=true&before=%.0f", next)); len(unseen) != 0 {
+		t.Errorf("没看过又没确认的：%v", unseen)
+	}
+	if status, body := f.call(t, "POST", "/api/v1/outreach/"+url.PathEscape(turns[0].Outreach.ID)+"/acknowledge", key, ""); status != 200 || body["unconfirmed"] != float64(pageSize+1) {
+		t.Errorf("应了一条：%d %v", status, body)
+	}
+	if rest, _ = list(fmt.Sprintf("unconfirmed=true&before=%.0f", next)); len(rest) != 1 {
+		t.Errorf("应了还在：%v", rest)
+	}
+}
+
 // 要紧的提醒：块、清单里写着有没有人应、能不能点「知道了」、第二遍是什么时候、说的是哪一次；点了以后应过、看过，个数跟着变，再点不出错；
 // 家里还没说的也收下（主对话里还没有这一条）；没有的、别人的 404。
 func TestAcknowledgeOutreach(t *testing.T) {

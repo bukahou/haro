@@ -292,7 +292,13 @@ paths:
         - name: unseen
           in: query
           required: false
-          description: true = 只要没看过的
+          description: true = 只要没看过的；和 unconfirmed 一起写 = 两样都满足的
+          schema:
+            type: boolean
+        - name: unconfirmed
+          in: query
+          required: false
+          description: true = 只要「没确认」的（answer = unconfirmed，看过的也算；个数和 `Overview.outreach.unconfirmed` 一样）。没人应的要一直放在最上面，用它取
           schema:
             type: boolean
         - $ref: '#/components/parameters/AcceptLanguage'
@@ -4024,6 +4030,10 @@ components:
           description: 新建日程时先给主人填上的提醒（和对话里记日程补的同一套）；服务端没开日历时没有
           allOf:
             - $ref: '#/components/schemas/CalendarDefaults'
+        calendar_important_note:
+          type: string
+          nullable: true
+          description: 日程的「要紧」（EventInput.important）是什么意思，写好的一句（按 Accept-Language，0.33.0），放在开关旁边；服务端没开日历时没有
         quiet_hours:
           nullable: true
           description: |

@@ -139,12 +139,12 @@ func (s *SQLiteStore) AwaitingOutreach(ctx context.Context) ([]OutreachMessage, 
 
 // UnconfirmedOutreach 是这个人的「没确认」（到现在也没应的），早的在前；用 except 这种告诉法的不算。
 func (s *SQLiteStore) UnconfirmedOutreach(ctx context.Context, person, except string) ([]OutreachMessage, error) {
-	return s.outreachMessages(ctx, `WHERE o.person = ? AND o.unconfirmed_at IS NOT NULL AND o.acknowledged_at IS NULL AND o.told_how != ? ORDER BY o.seq`, person, except)
+	return s.outreachMessages(ctx, `WHERE o.person = ? AND `+unconfirmedOutreach+` AND o.told_how != ? ORDER BY o.seq`, person, except)
 }
 
 // OpenOutreachFor 是点开去 screen 的 target 那一件、还没人应的（正等着的、没确认的）。
 func (s *SQLiteStore) OpenOutreachFor(ctx context.Context, screen, target string) ([]OutreachMessage, error) {
-	return s.outreachMessages(ctx, `WHERE (o.give_up_at IS NOT NULL OR o.unconfirmed_at IS NOT NULL AND o.acknowledged_at IS NULL) AND o.screen = ? AND o.target_id = ?`, screen, target)
+	return s.outreachMessages(ctx, `WHERE (o.give_up_at IS NOT NULL OR `+unconfirmedOutreach+`) AND o.screen = ? AND o.target_id = ?`, screen, target)
 }
 
 // outreachAnswerColumns 接 outreachMessages 读出来的要紧那几列。
