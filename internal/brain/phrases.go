@@ -18,6 +18,7 @@ const (
 	PhraseOverMonthlyBudget = "over_monthly_budget" // {spent} {limit}：每月总费用到上限
 	PhraseOverResearchDaily = "over_research_daily" // {spent} {limit}：今天的调查到上限
 	PhraseOverSearchDaily   = "over_search_daily"   // {used} {limit}：今天的搜索到上限
+	PhraseSearchUnusable    = "search_unusable"     // 免费的用完了，按钱算的也用不了
 	PhraseLedgerUnavailable = "ledger_unavailable"  // 读不出费用账本
 	PhraseRefused           = "refused"             // 模型拒绝回答
 	PhraseNoAnswer          = "no_answer"           // 模型一个字都没说就结束了
@@ -133,7 +134,7 @@ const (
 	phraseWeekday   = "weekday_"    // 后面接 time.Weekday（0 = 周日）
 )
 
-var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily,
+var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverSearchDaily, PhraseSearchUnusable,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerTooLong, PhraseNoAnswerDone, PhraseThinkingTimeout, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,

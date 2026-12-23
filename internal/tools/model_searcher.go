@@ -59,8 +59,15 @@ func (o *SearchOutage) clock() time.Time {
 	return time.Now()
 }
 
-// errSearchUnusable 是免费的次数用完、按钱算的也用不了时交给模型的话。
-var errSearchUnusable = errors.New("今天免费的搜索次数用完了，改用的联网搜索现在也用不了：照实告诉主人今天搜不了，不要再试")
+// searchUnusable 是免费的次数用完、按钱算的也用不了。它能直接念给主人（brain.SpokenError）：对话那层据此不叫模型过会儿再试。
+type searchUnusable struct{}
+
+func (searchUnusable) Error() string {
+	return "今天免费的搜索次数用完了，改用的联网搜索现在也用不了：照实告诉主人今天搜不了，不要再试"
+}
+func (searchUnusable) Phrase() (string, map[string]string) { return brain.PhraseSearchUnusable, nil }
+
+var errSearchUnusable = searchUnusable{}
 
 // usable 判断现在能不能用；不能用时返回照实说的话。
 func (o *SearchOutage) usable() error {
