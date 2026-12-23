@@ -14,6 +14,7 @@ import (
 
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/memorytopic"
+	"github.com/bukahou/haro/internal/retention"
 )
 
 // Source 是这一条是怎么来的。
@@ -112,6 +113,9 @@ type Repository interface {
 	People(ctx context.Context) ([]string, error)
 	// Purge 彻底删掉 before 或更早忘掉的，连同向量、改动记录里存着的内容；找不回来。返回删了几条。
 	Purge(ctx context.Context, before time.Time) (int64, error)
+	// Full 数 before 或更早忘掉的有几条、最早是什么时候忘的（第一次彻底删之前先只数不删，见 retention）；WaitedToPurge 数等了多久。
+	Full(ctx context.Context, before time.Time) (retention.Full, error)
+	retention.Place
 	// Unindexed 返回还没有这个模型的向量的记事（没删掉的，旧的在前），最多 limit 条。
 	Unindexed(ctx context.Context, model string, limit int) ([]Note, error)
 	// SaveVector 存一条记事的向量（同一条再存就替换：换了模型时），交回存了没有：indexed 是算的时候的那一条，现在内容已经不一样了

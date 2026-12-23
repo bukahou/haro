@@ -20,6 +20,7 @@ import (
 	"github.com/bukahou/haro/internal/memorybook"
 	"github.com/bukahou/haro/internal/memorytopic"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/tools"
 )
 
@@ -39,11 +40,12 @@ func newMemoryFixture(t *testing.T, replies ...braintest.Reply) *memoryFixture {
 			t.Fatal(err)
 		}
 	}
-	remembered, err := notes.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "notes.db"), notes.WithKeepDeleted(month))
+	kept := retention.NewWindow(month, 0, time.Now)
+	remembered, err := notes.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "notes.db"), notes.WithRetention(kept))
 	must(err)
 	t.Cleanup(func() { _ = remembered.Close() })
 	m := &memoryFixture{keeper: memory.NewKeeper(remembered, nil, nil, 50, quietLogger)}
-	book := memorybook.NewBook(memorybook.Options{Notes: m.keeper, KeepRemoved: month, Logger: quietLogger})
+	book := memorybook.NewBook(memorybook.Options{Notes: m.keeper, Retention: kept, Logger: quietLogger})
 	box, err := tools.NewToolbox(t.Context(), quietLogger, tools.MemoryTools(m.keeper, book, time.Local, quietLogger))
 	must(err)
 	t.Cleanup(box.Close)
@@ -58,7 +60,7 @@ func newMemoryFixture(t *testing.T, replies ...braintest.Reply) *memoryFixture {
 	})
 	m.pool, err = backstory.Open(t.Context(), m.conversations, nil, time.Hour, quietLogger)
 	must(err)
-	m.pool.KeepRemoved(month)
+	m.pool.KeepRemovedFor(kept)
 	m.keeper.UseAutoMemory(m.pool.AutoMemory)
 	book.Background, book.Conversations = m.pool, m.conversations
 	return m

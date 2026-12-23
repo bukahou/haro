@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -152,6 +153,14 @@ func (s *SQLiteStore) RememberTurns(ctx context.Context, person, thread string, 
 // lastSeq 是一个人（?1）用过的最大编号。
 const lastSeq = `MAX(COALESCE((SELECT MAX(seq) FROM transcript WHERE person = ?1), 0), COALESCE((SELECT MAX(turn_count) FROM conversations WHERE person = ?1), 0),
 	COALESCE((SELECT seq FROM last_seqs WHERE person = ?1), 0))`
+
+// FullThreads 数 before 或更早删的对话有几条、最早是什么时候删的；WaitedToPurge 数第一次彻底删之前等了多久（见 retention）。
+func (s *SQLiteStore) FullThreads(ctx context.Context, before time.Time) (retention.Full, error) {
+	return retention.CountFull(ctx, s.db, "threads", "deleted_at", before)
+}
+func (s *SQLiteStore) WaitedToPurge(ctx context.Context, now time.Time) (time.Duration, error) {
+	return retention.WaitedIn(ctx, s.db, now)
+}
 
 // PurgedThread 是彻底删掉的一条对话：它有哪几轮（内存里的索引跟着去掉）。
 type PurgedThread struct {

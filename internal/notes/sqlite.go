@@ -16,6 +16,7 @@ import (
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/memorytopic"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -25,7 +26,7 @@ type SQLiteStore struct {
 	db        *sql.DB
 	log       *changes.Log             // 改动记录，和记事在同一个库
 	household func(person string) bool // 是不是管理员家的人（看得到全家共用的）；nil = 不分账号，都是
-	keep      time.Duration            // 忘掉的留多久（见 WithKeepDeleted）；零值 = 一直留着
+	kept      *retention.Window        // 忘掉的留多久（见 WithRetention）；nil = 一直留着
 	now       func() time.Time
 }
 
@@ -38,8 +39,8 @@ func WithHousehold(household func(person string) bool) Option {
 	return func(s *SQLiteStore) { s.household = household }
 }
 
-// WithKeepDeleted 告诉记事库忘掉的留多久再彻底删（Purge 的调用方按它算）：改动记录据此写明最晚什么时候找得回来，过了的不给找回。
-func WithKeepDeleted(keep time.Duration) Option { return func(s *SQLiteStore) { s.keep = keep } }
+// WithRetention 告诉记事库忘掉的留多久再彻底删（Purge 的调用方也按它算）：改动记录据此写明最晚什么时候找得回来，过了的不给找回。
+func WithRetention(kept *retention.Window) Option { return func(s *SQLiteStore) { s.kept = kept } }
 
 // WithClock 换掉钟（测试用）。
 func WithClock(now func() time.Time) Option { return func(s *SQLiteStore) { s.now = now } }
@@ -54,7 +55,7 @@ var migrationFiles embed.FS
 // OpenSQLite 打开（必要时创建目录和文件）SQLite 数据库，并把表结构升到最新。
 func OpenSQLite(ctx context.Context, path string, options ...Option) (*SQLiteStore, error) {
 	db, err := sqliteschema.Open(ctx, path, migrationFiles,
-		sqliteschema.Options{Migrate: []goose.ProviderOption{goose.WithGoMigrations(unixTimeMigration)}, Shared: []sqliteschema.Schema{changes.Schema}})
+		sqliteschema.Options{Migrate: []goose.ProviderOption{goose.WithGoMigrations(unixTimeMigration)}, Shared: []sqliteschema.Schema{changes.Schema, retention.Schema}})
 	if err != nil {
 		return nil, fmt.Errorf("打开记事本数据库 %s: %w", path, err)
 	}
@@ -266,15 +267,7 @@ func (s *SQLiteStore) Delete(ctx context.Context, person string, id int64) (Note
 
 // Restore 恢复一条删掉的；到期该彻底删了的（还没清到）当成没有。
 func (s *SQLiteStore) Restore(ctx context.Context, person string, id int64) (Note, error) {
-	return s.mark(ctx, person, id, changes.ActionRestored, fmt.Sprintf(`deleted_at > %d`, s.expiredBefore()), sql.NullInt64{})
-}
-
-// expiredBefore：在这时（Unix 秒，含）以前删的已经到期；一直留着的是很小的数。
-func (s *SQLiteStore) expiredBefore() int64 {
-	if s.keep <= 0 {
-		return -1 << 62
-	}
-	return s.now().Add(-s.keep).Unix()
+	return s.mark(ctx, person, id, changes.ActionRestored, fmt.Sprintf(`deleted_at > %d`, s.kept.ExpiredBefore().Unix()), sql.NullInt64{})
 }
 
 // mark 把这个人能看到的、满足 state 的那一条的 deleted_at 改成 deletedAt，和改动记录一起提交，交回改完的那一条；
@@ -470,6 +463,16 @@ func (s *SQLiteStore) Purge(ctx context.Context, before time.Time) (int64, error
 		return 0, err
 	}
 	return purged, tx.Commit()
+}
+
+// Full 实现 Repository。
+func (s *SQLiteStore) Full(ctx context.Context, before time.Time) (retention.Full, error) {
+	return retention.CountFull(ctx, s.db, "notes", "deleted_at", before)
+}
+
+// WaitedToPurge 实现 retention.Place。
+func (s *SQLiteStore) WaitedToPurge(ctx context.Context, now time.Time) (time.Duration, error) {
+	return retention.WaitedIn(ctx, s.db, now)
 }
 
 // Unindexed 返回还没有这个模型的向量的记事（没删掉的，旧的在前），最多 limit 条。

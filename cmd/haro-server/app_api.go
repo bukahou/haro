@@ -144,7 +144,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		reportOrphanImages(ctx, images, deps.conversations, kit.expenses, slices.Contains(kit.closed, appapi.UnavailableFeatureExpenses), logger)
 	}
 	if deps.conversations != nil { // 打字对话要对话库（线程、完整记录）
-		chatOptions := chat.Options{Store: deps.conversations, Sessions: assembled.textSessions(logger), Tiers: deps.hard, KeepDeleted: settings.KeepRemoved(), Logger: logger}
+		chatOptions := chat.Options{Store: deps.conversations, Sessions: assembled.textSessions(logger), Tiers: deps.hard, Retention: deps.removed, Logger: logger}
 		if assembled.backstory != nil {
 			chatOptions.ThreadsChanged = assembled.backstory.Refresh
 		}

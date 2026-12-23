@@ -26,6 +26,7 @@ import (
 	"github.com/bukahou/haro/internal/embedding"
 	"github.com/bukahou/haro/internal/memorytopic"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/telemetry"
 )
 
@@ -600,4 +601,12 @@ func (k *Keeper) Purge(ctx context.Context, before time.Time) (int64, error) {
 	k.changing.Lock()
 	defer k.changing.Unlock()
 	return k.notes.Purge(ctx, before)
+}
+
+// Full、WaitedToPurge 见 notes.Repository。
+func (k *Keeper) Full(ctx context.Context, before time.Time) (retention.Full, error) {
+	return k.notes.Full(ctx, before)
+}
+func (k *Keeper) WaitedToPurge(ctx context.Context, now time.Time) (time.Duration, error) {
+	return k.notes.WaitedToPurge(ctx, now)
 }

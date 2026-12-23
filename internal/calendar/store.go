@@ -13,6 +13,7 @@ import (
 
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/reminders"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -28,7 +29,7 @@ type Store struct{ db *sql.DB }
 // OpenStore 打开（没有就建）库文件，把日历的表升到最新。path 为空 = 只在内存里。
 func OpenStore(ctx context.Context, path string) (*Store, error) {
 	db, err := sqliteschema.Open(ctx, path, migrationFiles,
-		sqliteschema.Options{VersionTable: versionTable, Shared: []sqliteschema.Schema{changes.Schema}})
+		sqliteschema.Options{VersionTable: versionTable, Shared: []sqliteschema.Schema{changes.Schema, retention.Schema}})
 	if err != nil {
 		return nil, fmt.Errorf("打开日历的数据库 %s: %w", path, err)
 	}
@@ -252,6 +253,11 @@ func queryEvents(ctx context.Context, db sqliteschema.Querier, query string, arg
 // deletedBefore 是 before 或更早删的日程的编号。
 func (s *Store) deletedBefore(ctx context.Context, before time.Time) ([]string, error) {
 	return sqliteschema.Strings(ctx, s.db, `SELECT id FROM events WHERE deleted_at <= ? ORDER BY deleted_at, id`, before.Unix())
+}
+
+// Full 数 before 或更早删的有几条、最早是什么时候删的。
+func (s *Store) Full(ctx context.Context, before time.Time) (retention.Full, error) {
+	return retention.CountFull(ctx, s.db, "events", "deleted_at", before)
 }
 
 // purge 彻底删掉 before 或更早删的（due 是它们的编号），连同改动记录里存着的内容：它们自己的，和别的日程的改动里记着的「和它们撞了」。

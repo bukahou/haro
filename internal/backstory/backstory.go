@@ -5,7 +5,7 @@
 // 它用工具交回新的条目清单（⛔ 不从它写的文字里找标记）。主人在 App 里改过的条目后台不改、不删。总长度有上限（MaxRunes）。
 //
 // 每一条记着来自哪几轮：删了一条对话，只从它来的几条跟着看不到（恢复了又回来）；主人说「别记」的那几轮不并，从它们来的去掉。主人关了自动记
-// （SetAuto）就不再并、不再整理，已经有的照样带。主人去掉的留一阵（KeepRemoved）能找回，之后彻底删。
+// （SetAuto）就不再并、不再整理，已经有的照样带。主人去掉的留一阵（KeepRemovedFor）能找回，之后彻底删。
 package backstory
 
 import (
@@ -24,6 +24,7 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/memorytopic"
+	"github.com/bukahou/haro/internal/retention"
 )
 
 // 背景记录池的设置（定值）。
@@ -53,6 +54,7 @@ type Store interface {
 	RestoreBackstoryItem(ctx context.Context, person, id string, after time.Time) error
 	RemovedBackstory(ctx context.Context, person string, after time.Time, limit int) ([]conversationstore.BackstoryItem, error)
 	PurgeBackstory(ctx context.Context, before time.Time) (int64, error)
+	FullRemovedBackstory(ctx context.Context, before time.Time) (retention.Full, error)
 	SetBackstoryTopic(ctx context.Context, person, id string, topic memorytopic.Topic, keep bool) error
 	MarkBackstorySeen(ctx context.Context, person string, ids []string, now time.Time) error
 	SetBackstoryEnabled(ctx context.Context, person string, enabled bool) error
@@ -87,7 +89,7 @@ type Service struct {
 	logger    *slog.Logger
 	now       func() time.Time
 
-	keep   time.Duration // 主人去掉的留多久（见 KeepRemoved）；零值 = 一直留着
+	kept   *retention.Window // 主人去掉的留多久（见 KeepRemovedFor）；nil = 一直留着
 	mu     sync.RWMutex
 	blocks map[string]string // 人 → 放进提示词的那一段（开着、有条目时）
 	manual map[string]bool   // 关了自动记的人
@@ -143,16 +145,8 @@ func Open(ctx context.Context, store Store, merger Merger, idleAfter time.Durati
 	return service, nil
 }
 
-// KeepRemoved 定主人去掉的留多久再彻底删（Purge），这期间能找回。装配时、Run 之前调用。
-func (s *Service) KeepRemoved(keep time.Duration) { s.keep = keep }
-
-// expiredBefore：在这时或更早去掉的已经到期；一直留着的是零值。
-func (s *Service) expiredBefore() time.Time {
-	if s.keep <= 0 {
-		return time.Time{}
-	}
-	return s.now().Add(-s.keep)
-}
+// KeepRemovedFor 定主人去掉的留多久再彻底删（Purge），这期间能找回。装配时、Run 之前调用。
+func (s *Service) KeepRemovedFor(kept *retention.Window) { s.kept = kept }
 
 // refresh 按存着的重新算这个人放进提示词的那一段，和开没开自动记。
 func (s *Service) refresh(ctx context.Context, person string) error {
@@ -289,11 +283,11 @@ func (s *Service) mergeNew(ctx context.Context, person string, lastSeq int64) er
 			return err
 		}
 	}
-	threads := map[int64]string{}
+	origins := map[int64]origin{}
 	for _, turn := range said {
-		threads[turn.Seq] = turn.Thread
+		origins[turn.Seq] = origin{thread: turn.Thread, ownerSpoke: ownerSpoke(turn)}
 	}
-	if saved, err := s.save(ctx, person, entries, backstory.Items, threads, turns, nil, edits); err != nil || !saved {
+	if saved, err := s.save(ctx, person, entries, backstory.Items, origins, turns, nil, edits); err != nil || !saved {
 		return err
 	}
 	s.logger.Info("背景记录池并入了新的对话", "person", person, "turns", len(turns), "items", len(entries))
@@ -338,14 +332,21 @@ func (s *Service) editsOf(person string) int64 {
 // maxSources 是一条最多记几个来处（留最近的）：看是不是别的对话也提到过，用不着更多。定值
 const maxSources = 50
 
+// origin 是并进来的一轮：哪条对话的、主人开没开口（haro 自己来说的没有）。
+type origin struct {
+	thread     string
+	ownerSpoke bool
+}
+
 // succeed 是代理交回的 entry 存成什么样：从 current 里哪几条来的，沿用头一条的编号（taken 是已经有别的条目用了的）、分组、记下的时间，来处合在一起。
-// 有新的几轮说到它（threads：编号 → 哪条对话）的，算新记的，主人还没看过。
-func succeed(entry Entry, current map[string]conversationstore.BackstoryItem, taken map[string]bool, threads map[int64]string, now time.Time) (conversationstore.BackstoryItem, error) {
+// 有新的几轮（origins，按编号）说到它的，算新记的，主人还没看过。主人没开口的那几轮不算又说到它：背景每轮都带着，haro 自己会再提起，
+// 都算的话删了主人说它的那条对话也带不走它；全新的一条只来自这样的几轮时才算它的来处。
+func succeed(entry Entry, current map[string]conversationstore.BackstoryItem, taken map[string]bool, origins map[int64]origin, now time.Time) (conversationstore.BackstoryItem, error) {
 	item := conversationstore.BackstoryItem{Text: strings.TrimSpace(entry.Text), Topic: entry.Topic, CreatedAt: now, UpdatedAt: now}
 	if !item.Topic.Valid() {
 		item.Topic = ""
 	}
-	var sources []conversationstore.TurnKey
+	var sources, unprompted []conversationstore.TurnKey
 	unseen, inherited := false, false
 	for _, id := range entry.Items {
 		old, known := current[id]
@@ -366,10 +367,18 @@ func succeed(entry Entry, current map[string]conversationstore.BackstoryItem, ta
 		sources = append(sources, old.Sources...)
 	}
 	for _, seq := range entry.Turns {
-		if thread, given := threads[seq]; given { // 代理给的编号要是交给它的那几轮里的
-			sources = append(sources, conversationstore.TurnKey{Thread: thread, Seq: seq})
-			unseen = true
+		turn, given := origins[seq]
+		key := conversationstore.TurnKey{Thread: turn.thread, Seq: seq}
+		switch {
+		case !given: // 代理给的编号要是交给它的那几轮里的
+		case turn.ownerSpoke:
+			sources, unseen = append(sources, key), true
+		default:
+			unprompted = append(unprompted, key)
 		}
+	}
+	if !inherited && len(sources) == 0 {
+		sources = unprompted
 	}
 	if unseen || !inherited {
 		item.SeenAt = time.Time{}
@@ -387,7 +396,7 @@ func succeed(entry Entry, current map[string]conversationstore.BackstoryItem, ta
 
 // save 存下后台生成的新清单（主人改过的不动；before 是交给代理时的清单）和并进去了哪几轮（merged），重新算提示词那一段。edits 是读清单时主人动过几次：
 // 等模型的这段时间里主人又改了、去掉了、关了、删了对话，这份清单就不对了，不写回（返回 false，下一轮再并）。
-func (s *Service) save(ctx context.Context, person string, entries []Entry, before []conversationstore.BackstoryItem, threads map[int64]string,
+func (s *Service) save(ctx context.Context, person string, entries []Entry, before []conversationstore.BackstoryItem, origins map[int64]origin,
 	merged []conversationstore.FoundTurn, consolidated *time.Time, edits int64) (bool, error) {
 	current, texts := map[string]conversationstore.BackstoryItem{}, map[string]string{}
 	for _, item := range before {
@@ -404,7 +413,7 @@ func (s *Service) save(ctx context.Context, person string, entries []Entry, befo
 		if same, ok := texts[strings.TrimSpace(entry.Text)]; ok && len(entry.Items) == 0 { // 原样交回、忘了写编号的
 			entry.Items = []string{same}
 		}
-		item, err := succeed(entry, current, taken, threads, now)
+		item, err := succeed(entry, current, taken, origins, now)
 		if err != nil {
 			return false, err
 		}
@@ -478,20 +487,20 @@ func (s *Service) Delete(ctx context.Context, person, id string) error {
 
 // Restore 找回去掉的一条；到期了的当成没有。
 func (s *Service) Restore(ctx context.Context, person, id string) error {
-	return s.change(ctx, person, func() error { return s.store.RestoreBackstoryItem(ctx, person, id, s.expiredBefore()) })
+	return s.change(ctx, person, func() error { return s.store.RestoreBackstoryItem(ctx, person, id, s.kept.ExpiredBefore()) })
 }
 
 // Removed 是最近去掉、还能找回的几条。
 func (s *Service) Removed(ctx context.Context, person string, limit int) ([]conversationstore.BackstoryItem, error) {
-	return s.store.RemovedBackstory(ctx, person, s.expiredBefore(), limit)
+	return s.store.RemovedBackstory(ctx, person, s.kept.ExpiredBefore(), limit)
 }
 
-// Purge 彻底删掉到期的，返回删了几条；一直留着的不删。
-func (s *Service) Purge(ctx context.Context) (int64, error) {
-	if s.keep <= 0 {
-		return 0, nil
-	}
-	return s.store.PurgeBackstory(ctx, s.expiredBefore())
+// Purge 彻底删掉 before 或更早去掉的，返回删了几条；FullRemoved 是有几条、最早是什么时候去掉的。
+func (s *Service) Purge(ctx context.Context, before time.Time) (int64, error) {
+	return s.store.PurgeBackstory(ctx, before)
+}
+func (s *Service) FullRemoved(ctx context.Context, before time.Time) (retention.Full, error) {
+	return s.store.FullRemovedBackstory(ctx, before)
 }
 
 // SetTopic 是主人换一条的分组；FillTopic 是后台补分组，主人刚换过的不动。都算动过一次：正在并的那份清单里还是旧的分组。

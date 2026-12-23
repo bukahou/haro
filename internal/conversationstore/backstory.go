@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/memorytopic"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -285,6 +286,11 @@ func (s *SQLiteStore) RestoreBackstoryItem(ctx context.Context, person, id strin
 		return err
 	}
 	return tx.Commit()
+}
+
+// FullRemovedBackstory 数 before 或更早去掉的背景有几条、最早是什么时候去掉的。
+func (s *SQLiteStore) FullRemovedBackstory(ctx context.Context, before time.Time) (retention.Full, error) {
+	return retention.CountFull(ctx, s.db, "backstory_removed", "removed_at", before)
 }
 
 // PurgeBackstory 彻底删掉 before 或更早去掉的几条；找不回来。返回删了几条。

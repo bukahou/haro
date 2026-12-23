@@ -306,7 +306,7 @@ func newFrontCaseKit(t *testing.T, ctx context.Context, shared frontShared, desk
 	if err != nil {
 		t.Fatal(err)
 	}
-	calendarService := calendar.NewService(events, calendarOptions(shared.settings, scheduler, nil, shared.logger))
+	calendarService := calendar.NewService(events, calendarOptions(shared.settings, nil, scheduler, nil, shared.logger))
 	scheduler.UseEvents(calendarService)
 	runCtx, cancel := context.WithCancel(ctx)
 	running := make(chan struct{})

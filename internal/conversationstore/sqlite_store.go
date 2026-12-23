@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -40,7 +41,7 @@ var _ brain.ConversationStore = (*SQLiteStore)(nil)
 
 // OpenSQLite 打开（没有就建）对话库，并把表结构升到最新。库里是家里人说过的话：目录 0700、文件 0600。
 func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
-	db, err := sqliteschema.Open(ctx, path, migrationFiles, sqliteschema.Options{Private: true, ForeignKeys: true})
+	db, err := sqliteschema.Open(ctx, path, migrationFiles, sqliteschema.Options{Private: true, ForeignKeys: true, Shared: []sqliteschema.Schema{retention.Schema}})
 	if err != nil {
 		return nil, fmt.Errorf("打开对话库: %w", err)
 	}

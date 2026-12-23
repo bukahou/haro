@@ -11,6 +11,7 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/memorytopic"
+	"github.com/bukahou/haro/internal/retention"
 )
 
 // scripted 是照给的办法合并的代理。
@@ -53,7 +54,7 @@ func newPool(t *testing.T) *pool {
 		t.Fatal(err)
 	}
 	p.now = func() time.Time { return p.clock }
-	p.KeepRemoved(30 * 24 * time.Hour)
+	p.KeepRemovedFor(retention.NewWindow(30*24*time.Hour, 0, p.now))
 	saveTurns(t, store, "主人", brain.VoiceThread, 1)
 	saveTurns(t, store, "主人", "swim", 2, 4)
 	saveTurns(t, store, "主人", "work", 3)
@@ -204,7 +205,7 @@ func TestRemovedItems(t *testing.T) {
 		t.Error("别人找不回")
 	}
 	p.clock = p.clock.Add(30*24*time.Hour - time.Second)
-	if purged, err := p.Purge(ctx); err != nil || purged != 0 {
+	if purged, err := p.Purge(ctx, p.kept.ExpiredBefore()); err != nil || purged != 0 {
 		t.Fatalf("没满就删了 %d 条：%v", purged, err)
 	}
 	p.must(p.Restore(ctx, "主人", id))
@@ -214,13 +215,53 @@ func TestRemovedItems(t *testing.T) {
 	if err := p.Restore(ctx, "主人", id); !errors.Is(err, conversationstore.ErrBackstoryItemNotFound) {
 		t.Errorf("到期了、还没清的也不给找回：%v", err)
 	}
-	if purged, err := p.Purge(ctx); err != nil || purged != 1 {
+	if purged, err := p.Purge(ctx, p.kept.ExpiredBefore()); err != nil || purged != 1 {
 		t.Errorf("满 30 天：删了 %d 条 %v", purged, err)
 	}
 	if left, _ := p.Removed(ctx, "主人", 10); len(left) != 0 {
 		t.Errorf("还留着 %+v", left)
 	}
 	p.expect("没去掉的一条不动", "想换工作")
+}
+
+// 只有 haro 提起、主人没开口的那几轮不算又说到：删了主人说它的那条对话，这一条照样跟着没；只来自这样几轮的新的一条算它们的。
+func TestTurnsWhereOnlyHaroSpokeAreNotSources(t *testing.T) {
+	p := newPool(t)
+	ctx := t.Context()
+	p.mergeAs(Entry{Text: "公司搬到新桥", Turns: []int64{4}}, Entry{Text: "早睡", Turns: []int64{1}})
+	p.must(p.MarkSeen(ctx, "主人", []string{p.items()[0].ID, p.items()[1].ID}))
+	record := brain.ConversationRecord{Person: "主人", Thread: "work", TurnCount: 7, UpdatedAt: turnAt(7)}
+	for seq, messages := range map[int][]brain.ChatMessage{
+		6: {{Role: brain.RoleUser, Text: "（现在是早上）", Synthetic: true}, {Role: brain.RoleAssistant, Text: "新桥那边今天有雨"}},
+		7: {{Role: brain.RoleUser, Text: "第七句"}, {Role: brain.RoleAssistant, Text: "好"}},
+	} {
+		record.History = append(record.History, brain.ConversationTurn{Seq: seq, At: turnAt(seq), Messages: messages})
+	}
+	slices.SortFunc(record.History, func(a, b brain.ConversationTurn) int { return a.Seq - b.Seq })
+	p.must(p.store.SaveConversation(record))
+	p.clock = p.clock.Add(3 * time.Hour)
+	p.merger.merge = func(_, current []Entry, _ []conversationstore.FoundTurn) []Entry {
+		for i := range current {
+			current[i].Turns = map[string][]int64{"公司搬到新桥": {6}, "早睡": {7}}[current[i].Text]
+		}
+		return append(current, Entry{Text: "早上会下雨", Turns: []int64{6}})
+	}
+	p.Tick(ctx)
+	sources := map[string][]int64{}
+	for _, item := range p.items() {
+		for _, source := range item.Sources {
+			sources[item.Text] = append(sources[item.Text], source.Seq)
+		}
+		if seen := !item.SeenAt.IsZero(); seen != (item.Text == "公司搬到新桥") {
+			t.Errorf("%s 看没看过：%v", item.Text, seen)
+		}
+	}
+	if !slices.Equal(sources["公司搬到新桥"], []int64{4}) || !slices.Equal(sources["早睡"], []int64{1, 7}) || !slices.Equal(sources["早上会下雨"], []int64{6}) {
+		t.Errorf("来处：%v", sources)
+	}
+	p.must(p.store.DeleteThread(ctx, "主人", "swim", p.clock))
+	p.must(p.Refresh(ctx, "主人"))
+	p.expect("删了说搬家的那条", "早睡", "早上会下雨")
 }
 
 // 主人说别记的那几轮：不并；从它们来的去掉（能找回），改过的留着；还没存进来的那一轮先记着。又能记了以后重新并。

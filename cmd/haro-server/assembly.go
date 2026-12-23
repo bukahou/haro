@@ -43,6 +43,7 @@ import (
 	"github.com/bukahou/haro/internal/readiness"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/research"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/speech"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/telemetry"
@@ -142,6 +143,7 @@ type services struct {
 	embedder      *embedding.Client // 嵌入服务（没设 HARO_EMBEDDING_URL 时为 nil：长期记忆不按意思找）
 	accounts      appAccounts       // App 接口的账号库和管理员（没开时为空）
 	cleanupHold   time.Duration     // 启动后多久才开始按时间清理（系统时间看着不对时不为 0）
+	removed       *retention.Window // 删掉的对话、日程、记忆、背景留多久再彻底删
 }
 
 // connectServices 准备外部服务（语音合成、识别、模型的客户端）和费用的刹车：先有刹车，再接搜索、后台调查。
@@ -276,7 +278,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		household := func(person string) bool { // 管理员家的人（别的账号的人带着账号编号；到家里来的访客不算）
 			return accounts.BillingAccountOf(person) == "" && person != brain.VisitorPerson
 		}
-		store, err := notes.Open(ctx, settings.NotesDB, notes.WithHousehold(household), notes.WithKeepDeleted(settings.KeepRemoved()))
+		store, err := notes.Open(ctx, settings.NotesDB, notes.WithHousehold(household), notes.WithRetention(deps.removed))
 		if err != nil {
 			return kit, err
 		}
@@ -287,14 +289,14 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		shutdown.add("长期记忆", stopMemory)
 		var page tools.MemoryPage
 		if deps.conversations != nil {
-			kit.memoryBook = memorybook.NewBook(memorybook.Options{Notes: keeper, Conversations: deps.conversations, KeepRemoved: settings.KeepRemoved(), Logger: logger})
+			kit.memoryBook = memorybook.NewBook(memorybook.Options{Notes: keeper, Conversations: deps.conversations, Retention: deps.removed, Logger: logger})
 			page = kit.memoryBook // 背景记录、后台的整理等代理装配好了再接上（assembleBrain）
 		}
 		builtins = append(builtins, tools.MemoryTools(keeper, page, time.Local, logger))
 		kit.briefers = append(kit.briefers, keeper) // 常驻记忆：每轮附在情况说明里
 	}
 	if settings.ToolGroupOn(config.ToolGroupReminders) {
-		kept, err := startReminders(ctx, settings, kit.notices, kit.reach, kit.preferences, logger)
+		kept, err := startReminders(ctx, settings, deps.removed, kit.notices, kit.reach, kit.preferences, logger)
 		if err != nil {
 			return kit, err
 		}
@@ -592,7 +594,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		if err != nil {
 			return brain.Components{}, options, brainExtras{}, err
 		}
-		pool.KeepRemoved(settings.KeepRemoved())
+		pool.KeepRemovedFor(deps.removed)
 		shutdown.background("背景记录池", func() { pool.Run(ctx) }) // 正在并的那次随 ctx 停下，等它记完账
 		if kit.memoryBook != nil {
 			kit.memory.UseAutoMemory(pool.AutoMemory)

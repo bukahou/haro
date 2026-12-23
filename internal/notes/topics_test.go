@@ -10,6 +10,7 @@ import (
 
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/memorytopic"
+	"github.com/bukahou/haro/internal/retention"
 )
 
 const keepDays = 30 * 24 * time.Hour
@@ -18,7 +19,7 @@ const keepDays = 30 * 24 * time.Hour
 func clocked(t *testing.T) (*SQLiteStore, *time.Time) {
 	t.Helper()
 	now := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
-	store, err := OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "notes.db"), WithKeepDeleted(keepDays), WithClock(func() time.Time { return now }),
+	store, err := OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "notes.db"), WithRetention(retention.NewWindow(keepDays, 0, func() time.Time { return now })), WithClock(func() time.Time { return now }),
 		WithHousehold(func(person string) bool { return person == "主人" }))
 	if err != nil {
 		t.Fatal(err)

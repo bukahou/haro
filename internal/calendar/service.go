@@ -19,6 +19,7 @@ import (
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/fieldissue"
 	"github.com/bukahou/haro/internal/reminders"
+	"github.com/bukahou/haro/internal/retention"
 )
 
 // Scheduler 是终端那边说提醒的调度（reminders.Scheduler 实现）。
@@ -48,7 +49,7 @@ type Service struct {
 	logger    *slog.Logger
 	log       *changes.Log // 改动记录，和日程在同一个库
 	changed   func(eventID string)
-	keep      time.Duration // 见 Options.KeepDeleted
+	kept      *retention.Window // 见 Options.Retention
 
 	// changing：改、删都是先读、改好再整条写回，一个接一个来，免得同时改的盖掉对方
 	changing sync.Mutex
@@ -63,8 +64,8 @@ type Options struct {
 	Location  *time.Location // 重复规则里的钟点、全天的日程按哪个时区；nil = time.Local
 	Now       func() time.Time
 	Logger    *slog.Logger
-	// KeepDeleted：删掉的日程留多久再彻底删（Purge 的调用方按它算），这期间能找回；零值 = 一直留着
-	KeepDeleted time.Duration
+	// Retention：删掉的日程留多久再彻底删（Purge 的调用方也按它算），这期间能找回；nil = 一直留着
+	Retention *retention.Window
 	// Changed 在一条日程存下改动（新建、改、删、撤销、恢复）以后调用，不能阻塞；nil = 没人要知道
 	Changed func(eventID string)
 }
@@ -76,7 +77,7 @@ func NewService(store *Store, opts Options) *Service {
 		now = time.Now
 	}
 	s := &Service{store: store, scheduler: opts.Scheduler, say: opts.Phrases, defaults: opts.Defaults, limits: opts.Conflicts,
-		location: cmp.Or(opts.Location, time.Local), now: now, changed: opts.Changed, keep: opts.KeepDeleted, logger: opts.Logger.With("component", "calendar")}
+		location: cmp.Or(opts.Location, time.Local), now: now, changed: opts.Changed, kept: opts.Retention, logger: opts.Logger.With("component", "calendar")}
 	s.log = changes.NewLog(store.db, now, changeKinds, changes.Register(eventItem, changes.Subject[eventState](eventSubject{s})))
 	return s
 }
@@ -863,9 +864,17 @@ func (s *Service) Purge(ctx context.Context, before time.Time) (int, error) {
 	return len(due), s.store.purge(ctx, before, due)
 }
 
+// Full 数 before 或更早删的有几条、最早是什么时候删的（第一次彻底删之前先只数不删，见 retention）；WaitedToPurge 数等了多久。
+func (s *Service) Full(ctx context.Context, before time.Time) (retention.Full, error) {
+	return s.store.Full(ctx, before)
+}
+func (s *Service) WaitedToPurge(ctx context.Context, now time.Time) (time.Duration, error) {
+	return retention.WaitedIn(ctx, s.store.db, now)
+}
+
 // expired 判断一条删掉的日程到期没有（还没清到的也不给找回）。
 func (s *Service) expired(event Event) bool {
-	return event.DeletedAt != nil && s.keep > 0 && !event.DeletedAt.Add(s.keep).After(s.now())
+	return event.DeletedAt != nil && s.kept.Expired(*event.DeletedAt)
 }
 
 // ErasePerson 删掉这个人的全部日程和同步记录（彻底删账号时用；终端那边的提醒由提醒的调度自己删）。

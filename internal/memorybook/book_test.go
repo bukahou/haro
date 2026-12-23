@@ -18,6 +18,7 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/memorytopic"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/retention"
 )
 
 var quiet = slog.New(slog.DiscardHandler)
@@ -59,7 +60,8 @@ func newDesk(t *testing.T) *desk {
 	t.Helper()
 	d := &desk{t: t, clock: time.Now().Truncate(time.Second), tidier: &fakeTidier{}}
 	now := func() time.Time { return d.clock }
-	remembered, err := notes.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "notes.db"), notes.WithKeepDeleted(month), notes.WithClock(now),
+	kept := retention.NewWindow(month, 0, now)
+	remembered, err := notes.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "notes.db"), notes.WithRetention(kept), notes.WithClock(now),
 		notes.WithHousehold(func(person string) bool { return person == owner }))
 	if err != nil {
 		t.Fatal(err)
@@ -72,10 +74,10 @@ func newDesk(t *testing.T) *desk {
 	if d.pool, err = backstory.Open(t.Context(), d.store, nil, time.Hour, quiet); err != nil {
 		t.Fatal(err)
 	}
-	d.pool.KeepRemoved(month)
+	d.pool.KeepRemovedFor(kept)
 	d.keeper = memory.NewKeeper(remembered, nil, nil, 200, quiet)
 	d.keeper.UseAutoMemory(d.pool.AutoMemory)
-	d.Book = NewBook(Options{Notes: d.keeper, Background: d.pool, Conversations: d.store, Tidier: d.tidier, KeepRemoved: month, Now: now, Logger: quiet})
+	d.Book = NewBook(Options{Notes: d.keeper, Background: d.pool, Conversations: d.store, Tidier: d.tidier, Retention: kept, Now: now, Logger: quiet})
 	return d
 }
 

@@ -181,8 +181,8 @@ func (s eventSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *
 	case err != nil || target == nil:
 		return time.Time{}, err
 	}
-	if event.DeletedAt != nil && s.service.keep > 0 {
-		until = event.DeletedAt.Add(s.service.keep)
+	if event.DeletedAt != nil {
+		until = s.service.kept.Until(*event.DeletedAt)
 	}
 	if event.Origin != OriginReminder {
 		return until, nil

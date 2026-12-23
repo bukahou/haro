@@ -19,6 +19,7 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/memorytopic"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/retention"
 )
 
 // 一页的几个数（定值）。
@@ -137,7 +138,7 @@ type Options struct {
 	Background    Background
 	Conversations Conversations
 	Tidier        Tidier
-	KeepRemoved   time.Duration // 去掉的留多久再彻底删；零值 = 一直留着
+	Retention     *retention.Window // 去掉的留多久再彻底删；nil = 一直留着
 	Now           func() time.Time
 	Logger        *slog.Logger
 }
@@ -208,8 +209,8 @@ func ofBackground(entry conversationstore.BackstoryItem) Item {
 
 // until 是去掉了的什么时候彻底删。
 func (b *Book) until(item Item) Item {
-	if !item.RemovedAt.IsZero() && b.KeepRemoved > 0 {
-		item.Until = item.RemovedAt.Add(b.KeepRemoved)
+	if !item.RemovedAt.IsZero() {
+		item.Until = b.Retention.Until(item.RemovedAt)
 	}
 	return item
 }
@@ -393,8 +394,7 @@ func (b *Book) removed(ctx context.Context, person string) ([]Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := b.Now()
-	items = slices.DeleteFunc(items, func(item Item) bool { return !item.Until.IsZero() && !item.Until.After(now) }) // 到期了、还没清到的
+	items = slices.DeleteFunc(items, func(item Item) bool { return b.Retention.Expired(item.RemovedAt) }) // 到期了、还没清到的
 	slices.SortStableFunc(items, func(x, y Item) int { return cmp.Or(y.RemovedAt.Compare(x.RemovedAt), cmp.Compare(y.ID, x.ID)) })
 	return items[:min(len(items), maxRemoved)], nil
 }

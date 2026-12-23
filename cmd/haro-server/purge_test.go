@@ -18,6 +18,7 @@ import (
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/retention"
 )
 
 // 每样东西各有三份：到期的（删了 31 天）、没到期的（删了 29 天）、在用的。清一次只有到期的没了，图片的文件也是；日志写了几条、不写内容；再清一次什么都不删。
@@ -54,7 +55,8 @@ func TestPurgeRemovesOnlyWhatIsDue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	background.KeepRemoved(30 * 24 * time.Hour)
+	kept := retention.NewWindow(30*24*time.Hour, 0, at)
+	background.KeepRemovedFor(kept)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -92,8 +94,8 @@ func TestPurgeRemovesOnlyWhatIsDue(t *testing.T) {
 	clock = now.AddDate(0, 0, -29)
 	remove(edge)
 	clock = now
-	expired := expiredData{keep: 30 * 24 * time.Hour, conversations: conversations, book: brain.NewConversationBook(conversations, brain.Options{}, logger), images: images, background: background,
-		memory: keeper, calendar: schedule, now: at, logger: logger}
+	expired := expiredData{kept: kept, conversations: conversations, book: brain.NewConversationBook(conversations, brain.Options{}, logger), images: images, background: background,
+		memory: keeper, calendar: schedule, logger: logger}
 	log.Reset()
 	must(expired.purge(ctx))
 	line := log.String()
@@ -133,5 +135,5 @@ func TestPurgeRemovesOnlyWhatIsDue(t *testing.T) {
 		t.Errorf("第二次不该再删：%s", line)
 	}
 	// 没开的几处不清，也不出错
-	must(expiredData{keep: time.Hour, now: at, logger: logger}.purge(ctx))
+	must(expiredData{kept: kept, logger: logger}.purge(ctx))
 }

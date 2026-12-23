@@ -13,6 +13,7 @@ import (
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/reminders"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/todos"
 )
 
@@ -27,7 +28,7 @@ type timekeeping struct {
 // startReminders 打开提醒的存储（和记事本同一个库文件：HARO_NOTES_DB）、日历、要办的（同一个库文件），把原来的提醒收编成日程，
 // 再起调度循环（挂在日程上的提醒下一次到点问日历、到期没办的问要办的：先接上再跑）。到点的交给 reach 告诉他；有终端连上时叫醒调度
 // （等着终端的提醒可以补说了）。
-func startReminders(ctx context.Context, settings config.ServerSettings, notices *brain.NoticeHub, reach *outreach.Service, preferences *outreach.Settings,
+func startReminders(ctx context.Context, settings config.ServerSettings, removed *retention.Window, notices *brain.NoticeHub, reach *outreach.Service, preferences *outreach.Settings,
 	logger *slog.Logger) (timekeeping, error) {
 	store, err := reminders.OpenSQLite(ctx, settings.NotesDB)
 	if err != nil {
@@ -43,7 +44,7 @@ func startReminders(ctx context.Context, settings config.ServerSettings, notices
 	if err != nil {
 		return timekeeping{}, err
 	}
-	options := calendarOptions(settings, scheduler, phrases.Say, logger)
+	options := calendarOptions(settings, removed, scheduler, phrases.Say, logger)
 	options.Changed = reach.EventChanged // 日程删了、改了时间：它的提醒不用再等他应
 	calendarService := calendar.NewService(events, options)
 	reach.UseReminders(calendarService, scheduler)
@@ -90,10 +91,10 @@ func todoOptions(settings config.ServerSettings, location *time.Location, quiet 
 	return options
 }
 
-// calendarOptions 是日历的部件和部署的配置（默认提醒、找撞车的范围）。
-func calendarOptions(settings config.ServerSettings, scheduler *reminders.Scheduler, phrases calendar.Phrases, logger *slog.Logger) calendar.Options {
+// calendarOptions 是日历的部件和部署的配置（默认提醒、找撞车的范围、删掉的留多久）。
+func calendarOptions(settings config.ServerSettings, removed *retention.Window, scheduler *reminders.Scheduler, phrases calendar.Phrases, logger *slog.Logger) calendar.Options {
 	return calendar.Options{Scheduler: scheduler, Phrases: phrases, Location: scheduler.Location(), Logger: logger,
 		Defaults: calendar.DefaultAlerts{Lead: settings.DefaultAlertLead, AllDayDays: settings.DefaultAllDayAlertDays,
 			AllDayTime: time.Duration(settings.DefaultAllDayAlertTime)},
-		Conflicts: calendar.ConflictLimits{Days: settings.CalendarConflictDays, Listed: settings.CalendarConflictLimit}, KeepDeleted: settings.KeepRemoved()}
+		Conflicts: calendar.ConflictLimits{Days: settings.CalendarConflictDays, Listed: settings.CalendarConflictLimit}, Retention: removed}
 }

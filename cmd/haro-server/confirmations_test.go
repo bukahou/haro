@@ -12,6 +12,7 @@ import (
 	"github.com/bukahou/haro/internal/config"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/money"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/spending"
 )
 
@@ -39,7 +40,7 @@ func TestAssemblyKeepsConfirmationsInTheDatabase(t *testing.T) {
 		t.Cleanup(func() { shutdown.run(logger) })
 		settings := config.ServerSettings{LLMProvider: config.LLMCloud, CloudLLMAPI: config.CloudAPIOpenAI,
 			CloudLLMURL: "http://127.0.0.1:9/v1", CloudLLMModel: "base-model", ToolGroups: []string{config.ToolGroupsNone}}
-		deps := services{conversations: store, ledger: ledger, rates: money.SameCurrencyOnly{},
+		deps := services{conversations: store, removed: retention.NewWindow(time.Hour, 0, time.Now), ledger: ledger, rates: money.SameCurrencyOnly{},
 			guard:   spending.NewGuard(ledger, spending.Limits{}, money.SameCurrencyOnly{}, logger),
 			pricing: spending.Pricing{Models: map[string]spending.TokenPrice{"base-model": {Free: true}}}}
 		deps.hard = spending.NewHardTier(deps.guard, false)

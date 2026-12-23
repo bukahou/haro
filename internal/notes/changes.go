@@ -76,12 +76,12 @@ func (s noteSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *n
 	var deleted sql.NullInt64
 	err := tx.QueryRowContext(ctx, `SELECT deleted_at FROM notes WHERE id = ?`, id).Scan(&deleted)
 	switch {
-	case errors.Is(err, sql.ErrNoRows), err == nil && target != nil && deleted.Valid && deleted.Int64 <= s.store.expiredBefore():
+	case errors.Is(err, sql.ErrNoRows), err == nil && target != nil && deleted.Valid && s.store.kept.Expired(timeOf(deleted)):
 		return time.Time{}, changes.ErrExpired
-	case err != nil || target == nil || !deleted.Valid || s.store.keep <= 0:
+	case err != nil || target == nil || !deleted.Valid:
 		return time.Time{}, err
 	}
-	return timeOf(deleted).Add(s.store.keep), nil
+	return s.store.kept.Until(timeOf(deleted)), nil
 }
 
 // Write 写回一个样子；内容变了的，按旧内容算的向量在同一个事务里删掉（后台按写回去的内容重算）。

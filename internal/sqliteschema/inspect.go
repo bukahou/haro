@@ -39,7 +39,10 @@ func LastWritten(path string) time.Time {
 	return latest
 }
 
-// HasData 表示库里有内容：除了记表结构版本的表，有一张表里有行。只读地看，不改文件。
+// housekeepingPrefix 是程序自己记的状态（不是主人的内容）的表名开头，例如 housekeeping_removal_wait。
+const housekeepingPrefix = "housekeeping_"
+
+// HasData 表示库里有内容：除了记表结构版本的表、程序自己记的状态，有一张表里有行。只读地看，不改文件。
 func HasData(ctx context.Context, path string) (bool, error) {
 	db, err := openReadOnly(path, "")
 	if err != nil {
@@ -51,7 +54,7 @@ func HasData(ctx context.Context, path string) (bool, error) {
 		return false, err
 	}
 	for _, table := range tables {
-		if strings.HasPrefix(table, "sqlite_") || strings.HasPrefix(table, defaultVersionTable) {
+		if strings.HasPrefix(table, "sqlite_") || strings.HasPrefix(table, defaultVersionTable) || strings.HasPrefix(table, housekeepingPrefix) {
 			continue
 		}
 		var filled bool

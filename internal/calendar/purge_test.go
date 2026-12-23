@@ -12,6 +12,7 @@ import (
 
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/reminders"
+	"github.com/bukahou/haro/internal/retention"
 )
 
 const keepMonth = 30 * 24 * time.Hour
@@ -51,7 +52,7 @@ func (f *fixture) lastDeletion(t *testing.T, id string) changes.Change {
 // 删掉满 30 天的日程、提醒彻底删：日程、终端那边的提醒、改动记录里存着的内容；没到期的、在用的、别人的不动。到期了的撤销不了、恢复不了。
 func TestPurgeDeletedEvents(t *testing.T) {
 	f := newFixtureAt(t, time.UTC, filepath.Join(t.TempDir(), "notes.db"))
-	f.calendar.keep = keepMonth
+	f.calendar.kept = retention.NewWindow(keepMonth, 0, func() time.Time { return f.now })
 	ctx := t.Context()
 	add := func(person, title string) Event {
 		t.Helper()
@@ -142,7 +143,7 @@ func TestPurgeWhileUndoing(t *testing.T) {
 	for seed := range uint64(8) {
 		random := rand.New(rand.NewPCG(seed, 9))
 		f := newFixtureAt(t, time.UTC, filepath.Join(t.TempDir(), "notes.db"))
-		f.calendar.keep = keepMonth
+		f.calendar.kept = retention.NewWindow(keepMonth, 0, func() time.Time { return f.now })
 		ctx := t.Context()
 		var deletions []changes.Change
 		for i := range 30 {

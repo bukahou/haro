@@ -36,6 +36,7 @@ import (
 	"github.com/bukahou/haro/internal/pricecatalog"
 	"github.com/bukahou/haro/internal/readiness"
 	"github.com/bukahou/haro/internal/realtimeproto"
+	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/speech"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/sqliteschema"
@@ -116,7 +117,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	deps.cleanupHold = hold
+	deps.cleanupHold, deps.removed = hold, retention.NewWindow(settings.KeepRemoved(), retention.FirstWait, time.Now)
 	if deps.accounts, err = openAccounts(ctx, settings, logger, &shutdown); err != nil {
 		return err
 	}

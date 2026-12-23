@@ -49,6 +49,7 @@ func TestEveryColumnThatNamesPictures(t *testing.T) {
 	const vectors, names = "只有摘要和向量", "只有编号、标题、状态"
 	tables := map[string]string{"transcript_vectors": vectors, "threads": names, "outreach": names, "outreach_early_answers": names, "backstory_state": names,
 		"backstory_items": "模型写的一句话", "attachments": "图片自己的记录", "goose_db_version": "表结构的版本",
+		"goose_db_version_retention": "表结构的版本", "housekeeping_removal_wait": "第一次彻底删之前等了多久",
 		"backstory_removed": "模型写的一句话", "backstory_sources": names, "unremembered_turns": names, "last_seqs": names, "purged_images": "对话已经彻底删了、正要删的图片",
 		"confirmations": "工具的参数、要动的几条：图片只写编号的前几位，说的是同一条对话里带着的"}
 	// 写消息的那几张表里，不写图片编号的列
