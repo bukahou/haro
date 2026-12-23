@@ -38,10 +38,12 @@ type Options struct {
 	// Allow 在每次问模型之前判断今天还能不能花；OverBudget 认得出「钱用完了」的错误（Allow 的、模型自己报的）
 	Allow      func(ctx context.Context) error
 	OverBudget func(err error) bool
-	Now        func() time.Time
-	SiteGap    time.Duration // 同一个网站两次之间至少隔多久；零值 = defaultSiteGap
-	Retry      time.Duration // 库读不出来的隔多久再来；零值 = defaultRetry
-	Logger     *slog.Logger
+	// Serves 判断这个人现在还给不给看：账号停用了、等着彻底删的不去看、不告诉，恢复了再接着；nil = 都看
+	Serves  func(ctx context.Context, person string) bool
+	Now     func() time.Time
+	SiteGap time.Duration // 同一个网站两次之间至少隔多久；零值 = defaultSiteGap
+	Retry   time.Duration // 库读不出来的隔多久再来；零值 = defaultRetry
+	Logger  *slog.Logger
 }
 
 // Service 是盯着的。可以并发使用。
@@ -73,6 +75,9 @@ func NewService(store *Store, opts Options) *Service {
 	}
 	if opts.Allow == nil {
 		opts.Allow = func(context.Context) error { return nil }
+	}
+	if opts.Serves == nil {
+		opts.Serves = func(context.Context, string) bool { return true }
 	}
 	if opts.OverBudget == nil {
 		opts.OverBudget = func(error) bool { return false }

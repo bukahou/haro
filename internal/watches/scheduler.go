@@ -57,7 +57,14 @@ func (s *Service) tick(ctx context.Context) time.Duration {
 	}
 	now, sleep := s.opts.Now(), maxSleep
 	until := func(at time.Time) { sleep = min(sleep, max(at.Sub(now), 0)) }
+	served := map[string]bool{}
 	for _, w := range list {
+		if _, known := served[w.Person]; !known {
+			served[w.Person] = s.opts.Serves(ctx, w.Person)
+		}
+		if !served[w.Person] {
+			continue
+		}
 		if w.Active() {
 			switch {
 			case !now.Before(w.Until):

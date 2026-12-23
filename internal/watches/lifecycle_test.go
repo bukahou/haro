@@ -7,6 +7,7 @@ import (
 	"iter"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -524,6 +525,32 @@ func TestAccountsAreSeparate(t *testing.T) {
 	}
 	if got := d.get(hers); got.Progress.Value != "100円" {
 		t.Errorf("别人的：%+v", got)
+	}
+}
+
+// 账号停用着的：不去看、不告诉、不到期；恢复以后只看一次，那次变化没有漏。
+func TestDisabledAccounts(t *testing.T) {
+	d := newDesk(t, at(1, 10, 0))
+	var disabled atomic.Bool
+	d.stop()
+	d.serves = func(_ context.Context, person string) bool { return person != "主人" || !disabled.Load() }
+	d.start()
+	d.web.set(shop, "价格 100円")
+	w := d.create("主人", pageInput("价格"))
+	d.web.set(shop, "价格 90円")
+	disabled.Store(true)
+	reads := d.web.count()
+	d.now.Store(at(5, 12, 0).Unix())
+	d.service.Wake()
+	time.Sleep(50 * time.Millisecond)
+	if d.web.count() != reads || d.get(w).Progress.Value != "100円" {
+		t.Error("停用着还去看")
+	}
+	disabled.Store(false)
+	d.goTo(at(5, 13, 0))
+	d.told("「价格」变了：从「100円」变成「90円」。")
+	if got := d.web.count() - reads; got != 1 {
+		t.Errorf("恢复以后只看一次：%d", got)
 	}
 }
 

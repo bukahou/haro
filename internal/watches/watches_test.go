@@ -242,6 +242,7 @@ type desk struct {
 	messenger *messenger
 	sky       *sky
 	broke     *atomic.Bool // 今天的钱用完了
+	serves    func(ctx context.Context, person string) bool
 	service   *Service
 	store     *Store
 	stop      func()
@@ -277,7 +278,7 @@ func (d *desk) start() {
 				return errBroke
 			}
 			return nil
-		}, OverBudget: func(err error) bool { return errors.Is(err, errBroke) },
+		}, OverBudget: func(err error) bool { return errors.Is(err, errBroke) }, Serves: d.serves,
 		Now: func() time.Time { return time.Unix(d.now.Load(), 0) }, SiteGap: -1, // 测试里钟是停着的
 		Retry: 10 * time.Millisecond, Logger: silent})
 	ctx, cancel := context.WithCancel(context.Background())
