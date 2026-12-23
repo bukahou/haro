@@ -19,6 +19,9 @@ type Briefings interface {
 	MoreNote(language string, section briefing.Section) string
 }
 
+// briefingRefreshSeconds：正在出的简报，App 隔几秒再取一次。定值：手机的通知一响就点开的人在等，出一份多半只要一两秒
+const briefingRefreshSeconds = 3
+
 // GetBriefing 实现 appapi.StrictServerInterface。
 func (s *Server) GetBriefing(ctx context.Context, request appapi.GetBriefingRequestObject) (appapi.GetBriefingResponseObject, error) {
 	account, denied := s.me(ctx)
@@ -38,6 +41,9 @@ func (s *Server) GetBriefing(ctx context.Context, request appapi.GetBriefingRequ
 	}
 	out := appapi.Briefing{Edition: string(shown.Edition), Title: shown.Title, Date: openapi_types.Date{Time: shown.Day}, Sections: []appapi.BriefingSection{},
 		EmptyNote: optional(shown.EmptyNote), OutreachId: optional(shown.OutreachID), Current: shown.Current, StateNote: optional(shown.StateNote)}
+	if shown.Issuing {
+		out.RefreshAfterSeconds = new(briefingRefreshSeconds)
+	}
 	for _, section := range shown.Sections {
 		written := appapi.BriefingSection{Kind: string(section.Kind), Label: section.Label, Lines: []appapi.BriefingLine{}, MoreNote: optional(s.opts.Briefings.MoreNote(language, section))}
 		for _, line := range section.Lines {

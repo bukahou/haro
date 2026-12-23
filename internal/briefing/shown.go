@@ -17,6 +17,7 @@ type Shown struct {
 	Sections   []Section
 	EmptyNote  string // 哪一节都没有时的一句
 	OutreachID string // 放进主对话的那一条；空 = 还没出、那时没有要说的
+	Issuing    bool   // 到点了，正在出（查天气最多等 producingWait）：过一会儿再取就有 OutreachID
 	Current    bool   // 现在该看的是不是这一份（currentEdition）
 	StateNote  string // 关着、还没到点时的一句；空 = 出了、那时没有要说的
 }
@@ -58,14 +59,16 @@ func (s *Service) Current(ctx context.Context, person string, edition outreach.E
 	if len(shown.Sections) == 0 {
 		shown.EmptyNote = written.say(brain.PhraseBriefingEmpty+string(edition), nil)
 	}
-	outcome, _, err := s.opts.Store.outcome(ctx, person, day, edition)
+	outcome, recorded, err := s.opts.Store.outcome(ctx, person, day, edition)
 	if err != nil {
 		return Shown{}, err
 	}
 	if outcome != OutcomeNone && outcome != OutcomeEmpty {
 		shown.OutreachID = outreach.BriefingMessage(day, edition).ID
 	}
-	switch due := clockOn(day, setting.At); {
+	due := clockOn(day, setting.At)
+	shown.Issuing = setting.Enabled && !now.Before(due) && now.Before(clockOn(day, edition.Expires())) && unissued(outcome, recorded, due)
+	switch {
 	case !setting.Enabled:
 		shown.StateNote = written.say(brain.PhraseBriefingClosed, nil)
 	case shown.OutreachID == "" && now.Before(due):

@@ -9,7 +9,6 @@ import { useRef, useState } from "react";
 import type { Outreach } from "@/api/generated/model";
 import { Button, Spinner, Tag, type TagTone } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
-import { useBriefings } from "@/stores/briefings";
 import { useOutreach } from "@/stores/outreach";
 
 import { openingOf, turnAnchor, turnHref } from "./target";
@@ -44,8 +43,7 @@ export function OutreachCard({ outreach: given, text, seq, listed, leaveTo }: Ou
     });
   };
   const Icon = kindIcons[outreach.kind] ?? Bell;
-  const today = useBriefings((state) => state.today[outreach.target?.briefing_edition ?? ""]);
-  const opening = today && today.outreach_id !== id ? null : openingOf(outreach.target); // 页面一直开着过了零点：读到的今天那一份已经不是这一条了，打不开了
+  const opening = openingOf(outreach.target); // 简报只打得开今天的：以前某一天的，服务端不给是哪一份（主对话隔一分钟重新读，过了零点也会变）
   return (
     <div className="res-card outreach" ref={box} tabIndex={-1} role="group" aria-label={outreach.kind_label} id={!listed && seq ? turnAnchor(seq) : undefined}>
       <div className="between">

@@ -15,6 +15,7 @@ import (
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/outreach"
+	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/todos"
 	"github.com/bukahou/haro/internal/weather"
@@ -44,6 +45,8 @@ type Messages interface {
 // Schedule 是每个账号的简报几点出（outreach.Settings 实现）。
 type Schedule interface {
 	BriefingOf(person string, edition outreach.Edition) outreach.BriefingView
+	// Of 是这个人的安静时段：临时安静里早上那份不附在回答后面
+	Of(person string) quiethours.Hours
 }
 
 // Reach 是告诉他的那一处（outreach.Service 实现）。
@@ -201,10 +204,15 @@ func (s *Service) begin(ctx context.Context, person string, day time.Time, editi
 		return true
 	}
 	s.settled[key] = time.Time{}
-	if outcome == OutcomeNone || outcome == OutcomeEmpty {
+	if unissued(outcome, recorded, due) {
 		s.producing.Go(func() { s.produce(ctx, key, day, due) })
 	}
 	return true
+}
+
+// unissued 判断 due 到点的这一份还没出：没出过，或者照更早的钟点看的时候没有要说的。
+func unissued(outcome Outcome, recorded, due time.Time) bool {
+	return outcome == OutcomeNone || outcome == OutcomeEmpty && recorded.Before(due)
 }
 
 // again 是这次没出成：过一会儿再来。

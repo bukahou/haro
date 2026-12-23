@@ -46,6 +46,15 @@ func byReminder(messages []conversationstore.OutreachMessage) []unanswered {
 	return groups
 }
 
+// LatestOfEach 是没确认的几条（早的在前）里每个提醒最近的一次，按先后：同一个提醒几天都没应的只算一件。
+func LatestOfEach(messages []conversationstore.OutreachMessage) []conversationstore.OutreachMessage {
+	var latest []conversationstore.OutreachMessage
+	for _, group := range byReminder(messages) {
+		latest = append(latest, group.latest)
+	}
+	return latest
+}
+
 // earlierNote 是「在这之前还有几次」；没有时为空。how 是那几次怎么了（「没应」「没说成」）。
 func earlierNote(count int, first time.Time, how string) string {
 	if count == 0 {

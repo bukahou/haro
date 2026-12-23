@@ -148,7 +148,7 @@ type setOutreachInput struct {
 	QuietStart string `json:"quiet_start,omitempty" jsonschema:"安静时段从几点开始（24 小时制 HH:MM）"`
 	QuietEnd   string `json:"quiet_end,omitempty" jsonschema:"安静时段到几点为止（24 小时制 HH:MM；「早上八点以前别吵我」只填它：08:00）"`
 	// 临时安静：两种写法给一个
-	QuietUntil      string `json:"quiet_until,omitempty" jsonschema:"临时安静到什么时候（RFC 3339，带时区偏移），最长 24 小时；说「今晚」的到明天早上安静时段结束的时候（没有安静时段的到 7 点）"`
+	QuietUntil      string `json:"quiet_until,omitempty" jsonschema:"临时安静到什么时候（RFC 3339，带时区偏移），最长 24 小时；说「今晚」的到下一次早上安静时段结束的时候（没有安静时段的到 7 点；过了零点才说的就是今天早上）"`
 	QuietForMinutes int    `json:"quiet_for_minutes,omitempty" jsonschema:"临时安静多少分钟（「两小时内」填 120）；和 quiet_until 只填一个"`
 	EndQuiet        bool   `json:"end_quiet,omitempty" jsonschema:"true = 临时安静现在就结束（他说可以出声了）"`
 	Briefing        string `json:"briefing,omitempty" jsonschema:"改哪一份简报几点出、出不出：morning 早上那份，evening 晚上那份。怎么告诉他用 kind、route"`

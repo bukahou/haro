@@ -356,7 +356,7 @@ func (s *Server) phoneAlertOf(language string, briefing outreach.BriefingView) *
 // quietForChoices 是要临时安静时给他选的几个「多久」。定值
 var quietForChoices = []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour}
 
-// quietOptions 是要临时安静时给他选的几个：过多久、到明天早上（他每天的安静时段结束的时候）。
+// quietOptions 是要临时安静时给他选的几个：过多久、到早上（他每天的安静时段结束的时候；今天的还没到就是今天）。
 func (s *Server) quietOptions(language string, view outreach.View, now time.Time) []appapi.QuietUntilOption {
 	options := make([]appapi.QuietUntilOption, 0, len(quietForChoices)+1)
 	add := func(key string, until time.Time, values map[string]string) {
@@ -368,8 +368,14 @@ func (s *Server) quietOptions(language string, view outreach.View, now time.Time
 		add("for_hours", soon.Add(span), map[string]string{"hours": strconv.Itoa(int(span.Hours()))})
 	}
 	today := now.Local()
-	add("until_morning", time.Date(today.Year(), today.Month(), today.Day()+1, int(view.Quiet.End/time.Hour), int(view.Quiet.End%time.Hour/time.Minute), 0, 0, time.Local),
-		map[string]string{})
+	morning := func(day int) time.Time {
+		return time.Date(today.Year(), today.Month(), today.Day()+day, int(view.Quiet.End/time.Hour), int(view.Quiet.End%time.Hour/time.Minute), 0, 0, time.Local)
+	}
+	if next := morning(0); next.After(now) {
+		add("until_morning", next, map[string]string{})
+	} else {
+		add("until_morning", morning(1), map[string]string{})
+	}
 	return slices.DeleteFunc(options, func(option appapi.QuietUntilOption) bool { return option.QuietUntil.Sub(now) > outreach.MaxSilence })
 }
 

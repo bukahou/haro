@@ -42,10 +42,16 @@ export interface Briefing {
      */
   empty_note: string | null;
   /**
-     * 这一份放进主对话的那一条（打开看了就拿它调 markOutreachSeen，早上那份家里就不再说）；还没出、那时没有要说的是 null
+     * 这一份放进主对话的那一条（打开看了就拿它调 markOutreachSeen，早上那份家里就不再说）；还没出、那时没有要说的是 null。
+     * 刚到点的一会儿也可能还是 null：服务端正在出（要先查天气，最多半分钟左右），这时 `refresh_after_seconds` 有值
      * @nullable
      */
   outreach_id: string | null;
+  /**
+     * 正在出：隔几秒再取一次，取到 `outreach_id` 为止（手机的通知一响就点开的会碰到）；不用再取时是 null
+     * @nullable
+     */
+  refresh_after_seconds: number | null;
   /**
      * 现在该看的是不是这一份：开着的里面最近到了点的那一份（晚上那份到点以前是早上的，之后是晚上的）；都还没到点的是最早的那一份，所以只开着晚上那份的，白天就是它。
      * 两份都关着时都是 false。摆在一起时展开这一份，别的收着

@@ -38,9 +38,10 @@ var (
 
 func at(day, hour, minute int) time.Time { return time.Date(2026, 12, day, hour, minute, 0, 0, tokyo) }
 
-// sky 是假的天气：按日期给；down 时查不到。
+// sky 是假的天气：按日期给；down 时查不到；hold 里有东西时，等它关了才给。
 type sky struct {
 	down   atomic.Bool
+	hold   atomic.Pointer[chan struct{}]
 	asked  atomic.Int32
 	mu     sync.Mutex
 	days   map[string]weather.DayCast
@@ -55,6 +56,9 @@ func (s *sky) set(day string, high, chance float64) {
 
 func (s *sky) ForecastFor(context.Context, weather.Place, int) (weather.Forecast, error) {
 	s.asked.Add(1)
+	if hold := s.hold.Load(); hold != nil {
+		<-*hold
+	}
 	if s.down.Load() {
 		return weather.Forecast{}, errors.New("连不上天气服务")
 	}
@@ -136,12 +140,14 @@ type disk struct {
 	dir      string
 	settings *settingsStore
 	sky      *sky
+	owners   atomic.Pointer[[]string] // 要出简报的人
 }
 
 // newDisk：天气每天都一样、不下雨（没有要说的）。
 func newDisk(t *testing.T) *disk {
 	d := &disk{dir: t.TempDir(), settings: &settingsStore{saved: map[string]accounts.OutreachSettings{}}, sky: &sky{days: map[string]weather.DayCast{},
 		homeOf: func(string) (weather.Place, error) { return weather.Place{Latitude: 35, Longitude: 139}, nil }}}
+	d.owners.Store(&[]string{"主人", "邻居"})
 	for _, day := range []string{"2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"} {
 		d.sky.set(day, 14, 0)
 	}
@@ -186,7 +192,7 @@ func (d *disk) start(t *testing.T, now time.Time, reach briefing.Reach) *house {
 	}
 	h.briefings = briefing.NewService(briefing.Options{Store: h.store, Calendar: h.calendar, Todos: h.todos, Receipts: h.receipts, Messages: h.conversations, Home: d.sky,
 		Forecaster: d.sky, Settings: h.settings, Reach: reach, Phrases: phrases, Location: tokyo, Now: clock, Retry: 10 * time.Millisecond, Logger: silent,
-		Owners: func(context.Context) ([]string, error) { return []string{"主人", "邻居"}, nil }})
+		Owners: func(context.Context) ([]string, error) { return *d.owners.Load(), nil }})
 	h.settings.OnChange(h.briefings.Wake)
 	running, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
@@ -258,6 +264,17 @@ func unwrite(t *testing.T, path, statement string, args ...any) {
 	if _, err := db.Exec(statement, args...); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// countRows 直接从库文件里数。
+func countRows(t *testing.T, path, query string) (count int) {
+	t.Helper()
+	db := must[*sql.DB](t)(sql.Open("sqlite", path))
+	defer db.Close()
+	if err := db.QueryRow(query).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
 }
 
 // goTo 拨到 now。

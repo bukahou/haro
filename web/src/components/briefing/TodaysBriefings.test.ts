@@ -84,14 +84,14 @@ test("没开简报的、以前的服务端不占地方；设置没读到时写�
   assert.ok(!panel(both).includes("aria-busy"));
 });
 
-test("主对话里简报的那一条：今天的能打开；以前某一天的（没有给是哪一份）、页面开着过了零点的只有文字", () => {
-  const card = (edition: string | null, id = "briefing-2026-12-23-morning") =>
-    render(createElement(OutreachCard, { outreach: outreachOf(id, { kind: "briefing", kind_label: "早晚的简报", target: targetOf("briefing", { briefing_edition: edition }) }), text: "早上的简报" }));
+test("主对话里简报的那一条：今天的能打开，手上存着的那一份是出以前、前一天读的也一样；以前某一天的（没有给是哪一份）只有文字", () => {
+  const card = (edition: string | null) =>
+    render(createElement(OutreachCard, { outreach: outreachOf("briefing-2026-12-23-morning", { kind: "briefing", kind_label: "早晚的简报", target: targetOf("briefing", { briefing_edition: edition }) }), text: "早上的简报" }));
   assert.match(card("morning"), /href="\/outreach\?briefing=morning"[^>]*>打开</);
   assert.ok(!card(null).includes("打开"));
-  initial.today = { morning: briefingOf() };
-  assert.ok(card("morning").includes("打开"));
-  assert.ok(!card("morning", "briefing-2026-12-22-morning").includes("打开"));
-  initial.today = { morning: briefingOf({ outreach_id: null }) }; // 过了零点，第二天的还没出
-  assert.ok(!card("morning").includes("打开"));
+  for (const held of [briefingOf({ outreach_id: null, state_note: "07:00 出" }), briefingOf({ date: "2026-12-22", outreach_id: "briefing-2026-12-22-morning" })]) {
+    initial.today = { morning: held };
+    assert.ok(card("morning").includes("打开"));
+    assert.ok(!card(null).includes("打开"));
+  }
 });

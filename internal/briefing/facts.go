@@ -80,7 +80,7 @@ func firstTrue(a, b bool) int {
 	return 1
 }
 
-// overnight 是昨晚留下的：前一天晚上那份的钟点以后、早上这份的钟点以前找过他、还没看过的，和没确认的要紧提醒（什么时候的都算）。早的在前。
+// overnight 是昨晚留下的：前一天晚上那份的钟点以后、早上这份的钟点以前找过他、还没看过的，和没确认的要紧提醒（什么时候的都算，同一个提醒只留最近一次）。早的在前。
 // 要办的不在里面（自己有一节），简报也不在里面。
 func (s *Service) overnight(ctx context.Context, person string, day time.Time) ([]conversationstore.OutreachMessage, error) {
 	if s.opts.Messages == nil {
@@ -93,7 +93,7 @@ func (s *Service) overnight(ctx context.Context, person string, day time.Time) (
 	if err := errors.Join(err, unconfirmedErr); err != nil {
 		return nil, err
 	}
-	left := unconfirmed
+	left := outreach.LatestOfEach(unconfirmed) // 吃药这类每天的几天没应，不把别的都挤到「还有几件」里
 	for _, message := range unseen {
 		kind := outreach.Kind(message.Kind)
 		if message.At.Before(since) || !message.At.Before(until) || kind == outreach.KindBriefing || kind == outreach.KindTodo || message.Answer.Unconfirmed() {

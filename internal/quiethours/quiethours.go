@@ -22,6 +22,9 @@ func (h Hours) Daily() Hours {
 	return h
 }
 
+// Silenced 判断 at 是不是在临时安静里（主人刚说了别出声），不看每天的那一段。
+func (h Hours) Silenced(at time.Time) bool { return h.Silence.covers(at) }
+
 // At 判断 at 是不是在安静时段里（开始那一刻算，结束那一刻不算）；在的话 ends 是什么时候结束：两段重叠、接着的，算到都结束了为止。
 func (h Hours) At(at time.Time) (quiet bool, ends time.Time) {
 	location := h.Location

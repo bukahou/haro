@@ -532,7 +532,7 @@ func TestGetBriefing(t *testing.T) {
 		return f.call(t, "GET", "/api/v1/briefings/"+edition, f.adminKey.AccessToken, "", "Accept-Language", "zh")
 	}
 	status, body := get("morning")
-	const want = `{"current":true,"date":"2026-12-23","edition":"morning","empty_note":null,"outreach_id":"briefing-2026-12-23-morning","sections":[` +
+	const want = `{"current":true,"date":"2026-12-23","edition":"morning","empty_note":null,"outreach_id":"briefing-2026-12-23-morning","refresh_after_seconds":null,"sections":[` +
 		`{"kind":"schedule","label":"今天的安排","lines":[{"target":{"briefing_edition":null,"event_id":"ev1","occurrence_start":"2026-12-23T01:00:00Z","research_task_id":null,"screen":"calendar_event","todo_id":null},"text":"10:00 看牙医"}],"more_note":"还有 2 件"},` +
 		`{"kind":"weather","label":"天气","lines":[{"target":null,"text":"要带伞，降水概率 70%"}],"more_note":null}],"state_note":null,"title":"早上的简报"}`
 	if got := mustJSON(body); status != 200 || got != want {
@@ -545,10 +545,31 @@ func TestGetBriefing(t *testing.T) {
 	if status, body := get("evening"); status != 200 || body["outreach_id"] != nil || body["empty_note"] != "明天没有要特别说的" || body["current"] != false || body["state_note"] != "21:00 出" || len(body["sections"].([]any)) != 0 {
 		t.Errorf("都没有：%d %v", status, body)
 	}
+	briefings.shown.Issuing = true
+	if _, body := get("morning"); body["refresh_after_seconds"] != 3.0 || body["outreach_id"] != nil {
+		t.Errorf("正在出：%v", body)
+	}
 	if status, _ := get("noon"); status != 404 {
 		t.Errorf("没有的一份：%d", status)
 	}
 	if status, _ := f.call(t, "GET", "/api/v1/briefings/morning", "", ""); status != 401 {
 		t.Errorf("没登录：%d", status)
+	}
+}
+
+// 临时安静给他选的「到早上」：安静时段今天的结束还没到就是今天，过了的是明天；怎么都有这一项，都不超过一天。
+func TestQuietUntilMorning(t *testing.T) {
+	server := &Server{opts: Options{Phrases: phrasesOf(t)}, texts: textsOf(t)}
+	view := outreach.View{Quiet: outreach.QuietView{Start: 23 * time.Hour, End: 7*time.Hour + 30*time.Minute}}
+	for now, want := range map[string]string{"23 00:00": "23 07:30", "23 01:20": "23 07:30", "23 07:29": "23 07:30", "23 07:30": "24 07:30", "23 12:00": "24 07:30", "23 23:59": "24 07:30"} {
+		at, err := time.ParseInLocation("2006-01-02 15:04", "2026-12-"+now, time.Local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		options := server.quietOptions("zh", view, at)
+		last := options[len(options)-1]
+		if got := last.QuietUntil.Local().Format("02 15:04"); len(options) != 4 || got != want || !strings.HasPrefix(last.Label, "到早上（") {
+			t.Errorf("%s：%d 项，到早上是 %s，应是 %s（%s）", now, len(options), got, want, last.Label)
+		}
 	}
 }

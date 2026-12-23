@@ -74,6 +74,11 @@ export function BriefingView({ setting, opened }: { setting: BriefingSetting; op
     box.current.scrollIntoView({ block: "nearest" });
     box.current.focus({ preventScroll: true });
   }, [arrived]);
+  useEffect(() => {
+    if (briefing?.refresh_after_seconds == null) return; // 正在出：过一会儿再取，取到主对话里的那一条才标得了看过
+    const timer = setTimeout(() => void useBriefings.getState().load(briefing.edition), briefing.refresh_after_seconds * 1000);
+    return () => clearTimeout(timer);
+  }, [briefing]);
   const head = (
     <>
       <Ico icon={editionIcons[setting.edition] ?? Newspaper} />
