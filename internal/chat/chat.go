@@ -47,15 +47,18 @@ type Store interface {
 	SetThreadTier(ctx context.Context, person, id string, tier brain.AnswerTier) error
 	AddAttachment(ctx context.Context, attachment conversationstore.Attachment) error
 	AttachmentOf(ctx context.Context, person, id string) (conversationstore.Attachment, error)
+	ClaimAttachments(ctx context.Context, person, thread string, ids []string, at time.Time) (claimed []conversationstore.Attachment, missing int, err error)
+	DeleteUnsentAttachments(ctx context.Context, before time.Time) ([]string, error)
 	SearchTurns(ctx context.Context, person, query string, limit int) ([]conversationstore.FoundTurn, error)
 	TurnsBySeq(ctx context.Context, person string, seqs []int64) ([]conversationstore.FoundTurn, error)
 	TurnVersions(ctx context.Context, person, thread string, seq int64) ([]conversationstore.TurnVersion, bool, error)
 }
 
-// Images 存、取 App 里发的图片（attachments.Files 实现）。
+// Images 存、取、删 App 里发的图片（attachments.Files 实现）。
 type Images interface {
 	Write(id string, data []byte) error
 	Read(id string) ([]byte, error)
+	Remove(id string) error
 }
 
 // Recaller 按意思找这个人以前的对话（长期记忆的向量），给出轮次编号；没开按意思找时给空的。
@@ -735,7 +738,7 @@ func (s *Service) readImage(id string, missing error) ([]byte, error) {
 	return data, err
 }
 
-// picturesIn 取这条对话里传的几张图片，按 ids 的顺序。有一张不行就都不要，返回 *AttachmentError 写明是第几张、为什么。
+// picturesIn 占住、取出这条对话里传的几张图片，按 ids 的顺序。有一张不行就都不要，返回 *AttachmentError 写明是第几张、为什么。
 func (s *Service) picturesIn(ctx context.Context, person, thread string, ids []string) ([]brain.Picture, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -743,25 +746,68 @@ func (s *Service) picturesIn(ctx context.Context, person, thread string, ids []s
 	if s.images == nil {
 		return nil, ErrNoImages
 	}
+	claimed, missing, err := s.store.ClaimAttachments(ctx, person, thread, ids, time.Now())
+	switch {
+	case err != nil:
+		return nil, err
+	case missing >= 0:
+		return nil, &AttachmentError{Index: missing, Err: ErrAttachmentNotFound}
+	}
 	pictures := make([]brain.Picture, 0, len(ids))
-	for i, id := range ids {
-		found, err := s.store.AttachmentOf(ctx, person, id)
-		switch {
-		case errors.Is(err, conversationstore.ErrAttachmentNotFound) || (err == nil && found.Thread != thread):
-			return nil, &AttachmentError{Index: i, Err: ErrAttachmentNotFound}
-		case err != nil:
-			return nil, err
-		}
-		data, err := s.readImage(id, ErrAttachmentGone)
+	for i, found := range claimed {
+		data, err := s.readImage(found.ID, ErrAttachmentGone)
 		if errors.Is(err, ErrAttachmentGone) {
 			return nil, &AttachmentError{Index: i, Err: err}
 		} else if err != nil {
 			return nil, err
 		}
 		pictures = append(pictures, brain.Picture{JPEG: data,
-			Attachment: brain.Attachment{ID: id, Width: found.Width, Height: found.Height, Bytes: found.Bytes}})
+			Attachment: brain.Attachment{ID: found.ID, Width: found.Width, Height: found.Height, Bytes: found.Bytes}})
 	}
 	return pictures, nil
+}
+
+// UnsentKept：传了一直没有哪一句用上的图片留这么久；unsentCleanedEvery 是多久清一次。来历：用户 2026-12-23 定的第 2 条（满一天删，每天清一次）
+const (
+	UnsentKept         = 24 * time.Hour
+	unsentCleanedEvery = 24 * time.Hour
+)
+
+// RunUnsentCleanup 现在清一次、之后每天清一次没发出去的图片，直到 ctx 结束。
+func (s *Service) RunUnsentCleanup(ctx context.Context) {
+	ticker := time.NewTicker(unsentCleanedEvery)
+	defer ticker.Stop()
+	for {
+		if err := s.CleanUnsent(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			s.logger.Warn("清没发出去的图片出错", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// CleanUnsent 删掉到 now 为止传了满 UnsentKept、没有哪一句用上的图片：先删记录（之后谁也带不上它），再删文件；文件没删成的只记日志，
+// 之后算在「没有记录的图片」里。
+func (s *Service) CleanUnsent(ctx context.Context, now time.Time) error {
+	if s.images == nil {
+		return nil
+	}
+	ids, err := s.store.DeleteUnsentAttachments(ctx, now.Add(-UnsentKept))
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	failed := 0
+	for _, id := range ids {
+		if err := s.images.Remove(id); err != nil {
+			failed++
+			s.logger.Warn("没发出去的图片：记录删了，文件没删成", "image", id, "err", err)
+		}
+	}
+	s.logger.Info("清掉没发出去的图片", "images", len(ids), "failed_files", failed)
+	return nil
 }
 
 // 一句带的图片为什么不行（AttachmentError.Err）。

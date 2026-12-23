@@ -57,6 +57,38 @@ func (s *SQLiteStore) AttachmentOf(ctx context.Context, person, id string) (Atta
 	return attachment, nil
 }
 
+// ClaimAttachments 占住这条对话里传的几张图（要在一句话里带上），按 ids 的顺序交回；有一张不在了、不是这条对话里传的，就一张都不占，
+// missing 是第几张（从 0 起；-1 = 都在）。和 DeleteUnsentAttachments 同时来时，要么占住了、它不删，要么已经删了、这里说不在了。
+func (s *SQLiteStore) ClaimAttachments(ctx context.Context, person, thread string, ids []string, at time.Time) (claimed []Attachment, missing int, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, -1, err
+	}
+	defer tx.Rollback()
+	for i, id := range ids {
+		attachment := Attachment{ID: id, Person: person, Thread: thread}
+		err := tx.QueryRowContext(ctx, `UPDATE attachments AS t SET claimed_at = ? WHERE id = ? AND person = ? AND thread = ? AND `+notDeletedThread+`
+			RETURNING width, height, bytes`, at.Unix(), id, person, thread).Scan(&attachment.Width, &attachment.Height, &attachment.Bytes)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, i, nil
+		}
+		if err != nil {
+			return nil, -1, fmt.Errorf("占住图片: %w", err)
+		}
+		claimed = append(claimed, attachment)
+	}
+	return claimed, -1, tx.Commit()
+}
+
+// DeleteUnsentAttachments 删掉 before 或更早传的、到现在没有哪一句用上的图片的记录，返回它们的编号（文件由调用的一方删）。before 以后占住过的
+// （正要发、刚发还没写进记录）不删。用没用上看这个人的对话记录：完整记录和还带给模型的每一轮的消息、图片的编号、换掉的旧回答。
+func (s *SQLiteStore) DeleteUnsentAttachments(ctx context.Context, before time.Time) ([]string, error) {
+	return sqliteschema.Strings(ctx, s.db, `DELETE FROM attachments AS a WHERE created_at <= ?1 AND (claimed_at IS NULL OR claimed_at <= ?1)
+		AND NOT EXISTS (SELECT 1 FROM transcript t WHERE t.person = a.person AND (instr(t.messages, a.id) > 0 OR instr(t.pictures, a.id) > 0))
+		AND NOT EXISTS (SELECT 1 FROM turns h WHERE h.person = a.person AND instr(h.messages, a.id) > 0)
+		AND NOT EXISTS (SELECT 1 FROM turn_versions v WHERE v.person = a.person AND instr(v.messages, a.id) > 0) RETURNING id`, before.Unix())
+}
+
 // FoundTurn 是搜到的一轮：在哪条对话、第几轮、这一轮的消息。
 type FoundTurn struct {
 	Thread string
