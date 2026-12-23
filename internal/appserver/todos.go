@@ -457,7 +457,8 @@ func (s *Server) todoSettings(ctx context.Context) *appapi.TodoSettings {
 	}
 	if len(settings.NagTimes) > 0 {
 		language := s.languageOf(ctx)
-		settings.NagNote = optional(s.texts.say(language, "todo.nag_note", map[string]string{"times": s.joined(language, settings.NagTimes)}))
+		settings.NagNote = optional(s.texts.say(language, "todo.nag_note", map[string]string{"times": s.joined(language, settings.NagTimes),
+			"first": settings.NagTimes[0], "last": settings.NagTimes[len(settings.NagTimes)-1]}))
 	}
 	return &settings
 }
@@ -510,10 +511,8 @@ func (w *changeWriter) todos() todoWriter { return todoWriter{server: w.server, 
 
 // todoItem 是改动卡片上的一件要办的：重复的写怎么重复。
 func (w *changeWriter) todoItem(todo todos.Todo) *appapi.ChangeItem {
-	summary := changeview.TodoItem(todo)
-	if repeat := w.todos().repeat(todo); repeat != "" {
-		summary.Scope, summary.Detail = "", repeat
-	}
+	summary := changeview.TodoItem(todo, "")
+	summary.Detail = w.todos().repeat(todo)
 	shown, view := w.item(summary), w.todos().view(todo)
 	shown.Todo = &view
 	return shown

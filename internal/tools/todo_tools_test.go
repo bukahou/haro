@@ -21,7 +21,7 @@ func newTodoBox(t *testing.T, now func() time.Time) (*Toolbox, *todos.Service) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	service := todos.NewService(store, todos.Options{Location: now().Location(), Now: now, Logger: quietLogger})
-	box, err := NewToolbox(t.Context(), quietLogger, TodoTools(service, true, quietLogger))
+	box, err := NewToolbox(t.Context(), quietLogger, TodoTools(service, []time.Duration{9 * time.Hour, 20 * time.Hour}, quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,21 +177,25 @@ func TestTodoChangesAreDescribedWhenAsked(t *testing.T) {
 		t.Errorf("还没点头就动了：%+v %v", now, err)
 	}
 	if _, err := box.Call(ctx, brain.ToolCall{Name: CompleteTodosTool, Arguments: map[string]any{"ids": []int64{todo.ID}}}); err != nil {
-		t.Errorf("打勾不问：%v", err)
+		t.Errorf("一件打勾不问：%v", err)
 	}
 }
 
-// 会不会自己提醒写在加的说明里：关掉催的时候不说。
+// 会不会自己提醒、什么时候写在加的说明里，钟点照配置：关掉催的时候不说；一早就到期、晚上才记下的赶不上也写明。
 func TestAddTodoSaysWhetherItNags(t *testing.T) {
-	for _, nags := range []bool{true, false} {
-		box, err := NewToolbox(t.Context(), quietLogger, TodoTools(nil, nags, quietLogger))
+	for want, clocks := range map[string][]time.Duration{
+		"到期那天 07:30、12:00、21:00 还没办，你会自己提醒他（早于 07:30 到期的，前一天 21:00 先说），不用再定提醒；前一天 21:00 以后才记下、第二天 07:30 以前就到期的赶不上": {
+			7*time.Hour + 30*time.Minute, 12 * time.Hour, 21 * time.Hour},
+		"": nil,
+	} {
+		box, err := NewToolbox(t.Context(), quietLogger, TodoTools(nil, clocks, quietLogger))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer box.Close()
 		for _, spec := range box.Specs() {
-			if spec.Name == AddTodoTool && strings.Contains(spec.Description, "自己提醒") != nags {
-				t.Errorf("催 %v：%s", nags, spec.Description)
+			if spec.Name == AddTodoTool && (!strings.Contains(spec.Description, want) || strings.Contains(spec.Description, "自己提醒") != (want != "")) {
+				t.Errorf("催 %v：%s", clocks, spec.Description)
 			}
 		}
 	}

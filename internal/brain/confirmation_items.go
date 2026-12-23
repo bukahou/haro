@@ -89,6 +89,9 @@ func recordsIn(items []ActionItem) []ActionItem {
 	return slices.DeleteFunc(slices.Clone(items), func(item ActionItem) bool { return item.Kind != ItemRecord })
 }
 
+// CountRecords 是要动的有几样东西。
+func CountRecords(items []ActionItem) int { return len(recordsIn(items)) }
+
 // ConfirmationItem 是给主人看的一条（写成字的）。Before、After 只有要改的一项（ItemField）才有，空 = 没有。
 type ConfirmationItem struct{ Label, Detail, Before, After string }
 

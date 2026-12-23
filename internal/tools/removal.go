@@ -16,7 +16,7 @@ import (
 // 判断要不要先问主人。要问时什么都没做，交回 *brain.ConfirmationNeeded（经 MCP 时带在结果的元数据里），会话存下、问主人，
 // 主人确认后带着确认再调一次；这时内容变了的照样不做。
 
-// maxRemovedAtOnce 是一次调用最多删、取消几条：要问主人时一条条念给他听，再多就听不清了。定值
+// maxRemovedAtOnce 是一次调用最多删、取消、打勾几条：要问主人时一条条念给他听，再多就听不清了。定值
 const maxRemovedAtOnce = 10
 
 // confirmsSometimes 是工具定义的元数据里 metaConfirms 的值：有时要先问主人（brain.ToolSpec.MayRequireConfirmation）。
@@ -65,6 +65,21 @@ func AddRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe fu
 	run func(context.Context, In) (Out, error)) {
 	tool.Annotations = Destructive
 	tool.Description += removalNote
+	addItemsTool(server, tool, brain.AllowRemoval, describe, run)
+}
+
+// AddBatchTool 注册一个一次能动好几条、不删东西、改得回来的工具（打勾）：平常直接做，模型看得到别人写的内容、又一下子动很多条时才先问
+// （brain.AllowBatch）。describe 的规矩和 AddRemovalTool 一样。
+func AddBatchTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe func(context.Context, In) ([]brain.ActionItem, error),
+	run func(context.Context, In) (Out, error)) {
+	tool.Annotations = Changes
+	tool.Description += changeNote
+	addItemsTool(server, tool, brain.AllowBatch, describe, run)
+}
+
+// addItemsTool 注册一个动手之前先看要动哪几条的工具：太多的退回，要不要先问主人由 allow 判断。
+func addItemsTool[In, Out any](server *mcp.Server, tool *mcp.Tool, allow func(context.Context, string, []brain.ActionItem) error,
+	describe func(context.Context, In) ([]brain.ActionItem, error), run func(context.Context, In) (Out, error)) {
 	markAskedSometimes(tool)
 	AddTool(server, tool, func(ctx context.Context, in In) (Out, error) {
 		var nothing Out
@@ -72,11 +87,11 @@ func AddRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe fu
 		if err != nil {
 			return nothing, err
 		}
-		if len(items) > maxRemovedAtOnce {
+		if brain.CountRecords(items) > maxRemovedAtOnce {
 			return nothing, brain.InvalidArguments(fmt.Errorf("一次最多 %d 条：分几次来", maxRemovedAtOnce))
 		}
 		if len(items) > 0 || brain.AskOnly(ctx) {
-			if err := brain.AllowRemoval(ctx, tool.Name, items); err != nil {
+			if err := allow(ctx, tool.Name, items); err != nil {
 				return nothing, err
 			}
 		}

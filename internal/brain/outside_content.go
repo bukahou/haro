@@ -38,13 +38,14 @@ func (t ConversationTurn) SawOutsideContent() bool {
 	return slices.ContainsFunc(t.Messages, func(message ChatMessage) bool { return message.Role == RoleTool || message.Attachment != "" })
 }
 
-// TurnGuard 记这一轮里决定「要不要先问主人」的两件事：模型看没看过别人写的内容，已经删掉、取消了几条。
+// TurnGuard 记这一轮里决定「要不要先问主人」的几件事：模型看没看过别人写的内容，已经删掉、取消了几条，一下子动了几条。
 // 跟着这一轮走（换代理接手也是同一份）；工具在别的 goroutine 里执行，所以自己加锁。
 type TurnGuard struct {
 	mu        sync.Mutex
 	inHistory bool // 带给模型的以前几轮里、工具的说明里有
 	thisTurn  bool // 这一轮里看到的
 	removed   int  // 这一轮已经删掉、取消了几条（能找回的）
+	batched   int  // 这一轮看得到别人写的内容以后，一次动好几条的（AllowBatch）已经动了几条
 }
 
 // NewTurnGuard 开始记一轮；alreadyVisible 是一开始就带给模型的（历史、工具的说明）里有没有别人写的内容。
@@ -96,6 +97,36 @@ func (g *TurnGuard) countRemoved(count int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.removed += count
+}
+
+// batchUnasked 判断再动 count 条改得回来的要不要先问主人；不用问时返回空，这几条算进这一轮。没有这一轮的记录（nil）时从严：当成看得到。
+func (g *TurnGuard) batchUnasked(count int) AskReason {
+	if g == nil {
+		if count > MaxUnaskedRemovals {
+			return AskNoTurn
+		}
+		return ""
+	}
+	if !g.SawOutside() {
+		return ""
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.batched+count > MaxUnaskedRemovals {
+		return AskOutsideMany
+	}
+	g.batched += count
+	return ""
+}
+
+// countBatched 把主人确认过、要动的几条算进这一轮。
+func (g *TurnGuard) countBatched(count int) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.batched += count
 }
 
 // seen 是这一轮记进历史时的那一项（只看这一轮自己的，历史里的各记各的）。

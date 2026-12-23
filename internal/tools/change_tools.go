@@ -136,7 +136,7 @@ func changedItem(change changes.Change, location *time.Location) (brain.ActionIt
 		return changeview.ExpenseItem(expense), err
 	case changes.KindTodo:
 		todo, err := todos.TodoInChange(change, main, state, location)
-		return changeview.TodoItem(todo), err
+		return changeview.TodoItem(todo, calendar.ScopeAll), err
 	}
 	event, err := calendar.EventInChange(change, main, state)
 	return changeview.EventItem(event, calendar.Scope{Kind: change.Scope, At: change.Occurrence}), err
