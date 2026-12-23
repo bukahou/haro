@@ -29,11 +29,17 @@ type ledger struct {
 	now   time.Time
 }
 
-// brittleFiles 是存图的目录；stuck 时删不掉文件，beforeRemove 在每次删之前调用。
+// brittleFiles 是存图的目录；stuck 时删不掉文件，slow 是每次写多等多久，beforeRemove 在每次删之前调用。
 type brittleFiles struct {
 	*attachments.Files
 	stuck        bool
+	slow         time.Duration
 	beforeRemove func()
+}
+
+func (f *brittleFiles) Write(id string, data []byte) error {
+	time.Sleep(f.slow)
+	return f.Files.Write(id, data)
 }
 
 func (f *brittleFiles) Remove(id string) error {
@@ -196,9 +202,9 @@ func TestUndoEveryExpenseChange(t *testing.T) {
 // 小票入账记成新增，写着来自哪张小票；撤了再找回，图还在。
 func TestUndoConfirmedReceipt(t *testing.T) {
 	l := newLedger(t)
-	receipt := must[Receipt](t)(l.Upload(t.Context(), "主人", images(t, 2), Hint{}))
+	receipt := handIn(t, l.Service, images(t, 2), Hint{})
 	ready := waitParsed(t, l.Service, "主人", receipt.ID)
-	expense := must[Expense](t)(l.Confirm(t.Context(), "主人", receipt.ID, *ready.Draft))
+	expense := must[Expense](t)(l.Confirm(t.Context(), "主人", receipt.ID, *ready.Draft, ConfirmOptions{}))
 	after := l.look(t)
 	change := l.latest(t)
 	recorded := must[Expense](t)(ExpenseInChange(change, change.Items[0], change.Items[0].After))
@@ -283,7 +289,7 @@ func TestDeletedExpenseCountsNowhere(t *testing.T) {
 	check("清单", true, false, has(list, live.ID), has(list, gone.ID))
 	matched := must[[]Expense](t)(store.search(ctx, "主人", "店", Filter{}, 0))
 	check("搜索", true, false, has(matched, live.ID), has(matched, gone.ID))
-	used := func(key string) bool { return must[bool](t)(store.categoryUsed(ctx, "主人", key)) }
+	used := func(key string) bool { return must[bool](t)(store.categoryUsed(ctx, "主人", key, "")) }
 	check("用过这个分类没有", true, false, used("groceries"), used("travel"))
 	filled := func(merchant string) bool {
 		return must[string](t)(store.categoryOfMerchant(ctx, "主人", merchant)) != ""
@@ -397,11 +403,11 @@ func TestDeletedExpensesArePurgedOnTime(t *testing.T) {
 // 彻底删干净：账目、来自的小票、图（包括以前去掉的）、向量、改动记录里每一处内容都没了，之后撤不了；别人的、没删的一样不动。
 func TestPurgeLeavesNothingBehind(t *testing.T) {
 	l := newLedger(t)
-	receipt := must[Receipt](t)(l.Upload(t.Context(), "主人", images(t, 2), Hint{}))
+	receipt := handIn(t, l.Service, images(t, 2), Hint{})
 	ready := waitParsed(t, l.Service, "主人", receipt.ID)
 	draft := *ready.Draft
 	draft.Note = "只有这里有的秘密"
-	expense := must[Expense](t)(l.Confirm(t.Context(), "主人", receipt.ID, draft))
+	expense := must[Expense](t)(l.Confirm(t.Context(), "主人", receipt.ID, draft, ConfirmOptions{}))
 	must[Expense](t)(l.RemoveExpenseImage(t.Context(), "主人", expense.ID, expense.Images[0]))
 	draft.Note = "改过的秘密"
 	must[Expense](t)(l.Update(t.Context(), "主人", expense.ID, draft))
@@ -479,14 +485,14 @@ func TestPruneDoesNotTakeImagesOfAConfirmedReceipt(t *testing.T) {
 	l := newLedger(t)
 	var receipts []Receipt
 	for range 2 {
-		receipt := must[Receipt](t)(l.Upload(t.Context(), "主人", images(t, 1), Hint{}))
+		receipt := handIn(t, l.Service, images(t, 1), Hint{})
 		receipts = append(receipts, waitParsed(t, l.Service, "主人", receipt.ID))
 	}
 	var confirmed []Expense
 	l.files.beforeRemove = func() { // 清掉第一张的图时，主人确认了剩下的
 		l.files.beforeRemove = nil
 		for _, receipt := range receipts {
-			if expense, err := l.Confirm(t.Context(), "主人", receipt.ID, *receipt.Draft); err == nil {
+			if expense, err := l.Confirm(t.Context(), "主人", receipt.ID, *receipt.Draft, ConfirmOptions{}); err == nil {
 				confirmed = append(confirmed, expense)
 			}
 		}

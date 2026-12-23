@@ -52,7 +52,8 @@
     "delete": "删除",
     "back": "返回",
     "copyFailed": "没复制成，请手动选中复制",
-    "notNow": "现在做不了"
+    "notNow": "现在做不了",
+    "offline": "现在没有网络。连上以后再点一次发送。"
   },
   "me": {
     "title": "我的",
@@ -145,7 +146,7 @@
     "title": "终端",
     "empty": "还没有终端。",
     "online": "在线",
-    "offline": "不在线",
+    "offline": "现在没有网络。连上以后再点一次发送。",
     "version": "版本",
     "lastSeen": "最近连接",
     "network": {
@@ -333,17 +334,14 @@
     "incognitoTitle": "无痕对话",
     "incognitoHint": "这条对话不进背景记录池，长期记忆也查不到它。对话本身照常保存，可以随时删。",
     "emptyTitle": "问 haro 点什么",
-    "emptyHint": "和语音对话是同一个 haro：同一个性格、同一套工具、同一份记忆。可以发图片。",
+    "emptyHint": "和语音对话是同一个 haro：同一个性格、同一套工具、同一份记忆。可以发图片，一次能发几张。",
     "placeholder": "给 haro 发消息",
     "send": "发送",
     "stop": "停止",
     "addImage": "添加图片",
-    "removeImage": "去掉这张图片",
-    "pendingImage": "要发的图片",
-    "sentImage": "发出的图片",
+    "shoot": "拍一张",
+    "sendingPictures": "在传图片……",
     "saidOn": "在「{name}」说的",
-    "imageHint": "发送时一起上传",
-    "imageTooLarge": "图片太大了：最大 {mb} MB",
     "thinking": "haro 在想……",
     "elapsedSeconds": "{seconds} 秒",
     "elapsedMinutes": "{minutes} 分 {seconds} 秒",
@@ -370,6 +368,7 @@
     "resendDecision": "再试一次",
     "reload": "刷新",
     "dismiss": "知道了",
+    "takeBack": "放回输入框",
     "older": "更早的",
     "missing": "这条对话不在了",
     "backToList": "回到对话列表",
@@ -440,7 +439,10 @@
       "unsure": "不知道 haro 收到没有，正在查。原来的回答还在。",
       "unknown": "一直没连上，不知道写了没有。连上以后会显示现在的回答。"
     },
-    "followFailed": "没读到要接着问的那个调查：{message}"
+    "followFailed": "没读到要接着问的那个调查：{message}",
+    "pictures": {
+      "notAllSent": "有图片没传成：重试，或者去掉它再发。"
+    }
   },
   "changes": {
     "title": "最近的改动",
@@ -721,7 +723,7 @@
     "letHaroGuess": "让 haro 猜",
     "hintNote": "一句说明",
     "hintNotePlaceholder": "例如：周末买菜",
-    "receiptPolicy": "交上来的小票会在后台读成草稿，你确认了才入账；{days} 天没确认的连原图一起删掉。",
+    "receiptPolicy": "交上来的小票在后台读：读得清楚、对得上的直接入账，可以撤销；别的等你核对。{days} 天还没入账的连原图一起删掉。",
     "openTitle": "还没入账的",
     "receiptUntitled": "（还没读出店名）",
     "receiptStatus": {
@@ -734,13 +736,12 @@
     "receiptImage": "小票原图",
     "parsing": "haro 在读这张小票……",
     "parsingHint": "店名、时间、每一样商品、税和合计。一般十几秒。",
-    "parsingLeave": "可以先离开这页，读好了在「记账」顶上会提醒。",
+    "parsingLeave": "可以先离开这页。读得准的会直接入账，要你看一眼的在「等你处理」里。",
     "failedFallback": "没读成这张图。",
     "retake": "重新交一笔",
     "discard": "不要这张了",
     "discardTitle": "不要这张小票了？",
     "discardBody": "草稿和原图会一起删掉。",
-    "alreadyConfirmed": "这张小票已经入账了。",
     "openExpense": "看这笔账",
     "reviewTitle": "核对草稿",
     "reviewHint": "haro 读出的草稿。黄色的是看不清、拿不准的，核对后确认入账；任何一项都可以改。",
@@ -791,7 +792,11 @@
       "note": "说明",
       "optional": "可以不填",
       "unsure": "看不清，请核对",
-      "itemProblem": "第 {row} 行的{column}：{detail}"
+      "itemProblem": "第 {row} 行的{column}：{detail}",
+      "derived": "算出来的",
+      "derivedHint": "图上读不出，用合计减出来的，请核对",
+      "missingAmount": "第 {rows} 行的金额读不出，填上才能入账。",
+      "amountMissing": "要你填"
     },
     "search": "搜索",
     "searchTitle": "搜账目",
@@ -813,11 +818,48 @@
       "rereadTitle": "改了图要重新读",
       "rereadBody": "按新的几张图重新读一份草稿；你在草稿里改过、还没入账的会被盖掉。",
       "reread": "改，并重新读",
-      "failedHint": "可以补一张看得清的、去掉不对的那张，改了会马上重新读。"
+      "failedHint": "可以补一张看得清的、去掉不对的那张，改了会马上重新读。",
+      "open": "看大图"
     },
     "itemsExcludeTax": "明细是税前价，加起来是小计",
     "discountShort": "折扣 · {name}",
-    "unknownStatus": "这张小票现在的状态这个版本还认不出，刷新页面试试。"
+    "unknownStatus": "这张小票现在的状态这个版本还认不出，刷新页面试试。",
+    "shoot": "拍一张",
+    "card": {
+      "again": "交过了",
+      "reading": "可以先做别的，读好了这里会变。",
+      "gone": "这张小票看不到了",
+      "look": "看这一张",
+      "fix": "补一张，或者重新交",
+      "review": "去核对",
+      "redo": "恢复入账"
+    },
+    "justFiled": "刚读好、已经入账的",
+    "gotIt": "知道了",
+    "handedIn": "这几张图以前交过，下面是原来那一张，没有另记。",
+    "stale": {
+      "title": "这张小票在别处改过，下面是新读出的草稿",
+      "body": "你刚才改的没有带过来，改动的地方：",
+      "same": "店名、时间、金额都没变。",
+      "images": "图片",
+      "imagesCount": "{count} 张",
+      "items": "明细",
+      "itemsCount": "{count} 行",
+      "merchant": "店名",
+      "spent": "时间",
+      "total": "合计"
+    },
+    "match": {
+      "title": "是不是先前记过的那一笔？",
+      "into": "就是这一笔，合进去",
+      "intoHint": "不另记。店名、时间、金额用这张小票的，你说过的分类和说明留着；弄错了能拆开。",
+      "separate": "不是，另记一笔",
+      "filed": "这一笔已经有小票了，不能合进去。同一张小票又交了一次的话，点下面的「不要这张了」。",
+      "choose": "先在上面选是不是同一笔，才能入账。",
+      "merge": "合进去",
+      "merged": "合进先前那笔了",
+      "see": "看那一笔"
+    }
   },
   "connectors": {
     "title": "连接器",
@@ -865,5 +907,32 @@
     "title": "出处",
     "all": "看全部 {count} 个",
     "cite": "出处 {number}"
+  },
+  "photos": {
+    "title": "看图片",
+    "place": "{at} / {count}",
+    "previous": "上一张",
+    "next": "下一张",
+    "zoom": "放大",
+    "fit": "缩回整张",
+    "close": "关闭",
+    "open": "看大图：{name}",
+    "reload": "没取到，再试一次：{name}",
+    "sent": "发出的图片（{count} 张）",
+    "nth": "第 {n} 张图（共 {count} 张）",
+    "remove": "去掉{name}",
+    "retry": "重试",
+    "retryNth": "重新传{name}",
+    "earlier": "往前挪：{name}",
+    "later": "往后挪：{name}",
+    "trouble": "{name}没传成：{why}",
+    "onSend": "发送时开始传",
+    "sending": "在传：传好 {sent} / {count} 张",
+    "ready": "都传好了",
+    "someFailed": "没传成的，重试或者去掉才能发",
+    "tooLarge": "图片太大了：一张最大 {mb} MB",
+    "tooMany": "一句最多 {max} 张图，多出来的没加上",
+    "notImages": "这里只能放图片",
+    "dropHere": "放在这里，发给 haro"
   }
 }

@@ -6,13 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 	"unicode/utf8"
-
-	"golang.org/x/text/currency"
-	"golang.org/x/text/language"
-	"golang.org/x/text/message"
 
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/attachments"
@@ -23,7 +18,7 @@ import (
 
 // Expenses 是记账（expenses.Service 实现）。
 type Expenses interface {
-	Upload(ctx context.Context, person string, images [][]byte, hint expenses.Hint) (expenses.Receipt, error)
+	Upload(ctx context.Context, person string, images [][]byte, hint expenses.Hint) (receipt expenses.Receipt, again bool, err error)
 	OpenReceipts(ctx context.Context, person string) ([]expenses.Receipt, error)
 	AwaitingReceipts(ctx context.Context, person string) (int, error)
 	Receipt(ctx context.Context, person, id string) (expenses.Receipt, error)
@@ -31,7 +26,8 @@ type Expenses interface {
 	AddReceiptImage(ctx context.Context, person, id string, data []byte) (expenses.Receipt, error)
 	RemoveReceiptImage(ctx context.Context, person, id, imageID string) (expenses.Receipt, error)
 	ReorderReceiptImages(ctx context.Context, person, id string, order []string) (expenses.Receipt, error)
-	Confirm(ctx context.Context, person, id string, draft expenses.Draft) (expenses.Expense, error)
+	Matches(ctx context.Context, receipt expenses.Receipt) ([]expenses.Match, error)
+	Confirm(ctx context.Context, person, id string, draft expenses.Draft, options expenses.ConfirmOptions) (expenses.Expense, error)
 	Discard(ctx context.Context, person, id string) error
 	Create(ctx context.Context, person string, draft expenses.Draft) (expenses.Expense, error)
 	Expense(ctx context.Context, person, id string) (expenses.Expense, error)
@@ -44,7 +40,7 @@ type Expenses interface {
 	Update(ctx context.Context, person, id string, draft expenses.Draft) (expenses.Expense, error)
 	Delete(ctx context.Context, person, id string) error
 	Categories(ctx context.Context, person string) ([]expenses.Category, error)
-	CategoryUsed(ctx context.Context, person, key string) (bool, error)
+	CategoryUsed(ctx context.Context, person, key, except string) (bool, error)
 	AddCategory(ctx context.Context, person, name string) (expenses.Category, error)
 	DeleteCategory(ctx context.Context, person, key string) error
 	KeepDeleted() time.Duration
@@ -69,6 +65,10 @@ func (s *Server) expensesProblem(ctx context.Context, what string, err error) pr
 	switch {
 	case errors.Is(err, expenses.ErrNotFound):
 		return s.fail(ctx, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
+	case errors.Is(err, expenses.ErrStaleDraft):
+		return s.conflict(ctx, s.texts.say(s.languageOf(ctx), "receipt.stale_draft", nil))
+	case errors.Is(err, expenses.ErrHasReceipt):
+		return s.conflict(ctx, s.texts.say(s.languageOf(ctx), "receipt.has_receipt", nil))
 	case errors.Is(err, expenses.ErrState), errors.Is(err, expenses.ErrTooMany), errors.Is(err, expenses.ErrImageLimit),
 		errors.Is(err, expenses.ErrLastImage):
 		return s.fail(ctx, http.StatusConflict, appapi.ErrorCodeConflict, nil)
@@ -78,7 +78,7 @@ func (s *Server) expensesProblem(ctx context.Context, what string, err error) pr
 		}
 		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": err.Error()})
 	case errors.Is(err, attachments.ErrUnsupported):
-		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "image"})
+		return s.fail(ctx, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, s.imageProblem(ctx, "unreadable_image"))
 	}
 	return s.internalError(ctx, what, err)
 }
@@ -117,101 +117,15 @@ func draftReply(draft expenses.Draft, note string) appapi.ExpenseDraft {
 		if len(unsure) > 0 {
 			row.Uncertain = &unsure
 		}
+		if item.AmountDerived {
+			row.AmountDerived = &item.AmountDerived
+		}
 		reply.Items = append(reply.Items, row)
 	}
 	for _, field := range draft.Uncertain {
 		if known := appapi.ReceiptField(field); known.Valid() { // 只给契约里有的字段名（模型写错的不往外给）
 			reply.Uncertain = append(reply.Uncertain, known)
 		}
-	}
-	return reply
-}
-
-// draftNote 是草稿给主人看的说明：主人上传时写的那句，后面每条一行接着请主人核对时留意的（按请求的语言）——
-// 对账对不上的、模型说的拿不准的情况、建议加的分类、第一次用到的分类（现查：确认前主人可能已经在别的账里用过了）。
-// 存的是结构化的（expenses.Draft 的 Mismatches 等），这里才写成句子；确认时 App 把它随草稿交回，主人可以改、删。
-// 总长不超过说明的上限（MaxNoteRunes），放不下的几条不加。查不了「用过没有」时少那一条（记日志）。
-func (s *Server) draftNote(ctx context.Context, person string, draft expenses.Draft) string {
-	lang := languageFrom(ctx)
-	var remarks []string
-	for _, mismatch := range draft.Mismatches {
-		if text, ok := s.mismatchText(lang, draft.Currency, mismatch); ok {
-			remarks = append(remarks, text)
-		}
-	}
-	remarks = append(remarks, draft.Remarks...)
-	if draft.SuggestedCategory != "" {
-		remarks = append(remarks, s.texts.say(lang, "receipt_remark.suggested_category", map[string]string{"name": draft.SuggestedCategory}))
-	}
-	if draft.Category != "" {
-		if name, first, err := s.firstUse(ctx, person, draft.Category); err != nil {
-			s.logger.Warn("查分类用过没有出错：草稿的说明里少一条", "err", err)
-		} else if first {
-			remarks = append(remarks, s.texts.say(lang, "receipt_remark.first_category", map[string]string{"category": name}))
-		}
-	}
-	note := strings.TrimSpace(draft.Note)
-	for _, remark := range remarks {
-		line := s.texts.say(lang, "receipt_remark.line", map[string]string{"text": remark})
-		if note != "" {
-			line = "\n" + line
-		}
-		if utf8.RuneCountInString(note)+utf8.RuneCountInString(line) > expenses.MaxNoteRunes {
-			break
-		}
-		note += line
-	}
-	return note
-}
-
-// firstUse 查这个人是不是第一次用这个分类；是的话一并给出分类给人看的名字。
-func (s *Server) firstUse(ctx context.Context, person, category string) (string, bool, error) {
-	used, err := s.opts.Expenses.CategoryUsed(ctx, person, category)
-	if err != nil || used {
-		return "", false, err
-	}
-	namer, err := s.categoryNamer(ctx, person)
-	if err != nil {
-		return "", false, err
-	}
-	return namer.category(category).Name, true, nil
-}
-
-// mismatchText 是对账对不上的那一条（金额按语言写）；读不了的（不该有）不写。
-func (s *Server) mismatchText(lang, code string, mismatch expenses.Mismatch) (string, bool) {
-	got, errGot := money.ParseAmount(mismatch.Got, code)
-	want, errWant := money.ParseAmount(mismatch.Want, code)
-	if errGot != nil || errWant != nil {
-		return "", false
-	}
-	diff := money.Amount{Micros: got.Micros - want.Micros, Currency: got.Currency}
-	if diff.Micros < 0 {
-		diff.Micros = -diff.Micros
-	}
-	return s.texts.say(lang, "receipt_remark."+mismatch.Check, map[string]string{"got": moneyText(lang, got), "want": moneyText(lang, want),
-		"diff": moneyText(lang, diff)}), true
-}
-
-// moneyText 是给人看的金额：按语言的货币符号和千位分隔（例如 ¥7,382）。
-func moneyText(lang string, amount money.Amount) string {
-	unit, err := currency.ParseISO(amount.Currency)
-	if err != nil {
-		return amount.String()
-	}
-	return message.NewPrinter(language.Make(lang)).Sprint(currency.Symbol(unit.Amount(amount.Value())))
-}
-
-func (s *Server) receiptReply(ctx context.Context, receipt expenses.Receipt) appapi.Receipt {
-	reply := appapi.Receipt{ReceiptId: receipt.ID, Status: appapi.ReceiptStatus(receipt.Status), Images: nonNil(receipt.Images),
-		CreatedAt: receipt.CreatedAt, ExpenseId: optional(receipt.ExpenseID)}
-	if receipt.Draft != nil {
-		draft := draftReply(*receipt.Draft, s.draftNote(ctx, receipt.Person, *receipt.Draft))
-		reply.Draft = &draft
-	}
-	if receipt.Failure != "" {
-		failure := appapi.ReceiptFailure(receipt.Failure)
-		message := s.texts.say(languageFrom(ctx), "receipt_failure."+receipt.Failure, nil)
-		reply.Failure, reply.FailureMessage = &failure, &message
 	}
 	return reply
 }
@@ -318,7 +232,7 @@ func (s *Server) uploadReceipt(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	receipt, err := s.opts.Expenses.Upload(r.Context(), account.OwnerPerson, images, hint)
+	receipt, again, err := s.opts.Expenses.Upload(r.Context(), account.OwnerPerson, images, hint)
 	if err != nil {
 		reply := s.expensesProblem(r.Context(), "交小票", err)
 		_ = reply.write(w)
@@ -326,7 +240,9 @@ func (s *Server) uploadReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_ = json.NewEncoder(w).Encode(s.receiptReply(r.Context(), receipt))
+	reply := s.receiptReply(r.Context(), receipt)
+	reply.Resubmitted = &again
+	_ = json.NewEncoder(w).Encode(reply)
 }
 
 // getReceiptImage 是小票的原图。
@@ -409,7 +325,8 @@ func (s *Server) ConfirmReceipt(ctx context.Context, request appapi.ConfirmRecei
 	if denied != nil {
 		return *denied, nil
 	}
-	expense, err := s.opts.Expenses.Confirm(ctx, person, request.ReceiptId, draftOf(*request.Body))
+	expense, err := s.opts.Expenses.Confirm(ctx, person, request.ReceiptId, draftOf(*request.Body),
+		expenses.ConfirmOptions{Revision: request.Params.Revision, MergeInto: deref(request.Params.MergeInto)})
 	if err != nil {
 		return s.expensesProblem(ctx, "确认小票", err), nil
 	}

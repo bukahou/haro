@@ -1,6 +1,7 @@
 package brain_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -193,7 +194,7 @@ func TestLookAtCameraCapturesOnDemand(t *testing.T) {
 	if spoken := braintest.Spoken(k.ask("我手里拿着什么？")); spoken != "你拿着手机。" {
 		t.Fatalf("播出 %q", spoken)
 	}
-	if last := model.Requests()[1].Last(); last.Role != brain.RoleUser || string(last.Image) != "手机" || last.Text != brain.DirectViewNote {
+	if last := model.Requests()[1].Last(); last.Role != brain.RoleUser || string(bytes.Join(last.Images, nil)) != "手机" || last.Text != brain.DirectViewNote {
 		t.Fatalf("调用 look_at_camera 后，下一次请求应带上画面和看图的规矩：%+v", last)
 	}
 
@@ -203,7 +204,7 @@ func TestLookAtCameraCapturesOnDemand(t *testing.T) {
 	}
 	last := model.LastRequest().Messages
 	for _, msg := range last {
-		if len(msg.Image) > 0 {
+		if len(msg.Images) > 0 {
 			t.Fatalf("闲聊时不应带画面，历史里也不应留图片：%+v", msg)
 		}
 	}
@@ -271,7 +272,7 @@ func TestLookAtCameraSpeaksExpertSentence(t *testing.T) {
 	k.ask("插脚是几根？")
 	history := model.LastRequest().Messages
 	for _, msg := range history {
-		if len(msg.Image) > 0 {
+		if len(msg.Images) > 0 {
 			t.Fatalf("有专家时前台不应看到画面：%+v", msg)
 		}
 	}
@@ -354,8 +355,12 @@ func TestLookAtCameraFallsBackWhenExpertFails(t *testing.T) {
 	k := newCameraTalker(t, model, braintest.NewCamera([]byte("手机")), &fakeExpert{err: errors.New("503")})
 
 	k.ask("我手里拿着什么？")
-	if last := model.LastRequest().Last(); last.Role != brain.RoleUser || string(last.Image) != "手机" {
+	if last := model.LastRequest().Last(); last.Role != brain.RoleUser || string(bytes.Join(last.Images, nil)) != "手机" {
 		t.Fatalf("专家出错时应把画面直接交给前台：%+v", last)
+	}
+	messages := model.LastRequest().Messages
+	if result := messages[len(messages)-2]; result.Role != brain.RoleTool || !strings.Contains(result.Text, "没核对") {
+		t.Errorf("要让前台照实说没核对过：%+v", result)
 	}
 }
 
@@ -396,7 +401,7 @@ func TestCaptureFailureIsToldToModel(t *testing.T) {
 		t.Errorf("工具结果应说明没拍成和原因：%+v", result)
 	}
 	for _, msg := range answered {
-		if len(msg.Image) > 0 {
+		if len(msg.Images) > 0 {
 			t.Fatalf("拍失败时不该有画面消息：%+v", msg)
 		}
 	}

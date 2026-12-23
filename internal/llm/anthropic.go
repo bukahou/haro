@@ -284,6 +284,9 @@ func (e *RefusalError) Error() string {
 func (e *RefusalError) LogSafe() string { return fmt.Sprintf("模型拒绝回答（%s）", e.Category) }
 
 // Phrase 见 brain.SpokenError。
+// Is 让 errors.Is(err, brain.ErrAnswerRefused) 认得它。
+func (e *RefusalError) Is(target error) bool { return target == brain.ErrAnswerRefused }
+
 func (e *RefusalError) Phrase() (string, map[string]string) { return brain.PhraseRefused, nil }
 
 // StreamReply 流式产出文字；工具调用、用量和停下的原因在流结束时一次性产出（与 OpenAIChatModel 相同）。
@@ -520,8 +523,8 @@ func convertMessages(messages []brain.ChatMessage, citable map[int][]brain.Citab
 			if strings.TrimSpace(msg.Text) != "" { // 空的、只有空白的文字块接口不收
 				blocks = append(blocks, anthropic.NewTextBlock(msg.Text))
 			}
-			if len(msg.Image) > 0 {
-				blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(msg.Image)))
+			for _, image := range msg.Images {
+				blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(image)))
 			}
 			addUser(blocks...)
 		}

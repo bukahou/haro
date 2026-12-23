@@ -115,6 +115,13 @@ const (
 	reportTool = "report_frame"
 )
 
+// answerShare：整个期限里留几分之一给看完、写结论，搜索最多用到剩下这么多为止。定值：期限 25 秒时留 8 秒，专家一次请求平常几秒；
+// 一次搜索最慢能到二十多秒，不留的话会搜到期限用完、一句结论都交不出来
+const answerShare = 3
+
+// searchTooSlow 是搜索来不及了时交给专家的结果。
+const searchTooSlow = "搜索太慢，来不及等了：根据画面回答，spoken 里照实说没来得及上网核对。"
+
 // searchArgs 是 search_web 的参数；reportArgs 是 report_frame 的参数。工具的参数定义由这两个结构体生成。
 type searchArgs struct {
 	Query string `json:"query" jsonschema:"搜索词，用外观特征加上画面里读到的字，例如「蓝色 包装盒 M.2 硬盘盒 Groovy」"`
@@ -152,6 +159,8 @@ func (e *Expert) ExamineFrame(ctx context.Context, question brain.FrameQuestion)
 	ctx, cancel := context.WithTimeout(ctx, e.rules.Timeout)
 	defer cancel()
 	started := time.Now()
+	searching, stopSearching := context.WithDeadline(ctx, started.Add(e.rules.Timeout-e.rules.Timeout/answerShare)) // 联网查最多到这时
+	defer stopSearching()
 	maxRounds := e.rules.MaxSteps
 	messages := []brain.ChatMessage{{Role: brain.RoleSystem, Text: e.prompt}}
 	if question.Style != "" {
@@ -161,7 +170,7 @@ func (e *Expert) ExamineFrame(ctx context.Context, question brain.FrameQuestion)
 	if question.Question != "" {
 		messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: "助手要你看清的：" + question.Question})
 	}
-	messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: brain.CameraFrameCaption, Image: question.Frame})
+	messages = append(messages, brain.ChatMessage{Role: brain.RoleUser, Text: brain.CameraFrameCaption, Images: [][]byte{question.Frame}})
 	searches, promptTokens, outputTokens := 0, 0, 0
 	reminded := false
 	var tooLong *brain.FrameReport // 超了字数、已经请它压短的那份
@@ -173,7 +182,7 @@ func (e *Expert) ExamineFrame(ctx context.Context, question brain.FrameQuestion)
 	}
 	for round := 1; ; round++ {
 		specs := []brain.ToolSpec{reportSpec}
-		if e.search != nil && searches < e.rules.MaxSearches && round < maxRounds {
+		if e.search != nil && searches < e.rules.MaxSearches && round < maxRounds && searching.Err() == nil {
 			specs = append(specs, searchSpec)
 		}
 		reply, err := brain.CollectReply(ctx, e.model, brain.ChatRequest{Messages: messages, Tools: specs})
@@ -188,7 +197,7 @@ func (e *Expert) ExamineFrame(ctx context.Context, question brain.FrameQuestion)
 			if tooLong == nil && chars > brain.CameraAnswerChars && round < maxRounds {
 				tooLong = &report
 				e.logger.Info("看画面：专家那句超了字数，请它压短", "chars", chars)
-				messages = e.answerCalls(ctx, messages, round, reply, &searches, shortenRequest(chars))
+				messages = e.answerCalls(searching, messages, round, reply, &searches, shortenRequest(chars))
 				continue
 			}
 			if tooLong != nil && report.Spoken == "" { // 压短时没交出那句：用压短前的
@@ -215,13 +224,13 @@ func (e *Expert) ExamineFrame(ctx context.Context, question brain.FrameQuestion)
 			reminded = true
 			continue
 		}
-		messages = e.answerCalls(ctx, messages, round, reply, &searches, "")
+		messages = e.answerCalls(searching, messages, round, reply, &searches, "")
 	}
 }
 
 // answerCalls 把专家这一轮的工具调用和各自的结果接到消息后面：搜索照常执行；report_frame 的结果是 reportReply
-// （请它压短时），没有时按没有这个工具处理。
-func (e *Expert) answerCalls(ctx context.Context, messages []brain.ChatMessage, round int, reply brain.Reply, searches *int,
+// （请它压短时），没有时按没有这个工具处理。searching 是搜索用的 ctx（到时候就不再等）。
+func (e *Expert) answerCalls(searching context.Context, messages []brain.ChatMessage, round int, reply brain.Reply, searches *int,
 	reportReply string) []brain.ChatMessage {
 	calls := reply.ToolCalls
 	for i := range calls {
@@ -234,7 +243,7 @@ func (e *Expert) answerCalls(ctx context.Context, messages []brain.ChatMessage, 
 	for _, call := range calls {
 		result := reportReply
 		if call.Name != reportTool || reportReply == "" {
-			result = e.runTool(ctx, call, searches)
+			result = e.runTool(searching, call, searches)
 		}
 		messages = append(messages, brain.ChatMessage{Role: brain.RoleTool, ToolName: call.Name, ToolCallID: call.ID, Text: result})
 	}
@@ -269,7 +278,7 @@ func reportIn(calls []brain.ToolCall) (brain.FrameReport, bool) {
 }
 
 // runTool 执行专家的一次工具调用；出错也作为文字交给专家，让它根据画面回答。参数不对时把哪里不对原样交回去。
-func (e *Expert) runTool(ctx context.Context, call brain.ToolCall, searches *int) string {
+func (e *Expert) runTool(searching context.Context, call brain.ToolCall, searches *int) string {
 	if call.Name == reportTool {
 		if _, err := decodeReport(call); err != nil {
 			return "交来的结论不对（" + err.Error() + "）：按说明重新调用 " + reportTool + "。"
@@ -290,8 +299,15 @@ func (e *Expert) runTool(ctx context.Context, call brain.ToolCall, searches *int
 	if strings.TrimSpace(query) == "" {
 		return "query 不能为空"
 	}
+	if searching.Err() != nil {
+		return searchTooSlow
+	}
 	*searches++
-	result, err := e.search(ctx, query)
+	result, err := e.search(searching, query)
+	if errors.Is(searching.Err(), context.DeadlineExceeded) && err != nil {
+		e.logger.Warn("看画面：搜索太慢，不等了，照画面回答", "err", err)
+		return searchTooSlow
+	}
 	if err != nil {
 		return "搜索失败：" + err.Error() + "。根据画面回答，并说没能核对。"
 	}

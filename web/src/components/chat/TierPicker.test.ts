@@ -51,8 +51,8 @@ test("用不了的写原因、不能选；现在就用着的那一档到上限�
 });
 
 test("没发出去的那一句：字放回输入框，写原因，能换成日常再发；别的原因只写原因", () => {
-  const returned = (code: string | null): ReturnedMessage => ({ text: "这道题怎么证", image: null, message: "难题这个月到上限了", code });
-  const composer = (more: object) => render(createElement(Composer, { busy: false, onSend: nothing, onStop: nothing, placeholder: "说点什么", ...more }));
+  const returned = (code: string | null): ReturnedMessage => ({ text: "这道题怎么证", message: "难题这个月到上限了", code });
+  const composer = (more: object) => render(createElement(Composer, { tray: "c1", busy: false, onSend: nothing, onStop: nothing, placeholder: "说点什么", ...more }));
   const buttons = (page: string) => wordsOf(page.slice(0, page.indexOf("composer-inner")).replace(/^.*?<button/s, "<button"));
   const once = composer({ returned: returned("hard_budget_reached"), nextTier: "hard" });
   assert.match(once, /<textarea[^>]*>这道题怎么证<\/textarea>/);

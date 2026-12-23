@@ -20,10 +20,13 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.31.0
+ * OpenAPI spec version: 0.32.0
  */
 import type { ExpenseDraft } from './expenseDraft';
 import type { ReceiptFailure } from './receiptFailure';
+import type { ReceiptFiling } from './receiptFiling';
+import type { ReceiptMatch } from './receiptMatch';
+import type { ReceiptReconciliation } from './receiptReconciliation';
 import type { ReceiptStatus } from './receiptStatus';
 
 export interface Receipt {
@@ -44,5 +47,30 @@ export interface Receipt {
      * @nullable
      */
   expense_id?: string | null;
+  /** 交上来的时间；撤销入账退回来的，是退回来的时间（没入账的留几天从它算） */
   created_at: string;
+  /** 草稿的版本：图每改一次加一。确认时带上（confirmReceipt 的 `revision`，0.32.0） */
+  revision: number;
+  /** 现在怎样，写好的一句（例如「在读小票」「小票等你核对」「已入账」），直接显示（0.32.0） */
+  title: string;
+  /**
+     * 店名和合计，写好的一行；还没读出来时是 null（0.32.0）
+     * @nullable
+     */
+  detail: string | null;
+  /** 要主人留意的几条，写好的，直接显示：可能记过一笔一样的、对账对不上、有一行金额是算出来的、有几处看不准、撤销过、第一次用到的分类……（0.32.0）。等确认的写明为什么没有直接入账；读得准、入了账的多半是空的 */
+  notes: string[];
+  /**
+     * 还在读：隔几秒再取一次；不用再取时是 null（0.32.0）
+     * @nullable
+     */
+  refresh_after_seconds: number | null;
+  /** 对账的结果；只有读好了、等确认的有（0.32.0） */
+  reconciliation: ReceiptReconciliation | null;
+  /** 等确认的，可能和哪几笔账是同一次消费（取的时候现找；0.32.0）。确认时让主人选：合进其中一笔，还是另记 */
+  matches: ReceiptMatch[];
+  /** 怎么入的账；没入账的是 null（0.32.0） */
+  filing: ReceiptFiling | null;
+  /** 只在 uploadReceipt 的回答里有：true = 这几张图以前交过，给的是原来那一张，没有另记（0.32.0） */
+  resubmitted?: boolean;
 }

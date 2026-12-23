@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/attachments"
-	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
@@ -26,9 +25,9 @@ type countingParser struct {
 	holdFirst bool
 }
 
-func (p *countingParser) Parse(ctx context.Context, images [][]byte, _ []Category, _ Hint) (Draft, error) {
+func (p *countingParser) Parse(ctx context.Context, photos []Photo, _ []Category, _ Hint) (Draft, error) {
 	p.mu.Lock()
-	p.calls = append(p.calls, len(images))
+	p.calls = append(p.calls, len(photos))
 	first := len(p.calls) == 1
 	p.mu.Unlock()
 	if first && p.holdFirst {
@@ -36,7 +35,7 @@ func (p *countingParser) Parse(ctx context.Context, images [][]byte, _ []Categor
 		return Draft{}, ctx.Err()
 	}
 	spent := time.Date(2026, 11, 29, 3, 0, 0, 0, time.UTC)
-	return Draft{Merchant: fmt.Sprintf("%d 张", len(images)), SpentAt: &spent, Currency: "JPY", Total: "100"}, nil
+	return Draft{Merchant: fmt.Sprintf("%d 张", len(photos)), SpentAt: &spent, Currency: "JPY", Total: "100"}, nil
 }
 
 func (p *countingParser) callCount() int {
@@ -72,7 +71,7 @@ func TestReceiptWithSeveralImages(t *testing.T) {
 	ctx := context.Background()
 	parser := &countingParser{}
 	service, files, store := newImageService(t, parser)
-	receipt, err := service.Upload(ctx, "主人", images(t, 3), Hint{})
+	receipt, _, err := service.Upload(ctx, "主人", images(t, 3), Hint{})
 	if err != nil || len(receipt.Images) != 3 {
 		t.Fatalf("交 3 张：%+v %v", receipt, err)
 	}
@@ -86,7 +85,7 @@ func TestReceiptWithSeveralImages(t *testing.T) {
 	if _, err := service.ReceiptImage(ctx, "主人", receipt.ID, "别的"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("不是这一笔的图：%v", err)
 	}
-	expense, err := service.Confirm(ctx, "主人", receipt.ID, *ready.Draft)
+	expense, err := service.Confirm(ctx, "主人", receipt.ID, *ready.Draft, ConfirmOptions{})
 	if err != nil || !slices.Equal(expense.Images, receipt.Images) {
 		t.Fatalf("入账后图跟着账目：%+v %v", expense, err)
 	}
@@ -102,7 +101,7 @@ func TestReceiptWithSeveralImages(t *testing.T) {
 		}
 	}
 	for _, bad := range [][][]byte{nil, images(t, MaxImages+1)} {
-		if _, err := service.Upload(ctx, "主人", bad, Hint{}); !errors.Is(err, ErrInvalid) {
+		if _, _, err := service.Upload(ctx, "主人", bad, Hint{}); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%d 张：%v", len(bad), err)
 		}
 	}
@@ -113,7 +112,7 @@ func TestReceiptImageChangesReparse(t *testing.T) {
 	ctx := context.Background()
 	parser := &countingParser{holdFirst: true}
 	service, files, _ := newImageService(t, parser)
-	receipt, err := service.Upload(ctx, "主人", images(t, 1), Hint{})
+	receipt, _, err := service.Upload(ctx, "主人", images(t, 1), Hint{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,19 +168,22 @@ func TestConfirmAfterImageChangeIsRejected(t *testing.T) {
 	ctx := context.Background()
 	parser := &countingParser{}
 	service, _, _ := newImageService(t, parser)
-	receipt, _ := service.Upload(ctx, "主人", images(t, 1), Hint{})
+	receipt := handIn(t, service, images(t, 1), Hint{})
 	stale := waitParsed(t, service, "主人", receipt.ID)
 	if _, err := service.AddReceiptImage(ctx, "主人", receipt.ID, pngBytes(t)); err != nil {
 		t.Fatal(err)
 	}
 	ready := waitParsed(t, service, "主人", receipt.ID)
-	if err := service.record(ctx, "主人", changes.ActionCreated, "x", func(tx *sql.Tx) error {
-		return confirmReceipt(ctx, tx, receipt.ID, stale.Revision, *stale.Draft, Expense{ID: "x", Person: "主人", Merchant: "旧的",
-			Total: money.Of(100, "JPY"), SpentAt: *ready.Draft.SpentAt})
-	}); !errors.Is(err, ErrState) {
+	if _, err := service.Confirm(ctx, "主人", receipt.ID, *stale.Draft, ConfirmOptions{Revision: &stale.Revision}); !errors.Is(err, ErrStaleDraft) {
 		t.Errorf("按旧图读的草稿不能入账：%v", err)
 	}
-	if _, err := service.Confirm(ctx, "主人", receipt.ID, *ready.Draft); err != nil {
+	settled := stale // 核对过以后、写进去之前又改了图
+	settled.FiledBy = FiledByOwner
+	if err := service.recordFiling(ctx, settled, Expense{ID: "x", Person: "主人", Merchant: "旧的", Total: money.Of(100, "JPY"),
+		SpentAt: *ready.Draft.SpentAt}, false); !errors.Is(err, ErrState) {
+		t.Errorf("入账的那一刻再核对：%v", err)
+	}
+	if _, err := service.Confirm(ctx, "主人", receipt.ID, *ready.Draft, ConfirmOptions{Revision: &ready.Revision}); err != nil {
 		t.Errorf("新的那份能入账：%v", err)
 	}
 }

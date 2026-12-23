@@ -20,13 +20,14 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.31.0
+ * OpenAPI spec version: 0.32.0
  */
 import type { Change } from './change';
 import type { ChatEventStatus } from './chatEventStatus';
 import type { ChatEventType } from './chatEventType';
 import type { CitedSource } from './citedSource';
 import type { ConfirmationCard } from './confirmationCard';
+import type { ReceiptCard } from './receiptCard';
 import type { ResearchCard } from './researchCard';
 import type { SourcesKind } from './sourcesKind';
 
@@ -45,6 +46,7 @@ export interface ChatEvent {
   research?: ResearchCard;
   confirmation?: ConfirmationCard;
   change?: Change;
+  receipt?: ReceiptCard;
   /** done：怎么结束的（incomplete = 到了输出上限，没说完） */
   status?: ChatEventStatus;
   /** failed：错误码（和 ErrorCode 同样的写法）；以后可能加新的值，不认识的照样显示 message */

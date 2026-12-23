@@ -73,37 +73,34 @@ test("换这条对话的：在列表里留在原来的位置；换不成的原�
 
 test("只有这一句用难题：这一句带上，下一句不带；没选的不带", async () => {
   chat().pickNextTier(conversationId, "hard");
-  await chat().send(conversationId, said, null, { tier: thread().nextTier });
+  await chat().send(conversationId, said, { tier: thread().nextTier });
   assert.equal(thread().nextTier, null);
-  await chat().send(conversationId, said, null, { tier: thread().nextTier });
-  assert.deepEqual(bodies, [{ text: said, attachment: null, tier: "hard" }, { text: said, attachment: null }]);
+  await chat().send(conversationId, said, { tier: thread().nextTier });
+  assert.deepEqual(bodies, [{ text: said, tier: "hard" }, { text: said }]);
 });
 
 for (const [code, status] of [["hard_budget_reached", 409], ["monthly_budget_reached", 409], ["hard_unavailable", 409], ["forbidden", 403]] as const) {
   test(`难题不给用（${code}）：这一句连同接着的调查、选的那一档放回去，不自己换；换成日常再发才带 daily`, async () => {
     const research = { task_id: 7, question: "哪个好" };
     onPost = refuse(code, status);
-    await chat().send(conversationId, said, null, { research, tier: "hard" });
-    assert.deepEqual([thread().returned, thread().live, thread().following, thread().nextTier], [{ text: said, image: null, message: "难题这个月到上限了", code }, null, research, "hard"]);
+    await chat().send(conversationId, said, { research, tier: "hard" });
+    assert.deepEqual([thread().returned, thread().live, thread().following, thread().nextTier], [{ text: said, message: "难题这个月到上限了", code }, null, research, "hard"]);
     assert.equal(bodies.length, 1);
     onPost = (response) => (store(), stream(response, { type: "done", status: "completed" }));
-    await chat().send(conversationId, said, null, { research, tier: "daily" });
+    await chat().send(conversationId, said, { research, tier: "daily" });
     assert.deepEqual([bodies[1].tier, bodies[1].research_task_id, thread().returned, thread().live, thread().turns.length], ["daily", 7, null, null, 1]);
   });
 }
 
-test("别的原因没发出去的照旧：留在画面上给重发", async () => {
+test("别的原因没发出去的也放回输入框，单独选的那一档留着", async () => {
   onPost = refuse("conflict");
-  await chat().send(conversationId, said, null, { tier: "hard" });
-  assert.deepEqual([thread().returned, thread().live?.notSent], [null, true]);
-  onPost = (response) => (store(), stream(response, { type: "done", status: "completed" }));
-  await chat().retry(conversationId);
-  assert.equal(bodies[1].tier, "hard"); // 重发的那句还是难题
+  await chat().send(conversationId, said, { tier: "hard" });
+  assert.deepEqual([thread().returned?.code, thread().live, thread().nextTier], ["conflict", null, "hard"]);
 });
 
 test("收起说明：放回输入框的那一句不再提", async () => {
   onPost = refuse("hard_budget_reached");
-  await chat().send(conversationId, said, null, { tier: "hard" });
+  await chat().send(conversationId, said, { tier: "hard" });
   chat().dismissReturned(conversationId);
   assert.equal(thread().returned, null);
 });
@@ -115,7 +112,7 @@ test("正在想：记着想了多久、什么时候收到的；来了新的换�
     open?.write(`data: ${JSON.stringify(event)}\n\n`);
     await new Promise((resolve) => setTimeout(resolve, 30));
   };
-  const ended = chat().send(conversationId, said, null);
+  const ended = chat().send(conversationId, said);
   while (!thread()?.live?.thinking) await new Promise((resolve) => setTimeout(resolve, 5));
   const started = Date.now();
   await write({ type: "thinking", label: "正在想", elapsed_seconds: 5 });
@@ -133,7 +130,7 @@ test("正在想：记着想了多久、什么时候收到的；来了新的换�
 for (const code of ["thinking_timeout", "hard_budget_reached"]) {
   test(`答到一半停了（${code}）：说明留着，能改用日常重新回答那一轮，不自己换`, async () => {
     onPost = (response) => (store({ ending: "failed" }), stream(response, { type: "failed", code, message: "想了 5 分钟还没开始回答" }));
-    await chat().send(conversationId, said, null, { tier: "hard" });
+    await chat().send(conversationId, said, { tier: "hard" });
     assert.deepEqual([thread().returned, thread().live?.failure, dailyRetry(thread().live), bodies.length], [null, { kind: "problem", message: "想了 5 分钟还没开始回答", code }, 1, 1]);
     onPost = (response) => (store({ versions: 1 }), stream(response, { type: "done", status: "completed", turn_changed: true }));
     await chat().revise(conversationId, { kind: "regenerate", seq: 1, tier: "daily" });

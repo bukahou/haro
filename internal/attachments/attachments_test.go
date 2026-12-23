@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -29,18 +30,56 @@ func pngOf(t *testing.T, width, height int) []byte {
 
 // PNG 转成 JPEG；长边超过上限的等比缩小，小的不放大；解不开的报 ErrUnsupported。
 func TestNormalize(t *testing.T) {
-	big, width, height, err := Normalize(pngOf(t, 3136, 1000))
-	if err != nil || width != MaxSide || height != 500 {
-		t.Fatalf("大图：%dx%d %v", width, height, err)
+	big, err := Normalize(pngOf(t, 3136, 1000))
+	if err != nil || big.Width != MaxSide || big.Height != 500 {
+		t.Fatalf("大图：%dx%d %v", big.Width, big.Height, err)
 	}
-	if _, err := jpeg.DecodeConfig(bytes.NewReader(big)); err != nil {
+	if _, err := jpeg.DecodeConfig(bytes.NewReader(big.JPEG)); err != nil {
 		t.Errorf("应存成 JPEG：%v", err)
 	}
-	if _, width, height, err := Normalize(pngOf(t, 200, 100)); err != nil || width != 200 || height != 100 {
-		t.Errorf("小图不放大：%dx%d %v", width, height, err)
+	if small, err := Normalize(pngOf(t, 200, 100)); err != nil || small.Width != 200 || small.Height != 100 || small.TakenAt != "" {
+		t.Errorf("小图不放大：%dx%d %q %v", small.Width, small.Height, small.TakenAt, err)
 	}
-	if _, _, _, err := Normalize([]byte("不是图片")); !errors.Is(err, ErrUnsupported) {
+	if _, err := Normalize([]byte("不是图片")); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("解不开：%v", err)
+	}
+}
+
+// 手机原图：缩小时另占的内存不能随原图的高涨上去（服务端的容器只有 512 MiB，直接细缩一张 2400 万像素的要两百多兆）；内容和直接缩的一样。
+func TestNormalizeLargePhotoStaysSmallInMemory(t *testing.T) {
+	photo := image.NewYCbCr(image.Rect(0, 0, 5713, 4285), image.YCbCrSubsampleRatio420) // 单数：缩一半时多出来的一行一列不能挤歪
+	for y := range 4285 {
+		for x := range 5713 {
+			photo.Y[y*photo.YStride+x] = byte(x * 255 / 5713)
+		}
+	}
+	for i := range photo.Cb {
+		photo.Cb[i], photo.Cr[i] = 128, 128
+	}
+	var data bytes.Buffer
+	if err := jpeg.Encode(&data, photo, nil); err != nil {
+		t.Fatal(err)
+	}
+	photo = nil
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	picture, err := Normalize(data.Bytes())
+	runtime.ReadMemStats(&after)
+	if err != nil || picture.Width != MaxSide || picture.Height != MaxSide*4284/5712 {
+		t.Fatalf("%dx%d %v", picture.Width, picture.Height, err)
+	}
+	if used := (after.TotalAlloc - before.TotalAlloc) >> 20; used > 200 {
+		t.Errorf("整理一张一共要了 %d MiB", used)
+	}
+	small, err := jpeg.Decode(bytes.NewReader(picture.JPEG))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []int{10, 400, 800, 1200, 1550} { // 从左到右由黑到白
+		want := x * 255 / picture.Width
+		if got, _, _, _ := small.At(x, picture.Height/2).RGBA(); int(got>>8) < want-4 || int(got>>8) > want+4 {
+			t.Errorf("第 %d 列的亮度是 %d，应接近 %d", x, got>>8, want)
+		}
 	}
 }
 
@@ -74,7 +113,7 @@ func TestNormalizeRefusesCostlyImages(t *testing.T) {
 		if _, _, err := image.DecodeConfig(bytes.NewReader(tc.data)); err != nil {
 			t.Fatalf("%s：头写得不对：%v", name, err)
 		}
-		_, _, _, err := Normalize(tc.data)
+		_, err := Normalize(tc.data)
 		if !errors.Is(err, ErrUnsupported) {
 			t.Errorf("%s：%v", name, err)
 		}

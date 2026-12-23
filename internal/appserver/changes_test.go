@@ -25,6 +25,7 @@ import (
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/todos"
@@ -39,7 +40,8 @@ type changesFixture struct {
 	memory   *memory.Keeper
 	expenses *expenses.Service
 	todos    *todos.Service
-	guest    string // 另一个账号的令牌
+	receipts *scriptedParser // 读小票读出什么
+	guest    string          // 另一个账号的令牌
 }
 
 // scriptedModel 每一轮照 next 里的回答。
@@ -76,13 +78,23 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 	t.Cleanup(func() { _ = books.Close() })
 	images, err := attachments.OpenFiles(t.TempDir())
 	must(err)
-	f.expenses = expenses.NewService(ctx, expenses.Options{Store: books, Images: images, Location: time.Local, Logger: quietLogger, KeepDeleted: 30 * 24 * time.Hour})
+	f.receipts = &scriptedParser{}
+	f.expenses = expenses.NewService(ctx, expenses.Options{Store: books, Images: images, Parser: f.receipts, Location: time.Local, Logger: quietLogger,
+		KeepDeleted: 30 * 24 * time.Hour})
+	pictures := func(_ context.Context, _ string, ids []string) (found []attachments.Picture, err error) {
+		for _, id := range ids {
+			_, _, data := f.raw(t, "GET", "/api/v1/attachments/"+id, "", nil)
+			found = append(found, attachments.Picture{JPEG: data})
+		}
+		return found, nil
+	}
+	cash := tools.ExpenseMoney{CurrencyOf: func(context.Context, string) string { return "JPY" }, Rates: money.SameCurrencyOnly{}}
 	kept, err := todos.OpenStore(ctx, path)
 	must(err)
 	t.Cleanup(func() { _ = kept.Close() })
 	f.todos = todos.NewService(kept, todos.Options{Location: time.Local, Logger: quietLogger, Phrases: phrases.Say, NagTimes: []time.Duration{9 * time.Hour, 20 * time.Hour}})
 	box, err := tools.NewToolbox(ctx, quietLogger, tools.CalendarTools(f.calendar, time.Local, quietLogger), tools.MemoryTools(f.memory, time.Local, quietLogger),
-		tools.TodoTools(f.todos, f.todos.NagClocks(), quietLogger),
+		tools.TodoTools(f.todos, f.todos.NagClocks(), quietLogger), tools.ExpenseTools(f.expenses, pictures, cash, time.Local, quietLogger),
 		tools.ReminderTools(calendar.ReminderDesk{Calendar: f.calendar, Scheduler: scheduler}, quietLogger))
 	must(err)
 	t.Cleanup(box.Close)

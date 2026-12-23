@@ -109,7 +109,7 @@ test("到了输出上限的：系统补的那句另外写，不在回答里", ()
 });
 
 const liveOf = (kind: "regenerate" | "continue", blocks: LiveBlock[], more: Partial<LiveTurn> = {}): LiveTurn => ({
-  request: { kind, seq: 1 }, imageURL: null, blocks, thinking: null, turnId: "t1", answering: true, ending: null, failure: null, notSent: false, storedSeq: null, sinceSeq: 1, stopping: false,
+  request: { kind, seq: 1 }, blocks, thinking: null, turnId: "t1", answering: true, ending: null, failure: null, notSent: false, storedSeq: null, sinceSeq: 1, stopping: false,
   replaces: "/0", turnChanged: null, ...more,
 });
 const during = (kind: "regenerate" | "continue", blocks: LiveBlock[], more: Partial<LiveTurn> = {}, reply = answered) => html(reply, { regenerate: offered }, false, liveOf(kind, blocks, more), false);
@@ -135,14 +135,14 @@ test("正在接着写：接在原来最后一段后面，补的那句拿掉；�
 });
 
 test("没换成时的说明：写原因、原来的还在，没有「重发」；说一句的照旧能重发", () => {
-  const note = (live: LiveTurn) => wordsOf(render(createElement(LiveView, { live, conversationId: "c", onResend: () => undefined, onDismiss: () => undefined })));
+  const note = (live: LiveTurn) => wordsOf(render(createElement(LiveView, { live, conversationId: "c", onResend: () => undefined, onDismiss: () => undefined, onTakeBack: () => undefined })));
   const ended = { answering: false, notSent: true };
   assert.equal(note(liveOf("regenerate", [], { ...ended, failure: { kind: "problem", message: "正在答：等它答完再试", code: "conflict" } })), "没有换成新的回答 正在答：等它答完再试 知道了");
   assert.equal(note(liveOf("regenerate", [], { ...ended, failure: { kind: "kept" } })), "没有换成新的回答 原来的回答还在，可以再点一次。 知道了");
   assert.match(note(liveOf("continue", [], { answering: false, turnChanged: true, failure: { kind: "problem", message: "写到一半出错了", code: "generation_failed" } })), /^没有写完 写到一半出错了/);
   for (const kind of ["cut", "unsure"] as const) assert.match(note(liveOf("continue", [], { answering: false, failure: { kind } })), /^连接断了 .*原来的回答还在/);
   assert.equal(note(liveOf("regenerate", [{ type: "text", text: "新" }])), ""); // 还在写：画在那一轮里
-  assert.match(note({ ...liveOf("regenerate", []), ...ended, request: { kind: "message", text: "你好", image: null, research: null, tier: null }, failure: { kind: "problem", message: "正在答", code: "conflict" } }), /^你好 这一句没发出去 正在答 重发 知道了$/);
+  assert.match(note({ ...liveOf("regenerate", []), ...ended, request: { kind: "message", text: "你好", pictures: [], research: null, tier: null }, failure: { kind: "problem", message: "正在答", code: "conflict" } }), /^你好 这一句没发出去 正在答 重发 知道了$/);
 });
 
 // ---------- 哪一档、正在想 ----------
@@ -187,9 +187,9 @@ test("正在想：写服务端给的字和想了多久，旁边能停；读屏�
 });
 
 test("难题答到一半停了：说明下面给「用日常重新回答」；别的原因、接着写的不给", () => {
-  const note = (live: LiveTurn) => buttons(render(createElement(LiveView, { live, conversationId: "c", onResend: () => undefined, onDismiss: () => undefined })));
+  const note = (live: LiveTurn) => buttons(render(createElement(LiveView, { live, conversationId: "c", onResend: () => undefined, onDismiss: () => undefined, onTakeBack: () => undefined })));
   const failed = (code: string | null) => ({ answering: false, storedSeq: 1, failure: { kind: "problem" as const, message: "停了", code } });
-  const message = { kind: "message" as const, text: "你好", image: null, research: null, tier: null };
+  const message = { kind: "message" as const, text: "你好", pictures: [], research: null, tier: null };
   withTiers([["daily", "日常"], ["hard", "难题"]], () => {
     for (const code of ["thinking_timeout", "hard_budget_reached", "hard_unavailable"]) assert.deepEqual(note({ ...liveOf("regenerate", [], failed(code)), request: message }), ["用「日常」重新回答", "知道了"]);
     assert.deepEqual(note({ ...liveOf("regenerate", [], failed("generation_failed")), request: message }), ["知道了"]);
@@ -204,4 +204,27 @@ test("出处的标题照服务端写的；这次看过的网页不写编号", ()
   assert.match(words(listed("cited", "引用的资料")), /引用的资料 1 甲的价格 a\.example$/);
   const live = during("regenerate", [{ type: "sources", sources: [web], kind: "consulted", label: "这次看过的网页" }]);
   assert.match(wordsOf(live), /这次看过的网页 甲的价格 a\.example$/);
+});
+
+test("带图的一轮：几张都在、按顺序，每张能点开；只发图不画空的气泡；以前的服务端只给第一张的照样显示", () => {
+  const shown = html([], { said: "", attachments: ["a1", "a2", "a3"], attachment: "a1" });
+  assert.deepEqual([shown.match(/class="cell"/g)?.length, shown.includes("me-pics n3"), shown.includes("me-msg")], [3, true, false]);
+  assert.deepEqual([...shown.matchAll(/aria-label="看大图：([^"]*)"/g)].map((found) => found[1]), ["第 1 张图（共 3 张）", "第 2 张图（共 3 张）", "第 3 张图（共 3 张）"]);
+  assert.equal(html([], { attachment: "a1" }).match(/class="cell"/g)?.length, 1);
+  assert.ok(!html([], { attachments: [] }).includes("me-pics"));
+});
+
+test("交了的小票：卡片照记录里的画；看不到的写原因；少了内容的跳过", () => {
+  const receipt = { receipt_id: "r1", receipt: null, note: "这张小票已经不在了" };
+  assert.equal(words([{ type: "receipt", receipt }, { type: "receipt" }, { type: "text", text: "收下了" }]), "删掉 这张小票已经不在了 收下了");
+});
+
+test("不知道收到没有的那一句：能放回输入框，不会一点就没了；查过没有的还能重发", () => {
+  const live = (notSent: boolean): LiveTurn => ({
+    request: { kind: "message", text: "看看这张", pictures: [], research: null, tier: null }, blocks: [], thinking: null, turnId: null, answering: false, ending: null,
+    failure: { kind: "unsure" }, notSent, storedSeq: null, sinceSeq: 0, stopping: false, replaces: "", turnChanged: null,
+  });
+  const shown = (notSent: boolean) => wordsOf(render(createElement(LiveView, { live: live(notSent), conversationId: "c1", onResend: () => undefined, onDismiss: () => undefined, onTakeBack: () => undefined })));
+  assert.match(shown(false), /看看这张 连接断了 .* 放回输入框$/);
+  assert.match(shown(true), /没查到这一句 .* 重发 放回输入框$/);
 });

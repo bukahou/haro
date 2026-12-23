@@ -1,18 +1,19 @@
 "use client";
 
-// 输入框：文字（快到上限时写还能写几个字）、要发的一张图片、接着哪个调查问、只有这一句用哪一档、发送（正在答时是停止）。
-// 没发出去交回来的那一句（选的那一档不给用）放回输入框，上面写着原因和能换成什么再发。
-import { ArrowUp, FlaskConical, ImageIcon, Square, X } from "lucide-react";
+// 输入框：文字（快到上限时写还能写几个字）、要发的几张图片（PictureTray；可以只发图）、接着哪个调查问、只有这一句用哪一档、发送（正在答时是停止）。
+// 没发出去交回来的那一句放回输入框，上面写着原因；选的那一档不给用的，还写着能换成什么再发。
+import { ArrowUp, Camera, FlaskConical, ImageIcon, Square, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { showToast } from "@/components/overlay";
+import { imagesIn, PictureInput } from "@/components/PictureInput";
 import { charsLeft } from "@/lib/charsLeft";
 import { isPlainEnter } from "@/lib/enterKey";
 import type { AnswerTier } from "@/api/generated/model";
 import type { ReturnedMessage } from "@/stores/chat";
 import { useClientConfig } from "@/stores/clientConfig";
 
+import { PictureTray, usePick, useTray } from "./PictureTray";
 import { ReturnedNote } from "./ReturnedNote";
 import { NextTierNote } from "./TierPicker";
 
@@ -30,6 +31,7 @@ export interface TierChange {
 export type ResendChoice = "once" | "keep" | "both";
 
 export function Composer({
+  tray,
   busy,
   onSend,
   onStop,
@@ -42,8 +44,9 @@ export function Composer({
   onDismissReturned = () => undefined,
   resend = "once",
 }: {
+  tray: string; // 图放在哪一排（usePictures）
   busy: boolean;
-  onSend: (text: string, image: File | null, change?: TierChange) => void;
+  onSend: (text: string, change?: TierChange) => void;
   onStop: () => void;
   placeholder: string;
   following?: string | null; // 接着哪个调查问（它的问题）
@@ -55,19 +58,15 @@ export function Composer({
   resend?: ResendChoice;
 }) {
   const t = useTranslations("chat");
-  const maxBytes = useClientConfig((state) => state.config?.limits.attachment_max_bytes);
   const [text, setText] = useState("");
-  const [image, setImage] = useState<File | null>(null);
-  const preview = useMemo(() => (image ? URL.createObjectURL(image) : null), [image]);
+  const pictures = useTray(tray);
+  const pick = usePick(tray);
   const box = useRef<HTMLTextAreaElement>(null);
   const maxChars = useClientConfig((state) => state.config?.limits.message_max_chars);
   const [taken, setTaken] = useState<ReturnedMessage | null>(null); // 已经放回输入框的那一句
   if (returned !== taken) {
     setTaken(returned);
-    if (returned) {
-      setText((typed) => [returned.text, typed].filter((part) => part.trim()).join("\n")); // 这一会儿又打了字的，接在后面
-      setImage((picked) => picked ?? returned.image);
-    }
+    if (returned) setText((typed) => [returned.text, typed].filter((part) => part.trim()).join("\n")); // 这一会儿又打了字的，接在后面
   }
   const left = useMemo(() => charsLeft(text.trim(), maxChars), [text, maxChars]);
   const tooLong = left !== null && left < 0;
@@ -76,16 +75,6 @@ export function Composer({
     if (following !== null) box.current?.focus(); // 点了「接着问」：接着打字就行
   }, [following]);
 
-  useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
-
-  const pick = (file: File | null | undefined) => {
-    if (!file) return;
-    if (maxBytes && file.size > maxBytes) {
-      showToast(t("imageTooLarge", { mb: Math.floor(maxBytes / 1024 / 1024) }));
-      return;
-    }
-    setImage(file);
-  };
   const grow = () => {
     const element = box.current;
     if (!element) return;
@@ -103,18 +92,18 @@ export function Composer({
     grow();
     box.current?.focus();
   }, [returned]);
-  const sendable = !busy && !!text.trim() && !tooLong; // 契约：一句必须有文字（图片是附在这句上的）
+  // 可以只发图。在传的不用等，发出去以后接着传；没传成的先重试或者去掉
+  const sendable = !busy && (!!text.trim() || pictures.length > 0) && !tooLong && pictures.every((picture) => picture.trouble === null);
   const submit = (change?: TierChange) => {
     if (!sendable) return;
-    onSend(text.trim(), image, change);
+    onSend(text.trim(), change);
     setText("");
-    setImage(null);
     requestAnimationFrame(grow);
   };
 
   return (
     <div className="composer">
-      {returned && <ReturnedNote returned={returned} resend={resend} disabled={!sendable} onResend={submit} onDismiss={onDismissReturned} />}
+      {returned?.message && <ReturnedNote returned={returned} resend={resend} disabled={!sendable} onResend={submit} onDismiss={onDismissReturned} />}
       {nextTier && <NextTierNote tier={nextTier} onClear={onClearNextTier} />}
       {following !== null && (
         <div className="following">
@@ -125,31 +114,16 @@ export function Composer({
           </button>
         </div>
       )}
-      {image && preview && (
-        <div className="attach-preview">
-          <div className="thumb">
-            {/* eslint-disable-next-line @next/next/no-img-element -- 本机选的图片（blob: 地址），不经 next/image */}
-            <img src={preview} alt={t("pendingImage")} />
-            <button type="button" className="x" onClick={() => setImage(null)} aria-label={t("removeImage")}>
-              <X size={12} />
-            </button>
-          </div>
-          <span className="cap">{t("imageHint")}</span>
-        </div>
-      )}
+      <PictureTray tray={tray} onEmptied={() => box.current?.focus()} />
       <div className="composer-inner">
-        <label className="round cursor-pointer" title={t("addImage")} aria-label={t("addImage")}>
+        <PictureInput onPick={pick} label={t("addImage")} className="round">
           <ImageIcon size={20} />
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            hidden
-            onChange={(event) => {
-              pick(event.target.files?.[0]);
-              event.target.value = "";
-            }}
-          />
-        </label>
+        </PictureInput>
+        {!text && (
+          <PictureInput shoot onPick={pick} label={t("shoot")} className="round">
+            <Camera size={20} />
+          </PictureInput>
+        )}
         <textarea
           ref={box}
           rows={1}
@@ -161,11 +135,10 @@ export function Composer({
             grow();
           }}
           onPaste={(event) => {
-            const file = [...event.clipboardData.files].find((item) => item.type.startsWith("image/"));
-            if (file) {
-              event.preventDefault();
-              pick(file);
-            }
+            const files = imagesIn(event.clipboardData);
+            if (!files.length) return;
+            event.preventDefault();
+            pick(files);
           }}
           onKeyDown={(event) => {
             if (isPlainEnter(event) && !event.shiftKey) {

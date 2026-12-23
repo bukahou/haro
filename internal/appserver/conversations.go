@@ -256,8 +256,9 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 	versions := turn.Versions
 	reply.Versions = &versions
 	var said []string
+	attached := []string{}
 	for _, message := range turn.Messages {
-		if message.Role == brain.RoleUser && !message.Synthetic && message.Text != "" {
+		if message.Role == brain.RoleUser && !message.Synthetic && (message.Text != "" || len(message.Pictures()) > 0) { // 只发了图的是空字符串
 			said = append(said, message.Text)
 		}
 	}
@@ -267,10 +268,13 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 		reply.Said = &text
 	}
 	for _, message := range turn.Messages {
-		if message.Role == brain.RoleUser && message.Attachment != "" {
-			attachment := message.Attachment
-			reply.Attachment = &attachment
+		for _, picture := range message.Pictures() {
+			attached = append(attached, picture.ID)
 		}
+	}
+	reply.Attachments = &attached
+	if len(attached) > 0 {
+		reply.Attachment = &attached[0]
 	}
 	reply.Ending, reply.EndingNote = w.ending(turn.Ending)
 	reply.Tier, reply.TierLabel = w.server.tierLabels(w.changes.language, turn.Tier)
@@ -314,6 +318,10 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 		case message.Role == brain.RoleTool:
 			if message.Card != nil && (w.blocks.has(blockChange) || via != brain.ViaTerminal) {
 				blocks = append(blocks, s.cardBlock(ctx, w.person, thread, *message.Card))
+			}
+			if message.Receipt != "" && w.blocks.has(blockReceipt) {
+				card := s.receiptCard(ctx, w.person, message.Receipt, message.ReceiptAgain)
+				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeReceipt, Receipt: &card})
 			}
 			for _, ref := range message.Changes {
 				if !w.blocks.shows(ref) {
@@ -434,16 +442,17 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			values: map[string]string{"limit": strconv.Itoa(maxMessageRunes)}}}))
 		return
 	}
-	if err != nil || strings.TrimSpace(message.Text) == "" {
+	attached, invalid := attachmentsOf(message)
+	if invalid != nil {
+		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{*invalid}))
+		return
+	}
+	if err != nil || strings.TrimSpace(message.Text) == "" && len(attached) == 0 {
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "text"})
 		return
 	}
 	speaker := speakerOf(account)
 	language := languageFrom(r.Context())
-	attachment := ""
-	if message.Attachment != nil {
-		attachment = *message.Attachment
-	}
 	lookup, denied := s.askedResearch(r.Context(), account.OwnerPerson, message.ResearchTaskId)
 	if denied != nil {
 		_ = denied.write(w)
@@ -455,9 +464,13 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	turn, err := s.opts.Chat.Send(r.Context(), speaker, threadOf(r.PathValue("conversationId")),
-		chat.Message{Text: message.Text, Attachment: attachment, Lookup: lookup, Tier: tier}, language)
+		chat.Message{Text: message.Text, Attachments: attached, Lookup: lookup, Tier: tier}, language)
+	var missing *chat.AttachmentError
 	switch {
-	case errors.Is(err, chat.ErrAttachmentNotFound), errors.Is(err, chat.ErrNoImages):
+	case errors.As(err, &missing):
+		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{attachmentIssue(message, missing)}))
+		return
+	case errors.Is(err, chat.ErrNoImages):
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "attachment"})
 		return
 	case errors.Is(err, chat.ErrNotFound):
@@ -476,6 +489,35 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.streamTurn(w, r, turn, eventWriter{server: s, person: account.OwnerPerson, thread: threadOf(r.PathValue("conversationId")), blocks: streamBlocks(r)})
+}
+
+// attachmentsOf 是这一句带的图片（两个都写时只看 attachments）；太多、有重复的时 invalid 写明哪里不对。
+func attachmentsOf(message appapi.MessageSend) (attached []string, invalid *fieldIssue) {
+	attached = deref(message.Attachments)
+	if len(attached) == 0 && deref(message.Attachment) != "" {
+		attached = []string{*message.Attachment}
+	}
+	if len(attached) > brain.MaxPictures {
+		return nil, &fieldIssue{pointer: []string{"attachments"}, rule: "too_many_images", values: map[string]string{"limit": strconv.Itoa(brain.MaxPictures)}}
+	}
+	for i, id := range attached {
+		if slices.Contains(attached[:i], id) {
+			return nil, &fieldIssue{pointer: []string{"attachments", strconv.Itoa(i)}, rule: "repeated_image"}
+		}
+	}
+	return attached, nil
+}
+
+// attachmentIssue 是这一句带的图片里有一张不行：指到请求里的那一项，说明按为什么不行写。
+func attachmentIssue(message appapi.MessageSend, missing *chat.AttachmentError) fieldIssue {
+	issue := fieldIssue{pointer: []string{"attachment"}, rule: "unknown_image"}
+	if len(deref(message.Attachments)) > 0 {
+		issue.pointer = []string{"attachments", strconv.Itoa(missing.Index)}
+	}
+	if errors.Is(missing, chat.ErrAttachmentGone) {
+		issue.rule = "image_gone"
+	}
+	return issue
 }
 
 // decideConfirmation 是主人在确认卡片上点了确认 / 取消：开一轮（先确认或作废，再由 haro 说结果），回答同样以事件流写回去。
@@ -537,6 +579,9 @@ func (s *Server) streamEvents(w http.ResponseWriter, ctx context.Context, events
 				return
 			}
 			if event.Type == chat.EventCard && event.Card.Kind == brain.CardChange && !writer.blocks.shows(event.Card.Change) {
+				continue
+			}
+			if event.Type == chat.EventCard && event.Card.Kind == brain.CardReceipt && !writer.blocks.has(blockReceipt) {
 				continue
 			}
 			if event.Type == chat.EventSources && !writer.blocks.has(blockSources) {
@@ -601,6 +646,11 @@ func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEve
 	case chat.EventToolFinished:
 		out.CallId = &event.CallID
 	case chat.EventCard:
+		if event.Card.Kind == brain.CardReceipt {
+			card := s.receiptCard(ctx, w.person, event.Card.ReceiptID, event.Card.Again)
+			out.Type, out.Receipt = appapi.ChatEventTypeReceipt, &card
+			break
+		}
 		if event.Card.Kind == brain.CardChange {
 			change := s.changeWriter(ctx, w.person).card(ctx, event.Card.Change)
 			out.Type, out.Change = appapi.ChatEventTypeChange, &change
@@ -682,7 +732,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusNotFound, appapi.ErrorCodeNotFound, nil)
 		return
 	case errors.Is(err, attachments.ErrUnsupported):
-		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "image"})
+		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, s.imageProblem(r.Context(), "unreadable_image"))
 		return
 	case errors.Is(err, chat.ErrNoImages):
 		s.writeProblem(w, r, http.StatusNotImplemented, appapi.ErrorCodeNotImplemented, nil)
@@ -701,7 +751,7 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 func (s *Server) readImage(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || !slices.Contains(uploadedTypes, media) {
-		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "Content-Type"})
+		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, s.imageProblem(r.Context(), "unreadable_image"))
 		return nil, false
 	}
 	body, started := meterBody(r), time.Now()
@@ -709,13 +759,18 @@ func (s *Server) readImage(w http.ResponseWriter, r *http.Request) ([]byte, bool
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooLarge):
-		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "size"})
+		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, s.imageProblem(r.Context(), "image_too_large"))
 		return nil, false
 	case err != nil:
 		s.logBrokenBody(r, body, started, err)
 		return nil, false
 	}
 	return data, true
+}
+
+// imageProblem 是传上来的图片为什么不收（写进说明里的一句；App 直接标在那一张上）。
+func (s *Server) imageProblem(ctx context.Context, rule string) map[string]string {
+	return map[string]string{"detail": s.texts.say(s.languageOf(ctx), "field."+rule, map[string]string{"limit": strconv.Itoa(attachmentMaxBytes >> 20)})}
 }
 
 // meteredBody 数请求体读进来多少字节：上传读到一半断了（手机网络断开、卡住）时，日志里要看得出读了多少、用了多久（G5 失败留痕）。

@@ -67,6 +67,21 @@ type Recorder struct {
 	log   *Log
 	tx    *sql.Tx
 	items []Item
+	id    string // 见 ChangeID
+	at    time.Time
+}
+
+// ChangeID 是这次改动的编号（没有实际变化、没记下来时就没有这一条）：要在同一个事务里把它写到别处时用，例如小票记着是哪次改动入的账。
+func (r *Recorder) ChangeID() (string, error) {
+	if r.id == "" {
+		at := r.log.now().UTC().Truncate(time.Millisecond)
+		id, err := newID(at)
+		if err != nil {
+			return "", err
+		}
+		r.id, r.at = id, at
+	}
+	return r.id, nil
 }
 
 // Watch 说一声马上要动这一条，记下它现在的样子（还没有的也可以：就是新建）。第一条是主要的。
@@ -113,13 +128,12 @@ func (r *Recorder) finish(ctx context.Context, about About, undoes string) (Chan
 	if !slices.Contains(r.log.kinds, about.Kind) || about.Action == "" {
 		return Change{}, fmt.Errorf("改动没有写明白是哪一类、做了什么：%q %q", about.Kind, about.Action)
 	}
-	at := r.log.now().UTC().Truncate(time.Millisecond)
-	id, err := newID(at)
+	id, err := r.ChangeID()
 	if err != nil {
 		return Change{}, err
 	}
 	change := Change{ID: id, Person: about.Person, Actor: about.Actor, Kind: about.Kind, Action: about.Action, Scope: about.Scope,
-		Occurrence: about.Occurrence, At: at, Undoes: undoes, Items: items}
+		Occurrence: about.Occurrence, At: r.at, Undoes: undoes, Items: items}
 	if about.Extra != nil {
 		if change.Extra, err = json.Marshal(about.Extra); err != nil {
 			return Change{}, err

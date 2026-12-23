@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.31.0
+ * OpenAPI spec version: 0.32.0
  */
 import type { AnswerAction } from './answerAction';
 import type { AnswerTier } from './answerTier';
@@ -37,15 +37,17 @@ export interface Turn {
   /** @nullable */
   at: string | null;
   /**
-     * 主人说的（这一轮没有主人的话时为 null，例如 haro 到点自己开口的提醒）
+     * 主人说的（这一轮没有主人的话时为 null，例如 haro 到点自己开口的提醒；只发了图、没写字时是空字符串）
      * @nullable
      */
   said: string | null;
   /**
-     * 主人这句带的图片（attachment_id，用 /attachments/{attachmentId} 取）
+     * 主人这句带的第一张图片（attachment_id，用 /attachments/{attachmentId} 取）；全部的见 attachments
      * @nullable
      */
   attachment?: string | null;
+  /** 主人这句带的全部图片，按顺序（attachment_id，0.32.0）；没带图时是空的 */
+  attachments?: string[];
   /**
      * 这一轮从哪来：terminal = 家里的终端上说的，app = App、网页里打的；null = 开始记之前的
      * @nullable

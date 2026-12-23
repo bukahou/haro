@@ -1,4 +1,4 @@
-// Package attachments 是 App 里发的图片：解码（JPEG / PNG / WebP）、长边缩到上限以内、统一存成 JPEG（模型的适配层只收 JPEG），
+// Package attachments 是 App 里发的图片：解码（JPEG / PNG / WebP）、按照片的方向转正、长边缩到上限以内、统一存成 JPEG（模型的适配层只收 JPEG），
 // 按编号存成文件、取回。谁的、哪条对话的记在对话库里（conversationstore 的 attachments 表）；这里只管图片本身。
 package attachments
 
@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,8 @@ const (
 	// maxDecodedBytes 是解码时最多占多少内存：同样的像素数，每个像素占的字节能差十几倍（16 位的 PNG 是 8 字节，
 	// 渐进式的 JPEG 还要存下全部系数）。服务端的容器只有 512 MiB。
 	maxDecodedBytes = 240 << 20
+	// largePixels 以上的图，用完马上把内存还给系统：平常的截图、压过的图不到这么多，不值得每次都收
+	largePixels = 4_000_000
 )
 
 // decoding 让图片一张一张解码：几张大图同时解会叠加。
@@ -43,37 +46,71 @@ var ErrUnsupported = errors.New("图片格式不认识或解不开（只收 JPEG
 // errTooCostly 是解码要占的内存超过 maxDecodedBytes（同时也是 ErrUnsupported）。
 var errTooCostly = errors.New("解码要占的内存太多")
 
-// Normalize 把上传的图片解码、缩到长边不超过 MaxSide、存成 JPEG，返回 JPEG 和宽高。
-func Normalize(data []byte) (encoded []byte, width, height int, err error) {
+// Picture 是整理好的一张图：转正、缩过、存成 JPEG（不带照片自带的任何信息）。小票、账目、对话里的图都经 Normalize 走这一处。
+type Picture struct {
+	JPEG          []byte
+	Width, Height int // 正过来以后的
+	// TakenAt 是照片自带的拍摄时间：当地时间「2026-12-20T18:33:05」，照片写明了时差的后面带上（「+09:00」）；空 = 没有（截图、去掉了的）。
+	// 是照片的时间，不是单据上的：只当参考
+	TakenAt string
+	// MetadataErr 是照片自带的信息为什么没读出来（图照原样收了，可能没转正）；nil = 读好了、或者没有。由调用方留一条日志
+	MetadataErr error
+}
+
+// Normalize 把上传的图片解码、按照片自带的方向转正、缩到长边不超过 MaxSide、存成 JPEG。
+func Normalize(data []byte) (Picture, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		return Picture{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
 	}
 	if config.Width <= 0 || config.Height <= 0 || config.Width*config.Height > maxPixels {
-		return nil, 0, 0, fmt.Errorf("%w: 尺寸 %dx%d 不行", ErrUnsupported, config.Width, config.Height)
+		return Picture{}, fmt.Errorf("%w: 尺寸 %dx%d 不行", ErrUnsupported, config.Width, config.Height)
 	}
 	if size := config.Width * config.Height * bytesPerPixel(data, format, config.ColorModel); size > maxDecodedBytes {
-		return nil, 0, 0, fmt.Errorf("%w: %w（要 %d MiB）", ErrUnsupported, errTooCostly, size>>20)
+		return Picture{}, fmt.Errorf("%w: %w（要 %d MiB）", ErrUnsupported, errTooCostly, size>>20)
 	}
 	decoding.Lock()
 	defer decoding.Unlock()
+	metadata, metadataErr := readMetadata(data, format)
 	decoded, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		return Picture{}, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	if config.Width*config.Height > largePixels {
+		defer debug.FreeOSMemory() // 下一张还等着（见 decoding）：这一张占的先还掉，不叠在一起
+	}
+	for longest := max(decoded.Bounds().Dx(), decoded.Bounds().Dy()); longest >= 2*MaxSide; longest /= 2 {
+		decoded = halved(decoded)
+	}
+	if config.Width*config.Height > largePixels {
+		debug.FreeOSMemory() // 解出来的原图用不着了
 	}
 	bounds := decoded.Bounds()
-	width, height = bounds.Dx(), bounds.Dy()
+	width, height := bounds.Dx(), bounds.Dy()
 	if longest := max(width, height); longest > MaxSide {
 		width, height = max(1, width*MaxSide/longest), max(1, height*MaxSide/longest)
 		scaled := image.NewRGBA(image.Rect(0, 0, width, height))
 		draw.CatmullRom.Scale(scaled, scaled.Bounds(), decoded, bounds, draw.Over, nil)
 		decoded = scaled
 	}
+	decoded = upright(decoded, metadata.orientation)
 	var out bytes.Buffer
 	if err := jpeg.Encode(&out, decoded, &jpeg.Options{Quality: jpegQuality}); err != nil {
-		return nil, 0, 0, fmt.Errorf("存成 JPEG: %w", err)
+		return Picture{}, fmt.Errorf("存成 JPEG: %w", err)
 	}
-	return out.Bytes(), width, height, nil
+	return Picture{JPEG: out.Bytes(), Width: decoded.Bounds().Dx(), Height: decoded.Bounds().Dy(), TakenAt: metadata.takenAt,
+		MetadataErr: metadataErr}, nil
+}
+
+// halved 是缩小一半的图：每四个像素取平均（正好一半时 ApproxBiLinear 就是这样算的），不用另占内存。大图先这样缩到差不多再细缩：
+// 直接细缩的话，临时占的是「缩好的宽 × 原图的高 × 32 字节」，4800 万像素要三百兆。
+func halved(source image.Image) image.Image {
+	bounds := source.Bounds()
+	width, height := max(1, bounds.Dx()/2), max(1, bounds.Dy()/2)
+	small := image.NewRGBA(image.Rect(0, 0, width, height))
+	even := image.Rect(bounds.Min.X, bounds.Min.Y, bounds.Min.X+min(2*width, bounds.Dx()), bounds.Min.Y+min(2*height, bounds.Dy()))
+	draw.ApproxBiLinear.Scale(small, small.Bounds(), source, even, draw.Src, nil)
+	return small
 }
 
 // Files 是存图片的目录（只有自己能读）。

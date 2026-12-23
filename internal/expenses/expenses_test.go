@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"image/png"
 	"io"
 	"iter"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,8 +29,8 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 // fakeParser 交回固定的草稿；unreadable 时报看不清。
 type fakeParser struct{ unreadable bool }
 
-func (f fakeParser) Parse(_ context.Context, images [][]byte, _ []Category, hint Hint) (Draft, error) {
-	if f.unreadable || len(images) == 0 {
+func (f fakeParser) Parse(_ context.Context, photos []Photo, _ []Category, hint Hint) (Draft, error) {
+	if f.unreadable || len(photos) == 0 {
 		return Draft{}, ErrUnreadable
 	}
 	spent := time.Date(2026, 11, 20, 3, 0, 0, 0, time.UTC)
@@ -37,10 +39,19 @@ func (f fakeParser) Parse(_ context.Context, images [][]byte, _ []Category, hint
 		Uncertain: []string{"payment_method"}}, nil
 }
 
+// drawn 数画过几张图：每张都不一样（同样的图再交会认成重复交）。
+var drawn atomic.Uint32
+
 func pngBytes(t *testing.T) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	if err := png.Encode(&out, image.NewRGBA(image.Rect(0, 0, 30, 60))); err != nil {
+	canvas := image.NewRGBA(image.Rect(0, 0, 32, 64))
+	for bit, n := 0, drawn.Add(1); bit < 32; bit++ { // 一格 8×8 记一位：存成 JPEG 以后还分得开
+		if n&(1<<bit) != 0 {
+			draw.Draw(canvas, image.Rect(bit%4*8, bit/4*8, bit%4*8+8, bit/4*8+8), image.White, image.Point{}, draw.Src)
+		}
+	}
+	if err := png.Encode(&out, canvas); err != nil {
 		t.Fatal(err)
 	}
 	return out.Bytes()
@@ -58,6 +69,16 @@ func newService(t *testing.T, parser Parser) (*Service, *attachments.Files) {
 		t.Fatal(err)
 	}
 	return NewService(context.Background(), Options{Store: store, Images: files, Parser: parser, Location: time.UTC, Logger: quiet}), files
+}
+
+// handIn 主人交一笔。
+func handIn(t *testing.T, service *Service, images [][]byte, hint Hint) Receipt {
+	t.Helper()
+	receipt, _, err := service.Upload(t.Context(), "主人", images, hint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return receipt
 }
 
 func waitParsed(t *testing.T, service *Service, person, id string) Receipt {
@@ -81,7 +102,7 @@ func waitParsed(t *testing.T, service *Service, person, id string) Receipt {
 func TestReceiptToExpense(t *testing.T) {
 	service, files := newService(t, fakeParser{})
 	ctx := context.Background()
-	receipt, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{Category: "groceries", Note: "周末买菜"})
+	receipt, _, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{Category: "groceries", Note: "周末买菜"})
 	if err != nil || receipt.Status != StatusParsing {
 		t.Fatalf("交小票：%+v %v", receipt, err)
 	}
@@ -91,11 +112,11 @@ func TestReceiptToExpense(t *testing.T) {
 	}
 	draft := *parsed.Draft
 	draft.Total, draft.PaymentMethod = "2310", "PayPay"
-	expense, err := service.Confirm(ctx, "主人", receipt.ID, draft)
+	expense, err := service.Confirm(ctx, "主人", receipt.ID, draft, ConfirmOptions{})
 	if err != nil || expense.Total.Micros != 2310*money.MicrosPerUnit || len(expense.Images) != 1 || expense.Items[1].UnitPrice.Micros != 551*money.MicrosPerUnit {
 		t.Fatalf("入账：%+v %v", expense, err)
 	}
-	if _, err := service.Confirm(ctx, "主人", receipt.ID, draft); !errors.Is(err, ErrState) {
+	if _, err := service.Confirm(ctx, "主人", receipt.ID, draft, ConfirmOptions{}); !errors.Is(err, ErrState) {
 		t.Errorf("确认两次：%v", err)
 	}
 	if _, err := service.Expense(ctx, "别人", expense.ID); !errors.Is(err, ErrNotFound) {
@@ -122,17 +143,17 @@ func TestReceiptToExpense(t *testing.T) {
 func TestUnreadableAndValidation(t *testing.T) {
 	service, _ := newService(t, fakeParser{unreadable: true})
 	ctx := context.Background()
-	receipt, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{})
+	receipt, _, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if parsed := waitParsed(t, service, "主人", receipt.ID); parsed.Status != StatusFailed || parsed.Failure != FailureUnreadable {
 		t.Errorf("看不清：%+v", parsed)
 	}
-	if _, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{Category: "不存在"}); !errors.Is(err, ErrInvalid) {
+	if _, _, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{Category: "不存在"}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("没有这个分类：%v", err)
 	}
-	if _, err := service.Upload(ctx, "主人", [][]byte{[]byte("不是图片")}, Hint{}); !errors.Is(err, attachments.ErrUnsupported) {
+	if _, _, err := service.Upload(ctx, "主人", [][]byte{[]byte("不是图片")}, Hint{}); !errors.Is(err, attachments.ErrUnsupported) {
 		t.Errorf("不是图片：%v", err)
 	}
 	spent := time.Now()
@@ -205,12 +226,12 @@ func (m scriptedModel) StreamReply(context.Context, brain.ChatRequest) iter.Seq2
 func TestAgentParser(t *testing.T) {
 	categories := []Category{{Key: "groceries", Builtin: true}}
 	parser := AgentParser{Agent: brain.Agent{Model: scriptedModel{arguments: map[string]any{"readable": false}}}}
-	if _, err := parser.Parse(context.Background(), [][]byte{[]byte("jpeg")}, categories, Hint{}); !errors.Is(err, ErrUnreadable) {
+	if _, err := parser.Parse(context.Background(), []Photo{{JPEG: []byte("jpeg")}}, categories, Hint{}); !errors.Is(err, ErrUnreadable) {
 		t.Errorf("不是小票：%v", err)
 	}
 	parser = AgentParser{Agent: brain.Agent{Model: scriptedModel{arguments: map[string]any{"readable": true, "merchant": "店", "currency": "jpy",
 		"total": "100", "category": "yachts", "spent_at": "昨天", "items": []any{map[string]any{"name": "a", "amount": "100"}}}}}}
-	draft, err := parser.Parse(context.Background(), [][]byte{[]byte("jpeg")}, categories, Hint{})
+	draft, err := parser.Parse(context.Background(), []Photo{{JPEG: []byte("jpeg")}}, categories, Hint{})
 	if err != nil || draft.Category != "" || draft.Currency != "JPY" || draft.SpentAt != nil || len(draft.Uncertain) != 1 || len(draft.Items) != 1 {
 		t.Errorf("草稿：%+v %v", draft, err)
 	}
@@ -240,7 +261,7 @@ func TestAgentParserReviewFields(t *testing.T) {
 			map[string]any{"name": "割引", "amount": "-1", "discount_of": 3},
 			map[string]any{"name": "トマト", "plain_name": "トマト", "amount": "1", "discount_of": 9},
 		}}}}}
-	draft, err := parser.Parse(context.Background(), [][]byte{[]byte("jpeg")}, nil, Hint{Language: "ja"})
+	draft, err := parser.Parse(context.Background(), []Photo{{JPEG: []byte("jpeg")}}, nil, Hint{Language: "ja"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,13 +282,13 @@ func TestAgentParserReviewFields(t *testing.T) {
 // blockingParser 一直解析到 release 关掉。
 type blockingParser struct{ release chan struct{} }
 
-func (p blockingParser) Parse(ctx context.Context, images [][]byte, categories []Category, hint Hint) (Draft, error) {
+func (p blockingParser) Parse(ctx context.Context, photos []Photo, categories []Category, hint Hint) (Draft, error) {
 	select {
 	case <-p.release:
 	case <-ctx.Done():
 		return Draft{}, ctx.Err()
 	}
-	return fakeParser{}.Parse(ctx, images, categories, hint)
+	return fakeParser{}.Parse(ctx, photos, categories, hint)
 }
 
 // 一个人同时在解析的最多 MaxPending 张；解析中的不能丢掉、不能确认。
@@ -277,7 +298,7 @@ func TestPendingLimit(t *testing.T) {
 	ctx := context.Background()
 	var first Receipt
 	for i := range MaxPending {
-		receipt, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{})
+		receipt, _, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -285,17 +306,17 @@ func TestPendingLimit(t *testing.T) {
 			first = receipt
 		}
 	}
-	if _, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{}); !errors.Is(err, ErrTooMany) {
+	if _, _, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{}); !errors.Is(err, ErrTooMany) {
 		t.Errorf("第 %d 张：%v", MaxPending+1, err)
 	}
-	if _, err := service.Upload(ctx, "别人", [][]byte{pngBytes(t)}, Hint{}); err != nil {
+	if _, _, err := service.Upload(ctx, "别人", [][]byte{pngBytes(t)}, Hint{}); err != nil {
 		t.Errorf("别人的不受影响：%v", err)
 	}
 	if err := service.Discard(ctx, "主人", first.ID); !errors.Is(err, ErrState) {
 		t.Errorf("解析中丢掉：%v", err)
 	}
 	spent := time.Now()
-	if _, err := service.Confirm(ctx, "主人", first.ID, Draft{Merchant: "店", SpentAt: &spent, Currency: "JPY", Total: "1"}); !errors.Is(err, ErrState) {
+	if _, err := service.Confirm(ctx, "主人", first.ID, Draft{Merchant: "店", SpentAt: &spent, Currency: "JPY", Total: "1"}, ConfirmOptions{}); !errors.Is(err, ErrState) {
 		t.Errorf("解析中确认：%v", err)
 	}
 	close(parser.release)
@@ -306,14 +327,14 @@ func TestPendingLimit(t *testing.T) {
 func TestConfirmOnce(t *testing.T) {
 	service, _ := newService(t, fakeParser{})
 	ctx := context.Background()
-	receipt, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{})
+	receipt, _, err := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	draft := *waitParsed(t, service, "主人", receipt.ID).Draft
 	results := make(chan error, 4)
 	for range cap(results) {
-		go func() { _, err := service.Confirm(ctx, "主人", receipt.ID, draft); results <- err }()
+		go func() { _, err := service.Confirm(ctx, "主人", receipt.ID, draft, ConfirmOptions{}); results <- err }()
 	}
 	succeeded := 0
 	for range cap(results) {
@@ -329,7 +350,7 @@ func TestConfirmOnce(t *testing.T) {
 	}
 }
 
-// 过期的小票：没确认的连原图一起删；确认过的只删记录（原图跟着账目留着）。
+// 过期的小票：没确认的连原图一起删；入了账的跟着账目留着（撤销入账要用），账目彻底删了才一起删。
 func TestPrune(t *testing.T) {
 	now := time.Now()
 	store, err := OpenStore(context.Background(), "")
@@ -345,10 +366,10 @@ func TestPrune(t *testing.T) {
 	service := NewService(context.Background(), Options{Store: store, Images: files, Parser: fakeParser{}, Location: time.UTC, Logger: quiet,
 		Now: func() time.Time { return clock() }})
 	ctx := context.Background()
-	abandoned, _ := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{})
-	kept, _ := service.Upload(ctx, "主人", [][]byte{pngBytes(t)}, Hint{})
+	abandoned := handIn(t, service, images(t, 1), Hint{})
+	kept := handIn(t, service, images(t, 1), Hint{})
 	waitParsed(t, service, "主人", abandoned.ID)
-	expense, err := service.Confirm(ctx, "主人", kept.ID, *waitParsed(t, service, "主人", kept.ID).Draft)
+	expense, err := service.Confirm(ctx, "主人", kept.ID, *waitParsed(t, service, "主人", kept.ID).Draft, ConfirmOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,8 +384,8 @@ func TestPrune(t *testing.T) {
 	if _, err := files.Read(abandoned.Images[0]); err == nil {
 		t.Error("没确认的小票的原图应删掉")
 	}
-	if _, err := service.Receipt(ctx, "主人", kept.ID); !errors.Is(err, ErrNotFound) {
-		t.Errorf("确认过的小票记录：%v", err)
+	if _, err := service.Receipt(ctx, "主人", kept.ID); err != nil {
+		t.Errorf("入了账的小票记录应留着：%v", err)
 	}
 	if _, err := service.ExpenseImage(ctx, "主人", expense.ID, ""); err != nil {
 		t.Errorf("账目的原图应留着：%v", err)
@@ -377,11 +398,11 @@ func TestErasePerson(t *testing.T) {
 	ctx := context.Background()
 	var kept Receipt
 	for _, person := range []string{"走的人", "别人"} {
-		receipt, err := service.Upload(ctx, person, [][]byte{pngBytes(t)}, Hint{})
+		receipt, _, err := service.Upload(ctx, person, [][]byte{pngBytes(t)}, Hint{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := service.Confirm(ctx, person, receipt.ID, *waitParsed(t, service, person, receipt.ID).Draft); err != nil {
+		if _, err := service.Confirm(ctx, person, receipt.ID, *waitParsed(t, service, person, receipt.ID).Draft, ConfirmOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := service.AddCategory(ctx, person, "猫"); err != nil {
@@ -718,5 +739,16 @@ func TestPruneWaitsWhenToldTo(t *testing.T) {
 				t.Errorf("删掉的账目还剩 %d 笔（%v）", kept, err)
 			}
 		})
+	}
+}
+
+// 整张只写了一个税率的，补给没写税率的各行；不影响记对的话（comments）不算要主人核对的。
+func TestAgentParserSharedTaxRateAndComments(t *testing.T) {
+	parser := AgentParser{Agent: brain.Agent{Model: scriptedModel{arguments: map[string]any{"readable": true, "merchant": "店", "currency": "JPY",
+		"total": "300", "spent_at": "2026-12-23T12:00:00+09:00", "tax_rate": "8", "comments": []any{"找零 700 日元"},
+		"items": []any{map[string]any{"name": "a", "amount": "100"}, map[string]any{"name": "b", "amount": "200", "tax_rate": "10"}}}}}}
+	draft, err := parser.Parse(t.Context(), []Photo{{JPEG: []byte("jpeg")}}, nil, Hint{})
+	if err != nil || draft.Items[0].TaxRate != "8" || draft.Items[1].TaxRate != "10" || len(draft.Remarks) != 0 {
+		t.Errorf("%+v %v", draft, err)
 	}
 }

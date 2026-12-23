@@ -1,38 +1,74 @@
 "use client";
 
-// 记账：一个月的账目（合计、和上个月比、按分类筛、按天列），还没入账的小票在顶上提醒。合计、换算都是后端算好的。
+// 记账：一个月的账目（合计、和上个月比、按分类筛、按天列），刚读好直接入账的小票（能撤销）、还没入账的几张在顶上。合计、换算都是后端算好的。
 import { BarChart3, Camera, Pencil, Receipt as ReceiptIcon, Search } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { listExpenses, listReceipts, summarizeExpenses } from "@/api/generated/expenses/expenses";
 import type { Expense } from "@/api/generated/model";
 import { ExpenseRow } from "@/components/expenses/ExpenseRow";
 import { MonthSwitch } from "@/components/expenses/month";
+import { ReceiptCardView, useReceipt } from "@/components/expenses/ReceiptCard";
 import { Banner, Button, Chip, Empty, Failure, Loading, MoneyAmount, Page } from "@/components/ui";
 import { dateOfKey, dayKeyOf } from "@/lib/calendarDays";
 import { useMoneyFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
+import { nextRead } from "@/stores/changes";
+import { isReading, useReceipts } from "@/stores/receipts";
 
 const loadReceipts = () => listReceipts();
 
+// 在读的跟到读完（这一页开着的时候），画面上不占地方
+function FollowReceipt({ receiptId }: { receiptId: string }) {
+  useReceipt(receiptId);
+  return null;
+}
+
+// 还没入账的有几张；看着它读好、直接入了账的，摆出来写明，能撤销
 function OpenReceipts() {
   const t = useTranslations("expenses");
-  const { data } = useApi(loadReceipts, { live: true });
-  if (!data?.length) return null;
-  const parsing = data.filter((receipt) => receipt.status === "parsing").length;
-  const waiting = data.length - parsing;
+  const { data, reload } = useApi(loadReceipts, { live: true });
+  const finished = useReceipts((state) => state.finished);
+  const known = useReceipts((state) => state.known);
+  useEffect(() => {
+    if (data) useReceipts.getState().learn(data, nextRead());
+  }, [data]);
+  const receipts = (data ?? []).map((receipt) => known[receipt.receipt_id]?.receipt ?? receipt).filter((receipt) => receipt.status !== "confirmed");
+  const parsing = receipts.filter(isReading);
+  const settled = data ? data.filter(isReading).length - parsing.length : 0; // 有读完的了：重新读这份清单
+  useEffect(() => {
+    if (settled > 0) void reload();
+  }, [settled, reload]);
   return (
-    <div className="mb-3">
-      <Banner tone="accent" icon={ReceiptIcon}>
-        <div className="between flex-wrap">
-          <span>{t("openReceipts", { parsing, waiting })}</span>
-          <Button small href="/expenses/new">
-            {t("review")}
-          </Button>
+    <>
+      {finished.length > 0 && (
+        <section className="mb-3 stack" style={{ gap: 8 }} aria-label={t("justFiled")}>
+          {finished.map((id) => (
+            <ReceiptCardView key={id} card={{ receipt_id: id, receipt: null, note: null }}>
+              <Button small kind="plain" onClick={() => useReceipts.getState().dismiss(id)}>
+                {t("gotIt")}
+              </Button>
+            </ReceiptCardView>
+          ))}
+        </section>
+      )}
+      {parsing.map((receipt) => (
+        <FollowReceipt key={receipt.receipt_id} receiptId={receipt.receipt_id} />
+      ))}
+      {receipts.length > 0 && (
+        <div className="mb-3">
+          <Banner tone="accent" icon={ReceiptIcon}>
+            <div className="between flex-wrap">
+              <span>{t("openReceipts", { parsing: parsing.length, waiting: receipts.length - parsing.length })}</span>
+              <Button small href="/expenses/new">
+                {t("review")}
+              </Button>
+            </div>
+          </Banner>
         </div>
-      </Banner>
-    </div>
+      )}
+    </>
   );
 }
 

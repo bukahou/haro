@@ -469,3 +469,114 @@ func TestRemergeMigration(t *testing.T) {
 		t.Errorf("退回旧版再升回来：要并 %v", seqs)
 	}
 }
+
+// 第 14 版的库升上来：每一轮原样在、图都还带着；记下不再带的、图片的拍摄时间存得住。退回旧版：库打得开，照旧整份存（不认识新的列）；
+// 再升回来也读得了，旧版存过的那些当成还带着。
+func TestPicturesMigration(t *testing.T) {
+	ctx := t.Context()
+	file := filepath.Join(t.TempDir(), "conversations.db")
+	asOldVersion := func(statement string) {
+		t.Helper()
+		db, err := sqliteschema.Open(ctx, file, migrationsBefore(t, "00015_pictures_withheld.sql"), sqliteschema.Options{ForeignKeys: true})
+		if err != nil {
+			t.Fatalf("旧版打不开：%v", err)
+		}
+		defer db.Close()
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("旧版写不了：%v", err)
+		}
+	}
+	const saveTurn = `DELETE FROM turns WHERE person = '主人';
+		INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, tier)
+			VALUES ('主人', '', 'history', 0, 1, 100, '[{"role":"user","text":"看","attachment":"a"}]', 'app', '', 'daily')`
+	asOldVersion(`INSERT INTO conversations (person, thread, turn_count, updated_at) VALUES ('主人', '', 1, 100);
+		INSERT INTO attachments (id, person, thread, width, height, bytes, created_at) VALUES ('a', '主人', '', 40, 20, 900, 100);` + saveTurn)
+	open := func(use func(*SQLiteStore, *brain.ConversationRecord)) {
+		t.Helper()
+		store, err := OpenSQLite(ctx, file)
+		if err != nil {
+			t.Fatalf("升级：%v", err)
+		}
+		defer store.Close()
+		record, ok, err := store.LoadConversation("主人", brain.VoiceThread)
+		if err != nil || !ok || len(record.History) != 1 || len(record.History[0].Messages[0].Pictures()) != 1 {
+			t.Fatalf("升级后读到：%+v %v", record, err)
+		}
+		use(store, &record)
+	}
+	open(func(store *SQLiteStore, record *brain.ConversationRecord) {
+		if record.History[0].PicturesWithheld {
+			t.Error("旧库里的图应还带着")
+		}
+		if old, err := store.AttachmentOf(ctx, "主人", "a"); err != nil || old.TakenAt != "" || old.Width != 40 {
+			t.Errorf("旧库里的图片：%+v %v", old, err)
+		}
+		record.History[0].PicturesWithheld = true
+		if err := store.SaveConversation(*record); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AddAttachment(ctx, Attachment{ID: "b", Person: "主人", TakenAt: "2026-12-20T18:33:05+09:00", CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	open(func(store *SQLiteStore, record *brain.ConversationRecord) {
+		if photo, err := store.AttachmentOf(ctx, "主人", "b"); err != nil || photo.TakenAt != "2026-12-20T18:33:05+09:00" || !record.History[0].PicturesWithheld {
+			t.Errorf("重新打开：%+v %v，不再带 = %v", photo, err, record.History[0].PicturesWithheld)
+		}
+	})
+	asOldVersion(saveTurn)
+	open(func(_ *SQLiteStore, record *brain.ConversationRecord) {
+		if record.History[0].PicturesWithheld {
+			t.Error("旧版整份存过以后当成还带着")
+		}
+	})
+}
+
+// 退回旧版：它只认得第一张图，重存窗口里的几轮时把其余的从消息里丢掉了。再升回来，历史、完整的记录、搜索里几张都还在。
+func TestSeveralPicturesSurviveTheOldVersion(t *testing.T) {
+	ctx := t.Context()
+	file := filepath.Join(t.TempDir(), "conversations.db")
+	pictures := []brain.Attachment{{ID: "a", Width: 40, Height: 20, Bytes: 9}, {ID: "b"}, {ID: "c"}}
+	at := time.Unix(100, 0)
+	store, err := OpenSQLite(ctx, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := brain.ConversationTurn{Seq: 1, At: at, Via: brain.ViaApp, Messages: []brain.ChatMessage{
+		{Role: brain.RoleUser, Text: "三张", Attachment: "a", Attachments: pictures}, {Role: brain.RoleAssistant, Text: "好。"}}}
+	if err := store.SaveConversation(brain.ConversationRecord{Person: "主人", TurnCount: 1, UpdatedAt: at, History: []brain.ConversationTurn{turn}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Close()
+	db, err := sqliteschema.Open(ctx, file, migrationsBefore(t, "00015_pictures_withheld.sql"), sqliteschema.Options{ForeignKeys: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rewritten = `[{"role":"user","text":"三张","attachment":"a"},{"role":"assistant","text":"好。"}]`
+	if _, err := db.ExecContext(ctx, `DELETE FROM turns; INSERT INTO turns (person, thread, part, position, seq, at, messages) VALUES ('主人', '', 'history', 0, 1, 100, ?);
+		UPDATE transcript SET messages = ? WHERE person = '主人' AND seq = 1`, rewritten, rewritten); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if store, err = OpenSQLite(ctx, file); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	record, _, err := store.LoadConversation("主人", brain.VoiceThread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded, err := store.ThreadTurns(ctx, "主人", brain.VoiceThread, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.SearchTurns(ctx, "主人", "三张", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for where, messages := range map[string][]brain.ChatMessage{"历史": record.History[0].Messages, "完整的记录": recorded[0].Messages, "搜索": found[0].Messages} {
+		if got := messages[0].Pictures(); !slices.Equal(got, pictures) {
+			t.Errorf("%s里的图：%+v", where, got)
+		}
+	}
+}

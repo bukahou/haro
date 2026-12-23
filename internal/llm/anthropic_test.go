@@ -116,7 +116,7 @@ func TestAnthropicMessagesForCameraTurn(t *testing.T) {
 		{Role: brain.RoleUser, Text: "桌上有什么"},
 		{Role: brain.RoleAssistant, ToolCalls: []brain.ToolCall{{ID: "functions.look_at_camera:0", Name: "look_at_camera"}}},
 		{Role: brain.RoleTool, ToolName: "look_at_camera", ToolCallID: "functions.look_at_camera:0", Text: "已拿到画面，见下一条消息。"},
-		{Role: brain.RoleUser, Text: "（摄像头画面）", Image: frame},
+		{Role: brain.RoleUser, Text: "（摄像头画面）", Images: [][]byte{frame}},
 	})
 	if system != "你是 haro。" {
 		t.Errorf("system = %q", system)

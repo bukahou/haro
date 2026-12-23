@@ -20,13 +20,14 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.31.0
+ * OpenAPI spec version: 0.32.0
  */
 
 /**
  * text = 回答的文字；tool = 用了一个工具；research = 派了一个后台调查（卡片）；confirmation = 要主人确认的操作（卡片）；
  * change = 改动的卡片（只给在 `blocks` 里写了 change 的；要办的写 change_todo）；
- * sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没有资料可列的回答没有）。是引用到的还是只是看过的，见 `sources_kind`
+ * sources = 这份回答的出处（只给在 `blocks` 里写了 sources 的；排在最后一块，没有资料可列的回答没有）。是引用到的还是只是看过的，见 `sources_kind`；
+ * receipt = 交了一张小票（只给在 `blocks` 里写了 receipt 的，0.32.0）
  */
 export type ReplyBlockType = typeof ReplyBlockType[keyof typeof ReplyBlockType];
 
@@ -38,4 +39,5 @@ export const ReplyBlockType = {
   confirmation: 'confirmation',
   change: 'change',
   sources: 'sources',
+  receipt: 'receipt',
 } as const;

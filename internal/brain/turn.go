@@ -59,10 +59,10 @@ type turnRecord struct {
 	voiceVerified bool
 	// endConversation：模型调用了 end_conversation（主人要结束这次对话）：这一轮说完，终端播完就休眠
 	endConversation bool
-	question        string      // 主人的原话（不含每轮附带的情况说明）
-	lookup          *ToolCall   // 主人这句是接着什么问的（TextInput.Lookup）
-	attachment      string      // 主人这句带的图片（App 上传的附件编号）；历史里记编号，不记图片
-	rounds          []toolRound // 调用了工具的那几段（按顺序）
+	question        string       // 主人的原话（不含每轮附带的情况说明）
+	lookup          *ToolCall    // 主人这句是接着什么问的（TextInput.Lookup）
+	pictures        []Attachment // 主人这句带的图片；历史里记编号，不记图片本身
+	rounds          []toolRound  // 调用了工具的那几段（按顺序）
 	// final 是最后一段（不再调用工具时）说的话。段号：第 i 段工具往来是第 i 段，最后一段的段号 = 工具往来的段数
 	// （和说出口的句子上的段号对上：被打断时只算最后一段里听到的）
 	final strings.Builder
@@ -120,7 +120,8 @@ type toolRound struct {
 	frameShown bool              // 这一段把摄像头画面直接交给了模型（历史里只留一句「当时看了画面」）
 	cards      map[string]Card   // 按调用编号：这次调用在聊天里出的卡片（记在历史里那次结果上）
 	changes    map[string][]ChangeRef
-	cited      *Citations // 调用前说的话里的引用
+	receipts   map[string]Card // 按调用编号：这次调用交的小票
+	cited      *Citations      // 调用前说的话里的引用
 }
 
 func newTurnRecord(question string) *turnRecord {
@@ -164,6 +165,13 @@ func (r *turnRecord) attachCard(round int, call ToolCall, card Card) {
 			r.rounds[round].changes = map[string][]ChangeRef{}
 		}
 		r.rounds[round].changes[call.ID] = append(r.rounds[round].changes[call.ID], card.Change)
+		return
+	}
+	if card.Kind == CardReceipt {
+		if r.rounds[round].receipts == nil {
+			r.rounds[round].receipts = map[string]Card{}
+		}
+		r.rounds[round].receipts[call.ID] = card
 		return
 	}
 	if r.rounds[round].cards == nil {
@@ -222,7 +230,9 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 	case turnRestarted:
 		notRun = toolNotRunRestarted
 	}
-	turn := []ChatMessage{{Role: RoleUser, Text: r.question, Attachment: r.attachment, Lookup: r.lookup}}
+	question := ChatMessage{Role: RoleUser, Text: r.question, Lookup: r.lookup}
+	question.attach(r.pictures)
+	turn := []ChatMessage{question}
 	for _, round := range r.rounds {
 		turn = append(turn, ChatMessage{Role: RoleAssistant, Text: round.text, ToolCalls: round.calls, Citations: round.cited})
 		for _, call := range round.calls {
@@ -234,7 +244,7 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 				result = remembered
 			}
 			message := ChatMessage{Role: RoleTool, ToolName: call.Name, ToolCallID: call.ID, Text: result, Changes: round.changes[call.ID],
-				Changed: r.changed[call.ID]}
+				Receipt: round.receipts[call.ID].ReceiptID, ReceiptAgain: round.receipts[call.ID].Again, Changed: r.changed[call.ID]}
 			if card, ok := round.cards[call.ID]; ok {
 				message.Card = &card
 			}

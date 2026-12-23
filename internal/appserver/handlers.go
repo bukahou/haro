@@ -168,7 +168,7 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 			CalendarSyncDaysBack: calendarSyncDaysBack, CalendarSyncDaysAhead: calendarSyncDaysAhead, CalendarListDays: calendarListDays,
 			ReceiptKeepDays:  int(expenses.ReceiptRetention / (24 * time.Hour)),
 			ReceiptMaxImages: expenses.MaxImages,
-			MessageMaxChars:  maxMessageRunes, NoteMaxChars: memory.MaxContentRunes,
+			MessageMaxChars:  maxMessageRunes, NoteMaxChars: memory.MaxContentRunes, MessageMaxAttachments: new(brain.MaxPictures),
 			ResearchConditionMaxChars: new(research.MaxConditionRunes),
 			TodoTitleMaxChars:         todos.MaxTitleRunes, TodoNotesMaxChars: todos.MaxNotesRunes,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},

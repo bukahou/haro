@@ -76,20 +76,22 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 			return brain.ConversationRecord{}, false, fmt.Errorf("解析 %s 没收尾的一轮: %w", person, err)
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id, results_withheld, outside_seen, ending,
-		answered_at, cost_micros, cost_currency, continued, tier FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
+	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id, results_withheld, pictures_withheld, outside_seen, ending,
+		answered_at, cost_micros, cost_currency, continued, tier,
+		COALESCE((SELECT pictures FROM transcript t WHERE t.person = turns.person AND t.seq = turns.seq AND t.thread = turns.thread), '')
+		FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
 		person, thread)
 	if err != nil {
 		return brain.ConversationRecord{}, false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var part, messages string
+		var part, messages, pictures string
 		var seq, at sql.NullInt64
 		var turn brain.ConversationTurn
 		var answer answerColumns
-		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID, &turn.ResultsWithheld, &turn.OutsideSeen, &turn.Ending,
-			&answer.at, &answer.micros, &answer.currency, &turn.Continued, &turn.Tier); err != nil {
+		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID, &turn.ResultsWithheld, &turn.PicturesWithheld, &turn.OutsideSeen, &turn.Ending,
+			&answer.at, &answer.micros, &answer.currency, &turn.Continued, &turn.Tier, &pictures); err != nil {
 			return brain.ConversationRecord{}, false, err
 		}
 		turn.AnsweredAt, turn.Cost = answer.values()
@@ -99,6 +101,9 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 		}
 		if err := json.Unmarshal([]byte(messages), &turn.Messages); err != nil {
 			return brain.ConversationRecord{}, false, fmt.Errorf("解析 %s 的一轮对话: %w", person, err)
+		}
+		if err := restorePictures(turn.Messages, pictures); err != nil {
+			return brain.ConversationRecord{}, false, fmt.Errorf("解析 %s 的第 %d 轮: %w", person, turn.Seq, err)
 		}
 		switch part {
 		case partHistory:
@@ -174,10 +179,10 @@ func saveConversation(ctx context.Context, tx *sql.Tx, record brain.Conversation
 			if turn.Seq > 0 {
 				seq = sql.NullInt64{Int64: int64(turn.Seq), Valid: true}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, results_withheld, outside_seen, ending,
-				answered_at, cost_micros, cost_currency, continued, tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID, turn.ResultsWithheld, turn.OutsideSeen,
-				turn.Ending, answer.at, answer.micros, answer.currency, turn.Continued, turn.Tier); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, results_withheld, pictures_withheld,
+				outside_seen, ending, answered_at, cost_micros, cost_currency, continued, tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID, turn.ResultsWithheld, turn.PicturesWithheld,
+				turn.OutsideSeen, turn.Ending, answer.at, answer.micros, answer.currency, turn.Continued, turn.Tier); err != nil {
 				return nil, err
 			}
 			if !seq.Valid { // 没编号的不进完整记录（大脑读出来时会补编号，下次保存再写）
@@ -186,9 +191,14 @@ func saveConversation(ctx context.Context, tx *sql.Tx, record brain.Conversation
 			// 完整记录：只增不删；同一轮再写一次（被打断、改成主人听到的部分）时跟着更新。
 			// 同一轮 = 说话的时间相同（IS：旧记录里都不知道时间的也算同一轮）；不同时改 0 行
 			// 同一个人的编号所有线程共用：同一编号、同一时间、同一线程才算同一轮
-			result, err := tx.ExecContext(ctx, `INSERT INTO transcript (person, seq, thread, at, messages, via, terminal_id, outside_seen, ending,
-				answered_at, cost_micros, cost_currency, continued, tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pictures, err := picturesColumn(turn.Messages)
+			if err != nil {
+				return nil, err
+			}
+			result, err := tx.ExecContext(ctx, `INSERT INTO transcript (person, seq, thread, at, messages, pictures, via, terminal_id, outside_seen, ending,
+				answered_at, cost_micros, cost_currency, continued, tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (person, seq) DO UPDATE SET messages = excluded.messages,
+					pictures = CASE excluded.pictures WHEN '' THEN transcript.pictures ELSE excluded.pictures END,
 					ending = CASE excluded.ending WHEN '' THEN transcript.ending ELSE excluded.ending END,
 					answered_at = COALESCE(excluded.answered_at, transcript.answered_at),
 					cost_currency = CASE WHEN excluded.cost_micros IS NULL THEN transcript.cost_currency ELSE excluded.cost_currency END,
@@ -196,7 +206,7 @@ func saveConversation(ctx context.Context, tx *sql.Tx, record brain.Conversation
 					continued = MAX(excluded.continued, transcript.continued),
 					tier = CASE excluded.tier WHEN '' THEN transcript.tier ELSE excluded.tier END
 				WHERE transcript.at IS excluded.at AND transcript.thread = excluded.thread`,
-				record.Person, seq, record.Thread, at, string(messages), turn.Via, turn.TerminalID, turn.OutsideSeen, turn.Ending,
+				record.Person, seq, record.Thread, at, string(messages), pictures, turn.Via, turn.TerminalID, turn.OutsideSeen, turn.Ending,
 				answer.at, answer.micros, answer.currency, turn.Continued, turn.Tier)
 			if err != nil {
 				return nil, err

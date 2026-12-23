@@ -267,17 +267,17 @@ func (s *Service) threadOf(ctx context.Context, person, thread string) (conversa
 	return found, nil
 }
 
-// Message 是说的一句：文字，和可选的一张图片（先用 Upload 传上来的附件编号）。
+// Message 是说的一句：文字和图片（先用 Upload 传上来的附件编号，按顺序，最多 brain.MaxPictures 张、不重复）。只发图时 Text 可以是空的。
 type Message struct {
-	Text       string
-	Attachment string
+	Text        string
+	Attachments []string
 	// Lookup：接着某样东西问的（例如一个调查）：先替模型查一次，见 brain.TextInput.Lookup
 	Lookup *brain.ToolCall
 	// Tier：只有这一句用哪一档；空 = 照这条对话选的（语音那条是平常的）
 	Tier brain.AnswerTier
 }
 
-// Send 在这条对话里说一句：开一个打字会话答它。带的图片要是这条对话里传的。选了难题那一档、现在用不了时返回 *brain.TierError
+// Send 在这条对话里说一句：开一个打字会话答它。带的图片有一张不行时返回 *AttachmentError。选了难题那一档、现在用不了时返回 *brain.TierError
 // 或者到上限的错误（brain.SpokenError），什么都没开始、什么都没记。
 func (s *Service) Send(ctx context.Context, speaker Speaker, thread string, message Message, language string) (*Turn, error) {
 	found, err := s.threadOf(ctx, speaker.Owner, thread)
@@ -286,14 +286,10 @@ func (s *Service) Send(ctx context.Context, speaker Speaker, thread string, mess
 	}
 	input := brain.TextInput{Text: message.Text, Person: speaker.Owner, Language: language, Lookup: message.Lookup,
 		Tier: cmp.Or(message.Tier, found.Tier)}
-	if message.Attachment != "" {
-		image, err := s.imageIn(ctx, speaker.Owner, thread, message.Attachment)
-		if err != nil {
-			return nil, err
-		}
-		input.Image, input.Attachment = image, message.Attachment
+	if input.Pictures, err = s.picturesIn(ctx, speaker.Owner, thread, message.Attachments); err != nil {
+		return nil, err
 	}
-	return s.start(speaker, found, input, message.Text)
+	return s.start(speaker, found, input, brain.OwnerWords(message.Text, len(message.Attachments)))
 }
 
 // Decide 是主人在确认卡片上点了确认 / 取消：开一个打字会话，先按编号确认或作废那次操作，再由 haro 说结果。
@@ -330,18 +326,18 @@ func (s *Service) Revise(ctx context.Context, speaker Speaker, thread string, re
 			if message.Role != brain.RoleUser || message.Synthetic {
 				continue
 			}
-			said = message.Text
-			if message.Attachment == "" {
-				continue
+			said = message.OwnerWords()
+			var ids []string
+			for _, picture := range message.Pictures() {
+				ids = append(ids, picture.ID)
 			}
-			image, err := s.imageIn(ctx, speaker.Owner, thread, message.Attachment)
-			switch {
-			case errors.Is(err, ErrAttachmentNotFound), errors.Is(err, ErrNoImages):
-				return nil, &brain.RevisionError{Block: brain.BlockImageGone}
-			case err != nil:
+			if input.Pictures, err = s.picturesIn(ctx, speaker.Owner, thread, ids); err != nil {
+				var missing *AttachmentError
+				if errors.As(err, &missing) || errors.Is(err, ErrNoImages) {
+					return nil, &brain.RevisionError{Block: brain.BlockImageGone}
+				}
 				return nil, err
 			}
-			input.Image = image
 		}
 	}
 	return s.start(speaker, found, input, said)
@@ -686,7 +682,7 @@ func (s *Service) TurnsAfter(ctx context.Context, person, thread string, after i
 // ErrNoImages 是没开收图片（没配存图片的目录）。
 var ErrNoImages = errors.New("没开收图片")
 
-// Upload 在这条对话里传一张图片：解码、缩到上限以内、存成 JPEG，返回附件编号。
+// Upload 在这条对话里传一张图片：整理好（转正、缩小、存成 JPEG），返回附件编号。
 func (s *Service) Upload(ctx context.Context, person, thread string, data []byte) (conversationstore.Attachment, error) {
 	if s.images == nil {
 		return conversationstore.Attachment{}, ErrNoImages
@@ -694,19 +690,22 @@ func (s *Service) Upload(ctx context.Context, person, thread string, data []byte
 	if err := s.CheckThread(ctx, person, thread); err != nil {
 		return conversationstore.Attachment{}, err
 	}
-	encoded, width, height, err := attachments.Normalize(data)
+	picture, err := attachments.Normalize(data)
 	if err != nil {
 		return conversationstore.Attachment{}, err
+	}
+	if picture.MetadataErr != nil {
+		s.logger.Warn("照片自带的方向、拍摄时间没读出来：照原样收", "err", picture.MetadataErr)
 	}
 	id, err := randomID()
 	if err != nil {
 		return conversationstore.Attachment{}, err
 	}
-	if err := s.images.Write(id, encoded); err != nil {
+	if err := s.images.Write(id, picture.JPEG); err != nil {
 		return conversationstore.Attachment{}, err
 	}
-	attachment := conversationstore.Attachment{ID: id, Person: person, Thread: thread, Width: width, Height: height, Bytes: len(encoded),
-		CreatedAt: time.Now()}
+	attachment := conversationstore.Attachment{ID: id, Person: person, Thread: thread, Width: picture.Width, Height: picture.Height,
+		Bytes: len(picture.JPEG), TakenAt: picture.TakenAt, CreatedAt: time.Now()}
 	if err := s.store.AddAttachment(ctx, attachment); err != nil {
 		return conversationstore.Attachment{}, err
 	}
@@ -736,23 +735,51 @@ func (s *Service) readImage(id string, missing error) ([]byte, error) {
 	return data, err
 }
 
-// imageIn 取这条对话里传的一张图片（别的对话的、别人的都当成没有）。
-func (s *Service) imageIn(ctx context.Context, person, thread, id string) ([]byte, error) {
+// picturesIn 取这条对话里传的几张图片，按 ids 的顺序。有一张不行就都不要，返回 *AttachmentError 写明是第几张、为什么。
+func (s *Service) picturesIn(ctx context.Context, person, thread string, ids []string) ([]brain.Picture, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
 	if s.images == nil {
 		return nil, ErrNoImages
 	}
-	attachment, err := s.store.AttachmentOf(ctx, person, id)
-	switch {
-	case errors.Is(err, conversationstore.ErrAttachmentNotFound) || (err == nil && attachment.Thread != thread):
-		return nil, ErrAttachmentNotFound
-	case err != nil:
-		return nil, err
+	pictures := make([]brain.Picture, 0, len(ids))
+	for i, id := range ids {
+		found, err := s.store.AttachmentOf(ctx, person, id)
+		switch {
+		case errors.Is(err, conversationstore.ErrAttachmentNotFound) || (err == nil && found.Thread != thread):
+			return nil, &AttachmentError{Index: i, Err: ErrAttachmentNotFound}
+		case err != nil:
+			return nil, err
+		}
+		data, err := s.readImage(id, ErrAttachmentGone)
+		if errors.Is(err, ErrAttachmentGone) {
+			return nil, &AttachmentError{Index: i, Err: err}
+		} else if err != nil {
+			return nil, err
+		}
+		pictures = append(pictures, brain.Picture{JPEG: data,
+			Attachment: brain.Attachment{ID: id, Width: found.Width, Height: found.Height, Bytes: found.Bytes}})
 	}
-	return s.readImage(id, ErrAttachmentNotFound)
+	return pictures, nil
 }
 
-// ErrAttachmentNotFound 是说的一句带的图片不是这条对话里传的。
-var ErrAttachmentNotFound = errors.New("没有这张图片（要在这条对话里先传）")
+// 一句带的图片为什么不行（AttachmentError.Err）。
+var (
+	// ErrAttachmentNotFound：不是这条对话里传的（别的对话的、别人的、没有的都一样，不说是哪一种）
+	ErrAttachmentNotFound = errors.New("没有这张图片（要在这条对话里先传）")
+	// ErrAttachmentGone：传过，文件已经没有了
+	ErrAttachmentGone = errors.New("这张图片已经没有了，要重新传")
+)
+
+// AttachmentError 是说的一句带的图片里有一张不行：Index 是第几张（从 0 起）。
+type AttachmentError struct {
+	Index int
+	Err   error
+}
+
+func (e *AttachmentError) Error() string { return fmt.Sprintf("第 %d 张图：%v", e.Index+1, e.Err) }
+func (e *AttachmentError) Unwrap() error { return e.Err }
 
 // searchLimit 是搜一次最多给几轮。
 const searchLimit = 20

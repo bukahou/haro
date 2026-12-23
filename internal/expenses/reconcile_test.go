@@ -99,3 +99,98 @@ func TestReconcile(t *testing.T) {
 		t.Errorf("改了调用方手里的草稿：%v", draft.Uncertain)
 	}
 }
+
+// 对上、对不上、没法核对分开：没有对不上的地方，也可能只是没东西可比。
+func TestReconciliation(t *testing.T) {
+	yes, no := true, false
+	line := func(amounts ...string) []DraftItem {
+		var items []DraftItem
+		for _, amount := range amounts {
+			items = append(items, DraftItem{Name: "x", Amount: amount})
+		}
+		return items
+	}
+	for name, c := range map[string]struct {
+		draft          Draft
+		result, reason string
+	}{
+		"外税":        {lopia(), ReconciledMatched, ""},
+		"内税":        {Draft{Currency: "JPY", Tax: "80", Total: "1080", ItemsIncludeTax: &yes, Items: line("1100", "-20")}, ReconciledMatched, ""},
+		"看不出，加上税正好": {Draft{Currency: "JPY", Tax: "80", Total: "1080", Items: line("1000")}, ReconciledMatched, ""},
+		"外税、没读到税、正好是合计": {Draft{Currency: "JPY", Total: "1000", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledUnverifiable, UnverifiableTax},
+		"外税、写着免税":       {Draft{Currency: "JPY", Tax: "0", Total: "1000", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledMatched, ""},
+		"差 1 块":         {Draft{Currency: "JPY", Total: "1081", ItemsIncludeTax: &yes, Items: line("1080")}, ReconciledMismatched, ""},
+		"小计对上、合计不一样":    {Draft{Currency: "JPY", Subtotal: "1000", Total: "1100", ItemsIncludeTax: &yes, Items: line("1000")}, ReconciledMismatched, ""},
+		"没有合计":          {Draft{Currency: "JPY", Subtotal: "1000", Items: line("1000")}, ReconciledUnverifiable, UnverifiableTotal},
+		"刷卡单，没有明细":      {Draft{Currency: "JPY", Total: "1000"}, ReconciledUnverifiable, UnverifiableItems},
+		"有一行没读出来":       {Draft{Currency: "JPY", Total: "1000", Items: line("500", "")}, ReconciledUnverifiable, UnverifiableItems},
+		"外税、没读到税":       {Draft{Currency: "JPY", Total: "1080", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledUnverifiable, UnverifiableTax},
+		"外税、小计对上、没读到税":  {Draft{Currency: "JPY", Subtotal: "1000", Total: "1080", ItemsIncludeTax: &no, Items: line("1000")}, ReconciledUnverifiable, UnverifiableTax},
+		"币种读不出来":        {Draft{Currency: "?", Total: "1000", Items: line("1000")}, ReconciledUnverifiable, UnverifiableCurrency},
+		"有小数的币种":        {Draft{Currency: "USD", Tax: "0.99", Total: "12.34", ItemsIncludeTax: &no, Items: line("11.35")}, ReconciledMatched, ""},
+	} {
+		if result, reason := reconcile(c.draft).Reconciliation(); result != c.result || reason != c.reason {
+			t.Errorf("%s：%s %s，应为 %s %s", name, result, reason, c.result, c.reason)
+		}
+	}
+}
+
+// 倒推：只有一行读不出、别的都清楚、算出来整张对得上时才算，并标明是算的；拿不准该怎么算的那一行空着。
+func TestDeriveAmount(t *testing.T) {
+	yes, no := true, false
+	blank := func(draft Draft, row int) Draft {
+		draft.Items = slices.Clone(draft.Items)
+		draft.Items[row].Amount = ""
+		return draft
+	}
+	simple := func(change func(*Draft)) Draft {
+		draft := Draft{Currency: "JPY", Total: "1000", ItemsIncludeTax: &yes, Items: []DraftItem{{Name: "a", Amount: "300"}, {Name: "b"}, {Name: "c", Amount: "200"}}}
+		change(&draft)
+		return draft
+	}
+	for name, c := range map[string]struct {
+		draft Draft
+		row   int
+		want  string // 空 = 不算
+	}{
+		"外税：和小计比":         {blank(lopia(), 4), 4, "899"},
+		"外税、没有小计：减去税":     {simple(func(d *Draft) { d.ItemsIncludeTax, d.Tax = &no, "80" }), 1, "420"},
+		"内税：税是其中，不减":      {simple(func(d *Draft) { d.Tax = "74" }), 1, "500"},
+		"看不出含不含税，小计就是合计":  {simple(func(d *Draft) { d.ItemsIncludeTax, d.Subtotal, d.Tax = nil, "1000", "74" }), 1, "500"},
+		"看不出含不含税，小计加税是合计": {simple(func(d *Draft) { d.ItemsIncludeTax, d.Subtotal, d.Tax = nil, "926", "74" }), 1, "426"},
+		"看不出、没有小计也没有税":    {simple(func(d *Draft) { d.ItemsIncludeTax = nil }), 1, "500"},
+		"有折扣行":            {simple(func(d *Draft) { d.Items[2] = DraftItem{Name: "割引", Amount: "-50", DiscountOf: new(0)} }), 1, "750"},
+		"读不出的是折扣":         {simple(func(d *Draft) { d.Items[1].DiscountOf, d.Items[2].Amount = new(0), "800" }), 1, "-100"},
+		"写的不是数":           {simple(func(d *Draft) { d.Items[1].Amount = "?" }), 1, "500"},
+		"数量乘单价合得上":        {simple(func(d *Draft) { d.Items[1].Quantity, d.Items[1].UnitPrice = "2", "250" }), 1, "500"},
+
+		"数量乘单价合不上":          {simple(func(d *Draft) { d.Items[1].Quantity, d.Items[1].UnitPrice = "2", "300" }), 1, ""},
+		"看不出含不含税、税另写着":      {simple(func(d *Draft) { d.ItemsIncludeTax, d.Tax = nil, "74" }), 1, ""},
+		"两行读不出":             {simple(func(d *Draft) { d.Items[0].Amount = "" }), 1, ""},
+		"没有合计":              {simple(func(d *Draft) { d.Total = "" }), 1, ""},
+		"外税、没读到税":           {simple(func(d *Draft) { d.ItemsIncludeTax, d.Subtotal = &no, "900" }), 1, ""},
+		"别的行也拿不准":           {simple(func(d *Draft) { d.Items[0].Uncertain = []string{"amount"} }), 1, ""},
+		"合计拿不准":             {simple(func(d *Draft) { d.Uncertain = []string{"total"} }), 1, ""},
+		"可能重复、漏了行":          {simple(func(d *Draft) { d.Uncertain = []string{"items"} }), 1, ""},
+		"重叠的两行只有一行读得出：差是 0": {simple(func(d *Draft) { d.Items[2].Amount = "700" }), 1, ""},
+		"重复算了行，减出来是负的":      {simple(func(d *Draft) { d.Items[2].Amount = "900" }), 1, ""},
+		"折扣减出来是正的":          {simple(func(d *Draft) { d.Items[1].DiscountOf = new(0) }), 1, ""},
+		"内税、小计和合计不一样（服务费）":  {simple(func(d *Draft) { d.Subtotal = "900" }), 1, ""},
+	} {
+		original := slices.Clone(c.draft.Items)
+		got := deriveAmount(c.draft)
+		row := got.Items[c.row]
+		if row.Amount != c.want || row.AmountDerived != (c.want != "") || !slices.Contains(row.Uncertain, "amount") {
+			t.Errorf("%s：%+v，应为 %q", name, row, c.want)
+		}
+		if result, reason := reconcile(got).Reconciliation(); c.want != "" && (result != ReconciledUnverifiable || reason != UnverifiableDerived || len(reconcile(got).Mismatches) > 0) {
+			t.Errorf("%s：倒推的不算对上了账（%s %s）", name, result, reason)
+		}
+		if !slices.EqualFunc(c.draft.Items, original, func(a, b DraftItem) bool { return a.Amount == b.Amount && len(a.Uncertain) == len(b.Uncertain) }) {
+			t.Errorf("%s：改了调用方手里的草稿", name)
+		}
+	}
+	if whole := deriveAmount(lopia()); slices.ContainsFunc(whole.Items, func(item DraftItem) bool { return item.AmountDerived || len(item.Uncertain) > 0 }) {
+		t.Error("都读得出的不动")
+	}
+}

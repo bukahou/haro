@@ -144,7 +144,7 @@ func TestFrameHandsOverWhenConfigured(t *testing.T) {
 	k := newTalker(t, parts, brain.Options{MaxHistoryTurn: 6})
 	k.say("我手里拿着什么")
 	requests := strong.Requests()
-	if len(requests) != 1 || !slices.ContainsFunc(requests[0].Messages, func(msg brain.ChatMessage) bool { return len(msg.Image) > 0 }) {
+	if len(requests) != 1 || !slices.ContainsFunc(requests[0].Messages, func(msg brain.ChatMessage) bool { return len(msg.Images) > 0 }) {
 		t.Fatalf("带画面的请求应交给接手的代理：%d 次", len(requests))
 	}
 	if slices.Contains(front.Requests()[0].ToolNames(), "ask_stronger_model") {

@@ -1,5 +1,5 @@
 // 正在答的一轮：是怎么来的、流回来的几块、出了什么事。数据的走法在 chat.ts。
-import type { AnswerTier, Change, ChatEvent, CitedSource, ConfirmationCard, ResearchCard, SourcesKind, Turn } from "@/api/generated/model";
+import type { AnswerTier, Change, ChatEvent, CitedSource, ConfirmationCard, ReceiptCard, ResearchCard, SourcesKind, Turn } from "@/api/generated/model";
 
 import { canAskDaily } from "./tiers";
 
@@ -16,6 +16,7 @@ export type LiveBlock =
   | { type: "research"; research: ResearchCard }
   | { type: "confirmation"; confirmation: ConfirmationCard }
   | { type: "change"; change: Change }
+  | { type: "receipt"; receipt: ReceiptCard }
   | { type: "sources"; sources: CitedSource[]; kind?: SourcesKind; label?: string };
 
 // 正在想：服务端隔几秒报一次想了多久，at 是收到的时刻，中间从它接着数
@@ -30,23 +31,22 @@ export type RevisionRequest = { kind: "regenerate" | "continue"; seq: number; ti
 
 // 这一轮是怎么来的：说一句（可以带图，可以接着一个调查问），在确认卡片上点了确认 / 取消，或者换最后一轮的回答
 export type LiveRequest =
-  | { kind: "message"; text: string; image: File | null; research: ResearchCard | null; tier: AnswerTier | null } // tier：只有这一句用哪一档，null = 照这条对话的
+  | { kind: "message"; text: string; pictures: string[]; research: ResearchCard | null; tier: AnswerTier | null } // pictures：带的图，按顺序（usePictures 里的 key）；tier：只有这一句用哪一档，null = 照这条对话的
   | { kind: "decision"; actionId: string; confirm: boolean }
   | RevisionRequest;
 
 export interface LiveTurn {
   request: LiveRequest;
-  imageURL: string | null;
   blocks: LiveBlock[];
   thinking: ThinkingSpan | null; // 现在正在想；来了别的事件就是想完了
   turnId: string | null; // started 之后才有，停止时用
   answering: boolean;
   ending: "incomplete" | "cancelled" | null; // 不是正常答完时怎么结束的
   failure: LiveFailure | null;
-  notSent: boolean; // 服务端没收下（上传失败、额度用完、上一句还在答……），或者断了以后查过、记录里没有：可以重发
+  notSent: boolean; // 服务端没收下（换回答、点卡片的：额度用完、上一句还在答……；说一句的放回输入框，不留在这里），或者断了以后查过、记录里没有：可以重发
   storedSeq: number | null; // 已经读回服务端存的记录，是哪一轮：话和回答看记录里的，这里只剩出错的说明；null = 还没有
   sinceSeq: number; // 说这句之前手上最后一轮的编号：读回来的记录里比它新的才可能是这一轮
-  stopping: boolean; // 按了停止：还在上传、还没拿到编号的，等能停时马上停
+  stopping: boolean; // 按了停止：还没拿到编号的，等能停时马上停
   replaces: string; // 换回答的：手上原来那份的记号（answerMark），读回来不一样就是换了
   turnChanged: boolean | null; // 换回答的：服务端说存着的这一轮变了没有；null = 还没说
 }
@@ -96,6 +96,12 @@ export function applyEvent(blocks: LiveBlock[], event: ChatEvent): LiveBlock[] {
       const change = event.change;
       if (!change || blocks.some((block) => block.type === "change" && block.change.change_id === change.change_id)) return blocks;
       return [...blocks, { type: "change", change }];
+    }
+    case "receipt": { // 同一张又交了一次：换成后来的那份，不摆两张
+      const receipt = event.receipt;
+      if (!receipt) return blocks;
+      const same = (block: LiveBlock) => block.type === "receipt" && block.receipt.receipt_id === receipt.receipt_id;
+      return blocks.some(same) ? blocks.map((block) => (same(block) ? { type: "receipt", receipt } : block)) : [...blocks, { type: "receipt", receipt }];
     }
     case "sources":
       return event.sources?.length ? [...blocks.filter((block) => block.type !== "sources"), { type: "sources", sources: event.sources, kind: event.sources_kind, label: event.sources_label }] : blocks;

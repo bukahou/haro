@@ -35,7 +35,7 @@
           "key": "conversations",
           "heading": "对话与记忆",
           "paragraphs": [
-            "你和 haro 的对话——说的话、打的字、上传的图片和 haro 的回答——保存在运营者的服务器上，你可以在 App 和网页里查看、删除。",
+            "你和 haro 的对话——说的话、打的字、上传的图片和 haro 的回答——保存在运营者的服务器上，你可以在 App 和网页里查看、删除。上传的照片自带的信息，haro 只读方向和拍摄时间，不读也不保存拍摄地点。",
             "haro 会在空闲时把对话里值得记住的事整理进「背景记录」；你让它记住的事记进「记忆」；你让它做的「后台调查」也会保存结果。这些用来让以后的回答更贴近你。背景记录可以在 App 和网页里删除，记忆可以让 haro 忘掉。",
             "为了按意思找到以前的对话和记忆，haro 会把它们换算成向量；这一步也在运营者自己的机器上进行。"
           ]
@@ -46,7 +46,7 @@
           "paragraphs": [
             "你让 haro 记的日程、提醒和要办的事，以及记账的账目保存在运营者的服务器上，你可以查看、修改、删除。",
             "手机 App 可以把手机系统日历里的日程同步给 haro，让它回答时知道你的安排。同步是单向的：haro 不往手机的日历里写。",
-            "记账时拍的小票交给云端模型读出金额和明细。交上来 {receipt_keep_days} 天还没确认的小票连同图片删除；确认记成账目的，图片跟着那笔账目保存。删掉的账目（连同图片）先留 {expense_keep_days} 天，这期间可以找回，之后彻底删除。"
+            "记账时拍的、在对话里让 haro 记的小票，交给云端模型读出金额和明细，图片在账目里另存一份；读得清楚、对得上的直接记成账目，你可以撤销。交上来 {receipt_keep_days} 天还没记成账目的小票连同图片删除；记成账目的，图片跟着那笔账目保存。删掉的账目（连同图片）先留 {expense_keep_days} 天，这期间可以找回，之后彻底删除。"
           ]
         },
         {
@@ -102,7 +102,7 @@
       "connector_preset": "{name}：haro 只申请这些权限：{scopes}",
       "recipients": {
         "login": "登录服务（{hosts}）：运营者统一的登录服务。你用 Google 等账号登录时，它从那里取得你的账号标识、邮箱和名称，再交给 haro。",
-        "model": "云端模型（{hosts}）：用来理解你的话、生成回答、看画面和图片、读小票。发过去的有你说的话、打的字、相关的对话记录和记忆、要看的图片和画面，以及工具查到的内容（包括你授权的外部服务里的内容，例如邮件）。",
+        "model": "云端模型（{hosts}）：用来理解你的话、生成回答、看画面和图片、读小票。发过去的有你说的话、打的字、相关的对话记录和记忆、要看的图片和画面，以及工具查到的内容（包括你授权的外部服务里的内容，例如邮件）。你在对话里发的图片，接着聊的时候会和最近的对话记录一起再发过去。",
         "model_retention": "选了「难题」或仔细的后台调查时用的模型，服务商会把发过去的内容保留 30 天，之后删除；只有管理员能用。",
         "web_search": "联网搜索（{hosts}）：查资料、读网页时，把模型写的搜索词和要读的网址发给它。搜索词可能带上你说过的内容。",
         "model_web_search": "每天的搜索次数用完以后，改由云端模型的服务商（{hosts}）自己联网搜索、读网页：发过去的只有搜索词、要找的内容和要读的网址，不带对话的内容；它再向搜索服务和网站发出查询。",
@@ -147,7 +147,7 @@
           "key": "conversations",
           "heading": "会話と記憶",
           "paragraphs": [
-            "あなたと haro の会話（話した内容、入力した文字、アップロードした画像、haro の応答）は運営者のサーバーに保存され、アプリやウェブ版で確認・削除できます。",
+            "あなたと haro の会話（話した内容、入力した文字、アップロードした画像、haro の応答）は運営者のサーバーに保存され、アプリやウェブ版で確認・削除できます。アップロードした写真に含まれる情報のうち、haro が読み取るのは向きと撮影日時だけで、撮影場所は読み取らず、保存もしません。",
             "haro は空いている時間に、会話の中で覚えておく価値のあることを「背景の記録」にまとめます。覚えるよう頼んだことは「記憶」に、頼んだ「バックグラウンド調査」の結果も保存します。これらは今後の応答をあなたに合ったものにするために使います。背景の記録はアプリやウェブ版で削除でき、記憶は haro に忘れるよう頼めます。",
             "以前の会話や記憶を意味で探せるよう、haro はそれらをベクトルに変換します。この処理も運営者自身のマシンで行います。"
           ]
@@ -158,7 +158,7 @@
           "paragraphs": [
             "haro に頼んだ予定やリマインダー、やること、家計簿の記録は運営者のサーバーに保存され、確認・変更・削除できます。",
             "スマートフォンのアプリは、端末のカレンダーの予定を haro に同期できます。応答の際にあなたの予定を把握するためのものです。同期は一方向で、haro がスマートフォンのカレンダーに書き込むことはありません。",
-            "家計簿で撮影したレシートは、金額や明細を読み取るためにクラウドのモデルに渡します。提出から {receipt_keep_days} 日たっても確認されていないレシートは画像ごと削除します。確認して記録になったものは、画像もその記録と一緒に保存されます。削除した記録は画像とともに {expense_keep_days} 日間残り、その間は元に戻せます。その後、完全に削除されます。"
+            "家計簿で撮影したレシートや、会話で haro に記録を頼んだレシートは、金額や明細を読み取るためにクラウドのモデルに渡し、画像は家計簿側にも保存します。はっきり読み取れて金額が合うものはそのまま記録し、取り消すこともできます。提出から {receipt_keep_days} 日たっても記録になっていないレシートは画像ごと削除します。記録になったものは、画像もその記録と一緒に保存されます。削除した記録は画像とともに {expense_keep_days} 日間残り、その間は元に戻せます。その後、完全に削除されます。"
           ]
         },
         {
@@ -214,7 +214,7 @@
       "connector_preset": "{name}：haro が求める権限はこれだけです：{scopes}",
       "recipients": {
         "login": "ログインサービス（{hosts}）：運営者の共通ログインサービスです。Google などのアカウントでログインすると、そこからアカウントの識別子、メールアドレス、名前を受け取り、haro に渡します。",
-        "model": "クラウドのモデル（{hosts}）：あなたの言葉の理解、応答の作成、映像や画像の確認、レシートの読み取りに使います。送るのは、話した内容や入力した文字、関連する会話の記録と記憶、確認する画像や映像、ツールで得た内容（許可した外部サービスの内容、例えばメールを含む）です。",
+        "model": "クラウドのモデル（{hosts}）：あなたの言葉の理解、応答の作成、映像や画像の確認、レシートの読み取りに使います。送るのは、話した内容や入力した文字、関連する会話の記録と記憶、確認する画像や映像、ツールで得た内容（許可した外部サービスの内容、例えばメールを含む）です。会話で送った画像は、会話を続けている間、最近の会話の記録と一緒に再び送られます。",
         "model_retention": "「難問モード」やじっくり調査で使うモデルについては、送った内容をサービス提供者が 30 日間保存し、その後削除します。使えるのは管理者だけです。",
         "web_search": "ウェブ検索（{hosts}）：調べものやウェブページの読み取りの際に、モデルが書いた検索語と読むページのアドレスを送ります。検索語にはあなたが話した内容が含まれることがあります。",
         "model_web_search": "1 日の検索回数を使い切ったあとは、クラウドのモデルの提供者（{hosts}）自身がウェブ検索とページの読み取りを行います。送るのは検索語、探している内容、読むページのアドレスだけで、会話の内容は含みません。提供者がそれをもとに検索サービスやウェブサイトへ問い合わせます。",
@@ -259,7 +259,7 @@
           "key": "conversations",
           "heading": "Conversations and memory",
           "paragraphs": [
-            "Your conversations with haro—what you say or type, images you upload, and haro's answers—are stored on the operator's server. You can view and delete them in the app and on the web.",
+            "Your conversations with haro—what you say or type, images you upload, and haro's answers—are stored on the operator's server. You can view and delete them in the app and on the web. Of the information embedded in a photo you upload, haro reads only its orientation and the time it was taken; it does not read or keep where it was taken.",
             "When idle, haro summarizes things worth remembering from your conversations into your “background notes”; things you ask it to remember go into “memories”; results of “background research” you request are kept too. These help haro answer in a way that fits you. You can delete background notes in the app and on the web, and ask haro to forget memories.",
             "To find past conversations and memories by meaning, haro converts them into vectors; this also happens on the operator's own machines."
           ]
@@ -270,7 +270,7 @@
           "paragraphs": [
             "Events, reminders, to-dos and expense records you ask haro to keep are stored on the operator's server; you can view, change and delete them.",
             "The mobile app can sync events from your phone's calendar to haro so it knows your schedule when answering. Sync is one-way: haro never writes to your phone's calendar.",
-            "Receipt photos are sent to the cloud model to read the amounts and items. Receipts not confirmed within {receipt_keep_days} days are deleted along with their images; for confirmed receipts, the images stay with the resulting expense. A deleted expense and its images are kept for {expense_keep_days} days, during which you can bring them back, and are then permanently deleted."
+            "Receipts you photograph for your expenses, or ask haro to record in a conversation, are sent to the cloud model to read the amounts and items, and a separate copy of the images is kept with your expenses. Receipts that are read clearly and add up are recorded right away, and you can undo that. Receipts not recorded within {receipt_keep_days} days are deleted along with their images; for recorded receipts, the images stay with the resulting expense. A deleted expense and its images are kept for {expense_keep_days} days, during which you can bring them back, and are then permanently deleted."
           ]
         },
         {
@@ -326,7 +326,7 @@
       "connector_preset": "{name}: haro requests only these permissions: {scopes}",
       "recipients": {
         "login": "Sign-in service ({hosts}): the operator's shared sign-in service. When you sign in with an account such as Google, it receives your account identifier, email address and name from that provider and passes them to haro.",
-        "model": "Cloud model ({hosts}): used to understand you, write answers, look at camera images and photos, and read receipts. haro sends what you say or type, relevant conversation history and memories, the images to look at, and what tools retrieved (including content from services you connected, such as emails).",
+        "model": "Cloud model ({hosts}): used to understand you, write answers, look at camera images and photos, and read receipts. haro sends what you say or type, relevant conversation history and memories, the images to look at, and what tools retrieved (including content from services you connected, such as emails). Images you send in a conversation are sent again along with the recent conversation history as you keep chatting.",
         "model_retention": "For the model used by “Hard questions” and in-depth background research, the provider keeps what is sent for 30 days and then deletes it. Only the administrator can use them.",
         "web_search": "Web search ({hosts}): when looking things up or reading web pages, haro sends the search terms the model writes and the addresses of the pages to read. Search terms may include things you said.",
         "model_web_search": "Once the day's searches are used up, the cloud model's provider ({hosts}) searches the web and reads pages itself. haro sends it only the search terms, what to look for and the addresses to read, not your conversation; the provider then queries search services and websites.",

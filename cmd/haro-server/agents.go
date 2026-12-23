@@ -67,12 +67,22 @@ func newAgentAssembly(settings config.ServerSettings, catalog agents.Catalog, de
 
 // receiptAgent 是记账时看小票读成草稿的代理（不用工具箱：只交回一份草稿）。
 func (a agentAssembly) receiptAgent() (brain.Agent, error) {
-	definition := a.catalog[agents.Receipt]
+	return a.withoutTools(agents.Receipt, expenses.PromptValues())
+}
+
+// receiptMatchAgent 是认读好的小票和先前记过的哪一笔账是同一次消费的代理（同样不用工具箱）。
+func (a agentAssembly) receiptMatchAgent() (brain.Agent, error) {
+	return a.withoutTools(agents.ReceiptMatch, expenses.MatchPromptValues())
+}
+
+// withoutTools 装配一个不用工具箱、受月度上限管的代理。
+func (a agentAssembly) withoutTools(name string, values map[string]any) (brain.Agent, error) {
+	definition := a.catalog[name]
 	model, _, err := a.metered(definition)
 	if err != nil {
 		return brain.Agent{}, err
 	}
-	return a.agent(definition, spending.NewBudgetedChatModel(model, a.guard, a.logger), expenses.PromptValues(), nil)
+	return a.agent(definition, spending.NewBudgetedChatModel(model, a.guard, a.logger), values, nil)
 }
 
 // conversationAgents 是对话用的代理。

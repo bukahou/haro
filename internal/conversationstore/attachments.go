@@ -21,13 +21,14 @@ type Attachment struct {
 	ID, Person, Thread string
 	Width, Height      int
 	Bytes              int
+	TakenAt            string // 照片自带的拍摄时间（见 attachments.Picture.TakenAt）；空 = 没有
 	CreatedAt          time.Time
 }
 
 // AddAttachment 记下一张图片。
 func (s *SQLiteStore) AddAttachment(ctx context.Context, attachment Attachment) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO attachments (id, person, thread, width, height, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		attachment.ID, attachment.Person, attachment.Thread, attachment.Width, attachment.Height, attachment.Bytes, attachment.CreatedAt.Unix())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO attachments (id, person, thread, width, height, bytes, taken_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		attachment.ID, attachment.Person, attachment.Thread, attachment.Width, attachment.Height, attachment.Bytes, attachment.TakenAt, attachment.CreatedAt.Unix())
 	if err != nil {
 		return fmt.Errorf("记图片: %w", err)
 	}
@@ -43,10 +44,10 @@ func (s *SQLiteStore) AttachmentIDs(ctx context.Context) ([]string, error) {
 func (s *SQLiteStore) AttachmentOf(ctx context.Context, person, id string) (Attachment, error) {
 	attachment := Attachment{ID: id, Person: person}
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT thread, width, height, bytes, created_at FROM attachments t WHERE id = ? AND person = ? AND `+
+	err := s.db.QueryRowContext(ctx, `SELECT thread, width, height, bytes, taken_at, created_at FROM attachments t WHERE id = ? AND person = ? AND `+
 		notDeletedThread, id, person). // 对话删了，里面的图片也不给
 
-		Scan(&attachment.Thread, &attachment.Width, &attachment.Height, &attachment.Bytes, &created)
+		Scan(&attachment.Thread, &attachment.Width, &attachment.Height, &attachment.Bytes, &attachment.TakenAt, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Attachment{}, ErrAttachmentNotFound
 	} else if err != nil {
@@ -92,7 +93,7 @@ func (s *SQLiteStore) TurnsBySeq(ctx context.Context, person string, seqs []int6
 }
 
 // foundTurnsQuery 是 foundTurns 要的那几列。
-const foundTurnsQuery = `SELECT t.thread, t.seq, t.at, t.messages, t.via, t.terminal_id, t.ending, t.answered_at, t.continued, t.tier,
+const foundTurnsQuery = `SELECT t.thread, t.seq, t.at, t.messages, t.pictures, t.via, t.terminal_id, t.ending, t.answered_at, t.continued, t.tier,
 	(SELECT COUNT(*) FROM turn_versions v WHERE v.person = t.person AND v.seq = t.seq), t.remerge = 1 FROM transcript t`
 
 // foundTurns 读几轮，query 用 foundTurnsQuery 开头。
@@ -106,9 +107,9 @@ func (s *SQLiteStore) foundTurns(ctx context.Context, query string, args ...any)
 	for rows.Next() {
 		var turn FoundTurn
 		var at sql.NullInt64
-		var data string
+		var data, pictures string
 		var answer answerColumns
-		if err := rows.Scan(&turn.Thread, &turn.Seq, &at, &data, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Tier, &turn.Versions,
+		if err := rows.Scan(&turn.Thread, &turn.Seq, &at, &data, &pictures, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Tier, &turn.Versions,
 			&turn.Remerge); err != nil {
 			return nil, fmt.Errorf("找对话: %w", err)
 		}
@@ -118,6 +119,9 @@ func (s *SQLiteStore) foundTurns(ctx context.Context, query string, args ...any)
 		}
 		if turn.Messages, err = decodeMessages(data); err != nil {
 			return nil, fmt.Errorf("第 %d 轮的消息解不开: %w", turn.Seq, err)
+		}
+		if err := restorePictures(turn.Messages, pictures); err != nil {
+			return nil, fmt.Errorf("第 %d 轮: %w", turn.Seq, err)
 		}
 		found = append(found, turn)
 	}

@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.31.0
+ * OpenAPI spec version: 0.32.0
  */
 import type { ReceiptItemField } from './receiptItemField';
 
@@ -56,4 +56,9 @@ export interface ExpenseItemInput {
   discount_of?: number;
   /** 只在草稿里有：这一行看不清、拿不准的项（App 把这几项标出来请主人核对）。交回时不用带，带了也不存 */
   uncertain?: ReceiptItemField[];
+  /**
+     * 只在草稿里有：true = 金额在图上读不出，是用合计减去别的行算出来的（标明「算出来的」请主人核对，0.32.0）。交回时不用带，带了也不存。
+     * 算不出来的那一行 `amount` 是空字符串，要主人填
+     */
+  amount_derived?: boolean;
 }

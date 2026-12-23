@@ -44,6 +44,9 @@ var ErrRequestRejected = errors.New("模型服务不收这次请求")
 // ErrModelRefused 表示模型服务明说这个账户、这套设置用不了（欠费、没有这个模型，errors.Is 判断）：和说了什么无关，要改账户或配置。
 var ErrModelRefused = errors.New("模型服务不给用（账户或设置的问题）")
 
+// ErrAnswerRefused 表示模型的安全审核不回答这次请求（errors.Is 判断）：和请求里的内容有关，去掉引起的那一样就能答。
+var ErrAnswerRefused = errors.New("模型拒绝回答")
+
 // ErrModelUnavailable 表示连不上模型服务（网络不通、等不到回答、认证失败、限流、服务端出错或过载）：
 // 不是请求本身有问题，过一会儿再试可能就好了。适配层把厂商的错误标成它（errors.Is 判断）；
 // 大脑据此进入最低能力：不调用模型，念「连不上」和现在的时间（第 7 段）。
@@ -249,14 +252,16 @@ const (
 	RoleTool      ChatRole = "tool"
 )
 
-// ChatMessage 是一条对话消息。Image 只在本轮输入里携带，历史里不保留图片。
-// json 标签：对话存盘用；历史里不放图片。
+// ChatMessage 是一条对话消息。json 标签：对话存盘用；图片本身不进历史，历史里是它们的编号（见 pictures.go）。
 type ChatMessage struct {
-	Role  ChatRole `json:"role"`
-	Text  string   `json:"text,omitempty"`
-	Image []byte   `json:"-"` // JPEG；nil 表示没有图片
-	// Attachment：user：主人在 App 里发的图片的编号（图片本身不存盘、之后的轮次不重发，和摄像头的画面一样；App 按编号取图）
-	Attachment string `json:"attachment,omitempty"`
+	Role ChatRole `json:"role"`
+	Text string   `json:"text,omitempty"`
+	// Images：user：这次请求带给模型看的图片（JPEG，按顺序）：主人发的、摄像头的画面、小票
+	Images [][]byte `json:"-"`
+	// Attachment、Attachments：user：主人在 App 里发的图片，用 Pictures 取。前者是第一张的编号，旧版程序只认得它；
+	// 后者是全部，旧版重写历史时会丢掉
+	Attachment  string       `json:"attachment,omitempty"`
+	Attachments []Attachment `json:"attachments,omitempty"`
 	// Lookup：user：这一句是接着某样东西问的，先查了它（TextInput.Lookup）；重新回答时照样先查。不交给模型
 	Lookup     *ToolCall  `json:"lookup,omitempty"`
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // assistant：这一轮模型要求调用的工具
@@ -271,6 +276,10 @@ type ChatMessage struct {
 	Card *Card `json:"card,omitempty"`
 	// Changes：tool：这次调用做的改动（见 ChangeRef），一次一张卡片。不交给模型；旧版程序不认得，重写历史时会丢掉
 	Changes []ChangeRef `json:"changes,omitempty"`
+	// Receipt：tool：这次调用交的小票的编号（一张卡片，内容用的时候按编号取）。不交给模型；旧版程序不认得，重写历史时会丢掉
+	Receipt string `json:"receipt,omitempty"`
+	// ReceiptAgain：Receipt 是以前交过的那一张，这次没有另记
+	ReceiptAgain bool `json:"receipt_again,omitempty"`
 	// Changed：tool：这次调用改过东西（不是只读的工具，做成了；没等到结果的也算）。办过事的一轮不能当成没办过重新回答
 	Changed bool `json:"changed,omitempty"`
 	// StandIn：assistant：这段字不是模型说的，是系统补的说明（停下、出错、没说话的一轮）

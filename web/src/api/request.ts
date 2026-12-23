@@ -18,9 +18,9 @@ const client = axios.create({ baseURL: apiBaseURL, timeout: requestMillis, param
 // 上传（图片）按大小多给时间：上行每秒只有 50 KB 也传得完；一律 30 秒的话，几张大照片永远交不上
 const slowestUploadBytesPerMilli = 50;
 function timeoutOf(data: unknown): number {
-  if (!(data instanceof FormData)) return requestMillis;
   let bytes = 0;
-  for (const value of data.values()) bytes += typeof value === "string" ? value.length : value.size;
+  if (data instanceof Blob) bytes = data.size;
+  if (data instanceof FormData) for (const value of data.values()) bytes += typeof value === "string" ? value.length : value.size;
   return requestMillis + bytes / slowestUploadBytesPerMilli;
 }
 

@@ -192,7 +192,7 @@ func TestSessionStreamsSentencesInOrder(t *testing.T) {
 		t.Errorf("response.done = %+v", done)
 	}
 	// 画面不直接附在用户的话上，模型要看时调用 look_at_camera
-	if model.lastInput.Image != nil || model.lastInput.Text != "你能看到我吗" {
+	if model.lastInput.Images != nil || model.lastInput.Text != "你能看到我吗" {
 		t.Errorf("模型收到的输入 = %+v", model.lastInput)
 	}
 
@@ -202,7 +202,7 @@ func TestSessionStreamsSentencesInOrder(t *testing.T) {
 		history[1].Text != "我看到你坐在电脑前面，旁边有一个杯子。还有键盘。" {
 		t.Errorf("第二轮历史 = %+v", model.history)
 	}
-	if model.lastInput.Image != nil {
+	if model.lastInput.Images != nil {
 		t.Error("第二轮不应带上一轮的图片")
 	}
 }

@@ -87,7 +87,7 @@ function AccountCard({ account, reload }: { account: AccountSummary; reload: () 
                 aria-label={t("admin.accounts.cap")}
                 onChange={(event) => {
                   const chosen = capOptions.find((option) => moneyKey(option) === event.target.value) ?? null;
-                  void run(() => updateAccount(id, { monthly_cap: chosen }), chosen ? t("admin.accounts.capSet", { cap: money(chosen) }) : usual ? t("admin.accounts.capToDefault", { cap: money(usual) }) : t("admin.accounts.capCleared"));
+                  void run(() => updateAccount(id, chosen ? { monthly_cap: chosen } : { clear_monthly_cap: true }), chosen ? t("admin.accounts.capSet", { cap: money(chosen) }) : usual ? t("admin.accounts.capToDefault", { cap: money(usual) }) : t("admin.accounts.capCleared"));
                 }}
               >
                 <option value="">{usual ? t("admin.accounts.defaultCap", { cap: money(usual) }) : t("admin.accounts.noCap")}</option>

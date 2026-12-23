@@ -282,12 +282,16 @@ func toOpenAIMessages(messages []brain.ChatMessage, style ToolCallIDStyle) []ope
 		switch {
 		case msg.Role == brain.RoleSystem:
 			converted = append(converted, openai.SystemMessage(msg.Text))
-		case msg.Role == brain.RoleUser && len(msg.Image) > 0:
-			converted = append(converted, openai.UserMessage([]openai.ChatCompletionContentPartUnionParam{
-				openai.TextContentPart(msg.Text),
-				openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{
-					URL: "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(msg.Image)}),
-			}))
+		case msg.Role == brain.RoleUser && len(msg.Images) > 0:
+			var parts []openai.ChatCompletionContentPartUnionParam
+			if msg.Text != "" {
+				parts = append(parts, openai.TextContentPart(msg.Text))
+			}
+			for _, image := range msg.Images {
+				parts = append(parts, openai.ImageContentPart(openai.ChatCompletionContentPartImageImageURLParam{
+					URL: "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(image)}))
+			}
+			converted = append(converted, openai.UserMessage(parts))
 		case msg.Role == brain.RoleAssistant && len(msg.ToolCalls) > 0:
 			assistant := openai.ChatCompletionAssistantMessageParam{}
 			if msg.Text != "" {

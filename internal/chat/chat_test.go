@@ -239,7 +239,7 @@ func TestReviseATurnWithAnImage(t *testing.T) {
 	if err := revise("主人", brain.Regenerate, 1); err != nil {
 		t.Fatal(err)
 	}
-	if session := <-opened; string(session.input.Image) != "jpeg" || session.input.Revision == nil || session.input.Text != "" {
+	if session := <-opened; len(session.input.Pictures) != 1 || string(session.input.Pictures[0].JPEG) != "jpeg" || session.input.Revision == nil || session.input.Text != "" {
 		t.Errorf("%+v", session.input)
 	}
 	delete(images, "图")

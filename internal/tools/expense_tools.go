@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/changeview"
 	"github.com/bukahou/haro/internal/expenses"
@@ -34,6 +35,7 @@ const (
 
 // ExpenseBook 是记账的工具用到的（expenses.Service 实现）。
 type ExpenseBook interface {
+	File(ctx context.Context, person string, pictures []attachments.Picture, hint expenses.Hint) (receipt expenses.Receipt, again bool, err error)
 	Create(ctx context.Context, person string, draft expenses.Draft) (expenses.Expense, error)
 	Expense(ctx context.Context, person, id string) (expenses.Expense, error)
 	Expenses(ctx context.Context, person string, filter expenses.Filter) ([]expenses.Expense, error)
@@ -42,7 +44,7 @@ type ExpenseBook interface {
 	Preview(ctx context.Context, person, id string, change func(current *expenses.Draft)) (before, after expenses.Expense, err error)
 	Delete(ctx context.Context, person, id string) error
 	Categories(ctx context.Context, person string) ([]expenses.Category, error)
-	CategoryUsed(ctx context.Context, person, key string) (bool, error)
+	CategoryUsed(ctx context.Context, person, key, except string) (bool, error)
 	CategoryOfMerchant(ctx context.Context, person, merchant string) (string, error)
 	KeepDeleted() time.Duration
 }
@@ -53,19 +55,26 @@ type ExpenseMoney struct {
 	Rates      money.Converter
 }
 
-// ExpenseTools 是记账的四个工具：记一笔（直接记，复述）、查（按时间段、分类汇总，或按内容找）、改（直接改，复述）、
+// ExpenseTools 是记账的工具：交小票（pictures 不为 nil 时有：能取到对话里发的图），记一笔（直接记，复述）、查（按时间段、分类汇总，或按内容找）、改（直接改，复述）、
 // 删（能找回，有时要先问主人，见 AddRemovalTool）。分类的键写在说明里（固定的几类）；这个人自己加的分类由 ExpenseCategoryNote 按人补进说明。
-func ExpenseTools(book ExpenseBook, cash ExpenseMoney, location *time.Location, logger *slog.Logger) Builtin {
+func ExpenseTools(book ExpenseBook, pictures ConversationPictures, cash ExpenseMoney, location *time.Location, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "expenses")
-	desk := expenseDesk{book: book, cash: cash, location: location, logger: logger}
+	desk := expenseDesk{book: book, pictures: pictures, cash: cash, location: location, logger: logger}
 	keys := strings.Join(expenses.BuiltinCategories, "、")
+	withReceipt := "拍了小票的不用这个：让主人在 App 里交小票。"
+	if pictures != nil {
+		withReceipt = "主人在对话里发了小票的图，不用这个，用 " + FileReceiptTool + "；他说要记一张小票、又没有发图时，请他在 App 或网页的对话里发图，或者在记账页交。"
+	}
 	return func(server *mcp.Server) {
+		if pictures != nil {
+			desk.addReceiptTool(server, keys)
+		}
 		AddTool(server, &mcp.Tool{Name: AddExpenseTool, Annotations: Changes,
 			Description: "给主人记一笔花销（App 的账本里看得到）。主人说「午饭 1200」「昨天在全家买咖啡花了 300」「记一下电费 8000 日元」这类时用：" +
 				"不用先问，直接记，记好后一句话复述记了什么、多少钱、哪个分类（错了主人会让你改）。没说币种不填（用主人的默认货币），没说哪天不填（就是现在）。" +
 				"分类从这些键里选：" + keys + "；拿不准不填（会按这家店以前记的分类补）。都不合适时 category 不填，suggested_category 写建议的新分类名，" +
 				"复述时告诉主人可以在 App 里加这个分类。结果里 first_use_of_category 为 true 时顺带说一句这是第一次用这个分类。" +
-				"拍了小票的不用这个：让主人在 App 里交小票。连金额都没说时才问主人。"},
+				withReceipt + "连金额都没说时才问主人。"},
 			desk.add)
 		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: FindExpensesTool, Annotations: ReadOnly,
 			Description: "查主人的账：按时间段汇总（from、to，可以只看一个分类）、或按内容找（query，例如「咖啡」「牛肉」「亚马逊」，不限时间、意思相近的也找得到）。" +
@@ -105,6 +114,7 @@ func ExpenseCategoryNote(book ExpenseBook) Personalizer {
 
 type expenseDesk struct {
 	book     ExpenseBook
+	pictures ConversationPictures
 	cash     ExpenseMoney
 	location *time.Location
 	logger   *slog.Logger
@@ -162,7 +172,7 @@ func (d expenseDesk) add(ctx context.Context, in addExpenseInput) (addExpenseOut
 		return addExpenseOutput{}, err
 	}
 	if draft.Category != "" {
-		used, err := d.book.CategoryUsed(ctx, person, draft.Category)
+		used, err := d.book.CategoryUsed(ctx, person, draft.Category, "")
 		if err != nil {
 			return addExpenseOutput{}, err
 		}

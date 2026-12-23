@@ -2,10 +2,13 @@ package expenses
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"time"
 
@@ -42,29 +45,62 @@ func (s *Service) endParse(receipt Receipt) {
 	}
 }
 
-// storeImages 把交来的几张图都存成 JPEG（先都检查过、换好格式再写），返回编号（按顺序）。中途出错时已经写的删掉。
-func (s *Service) storeImages(images [][]byte) ([]string, error) {
-	encoded := make([][]byte, 0, len(images))
+// normalizeImages 检查交来的几张图、都整理好（转正、缩小、存成 JPEG）。
+func (s *Service) normalizeImages(images [][]byte) ([]attachments.Picture, error) {
+	pictures := make([]attachments.Picture, 0, len(images))
 	for i, data := range images {
-		jpeg, _, _, err := attachments.Normalize(data)
+		picture, err := attachments.Normalize(data)
 		if err != nil {
 			return nil, fmt.Errorf("第 %d 张图: %w", i+1, err)
 		}
-		encoded = append(encoded, jpeg)
+		if picture.MetadataErr != nil {
+			s.logger.Warn("照片自带的方向、拍摄时间没读出来：照原样收", "err", picture.MetadataErr)
+		}
+		pictures = append(pictures, picture)
 	}
-	stored := make([]string, 0, len(encoded))
-	for _, jpeg := range encoded {
+	return pictures, nil
+}
+
+// storedImages 是写进文件的几张图：编号按顺序，times、digests 见 Receipt 的 PhotoTimes、PhotoDigests。
+type storedImages struct {
+	ids            []string
+	times, digests map[string]string
+}
+
+// storePictures 把整理好的几张图写进文件。中途出错时已经写的删掉。
+func (s *Service) storePictures(pictures []attachments.Picture) (storedImages, error) {
+	stored := storedImages{times: map[string]string{}, digests: map[string]string{}}
+	for _, picture := range pictures {
 		id, err := randomID()
 		if err == nil {
-			err = s.images.Write(id, jpeg)
+			err = s.images.Write(id, picture.JPEG)
 		}
 		if err != nil {
-			s.removeImages(stored, "没存完的图", "")
-			return nil, err
+			s.removeImages(stored.ids, "没存完的图", "")
+			return storedImages{}, err
 		}
-		stored = append(stored, id)
+		stored.ids = append(stored.ids, id)
+		stored.digests[id] = digestOf(picture)
+		if picture.TakenAt != "" {
+			stored.times[id] = picture.TakenAt
+		}
 	}
 	return stored, nil
+}
+
+// digestOf 是一张图内容的摘要：同一个文件整理出来总是一样，在对话里发、在记账页交都认得出来。
+func digestOf(picture attachments.Picture) string {
+	sum := sha256.Sum256(picture.JPEG)
+	return hex.EncodeToString(sum[:])
+}
+
+// storeImages 整理好交来的几张图、写进文件（先都检查过再写）。
+func (s *Service) storeImages(images [][]byte) (storedImages, error) {
+	pictures, err := s.normalizeImages(images)
+	if err != nil {
+		return storedImages{}, err
+	}
+	return s.storePictures(pictures)
 }
 
 // ImageIDs 是所有人的小票、账目记着的图片编号（核对哪些图片文件没有记录时用）。
@@ -125,9 +161,12 @@ func (s *Service) AddReceiptImage(ctx context.Context, person, id string, data [
 	if err != nil {
 		return Receipt{}, err
 	}
-	changed, err := s.reparse(ctx, receipt, append(slices.Clone(receipt.Images), added...))
+	receipt.PhotoTimes, receipt.PhotoDigests = maps.Clone(receipt.PhotoTimes), maps.Clone(receipt.PhotoDigests)
+	maps.Copy(receipt.PhotoTimes, added.times)
+	maps.Copy(receipt.PhotoDigests, added.digests)
+	changed, err := s.reparse(ctx, receipt, append(slices.Clone(receipt.Images), added.ids...))
 	if err != nil {
-		s.removeImages(added, "没加上的图", id)
+		s.removeImages(added.ids, "没加上的图", id)
 	}
 	return changed, err
 }
@@ -173,15 +212,18 @@ func (s *Service) ReorderReceiptImages(ctx context.Context, person, id string, o
 	return s.reparse(ctx, receipt, images)
 }
 
-// reparse 存下这张小票新的几张图（revision 加一、回到 parsing），在后台按它们重新读（之前那次取消）。
+// reparse 存下这张小票新的几张图（revision 加一、回到 parsing），在后台按它们重新读（之前那次取消）。去掉了的图，拍摄时间、摘要也不留。
 func (s *Service) reparse(ctx context.Context, receipt Receipt, images []string) (Receipt, error) {
 	now := s.now().UTC().Truncate(time.Second)
-	revision, err := s.store.changeReceiptImages(ctx, receipt.ID, images, now)
+	gone := func(image, _ string) bool { return !slices.Contains(images, image) }
+	receipt.Images, receipt.PhotoTimes, receipt.PhotoDigests = images, maps.Clone(receipt.PhotoTimes), maps.Clone(receipt.PhotoDigests)
+	maps.DeleteFunc(receipt.PhotoTimes, gone)
+	maps.DeleteFunc(receipt.PhotoDigests, gone)
+	revision, err := s.store.changeReceiptImages(ctx, receipt, now)
 	if err != nil {
 		return Receipt{}, err
 	}
-	receipt.Images, receipt.Revision, receipt.Status, receipt.Draft, receipt.Failure, receipt.UpdatedAt =
-		images, revision, StatusParsing, nil, "", now
+	receipt.Revision, receipt.Status, receipt.Draft, receipt.Failure, receipt.Matching, receipt.UpdatedAt = revision, StatusParsing, nil, "", Matching{}, now
 	s.work.Go(func() { s.parse(receipt) })
 	return receipt, nil
 }
@@ -203,9 +245,9 @@ func (s *Service) AddExpenseImage(ctx context.Context, person, id string, data [
 	if err != nil {
 		return Expense{}, err
 	}
-	changed, err := s.setExpenseImages(ctx, expense, append(slices.Clone(expense.Images), added...))
+	changed, err := s.setExpenseImages(ctx, expense, append(slices.Clone(expense.Images), added.ids...))
 	if err != nil {
-		s.removeImages(added, "没加上的图", id)
+		s.removeImages(added.ids, "没加上的图", id)
 	}
 	return changed, err
 }

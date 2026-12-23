@@ -22,6 +22,7 @@ import { knownTier } from "@/stores/tiers";
 
 import { Composer } from "./Composer";
 import { useConversationTitle } from "./ConversationList";
+import { PictureDrop } from "./PictureDrop";
 import { TierPicker } from "./TierPicker";
 import { LiveView, TurnView } from "./TurnView";
 
@@ -94,7 +95,7 @@ export function Thread({ conversationId }: { conversationId: string }) {
   const t = useTranslations("chat");
   const conversation = useConversations((state) => state.list?.find((item) => item.conversation_id === conversationId));
   const state = useChat((store) => store.threads[conversationId]);
-  const { load, loadOlder, catchUp, reread, send, retry, stop, dismiss, dismissReturned, follow, pickNextTier } = useChat.getState();
+  const { load, loadOlder, catchUp, reread, send, retry, stop, dismiss, takeBack, dismissReturned, follow, pickNextTier } = useChat.getState();
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true); // 在底部时，新内容进来跟着滚到底
   const olderAnchor = useRef<number | null>(null);
@@ -172,7 +173,7 @@ export function Thread({ conversationId }: { conversationId: string }) {
 
   const voice = conversation?.kind === "voice";
   return (
-    <section className="thread">
+    <PictureDrop tray={conversationId}>
       <ThreadHead conversation={conversation} conversationId={conversationId} />
       {voice && (
         <div className="mx-5 mt-3">
@@ -231,11 +232,13 @@ export function Thread({ conversationId }: { conversationId: string }) {
               conversationId={conversationId}
               onResend={() => void retry(conversationId)}
               onDismiss={() => dismiss(conversationId)}
+              onTakeBack={() => takeBack(conversationId)}
             />
           )}
         </div>
       </div>
       <Composer
+        tray={conversationId}
         busy={answeringHere}
         placeholder={t("placeholder")}
         following={following?.question}
@@ -246,15 +249,15 @@ export function Thread({ conversationId }: { conversationId: string }) {
         onDismissReturned={() => dismissReturned(conversationId)}
         resend={!voice && knownTier(conversation?.tier) !== "daily" ? "both" : "once"}
         onStop={() => void stop(conversationId)}
-        onSend={(text, image, change) => {
+        onSend={(text, change) => {
           pinned.current = true;
-          void send(conversationId, text, image, { research: following, tier: change ? change.tier : state?.nextTier });
+          void send(conversationId, text, { research: following, tier: change ? change.tier : state?.nextTier });
           if (change?.keep) {
             void useConversations.getState().changeTier(conversationId, change.tier).catch((failure: unknown) => showToast(problemMessage(failure)));
           }
         }}
       />
-    </section>
+    </PictureDrop>
   );
 }
 

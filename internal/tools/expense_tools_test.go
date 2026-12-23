@@ -18,7 +18,7 @@ import (
 // noReceipts 是语音记账的测试用不上的读小票。
 type noReceipts struct{}
 
-func (noReceipts) Parse(context.Context, [][]byte, []expenses.Category, expenses.Hint) (expenses.Draft, error) {
+func (noReceipts) Parse(context.Context, []expenses.Photo, []expenses.Category, expenses.Hint) (expenses.Draft, error) {
 	return expenses.Draft{}, expenses.ErrUnreadable
 }
 
@@ -55,7 +55,7 @@ func newExpenseBox(t *testing.T) (*Toolbox, *expenses.Service) {
 	}
 	service := expenses.NewService(ctx, expenses.Options{Store: store, Images: images, Parser: noReceipts{}, Location: time.UTC, Logger: quietLogger})
 	cash := ExpenseMoney{CurrencyOf: func(context.Context, string) string { return "JPY" }, Rates: fixedRates{}}
-	box, err := NewToolbox(ctx, quietLogger, ExpenseTools(service, cash, time.FixedZone("JST", 9*3600), quietLogger))
+	box, err := NewToolbox(ctx, quietLogger, ExpenseTools(service, nil, cash, time.FixedZone("JST", 9*3600), quietLogger))
 	if err != nil {
 		t.Fatal(err)
 	}

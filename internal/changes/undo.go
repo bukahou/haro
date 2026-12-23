@@ -12,15 +12,29 @@ import (
 // 撤不了时返回原因（ErrChanged、ErrUndone、ErrExpired、ErrPast……，见 Status.Reason），看不到这一条时 ErrNotFound。
 // 比较和写回在同一个事务里：同时撤两次只有一次成功。返回撤完以后的这次改动。
 func (l *Log) Undo(ctx context.Context, viewer Viewer, id string) (Change, error) {
-	return l.rewrite(ctx, viewer, id, false)
+	return l.rewrite(ctx, viewer, id, false, nil)
+}
+
+// Along 是撤销、找回时在同一个事务里跟着做的：那样东西连着的、自己没有改动记录的（账目来自的小票）。每一条都写回去以后调用，
+// 返回错误时整个不做。
+type Along func(ctx context.Context, tx *sql.Tx, change Change) error
+
+// UndoAlong 同 Undo，另外跟着做 along。
+func (l *Log) UndoAlong(ctx context.Context, viewer Viewer, id string, along Along) (Change, error) {
+	return l.rewrite(ctx, viewer, id, false, along)
+}
+
+// RedoAlong 同 Redo，另外跟着做 along。
+func (l *Log) RedoAlong(ctx context.Context, viewer Viewer, id string, along Along) (Change, error) {
+	return l.rewrite(ctx, viewer, id, true, along)
 }
 
 // Redo 把撤销了的一次改动再找回来（写回改后的样子），条件和撤销一样：撤销以后没再动过。没撤销过的返回 ErrNotUndone。
 func (l *Log) Redo(ctx context.Context, viewer Viewer, id string) (Change, error) {
-	return l.rewrite(ctx, viewer, id, true)
+	return l.rewrite(ctx, viewer, id, true, nil)
 }
 
-func (l *Log) rewrite(ctx context.Context, viewer Viewer, id string, redo bool) (Change, error) {
+func (l *Log) rewrite(ctx context.Context, viewer Viewer, id string, redo bool, along Along) (Change, error) {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Change{}, err
@@ -62,6 +76,11 @@ func (l *Log) rewrite(ctx context.Context, viewer Viewer, id string, redo bool) 
 			return Change{}, err
 		}
 		if err := subject.write(ctx, tx, item.ID, item.target(redo)); err != nil {
+			return Change{}, err
+		}
+	}
+	if along != nil {
+		if err := along(ctx, tx, change); err != nil {
 			return Change{}, err
 		}
 	}

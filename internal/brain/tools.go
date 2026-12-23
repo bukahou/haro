@@ -187,6 +187,12 @@ var (
 		"调用前说过的话不要再说一遍。它已经按需要联网核对过，这次不要再为画面里的东西另外去搜。\n\n"
 )
 
+// 画面直接交给前台看时的工具结果；专家没看成的，写明没有核对过。
+const (
+	frameTakenNote   = "已拿到摄像头当前画面，见下一条消息。"
+	expertFailedNote = "（本来有专门看图、会上网核对的，这次没来得及或者出错了：照画面说；型号、规格这类没核对过的，照实告诉主人还没核对。）"
+)
+
 // captureFailedNote 是拍失败时交给模型的工具结果：说明没拍成和原因（终端给的说明可以直接转述）。
 func captureFailedNote(err error) string {
 	return "没拍成：" + err.Error() + "。告诉主人现在看不到。"
@@ -230,9 +236,10 @@ func (s *Session) lookAtCamera(ctx context.Context, view cameraView, question st
 			return cameraLook{result: "没看成（被打断了）。"}
 		}
 		s.logger.Warn("看画面的专家出错：这次把画面直接交给前台模型", "err", err)
+		return cameraLook{frame: frame, result: frameTakenNote + expertFailedNote}
 	}
 	s.logger.Info("调用工具", "tool", lookAtCameraTool, "frame_bytes", len(frame))
-	return cameraLook{frame: frame, result: "已拿到摄像头当前画面，见下一条消息。"}
+	return cameraLook{frame: frame, result: frameTakenNote}
 }
 
 // examineFrame 把画面交给看画面的专家（子任务，经 EnterAgent 记进代理链）。
@@ -249,7 +256,7 @@ func (look cameraLook) frameMessages() []ChatMessage {
 	if look.report != nil || len(look.frame) == 0 {
 		return nil
 	}
-	return []ChatMessage{{Role: RoleUser, Text: directViewNote, Image: look.frame}}
+	return []ChatMessage{{Role: RoleUser, Text: directViewNote, Images: [][]byte{look.frame}}}
 }
 
 // speakDirectly 判断专家那句能不能直接当这一轮的回答：这一轮只调用了看画面、专家单独交出了要说的话。

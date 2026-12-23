@@ -64,7 +64,7 @@ func TestSessionHandsFreeTurn(t *testing.T) {
 	if done := braintest.Done(t, events); done.Status != realtimeproto.StatusCompleted {
 		t.Fatalf("response.done = %+v（事件 %v）", done, braintest.Types(events))
 	}
-	if model.lastInput.Text != "我旁边有什么？" || model.lastInput.Image != nil { // 画面按需（look_at_camera）
+	if model.lastInput.Text != "我旁边有什么？" || model.lastInput.Images != nil { // 画面按需（look_at_camera）
 		t.Errorf("模型收到 %+v", model.lastInput)
 	}
 

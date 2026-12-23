@@ -88,20 +88,20 @@ async function pass(seconds: number) {
     const due = waiting.filter((timer) => timer.at <= clock);
     waiting = waiting.filter((timer) => timer.at > clock);
     due.forEach((timer) => timer.run());
-    if (due.length) await new Promise((resolve) => realSetTimeout(resolve, 30));
+    if (due.length) await new Promise((resolve) => realSetTimeout(resolve, 80)); // 机器忙的时候也要够
   }
 }
 
 test("平常：收下、答完，画面上换成服务端存的", async () => {
   onMessage = answer;
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   assert.equal(live(), null);
   assert.equal(turns().length, 1);
 });
 
 test("还没说收下就断了，其实收到了：先说正在查、不给重发，答完自己换上", async () => {
   onMessage = cut;
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   assert.deepEqual(shown(), { kind: "unsure", canResend: false });
   await pass(5);
   assert.deepEqual(shown(), { kind: "unsure", canResend: false });
@@ -114,7 +114,7 @@ test("还没说收下就断了，其实收到了：先说正在查、不给重�
 
 test("还没说收下就断了，真没收到：查过两次都没有才给重发，重发一次就答", async () => {
   onMessage = cut;
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   await pass(10);
   assert.deepEqual(shown(), { kind: "unsure", canResend: true });
   onMessage = answer;
@@ -126,7 +126,7 @@ test("还没说收下就断了，真没收到：查过两次都没有才给重�
 
 test("答得慢，给了重发以后才存好：点重发先再查一遍，不再发", async () => {
   onMessage = cut;
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   await pass(10);
   stored = [turnOf(1, said)];
   await useChat.getState().retry(conversationId);
@@ -136,7 +136,7 @@ test("答得慢，给了重发以后才存好：点重发先再查一遍，不�
 
 test("还在答的时候点了重发：服务端说上一句还在答，接着等它，不当成没发出去", async () => {
   onMessage = cut;
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   await pass(10);
   onMessage = busy;
   await useChat.getState().retry(conversationId);
@@ -151,7 +151,7 @@ test("还在答的时候点了重发：服务端说上一句还在答，接着�
 test("没网时查不成，不算查过；有网了再查", async () => {
   onMessage = cut;
   offline = true;
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   await pass(30);
   assert.deepEqual(shown(), { kind: "unsure", canResend: false });
   offline = false;
@@ -159,15 +159,16 @@ test("没网时查不成，不算查过；有网了再查", async () => {
   assert.deepEqual(shown(), { kind: "unsure", canResend: true });
 });
 
-test("服务端明说不收：马上可以重发", async () => {
+test("服务端明说不收：放回输入框，写明原因，画面上不留那一句", async () => {
   onMessage = busy;
-  await useChat.getState().send(conversationId, said, null);
-  assert.deepEqual(shown(), { kind: "problem", canResend: true });
+  await useChat.getState().send(conversationId, said);
+  assert.equal(live(), null);
+  assert.deepEqual(useChat.getState().threads[conversationId].returned, { text: said, message: "上一句还在答", code: "conflict" });
 });
 
 test("网关回的错误页：不知道服务端收到没有，先查", async () => {
   onMessage = (response) => void response.writeHead(502, { "Content-Type": "text/html" }).end("<h1>Bad gateway</h1>");
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   assert.deepEqual(shown(), { kind: "unsure", canResend: false });
 });
 
@@ -177,7 +178,7 @@ test("收下以后断了：照旧等它答完，不给重发", async () => {
     response.write(`data: ${JSON.stringify({ type: "started", turn_id: "t1" })}\n\n`);
     setImmediate(() => setImmediate(() => response.destroy()));
   };
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   await pass(15);
   assert.deepEqual(shown(), { kind: "cut", canResend: false });
   stored = [turnOf(1, said)];
@@ -202,7 +203,7 @@ const open = (...held: Turn[]) => {
 
 test("改动的卡片：读记录、收事件流时都有，重复的事件不出两张；答完以后，前面说同一样东西的卡片也换成现在的样子", async () => {
   await open(turnOf(1, "记一条", [changeBlock("c1", "current")]));
-  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=sources"); // 要办的卡片、出处要另外写明才给
+  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt"); // 要办的卡片、出处要另外写明才给
   const before = useChanges.getState().touched;
   let duringStream: string[] = [];
   onMessage = (response) => {
@@ -211,10 +212,10 @@ test("改动的卡片：读记录、收事件流时都有，重复的事件不�
     stream(response, [{ type: "tool_started", call_id: "k", label: "改日程" }, change, change, { type: "以后加的事件" }, { type: "done", status: "completed" }]);
   };
   const stop = useChat.subscribe(() => (duringStream = live()?.blocks.map((block) => block.type) ?? duringStream));
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   stop();
   assert.deepEqual(duringStream, ["tool", "change"]);
-  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=sources&blocks=thinking"]); // 流里另认「正在想」
+  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt&blocks=thinking"]); // 流里另认「正在想」
   assert.ok(useChanges.getState().touched > before); // 开着的日历、账目那几页据此重新读
   assert.equal(live(), null);
   assert.deepEqual(turns().map((turn) => turn.reply[0].change?.change_id), ["c1", "c2"]);
@@ -232,7 +233,7 @@ test("点了确认：那张卡片在往前翻出来的一页里，也重新取",
   const before = overviews;
   await useChat.getState().decide(conversationId, "act_1", true);
   await new Promise((resolve) => realSetTimeout(resolve, 20));
-  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=sources&blocks=thinking"], true]); // 「等你处理」少了一件
+  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt&blocks=thinking"], true]); // 「等你处理」少了一件
   assert.deepEqual(Object.keys(useChat.getState().decided).filter((key) => key.startsWith(conversationId)), [cardKey(conversationId, "act_1")]);
   assert.equal(shownCard()?.state, "confirmed");
   assert.equal(live(), null);
@@ -241,14 +242,14 @@ test("点了确认：那张卡片在往前翻出来的一页里，也重新取",
 
 test("回答里出了要确认的卡片：侧栏上「等你处理」的数重新读；平常的一轮不读", async () => {
   onMessage = answer;
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   await new Promise((resolve) => realSetTimeout(resolve, 20));
   assert.equal(overviews, 0);
   onMessage = (response) => {
     stored = [...stored, turnOf(2, said, [cardBlock("open")])];
     stream(response, [{ type: "confirmation", confirmation: cardOf("open") }, { type: "done", status: "completed" }]);
   };
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   await new Promise((resolve) => realSetTimeout(resolve, 20));
   assert.equal(overviews, 1);
 });
@@ -304,7 +305,7 @@ test("别处正在答：读记录时知道；断了以后服务端说还在答�
   await useChat.getState().catchUp(conversationId);
   assert.equal(useChat.getState().threads[conversationId].answering, true);
   onMessage = cut;
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   await pass(20);
   assert.deepEqual(shown(), { kind: "unsure", canResend: false });
   answering = false;
@@ -319,13 +320,13 @@ test("停下了：记录里写着没说完的，这边不再写一遍；出错�
     stored = [{ ...turnOf(1, said), ending: "stopped", ending_note: "停下了，没有说完" }];
     stream(response, [{ type: "done", status: "cancelled" }]);
   };
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   assert.equal(live(), null);
   onMessage = (response) => {
     stored = [...stored, { ...turnOf(2, said), ending: "failed", ending_note: "出错了，没有答完" }];
     stream(response, [{ type: "failed", code: "以后加的错误码", message: "模型拒绝了" }]);
   };
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   assert.deepEqual([live()?.failure, live()?.storedSeq], [{ kind: "problem", message: "模型拒绝了", code: "以后加的错误码" }, 2]);
 });
 
@@ -361,7 +362,7 @@ const openStream = (response: ServerResponse, accept = true) => {
   else response.flushHeaders();
   return { write, cut: () => response.destroy() };
 };
-const soon = () => new Promise((resolve) => realSetTimeout(resolve, 30));
+const soon = () => new Promise((resolve) => realSetTimeout(resolve, 80)); // 机器忙的时候也要够
 
 test("重新回答：服务端收下以后才拿掉原来的，新的慢慢出来，答完换上，不多一轮；连点只发一次", async () => {
   await open(firstAnswer());
@@ -385,7 +386,7 @@ test("重新回答：服务端收下以后才拿掉原来的，新的慢慢出�
   stored = [newAnswer()];
   stream?.write({ type: "done", status: "completed", turn_changed: true });
   assert.deepEqual(await Promise.all([first, second]), [false, false]);
-  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=sources&blocks=thinking"]);
+  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt&blocks=thinking"]);
   assert.deepEqual([live(), replies()], [null, ["新的"]]);
 });
 
@@ -492,7 +493,7 @@ test("说一句也一样：答完了、读记录那一下没网，读到了再�
     offline = true;
     answer(response);
   };
-  await useChat.getState().send(conversationId, said, null);
+  await useChat.getState().send(conversationId, said);
   assert.equal(live()?.blocks.length, 1);
   offline = false;
   await pass(5);
@@ -542,10 +543,10 @@ test("先发出去的那次读后到：不把换好的回答盖回旧的", async
   assert.deepEqual([replies(), useChat.getState().threads[conversationId].answering], [["新的"], false]);
 });
 
-test("有一句还没发出去时不给重新回答：点了会把那句丢掉；少了这些字段的旧服务端照样认", async () => {
+test("有一句不知道发没发出去时不给重新回答：点了会把那句丢掉；少了这些字段的旧服务端照样认", async () => {
   await open(turnOf(1, "以前的"));
-  onMessage = busy;
-  await useChat.getState().send(conversationId, said, null);
+  onMessage = cut;
+  await useChat.getState().send(conversationId, said);
   assert.equal(canRevise(live()), false);
   assert.equal(canRevise(null), true);
   assert.equal(answerMark(turnOf(1, "x")), "/0");
@@ -561,9 +562,9 @@ test("接着一个调查问：带上是哪个调查；没发出去、重发的�
     bodies.push(JSON.parse(body));
     onMessage(response, "");
   });
-  await useChat.getState().send(conversationId, said, null, { research });
+  await useChat.getState().send(conversationId, said, { research });
   onMessage = answer;
-  await useChat.getState().retry(conversationId);
-  await useChat.getState().send(conversationId, said, null);
-  assert.deepEqual(bodies, [{ text: said, attachment: null, research_task_id: 7 }, { text: said, attachment: null, research_task_id: 7 }, { text: said, attachment: null }]);
+  await useChat.getState().send(conversationId, said, { research: useChat.getState().threads[conversationId].following }); // 接着的调查也放回输入框上面
+  await useChat.getState().send(conversationId, said);
+  assert.deepEqual(bodies, [{ text: said, research_task_id: 7 }, { text: said, research_task_id: 7 }, { text: said }]);
 });
