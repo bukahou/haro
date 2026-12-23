@@ -31,7 +31,7 @@ var removalCases = map[string]func(t *testing.T, owner context.Context, kit tool
 		return map[string]any{"id": dig(expense, "expense", "id")}
 	},
 	tools.DeleteTodosTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
-		todo := mustCall(t, owner, kit, tools.AddTodoTool, map[string]any{"title": "交电费", "due": "2099-01-01"})
+		todo := mustCall(t, owner, kit, tools.AddTodoTool, map[string]any{"title": "交电费", "another": true, "due": "2099-01-01"})
 		return map[string]any{"ids": []any{dig(todo, "todo", "id")}}
 	},
 	tools.UndoChangeTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any { // 撤销一次新增 = 删掉它
@@ -184,7 +184,7 @@ func TestTickingManyAsksAfterOutsideContent(t *testing.T) {
 	owner := speaking(t, "主人")
 	var ids []any
 	for range 12 {
-		todo := mustCall(t, owner, kit, tools.AddTodoTool, map[string]any{"title": "交电费", "due": "2099-01-01", "rrule": "FREQ=YEARLY"})
+		todo := mustCall(t, owner, kit, tools.AddTodoTool, map[string]any{"title": "交电费", "another": true, "due": "2099-01-01", "rrule": "FREQ=YEARLY"})
 		ids = append(ids, dig(todo, "todo", "id"))
 	}
 	tick := func(guard *brain.TurnGuard, undo bool, ids ...any) error {

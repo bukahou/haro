@@ -103,6 +103,43 @@ func TestTodoTools(t *testing.T) {
 	}
 }
 
+// 没办的里已经有同名的：先不记，把那件交回去让模型选改那件还是另记；写明是另一件的才记。办完了的、别人的不算。
+func TestAddTodoPointsAtTheSameTitle(t *testing.T) {
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, jstZone)
+	box, service := newTodoBox(t, func() time.Time { return now })
+	add := func(arguments map[string]any) error {
+		_, err := callJSONWith[todoOutput](t, ownerTurn(), box, AddTodoTool, arguments)
+		return err
+	}
+	for _, input := range []struct{ person, title string }{{"主人", "交电费"}, {"别人", "买菜"}} {
+		if _, err := service.Add(t.Context(), input.person, todos.Input{Title: input.title, Due: todos.OnDate(now)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := add(map[string]any{"title": " 交电费 ", "due": "2026-12-28"})
+	if !errors.Is(err, brain.ErrInvalidArguments) || !strings.Contains(err.Error(), "编号 1") || !strings.Contains(err.Error(), "2026-12-23") {
+		t.Errorf("同名的应交回原来那件：%v", err)
+	}
+	if err := add(map[string]any{"title": "买菜"}); err != nil {
+		t.Errorf("别人的不算：%v", err)
+	}
+	if err := add(map[string]any{"title": "交电费", "another": true}); err != nil {
+		t.Errorf("写明是另一件：%v", err)
+	}
+	open, err := service.Open(t.Context(), "主人")
+	if err != nil || len(open) != 3 {
+		t.Fatalf("应有三件：%+v %v", open, err)
+	}
+	for _, todo := range open {
+		if _, err := service.Complete(t.Context(), "主人", todo.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := add(map[string]any{"title": "交电费"}); err != nil {
+		t.Errorf("办完了的不算：%v", err)
+	}
+}
+
 // 参数不对、编号没有的都叫模型改参数重调；太多件时写明还有。
 func TestTodoToolsRejectBadArguments(t *testing.T) {
 	now := time.Date(2026, 12, 23, 10, 0, 0, 0, jstZone)
@@ -184,7 +221,7 @@ func TestTodoChangesAreDescribedWhenAsked(t *testing.T) {
 // 会不会自己提醒、什么时候写在加的说明里，钟点照配置：关掉催的时候不说；一早就到期、晚上才记下的赶不上也写明。
 func TestAddTodoSaysWhetherItNags(t *testing.T) {
 	for want, clocks := range map[string][]time.Duration{
-		"到期那天 07:30、12:00、21:00 还没办，你会自己提醒他（07:30 或更早到期的，前一天 21:00 先说），不用再定提醒；前一天 21:00 以后才记下、第二天 07:30 或更早就到期的赶不上": {
+		"到期那天 07:30、12:00、21:00 还没办，你会自己提醒他（07:30 或更早到期的，前一天 21:00 先说），不用再定提醒；到期以前赶不上下一次的（现在已经过了 21:00，当晚或第二天 07:30 以前就到期），问他要不要另定一个提醒": {
 			7*time.Hour + 30*time.Minute, 12 * time.Hour, 21 * time.Hour},
 		"": nil,
 	} {
