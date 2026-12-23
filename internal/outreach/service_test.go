@@ -17,6 +17,7 @@ import (
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/realtimeproto"
+	"github.com/bukahou/haro/internal/reminders"
 )
 
 var silent = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -362,4 +363,65 @@ func (f *flakyConversations) PutOutreach(ctx context.Context, person string, mes
 		return errors.New("database or disk is full (13)")
 	}
 	return f.ConversationBook.PutOutreach(ctx, person, message)
+}
+
+// 提醒的调度、决定的那一处、对话库连在一起：终端一直不在线，过了半小时主对话里一条；写好以后、调度还没记下就重启，也还是一条；
+// 之后照旧在他下次开口时告诉他。
+func TestSchedulerAndConversationSurviveRestarts(t *testing.T) {
+	path, notes := filepath.Join(t.TempDir(), "conversations.db"), filepath.Join(t.TempDir(), "notes.db")
+	run := func(at time.Time, use func(h *home, s *reminders.Scheduler)) {
+		h := newHome(t, path)
+		h.now.Store(at.Unix())
+		store, err := reminders.OpenSQLite(t.Context(), notes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := reminders.NewScheduler(store, h.reach, reminders.SchedulerOptions{Location: time.UTC, Retry: 10 * time.Millisecond,
+			Now: func() time.Time { return time.Unix(h.now.Load(), 0) }}, silent)
+		s.UseMissedPoster(h.reach)
+		ctx, stop := context.WithCancel(t.Context())
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); s.Run(ctx) }()
+		use(h, s)
+		h.close()
+		stop()
+		<-stopped
+		_ = store.Close()
+	}
+	one := func(h *home) {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if list, turns := h.messages(); len(list) == 1 && turns == 1 {
+				break
+			}
+			if time.Now().After(deadline) {
+				list, turns := h.messages()
+				t.Fatalf("应恰好一条：%+v %d 轮", list, turns)
+			}
+		}
+		time.Sleep(100 * time.Millisecond) // 再给它几次机会
+		if list, turns := h.messages(); len(list) != 1 || turns != 1 || list[0].Seen() {
+			t.Fatalf("多出来了：%+v %d 轮", list, turns)
+		}
+	}
+	run(noon, func(h *home, s *reminders.Scheduler) {
+		if _, err := s.Set(t.Context(), "主人", reminders.Request{Text: "该吃药了。", After: time.Minute}); err != nil {
+			t.Fatal(err)
+		}
+		h.now.Store(noon.Add(2 * time.Minute).Unix())
+		s.Poke()
+		time.Sleep(50 * time.Millisecond)
+		if list, _ := h.messages(); len(list) != 0 {
+			t.Errorf("还会补说的：%+v", list)
+		}
+		h.now.Store(noon.Add(32 * time.Minute).Unix())
+		s.Poke()
+		one(h)
+	})
+	run(noon.Add(time.Hour), func(h *home, s *reminders.Scheduler) {
+		one(h)
+		if brief := s.Brief("主人"); len(brief.Lines) != 1 {
+			t.Errorf("他下次开口时还要告诉他：%v", brief.Lines)
+		}
+	})
 }

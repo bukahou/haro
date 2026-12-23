@@ -238,3 +238,81 @@ func (q *smallQueue) Announce(a brain.Announcement) bool {
 	q.used++
 	return q.fakeAnnouncer.Announce(a)
 }
+
+// fakePoster 记下交来放进主对话的；closed 时放不了。结果由测试调 Done 给。
+type fakePoster struct {
+	closed bool
+	got    []brain.Announcement
+}
+
+func (p *fakePoster) PostMissed(a brain.Announcement, _ time.Time) bool {
+	if p.closed {
+		return false
+	}
+	p.got = append(p.got, a)
+	return true
+}
+
+func (p *fakePoster) taken() []brain.Announcement {
+	got := p.got
+	p.got = nil
+	return got
+}
+
+// 过了半小时还没说成的提醒、催，各放进主对话一次：放不了、没放成的之后再放，放好了的不反复放；重启以后还没告诉主人的提醒再交一次（同一个编号）。
+func TestMissedOnesArePostedOnce(t *testing.T) {
+	s, announcer, now, nags := newNagging(t, "主人")
+	s.retry = 10 * time.Millisecond
+	poster := &fakePoster{closed: true}
+	s.UseMissedPoster(poster)
+	announcer.online = false
+	if _, err := s.Set(t.Context(), "主人", Request{Text: "该吃药了", After: 2 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	pass := func() []brain.Announcement {
+		s.handleDue(t.Context())
+		s.handleNags(t.Context())
+		return poster.taken()
+	}
+	now.advance(2 * time.Hour)
+	if got := pass(); len(got) != 0 {
+		t.Fatalf("还能补说的不放：%+v", got)
+	}
+	now.advance(31 * time.Minute)
+	if got := pass(); len(got) != 0 || s.handleNags(t.Context()) != s.retry {
+		t.Error("还放不了的，过一会儿再放")
+	}
+	poster.closed = false
+	first := pass()
+	if len(first) != 2 || first[0].Outreach.Kind != "reminder" || first[1].Outreach.Kind != "todo" {
+		t.Fatalf("应各放一次：%+v", first)
+	}
+	if again := pass(); len(again) != 0 {
+		t.Errorf("结果出来之前又放了：%+v", again)
+	}
+	first[0].Done(brain.AnnouncementDropped)
+	first[1].Done(brain.AnnouncementDropped)
+	second := pass()
+	if len(second) != 2 || second[0].Outreach.ID != first[0].Outreach.ID {
+		t.Fatalf("没放成的再放，编号不变：%+v", second)
+	}
+	second[0].Done(brain.AnnouncementPosted)
+	second[1].Done(brain.AnnouncementPosted)
+	if again := pass(); len(again) != 0 || len(nags.recorded) != 1 {
+		t.Errorf("放好了的又放了：%+v，记下 %v", again, nags.recorded)
+	}
+	restarted := NewScheduler(s.store, announcer, SchedulerOptions{Location: jst, Now: now.Now}, s.logger)
+	restarted.UseMissedPoster(poster)
+	restarted.handleDue(t.Context())
+	if got := poster.taken(); len(got) != 1 || got[0].Outreach.ID != first[0].Outreach.ID {
+		t.Errorf("重启以后：%+v", got)
+	}
+	if missed := s.Brief("主人"); len(missed.Lines) != 1 {
+		t.Errorf("照旧在他下次开口时告诉他：%v", missed.Lines)
+	} else {
+		missed.Delivered()
+	}
+	if got := pass(); len(got) != 0 || len(s.posted) != 0 {
+		t.Errorf("告诉过了的：%+v %v", got, s.posted)
+	}
+}

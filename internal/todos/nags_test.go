@@ -2,6 +2,7 @@ package todos
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -423,4 +424,62 @@ func TestNagsGoThroughTheScheduler(t *testing.T) {
 		t.Errorf("都办完了还说 %+v（%v）", line, err)
 	}
 	announcement.Done(brain.AnnouncementMoot)
+}
+
+// quietOf 是各人自己的安静时段（quiethours.Book）。
+type quietOf map[string]quiethours.Hours
+
+func (q quietOf) Of(person string) quiethours.Hours { return q[person] }
+
+func (q quietOf) Every() []quiethours.Hours { return slices.Collect(maps.Values(q)) }
+
+// 几点催按各家自己的安静时段：晚睡的那家推到他的安静时段结束，别家照旧；过了半小时没催成的单独给，记下催过了就没有了。
+func TestNagsFollowEachHomesQuietHours(t *testing.T) {
+	late := quiethours.Hours{Start: 2 * time.Hour, End: 11 * time.Hour, Location: tokyo}
+	s, now := newTodos(t, time.Date(2026, 12, 22, 12, 0, 0, 0, tokyo), func(o *Options) {
+		o.Location, o.NagTimes, o.Quiet = tokyo, []time.Duration{9 * time.Hour, 20 * time.Hour}, quietOf{"主人": {}, "夜猫子": late}
+	})
+	for _, person := range []string{"主人", "夜猫子"} {
+		if _, err := s.Add(t.Context(), person, Input{Title: "交电费", Due: OnDate(time.Date(2026, 12, 23, 0, 0, 0, 0, tokyo))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	people := func(list []reminders.Nag, err error) []string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, nag := range list {
+			names = append(names, nag.Person)
+		}
+		return names
+	}
+	for _, c := range []struct {
+		hour, minute int
+		due, missed  []string
+		next         string
+	}{
+		{9, 0, []string{"主人"}, nil, "11:00"},
+		{9, 31, nil, []string{"主人"}, "11:00"},
+		{11, 0, []string{"夜猫子"}, []string{"主人"}, "20:00"},
+	} {
+		now.at = time.Date(2026, 12, 23, c.hour, c.minute, 0, 0, tokyo)
+		due, missed := people(s.DueNags(t.Context(), now.at)), people(s.MissedNags(t.Context(), now.at))
+		next, _ := s.NextNag(now.at)
+		if !slices.Equal(due, c.due) || !slices.Equal(missed, c.missed) || next.In(tokyo).Format("15:04") != c.next {
+			t.Errorf("%02d:%02d：该催 %v，没催成 %v，下一次 %s", c.hour, c.minute, due, missed, next.In(tokyo).Format("15:04"))
+		}
+	}
+	missed, _ := s.MissedNags(t.Context(), now.at)
+	line, err := s.NagLine(t.Context(), missed[0])
+	if err != nil || line.TargetID != "1" {
+		t.Errorf("只有一件时带上是哪一件：%+v %v", line, err)
+	}
+	if err := s.NagSpoken(t.Context(), missed[0], now.at); err != nil {
+		t.Fatal(err)
+	}
+	if again := people(s.MissedNags(t.Context(), now.at)); len(again) != 0 {
+		t.Errorf("记下以后还给：%v", again)
+	}
 }

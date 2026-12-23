@@ -1,0 +1,204 @@
+package appserver
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/outreach"
+)
+
+// reachedOut 往两个人的主对话里各放几条「haro 找你」：主人的是提醒、催（只有一件）、调查，夹着平常的一轮。
+func reachedOut(t *testing.T, f fixture, member string) {
+	t.Helper()
+	todo := outreach.TodoMessage(time.Unix(1_800_000_000, 0))
+	todo.Target.ID = "5"
+	turn := func(seq int, message *brain.Outreach, text string) brain.ConversationTurn {
+		return brain.ConversationTurn{Seq: seq, At: time.Unix(1_800_000_000+int64(seq), 0), Outreach: message, Ending: brain.EndingCompleted,
+			Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "附注", Synthetic: true}, {Role: brain.RoleAssistant, Text: "[温柔]" + text}}}
+	}
+	talk := brain.ConversationTurn{Seq: 3, At: time.Unix(1_800_000_003, 0), Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "早"}, {Role: brain.RoleAssistant, Text: "早"}}}
+	for person, turns := range map[string][]brain.ConversationTurn{
+		"主人": {turn(1, outreach.ReminderMessage("ev1", 0, time.Unix(1_800_000_000, 0)), "该吃药了。"), turn(2, todo, "今天要办一件事：交电费。"), talk,
+			turn(4, outreach.ResearchMessage(7), "调查查完了。")},
+		member: {turn(1, outreach.ResearchMessage(8), "别人的。")},
+	} {
+		if err := f.conversations.SaveConversation(brain.ConversationRecord{Person: person, History: turns, TurnCount: len(turns), UpdatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// 主对话里的块要写明认得才给，不写的和以前一样只有文字；清单新的在前、能翻、能只要没看过的；看过以后个数跟着变；别人的看不到、标不了。
+func TestOutreachMessages(t *testing.T) {
+	f := newChatFixture(t)
+	other := f.member(t, "客人")
+	people, err := f.store.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := people[len(people)-1].OwnerPerson
+	if member == "主人" {
+		member = people[0].OwnerPerson
+	}
+	reachedOut(t, f, member)
+	get := func(token, path string) map[string]any {
+		t.Helper()
+		status, body := f.call(t, "GET", path, token, "", "Accept-Language", "zh")
+		if status != 200 {
+			t.Fatalf("%s：%d %v", path, status, body)
+		}
+		return body
+	}
+	owner := f.adminKey.AccessToken
+	blocks := func(path string) string {
+		var out []string
+		for _, turn := range get(owner, path)["turns"].([]any) {
+			for _, block := range turn.(map[string]any)["reply"].([]any) {
+				block := block.(map[string]any)
+				line := fmt.Sprint(block["type"])
+				if shown, ok := block["outreach"].(map[string]any); ok {
+					target := shown["target"].(map[string]any)
+					line += fmt.Sprintf("(%v %v %v %v %v)", shown["kind_label"], target["event_id"], target["todo_id"], target["research_task_id"], shown["seen"])
+				}
+				out = append(out, line)
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	if got := blocks("/api/v1/conversations/voice/turns"); got != "text text text text" {
+		t.Errorf("没写明认得的：%s", got)
+	}
+	if got := blocks("/api/v1/conversations/voice/turns?blocks=outreach"); got != "outreach(提醒 ev1 <nil> <nil> false) text outreach(要办的 <nil> 5 <nil> false) text text outreach(调查查完了 <nil> <nil> 7 false) text" {
+		t.Errorf("写明认得的：%s", got)
+	}
+	ids := func(body map[string]any) string {
+		var out []string
+		for _, item := range body["items"].([]any) {
+			item := item.(map[string]any)
+			out = append(out, fmt.Sprintf("%v:%v", item["seq"], item["text"]))
+		}
+		return strings.Join(out, " ")
+	}
+	if got := ids(get(owner, "/api/v1/outreach")); got != "4:调查查完了。 2:今天要办一件事：交电费。 1:该吃药了。" {
+		t.Errorf("清单：%s", got)
+	}
+	if got := ids(get(owner, "/api/v1/outreach?before=4")); got != "2:今天要办一件事：交电费。 1:该吃药了。" {
+		t.Errorf("往前翻：%s", got)
+	}
+	if status, body := f.call(t, "POST", "/api/v1/outreach/seen", owner, `{"outreach_ids":["research-7","research-8","没有的"]}`); status != 200 || body["unseen"] != 2.0 {
+		t.Errorf("看过：%d %v", status, body)
+	}
+	if got := ids(get(owner, "/api/v1/outreach?unseen=true")); got != "2:今天要办一件事：交电费。 1:该吃药了。" {
+		t.Errorf("没看过的：%s", got)
+	}
+	if unseen := get(owner, "/api/v1/me/overview")["outreach"].(map[string]any)["unseen"]; unseen != 2.0 {
+		t.Errorf("概览：%v", unseen)
+	}
+	if got, unseen := ids(get(other, "/api/v1/outreach")), get(other, "/api/v1/me/overview")["outreach"].(map[string]any)["unseen"]; got != "1:别人的。" || unseen != 1.0 {
+		t.Errorf("别人的不受影响：%s %v", got, unseen)
+	}
+	if status, _ := f.call(t, "POST", "/api/v1/outreach/seen", owner, `{"outreach_ids":[]}`); status != 400 {
+		t.Errorf("空的：%d", status)
+	}
+}
+
+// 怎么找他：名字、可选项、默认都由服务端给；只改交来的几项；写错的指到那一项；两个账号互不影响；要办的几点催跟着安静时段变，
+// client-config 里的照旧是服务端的默认。
+func TestOutreachSettings(t *testing.T) {
+	f := newChangesFixture(t, false)
+	owner, member := f.adminKey.AccessToken, f.member(t, "客人")
+	const path = "/api/v1/me/outreach-settings"
+	brief := func(body map[string]any) string {
+		quiet := body["quiet_hours"].(map[string]any)
+		out := []string{fmt.Sprintf("%v %v %v", quiet["enabled"], quiet["label"], quiet["is_default"])}
+		for _, kind := range body["kinds"].([]any) {
+			kind := kind.(map[string]any)
+			if len(kind["options"].([]any)) != 3 || kind["note"] == "" {
+				t.Errorf("可选项、说明：%v", kind)
+			}
+			out = append(out, fmt.Sprintf("%v=%v/%v", kind["label"], kind["route"], kind["is_default"]))
+		}
+		return strings.Join(out, " ")
+	}
+	call := func(token, method, body string) (int, map[string]any) {
+		t.Helper()
+		return f.call(t, method, path, token, body, "Accept-Language", "zh")
+	}
+	const untouched = "true 23:00–07:00 true 提醒=speak/true 要办的=speak/true 调查查完了=chime/true"
+	if status, body := call(owner, "GET", ""); status != 200 || brief(body) != untouched {
+		t.Fatalf("没定过：%d %v", status, brief(body))
+	}
+	if status, body := call(owner, "PATCH", `{"quiet_hours":{"end":"10:00"},"kinds":[{"kind":"research","route":"speak"}]}`); status != 200 ||
+		brief(body) != "true 23:00–10:00 false 提醒=speak/true 要办的=speak/true 调查查完了=speak/false" || !strings.Contains(fmt.Sprint(body["todo_nag_note"]), "10:00、20:00") {
+		t.Errorf("改了以后：%d %v %v", status, brief(body), body["todo_nag_note"])
+	}
+	if _, body := call(member, "GET", ""); brief(body) != untouched || !strings.Contains(fmt.Sprint(body["todo_nag_note"]), "09:00、20:00") {
+		t.Errorf("别的账号：%v %v", brief(body), body["todo_nag_note"])
+	}
+	if _, config := f.call(t, "GET", "/api/v1/client-config", owner, ""); fmt.Sprint(config["todos"].(map[string]any)["nag_times"]) != "[09:00 20:00]" {
+		t.Errorf("client-config 说的是服务端的默认：%v", config["todos"])
+	}
+	if _, body := call(owner, "PATCH", `{"quiet_hours":{"enabled":false}}`); !strings.HasPrefix(brief(body), "false 没有安静时段 false") || body["quiet_hours"].(map[string]any)["end"] != "10:00" {
+		t.Errorf("关掉：%v", body["quiet_hours"])
+	}
+	if _, body := call(owner, "PATCH", `{"quiet_hours":{"use_default":true},"kinds":[{"kind":"research","use_default":true}]}`); brief(body) != untouched {
+		t.Errorf("回到默认：%v", brief(body))
+	}
+	for body, pointer := range map[string]string{
+		`{"quiet_hours":{"start":"8:00"}}`:                                     "#/quiet_hours/start",
+		`{"quiet_hours":{"start":"08:00","end":"08:00"}}`:                      "#/quiet_hours/end",
+		`{"quiet_hours":{"use_default":true,"enabled":true}}`:                  "#/quiet_hours/use_default",
+		`{"kinds":[{"kind":"todo","route":"app"},{"kind":"x","route":"app"}]}`: "#/kinds/1/kind",
+		`{"kinds":[{"kind":"todo","route":"shout"}]}`:                          "#/kinds/0/route",
+		`{"kinds":[{"kind":"todo"}]}`:                                          "#/kinds/0/route",
+	} {
+		status, problem := call(owner, "PATCH", body)
+		if data, _ := json.Marshal(problem["errors"]); status != 400 || !strings.Contains(string(data), `"`+pointer+`"`) {
+			t.Errorf("%s：%d %s", body, status, data)
+		}
+	}
+	if _, body := call(owner, "GET", ""); brief(body) != untouched {
+		t.Errorf("写错的一项都不生效：%v", brief(body))
+	}
+}
+
+// 会发出去的几类、几条路、去哪都在契约的清单里，每种语言都写好了名字。
+func TestOutreachValuesMatchTheContract(t *testing.T) {
+	spec, err := appapi.GetSwagger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	screens := spec.Components.Schemas["OutreachTarget"].Value.Properties["screen"].Value
+	for name, c := range map[string][2]string{
+		"kind":   {mustJSON(spec.Components.Schemas["OutreachKind"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Kinds())},
+		"route":  {mustJSON(spec.Components.Schemas["OutreachRoute"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Routes)},
+		"screen": {mustJSON(screens.Extensions["x-extensible-enum"]), mustJSON(outreach.Screens)},
+	} {
+		if c[0] != c[1] {
+			t.Errorf("%s：契约 %s，服务端 %s", name, c[0], c[1])
+		}
+	}
+	for language, said := range texts.Languages {
+		for _, kind := range outreach.Kinds() {
+			for _, key := range []string{"outreach.kind." + string(kind), "outreach.note." + string(kind)} {
+				if said[key] == "" {
+					t.Errorf("%s 缺 %s", language, key)
+				}
+			}
+		}
+		for _, route := range outreach.Routes {
+			if said["outreach.route."+string(route)] == "" {
+				t.Errorf("%s 缺 %s", language, route)
+			}
+		}
+	}
+}

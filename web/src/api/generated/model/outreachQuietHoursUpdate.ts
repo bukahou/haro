@@ -24,7 +24,7 @@
  */
 
 export interface OutreachQuietHoursUpdate {
-  /** false = 关掉。只写 true 就照原来的几点打开 */
+  /** false = 关掉。只写 true 就照原来的几点打开；只写了几点（start、end）也算打开 */
   enabled?: boolean;
   /** @pattern ^([01][0-9]|2[0-3]):[0-5][0-9]$ */
   start?: string;

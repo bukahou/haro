@@ -4787,7 +4787,7 @@ components:
       properties:
         enabled:
           type: boolean
-          description: false = 关掉。只写 true 就照原来的几点打开
+          description: false = 关掉。只写 true 就照原来的几点打开；只写了几点（start、end）也算打开
         start:
           type: string
           pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
