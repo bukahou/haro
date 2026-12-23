@@ -148,7 +148,7 @@ func TestStatement(t *testing.T) {
 		t.Errorf("到钟点再看：睡 %v", sleep)
 	}
 	h.expect()
-	statement := "11月小结：一共 121200 日元，5 笔。比前一个月多 118200 日元。\n花得最多的：住房 80000 日元、购物 23400 日元、餐饮 12000 日元。\n最大的一笔：11月30日，房租，80000 日元。\n固定支出 80000 日元，占 66%。"
+	statement := "11月小结：一共 121,200 日元，5 笔。比前一个月多 118,200 日元。\n花得最多的：住房 80,000 日元、购物 23,400 日元、餐饮 12,000 日元。\n最大的一笔：11月30日，房租，80,000 日元。\n固定支出 80,000 日元，占 66%。"
 	h.goTo(on(12, 1, 7))
 	h.goTo(on(12, 1, 9))
 	h.open()
@@ -208,7 +208,7 @@ func TestOverspendingIsToldOnce(t *testing.T) {
 	if count("餐饮") != 1 || count("食品杂货") != 1 || count("这个月") != 1 {
 		t.Errorf("各说一次：%q", told)
 	}
-	if !strings.Contains(told[0], "最大的几笔：饭店 2400 日元、饭店 2400 日元、饭店 2400 日元。") {
+	if !strings.Contains(told[0], "最大的几笔：饭店 2,400 日元、饭店 2,400 日元、饭店 2,400 日元。") {
 		t.Errorf("说清是哪几笔：%q", told[0])
 	}
 	if target := h.inbox.kept[first].Outreach.Target; target.ID != "2026-12/dining" {
@@ -229,13 +229,13 @@ func TestBudgetReceiptsAndHabits(t *testing.T) {
 	h.spend("午饭", "3000", "", on(12, 11, 12), false)
 	h.goTo(on(12, 12, 9))
 	h.goTo(on(12, 13, 9))
-	near := "这个月定的 100000 日元 用了八成多了：花了 82000 日元，还剩 18000 日元。"
+	near := "这个月定的 100,000 日元 用了八成多了：花了 82,000 日元，还剩 18,000 日元。"
 	h.expect(near)
 	h.spend("家具", "30000", "", on(12, 13, 12), false)
 	h.goTo(on(12, 14, 9))
 	h.open()
 	h.goTo(on(12, 15, 9))
-	used := "这个月定的 100000 日元 用完了：花了 112000 日元，多出 12000 日元。"
+	used := "这个月定的 100,000 日元 用完了：花了 112,000 日元，多出 12,000 日元。"
 	h.expect(near, used)
 
 	for i, age := range []int{28, 27, 10} {
@@ -261,7 +261,7 @@ func TestBudgetReceiptsAndHabits(t *testing.T) {
 	h.spend("ジム", "7700", "", on(12, 5, 8), false)
 	h.goTo(on(12, 18, 9))
 	h.goTo(on(12, 19, 9))
-	if got := h.inbox.texts()[4:]; len(got) != 1 || !strings.HasPrefix(got[0], "「ジム」连着三个月都是 7700 日元") {
+	if got := h.inbox.texts()[4:]; len(got) != 1 || !strings.HasPrefix(got[0], "「ジム」连着三个月都是 7,700 日元") {
 		t.Errorf("说过的不再说，只说新的：%q", got)
 	}
 	words := h.care.Words()
@@ -276,7 +276,7 @@ func TestBudgetReceiptsAndHabits(t *testing.T) {
 	jump.spend("家具", "130000", "", on(12, 9, 12), false)
 	jump.goTo(on(12, 10, 9))
 	jump.goTo(on(12, 11, 9))
-	jump.expect("这个月定的 100000 日元 用完了：花了 130000 日元，多出 30000 日元。")
+	jump.expect("这个月定的 100,000 日元 用完了：花了 130,000 日元，多出 30,000 日元。")
 }
 
 // 每次不一样的固定支出：家里开口时顺便问一次，一天最多一次；说完了才算问过；答了就不问。

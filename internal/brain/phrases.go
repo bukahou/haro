@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/bukahou/haro/internal/money"
 )
 
 // 不经模型、直接念给主人的话：模型用不了时的说明（连不上、不收请求、出错、额度用完、账本读不出、模型拒答）。每种语言一份，
@@ -418,7 +420,8 @@ func (p Phrases) Say(language, key string, values map[string]string) string {
 	return text
 }
 
-// moneyPlaceholders 把话里的 {名字:money} 换成按这种语言念的金额（数值取 values[名字]，币种取 values[PhraseCurrency]）。
+// moneyPlaceholders 把话里的 {名字:money} 换成这种语言写的金额（数值取 values[名字]，币种取 values[PhraseCurrency]），整数部分带千位逗号；
+// 念出来时由语音合成那一层去掉逗号（internal/speech 的 ungrouped）。
 func (p Phrases) moneyPlaceholders(language, text string, values map[string]string) string {
 	formats := p.Money[language]
 	code := values[PhraseCurrency]
@@ -427,7 +430,7 @@ func (p Phrases) moneyPlaceholders(language, text string, values map[string]stri
 		format = strings.ReplaceAll(formats[moneyAnyCurrency], "{currency}", code)
 	}
 	for name, value := range values {
-		text = strings.ReplaceAll(text, "{"+name+":money}", strings.ReplaceAll(format, "{amount}", value))
+		text = strings.ReplaceAll(text, "{"+name+":money}", strings.ReplaceAll(format, "{amount}", money.Grouped(value)))
 	}
 	return text
 }

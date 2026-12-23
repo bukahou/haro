@@ -28,7 +28,7 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 	f := newChangesFixture(t, false)
 	const path = "/api/v1/fixed-costs"
 	status, rent := f.owner(t, "POST", path, fmt.Sprintf(`{"name":"房租","category":"housing","payment_method":"银行转账","amount":{"amount":"80000","currency":"JPY"},"rrule":"FREQ=MONTHLY","start":%q}`, localDay(0)), "Accept-Language", "zh")
-	if status != 201 || rent["amount_label"] != "80000 日元" || rent["repeat_label"] != "每月" || rent["state"] != "active" || rent["state_label"] != "在记" ||
+	if status != 201 || rent["amount_label"] != "80,000 日元" || rent["repeat_label"] != "每月" || rent["state"] != "active" || rent["state_label"] != "在记" ||
 		rent["next"] != localDay(0) || !strings.HasSuffix(fmt.Sprint(rent["next_label"]), "自动记") || rent["last"] != nil || len(rent["asking"].([]any)) != 0 || rent["currency_symbol"] != "¥" || rent["can_pause"] != true || rent["can_resume"] != false {
 		t.Fatalf("%d %v", status, rent)
 	}
@@ -71,13 +71,13 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 		t.Errorf("自相矛盾：%d %v", status, body)
 	}
 	if status, body := f.owner(t, "POST", path, fmt.Sprintf(`{"name":" 房租","amount":{"amount":"80000","currency":"JPY"},"rrule":"FREQ=MONTHLY;BYMONTHDAY=%d","start":%q}`, time.Now().Day(), localDay(0)), "Accept-Language", "zh"); status != 409 ||
-		!strings.Contains(fmt.Sprint(body["detail"]), "已经有一样的了：「房租」，80000 日元，每月") {
+		!strings.Contains(fmt.Sprint(body["detail"]), "已经有一样的了：「房租」，80,000 日元，每月") {
 		t.Errorf("一样的不再加：%d %v", status, body)
 	}
-	if _, list := f.owner(t, "GET", path, "", "Accept-Language", "zh"); list["monthly_note"] != "一个月大约 80000 日元" && time.Now().Day() <= 28 {
+	if _, list := f.owner(t, "GET", path, "", "Accept-Language", "zh"); list["monthly_note"] != "一个月大约 80,000 日元" && time.Now().Day() <= 28 {
 		t.Errorf("一个月合计：%v", list["monthly_note"])
 	}
-	if status, body := f.owner(t, "PATCH", path+"/"+id, `{"amount":{"amount":"85000","currency":"JPY"}}`, "Accept-Language", "zh"); status != 200 || body["amount_label"] != "85000 日元" {
+	if status, body := f.owner(t, "PATCH", path+"/"+id, `{"amount":{"amount":"85000","currency":"JPY"}}`, "Accept-Language", "zh"); status != 200 || body["amount_label"] != "85,000 日元" {
 		t.Errorf("涨价：%d %v", status, body)
 	}
 	if status, body := f.owner(t, "PATCH", path+"/"+id, `{"paused":true}`); status != 200 || body["state"] != "paused" || body["next"] != nil || body["next_label"] != nil || body["can_resume"] != true {
@@ -87,7 +87,7 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 		t.Errorf("重开：%d %v", status, body)
 	}
 	_, page = f.owner(t, "GET", "/api/v1/changes?kind=fixed_cost", "", "Accept-Language", "zh")
-	if got := fieldsOf(page["changes"].([]any)[2].(map[string]any)); got != "每次多少 80000 日元 → 85000 日元" {
+	if got := fieldsOf(page["changes"].([]any)[2].(map[string]any)); got != "每次多少 80,000 日元 → 85,000 日元" {
 		t.Errorf("改了哪几项：%q", got)
 	}
 	if got := fieldsOf(page["changes"].([]any)[1].(map[string]any)); got != "记不记 在记 → 停了" {
@@ -180,7 +180,7 @@ func TestAskingHowMuchOverHTTP(t *testing.T) {
 		}
 	}
 	if status, body := f.owner(t, "POST", path+"/record", `{"amount":{"amount":"9000","currency":"JPY"}}`, "Accept-Language", "zh"); status != 200 || body["next_amount"].(map[string]any)["amount"] != "9000" ||
-		!strings.HasSuffix(fmt.Sprint(body["next_label"]), "照你说的记 9000 日元") {
+		!strings.HasSuffix(fmt.Sprint(body["next_label"]), "照你说的记 9,000 日元") {
 		t.Errorf("还没到日子就说了：%d %v", status, body)
 	}
 	if kinds, _ := pending(); len(kinds) != 0 {
@@ -383,7 +383,7 @@ func TestBudgetAndComparisonOverHTTP(t *testing.T) {
 	}
 	comparison, _ := this["comparison"].(map[string]any)
 	if comparison == nil || comparison["months"] != float64(3) || comparison["through"] != now.Format(time.DateOnly) || comparison["total"].(map[string]any)["usual"].(map[string]any)["amount"] != "30000" ||
-		!strings.Contains(fmt.Sprint(comparison["note"]), "一般是 30000 日元") {
+		!strings.Contains(fmt.Sprint(comparison["note"]), "一般是 30,000 日元") {
 		t.Errorf("和前三个月比：%v", this["comparison"])
 	}
 	if rows := comparison["categories"].([]any); len(rows) != 1 || rows[0].(map[string]any)["category"].(map[string]any)["key"] != "dining" ||

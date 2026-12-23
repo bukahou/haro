@@ -165,7 +165,7 @@ func TestHardTierFailures(t *testing.T) {
 		{"想得太久", braintest.Reply{Thinks: true, Err: fmt.Errorf("%w：%w", brain.ErrModelUnavailable, brain.ErrThinkingTimeout)},
 			brain.FailureThinkingTimeout, "想了 5 分钟还没开始回答，先停下了，没有答成。可以再试一次，或者把问题拆小一点。"},
 		{"答到一半到了上限", braintest.Reply{Chunks: []string{"先说"}, Err: overHard}, brain.FailureHardBudget,
-			"难题这个月已经花了约 12000 日元，到了它的上限 12000 日元，下个月一号恢复。换回日常可以接着聊。"},
+			"难题这个月已经花了约 12,000 日元，到了它的上限 12,000 日元，下个月一号恢复。换回日常可以接着聊。"},
 		{"想完了没写", braintest.Reply{Truncated: true}, brain.FailureGeneration,
 			"想完了，但没有写出回答（可能把输出的上限用在思考上了）。可以再试一次，或者把问题拆小一点。"},
 		{"模型不收", braintest.Reply{Err: brain.ErrModelRefused}, brain.FailureGeneration,

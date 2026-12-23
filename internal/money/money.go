@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"golang.org/x/text/currency"
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
 )
 
 // MicrosPerUnit 是一个货币单位有多少 micros。
@@ -46,6 +48,26 @@ func (a Amount) Rounded() string {
 	}
 	return strconv.FormatFloat(a.Value(), 'f', scale, 64)
 }
+
+// Grouped 给十进制写法的整数部分加上千位逗号（"10379239.50" → "10,379,239.50"）；不是数字的原样返回。
+func Grouped(decimal string) string {
+	whole, fraction, _ := strings.Cut(strings.TrimPrefix(decimal, "-"), ".")
+	number, err := strconv.ParseInt(whole, 10, 64)
+	if err != nil {
+		return decimal
+	}
+	grouped := grouping.Sprint(number)
+	if fraction != "" {
+		grouped += "." + fraction
+	}
+	if strings.HasPrefix(decimal, "-") {
+		grouped = "-" + grouped
+	}
+	return grouped
+}
+
+// grouping 是写千位逗号用的：中文、日文、英文都是三位一个逗号。
+var grouping = message.NewPrinter(language.English)
 
 // Decimal 是精确的十进制写法（不经过浮点、不按币种四舍五入，去掉末尾多余的 0），和 ParseAmount 互逆：要原样写回去的地方用。
 func (a Amount) Decimal() string {
