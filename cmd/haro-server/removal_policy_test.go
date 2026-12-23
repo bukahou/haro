@@ -41,11 +41,21 @@ var removalCases = map[string]func(t *testing.T, owner context.Context, kit tool
 	tools.ChangeWatchTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
 		return map[string]any{"id": watchFor(t, owner, kit), "action": "delete"}
 	},
+	tools.ChangeFixedCostTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		return map[string]any{"id": fixedCost(t, owner, kit), "action": "delete"}
+	},
 	tools.UndoChangeTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any { // 撤销一次新增 = 删掉它
 		mustCall(t, owner, kit, tools.RememberTool, map[string]any{"content": "车停在 C3", "source": "model"})
 		latest := mustCall(t, owner, kit, tools.ListChangesTool, nil)["changes"].([]any)[0]
 		return map[string]any{"id": dig(latest, "id")}
 	},
+}
+
+// fixedCost 加一条很久以后才到日子的固定支出，返回编号。
+func fixedCost(t *testing.T, owner context.Context, kit tooling) any {
+	t.Helper()
+	added := mustCall(t, owner, kit, tools.AddFixedCostTool, map[string]any{"name": "电费", "currency": "JPY", "start": "2099-01-27", "rrule": "FREQ=MONTHLY"})
+	return dig(added, "fixed_cost", "id")
 }
 
 // watchFor 盯一件（很久以后的天气：不用去查），返回编号。
@@ -84,6 +94,12 @@ var askedChangeCases = map[string]func(t *testing.T, owner context.Context, kit 
 	tools.ChangeWatchTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any { // 又能改又能删：两边都试
 		return map[string]any{"id": watchFor(t, owner, kit), "every_hours": 6}
 	},
+	tools.ChangeFixedCostTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any { // 同上
+		return map[string]any{"id": fixedCost(t, owner, kit), "amount": "8000", "currency": "JPY"}
+	},
+	tools.RecordFixedCostTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
+		return map[string]any{"id": fixedCost(t, owner, kit), "skip": true}
+	},
 	tools.SetOutreachTool: func(*testing.T, context.Context, tooling) map[string]any {
 		return map[string]any{"kind": "reminder", "route": "app"}
 	},
@@ -96,6 +112,7 @@ var unaskedChanges = map[string]string{
 	tools.SetReminderTool:      "同上",
 	tools.AddTodoTool:          "同上",
 	tools.AddExpenseTool:       "同上",
+	tools.AddFixedCostTool:     "同上",
 	tools.WatchForTool:         "同上；网址只能是主人给的、搜到的，邮箱只读、内容只跟本人说，花费每天有上限",
 	tools.FileReceiptTool:      "同上；只认主人自己发的图",
 	tools.RestoreMemoryTool:    "找回主人自己删掉的，不带来新的字",

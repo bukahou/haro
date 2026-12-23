@@ -4,6 +4,7 @@ package changeview
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -40,6 +41,77 @@ func NoteItem(note notes.Note) brain.ActionItem { return brain.ActionItem{Label:
 // ExpenseItem 是给主人看的一笔账。
 func ExpenseItem(expense expenses.Expense) brain.ActionItem {
 	return brain.ActionItem{Label: expense.Merchant, At: expense.SpentAt, Amount: expense.Total, FromOutside: expense.FromOutside}
+}
+
+// FixedCostItem 是给主人看的一条固定支出。
+func FixedCostItem(f expenses.FixedCost) brain.ActionItem {
+	item := brain.ActionItem{Label: f.Name, FromOutside: f.FromOutside}
+	if f.Amount != nil {
+		item.Amount = *f.Amount
+	}
+	return item
+}
+
+// FixedCostFields 是一条固定支出从 before 改成 after 改了哪几项。
+func FixedCostFields(before, after expenses.FixedCost, category CategoryNamer) []brain.ActionItem {
+	var fields fieldList
+	fields.add(brain.FieldFixedOn, before.Paused != after.Paused, fixedValue(before), fixedValue(after))
+	fields.text(brain.FieldFixedName, before.Name, after.Name)
+	fields.add(brain.FieldFixedAmount, !sameAmount(before, after), fixedAmount(before), fixedAmount(after))
+	fields.add(brain.FieldRepeat, before.Rule != after.Rule, FixedRepeat(before.Rule), FixedRepeat(after.Rule))
+	fields.add(brain.FieldFixedStart, !before.Start.Equal(after.Start), dayValue(before.Start), dayValue(after.Start))
+	if category != nil {
+		fields.add(brain.FieldCategory, before.Category != after.Category, category(before.Category), category(after.Category))
+	}
+	fields.text(brain.FieldPayment, before.PaymentMethod, after.PaymentMethod)
+	fields.text(brain.FieldNotes, before.Note, after.Note)
+	return fields
+}
+
+func fixedValue(f expenses.FixedCost) brain.ItemValue {
+	if f.Paused {
+		return brain.ItemValue{Phrase: brain.PhraseWatchOff}
+	}
+	return brain.ItemValue{Phrase: brain.PhraseFixedOn}
+}
+
+func sameAmount(a, b expenses.FixedCost) bool {
+	return (a.Amount == nil) == (b.Amount == nil) && (a.Amount == nil || *a.Amount == *b.Amount)
+}
+
+func fixedAmount(f expenses.FixedCost) brain.ItemValue {
+	if f.Amount == nil {
+		return brain.ItemValue{Phrase: brain.PhraseFixedVaries}
+	}
+	return brain.ItemValue{Amount: *f.Amount}
+}
+
+func dayValue(day time.Time) brain.ItemValue {
+	return brain.ItemValue{Time: &brain.TimeSpan{Start: day, End: day.AddDate(0, 0, 1), AllDay: true}}
+}
+
+// fixedRepeats 是固定支出常用的几种多久一次、写不成平常那几句的怎么说；表单里能选的也是这些。
+var fixedRepeats = []struct{ rule, phrase string }{{"FREQ=MONTHLY", ""}, {"FREQ=MONTHLY;BYMONTHDAY=-1", brain.PhraseFixedMonthEnd}, {"FREQ=MONTHLY;INTERVAL=2", brain.PhraseFixedTwoMonths},
+	{"FREQ=MONTHLY;INTERVAL=3", brain.PhraseFixedThreeMonths}, {"FREQ=MONTHLY;INTERVAL=6", brain.PhraseFixedHalfYear}, {"FREQ=YEARLY", ""}, {"FREQ=WEEKLY", ""},
+	{"FREQ=WEEKLY;INTERVAL=2", brain.PhraseFixedTwoWeeks}}
+
+// FixedRules 是新建、改固定支出时能选的多久一次（RRULE 一行）。
+func FixedRules() []string {
+	rules := make([]string, 0, len(fixedRepeats))
+	for _, known := range fixedRepeats {
+		rules = append(rules, known.rule)
+	}
+	return rules
+}
+
+// FixedRepeat 是一条固定支出多久一次。
+func FixedRepeat(rule string) brain.ItemValue {
+	for _, known := range fixedRepeats {
+		if known.phrase != "" && strings.EqualFold(known.rule, rule) {
+			return brain.ItemValue{Phrase: known.phrase}
+		}
+	}
+	return repeatValue(recurrence.Describe(rule, time.UTC))
 }
 
 // TodoItem 是给主人看的一件要办的；scope 是重复的动到哪（calendar.ScopeAll 整个系列、ScopeThis 只这一次，空 = 不写），办完了的、
@@ -146,6 +218,13 @@ func Fields(change changes.Change, location *time.Location, categories CategoryN
 		}
 		after, err := todos.TodoInChange(change, main, main.After, location)
 		return TodoFields(before, after, location), err
+	case changes.KindFixedCost:
+		before, err := expenses.FixedInChange(change, main, main.Before)
+		if err != nil {
+			return nil, err
+		}
+		after, err := expenses.FixedInChange(change, main, main.After)
+		return FixedCostFields(before, after, categories), err
 	case changes.KindWatch:
 		before, err := watches.WatchInChange(change, main, main.Before)
 		if err != nil {

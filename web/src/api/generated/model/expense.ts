@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.35.0
+ * OpenAPI spec version: 0.36.0
  */
 import type { ExpenseCategory } from './expenseCategory';
 import type { ExpenseItem } from './expenseItem';
@@ -49,6 +49,11 @@ export interface Expense {
   has_image: boolean;
   /** 原图编号（按顺序，取图用 getExpenseImageById）；手记的可以没有 */
   images: string[];
+  /**
+     * 是哪一条固定支出的（0.36.0）：到日子自动记的、答了这次多少的、认出来就是这一次的；不是的为 null。那一条可能已经删了
+     * @nullable
+     */
+  fixed_cost_id: string | null;
   created_at: string;
   updated_at: string;
 }

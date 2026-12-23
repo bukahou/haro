@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.35.0
+ * OpenAPI spec version: 0.36.0
  */
 import type {
   ConfirmReceiptParams,
@@ -28,7 +28,14 @@ import type {
   ExpenseCategory,
   ExpenseCategoryInput,
   ExpenseInput,
+  ExpenseSettings,
+  ExpenseSettingsPatch,
   ExpenseSummary,
+  FixedCost,
+  FixedCostInput,
+  FixedCostList,
+  FixedCostPatch,
+  FixedCostRecord,
   ImageOrder,
   ListExpensesParams,
   Receipt,
@@ -234,6 +241,134 @@ export const summarizeExpenses = (
       );
     }
   /**
+ * @summary 记账的设置：每月总额（0.36.0）
+ */
+export const getExpenseSettings = (
+
+ ) => {
+      return apiRequest<ExpenseSettings>(
+      {url: `/api/v1/expenses/settings`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * 定了每月总额以后，用到八成、用完各在主对话里说一次（一个月各一次）。没定就没有这一项。
+ * @summary 改记账的设置（0.36.0）
+ */
+export const updateExpenseSettings = (
+    expenseSettingsPatch: ExpenseSettingsPatch,
+ ) => {
+      return apiRequest<ExpenseSettings>(
+      {url: `/api/v1/expenses/settings`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: expenseSettingsPatch
+    },
+      );
+    }
+  /**
+ * 还在记的在前，照下一次的先后。`hints` 是连着三个月同一家店、同样金额的，问你要不要当固定支出（「等你处理」里也有），答过的不再出现。
+ * @summary 固定支出：全部的，和看着像、还没问过你的规律（0.36.0）
+ */
+export const listFixedCosts = (
+
+ ) => {
+      return apiRequest<FixedCostList>(
+      {url: `/api/v1/fixed-costs`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * 金额固定的，到那天按家里的时区自动记一笔（`Expense.fixed_cost_id` 写着是哪一条），能撤销，撤销只撤那一次；每次不一样的（不写 `amount`），到那天进「等你处理」问这次多少。
+ * 从今天起记，以前的不补：`start` 是第一次，今天以前的只当推算的起点。那天以前几天里已经记过同样名字、同样金额的，当作就是这一次，不另记。
+ * 每月 31 号的，没有 31 号的月份跳过，和日程一样；月底用 `FREQ=MONTHLY;BYMONTHDAY=-1`。
+ * @summary 加一条固定支出（0.36.0）
+ */
+export const createFixedCost = (
+    fixedCostInput: FixedCostInput,
+ ) => {
+      return apiRequest<FixedCost>(
+      {url: `/api/v1/fixed-costs`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: fixedCostInput
+    },
+      );
+    }
+  /**
+ * @summary 一条固定支出（0.36.0）
+ */
+export const getFixedCost = (
+    fixedCostId: string,
+ ) => {
+      return apiRequest<FixedCost>(
+      {url: `/api/v1/fixed-costs/${fixedCostId}`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * 改金额、改日子只管以后的，记过的账不动；刚记过这一期又改了日子的，这一期不会再记一次。停下期间的不补。能撤销（最近的改动里，`kind=fixed_cost`）。
+ * @summary 改、停、重开一条固定支出：只改写了的几项（0.36.0）
+ */
+export const updateFixedCost = (
+    fixedCostId: string,
+    fixedCostPatch: FixedCostPatch,
+ ) => {
+      return apiRequest<FixedCost>(
+      {url: `/api/v1/fixed-costs/${fixedCostId}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: fixedCostPatch
+    },
+      );
+    }
+  /**
+ * @summary 不要这一条了；记过的账都留着，能找回（最近的改动里，kind=fixed_cost、action=deleted）（0.36.0）
+ */
+export const deleteFixedCost = (
+    fixedCostId: string,
+ ) => {
+      return apiRequest<void>(
+      {url: `/api/v1/fixed-costs/${fixedCostId}`, method: 'DELETE'
+    },
+      );
+    }
+  /**
+ * 正好写一样：`amount` 这次多少，记一笔账；`expense_id` 已经记过了，就是那一笔，不另记（自动记过的那一笔跟着拿掉，能撤销）；`skip: true` 这次没有。
+ * 正在问的（`asking` 有值）记的是那一次；还没到日子的，记的是下一次，到了那天不再问、不再记。
+ * @summary 说这一次多少（0.36.0）
+ */
+export const recordFixedCost = (
+    fixedCostId: string,
+    fixedCostRecord: FixedCostRecord,
+ ) => {
+      return apiRequest<FixedCost>(
+      {url: `/api/v1/fixed-costs/${fixedCostId}/record`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: fixedCostRecord
+    },
+      );
+    }
+  /**
+ * @summary 照这个规律加成固定支出（0.36.0）
+ */
+export const acceptFixedCostHint = (
+    hintId: string,
+ ) => {
+      return apiRequest<FixedCost>(
+      {url: `/api/v1/fixed-cost-hints/${hintId}/accept`, method: 'POST'
+    },
+      );
+    }
+  /**
+ * @summary 不当固定支出，这家店这个金额不再问（0.36.0）
+ */
+export const dismissFixedCostHint = (
+    hintId: string,
+ ) => {
+      return apiRequest<void>(
+      {url: `/api/v1/fixed-cost-hints/${hintId}/dismiss`, method: 'POST'
+    },
+      );
+    }
+  /**
  * @summary 一笔账（明细行；有原图时 has_image 为 true）
  */
 export const getExpense = (
@@ -385,6 +520,16 @@ export type SearchExpensesResult = NonNullable<Awaited<ReturnType<typeof searchE
 export type ListExpensesResult = NonNullable<Awaited<ReturnType<typeof listExpenses>>>
 export type CreateExpenseResult = NonNullable<Awaited<ReturnType<typeof createExpense>>>
 export type SummarizeExpensesResult = NonNullable<Awaited<ReturnType<typeof summarizeExpenses>>>
+export type GetExpenseSettingsResult = NonNullable<Awaited<ReturnType<typeof getExpenseSettings>>>
+export type UpdateExpenseSettingsResult = NonNullable<Awaited<ReturnType<typeof updateExpenseSettings>>>
+export type ListFixedCostsResult = NonNullable<Awaited<ReturnType<typeof listFixedCosts>>>
+export type CreateFixedCostResult = NonNullable<Awaited<ReturnType<typeof createFixedCost>>>
+export type GetFixedCostResult = NonNullable<Awaited<ReturnType<typeof getFixedCost>>>
+export type UpdateFixedCostResult = NonNullable<Awaited<ReturnType<typeof updateFixedCost>>>
+export type DeleteFixedCostResult = NonNullable<Awaited<ReturnType<typeof deleteFixedCost>>>
+export type RecordFixedCostResult = NonNullable<Awaited<ReturnType<typeof recordFixedCost>>>
+export type AcceptFixedCostHintResult = NonNullable<Awaited<ReturnType<typeof acceptFixedCostHint>>>
+export type DismissFixedCostHintResult = NonNullable<Awaited<ReturnType<typeof dismissFixedCostHint>>>
 export type GetExpenseResult = NonNullable<Awaited<ReturnType<typeof getExpense>>>
 export type UpdateExpenseResult = NonNullable<Awaited<ReturnType<typeof updateExpense>>>
 export type DeleteExpenseResult = NonNullable<Awaited<ReturnType<typeof deleteExpense>>>

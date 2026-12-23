@@ -35,6 +35,9 @@ func openBriefings(ctx context.Context, settings config.ServerSettings, deps ser
 	if kit.expenses != nil {
 		options.Receipts = kit.expenses
 	}
+	if kit.ledgerCare != nil {
+		options.Ledger = kit.ledgerCare
+	}
 	if deps.conversations != nil {
 		options.Messages = deps.conversations
 	}

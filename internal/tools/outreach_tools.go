@@ -284,7 +284,7 @@ func clockSince(clock string) (time.Duration, error) {
 // 给模型看的几类、几条路的说法（给人看的名字在 App 的接口那边按语言写）。
 var (
 	outreachKindNames = map[outreach.Kind]string{outreach.KindReminder: "自己定的提醒", outreach.KindTodo: "要办的到期没办", outreach.KindResearch: "调查查完了",
-		outreach.KindBriefing: "早晚的简报", outreach.KindWatch: "盯着的有变化"}
+		outreach.KindBriefing: "早晚的简报", outreach.KindWatch: "盯着的有变化", outreach.KindLedger: "记账的提醒（花多了、上月小结、小票快到期）"}
 	outreachRoutes = map[outreach.Route]string{outreach.RouteSpeak: "终端说出来", outreach.RouteChime: "终端只响一声", outreach.RouteApp: "家里不出声，只放在 App"}
 	editionNames   = map[outreach.Edition]string{outreach.EditionMorning: "早上的简报", outreach.EditionEvening: "晚上的简报"}
 )

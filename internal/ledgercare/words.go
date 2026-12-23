@@ -1,0 +1,170 @@
+package ledgercare
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/money"
+)
+
+// Words 把记账提醒、统计里比的那几句写成字；字在 internal/brain 的 phrases.json，按语言。
+type Words struct{ Phrases brain.Phrases }
+
+func (w Words) say(language, key string, values map[string]string) string {
+	return w.Phrases.Say(language, key, values)
+}
+
+// Money 是写好的金额。
+func (w Words) Money(language string, amount money.Amount) string {
+	return w.Phrases.ValueText(language, brain.ItemValue{Amount: amount})
+}
+
+// Day 是写好的一天（00:00 UTC 的日子）。
+func (w Words) Day(language string, day time.Time) string {
+	return w.Phrases.TimeText(language, day, day.AddDate(0, 0, 1), true)
+}
+
+func (w Words) categoryNamer(language string, list []expenses.Category) func(key string) string {
+	names := map[string]string{"": w.say(language, brain.PhraseLedgerUncategorized, nil)}
+	for _, category := range list {
+		if names[category.Key] = category.Name; category.Builtin {
+			names[category.Key] = w.say(language, brain.PhraseExpenseCategory+category.Key, nil)
+		}
+	}
+	return func(key string) string {
+		if name, ok := names[key]; ok {
+			return name
+		}
+		return w.say(language, brain.PhraseExpenseCategory+"deleted", nil)
+	}
+}
+
+func (w Words) compared(language, key string, found expenses.Comparison, row expenses.Compared, what string) string {
+	return w.say(language, key, map[string]string{"what": what, "day": strconv.Itoa(found.Through.Day()), "months": strconv.Itoa(found.Months),
+		"spent": w.Money(language, row.Spent), "usual": w.Money(language, row.Usual)})
+}
+
+// OverTotal、OverCategory 是花多了的那句；ComparedTotal、ComparedCategory 是统计里写的，多没多都这样写。
+func (w Words) OverTotal(language string, found expenses.Comparison, row expenses.Compared) string {
+	return w.compared(language, brain.PhraseLedgerOverTotal, found, row, "")
+}
+func (w Words) OverCategory(language string, found expenses.Comparison, row expenses.Compared, what string) string {
+	return w.compared(language, brain.PhraseLedgerOver, found, row, what)
+}
+func (w Words) ComparedTotal(language string, found expenses.Comparison) string {
+	return strings.Join(append([]string{w.compared(language, brain.PhraseLedgerComparedTotal, found, found.Total, "")}, w.missing(language, found.Missing)...), "\n")
+}
+func (w Words) ComparedCategory(language string, found expenses.Comparison, row expenses.Compared, what string) string {
+	return w.compared(language, brain.PhraseLedgerCompared, found, row, what)
+}
+
+// missing 写明哪几种币种没有汇率、没算进来；都算进来了的没有这一句。
+func (w Words) missing(language string, currencies []string) []string {
+	if len(currencies) == 0 {
+		return nil
+	}
+	return []string{w.say(language, brain.PhraseLedgerMissing, map[string]string{"currencies": strings.Join(currencies, w.say(language, brain.PhraseListComma, nil))})}
+}
+
+func (w Words) budget(language, near, used string, budget expenses.Budget) string {
+	key, left := near, money.Amount{Micros: budget.Limit.Micros - budget.Spent.Micros, Currency: budget.Limit.Currency}
+	if left.Micros <= 0 {
+		key, left.Micros = used, -left.Micros
+	}
+	return w.say(language, key, map[string]string{"limit": w.Money(language, budget.Limit), "spent": w.Money(language, budget.Spent), "left": w.Money(language, left)})
+}
+
+// BudgetAlert 是每月总额用到八成、用完时说的那句；BudgetNote 是统计里写的。
+func (w Words) BudgetAlert(language string, budget expenses.Budget) string {
+	return w.budget(language, brain.PhraseLedgerBudgetNear, brain.PhraseLedgerBudgetUsed, budget)
+}
+func (w Words) BudgetNote(language string, budget expenses.Budget) string {
+	return strings.Join(append([]string{w.budget(language, brain.PhraseLedgerBudgetNote, brain.PhraseLedgerBudgetOver, budget)}, w.missing(language, budget.Missing)...), "\n")
+}
+
+// Statement 是上月小结：一共多少、比前一个月多还是少、花得最多的几类、最大的一笔、固定支出占多少。店名是照小票、网页写的时不写店名，写分类：
+// 这句留在主对话里，写了的话之后让 haro 做什么都要先确认。
+func (w Words) Statement(language string, summary expenses.Summary, currency string, rates money.Converter, name func(string) string, location *time.Location) (string, error) {
+	total, err := money.ConvertWhatCan(rates, summary.Sum, currency)
+	if err != nil {
+		return "", err
+	}
+	lines := []string{w.say(language, brain.PhraseLedgerStatement, map[string]string{"month": w.month(language, summary.From.In(location)), "total": w.Money(language, total.Amount),
+		"count": strconv.Itoa(summary.Count)})}
+	if len(summary.Previous) > 0 {
+		previous, err := money.ConvertWhatCan(rates, summary.Previous, currency)
+		if err != nil {
+			return "", err
+		}
+		key, difference := brain.PhraseLedgerSame, money.Amount{Micros: total.Amount.Micros - previous.Amount.Micros, Currency: currency}
+		switch {
+		case difference.Micros > 0:
+			key = brain.PhraseLedgerMore
+		case difference.Micros < 0:
+			key, difference.Micros = brain.PhraseLedgerLess, -difference.Micros
+		}
+		lines[0] += w.say(language, key, map[string]string{"difference": w.Money(language, difference)})
+	}
+	var top []string
+	for _, group := range summary.Categories[:min(len(summary.Categories), statementTop)] {
+		sum, err := money.ConvertWhatCan(rates, group.Sum, currency)
+		if err != nil {
+			return "", err
+		}
+		top = append(top, w.say(language, brain.PhraseLedgerItem, map[string]string{"what": name(group.Key), "amount": w.Money(language, sum.Amount)}))
+	}
+	lines = append(lines, w.say(language, brain.PhraseLedgerTop, map[string]string{"items": strings.Join(top, w.say(language, brain.PhraseListComma, nil))}))
+	if biggest := summary.Biggest; biggest != nil {
+		what := biggest.Merchant
+		if biggest.FromOutside {
+			what = name(biggest.Category)
+		}
+		spent := biggest.SpentAt.In(location)
+		lines = append(lines, w.say(language, brain.PhraseLedgerBiggest, map[string]string{"day": w.Day(language, time.Date(spent.Year(), spent.Month(), spent.Day(), 0, 0, 0, 0, time.UTC)),
+			"what": what, "amount": w.Money(language, biggest.Total)}))
+	}
+	if len(summary.Fixed) > 0 && total.Amount.Micros > 0 {
+		fixed, err := money.ConvertWhatCan(rates, summary.Fixed, currency)
+		if err != nil {
+			return "", err
+		}
+		lines = append(lines, w.say(language, brain.PhraseLedgerFixed, map[string]string{"fixed": w.Money(language, fixed.Amount),
+			"percent": strconv.Itoa(int(100 * float64(fixed.Amount.Micros) / float64(total.Amount.Micros)))}))
+	}
+	return strings.Join(append(lines, w.missing(language, total.Missing)...), "\n"), nil
+}
+
+func (w Words) month(language string, month time.Time) string {
+	return w.say(language, brain.PhraseLedgerMonth, map[string]string{"year": strconv.Itoa(month.Year()), "month": strconv.Itoa(int(month.Month()))})
+}
+
+// StatementReady 是早上的简报里带的一句：上月小结出来了，不念数字。
+func (w Words) StatementReady(language string, month time.Time) string {
+	return w.say(language, brain.PhraseLedgerReady, map[string]string{"month": w.month(language, month)})
+}
+
+// ExpiringReceipts 是小票快到期了；first 是最早的一张哪天删。
+func (w Words) ExpiringReceipts(language string, count int, first time.Time) string {
+	return w.say(language, brain.PhraseLedgerReceipts, map[string]string{"count": strconv.Itoa(count), "day": w.Day(language, time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, time.UTC))})
+}
+
+// Habit 是看着像固定支出的规律；店名是照小票写的时不写（理由同 Statement）。
+func (w Words) Habit(language string, habit expenses.Habit) string {
+	key := brain.PhraseLedgerHabit
+	if habit.FromOutside {
+		key = brain.PhraseLedgerHabitUnnamed
+	}
+	return w.say(language, key, map[string]string{"name": habit.Name, "amount": w.Money(language, habit.Amount)})
+}
+
+// HabitDays 是看到的是哪几天（App 里的说明）。
+func (w Words) HabitDays(language string, habit expenses.Habit) string {
+	days := make([]string, 0, len(habit.Days))
+	for _, day := range habit.Days {
+		days = append(days, w.Day(language, day))
+	}
+	return w.say(language, brain.PhraseLedgerHabitDays, map[string]string{"days": strings.Join(days, w.say(language, brain.PhraseListComma, nil)), "amount": w.Money(language, habit.Amount)})
+}

@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.35.0
+ * OpenAPI spec version: 0.36.0
  */
 import type { Expense } from './expense';
 import type { Note } from './note';
@@ -51,4 +51,6 @@ export interface ChangeItem {
   todo?: Todo;
   /** kind = watch（0.35.0）：盯着的哪一件，点进去用 getWatch（可能已经删了，回 404） */
   watch_id?: number;
+  /** kind = fixed_cost（0.36.0）：哪一条固定支出，点进去用 getFixedCost（可能已经删了，回 404） */
+  fixed_cost_id?: string;
 }

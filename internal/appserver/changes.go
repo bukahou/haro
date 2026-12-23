@@ -32,10 +32,11 @@ type Changes interface {
 
 // blocks 里写的「认得哪些改动的卡片」（契约参数 Blocks）。旧版 App 遇到不认得的类别会出错，所以每加一类用一个新的值，写明了才给。
 const (
-	blockChange     = "change"       // 0.27.0 的四类
-	blockTodoChange = "change_todo"  // 要办的
-	blockWatch      = "change_watch" // 盯着的
-	blockReceipt    = "receipt"      // 对话里交的小票
+	blockChange     = "change"            // 0.27.0 的四类
+	blockTodoChange = "change_todo"       // 要办的
+	blockWatch      = "change_watch"      // 盯着的
+	blockFixedCost  = "change_fixed_cost" // 固定支出
+	blockReceipt    = "receipt"           // 对话里交的小票
 )
 
 // contractKinds 是契约里有的几类改动，各自要在 blocks 里写哪个值才给卡片。这里没有的（还没写进契约）一律不给。
@@ -43,7 +44,7 @@ var contractKinds = []struct {
 	kind  changes.Kind
 	block string
 }{{changes.KindEvent, blockChange}, {changes.KindReminder, blockChange}, {changes.KindExpense, blockChange}, {changes.KindMemory, blockChange},
-	{changes.KindTodo, blockTodoChange}, {changes.KindWatch, blockWatch}}
+	{changes.KindTodo, blockTodoChange}, {changes.KindWatch, blockWatch}, {changes.KindFixedCost, blockFixedCost}}
 
 // firstKinds 是最早的四类：最近的改动没写明要哪几类时只给它们，后来加的要写明。
 var firstKinds = kindsOfBlock(blockChange)
@@ -137,7 +138,7 @@ func (w *changeWriter) write(ctx context.Context, change changes.Change) (appapi
 		return appapi.Change{}, err
 	}
 	var category changeview.CategoryNamer
-	if change.Kind == changes.KindExpense {
+	if change.Kind == changes.KindExpense || change.Kind == changes.KindFixedCost {
 		namer, err := w.categoryNamer(ctx)
 		if err != nil {
 			return appapi.Change{}, err
@@ -161,6 +162,11 @@ func (w *changeWriter) write(ctx context.Context, change changes.Change) (appapi
 	}
 	if filing.FiledBy != "" { // 小票入账：写明是直接入的、主人确认的，还是合进了先前记的
 		title = w.say("receipt.change."+filedKey(filing.FiledBy, filing.Merged), nil)
+	}
+	if auto, err := expenses.FixedInFiling(change); err != nil {
+		return appapi.Change{}, err
+	} else if auto {
+		title = w.say("fixed_cost.change.recorded", nil)
 	}
 	out.Title = cmp.Or(title, out.Title)
 	for _, field := range w.server.opts.Phrases.ConfirmationItems(w.language, fields) {
@@ -257,6 +263,21 @@ func (w *changeWriter) items(ctx context.Context, change changes.Change) (item, 
 			return nil, nil, err
 		}
 		return item, w.item(changeview.WatchItem(was)), nil
+	case changes.KindFixedCost:
+		fixed, err := expenses.FixedInChange(change, main, now)
+		if err != nil {
+			return nil, nil, err
+		}
+		item = w.item(changeview.FixedCostItem(fixed))
+		item.FixedCostId = &fixed.ID
+		if !updated {
+			return item, nil, nil
+		}
+		was, err := expenses.FixedInChange(change, main, main.Before)
+		if err != nil {
+			return nil, nil, err
+		}
+		return item, w.item(changeview.FixedCostItem(was)), nil
 	case changes.KindMemory:
 		show := func(state []byte) (*appapi.ChangeItem, error) {
 			note, err := notes.NoteInChange(change, main, state)

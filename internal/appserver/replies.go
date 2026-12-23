@@ -166,6 +166,22 @@ func (p problemReply) VisitUpdateOutreachSettingsResponse(w http.ResponseWriter)
 }
 
 func (p problemReply) VisitListWatchesResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitListFixedCostsResponse(w http.ResponseWriter) error  { return p.write(w) }
+func (p problemReply) VisitCreateFixedCostResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitGetFixedCostResponse(w http.ResponseWriter) error    { return p.write(w) }
+func (p problemReply) VisitUpdateFixedCostResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitDeleteFixedCostResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitRecordFixedCostResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitAcceptFixedCostHintResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitDismissFixedCostHintResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitGetExpenseSettingsResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitUpdateExpenseSettingsResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
 func (p problemReply) VisitCreateWatchResponse(w http.ResponseWriter) error     { return p.write(w) }
 func (p problemReply) VisitGetWatchResponse(w http.ResponseWriter) error        { return p.write(w) }
 func (p problemReply) VisitUpdateWatchResponse(w http.ResponseWriter) error     { return p.write(w) }

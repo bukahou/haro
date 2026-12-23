@@ -20,17 +20,21 @@ import (
 
 // 等你处理的几类（契约的 PendingKind）、点了去哪（PendingScreen）。
 const (
-	pendingConfirmation = "confirmation"
-	pendingTerminal     = "terminal"
-	pendingAccount      = "account"
-	pendingReceipt      = "receipt"
-	pendingWatch        = "watch"
+	pendingConfirmation  = "confirmation"
+	pendingTerminal      = "terminal"
+	pendingAccount       = "account"
+	pendingReceipt       = "receipt"
+	pendingWatch         = "watch"
+	pendingFixedCost     = "fixed_cost"
+	pendingFixedCostHint = "fixed_cost_hint"
 
 	screenConversation      = "conversation"
 	screenTerminalApprovals = "terminal_approvals"
 	screenAccounts          = "accounts"
 	screenReceipt           = "receipt"
 	screenWatch             = "watch"
+	screenFixedCost         = "fixed_cost"
+	screenFixedCosts        = "fixed_costs"
 )
 
 const (
@@ -63,6 +67,9 @@ func (s *Server) pendingSources() []pendingSource {
 	sources = append(sources, accountsToApprove{s})
 	if s.opts.Expenses != nil || s.closed(appapi.UnavailableFeatureExpenses) {
 		sources = append(sources, receiptsToHandle{s})
+	}
+	if s.opts.FixedCosts != nil {
+		sources = append(sources, fixedCostsAsking{s}, fixedCostHints{s})
 	}
 	if s.opts.Watches != nil {
 		sources = append(sources, expiredWatches{s})

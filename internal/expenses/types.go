@@ -185,19 +185,21 @@ func (r Receipt) AwaitsOwner() bool {
 
 // Expense 是一笔账。
 type Expense struct {
-	ID, Person           string
-	Merchant             string
-	SpentAt              time.Time
-	Total                money.Amount
-	Subtotal, Tax        *money.Amount
-	ItemsIncludeTax      *bool // 明细的金额含不含税；nil = 不知道
-	PaymentMethod        string
-	Category, Note       string
-	Items                []Item
-	Images               []string // 原图的编号（按顺序）；手记的可以没有
-	ReceiptID            string   // 来自哪张小票；空 = 手记的（或者不知道）
-	FromOutside          bool     // 店名、明细、说明是模型看得到别人写的内容（网页、邮件……）时写下的：交给模型时照样当成别人写的。小票入账的不标
-	CreatedAt, UpdatedAt time.Time
+	ID, Person      string
+	Merchant        string
+	SpentAt         time.Time
+	Total           money.Amount
+	Subtotal, Tax   *money.Amount
+	ItemsIncludeTax *bool // 明细的金额含不含税；nil = 不知道
+	PaymentMethod   string
+	Category, Note  string
+	Items           []Item
+	Images          []string // 原图的编号（按顺序）；手记的可以没有
+	ReceiptID       string   // 来自哪张小票；空 = 手记的（或者不知道）
+	// FixedCostID、FixedDay：是哪条固定支出、哪天的那次（YYYY-MM-DD）；空 = 不是。不进改动记录（见 linkFixed）
+	FixedCostID, FixedDay string
+	FromOutside           bool // 店名、明细、说明是模型看得到别人写的内容（网页、邮件……）时写下的：交给模型时照样当成别人写的。小票入账的不标
+	CreatedAt, UpdatedAt  time.Time
 }
 
 // Category 是一个分类：固定的几类 Builtin 为 true（名字按语言给），主人加的名字照原样。

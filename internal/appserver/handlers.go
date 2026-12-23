@@ -180,6 +180,9 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 	if s.opts.Watches != nil {
 		config.Limits.WatchesMax, config.Limits.WatchMaxDays = new(watches.MaxPerPerson), new(watches.MaxDays)
 	}
+	if s.opts.FixedCosts != nil {
+		config.Limits.FixedCostsMax = new(expenses.MaxFixedCosts)
+	}
 	for _, lead := range calendar.AlertChoices {
 		config.CalendarAlertOptions = append(config.CalendarAlertOptions, int(lead/time.Second))
 	}

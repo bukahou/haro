@@ -173,7 +173,7 @@ func isBuiltinCategory(key string) bool {
 func (n categoryNamer) expense(expense expenses.Expense) appapi.Expense {
 	reply := appapi.Expense{ExpenseId: expense.ID, Merchant: expense.Merchant, SpentAt: expense.SpentAt, Total: moneyOf(expense.Total),
 		ItemsIncludeTax: expense.ItemsIncludeTax, PaymentMethod: optional(expense.PaymentMethod), Note: optional(expense.Note), Items: []appapi.ExpenseItem{},
-		HasImage: len(expense.Images) > 0, Images: nonNil(expense.Images), CreatedAt: expense.CreatedAt, UpdatedAt: expense.UpdatedAt}
+		HasImage: len(expense.Images) > 0, Images: nonNil(expense.Images), FixedCostId: optional(expense.FixedCostID), CreatedAt: expense.CreatedAt, UpdatedAt: expense.UpdatedAt}
 	if expense.Subtotal != nil {
 		subtotal := moneyOf(*expense.Subtotal)
 		reply.Subtotal = &subtotal
@@ -494,6 +494,17 @@ func (s *Server) SummarizeExpenses(ctx context.Context, request appapi.Summarize
 	}
 	if reply.Previous, _, err = total(summary.Previous); err != nil {
 		return s.expensesProblem(ctx, "换算账目", err), nil
+	}
+	if reply.FixedCosts, _, err = total(summary.Fixed); err != nil {
+		return s.expensesProblem(ctx, "换算账目", err), nil
+	}
+	if s.opts.FixedCosts != nil {
+		if reply.Comparison, err = s.comparison(ctx, person, currency, summary, namer); err != nil {
+			return s.expensesProblem(ctx, "和前几个月比", err), nil
+		}
+		if reply.Budget, err = s.budget(ctx, person, summary); err != nil {
+			return s.expensesProblem(ctx, "看每月总额", err), nil
+		}
 	}
 	group := func(name string, key *string, sum money.Sum, count int) (appapi.ExpenseGroup, error) {
 		item := appapi.ExpenseGroup{Count: count, Name: name, Key: key}

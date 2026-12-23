@@ -52,8 +52,11 @@ func (m AgentMatcher) Match(ctx context.Context, draft Draft, recorded []Expense
 	request.WriteString("小票：" + m.line(draft.Merchant, draft.SpentAt, total, draftNames(draft), draft.PaymentMethod, draft.Note) + "\n\n已经记过的：\n")
 	for i, expense := range recorded {
 		origin := "，主人口头说的或手写的"
-		if expense.ReceiptID != "" {
+		switch {
+		case expense.ReceiptID != "":
 			origin = "，照另一张小票记的"
+		case expense.FixedCostID != "":
+			origin = "，固定支出，到写明的日子自动记的，真正付款可能早几天、晚几天"
 		}
 		var names []string
 		for _, item := range expense.Items {

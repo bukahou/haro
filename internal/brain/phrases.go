@@ -220,6 +220,43 @@ const (
 	PhraseResearchFailed  = "research_failed"
 	// PhraseExpenseCategory 后面接账目固定分类的键；已删的分类、没分类的也在这里
 	PhraseExpenseCategory = "expense_category."
+
+	// 记账提醒、固定支出（internal/ledgercare 拼；占位的名字见 phrases.json）
+	PhraseLedgerUncategorized = "ledger_uncategorized"
+	PhraseLedgerOver          = "ledger_over"
+	PhraseLedgerOverTotal     = "ledger_over_total"
+	PhraseLedgerCompared      = "ledger_compared"
+	PhraseLedgerComparedTotal = "ledger_compared_total"
+	PhraseLedgerMissing       = "ledger_missing"
+	PhraseLedgerBudgetNear    = "ledger_budget_near"
+	PhraseLedgerBudgetUsed    = "ledger_budget_used"
+	PhraseLedgerBudgetNote    = "ledger_budget_note"
+	PhraseLedgerBudgetOver    = "ledger_budget_over"
+	PhraseLedgerMonth         = "ledger_month"
+	PhraseLedgerStatement     = "ledger_statement"
+	PhraseLedgerMore          = "ledger_more"
+	PhraseLedgerLess          = "ledger_less"
+	PhraseLedgerSame          = "ledger_same"
+	PhraseLedgerItem          = "ledger_item"
+	PhraseLedgerTop           = "ledger_top"
+	PhraseLedgerBiggest       = "ledger_biggest"
+	PhraseLedgerFixed         = "ledger_fixed"
+	PhraseLedgerReady         = "ledger_ready"
+	PhraseLedgerReceipts      = "ledger_receipts"
+	PhraseLedgerHabit         = "ledger_habit"
+	PhraseLedgerHabitUnnamed  = "ledger_habit_unnamed"
+	PhraseLedgerHabitDays     = "ledger_habit_days"
+	PhraseFixedVaries         = "fixed_varies"
+	PhraseFixedOn             = "fixed_on"
+	PhraseFixedNone           = "fixed_none"
+	PhraseFixedNextRecords    = "fixed_next_records"
+	PhraseFixedNextAsks       = "fixed_next_asks"
+	PhraseFixedAsking         = "fixed_asking"
+	PhraseFixedTwoMonths      = "fixed_two_months"
+	PhraseFixedThreeMonths    = "fixed_three_months"
+	PhraseFixedHalfYear       = "fixed_half_year"
+	PhraseFixedTwoWeeks       = "fixed_two_weeks"
+	PhraseFixedMonthEnd       = "fixed_month_end"
 )
 
 const (
@@ -247,7 +284,9 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseBriefingAt, PhraseBriefingUntil, PhraseBriefingDueToday, PhraseBriefingDueTodayBy, PhraseBriefingOverdue, PhraseBriefingDueTomorrow, PhraseBriefingOutside,
 	PhraseBriefingUmbrella, PhraseBriefingUmbrellaAmount, PhraseBriefingDegrees, PhraseBriefingHighLow, PhraseBriefingHigh, PhraseBriefingLow, PhraseBriefingWeatherUnknown,
 	PhraseWatchNoneMet, PhraseWatchFact, PhraseWatchDay, PhraseWatchHome, PhraseWatchAny, PhraseWatchAll, PhraseWatchWeather, PhraseWatchTellNow, PhraseWatchTellDaily,
-	PhraseWatchOnce, PhraseWatchOngoing, PhraseWatchOn, PhraseWatchOff, PhraseWatchEveryHour, PhraseWatchEveryHours, PhraseWatchEveryDay, PhraseWatchStopped + "expired", PhraseWatchStopped + "unreadable",
+	PhraseLedgerUncategorized, PhraseLedgerOver, PhraseLedgerOverTotal, PhraseLedgerCompared, PhraseLedgerComparedTotal, PhraseLedgerMissing, PhraseLedgerBudgetNear, PhraseLedgerBudgetUsed, PhraseLedgerBudgetNote, PhraseLedgerBudgetOver, PhraseLedgerMonth, PhraseLedgerStatement, PhraseLedgerMore, PhraseLedgerLess, PhraseLedgerSame,
+	PhraseLedgerItem, PhraseLedgerTop, PhraseLedgerBiggest, PhraseLedgerFixed, PhraseLedgerReady, PhraseLedgerReceipts, PhraseLedgerHabit, PhraseLedgerHabitUnnamed, PhraseLedgerHabitDays, PhraseFixedVaries, PhraseFixedNextRecords, PhraseFixedNextAsks, PhraseFixedAsking, PhraseFixedTwoMonths, PhraseFixedThreeMonths, PhraseFixedHalfYear, PhraseFixedTwoWeeks, PhraseFixedMonthEnd,
+	PhraseFixedOn, PhraseFixedNone, PhraseWatchOnce, PhraseWatchOngoing, PhraseWatchOn, PhraseWatchOff, PhraseWatchEveryHour, PhraseWatchEveryHours, PhraseWatchEveryDay, PhraseWatchStopped + "expired", PhraseWatchStopped + "unreadable",
 	PhraseWatchStopped + "blocked", PhraseWatchToldPassed, PhraseWatchToldDone, PhraseWatchToldNews, PhraseWatchToldMail, PhraseWatchTopic, PhraseWatchMail, PhraseWatchMailFrom, PhraseWatchMailSubject, PhraseWatchMailWords,
 	PhraseWatchQuoted, PhraseWatchOr, PhraseWatchLetter, PhraseWatchNoSubject, PhraseWatchWithheld,
 	PhraseBriefingLeft, PhraseBriefingUnconfirmed, PhraseBriefingLeftCount, PhraseBriefingReceipts, PhraseBriefingClosed, PhraseBriefingComing,
@@ -260,7 +299,7 @@ func numberedPhraseKeys() []string {
 	var keys []string
 	for _, edition := range []string{"morning", "evening"} { // internal/outreach 的 Edition
 		keys = append(keys, PhraseBriefingTitle+edition, PhraseBriefingEmpty+edition, PhraseBriefingColder+"_"+edition, PhraseBriefingWarmer+"_"+edition)
-		for _, section := range []string{"schedule", "todos", "weather", "overnight", "receipts"} { // internal/briefing 的 SectionKind
+		for _, section := range []string{"schedule", "todos", "weather", "overnight", "receipts", "ledger"} { // internal/briefing 的 SectionKind
 			keys = append(keys, PhraseBriefingSection+section+"_"+edition)
 		}
 	}

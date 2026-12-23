@@ -126,7 +126,7 @@ func (s *Service) filed(receipt Receipt, expense Expense) {
 // （chosen 是交小票时又点过的分类，它在前），图接在原来的后面。
 func mergeExpense(recorded, filed Expense, chosen string) (Expense, error) {
 	merged := filed
-	merged.ID, merged.CreatedAt = recorded.ID, recorded.CreatedAt
+	merged.ID, merged.CreatedAt, merged.FixedCostID, merged.FixedDay = recorded.ID, recorded.CreatedAt, recorded.FixedCostID, recorded.FixedDay
 	merged.Category = cmp.Or(chosen, recorded.Category, filed.Category)
 	merged.PaymentMethod = cmp.Or(filed.PaymentMethod, recorded.PaymentMethod)
 	merged.FromOutside = recorded.FromOutside || filed.FromOutside
@@ -153,7 +153,7 @@ func (s *Service) sameAmount(ctx context.Context, person string, draft Draft) ([
 	}
 	spent := draft.SpentAt.In(s.location)
 	day := time.Date(spent.Year(), spent.Month(), spent.Day(), 0, 0, 0, 0, s.location)
-	return s.store.sameAmount(ctx, person, total, day.AddDate(0, 0, -matchDays), day.AddDate(0, 0, matchDays+1), maxMatches+1)
+	return s.store.sameAmount(ctx, person, total, day.AddDate(0, 0, -matchDays), day.AddDate(0, 0, matchDays+1), (fixedNearDays-matchDays)*24*time.Hour, maxMatches+1)
 }
 
 // Match 是一笔可能和这张小票是同一次消费的账。

@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.35.0
+ * OpenAPI spec version: 0.36.0
  */
 import type { BriefingEdition } from './briefingEdition';
 
@@ -31,7 +31,8 @@ export interface OutreachTarget {
   /**
      * calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id）；
      * briefing = 简报（briefing_edition，getBriefing）；receipts = 等核对的小票（后两种 0.34.0）；
-     * watch = 盯着的哪一件（watch_id，getWatch，0.35.0；可能已经删了）
+     * watch = 盯着的哪一件（watch_id，getWatch，0.35.0；可能已经删了）；
+     * expense_summary = 记账的统计（expense_month 哪个月，说的只有一个分类时有 expense_category）；fixed_costs = 固定支出那一页（后两种 0.36.0）
      */
   screen: string;
   /**
@@ -56,4 +57,14 @@ export interface OutreachTarget {
      * @nullable
      */
   watch_id: number | null;
+  /**
+     * 哪个月的统计（YYYY-MM，0.36.0）
+     * @nullable
+     */
+  expense_month: string | null;
+  /**
+     * 哪个分类（ExpenseCategory.key，0.36.0）；说的不止一个分类、是总数的为 null
+     * @nullable
+     */
+  expense_category: string | null;
 }

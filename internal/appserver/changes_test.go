@@ -608,7 +608,7 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 		kinds = append(kinds, string(known.kind))
 	}
 	standings := []string{string(todos.StandingOverdue), string(todos.StandingToday), string(todos.StandingLater), string(todos.StandingUndated), string(todos.StandingDone)}
-	pendingKinds := []string{pendingConfirmation, pendingTerminal, pendingAccount, pendingReceipt, pendingWatch}
+	pendingKinds := []string{pendingConfirmation, pendingTerminal, pendingAccount, pendingReceipt, pendingWatch, pendingFixedCost, pendingFixedCostHint}
 	actions := []string{string(changes.ActionCreated), string(changes.ActionUpdated), string(changes.ActionDeleted), string(changes.ActionRestored)}
 	var endings []string
 	for _, ending := range brain.TurnEndings {
@@ -625,7 +625,7 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 		"BriefingEdition": editions,
 		"ChangeScope":     {calendar.ScopeThis, calendar.ScopeFuture, calendar.ScopeAll},
 		"TodoStanding":    standings, "PhoneAlertKind": phoneAlertKinds, "PendingKind": pendingKinds,
-		"PendingScreen": {screenConversation, screenTerminalApprovals, screenAccounts, screenReceipt, screenWatch}} {
+		"PendingScreen": {screenConversation, screenTerminalApprovals, screenAccounts, screenReceipt, screenWatch, screenFixedCost, screenFixedCosts}} {
 		schema := spec.Components.Schemas[name].Value
 		listed, _ := json.Marshal(schema.Extensions["x-extensible-enum"])
 		if code, _ := json.Marshal(sent); len(schema.Enum) != 0 || string(listed) != string(code) {

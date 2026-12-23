@@ -31,6 +31,7 @@ import (
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/graceful"
 	"github.com/bukahou/haro/internal/household"
+	"github.com/bukahou/haro/internal/ledgercare"
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/money"
@@ -231,6 +232,7 @@ type tooling struct {
 	preferences  *outreach.Settings       // 每个账号怎么找他（安静时段、每一类走哪条路）
 	connectors   *connectors.Service      // 每个人自己接的外部服务；没开时为 nil
 	expenses     *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
+	ledgerCare   *ledgercare.Service      // 记账替主人操心的那几件事；没开记账、没有账号库时为 nil
 	// closed 是库打不开、单独关掉的几块（上面对应的那个字段是 nil）
 	closed []appapi.UnavailableFeature
 	// briefings 是早晚的简报；没有账号库、提醒那组工具关着时为 nil
@@ -366,15 +368,20 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		} else {
 			kit.personData = append(kit.personData, accounts.NamedData{Name: dataExpenses, Data: service})
 		}
+		if err := openLedgerCare(ctx, settings, deps, &kit, logger, shutdown); err != nil {
+			return kit, err
+		}
 		if service != nil && settings.ToolGroupOn(config.ToolGroupExpenses) {
 			cash := tools.ExpenseMoney{CurrencyOf: personCurrency{accounts: deps.accounts.store, fallback: settings.Currency()}.of, Rates: deps.rates}
 			pictures, err := conversationPictures(settings, deps.conversations)
 			if err != nil {
 				return kit, err
 			}
-			builtins = append(builtins, tools.ExpenseTools(service, pictures, cash, time.Local, logger))
+			builtins = append(builtins, tools.ExpenseTools(service, pictures, cash, time.Local, logger), tools.FixedCostTools(service, cash, time.Local, kit.ledgerCare.Wake, logger))
 			note := tools.ExpenseCategoryNote(service) // 这个人自己加的分类
-			personal[tools.AddExpenseTool], personal[tools.FindExpensesTool], personal[tools.UpdateExpenseTool] = note, note, note
+			for _, name := range []string{tools.AddExpenseTool, tools.FindExpensesTool, tools.UpdateExpenseTool, tools.AddFixedCostTool, tools.ChangeFixedCostTool} {
+				personal[name] = note
+			}
 			if pictures != nil {
 				personal[tools.FileReceiptTool] = note
 			}
@@ -548,6 +555,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		connectOutreach(kit.reach, components.Conversations, deps.conversations, shutdown)
 	}
 	startBriefings(ctx, kit, &components, shutdown)
+	startLedgerCare(ctx, kit, &components, shutdown)
 	startWatches(ctx, deps.cleanupHold, kit, shutdown)
 	if deps.conversations != nil { // 等主人确认的操作存进对话库：发版、重启以后还能点
 		if err := components.Conversations.KeepConfirmationsIn(deps.conversations); err != nil {
