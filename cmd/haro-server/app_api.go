@@ -20,6 +20,7 @@ import (
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/household"
 	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/memoryimport"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/persona"
 	"github.com/bukahou/haro/internal/profile"
@@ -99,8 +100,9 @@ func (m memoryRecall) RecallTurns(ctx context.Context, person, query string) ([]
 type appBrain struct {
 	components brain.Components
 	options    brain.Options
-	title      *brain.Agent       // 起标题；nil = 不起
-	backstory  *backstory.Service // 背景记录池；nil = 没有
+	title      *brain.Agent          // 起标题；nil = 不起
+	backstory  *backstory.Service    // 背景记录池；nil = 没有
+	imports    *memoryimport.Service // 搬过来；nil = 没开记忆
 }
 
 // textSessions 为打字对话开会话：同一套部件，只发文字、接在指定的线程、不用摄像头；别的账号只认本人（同终端）；
@@ -189,6 +191,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	if assembled.backstory != nil {
 		options.Backstory = assembled.backstory
+	}
+	if assembled.imports != nil {
+		options.MemoryImports = assembled.imports
 	}
 	if kit.calendar != nil {
 		options.Calendar = kit.calendar

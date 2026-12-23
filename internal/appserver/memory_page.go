@@ -176,7 +176,10 @@ func (s *Server) GetMemory(ctx context.Context, _ appapi.GetMemoryRequestObject)
 	if err != nil {
 		return s.internalError(ctx, "读记忆页", err), nil
 	}
-	return appapi.GetMemory200JSONResponse(s.memoryWriter(ctx).page(account, page, s.opts.KeepRemovedDays)), nil
+	writer := s.memoryWriter(ctx)
+	out := writer.page(account, page, s.opts.KeepRemovedDays)
+	out.Import = writer.openImport(ctx, account.OwnerPerson)
+	return appapi.GetMemory200JSONResponse(out), nil
 }
 
 // SearchMemory 实现 appapi.StrictServerInterface。

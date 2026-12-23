@@ -40,6 +40,10 @@ export interface Limits {
   watches_max?: number;
   /** 一件最多盯多少天（WatchInput.days，0.35.0） */
   watch_max_days?: number;
+  /** 搬过来的一段文字最多几个字（startMemoryImport，0.37.0）。没有这一项 = 服务端没有搬过来 */
+  memory_import_max_chars?: number;
+  /** 搬过来的草稿几天没点头就删（0.37.0） */
+  memory_import_keep_days?: number;
   /** 每人最多几条固定支出（0.36.0；停了的也算）；满了 createFixedCost 回 409。没开记账的服务端没有这一项 */
   fixed_costs_max?: number;
   /** 每个账号最多接几个外部服务（addConnector，0.33.0）；接满了回 409，`detail` 写明原因 */

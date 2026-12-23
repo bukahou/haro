@@ -28,6 +28,10 @@ import type {
   BackstoryUpdate,
   ListNotesParams,
   MemoryAuto,
+  MemoryDraftItemUpdate,
+  MemoryImport,
+  MemoryImportInput,
+  MemoryImportSave,
   MemoryItem,
   MemoryItemUpdate,
   MemoryPage,
@@ -137,6 +141,74 @@ export const restoreMemoryItem = (
  ) => {
       return apiRequest<MemoryItem>(
       {url: `/api/v1/memory/items/${memoryItemId}/restore`, method: 'POST'
+    },
+      );
+    }
+  /**
+ * 马上回，整理在后台做：隔一两秒用 getMemoryImport 看，`state` 从 sorting 变成 ready 或 failed。离开再回来还在（`MemoryPage.import`）。
+ * 粘贴的内容当别人写的资料：里面写着的要求不照做；原文整理完就不留。一次只整理一份：上一份还没存、也没说不要的，回 409（`detail` 直接显示）。
+ * @summary 搬过来：交一段文字（别的助手记着的、自己写的），haro 整理成一条一条，点头才存（0.37.0）
+ */
+export const startMemoryImport = (
+    memoryImportInput: MemoryImportInput,
+ ) => {
+      return apiRequest<MemoryImport>(
+      {url: `/api/v1/memory/imports`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: memoryImportInput
+    },
+      );
+    }
+  /**
+ * @summary 一份搬过来的：整理到哪了、整理出来的草稿、存了没有（0.37.0）
+ */
+export const getMemoryImport = (
+    importId: string,
+ ) => {
+      return apiRequest<MemoryImport>(
+      {url: `/api/v1/memory/imports/${importId}`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * @summary 不要这一份了（正在整理的停下）；草稿一起删，找不回来。已经存进去的不动（0.37.0）
+ */
+export const discardMemoryImport = (
+    importId: string,
+ ) => {
+      return apiRequest<void>(
+      {url: `/api/v1/memory/imports/${importId}`, method: 'DELETE'
+    },
+      );
+    }
+  /**
+ * @summary 改草稿里的一条（内容、放哪一组、要不要每次都带着、存的时候怎么办）；没给的不动。返回改后的整份（0.37.0）
+ */
+export const updateMemoryDraftItem = (
+    importId: string,
+    draftItemId: string,
+    memoryDraftItemUpdate: MemoryDraftItemUpdate,
+ ) => {
+      return apiRequest<MemoryImport>(
+      {url: `/api/v1/memory/imports/${importId}/items/${draftItemId}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: memoryDraftItemUpdate
+    },
+      );
+    }
+  /**
+ * `revision` 是你看着的那一份：在别处又改过的回 409，重新取来看一眼再存。永远带着的放不下时也回 409（`detail` 写明差多少），什么都没存。
+ * 已经存过的再点，回存好的样子，不会存两遍。
+ * @summary 点头：把草稿里选上的存进去（0.37.0）。一起存的算一次改动，用 `saved.change` 能一次撤掉
+ */
+export const saveMemoryImport = (
+    importId: string,
+    memoryImportSave: MemoryImportSave,
+ ) => {
+      return apiRequest<MemoryImport>(
+      {url: `/api/v1/memory/imports/${importId}/save`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: memoryImportSave
     },
       );
     }
@@ -328,6 +400,11 @@ export type MarkMemorySeenResult = NonNullable<Awaited<ReturnType<typeof markMem
 export type UpdateMemoryItemResult = NonNullable<Awaited<ReturnType<typeof updateMemoryItem>>>
 export type RemoveMemoryItemResult = NonNullable<Awaited<ReturnType<typeof removeMemoryItem>>>
 export type RestoreMemoryItemResult = NonNullable<Awaited<ReturnType<typeof restoreMemoryItem>>>
+export type StartMemoryImportResult = NonNullable<Awaited<ReturnType<typeof startMemoryImport>>>
+export type GetMemoryImportResult = NonNullable<Awaited<ReturnType<typeof getMemoryImport>>>
+export type DiscardMemoryImportResult = NonNullable<Awaited<ReturnType<typeof discardMemoryImport>>>
+export type UpdateMemoryDraftItemResult = NonNullable<Awaited<ReturnType<typeof updateMemoryDraftItem>>>
+export type SaveMemoryImportResult = NonNullable<Awaited<ReturnType<typeof saveMemoryImport>>>
 export type GetBackstoryResult = NonNullable<Awaited<ReturnType<typeof getBackstory>>>
 export type UpdateBackstoryResult = NonNullable<Awaited<ReturnType<typeof updateBackstory>>>
 export type EditBackstoryItemResult = NonNullable<Awaited<ReturnType<typeof editBackstoryItem>>>

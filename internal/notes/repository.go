@@ -125,7 +125,8 @@ type Repository interface {
 	Vectors(ctx context.Context, model string) ([]NoteVector, error)
 	// Vector 返回一条记事这个模型的向量（删掉的也给：恢复时放回索引）；没有时为 nil。
 	Vector(ctx context.Context, id int64, model string) ([]float32, error)
-	// ErasePerson 删掉这个人记的全部（含删掉的、向量、改动记录），彻底删账号时用。
+	ImportStore
+	// ErasePerson 删掉这个人记的全部（含删掉的、向量、改动记录、搬过来的草稿），彻底删账号时用。
 	ErasePerson(ctx context.Context, person string) error
 	// ChangeLog 是记事的改动记录：Save、Delete、Restore 都记，撤销、找回也从它进（见 internal/changes）。
 	ChangeLog() *changes.Log

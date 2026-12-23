@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/config"
+	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/tools"
 )
@@ -215,5 +217,48 @@ func TestEveryChangingToolListensOnlyToTheOwner(t *testing.T) {
 		if changing < 15 {
 			t.Fatalf("只查到 %d 个会改东西的工具：检查装置没生效", changing)
 		}
+	}
+}
+
+// 搬过来的一次记了好几条：列改动时写明一共几条；对话里撤销，等于一次去掉好几条，先把每一条都列给主人看；太多了的请他到 App 里撤。
+func TestUndoingAnImportAsksAboutEveryNote(t *testing.T) {
+	kit := fullTooling(t)
+	owner := speaking(t, "主人")
+	bring := func(id string, count int) map[string]any {
+		t.Helper()
+		var incoming []memory.Incoming
+		for i := range count {
+			incoming = append(incoming, memory.Incoming{Content: fmt.Sprintf("搬过来的第 %d 条", i+1), Carry: memory.CarryNone})
+		}
+		started, err := kit.memoryImports.StartImport(t.Context(), "主人", id, 1, time.Time{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := kit.memoryImports.FinishImport(t.Context(), started); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kit.memory.SaveImport(t.Context(), "主人", id, 0, incoming); err != nil {
+			t.Fatal(err)
+		}
+		change := mustCall(t, owner, kit, tools.ListChangesTool, map[string]any{"kind": "memory"})["changes"].([]any)[0]
+		if dig(change, "items") != float64(count) || dig(change, "after", "content") != "搬过来的第 1 条" {
+			t.Errorf("列出来的：%v", change)
+		}
+		return map[string]any{"id": dig(change, "id")}
+	}
+	undo := bring("few", 6)
+	_, err := callTool(t, owner, kit, tools.UndoChangeTool, undo)
+	var needed *brain.ConfirmationNeeded
+	if !errors.As(err, &needed) || len(needed.Items) != 6 || needed.Items[5].Label != "搬过来的第 6 条" {
+		t.Fatalf("应先问、每条都列：%+v %v", needed, err)
+	}
+	if out := mustCall(t, owner, kit, tools.UndoChangeTool, undo); out["done"] != true {
+		t.Errorf("点头以后一次撤掉：%v", out)
+	}
+	if left, err := kit.memory.All(t.Context(), "主人", 100); err != nil || len(left) != 0 {
+		t.Errorf("还剩 %d 条：%v", len(left), err)
+	}
+	if _, err := callTool(t, owner, kit, tools.UndoChangeTool, bring("many", 40)); !errors.Is(err, brain.ErrInvalidArguments) || !strings.Contains(err.Error(), "最近的改动") {
+		t.Errorf("太多了的请他到 App 里撤：%v", err)
 	}
 }

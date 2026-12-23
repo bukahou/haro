@@ -18,6 +18,7 @@ import (
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/memoryimport"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/research"
@@ -179,6 +180,9 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 			Connectors: s.opts.Connectors != nil || s.closed(appapi.UnavailableFeatureConnectors)}, Todos: s.todoSettings(ctx)}
 	if s.opts.Watches != nil {
 		config.Limits.WatchesMax, config.Limits.WatchMaxDays = new(watches.MaxPerPerson), new(watches.MaxDays)
+	}
+	if s.opts.MemoryImports != nil {
+		config.Limits.MemoryImportMaxChars, config.Limits.MemoryImportKeepDays = new(maxMessageRunes), new(int(memoryimport.KeepFor/(24*time.Hour)))
 	}
 	if s.opts.FixedCosts != nil {
 		config.Limits.FixedCostsMax = new(expenses.MaxFixedCosts)

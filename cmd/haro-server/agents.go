@@ -19,6 +19,7 @@ import (
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/memorybook"
+	"github.com/bukahou/haro/internal/memoryimport"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/tools"
@@ -101,6 +102,8 @@ type conversationAgents struct {
 	backstory    *brain.Agent // 背景记录池
 	memorySort   *brain.Agent // 记忆分组
 	memoryMerge  *brain.Agent // 合起记忆
+	memoryImport *brain.Agent // 搬过来
+	memoryCheck  *brain.Agent // 比对搬过来的
 	// overBudget：月度上限到了以后判断主人要不要临时提高（不受额度管、按天限次数）；不能口头提高时为 nil
 	overBudget *brain.Agent
 	// breaker：前台和接手的模型共用的「连不上」熔断；刚恢复时由它告诉模型断过多久（每轮的情况说明）
@@ -204,7 +207,8 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 		values map[string]any
 		into   **brain.Agent
 	}{{agents.Backstory, backstory.PromptValues(), &built.backstory}, {agents.MemorySort, memorybook.SortPromptValues(), &built.memorySort},
-		{agents.MemoryCombine, memorybook.CombinePromptValues(), &built.memoryMerge}} {
+		{agents.MemoryCombine, memorybook.CombinePromptValues(), &built.memoryMerge},
+		{agents.MemoryImport, memoryimport.DraftPromptValues(), &built.memoryImport}, {agents.MemoryCompare, memoryimport.ComparePromptValues(), &built.memoryCheck}} {
 		definition := a.catalog[kind.name]
 		model, _, err := a.metered(definition)
 		if err != nil {

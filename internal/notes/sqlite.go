@@ -86,6 +86,23 @@ func (s *SQLiteStore) Close() error { return s.db.Close() }
 
 // Save 记一条。
 func (s *SQLiteStore) Save(ctx context.Context, note NewNote, demoted ...int64) (Note, error) {
+	var saved Note
+	_, err := s.log.Do(ctx, func(tx *sql.Tx, recorder *changes.Recorder) (about changes.About, err error) {
+		about = aboutNote(note.Person, note.Person, changes.ActionCreated)
+		if saved, err = s.insert(ctx, tx, note); err != nil {
+			return about, err
+		}
+		recorder.WatchNew(noteItem, itemID(saved.ID))
+		return about, s.demote(ctx, tx, recorder, note.Person, demoted)
+	})
+	if err != nil {
+		return Note{}, err
+	}
+	return saved, nil
+}
+
+// insert 在事务里加一条。
+func (s *SQLiteStore) insert(ctx context.Context, tx *sql.Tx, note NewNote) (Note, error) {
 	content := strings.TrimSpace(note.Content)
 	switch {
 	case content == "":
@@ -102,24 +119,14 @@ func (s *SQLiteStore) Save(ctx context.Context, note NewNote, demoted ...int64) 
 	if !note.SaidAt.IsZero() {
 		saidIn = note.SaidIn
 	}
-	_, err := s.log.Do(ctx, func(tx *sql.Tx, recorder *changes.Recorder) (changes.About, error) {
-		about := aboutNote(note.Person, note.Person, changes.ActionCreated)
-		result, err := tx.ExecContext(ctx, `INSERT INTO notes (content, created_at, person, source, resident, essential, topic, source_thread, source_at, seen_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, content, saved.CreatedAt.Unix(), note.Person, string(note.Source), note.Resident, note.Essential, string(note.Topic),
-			saidIn, unixOrNull(note.SaidAt), unixOrNull(saved.SeenAt))
-		if err != nil {
-			return about, err
-		}
-		if saved.ID, err = result.LastInsertId(); err != nil {
-			return about, err
-		}
-		recorder.WatchNew(noteItem, itemID(saved.ID))
-		return about, s.demote(ctx, tx, recorder, note.Person, demoted)
-	})
+	result, err := tx.ExecContext(ctx, `INSERT INTO notes (content, created_at, person, source, resident, essential, topic, source_thread, source_at, seen_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, content, saved.CreatedAt.Unix(), note.Person, string(note.Source), note.Resident, note.Essential, string(note.Topic),
+		saidIn, unixOrNull(note.SaidAt), unixOrNull(saved.SeenAt))
 	if err != nil {
 		return Note{}, err
 	}
-	return saved, nil
+	saved.ID, err = result.LastInsertId()
+	return saved, err
 }
 
 // demote 把 person 看得到的几条改成不常驻，记进同一次改动。
@@ -563,5 +570,6 @@ func queryNotes(ctx context.Context, db sqliteschema.Querier, sqlText string, ar
 func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) error {
 	return sqliteschema.ErasePerson(ctx, s.db, person, append([]string{
 		`DELETE FROM note_vectors WHERE note_id IN (SELECT id FROM notes WHERE person = ?)`,
-		`DELETE FROM notes WHERE person = ?`, `DELETE FROM note_tidies WHERE person = ?`}, changes.EraseStatements...)...)
+		`DELETE FROM notes WHERE person = ?`, `DELETE FROM note_tidies WHERE person = ?`,
+		`DELETE FROM note_import_items WHERE person = ?`, `DELETE FROM note_imports WHERE person = ?`}, changes.EraseStatements...)...)
 }

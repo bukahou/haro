@@ -192,8 +192,17 @@ func (p problemReply) VisitSearchMemoryResponse(w http.ResponseWriter) error    
 func (p problemReply) VisitUpdateMemorySettingsResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }
-func (p problemReply) VisitMarkMemorySeenResponse(w http.ResponseWriter) error     { return p.write(w) }
-func (p problemReply) VisitUpdateMemoryItemResponse(w http.ResponseWriter) error   { return p.write(w) }
+func (p problemReply) VisitMarkMemorySeenResponse(w http.ResponseWriter) error    { return p.write(w) }
+func (p problemReply) VisitUpdateMemoryItemResponse(w http.ResponseWriter) error  { return p.write(w) }
+func (p problemReply) VisitStartMemoryImportResponse(w http.ResponseWriter) error { return p.write(w) }
+func (p problemReply) VisitGetMemoryImportResponse(w http.ResponseWriter) error   { return p.write(w) }
+func (p problemReply) VisitDiscardMemoryImportResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitUpdateMemoryDraftItemResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitSaveMemoryImportResponse(w http.ResponseWriter) error   { return p.write(w) }
 func (p problemReply) VisitRemoveMemoryItemResponse(w http.ResponseWriter) error   { return p.write(w) }
 func (p problemReply) VisitRestoreMemoryItemResponse(w http.ResponseWriter) error  { return p.write(w) }
 func (p problemReply) VisitSetTurnsRememberedResponse(w http.ResponseWriter) error { return p.write(w) }

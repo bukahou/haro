@@ -31,6 +31,8 @@ func TestBuiltinDefinitions(t *testing.T) {
 		agents.Backstory:       {agents.ModeSubtask, agents.TierBase, "summary"},  // 背景记录池也是压缩对话
 		agents.MemorySort:      {agents.ModeSubtask, agents.TierBase, "summary"},
 		agents.MemoryCombine:   {agents.ModeSubtask, agents.TierBase, "summary"},
+		agents.MemoryImport:    {agents.ModeSubtask, agents.TierBase, "summary"},
+		agents.MemoryCompare:   {agents.ModeSubtask, agents.TierBase, "summary"},
 		agents.Hard:            {agents.ModeHandoff, agents.TierHard, "chat"},   // 花费另按「哪一档」合计
 		agents.Receipt:         {agents.ModeSubtask, agents.TierBase, "vision"}, // 记账是看图
 		agents.ReceiptMatch:    {agents.ModeSubtask, agents.TierBase, "vision"}, // 读小票的一部分

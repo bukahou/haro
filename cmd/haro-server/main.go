@@ -136,7 +136,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	entry := entrypoints{online: brainserver.NewOnlineTerminals(), accounts: deps.accounts.store, notPaired: notPairedNotice(options.Phrases, deps.synthesis, logger)}
-	if entry.app, err = buildAppAPI(ctx, settings, deps, kit, appBrain{components: components, options: options, title: extras.title, backstory: extras.backstory}, entry.online, logger, &shutdown); err != nil {
+	if entry.app, err = buildAppAPI(ctx, settings, deps, kit, appBrain{components: components, options: options, title: extras.title, backstory: extras.backstory, imports: extras.memoryImports}, entry.online, logger, &shutdown); err != nil {
 		return err
 	}
 	return serve(ctx, settings, components, options, deps, entry, logger)

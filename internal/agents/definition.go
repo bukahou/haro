@@ -60,6 +60,8 @@ const (
 	Backstory       = "backstory"        // 背景记录池：把主人的对话压成几条背景
 	MemorySort      = "memory_sort"      // 记忆分组：以前记的补上放在哪一组
 	MemoryCombine   = "memory_combine"   // 合起记忆：每次都带着的快放不下时，把说同一件事的合成一条
+	MemoryImport    = "memory_import"    // 搬过来：粘贴的文字整理成一条一条的草稿
+	MemoryCompare   = "memory_compare"   // 比对搬过来的：草稿和已经记着的比
 	Receipt         = "receipt"          // 记账：看小票、订单页的截图，读成账目草稿
 	ReceiptMatch    = "receipt_match"    // 认小票：读好的小票和先前记过的哪一笔账是同一次消费
 	Watch           = "watch"            // 盯网页：要盯的在页面的哪几行，变了的是不是主人要的
@@ -73,7 +75,7 @@ const (
 // known 是程序认识的代理，以及每个该用的调用方式（程序按这个方式调用它）。
 var known = map[string]Mode{Front: ModePrimary, Strong: ModeHandoff, Hard: ModeHandoff, Vision: ModeSubtask, Summary: ModeSubtask, SummaryTyped: ModeSubtask,
 	OverBudget: ModeSubtask, Research: ModeSubtask, ResearchReview: ModeSubtask, Title: ModeSubtask,
-	Backstory: ModeSubtask, MemorySort: ModeSubtask, MemoryCombine: ModeSubtask, Receipt: ModeSubtask, ReceiptMatch: ModeSubtask, WebSearch: ModeSubtask, WebRead: ModeSubtask,
+	Backstory: ModeSubtask, MemorySort: ModeSubtask, MemoryCombine: ModeSubtask, MemoryImport: ModeSubtask, MemoryCompare: ModeSubtask, Receipt: ModeSubtask, ReceiptMatch: ModeSubtask, WebSearch: ModeSubtask, WebRead: ModeSubtask,
 	ResearchCareful: ModeSubtask, ResearchWriter: ModeSubtask, Watch: ModeSubtask, WatchTopic: ModeSubtask, WatchMail: ModeSubtask, WatchEnding: ModeSubtask}
 
 // agentFields 是只有部分代理认的配置项：值为 true 表示这个代理必须写。写在不认的代理上不会生效，起不来比悄悄不生效好。

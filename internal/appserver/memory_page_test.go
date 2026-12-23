@@ -28,10 +28,15 @@ import (
 type memoryFixture struct {
 	fixture
 	keeper *memory.Keeper
+	notes  *notes.SQLiteStore
 	pool   *backstory.Service
 }
 
 func newMemoryFixture(t *testing.T, replies ...braintest.Reply) *memoryFixture {
+	return newMemoryFixtureWith(t, func(*memoryFixture, *Options) {}, replies...)
+}
+
+func newMemoryFixtureWith(t *testing.T, more func(m *memoryFixture, options *Options), replies ...braintest.Reply) *memoryFixture {
 	t.Helper()
 	const month = 30 * 24 * time.Hour
 	must := func(err error) {
@@ -44,7 +49,7 @@ func newMemoryFixture(t *testing.T, replies ...braintest.Reply) *memoryFixture {
 	remembered, err := notes.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "notes.db"), notes.WithRetention(kept))
 	must(err)
 	t.Cleanup(func() { _ = remembered.Close() })
-	m := &memoryFixture{keeper: memory.NewKeeper(remembered, nil, nil, 50, quietLogger)}
+	m := &memoryFixture{notes: remembered, keeper: memory.NewKeeper(remembered, nil, nil, 50, quietLogger)}
 	book := memorybook.NewBook(memorybook.Options{Notes: m.keeper, Retention: kept, Logger: quietLogger})
 	box, err := tools.NewToolbox(t.Context(), quietLogger, tools.MemoryTools(m.keeper, book, time.Local, quietLogger))
 	must(err)
@@ -57,6 +62,7 @@ func newMemoryFixture(t *testing.T, replies ...braintest.Reply) *memoryFixture {
 		families, err := household.Open(t.Context(), store, household.Admin{AccountID: account.ID, OwnerPerson: "主人"}, household.Defaults{}, quietLogger)
 		must(err)
 		options.Household = families
+		more(m, options)
 	})
 	m.pool, err = backstory.Open(t.Context(), m.conversations, nil, time.Hour, quietLogger)
 	must(err)

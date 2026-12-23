@@ -25,6 +25,7 @@
 import type { MemoryAttention } from './memoryAttention';
 import type { MemoryAuto } from './memoryAuto';
 import type { MemoryGroup } from './memoryGroup';
+import type { MemoryImportBrief } from './memoryImportBrief';
 import type { MemoryRecent } from './memoryRecent';
 import type { MemoryRemoved } from './memoryRemoved';
 import type { MemoryUsage } from './memoryUsage';
@@ -41,4 +42,6 @@ export interface MemoryPage {
   resident_usage: MemoryUsage;
   /** 要你挑的：每次都带着的快满了、haro 自己合不动了；平常是 null */
   attention: MemoryAttention | null;
+  /** 搬过来的那一份还没了结（正在整理、等你点头、没整理成）；平常是 null */
+  import: MemoryImportBrief | null;
 }

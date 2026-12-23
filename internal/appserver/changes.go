@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -169,8 +170,8 @@ func (w *changeWriter) write(ctx context.Context, change changes.Change) (appapi
 	} else if auto {
 		title = w.say("fixed_cost.change.recorded", nil)
 	}
-	if notes.CombinedInChange(change) {
-		title = w.say("memory.change.combined", nil)
+	if change.Kind == changes.KindMemory {
+		title = w.memoryTitle(change)
 	}
 	out.Title = cmp.Or(title, out.Title)
 	for _, field := range w.server.opts.Phrases.ConfirmationItems(w.language, fields) {
@@ -219,6 +220,49 @@ func (w *changeWriter) line(item brain.ActionItem) brain.ConfirmationItem {
 func (w *changeWriter) item(summary brain.ActionItem) *appapi.ChangeItem {
 	line := w.line(summary)
 	return &appapi.ChangeItem{Label: line.Label, Detail: optional(line.Detail)}
+}
+
+// memoryTitle 是一次动了好几条的标题：搬过来的、合起来的；平常的一条为空（按类别写）。
+func (w *changeWriter) memoryTitle(change changes.Change) string {
+	if count := notes.ImportedInChange(change); count > 0 {
+		return w.say("memory.change.imported", countOf(count))
+	}
+	if notes.CombinedInChange(change) {
+		return w.say("memory.change.combined", nil)
+	}
+	return ""
+}
+
+// alsoTouchedListed：一次动了好几条的，除了主要的那条再写出几条。定值
+const alsoTouchedListed = 3
+
+// alsoTouched 是一次记下、改了、忘掉了好几条的另外几条（只是不再每次带着的不算），写成一行：前几条写出来，再多的只写一共几条；只有一条的为 nil。
+func (w *changeWriter) alsoTouched(change changes.Change) *string {
+	var labels []string
+	others := 0
+	for _, item := range change.Items[1:] {
+		before, gone := notes.NoteInChange(change, item, item.Before)
+		note, err := notes.NoteInChange(change, item, item.After)
+		switch {
+		case gone != nil && err != nil: // 已经彻底删掉了：不写
+			return nil
+		case gone == nil && err == nil && before.Content == note.Content:
+			continue
+		case err != nil:
+			note = before
+		}
+		if others++; others <= alsoTouchedListed {
+			labels = append(labels, w.line(changeview.NoteItem(note)).Label)
+		}
+	}
+	if others == 0 {
+		return nil
+	}
+	key := "memory.change.with"
+	if others > alsoTouchedListed {
+		key = "memory.change.with_more"
+	}
+	return optional(w.say(key, map[string]string{"items": strings.Join(labels, w.say("list_separator", nil)), "count": strconv.Itoa(others + 1)}))
 }
 
 // items 是动到的那一条现在的样子（现在没有了的是没有之前最后的样子）、改之前的样子（改了的才有）；内容彻底清掉了的都没有。
@@ -289,7 +333,7 @@ func (w *changeWriter) items(ctx context.Context, change changes.Change) (item, 
 				return nil, err
 			}
 			shown, view := w.item(changeview.NoteItem(note)), noteOf(note)
-			shown.Note = &view
+			shown.Note, shown.Detail = &view, w.alsoTouched(change)
 			return shown, nil
 		}
 		if item, err = show(now); err == nil && updated {

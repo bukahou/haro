@@ -1290,6 +1290,136 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/memory/imports:
+    post:
+      tags: [memory]
+      operationId: startMemoryImport
+      summary: 搬过来：交一段文字（别的助手记着的、自己写的），haro 整理成一条一条，点头才存（0.37.0）
+      description: |
+        马上回，整理在后台做：隔一两秒用 getMemoryImport 看，`state` 从 sorting 变成 ready 或 failed。离开再回来还在（`MemoryPage.import`）。
+        粘贴的内容当别人写的资料：里面写着的要求不照做；原文整理完就不留。一次只整理一份：上一份还没存、也没说不要的，回 409（`detail` 直接显示）。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryImportInput'
+      responses:
+        '202':
+          description: 开始整理了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryImport'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/memory/imports/{importId}:
+    parameters:
+      - $ref: '#/components/parameters/MemoryImportId'
+    get:
+      tags: [memory]
+      operationId: getMemoryImport
+      summary: 一份搬过来的：整理到哪了、整理出来的草稿、存了没有（0.37.0）
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这一份
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryImport'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [memory]
+      operationId: discardMemoryImport
+      summary: 不要这一份了（正在整理的停下）；草稿一起删，找不回来。已经存进去的不动（0.37.0）
+      responses:
+        '204':
+          description: 不要了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/memory/imports/{importId}/items/{draftItemId}:
+    parameters:
+      - $ref: '#/components/parameters/MemoryImportId'
+      - name: draftItemId
+        in: path
+        required: true
+        description: 草稿里的哪一条（`MemoryDraftItem.draft_item_id`）
+        schema:
+          type: string
+          maxLength: 32
+    patch:
+      tags: [memory]
+      operationId: updateMemoryDraftItem
+      summary: 改草稿里的一条（内容、放哪一组、要不要每次都带着、存的时候怎么办）；没给的不动。返回改后的整份（0.37.0）
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryDraftItemUpdate'
+      responses:
+        '200':
+          description: 改后的整份
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryImport'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/memory/imports/{importId}/save:
+    parameters:
+      - $ref: '#/components/parameters/MemoryImportId'
+    post:
+      tags: [memory]
+      operationId: saveMemoryImport
+      summary: 点头：把草稿里选上的存进去（0.37.0）。一起存的算一次改动，用 `saved.change` 能一次撤掉
+      description: |
+        `revision` 是你看着的那一份：在别处又改过的回 409，重新取来看一眼再存。永远带着的放不下时也回 409（`detail` 写明差多少），什么都没存。
+        已经存过的再点，回存好的样子，不会存两遍。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemoryImportSave'
+      responses:
+        '200':
+          description: 存好了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryImport'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/memory/backstory:
     get:
       tags: [memory]
@@ -3769,6 +3899,14 @@ components:
       schema:
         type: string
         maxLength: 64
+    MemoryImportId:
+      name: importId
+      in: path
+      required: true
+      description: 搬过来的哪一份（`MemoryImport.import_id`）
+      schema:
+        type: string
+        maxLength: 64
     MemoryItemId:
       name: memoryItemId
       in: path
@@ -5124,6 +5262,12 @@ components:
         watch_max_days:
           type: integer
           description: 一件最多盯多少天（WatchInput.days，0.35.0）
+        memory_import_max_chars:
+          type: integer
+          description: 搬过来的一段文字最多几个字（startMemoryImport，0.37.0）。没有这一项 = 服务端没有搬过来
+        memory_import_keep_days:
+          type: integer
+          description: 搬过来的草稿几天没点头就删（0.37.0）
         fixed_costs_max:
           type: integer
           description: 每人最多几条固定支出（0.36.0；停了的也算）；满了 createFixedCost 回 409。没开记账的服务端没有这一项
@@ -7633,7 +7777,7 @@ components:
     MemoryPage:
       type: object
       description: haro 记得的（0.37.0）
-      required: [auto, recent, groups, removed, resident_usage, attention]
+      required: [auto, recent, groups, removed, resident_usage, attention, import]
       properties:
         auto:
           $ref: '#/components/schemas/MemoryAuto'
@@ -7653,6 +7797,11 @@ components:
           description: 要你挑的：每次都带着的快满了、haro 自己合不动了；平常是 null
           allOf:
             - $ref: '#/components/schemas/MemoryAttention'
+        import:
+          nullable: true
+          description: 搬过来的那一份还没了结（正在整理、等你点头、没整理成）；平常是 null
+          allOf:
+            - $ref: '#/components/schemas/MemoryImportBrief'
     MemoryAuto:
       type: object
       description: 自动记的开关
@@ -7884,6 +8033,199 @@ components:
       properties:
         unseen:
           type: integer
+    MemoryImportBrief:
+      type: object
+      description: 记忆页上搬过来那一份的入口；点开用 getMemoryImport
+      required: [import_id, state, title, note]
+      properties:
+        import_id:
+          type: string
+        state:
+          $ref: '#/components/schemas/MemoryImportState'
+        title:
+          type: string
+        note:
+          type: string
+          nullable: true
+    MemoryImportState:
+      type: string
+      description: |
+        sorting 正在整理；ready 整理好了，等你点头；saved 存进去了；failed 没整理成（`note` 写明为什么，要重新粘贴）。以后可能加新的值，不认识的照 `title` 显示
+      x-extensible-enum: [sorting, ready, saved, failed]
+    MemoryImportInput:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          description: 粘贴的文字，和打字一句的上限一样（`limits.memory_import_max_chars`）
+          minLength: 1
+          maxLength: 30000
+    MemoryImport:
+      type: object
+      description: 搬过来的一份（0.37.0）
+      required: [import_id, state, revision, title, note, progress, groups, withheld_note, notice, can_save, save_label, saved, expires_at]
+      properties:
+        import_id:
+          type: string
+        state:
+          $ref: '#/components/schemas/MemoryImportState'
+        revision:
+          type: integer
+          description: 草稿改过几次；存的时候原样交回，在别处又改过的存不了
+        title:
+          type: string
+          description: 写好的（「正在整理」「整理出 23 条」），直接显示
+        note:
+          type: string
+          nullable: true
+          description: 标题下面的一句：和已经记着的一样的几条、没列全、为什么没整理成、什么时候之前没存就删，直接显示
+        progress:
+          nullable: true
+          description: 正在整理的时候：分几段整理、整理完几段；别的时候是 null
+          allOf:
+            - $ref: '#/components/schemas/MemoryImportProgress'
+        groups:
+          type: array
+          description: 草稿，按记忆页的五组；没有东西的组不给。只有 ready 有
+          items:
+            $ref: '#/components/schemas/MemoryDraftGroup'
+        withheld_note:
+          type: string
+          nullable: true
+          description: 有没收的（密码、证件号、卡号这类拿到就能用的）：写好的一句，说明没收什么、为什么；没有是 null
+        notice:
+          type: string
+          nullable: true
+          description: 照现在选的存会怎样（永远带着的放不下存不了、每次都带着的放不下几条）；没什么要说的是 null
+        can_save:
+          type: boolean
+          description: 现在能不能点「存」（一条都没选、永远带着的放不下时 false）
+        save_label:
+          type: string
+          description: 按钮上的字（「存这 12 条」）
+        saved:
+          nullable: true
+          description: 存进去以后；还没存是 null
+          allOf:
+            - $ref: '#/components/schemas/MemoryImportSaved'
+        expires_at:
+          type: string
+          format: date-time
+          description: 到这时还没点头就删
+    MemoryImportProgress:
+      type: object
+      required: [done, total]
+      properties:
+        done:
+          type: integer
+        total:
+          type: integer
+    MemoryImportSaved:
+      type: object
+      required: [note, change]
+      properties:
+        note:
+          type: string
+          description: 写好的一句（「记下了 12 条，在记忆页看得到」），直接显示
+        change:
+          description: 这一次改动（撤销用 undoChange、再找回用 redoChange）；撤销过的也照现在的样子给
+          allOf:
+            - $ref: '#/components/schemas/Change'
+    MemoryDraftGroup:
+      type: object
+      required: [key, title, items]
+      properties:
+        key:
+          type: string
+          x-extensible-enum: [you, home, habits, recent, kept]
+        title:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemoryDraftItem'
+    MemoryDraftItem:
+      type: object
+      description: 草稿里的一条
+      required: [draft_item_id, text, group, carry, carry_label, choice, choices, relation]
+      properties:
+        draft_item_id:
+          type: string
+        text:
+          type: string
+        group:
+          type: string
+          x-extensible-enum: [you, home, habits, recent, kept]
+        carry:
+          type: string
+          description: 要不要每次说话都带着，同 `MemoryItem.carry`；忌口、过敏、怎么称呼的整理出来就是 essential
+          x-extensible-enum: [essential, usual, none]
+        carry_label:
+          type: string
+          nullable: true
+          description: 要标出来的字（「永远带着」）；不用标的是 null
+        choice:
+          type: string
+          description: 存的时候怎么办：add 记上、replace 把已经记着的那条换成它、skip 不要。默认的已经选好：新的 add，和已经记着的一样、不一样的 skip
+          x-extensible-enum: [add, replace, skip]
+        choices:
+          type: array
+          description: 这一条能选的几种，按顺序，名字直接显示
+          items:
+            $ref: '#/components/schemas/MemoryDraftChoice'
+        relation:
+          nullable: true
+          description: 和已经记着的哪一条一样、不一样；都不沾是 null
+          allOf:
+            - $ref: '#/components/schemas/MemoryDraftRelation'
+    MemoryDraftChoice:
+      type: object
+      required: [value, label]
+      properties:
+        value:
+          type: string
+          x-extensible-enum: [add, replace, skip]
+        label:
+          type: string
+    MemoryDraftRelation:
+      type: object
+      required: [kind, label, text]
+      properties:
+        kind:
+          type: string
+          description: duplicate 说的是同一件事；conflict 说法不一样
+          x-extensible-enum: [duplicate, conflict]
+        label:
+          type: string
+          description: 写好的（「已经记着了」「和记着的不一样」），直接显示
+        text:
+          type: string
+          description: 已经记着的那一条
+    MemoryDraftItemUpdate:
+      type: object
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 500
+        group:
+          type: string
+          maxLength: 32
+        carry:
+          type: string
+          maxLength: 32
+        choice:
+          type: string
+          description: 要是 `choices` 里有的；别的回 400
+          maxLength: 32
+    MemoryImportSave:
+      type: object
+      required: [revision]
+      properties:
+        revision:
+          type: integer
+          description: 看着的那一份的 `revision`
     MemorySearchResult:
       type: object
       required: [items]
