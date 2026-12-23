@@ -30,6 +30,8 @@ test("点了去哪：日程带上是哪一次，要办的只有一件时去那�
     [targetOf("briefing", { briefing_edition: "morning" }), "/outreach?briefing=morning"],
     [targetOf("briefing"), undefined], // 以前某一天的
     [targetOf("receipts"), "/expenses/new"],
+    [targetOf("watch", { watch_id: 12 }), "/me/watches/12"],
+    [targetOf("watch"), undefined],
     [targetOf("以后加的", { event_id: "ev1" }), undefined],
     [undefined, undefined],
   ];
@@ -43,6 +45,12 @@ test("平常的一条：哪一类、说了什么、点了去哪；没看过的�
   assert.match(html({}, { seq: 9 }), /id="turn-9"/); // 对话里：别处点过来时翻到这里
   const listed = html({}, { seq: 9, listed: true });
   assert.ok(listed.includes('href="/chat/voice#turn-9"') && !listed.includes('id="turn-9"'));
+});
+
+test("盯邮箱告诉他的：发件人和标题另外列在下面；点了去那一件", () => {
+  const letter = { kind: "watch", kind_label: "盯着的有变化", target: targetOf("watch", { watch_id: 12 }), owner_lines: ["房东：退租", "房东：钥匙"] };
+  assert.match(words(letter), /十点看牙医 房东：退租 房东：钥匙 看这一件$/);
+  assert.ok(html(letter).includes('href="/me/watches/12"') && !html().includes("<ul"));
 });
 
 test("要紧的三种状态：写服务端给的字；能不能点「知道了」只看 can_acknowledge；说过第二遍的写时间", () => {

@@ -494,9 +494,9 @@ a.brief-line:hover { color: var(--accent-ink); }
 .break-anywhere { overflow-wrap: anywhere; }
 .row.watch-row { align-items: flex-start; }
 .watch-row .chev { align-self: center; }
-.watch-card, .check-row { overflow-wrap: anywhere; }
+.watch-card { overflow-wrap: anywhere; }
+.check-row { align-items: flex-start; cursor: default; overflow-wrap: anywhere; }
 .watch-value { font-size: 20px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
-.row.check-row { align-items: flex-start; cursor: default; }
 .check-time { width: 84px; flex: none; padding-top: 3px; }
 .check-link { min-height: 32px; align-self: flex-start; color: var(--accent-ink); }
 .check-head { flex-wrap: wrap; padding: 14px 0 8px; }
@@ -510,7 +510,7 @@ a.brief-line:hover { color: var(--accent-ink); }
 @media (max-width: 599px) {
   .weather-condition { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-bottom: 8px; }
   .weather-condition > :last-child { grid-column: 1 / -1; }
-  .check-row { flex-direction: column; gap: 2px !important; }
+  .check-row { flex-direction: column; gap: 2px; }
   .check-time { width: auto; padding-top: 0; }
 }
 
