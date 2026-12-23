@@ -142,6 +142,18 @@ func (e *invalidArgumentsError) Error() string        { return e.err.Error() }
 func (e *invalidArgumentsError) Unwrap() error        { return e.err }
 func (e *invalidArgumentsError) Is(target error) bool { return target == ErrInvalidArguments }
 
+// ErrNoRetry 表示这次没做成不是暂时的，改了参数、过一会儿再调也一样（例如不是账号本人）：交给模型的只有原因，不叫它之后再试。用 NoRetry 包装。
+var ErrNoRetry = errors.New("再试也一样")
+
+// NoRetry 把一个错误标成 ErrNoRetry：说明原样保留，原来的错误照样能 errors.Is / errors.As。
+func NoRetry(err error) error { return &noRetryError{err: err} }
+
+type noRetryError struct{ err error }
+
+func (e *noRetryError) Error() string        { return e.err.Error() }
+func (e *noRetryError) Unwrap() error        { return e.err }
+func (e *noRetryError) Is(target error) bool { return target == ErrNoRetry }
+
 // ProfileSource 给出主人资料：全家共用的 + 说话人自己的事实与偏好，外部注入（不在公开代码里）。
 // 放在系统提示词里内置规矩之后、性格之前；很少变，所以不影响提示词缓存。没有资料时返回空。
 type ProfileSource interface {

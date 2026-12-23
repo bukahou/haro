@@ -197,7 +197,7 @@ haro 是一个家用语音助手：家里每个房间放一台**终端**（麦�
 | `update_calendar_event` | 有时 | 改日程：只改给了的几项，重复的不说清改哪几次就退回；结果同记日程 |
 | `delete_calendar_event` | 有时 | 按编号删 haro 自己的日程（重复的可以只删一次、这一次和以后）；同步进来的删不了 |
 | `cancel_reminder` | 有时 | 按编号取消提醒（可以恢复） |
-| `set_how_to_reach_owner` | | 改以后怎么找主人（见「来找主人」）：哪一类走哪条路、安静时段；什么都不填是看现在的。只有账号本人改得了 |
+| `set_how_to_reach_owner` | 有时 | 改以后怎么找主人（见「来找主人」）：哪一类走哪条路、安静时段；什么都不填是看现在的（不问）。只有账号本人改得了 |
 | `list_todos` / `add_todo` | | 要办的（见下）：查没办的、过期的、最近办完的；记一件（期限可有可无、可以只有日期、可以重复） |
 | `complete_todos` | 有时 | 打勾、取消打勾（一次最多 10 件，重复的打勾后出下一次） |
 | `update_todo` | 有时 | 改要办的：只改给了的几项；重复的只改期限 = 只挪这一次 |
@@ -230,9 +230,10 @@ haro 是一个家用语音助手：家里每个房间放一台**终端**（麦�
     主人在 App 的表单里改过字的去掉；标记跟着改动记录撤销、找回，界面和契约里没有。主人确认入账的小票不标：他在表单里看过；读得准直接入账的标着，没有人看过上面的字。
   - 这一轮加上这次，一共要删掉、取消的超过 3 条（`brain.MaxUnaskedRemovals`；换强的模型接手也接着数，主人确认过的也算）。
   - 撤销一次新增、把撤销了的删除再做一遍，等于删掉，同样算。
-- **记住、改**（`tools.AddAskedChangeTool`：`remember`、`update_memory`、`update_calendar_event`、`update_reminder`、`update_expense`、`update_todo`）平常直接做，
-  模型看得到别人写的内容时先问（`brain.AllowChange`）：不然一封邮件能让它记住、改掉什么，等对话里没有别人写的内容了再起作用。给主人看的是
-  动哪一条、每一项从什么改成什么（`internal/changeview`，和改动卡片同一套）。记日程、定提醒、记账、记要办的、恢复不问。
+- **记住、改**（`tools.AddAskedChangeTool`：`remember`、`update_memory`、`update_calendar_event`、`update_reminder`、`update_expense`、`update_todo`、
+  `set_how_to_reach_owner`）平常直接做，模型看得到别人写的内容时先问（`brain.AllowChange`）：不然一封邮件能让它记住、改掉什么（让家里的提醒从此
+  不响），等对话里没有别人写的内容了再起作用。给主人看的是动哪一条、每一项从什么改成什么（`internal/changeview`，和改动卡片同一套）。记日程、定提醒、
+  记账、记要办的、恢复、派调查不问；会改东西的工具要么先核对、要么在测试里写明为什么不用（`cmd/haro-server/removal_policy_test.go`）。
 - **打勾**（`tools.AddBatchTool`：`complete_todos`，取消打勾也是）平常不问；模型看得到别人写的内容、这一轮从那以后一共超过 3 件的先问（`brain.AllowBatch`，
   和删除同一个数、同一处核对）：一大批一起从清单里没了、都不再催，和删掉差不多。
 

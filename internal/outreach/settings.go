@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/quiethours"
 )
 
@@ -134,8 +135,9 @@ const (
 )
 
 // ViewOf 是一个账号现在的设置。
-func (s *Settings) ViewOf(accountID string) View {
-	settings := s.of(accountID)
+func (s *Settings) ViewOf(accountID string) View { return s.viewOf(s.of(accountID)) }
+
+func (s *Settings) viewOf(settings accounts.OutreachSettings) View {
 	hours := s.hours(settings)
 	view := View{Quiet: QuietView{Enabled: hours.Start != hours.End, Start: hours.Start, End: hours.End, IsDefault: settings.Quiet == nil}}
 	if !view.Quiet.Enabled {
@@ -187,8 +189,8 @@ var (
 	ErrSameTime     = errors.New("安静时段的开始和结束不能一样：不要安静时段就关掉它")
 	ErrUnknownKind  = errors.New("没有这一类")
 	ErrUnknownRoute = errors.New("没有这条路")
-	ErrNotOwner     = errors.New("只有这个账号的本人能改怎么找他")
-	ErrNoAccounts   = errors.New("没开 App 的接口：怎么找他只能在服务端的配置里改")
+	ErrNotOwner     = brain.NoRetry(errors.New("只有这个账号的本人能改怎么找他"))
+	ErrNoAccounts   = brain.NoRetry(errors.New("没开 App 的接口：怎么找他只能在服务端的配置里改"))
 )
 
 // ChangeOf 改一个账号的设置，返回改后的；下一次找他就照新的。
@@ -199,7 +201,7 @@ func (s *Settings) ChangeOf(ctx context.Context, accountID string, change Change
 	s.mu.Lock()
 	settings := s.saved[accountID]
 	settings.Routes = maps.Clone(settings.Routes)
-	err := s.applyLocked(&settings, change)
+	err := s.apply(&settings, change)
 	if err == nil {
 		settings, err = s.store.ReplaceOutreachSettings(ctx, accountID, settings) // 在锁里存：两处同时改时后一处接着前一处的
 	}
@@ -217,7 +219,8 @@ func (s *Settings) ChangeOf(ctx context.Context, accountID string, change Change
 	return s.ViewOf(accountID), nil
 }
 
-func (s *Settings) applyLocked(settings *accounts.OutreachSettings, change Change) error {
+// apply 把要改的几项写进 settings（调用方自己的一份）。
+func (s *Settings) apply(settings *accounts.OutreachSettings, change Change) error {
 	if quiet := change.Quiet; quiet != nil && quiet.UseDefault {
 		settings.Quiet = nil
 	} else if quiet != nil {
@@ -254,6 +257,24 @@ func (s *Settings) applyLocked(settings *accounts.OutreachSettings, change Chang
 		settings.Routes[string(kind)] = string(route)
 	}
 	return nil
+}
+
+// PreviewFor 是照这个人说的改了以后会变成什么样（要先问主人时给他看）：什么都不存。改不了的、不是账号本人的，和 ChangeFor 返回同样的错误。
+func (s *Settings) PreviewFor(person string, change Change) (before, after View, err error) {
+	accountID, owner := s.accountOf(person)
+	switch {
+	case !owner:
+		return before, after, ErrNotOwner
+	case s.store == nil:
+		return before, after, ErrNoAccounts
+	}
+	settings := s.of(accountID)
+	before = s.viewOf(settings)
+	settings.Routes = maps.Clone(settings.Routes)
+	if err := s.apply(&settings, change); err != nil {
+		return before, after, err
+	}
+	return before, s.viewOf(settings), nil
 }
 
 // ViewFor 是这个人看到的（对话里问）：他所在账号的设置。owner 是不是账号本人（只有本人能改）。

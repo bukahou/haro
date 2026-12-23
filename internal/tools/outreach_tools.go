@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/changeview"
 	"github.com/bukahou/haro/internal/outreach"
 )
 
@@ -20,6 +21,7 @@ const SetOutreachTool = "set_how_to_reach_owner"
 // OutreachPreferences 是主人定的怎么找他（outreach.Settings 实现）；不是账号本人的改不了（outreach.ErrNotOwner）。
 type OutreachPreferences interface {
 	ViewFor(person string) (view outreach.View, owner bool)
+	PreviewFor(person string, change outreach.Change) (before, after outreach.View, err error)
 	ChangeFor(ctx context.Context, person string, change outreach.Change) (outreach.View, error)
 }
 
@@ -30,15 +32,24 @@ const (
 	quietOff        = "off"
 )
 
-// OutreachTools 是改怎么找主人的工具：每一类走哪条路、安静时段。App 的设置页改的是同一份。
+// OutreachTools 是改怎么找主人的工具：每一类走哪条路、安静时段。App 的设置页改的是同一份。看得到别人写的内容时，要改的先问主人：不然一个网页
+// 就能让家里的提醒从此不响。
 func OutreachTools(preferences OutreachPreferences, logger *slog.Logger) Builtin {
 	logger = logger.With("tool", "outreach")
 	return func(server *mcp.Server) {
-		AddTool(server, &mcp.Tool{Name: SetOutreachTool, Annotations: Changes,
+		AddAskedChangeTool(server, &mcp.Tool{Name: SetOutreachTool,
 			Description: "改你以后怎么主动找主人，或者看现在是怎样的（什么都不填）。主人说「这种以后别出声了」「以后查完直接告诉我」「早上八点以前别吵我」时用；" +
 				"只说这一次的不用它（这一个调查要马上告诉他，派的时候填 tell_aloud；取消某个提醒用提醒的工具）。只照主人自己说的改，没说到的不填。" +
 				"没有「只今晚」「先安静一会儿」这种临时的：他这么说时别答应不出声，先不填参数看现在是怎样的，照实告诉他接下来哪些还会响，问他要不要改安静时段（改了以后每天都这样）。" +
 				"「这种」指刚才来找他的那一类。改完按结果里的 now 简短告诉他改成了什么；他要改回来，照 before 再调用一次。"},
+			func(ctx context.Context, in setOutreachInput) ([]brain.ActionItem, error) {
+				change, err := in.change()
+				if err != nil || change.Empty() { // 只是看现在的：不用问
+					return nil, err
+				}
+				before, after, err := preferences.PreviewFor(brain.SpeakerFrom(ctx), change)
+				return changeview.OutreachFields(before, after), outreachFailure(err)
+			},
 			func(ctx context.Context, in setOutreachInput) (setOutreachOutput, error) {
 				person := brain.SpeakerFrom(ctx)
 				change, err := in.change()
@@ -51,16 +62,21 @@ func OutreachTools(preferences OutreachPreferences, logger *slog.Logger) Builtin
 				}
 				after, err := preferences.ChangeFor(ctx, person, change)
 				logger.Info("改怎么找主人", "kind", in.Kind, "route", in.Route, "quiet", in.QuietHours, "quiet_start", in.QuietStart, "quiet_end", in.QuietEnd, "err", err)
-				if errors.Is(err, outreach.ErrSameTime) || errors.Is(err, outreach.ErrUnknownKind) || errors.Is(err, outreach.ErrUnknownRoute) {
-					return setOutreachOutput{}, brain.InvalidArguments(err)
-				}
 				if err != nil {
-					return setOutreachOutput{}, err
+					return setOutreachOutput{}, outreachFailure(err)
 				}
 				return setOutreachOutput{Now: outreachLines(after), Before: outreachLines(before),
 					Note: "已经改好，下一次找他就照新的。App 的设置页里也能改。"}, nil
 			})
 	}
+}
+
+// outreachFailure 把填错了的（没有这一类、几点到几点一样）标成参数不对。
+func outreachFailure(err error) error {
+	if errors.Is(err, outreach.ErrSameTime) || errors.Is(err, outreach.ErrUnknownKind) || errors.Is(err, outreach.ErrUnknownRoute) {
+		return brain.InvalidArguments(err)
+	}
+	return err
 }
 
 type setOutreachInput struct {

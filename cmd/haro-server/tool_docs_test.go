@@ -68,7 +68,11 @@ func buildTestTooling(t *testing.T, adjust func(*config.ServerSettings), logger 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = registered.Close() })
-	deps := services{conversations: conversations, accounts: appAccounts{store: registered}, httpClient: &http.Client{}, modelHTTP: &http.Client{}, ledger: ledger, rates: money.SameCurrencyOnly{},
+	admin, err := registered.EnsureAdmin(t.Context(), accounts.Admin{Subject: "admin", DisplayName: "主人", Person: "主人", GuestPerson: brain.SharedPerson})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps := services{conversations: conversations, accounts: appAccounts{store: registered, admin: admin}, httpClient: &http.Client{}, modelHTTP: &http.Client{}, ledger: ledger, rates: money.SameCurrencyOnly{},
 		guard:   spending.NewGuard(ledger, spending.Limits{}, money.SameCurrencyOnly{}, logger),
 		pricing: spending.Pricing{Models: map[string]spending.TokenPrice{"base-model": {Free: true}, "hard-model": {Free: true}}}}
 	deps.hard = spending.NewHardTier(deps.guard, true)

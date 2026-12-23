@@ -105,6 +105,9 @@ const (
 	// 日程、提醒要不要紧
 	PhraseImportant    = "important_yes"
 	PhraseNotImportant = "important_no"
+	// 怎么找主人：走哪条路（后面接 internal/outreach 的 Route）；没有安静时段
+	PhraseReachRoute = "reach_route_"
+	PhraseQuietNone  = "quiet_none"
 	// 记住的事要不要每次都带着
 	PhraseCarryEssential = "carry_essential"
 	PhraseCarryUsual     = "carry_usual"
@@ -158,7 +161,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
 	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
-	PhraseImportant, PhraseNotImportant,
+	PhraseImportant, PhraseNotImportant, PhraseReachRoute + "speak", PhraseReachRoute + "chime", PhraseReachRoute + "app", PhraseQuietNone,
 	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone, PhraseTodoOpen, PhraseTodoDone, PhraseTodoNagTodayOne, PhraseTodoNagTodayMany,
 	PhraseTodoNagTodayMore, PhraseTodoNagLeftOne, PhraseTodoNagLeftMany, PhraseTodoNagLeftMore, PhraseTodoNagBy, PhraseTodoNagSeparator,
 	PhraseTodoNagEarly, PhraseTodoNagEarlyMore, PhraseTodoNagByTomorrow, PhraseTodoNagByMidnight, PhraseTodoNagTodayAndEarly}

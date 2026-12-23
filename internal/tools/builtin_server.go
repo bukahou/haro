@@ -27,6 +27,7 @@ const (
 	metaCall     = "haro/call"
 	metaSpoken   = "haro/spoken"              // 结果里：这个错误可以直接念给主人（brain.SpokenError），值是那句话的键和要填的值
 	metaInvalid  = "haro/invalid_arguments"   // 结果里：这个错误是参数不对（brain.ErrInvalidArguments），值是 true
+	metaNoRetry  = "haro/no_retry"            // 结果里：再试也一样（brain.ErrNoRetry），值是 true
 	metaNeeded   = "haro/confirmation_needed" // 结果里：什么都没做，要先问主人（brain.ConfirmationNeeded），值是原因和要动的几条
 	metaConfirms = "haro/confirms"            // 工具定义里：有时要先问主人（见 AddRemovalTool）
 	metaTimeout  = "haro/timeout"             // 工具定义里：单次执行最多多久（见 takesUpTo）
@@ -61,7 +62,7 @@ func AddTextTool[In any](server *mcp.Server, tool *mcp.Tool, run func(context.Co
 	})
 }
 
-// failedResult 是工具出错时交回去的：能念给主人的错误、参数不对的错误、要先问主人的做成带标记的结果（Toolbox 那边还原成同样的错误），
+// failedResult 是工具出错时交回去的：能念给主人的错误、参数不对的错误、再试也一样的错误、要先问主人的做成带标记的结果（Toolbox 那边还原成同样的错误），
 // 其余的交给 SDK 包成工具错误。
 func failedResult(err error) (*mcp.CallToolResult, error) {
 	var spoken brain.SpokenError
@@ -78,6 +79,10 @@ func failedResult(err error) (*mcp.CallToolResult, error) {
 		return result, nil
 	case errors.Is(err, brain.ErrInvalidArguments):
 		result := &mcp.CallToolResult{Meta: mcp.Meta{metaInvalid: true}}
+		result.SetError(err)
+		return result, nil
+	case errors.Is(err, brain.ErrNoRetry):
+		result := &mcp.CallToolResult{Meta: mcp.Meta{metaNoRetry: true}}
 		result.SetError(err)
 		return result, nil
 	}

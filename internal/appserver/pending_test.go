@@ -148,6 +148,17 @@ func TestPendingList(t *testing.T) {
 	}
 }
 
+// 没有动哪一条、只有改哪一项的（怎么找主人）：说明写哪一项从什么改成什么。
+func TestPendingListSaysWhichFieldChanges(t *testing.T) {
+	f, _, _ := newPendingFixture(t)
+	f.propose(t, "主人", "t1", "act_1", brain.ViaApp, "set_how_to_reach_owner", 5*time.Minute, brain.ActionItem{Kind: brain.ItemField, Label: brain.FieldReach + "reminder",
+		Was: brain.ItemValue{Phrase: brain.PhraseReachRoute + "speak"}, Now: brain.ItemValue{Phrase: brain.PhraseReachRoute + "app"}})
+	want := []string{"confirmation｜改怎么找你｜自己定的提醒：家里说出来 → 家里不出声，只放在 App｜<钟点> 前有效｜conversation"}
+	if lines, _ := f.waiting(t, f.adminKey.AccessToken, "zh"); !slices.Equal(lines, want) {
+		t.Errorf("%q", lines)
+	}
+}
+
 // 多得列不完的：清单里最多 50 件，总数照实。
 func TestPendingListIsCapped(t *testing.T) {
 	f, _, _ := newPendingFixture(t)

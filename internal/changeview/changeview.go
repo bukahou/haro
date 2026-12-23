@@ -12,6 +12,7 @@ import (
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/notes"
+	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/recurrence"
 	"github.com/bukahou/haro/internal/todos"
 )
@@ -221,6 +222,41 @@ func TodoFields(before, after todos.Todo, location *time.Location) []brain.Actio
 func TodoReopened() brain.ActionItem {
 	return brain.ActionItem{Kind: brain.ItemField, Label: brain.FieldDone, Was: brain.ItemValue{Phrase: brain.PhraseTodoDone},
 		Now: brain.ItemValue{Phrase: brain.PhraseTodoOpen}}
+}
+
+// OutreachFields 是怎么找主人从 before 改成 after 改了哪几项：每一类走哪条路、安静时段。
+func OutreachFields(before, after outreach.View) []brain.ActionItem {
+	var fields fieldList
+	routes := map[outreach.Kind]outreach.Route{}
+	for _, kind := range before.Kinds {
+		routes[kind.Kind] = kind.Route
+	}
+	for _, kind := range after.Kinds {
+		was := routes[kind.Kind]
+		fields.add(brain.FieldReach+string(kind.Kind), was != kind.Route, routeValue(was), routeValue(kind.Route))
+	}
+	was, now := before.Quiet, after.Quiet
+	fields.add(brain.FieldQuietHours, was.Enabled != now.Enabled || now.Enabled && (was.Start != now.Start || was.End != now.End), quietValue(was), quietValue(now))
+	return fields
+}
+
+func routeValue(route outreach.Route) brain.ItemValue {
+	return brain.ItemValue{Phrase: brain.PhraseReachRoute + string(route)}
+}
+
+// quietValue 是安静时段几点到几点（只有钟点，跨过半夜的结束在第二天）。
+func quietValue(quiet outreach.QuietView) brain.ItemValue {
+	if !quiet.Enabled {
+		return brain.ItemValue{Phrase: brain.PhraseQuietNone}
+	}
+	clock := func(day int, since time.Duration) time.Time {
+		return time.Date(2000, time.January, day, int(since/time.Hour), int(since%time.Hour/time.Minute), 0, 0, time.Local)
+	}
+	ends := 1
+	if quiet.End < quiet.Start {
+		ends = 2
+	}
+	return brain.ItemValue{Time: &brain.TimeSpan{Start: clock(1, quiet.Start), End: clock(ends, quiet.End), ClockOnly: true}}
 }
 
 func doneValue(todo todos.Todo) brain.ItemValue {

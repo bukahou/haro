@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,9 +41,11 @@ func TestSetHowToReachOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer box.Close()
+	sawOutside := false
 	call := func(person string, verified bool, arguments map[string]any) (setOutreachOutput, error) {
 		t.Helper()
-		result, err := box.Call(brain.WithVoiceVerified(brain.WithSpeaker(t.Context(), person), verified), brain.ToolCall{Name: SetOutreachTool, Arguments: arguments})
+		ctx := brain.WithTurnGuard(brain.WithVoiceVerified(brain.WithSpeaker(t.Context(), person), verified), brain.NewTurnGuard(sawOutside))
+		result, err := box.Call(ctx, brain.ToolCall{Name: SetOutreachTool, Arguments: arguments})
 		var out setOutreachOutput
 		if err == nil {
 			if err := json.Unmarshal([]byte(result), &out); err != nil {
@@ -57,7 +60,7 @@ func TestSetHowToReachOwner(t *testing.T) {
 	if _, err := call("主人", false, map[string]any{"quiet_end": "08:00"}); !errors.Is(err, brain.ErrOwnerOnly) {
 		t.Errorf("没认出是本人：%v", err)
 	}
-	if _, err := call("老大", true, map[string]any{"quiet_end": "08:00"}); !strings.Contains(errorText(err), "本人") || len(kept) != 0 {
+	if _, err := call("老大", true, map[string]any{"quiet_end": "08:00"}); !strings.Contains(errorText(err), "本人") || !errors.Is(err, brain.ErrNoRetry) || len(kept) != 0 {
 		t.Errorf("家里别的人：%v %v", err, kept)
 	}
 	out, err := call("主人", true, map[string]any{"quiet_end": "08:00", "kind": "todo", "route": "app"})
@@ -75,6 +78,55 @@ func TestSetHowToReachOwner(t *testing.T) {
 		if _, err := call("主人", true, wrong); !errors.Is(err, brain.ErrInvalidArguments) {
 			t.Errorf("%v：%v", wrong, err)
 		}
+	}
+}
+
+// 对话里有别人写的内容时，真的要改的先问主人：写明哪一项从什么改成什么，什么都没改；只是看、本来就是这样的不问；家里别的人不问，直接说
+// 不行。主人确认以后才改。
+func TestSetHowToReachOwnerAsksAfterOutsideContent(t *testing.T) {
+	kept := keptSettings{}
+	settings, err := outreach.OpenSettings(t.Context(), kept, func(person string) (string, bool) { return "a1", person == "主人" },
+		quiethours.Hours{Start: 23 * time.Hour, End: 7 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := NewToolbox(t.Context(), quietLogger, OutreachTools(settings, quietLogger))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer box.Close()
+	call := func(ctx context.Context, person string, arguments map[string]any) error {
+		ctx = brain.WithTurnGuard(brain.WithVoiceVerified(brain.WithSpeaker(ctx, person), true), brain.NewTurnGuard(true))
+		_, err := box.Call(ctx, brain.ToolCall{Name: SetOutreachTool, Arguments: arguments})
+		return err
+	}
+	phrases, err := brain.LoadPhrases("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := map[string]any{"kind": "reminder", "route": "app", "quiet_start": "22:00", "quiet_end": "08:00"}
+	var needed *brain.ConfirmationNeeded
+	if err := call(t.Context(), "主人", change); !errors.As(err, &needed) || needed.Reason != brain.AskOutsideContent || len(kept) != 0 {
+		t.Fatalf("应先问，什么都没改：%v %v", err, kept)
+	}
+	var lines []string
+	for _, item := range phrases.ConfirmationItems("zh", needed.Items) {
+		lines = append(lines, item.Text())
+	}
+	if want := []string{"自己定的提醒：家里说出来 → 家里不出声，只放在 App", "安静时段：23:00–07:00 → 22:00–08:00"}; !slices.Equal(lines, want) {
+		t.Errorf("给主人看的：%q", lines)
+	}
+	for what, arguments := range map[string]map[string]any{"只是看": nil, "本来就是这样": {"kind": "reminder", "route": "speak"}} {
+		if err := call(t.Context(), "主人", arguments); err != nil {
+			t.Errorf("%s：不用问：%v", what, err)
+		}
+	}
+	if err := call(t.Context(), "老大", change); !errors.Is(err, brain.ErrNoRetry) {
+		t.Errorf("家里别的人：不问主人，直接说不行：%v", err)
+	}
+	confirmed := brain.WithConfirmation(t.Context(), brain.Confirmation{ActionID: "1", Tool: SetOutreachTool, Person: "主人", Items: needed.Items})
+	if err := call(confirmed, "主人", change); err != nil || settings.RouteOf("主人", outreach.KindReminder) != outreach.RouteApp || settings.Of("主人").Start != 22*time.Hour {
+		t.Errorf("主人确认以后：%v %+v", err, kept["a1"])
 	}
 }
 

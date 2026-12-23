@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/tools"
 )
 
@@ -61,6 +63,46 @@ var askedChangeCases = map[string]func(t *testing.T, owner context.Context, kit 
 	tools.UpdateExpenseTool: func(t *testing.T, owner context.Context, kit tooling) map[string]any {
 		return map[string]any{"id": removalCases[tools.DeleteExpenseTool](t, owner, kit)["id"], "amount": "3000"}
 	},
+	tools.SetOutreachTool: func(*testing.T, context.Context, tooling) map[string]any {
+		return map[string]any{"kind": "reminder", "route": "app"}
+	},
+}
+
+// unaskedChanges 是会改东西、看过别人写的内容也不问的工具，和为什么不用问。新加的会改东西的工具，要么动手之前先核对（AddAskedChangeTool、
+// AddRemovalTool、AddBatchTool），要么写进这里说清楚：两边都没有的，TestEveryChangingToolIsClassified 不过。
+var unaskedChanges = map[string]string{
+	tools.AddCalendarEventTool: "新加的一条，改动卡片上能撤销；字标着看过别人写的内容",
+	tools.SetReminderTool:      "同上",
+	tools.AddTodoTool:          "同上",
+	tools.AddExpenseTool:       "同上",
+	tools.FileReceiptTool:      "同上；只认主人自己发的图",
+	tools.RestoreMemoryTool:    "找回主人自己删掉的，不带来新的字",
+	tools.RestoreReminderTool:  "同上",
+	research.StartTool:         "只读网页，花费有上限",
+	research.DepthTool:         "只动自己还没查完的调查，查到的都留着",
+	research.ConditionTool:     "同上",
+	research.CancelTool:        "同上；停下的查到哪是哪，能再派",
+}
+
+// 每个会改东西的工具都归了类：要先核对的标着，不用问的写了为什么。有一个工具两边都不在就不过。
+func TestEveryChangingToolIsClassified(t *testing.T) {
+	changing := 0
+	for _, spec := range fullTooling(t).toolbox.Specs() {
+		why, unasked := unaskedChanges[spec.Name]
+		asks := spec.RequiresConfirmation || spec.MayRequireConfirmation
+		switch {
+		case spec.ReadOnly && !asks && !unasked:
+		case spec.ReadOnly:
+			t.Errorf("%s 是只读的，不该在这里、也不该要问", spec.Name)
+		case asks == unasked, unasked && why == "":
+			t.Errorf("%s 会改东西：看过别人写的内容以后要不要先问主人，没说清（要问 %v，写了不用问 %v）", spec.Name, asks, unasked)
+		default:
+			changing++
+		}
+	}
+	if want := len(unaskedChanges) + len(removalCases) + len(askedChangeCases) + len(batchTools); changing != want {
+		t.Errorf("会改东西的工具有 %d 个，这里写了 %d 个", changing, want)
+	}
 }
 
 // batchTools 是一次能动好几条、不删东西的：看过别人写的内容、又一下子很多条时才问（TestTickingManyAsksAfterOutsideContent 试）。
@@ -110,8 +152,11 @@ func TestRemovalToolsAskOnlyWhenNeeded(t *testing.T) {
 	}
 }
 
+// askedItems 是问主人时写几条；没列的是两条：动哪一条、哪一项改成什么。记住的只有内容；怎么找主人的只有哪一项改成什么。
+var askedItems = map[string]int{tools.RememberTool: 1, tools.SetOutreachTool: 1}
+
 // 不删东西的这几个（记住、改）：平常直接做，删得多不多都不影响；看过别人写的内容的先问（写明动哪一条、改成什么），什么都没做；
-// 没认出本人的不做。记日程、定提醒、记账、记要办的、恢复看过了也不问：清单里别的会改东西的工具都不问。
+// 没认出本人的不做。记日程、定提醒、记账、记要办的、恢复看过了也不问（unaskedChanges）。
 func TestChangesAskOnlyAfterOutsideContent(t *testing.T) {
 	kit := fullTooling(t)
 	owner := speaking(t, "主人")
@@ -133,7 +178,7 @@ func TestChangesAskOnlyAfterOutsideContent(t *testing.T) {
 		}
 		var needed *brain.ConfirmationNeeded
 		if err := call(owner, brain.NewTurnGuard(true)); !errors.As(err, &needed) || needed.Reason != brain.AskOutsideContent || needed.Items[0].Label == "" ||
-			(name != tools.RememberTool && len(needed.Items) != 2) {
+			len(needed.Items) != cmp.Or(askedItems[name], 2) {
 			t.Errorf("%s：应先问，写明改哪一条、哪一项：%v %+v", name, err, needed)
 		}
 		busy := brain.NewTurnGuard(false)
@@ -142,12 +187,6 @@ func TestChangesAskOnlyAfterOutsideContent(t *testing.T) {
 		}
 		if err := call(owner, busy); err != nil {
 			t.Errorf("%s：没看过别人写的内容，直接做：%v", name, err)
-		}
-	}
-	for _, name := range []string{tools.AddCalendarEventTool, tools.SetReminderTool, tools.AddExpenseTool, tools.FileReceiptTool, tools.RestoreMemoryTool, tools.RestoreReminderTool,
-		tools.AddTodoTool} {
-		if marked[name] {
-			t.Errorf("%s 不用问", name)
 		}
 	}
 }

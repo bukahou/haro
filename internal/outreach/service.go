@@ -131,8 +131,6 @@ type Plan struct {
 	Route Route
 	// QuietUntil：本来会出声，因为那时是安静时段才不出声；到什么时候为止。零值 = 不是因为它
 	QuietUntil time.Time
-	// NoTerminal：本来会出声，因为他名下没有终端才只放 App
-	NoTerminal bool
 }
 
 // PlanAt 定这个人的一件事在 at 那时走哪条路：asked 是这一件单独说过的（空 = 没说过）。整个程序只有这里定。
@@ -142,7 +140,7 @@ func (s *Service) PlanAt(person string, kind Kind, asked Route, at time.Time) Pl
 		return plan
 	}
 	if s.opts.HasTerminal != nil && !s.opts.HasTerminal(person) {
-		return Plan{Route: RouteApp, NoTerminal: true}
+		return Plan{Route: RouteApp}
 	}
 	if rule, _ := ruleOf(kind); !rule.ringsAtNight {
 		if quiet, ends := s.opts.Settings.Of(person).At(at); quiet {

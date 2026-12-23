@@ -570,17 +570,18 @@ func (f *failingToolbox) Call(ctx context.Context, call brain.ToolCall) (string,
 }
 
 // 工具出错时交给模型的附注按错误的类型分：参数不对（brain.ErrInvalidArguments，包了几层也认）叫它改参数重调；
-// 其余的说多半是暂时的；能直接念给主人的不加附注。错误的说明原样保留。
+// 再试也一样的（brain.ErrNoRetry）、能直接念给主人的不加附注；其余的说多半是暂时的。错误的说明原样保留。
 func TestToolFailureHintFollowsErrorType(t *testing.T) {
 	invalid := brain.InvalidArguments(errors.New("第一次到点的时间不符合 rrule"))
 	toolbox := &failingToolbox{errs: map[string]error{
 		"set_reminder": fmt.Errorf("定提醒：%w", invalid),
 		"get_weather":  errors.New("连不上天气服务"),
+		"set_how":      brain.NoRetry(errors.New("只有本人能改")),
 	}}
 	if !errors.Is(invalid, brain.ErrInvalidArguments) || invalid.Error() != "第一次到点的时间不符合 rrule" || brain.InvalidArguments(nil) != nil {
 		t.Fatalf("InvalidArguments 要认得出、说明不变、nil 还是 nil：%v", invalid)
 	}
-	both := braintest.Reply{ToolCalls: []brain.ToolCall{{Name: "set_reminder"}, {Name: "get_weather"}}}
+	both := braintest.Reply{ToolCalls: []brain.ToolCall{{Name: "set_reminder"}, {Name: "get_weather"}, {Name: "set_how"}}}
 	model := braintest.NewModel(t, both, braintest.Say("好。"))
 	k := newToolTalker(t, model, toolbox)
 	braintest.Done(t, k.ask("每周三提醒我倒垃圾"))
@@ -591,7 +592,7 @@ func TestToolFailureHintFollowsErrorType(t *testing.T) {
 		}
 	}
 	want := []string{brain.ToolFailedPrefix + "定提醒：第一次到点的时间不符合 rrule" + brain.InvalidArgumentsHint,
-		brain.ToolFailedPrefix + "连不上天气服务" + brain.TransientFailureHint}
+		brain.ToolFailedPrefix + "连不上天气服务" + brain.TransientFailureHint, brain.ToolFailedPrefix + "只有本人能改"}
 	if !slices.Equal(results, want) {
 		t.Errorf("附注应按错误类型分：\n got %q\nwant %q", results, want)
 	}
