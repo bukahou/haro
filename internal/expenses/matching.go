@@ -3,7 +3,6 @@ package expenses
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -62,28 +61,18 @@ func (m AgentMatcher) Match(ctx context.Context, draft Draft, recorded []Expense
 		}
 		fmt.Fprintf(&request, "%d. %s%s\n", i+1, m.line(expense.Merchant, &expense.SpentAt, expense.Total.String(), names, expense.PaymentMethod, expense.Note), origin)
 	}
-	reply, err := brain.CollectReply(ctx, m.Agent.Model, brain.ChatRequest{Tools: []brain.ToolSpec{matchSpec},
-		Messages: []brain.ChatMessage{{Role: brain.RoleSystem, Text: m.Agent.Instructions}, {Role: brain.RoleUser, Text: request.String()}}})
+	input, err := brain.AskTool[matchInput](ctx, m.Agent.Model,
+		[]brain.ChatMessage{{Role: brain.RoleSystem, Text: m.Agent.Instructions}, {Role: brain.RoleUser, Text: request.String()}}, matchSpec)
 	if err != nil {
 		return Matching{}, err
 	}
-	for _, call := range reply.ToolCalls {
-		if call.Name != matchTool { // 执行方自己守门：只认给了它的工具
-			continue
-		}
-		input, err := brain.DecodeArguments[matchInput](call.Arguments)
-		if err != nil {
-			return Matching{}, fmt.Errorf("代理交回的判断不对: %w", err)
-		}
-		switch {
-		case input.Verdict == verdictDifferent:
-			return Matching{RuledOut: expenseIDsOf(recorded)}, nil
-		case input.Verdict == verdictSame && input.Number >= 1 && input.Number <= len(recorded):
-			return Matching{Same: recorded[input.Number-1].ID}, nil
-		}
-		return Matching{}, nil
+	switch {
+	case input.Verdict == verdictDifferent:
+		return Matching{RuledOut: expenseIDsOf(recorded)}, nil
+	case input.Verdict == verdictSame && input.Number >= 1 && input.Number <= len(recorded):
+		return Matching{Same: recorded[input.Number-1].ID}, nil
 	}
-	return Matching{}, errors.New("代理没有交回判断（没调用 " + matchTool + "）")
+	return Matching{}, nil
 }
 
 // line 是给模型看的一笔：店名、时间、金额，买了什么（最多几样），付款方式，说明。

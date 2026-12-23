@@ -49,7 +49,7 @@ func TestAgentMerger(t *testing.T) {
 	if entries, err := merger.Merge(context.Background(), nil, nil, nil); err != nil || entries[0].Text != "压短了" || len(model.seen) != 2 {
 		t.Errorf("太长时再压一次：%+v %v", entries, err)
 	}
-	model = &scriptedModel{replies: [][]any{nil}}
+	model = &scriptedModel{replies: [][]any{nil, nil, nil}} // 没调用工具的会再请它交，几次都不交才算失败
 	if _, err := (AgentMerger{Agent: brain.Agent{Model: model}}).Merge(context.Background(), nil, nil, nil); err == nil {
 		t.Error("没调用工具应算失败")
 	}

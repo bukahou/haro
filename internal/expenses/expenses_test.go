@@ -741,3 +741,14 @@ func TestPruneWaitsWhenToldTo(t *testing.T) {
 		})
 	}
 }
+
+// 整张只写了一个税率的，补给没写税率的各行；不影响记对的话（comments）不算要主人核对的。
+func TestAgentParserSharedTaxRateAndComments(t *testing.T) {
+	parser := AgentParser{Agent: brain.Agent{Model: scriptedModel{arguments: map[string]any{"readable": true, "merchant": "店", "currency": "JPY",
+		"total": "300", "spent_at": "2026-12-23T12:00:00+09:00", "tax_rate": "8", "comments": []any{"找零 700 日元"},
+		"items": []any{map[string]any{"name": "a", "amount": "100"}, map[string]any{"name": "b", "amount": "200", "tax_rate": "10"}}}}}}
+	draft, err := parser.Parse(t.Context(), []Photo{{JPEG: []byte("jpeg")}}, nil, Hint{})
+	if err != nil || draft.Items[0].TaxRate != "8" || draft.Items[1].TaxRate != "10" || len(draft.Remarks) != 0 {
+		t.Errorf("%+v %v", draft, err)
+	}
+}
