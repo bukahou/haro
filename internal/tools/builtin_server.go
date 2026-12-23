@@ -172,7 +172,7 @@ func startBuiltinServer(ctx context.Context, builtins []Builtin, logger *slog.Lo
 	if _, err := server.Connect(ctx, serverTransport, nil); err != nil {
 		return nil, fmt.Errorf("启动内置工具服务: %w", err)
 	}
-	connected, err := connectMCP(ctx, "builtin", clientTransport, logger)
+	connected, err := connectMCP(ctx, "builtin", clientTransport, defaultResponseBytes, logger) // 进程内的不经网络，不扣这个额度
 	if err != nil {
 		return nil, err
 	}

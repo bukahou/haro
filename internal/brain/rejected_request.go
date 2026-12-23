@@ -2,6 +2,7 @@ package brain
 
 import (
 	"errors"
+	"slices"
 )
 
 // 模型服务不收这次请求（ErrRequestRejected）时的补救。历史太长时原样再发永远被拒，以后每一句都答不了；最占地方的是工具查到的内容，
@@ -35,7 +36,16 @@ func (s *Session) withholdToolResults(record *turnRecord, historyToo bool) {
 		"this_turn", record.resultsWithheld)
 }
 
-// refusedByService 判断是不是模型服务不收请求（到了这里 = 去掉工具结果也不收，或者没有可去掉的）：多半要主人去看账户、设置。
+// 去掉工具结果还是不收时，再看是不是别人写的工具定义的问题（主人自己填地址接的服务，写法、大小都由它定）：工具结果照带、去掉这些工具
+// 再问一次。收了 = 是它们的问题：这一轮接着答，之后先不提供（ConnectorTools.NotAccepted，页面上写明）。
+
+// withoutOutsideTools 是去掉说明由别人写的工具以后的一份清单，返回去掉了几个。
+func withoutOutsideTools(specs []ToolSpec) ([]ToolSpec, int) {
+	kept := slices.DeleteFunc(slices.Clone(specs), func(spec ToolSpec) bool { return spec.OutsideDescription })
+	return kept, len(specs) - len(kept)
+}
+
+// refusedByService 判断是不是模型服务不收请求（到了这里 = 去掉工具结果、别人写的工具定义也不收，或者没有可去掉的）：多半要主人去看账户、设置。
 func refusedByService(err error) bool {
 	return errors.Is(err, ErrRequestRejected) || errors.Is(err, ErrModelRefused)
 }

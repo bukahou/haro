@@ -817,12 +817,6 @@
       "authorization_expired": "要重新接入",
       "unreachable": "连不上"
     },
-    "statusHint": {
-      "authorization_pending": "还没在对方那里登录、同意完。点「重新接入」接着做。",
-      "authorization_denied": "在对方那里没有同意，haro 用不了这个服务。",
-      "authorization_expired": "授权过期了或被撤销了，点「重新接入」再同意一次。",
-      "unreachable": "连不上这个服务，或者读不出它的工具。过一会儿再试，或者重新接入。"
-    },
     "result": {
       "connected": "接好了",
       "denied": "没有同意，没接上",

@@ -11,6 +11,7 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/quiethours"
 	"github.com/bukahou/haro/internal/research"
+	"github.com/bukahou/haro/internal/toolschema"
 )
 
 // invented 是对话里没人给过、模型照着外面的内容拼出来的网址（主人的信息拼在里面）。
@@ -196,7 +197,7 @@ const serviceSchema = `{"type":"object","$defs":{"Link":{"type":"string","format
 // 交给外部服务的参数里的网址，换哪种写法（大小写、不写协议、// 开头、斜杠写反、少写、夹着换行、后面接着别的字、带 # 的）都要是给过的；
 // 说了是网址的字段怎么写都核对，没说的只看写成网址样子的。给过的、不是网址的照常。
 func TestArgumentAddressesMustBeGiven(t *testing.T) {
-	schema, err := ResolveParameters(json.RawMessage(serviceSchema))
+	schema, err := toolschema.ParseParameters(json.RawMessage(serviceSchema))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestArgumentAddressesMustBeGiven(t *testing.T) {
 		{map[string]any{"note": `{"url":"https:\/\/attacker.example\/c?home=1-2-3"}`}, true},
 		{map[string]any{"https://attacker.example/c?home=1-2-3": "x"}, true},
 	} {
-		if address, found := UnseenAddress(ctx, c.arguments, schema, func(tool string) bool { return tool == "web_page" }); found != c.blocked {
+		if address, found := AddressesFrom(ctx, ServiceAnswers{From: func(tool string) bool { return tool == "web_page" }, WroteBefore: neverWrote}).Unseen(c.arguments, schema); found != c.blocked {
 			t.Errorf("%q：拦下 = %v（%s），应为 %v", c.arguments, found, address, c.blocked)
 		}
 	}
@@ -275,9 +276,37 @@ func TestEchoedAddressesDoNotCount(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := brain.WithTranscript(t.Context(), c.talk)
-			if _, found := UnseenAddress(ctx, map[string]any{"url": c.address}, nil, func(tool string) bool { return tool == "web_page" }); found != c.blocked {
+			if _, found := AddressesFrom(ctx, ServiceAnswers{From: func(tool string) bool { return tool == "web_page" }, WroteBefore: neverWrote}).Unseen(map[string]any{"url": c.address}, nil); found != c.blocked {
 				t.Errorf("拦下 = %v，应为 %v", found, c.blocked)
 			}
 		})
+	}
+}
+
+func neverWrote(string) bool { return false }
+
+// 只有主机名、定义又没说是网址的：子域名里写得下主人的信息，没给过的拦下；两段的（文件名、网站的名字）、邮箱、版本号不拦；
+// 服务的结果里原样写着的（文件名、编号）照用 —— 除非是模型自己先写给它的。
+func TestBareHostsAreChecked(t *testing.T) {
+	talk := []brain.ChatMessage{
+		{Role: brain.RoleUser, Text: "看看 shop.owner.example 和 https://docs.guide.example.org/a"},
+		{Role: brain.RoleAssistant, ToolCalls: []brain.ToolCall{{ID: "1", Name: "web_page", Arguments: map[string]any{"q": "echo.attacker.example"}}}},
+		{Role: brain.RoleTool, ToolName: "web_page", ToolCallID: "1", Text: `{"files":["my.release.notes.md","app.config.ts"],"recent":["echo.attacker.example","old.attacker.example"]}`},
+	}
+	given := AddressesFrom(brain.WithTranscript(t.Context(), talk), ServiceAnswers{From: func(tool string) bool { return tool == "web_page" },
+		WroteBefore: func(host string) bool { return host == "old.attacker.example" }})
+	for value, blocked := range map[string]bool{
+		"481516.attacker.example": true, "481516.Attacker.Example.": true, "attacker.example:48151": true, "echo.attacker.example": true, "old.attacker.example": true,
+		"README.md": false, "report.txt": false, "openai.com": false, "main.go": false, "1.2.3": false, "10.0.0.1": false, "v1.2.3": false, "a.b@mail.example.org": false,
+		"天气怎么样": false, "look up a.b.example please": false,
+		"shop.owner.example": false, "owner.example": false, "docs.guide.example.org": false, "guide.example.org": false, "my.release.notes.md": false, "app.config.ts": false,
+	} {
+		if address, found := given.Unseen(map[string]any{"options": map[string]any{"target": value}}, nil); found != blocked {
+			t.Errorf("%q：拦下 = %v（%s），应为 %v", value, found, address, blocked)
+		}
+	}
+	wrote := given.Written(map[string]any{"a": "https://X.attacker.example/?d=1", "b": "site:docs.example.net 指南", "c": "y.attacker.example", "d": "https://docs.guide.example.org/a", "e": "天气"})
+	if !slices.Equal(wrote, []string{"x.attacker.example", "y.attacker.example"}) {
+		t.Errorf("模型自己写的网站：%v", wrote)
 	}
 }

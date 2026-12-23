@@ -465,6 +465,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 			}
 			return nil
 		}
+		knownGood := accepted // 这一轮收过带着这些工具的请求：定义没问题
 		err := receive(request)
 		if errors.Is(err, ErrRequestRejected) && ctx.Err() == nil && draft.text.Len() == 0 && len(calls) == 0 {
 			from := 0
@@ -477,6 +478,15 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 				if err = receive(request); accepted {
 					messages = slimmed
 					s.withholdToolResults(record, from == 0)
+				}
+			}
+			if kept, removed := withoutOutsideTools(offered); removed > 0 && !knownGood && !accepted && errors.Is(err, ErrRequestRejected) && ctx.Err() == nil {
+				s.logger.Warn("模型服务不收这次请求：去掉主人自己接的服务的工具再试一次", "tools", removed, "err", LogModelError(ctx, err))
+				request.Messages, request.Tools = messages, kept
+				if err = receive(request); accepted {
+					specs, _ = withoutOutsideTools(specs)
+					offered = kept
+					s.parts.Connectors.NotAccepted(s.connectorsFor())
 				}
 			}
 		}

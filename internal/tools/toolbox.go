@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/toolschema"
 )
 
 // Toolbox 实现 brain.Toolbox。
@@ -35,7 +35,7 @@ type Toolbox struct {
 	readOnly map[string]bool
 	// schemas：每个工具的参数定义（解析好的）。执行前按它校验，不对就交回 brain.ErrInvalidArguments（叫模型改参数重调），
 	// 不交给工具服务：服务那边的校验只给一段文字，分不出是参数不对还是服务出了问题
-	schemas map[string]*jsonschema.Resolved
+	schemas map[string]*toolschema.Parameters
 	// personal：说明要按人补一段的工具（例如记账工具里这个人自己加的分类），见 Personalize、SpecsFor
 	personal map[string]Personalizer
 	closers  []func() error // 关停时要断开的
@@ -55,7 +55,7 @@ type toolCaller interface {
 // NewToolbox 建进程内的工具服务（内置工具），汇总工具清单。起不来、或者工具重名，就失败。ctx 是服务端的运行期。
 func NewToolbox(ctx context.Context, logger *slog.Logger, builtins ...Builtin) (*Toolbox, error) {
 	box := &Toolbox{logger: logger, callers: map[string]toolCaller{}, confirmed: map[string]bool{}, readOnly: map[string]bool{},
-		schemas: map[string]*jsonschema.Resolved{}, personal: map[string]Personalizer{}}
+		schemas: map[string]*toolschema.Parameters{}, personal: map[string]Personalizer{}}
 	builtin, err := startBuiltinServer(ctx, builtins, logger)
 	if err != nil {
 		return nil, err
@@ -86,7 +86,7 @@ func (b *Toolbox) add(server *MCPServer, caller toolCaller) error {
 		}
 		added = append(added, tool)
 	}
-	specs, schemas := make([]brain.ToolSpec, 0, len(added)), make(map[string]*jsonschema.Resolved, len(added))
+	specs, schemas := make([]brain.ToolSpec, 0, len(added)), make(map[string]*toolschema.Parameters, len(added))
 	for _, tool := range added {
 		parameters, resolved, err := ToolParameters(tool)
 		if err != nil {
@@ -109,29 +109,16 @@ func (b *Toolbox) add(server *MCPServer, caller toolCaller) error {
 }
 
 // ToolParameters 是一个 MCP 工具的参数定义：交给模型的 JSON Schema，和解析好、执行前校验用的那份。
-func ToolParameters(tool *mcp.Tool) (json.RawMessage, *jsonschema.Resolved, error) {
+func ToolParameters(tool *mcp.Tool) (json.RawMessage, *toolschema.Parameters, error) {
 	parameters, err := json.Marshal(tool.InputSchema)
 	if err != nil {
 		return nil, nil, fmt.Errorf("参数格式有误: %w", err)
 	}
-	resolved, err := ResolveParameters(parameters)
+	resolved, err := toolschema.ParseParameters(parameters)
 	if err != nil {
 		return nil, nil, err
 	}
 	return parameters, resolved, nil
-}
-
-// ResolveParameters 解析一份参数定义（JSON Schema），执行前按它校验参数（CheckArguments）。
-func ResolveParameters(parameters json.RawMessage) (*jsonschema.Resolved, error) {
-	var schema jsonschema.Schema
-	if err := json.Unmarshal(parameters, &schema); err != nil {
-		return nil, fmt.Errorf("参数定义读不了: %w", err)
-	}
-	resolved, err := schema.Resolve(nil)
-	if err != nil {
-		return nil, fmt.Errorf("参数定义解析不了: %w", err)
-	}
-	return resolved, nil
 }
 
 // MarkedReadOnly 判断服务把这个工具标成了只读。
@@ -249,21 +236,9 @@ func (m *changesMade) show(ctx context.Context) {
 	}
 }
 
-// CheckArguments 按工具的参数定义校验这次调用的参数（照 JSON 的样子校验：模型给的参数本来就是 JSON 解出来的）。
-func CheckArguments(schema *jsonschema.Resolved, call brain.ToolCall) error {
-	arguments := call.Arguments
-	if arguments == nil {
-		arguments = map[string]any{}
-	}
-	raw, err := json.Marshal(arguments)
-	if err != nil {
-		return brain.InvalidArguments(fmt.Errorf("%s 的参数编不成 JSON: %w", call.Name, err))
-	}
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return brain.InvalidArguments(fmt.Errorf("%s 的参数不是 JSON: %w", call.Name, err))
-	}
-	if err := schema.Validate(value); err != nil {
+// CheckArguments 按工具的参数定义校验这次调用的参数；不对的交回 brain.ErrInvalidArguments。
+func CheckArguments(schema *toolschema.Parameters, call brain.ToolCall) error {
+	if err := schema.CheckArguments(call.Arguments); err != nil {
 		return brain.InvalidArguments(fmt.Errorf("参数不符合 %s 的定义：%w", call.Name, err))
 	}
 	return nil

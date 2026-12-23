@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -38,15 +39,32 @@ type fakeService struct {
 	issued        int    // 发过几个访问令牌
 	firstExpires  int    // 第一次换到的访问令牌几秒过期
 	refuseRefresh bool
+	bare401       bool // 授权码、刷新令牌不对时只回 401，不写错误码（不照规范的服务）
 	revoked       []string
-	resources     []string // 换令牌时带的 resource
-	clientSecret  string   // 动态登记发出去的密钥
-	secretsSeen   []string // 换令牌时带的客户端密钥
+	resources     []string          // 换令牌时带的 resource
+	clientSecret  string            // 动态登记发出去的密钥
+	clients       map[string]string // 现在认的客户端：编号 → 密钥
+	registered    int               // 动态登记过几次
+	secretExpires int64             // 登记时说密钥什么时候过期（client_secret_expires_at）；0 = 不过期
+	clientID      string            // 上一次授权地址里的 client_id
+	omitExpires   bool              // 换令牌时不说有效期
+	rotate        bool              // 每次刷新换一个新的刷新令牌，旧的作废
+	refresh       string            // 现在认的刷新令牌
+	tokenStatus   int               // 不是 0 时换令牌一律回这个状态码（带着一段不该进日志的正文）
+	refreshes     int               // 刷新成功过几次
+	tokenForms    []url.Values      // 换令牌的请求
+	refuseAll     bool              // 服务什么令牌都不认
+	onRefused     func()            // 服务要回 401 之前（带着令牌来的）
+	onRefresh     func()            // 换刷新令牌的请求到了、还没回之前
+	garbled       string            // /garbled 回的正文
+	tools         *mcp.Server       // 服务的工具（测试里可以再加）
+	secretsSeen   []string          // 换令牌时带的客户端密钥
 }
 
 func newFakeService(t *testing.T) *fakeService {
-	f := &fakeService{firstExpires: 3600}
+	f := &fakeService{firstExpires: 3600, refresh: "refresh-1", clients: map[string]string{"client-1": "configured"}}
 	server := mcp.NewServer(&mcp.Implementation{Name: "mail", Title: "Test Mail", Version: "1.0.0"}, nil)
+	f.tools = server
 	reply := func(text string) mcp.ToolHandler {
 		return func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
@@ -62,9 +80,13 @@ func newFakeService(t *testing.T) *fakeService {
 	base := f.server.URL
 	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		ok := f.access != "" && r.Header.Get("Authorization") == "Bearer "+f.access
+		ok := !f.refuseAll && f.access != "" && r.Header.Get("Authorization") == "Bearer "+f.access
+		onRefused := f.onRefused
 		f.mu.Unlock()
 		if !ok {
+			if onRefused != nil && r.Header.Get("Authorization") != "" {
+				onRefused()
+			}
 			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource/mcp", scope="mail.read"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -83,23 +105,43 @@ func newFakeService(t *testing.T) *fakeService {
 	mux.HandleFunc("/register", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		f.clientSecret = "secret-" + rand.Text()
-		secret := f.clientSecret
+		f.registered++
+		secret, id, expires := f.clientSecret, "client-"+strconv.Itoa(f.registered), f.secretExpires
+		f.clients[id] = secret
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{"client_id": "client-1", "client_secret": secret,
+		_ = json.NewEncoder(w).Encode(map[string]any{"client_id": id, "client_secret": secret, "client_secret_expires_at": expires,
 			"token_endpoint_auth_method": "client_secret_post", "redirect_uris": []string{testCallback}})
 	})
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
+		if f.onRefresh != nil && r.Form.Get("grant_type") == "refresh_token" {
+			f.onRefresh()
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.resources = append(f.resources, r.Form.Get("resource"))
+		f.tokenForms = append(f.tokenForms, r.Form)
 		f.secretsSeen = append(f.secretsSeen, r.Form.Get("client_secret"))
 		fail := func(code string) {
+			if f.bare401 {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
+		}
+		if f.tokenStatus != 0 {
+			http.Error(w, "upstream-body "+r.Form.Get("refresh_token"), f.tokenStatus)
+			return
+		}
+		if secret, ok := f.clients[r.Form.Get("client_id")]; !ok || secret != r.Form.Get("client_secret") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_client"})
+			return
 		}
 		expires := 3600
 		switch r.Form.Get("grant_type") {
@@ -111,20 +153,28 @@ func newFakeService(t *testing.T) *fakeService {
 			}
 			expires = f.firstExpires
 		case "refresh_token":
-			if f.refuseRefresh || r.Form.Get("refresh_token") != "refresh-1" {
+			if f.refuseRefresh || r.Form.Get("refresh_token") != f.refresh {
 				fail("invalid_grant")
 				return
+			}
+			f.refreshes++
+			if f.rotate {
+				f.refresh = "refresh-" + strconv.Itoa(f.refreshes+1)
 			}
 		default:
 			fail("unsupported_grant_type")
 			return
 		}
 		f.issued++
-		f.access = "access-" + string(rune('0'+f.issued))
+		f.access = "access-" + strconv.Itoa(f.issued)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": f.access, "token_type": "Bearer", "expires_in": expires,
-			"refresh_token": "refresh-1"})
+		answer := map[string]any{"access_token": f.access, "token_type": "Bearer", "refresh_token": f.refresh}
+		if !f.omitExpires {
+			answer["expires_in"] = expires
+		}
+		_ = json.NewEncoder(w).Encode(answer)
 	})
+	mux.HandleFunc("/garbled", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, f.garbled) })
 	mux.HandleFunc("/revoke", func(_ http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		f.mu.Lock()
@@ -142,12 +192,12 @@ func (f *fakeService) browse(t *testing.T, authorizeURL string) string {
 		t.Fatal(err)
 	}
 	query := parsed.Query()
-	if query.Get("code_challenge_method") != "S256" || query.Get("resource") != f.server.URL+"/mcp" || query.Get("client_id") != "client-1" ||
+	if query.Get("code_challenge_method") != "S256" || query.Get("resource") != f.server.URL+"/mcp" ||
 		query.Get("redirect_uri") != testCallback || query.Get("scope") != "mail.read" {
 		t.Fatalf("授权地址：%s", authorizeURL)
 	}
 	f.mu.Lock()
-	f.challenge = query.Get("code_challenge")
+	f.challenge, f.clientID = query.Get("code_challenge"), query.Get("client_id")
 	f.mu.Unlock()
 	return query.Get("state")
 }

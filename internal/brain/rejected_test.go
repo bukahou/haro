@@ -7,6 +7,7 @@ import (
 	"iter"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -242,4 +243,64 @@ type longResult struct{ fakeToolbox }
 
 func (*longResult) Call(context.Context, brain.ToolCall) (string, error) {
 	return strings.Repeat("长", 50_000), nil
+}
+
+// pickyModel 不收带着叫 odd 的工具的请求（定义的写法它不认）；broken 时什么都不收（账户的问题）。
+type pickyModel struct {
+	*braintest.Model
+	odd      string
+	broken   bool
+	rejected int
+}
+
+func (m *pickyModel) StreamReply(ctx context.Context, request brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
+	if m.broken || slices.ContainsFunc(request.Tools, func(spec brain.ToolSpec) bool { return spec.Name == m.odd }) {
+		m.rejected++
+		return func(yield func(brain.ReplyDelta, error) bool) {
+			yield(brain.ReplyDelta{}, fmt.Errorf("%w: tools.3.custom.input_schema", brain.ErrRequestRejected))
+		}
+	}
+	return m.Model.StreamReply(ctx, request)
+}
+
+// ownServices 是一个人的连接器：谷歌邮箱 + 自己填地址接的一个；报过不收以后，自己填地址的不再给。
+type ownServices struct {
+	fakeConnectors
+	calls int
+}
+
+func (o *ownServices) SpecsFor(person string) []brain.ToolSpec {
+	specs := o.fakeConnectors.SpecsFor(person)
+	if o.refused == "" && len(specs) > 0 {
+		specs = append(specs, brain.ToolSpec{Name: "wiki_odd", Description: "别人写的", Parameters: []byte(`{"type":"object"}`), OutsideDescription: true})
+	}
+	return specs
+}
+
+// 主人自己接的服务的工具定义模型服务不收：这一句照样答（去掉它们，别的工具、查到的结果都在），之后先不提供；不说成账户的问题。
+// 真是账户的问题时照旧说，也不怪到连接器头上。
+func TestRejectedToolDefinitionsOnlyCostThemselves(t *testing.T) {
+	model := &pickyModel{odd: "wiki_odd", Model: braintest.NewModel(t, braintest.Call("gmail_search_threads", map[string]any{}), braintest.Say("有一封。"), braintest.Say("在。"))}
+	services := &ownServices{fakeConnectors: fakeConnectors{owner: "主人"}}
+	session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Tools: &fakeToolbox{}, Connectors: services, Thread: "t1", TextOnly: true},
+		brain.Options{MaxHistoryTurn: 6, ToolTimeout: 5 * time.Second}, quiet)
+	t.Cleanup(func() { _ = session.Close() })
+	for _, text := range []string{"有银行的邮件吗", "在吗"} {
+		events := textTurn(t, session, text, "主人")
+		if done := events[len(events)-1].(realtimeproto.ResponseDone); done.Status != realtimeproto.StatusCompleted {
+			t.Errorf("%s：%+v", text, done)
+		}
+	}
+	if model.rejected != 1 || services.refused != "主人" {
+		t.Errorf("被拒了 %d 次，报了 %q", model.rejected, services.refused)
+	}
+	if names := model.Requests()[1].ToolNames(); !slices.Contains(names, "gmail_search_threads") || !slices.Contains(names, "search_notes") {
+		t.Errorf("别的工具照旧给：%v", names)
+	}
+
+	model.broken, services.refused = true, ""
+	events := textTurn(t, session, "你好", "主人")
+	if done := events[len(events)-1].(realtimeproto.ResponseDone); done.Status != realtimeproto.StatusFailed || done.Reason != realtimeproto.ReasonModelRefused || services.refused != "" {
+		t.Errorf("账户的问题：%+v，报了 %q", done, services.refused)
+	}
 }

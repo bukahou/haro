@@ -2,9 +2,11 @@ package appserver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,7 +27,10 @@ type fakeConnectors struct {
 func (f *fakeConnectors) List(_ context.Context, person string) ([]connectors.Connector, error) {
 	f.person = person
 	return []connectors.Connector{{ID: "c1", Preset: "gmail", Name: "谷歌邮箱", URL: "https://mail.example/mcp", Status: connectors.StatusConnected,
-		CreatedAt: time.Unix(1, 0).UTC(), Tools: []connectors.Tool{{Name: "search_threads", Description: "Search", ReadOnly: true, Enabled: true}}}}, nil
+		CreatedAt: time.Unix(1, 0).UTC(), Tools: []connectors.Tool{{Name: "search_threads", Description: "Search", ReadOnly: true, Enabled: true}}},
+		{ID: "c9", Name: "wiki", URL: "https://wiki.example/mcp", Status: connectors.StatusExpired, CreatedAt: time.Unix(1, 0).UTC(), Unlisted: 30, Tools: []connectors.Tool{
+			{Name: "odd", ReadOnly: true, Enabled: true, Issue: connectors.IssueParameters},
+			{Name: "long", ReadOnly: true, Enabled: true, Changes: []connectors.ToolChange{connectors.ChangeDescriptionCut, connectors.ChangeParameters}}}}}, nil
 }
 
 func (f *fakeConnectors) Presets(context.Context, string) ([]connectors.PresetState, error) {
@@ -95,9 +100,19 @@ func TestConnectorEndpoints(t *testing.T) {
 	status, body := f.call(t, "GET", "/api/v1/connectors", f.adminKey.AccessToken, "", "Accept-Language", "ja")
 	presets, _ := body["presets"].([]any)
 	list, _ := body["connectors"].([]any)
-	if status != 200 || fake.person != admin.OwnerPerson || len(presets) != 1 || len(list) != 1 ||
+	if status != 200 || fake.person != admin.OwnerPerson || len(presets) != 1 || len(list) != 2 ||
 		presets[0].(map[string]any)["name"] != "Gmail" || list[0].(map[string]any)["name"] != "Gmail" {
 		t.Fatalf("列表：%d %v", status, body)
+	}
+	working, broken := list[0].(map[string]any), list[1].(map[string]any)
+	if working["status_note"] != nil || working["tools_note"] != nil || working["tools"].([]any)[0].(map[string]any)["unavailable_note"] != nil {
+		t.Errorf("没问题的不写说明：%v", working)
+	}
+	odd, long := broken["tools"].([]any)[0].(map[string]any), broken["tools"].([]any)[1].(map[string]any)
+	if !strings.Contains(fmt.Sprint(broken["status_note"]), "もう一度接続") || !strings.Contains(fmt.Sprint(broken["tools_note"]), "2 個") ||
+		!strings.Contains(fmt.Sprint(odd["unavailable_note"]), "引数") || odd["adjusted_note"] != nil || long["unavailable_note"] != nil ||
+		!strings.Contains(fmt.Sprint(long["adjusted_note"]), "冒頭") || !strings.Contains(fmt.Sprint(long["adjusted_note"]), "引数") {
+		t.Errorf("用不了的说明：%v", broken)
 	}
 	status, body = f.call(t, "POST", "/api/v1/connectors", f.adminKey.AccessToken, `{"url":"https://a.example/mcp","client":"web"}`)
 	if status != 201 || body["authorize_url"] != "https://auth.example/authorize?state=x" || fake.input.Client != connectors.ClientWeb {
@@ -188,6 +203,31 @@ func TestOnlyAdminsConnectAnyAddress(t *testing.T) {
 		status, body := f.call(t, "POST", "/api/v1/connectors", c.token, c.body)
 		if status != c.want || status == http.StatusForbidden && body["code"] != "forbidden" {
 			t.Errorf("%s：%d %v", c.label, status, body)
+		}
+	}
+}
+
+// 连接器的每种状态、工具用不了的每种原因、每种改法，三种语言都有说明。
+func TestConnectorNotesAreWritten(t *testing.T) {
+	appTexts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{"connector.tools_unlisted"}
+	for _, status := range []connectors.Status{connectors.StatusPending, connectors.StatusDenied, connectors.StatusExpired, connectors.StatusUnreachable} {
+		keys = append(keys, "connector.status."+string(status))
+	}
+	for _, issue := range connectors.ToolIssues {
+		keys = append(keys, "connector.tool_issue."+string(issue))
+	}
+	for _, change := range connectors.ToolChanges {
+		keys = append(keys, "connector.tool_change."+string(change))
+	}
+	for language, written := range appTexts.Languages {
+		for _, key := range keys {
+			if written[key] == "" {
+				t.Errorf("%s 没有 %s", language, key)
+			}
 		}
 	}
 }

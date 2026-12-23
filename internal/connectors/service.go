@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/bukahou/haro/internal/fieldissue"
 )
@@ -52,10 +55,13 @@ type Service struct {
 	logger       *slog.Logger
 	now          func() time.Time
 	live         *livePool
+	registering  singleflight.Group // 正在动态登记的（按授权服务器）
 
 	mu      sync.Mutex
 	offered map[string][]offeredTool // 人 → 交给大脑的工具（缓存）
 	changes map[string]int           // 人 → 连接器变过几次（读清单期间变了的，读到的不缓存）
+	// notAccepted：模型服务不收带着他自己接的服务的工具的请求（连接器有变化时清掉）
+	notAccepted map[string]bool
 }
 
 // Open 打开连接器的库、接好加密。ctx 是服务端的运行期：闲置的会话在后台断开，随它结束。
@@ -73,7 +79,8 @@ func Open(ctx context.Context, opts Options) (*Service, error) {
 	}
 	service := &Service{store: store, sealer: sealer, credentials: map[string]Credentials{}, callbackURL: opts.CallbackURL,
 		clientURI: opts.ClientURI, presetClient: opts.Client, publicClient: limitResponses(publicOnlyClient()), reserved: map[string]bool{},
-		logger: opts.Logger, now: opts.Now, live: &livePool{byID: map[string]*liveConnection{}}, offered: map[string][]offeredTool{}, changes: map[string]int{}}
+		logger: opts.Logger, now: opts.Now, live: newLivePool(), offered: map[string][]offeredTool{}, changes: map[string]int{},
+		notAccepted: map[string]bool{}}
 	if strings.HasPrefix(opts.ClientMetadataURL, "https://") {
 		service.metadataURL = opts.ClientMetadataURL
 	}
@@ -99,9 +106,12 @@ func Open(ctx context.Context, opts Options) (*Service, error) {
 	return service, nil
 }
 
-// Close 断开所有会话、关库。
+// Close 断开所有会话、存好还没存下的令牌、关库。
 func (s *Service) Close() error {
 	s.live.closeAll()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s.live.flush(ctx)
 	return s.store.close()
 }
 
@@ -136,7 +146,20 @@ func (s *Service) Presets(ctx context.Context, person string) ([]PresetState, er
 
 // List 是这个人的连接器（先加的在前）。
 func (s *Service) List(ctx context.Context, person string) ([]Connector, error) {
-	return s.store.list(ctx, person)
+	return s.shaped(ctx, person)
+}
+
+// one 是这个人的一个连接器（工具算好了交给模型的样子：一共能给多少个要连着别的连接器一起算）。
+func (s *Service) one(ctx context.Context, person, id string) (Connector, error) {
+	connectors, err := s.shaped(ctx, person)
+	if err != nil {
+		return Connector{}, err
+	}
+	index := slices.IndexFunc(connectors, func(connector Connector) bool { return connector.ID == id })
+	if index < 0 {
+		return Connector{}, ErrNotFound
+	}
+	return connectors[index], nil
 }
 
 // AddInput 是添加一个连接器：Preset、URL 正好给一个。
@@ -207,21 +230,41 @@ func (s *Service) Add(ctx context.Context, person string, input AddInput) (Conne
 		if err := s.refreshTools(ctx, connector); err != nil {
 			s.logger.Warn("连接器加上了，但连不上服务、读不出工具", "connector", connector.ID, "err", err)
 		}
-		added, err := s.store.connector(ctx, person, connector.ID)
+		added, err := s.one(ctx, person, connector.ID)
 		return added, "", err
 	}
 	authorizeURL, err := s.beginFlow(ctx, connector, input.Client)
-	if err != nil {
-		return Connector{}, "", err
+	if err != nil { // 不留下半个连接器：再点一次会说已经加过了
+		return Connector{}, "", errors.Join(err, s.store.remove(context.WithoutCancel(ctx), person, connector.ID))
 	}
 	s.logger.Info("加了连接器，等主人去对方那里同意", "connector", connector.ID, "person", person, "service", connector.Title(),
 		"registration", connector.auth.Registration)
 	return connector, authorizeURL, nil
 }
 
-// discover 找这个服务要不要授权、去哪里授权、客户端怎么来。常用服务的授权服务器写在代码里、客户端来自配置；
-// 填地址的按 MCP 规范去找，客户端按 registerClient 的顺序定。
+// discover 找这个服务要不要授权、去哪里授权、客户端怎么来。出错时遮掉地址里可能带着的密钥（错误要写日志）。
 func (s *Service) discover(ctx context.Context, connector Connector, preset Preset) (authorization, error) {
+	auth, err := s.findAuthorization(ctx, connector, preset)
+	if err == nil && preset.Key == "" {
+		if stored, _ := json.Marshal(auth); len(stored) > maxAuthorizationBytes {
+			auth, err = authorization{}, fmt.Errorf("%w: 它的授权信息太长（%d 字节）", ErrUnsupported, len(stored))
+		}
+	}
+	return auth, shortenedError(withoutAddress(err, connector.URL), maxLoggedRunes)
+}
+
+const (
+	// maxAuthorizationBytes 是一个服务的授权信息（端点、权限……）最多多大：平常不到 1 KB，权限特别多的几 KB。它存进库、写进去授权的地址
+	maxAuthorizationBytes = 16 << 10
+	// maxCredentialBytes 是动态登记时对方给的编号加密钥最多多长：平常几十到几百字节，用 JWT 当编号的几 KB
+	maxCredentialBytes = 8 << 10
+	// maxLoggedRunes 是写进日志的错误最多多少字（里面有对方写的话）
+	maxLoggedRunes = 1000
+)
+
+// findAuthorization：常用服务的授权服务器写在代码里、客户端来自配置；
+// 填地址的按 MCP 规范去找，客户端按 registerClient 的顺序定。
+func (s *Service) findAuthorization(ctx context.Context, connector Connector, preset Preset) (authorization, error) {
 	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
 	defer cancel()
 	client := s.clientFor(connector)
@@ -275,13 +318,11 @@ func (s *Service) Authorize(ctx context.Context, person, id string, client Clien
 		if err := s.store.setAuthorization(ctx, id, auth, s.now()); err != nil {
 			return "", err
 		}
+		s.live.forget(id)
 		defer s.changed(person, id)
 		return "", s.refreshTools(ctx, connector)
 	}
-	if err := s.store.setAuthorization(ctx, id, auth, s.now()); err != nil {
-		return "", err
-	}
-	connector.auth = auth
+	connector.auth = auth // 先跟着这次授权存着，主人同意了才换到连接器上：没同意时原来的授权照旧能用、能刷新
 	return s.beginFlow(ctx, connector, client)
 }
 
@@ -303,7 +344,7 @@ func (s *Service) SetTools(ctx context.Context, person, id string, changes map[s
 		return Connector{}, err
 	}
 	s.changed(person, id)
-	return s.store.connector(ctx, person, id)
+	return s.one(ctx, person, id)
 }
 
 // Remove 断开并删掉一个连接器：先请对方作废授权（支持时，尽力而为），再删掉 haro 存的。
@@ -313,7 +354,7 @@ func (s *Service) Remove(ctx context.Context, person, id string) error {
 		return err
 	}
 	s.revoke(ctx, connector)
-	s.live.drop(id)
+	s.live.forget(id)
 	if err := s.store.remove(ctx, person, id); err != nil {
 		return err
 	}
@@ -330,7 +371,7 @@ func (s *Service) ErasePerson(ctx context.Context, person string) error {
 	}
 	for _, connector := range connectors {
 		s.revoke(ctx, connector)
-		s.live.drop(connector.ID)
+		s.live.forget(connector.ID)
 	}
 	if err := s.store.erasePerson(ctx, person); err != nil {
 		return err

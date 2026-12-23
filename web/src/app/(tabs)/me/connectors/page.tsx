@@ -89,7 +89,7 @@ function ConnectorCard({ connector, reload }: { connector: Connector; reload: ()
       </div>
       {connector.status !== "connected" && (
         <div className="mt-3">
-          <Note>{t(`statusHint.${connector.status}`)}</Note>
+          {connector.status_note && <Note>{connector.status_note}</Note>}
           <div className="mt-2">
             <Button small kind="solid" icon={RefreshCw} disabled={busy} onClick={() => void reconnect()}>
               {t("reconnect")}
@@ -100,6 +100,7 @@ function ConnectorCard({ connector, reload }: { connector: Connector; reload: ()
       {connector.tools.length > 0 && (
         <div className="mt-3 stack" style={{ gap: 10 }}>
           <div className="cap">{t("toolsHint")}</div>
+          {connector.tools_note && <div className="cap">{connector.tools_note}</div>}
           {connector.tools.map((tool) => (
             <div key={tool.name} className="between" style={{ alignItems: "flex-start", gap: 12 }}>
               <div className="grow">
@@ -108,6 +109,7 @@ function ConnectorCard({ connector, reload }: { connector: Connector; reload: ()
                   {tool.read_only ? <Tag>{t("readOnly")}</Tag> : tool.requires_confirmation && <Tag tone="warn">{t("needsConfirm")}</Tag>}
                 </div>
                 {tool.description && <div className="cap line-clamp-2">{tool.description}</div>}
+                {(tool.unavailable_note ?? tool.adjusted_note) && <div className="cap">{tool.unavailable_note ?? tool.adjusted_note}</div>}
               </div>
               <Toggle on={tool.enabled} disabled={busy} label={tool.name} onChange={(on) => void toggle(tool.name, on)} />
             </div>

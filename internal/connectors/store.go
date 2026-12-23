@@ -2,6 +2,7 @@ package connectors
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -57,7 +58,7 @@ const (
 
 func (a authorization) required() bool { return a.Issuer != "" }
 
-const connectorColumns = `id, person, preset, name, prefix, url, status, auth, connected_at, created_at, updated_at`
+const connectorColumns = `id, person, preset, name, prefix, url, status, auth, connected_at, created_at, updated_at, unlisted_tools`
 
 func scanConnector(row interface{ Scan(...any) error }) (Connector, error) {
 	var connector Connector
@@ -65,7 +66,7 @@ func scanConnector(row interface{ Scan(...any) error }) (Connector, error) {
 	var connected sql.NullInt64
 	var created, updated int64
 	if err := row.Scan(&connector.ID, &connector.Person, &connector.Preset, &connector.Name, &connector.prefix, &connector.URL,
-		&connector.Status, &auth, &connected, &created, &updated); err != nil {
+		&connector.Status, &auth, &connected, &created, &updated, &connector.Unlisted); err != nil {
 		return Connector{}, err
 	}
 	if err := json.Unmarshal([]byte(auth), &connector.auth); err != nil {
@@ -193,7 +194,13 @@ func (s *store) setStatus(ctx context.Context, id string, status Status, at time
 	return err
 }
 
-// setAuthorization 换掉连接器的授权信息（重新接入时授权服务器的端点、客户端可能变了）。
+// expireToken 标成授权过期；库里的令牌已经不是 stored（主人刚重新接入）时不动。
+func (s *store) expireToken(ctx context.Context, id string, stored []byte, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE connectors SET status = ?, updated_at = ? WHERE id = ? AND token IS ?`, StatusExpired, at.Unix(), id, stored)
+	return err
+}
+
+// setAuthorization 换掉连接器的授权信息（服务现在不要授权了）。
 func (s *store) setAuthorization(ctx context.Context, id string, auth authorization, at time.Time) error {
 	data, err := json.Marshal(auth)
 	if err != nil {
@@ -213,14 +220,18 @@ func (s *store) sealedToken(ctx context.Context, id string) ([]byte, error) {
 	return token, err
 }
 
-// saveToken 存下新的令牌（刷新换来的）。
-func (s *store) saveToken(ctx context.Context, id string, sealed []byte, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE connectors SET token = ?, updated_at = ? WHERE id = ?`, sealed, at.Unix(), id)
-	return err
+// replaceToken 存下刷新换来的令牌；库里的已经不是 stored（主人刚重新接入、删掉了）时不动，返回 false。
+func (s *store) replaceToken(ctx context.Context, id string, stored, sealed []byte, at time.Time) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE connectors SET token = ?, updated_at = ? WHERE id = ? AND token IS ?`, sealed, at.Unix(), id, stored)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected > 0, err
 }
 
-// connected 记下授权完、连上了：令牌、服务报的名字、工具（工具整组换成这次读的；开关沿用之前同名的，新的按 enabled 定）。
-func (s *store) connected(ctx context.Context, id, name string, sealed []byte, tools []Tool, at time.Time) error {
+// connected 记下连上了：服务报的名字、工具（整组换成这次读的；开关沿用之前同名的，新的按 enabled 定）、还有几个没列出来。
+func (s *store) connected(ctx context.Context, id, name string, tools []Tool, unlisted int, at time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -257,17 +268,21 @@ func (s *store) connected(ctx context.Context, id, name string, sealed []byte, t
 			return fmt.Errorf("存工具 %s: %w", tool.Name, err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE connectors SET name = ?, token = COALESCE(?, token), status = ?, connected_at = ?, updated_at = ?
-		WHERE id = ?`, name, sealed, StatusConnected, at.Unix(), at.Unix(), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE connectors SET name = ?, unlisted_tools = ?, status = ?, connected_at = ?, updated_at = ?
+		WHERE id = ?`, name, unlisted, StatusConnected, at.Unix(), at.Unix(), id); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// authorized 记下换到的令牌（还没连上服务、没读工具）。
-func (s *store) authorized(ctx context.Context, id string, sealed []byte, status Status, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE connectors SET token = ?, status = ?, connected_at = ?, updated_at = ? WHERE id = ?`,
-		sealed, status, at.Unix(), at.Unix(), id)
+// authorized 记下换到的令牌和拿到它用的授权信息（还没连上服务、没读工具）。
+func (s *store) authorized(ctx context.Context, id string, auth authorization, sealed []byte, status Status, at time.Time) error {
+	data, err := json.Marshal(auth)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE connectors SET auth = ?, token = ?, status = ?, connected_at = ?, updated_at = ? WHERE id = ?`,
+		string(data), sealed, status, at.Unix(), at.Unix(), id)
 	return err
 }
 
@@ -305,30 +320,121 @@ func (s *store) erasePerson(ctx context.Context, person string) error {
 	return sqliteschema.ErasePerson(ctx, s.db, person, `DELETE FROM connectors WHERE person = ?`)
 }
 
+// --- 模型写进参数、发给过这个服务的网站
+
+// maxWrittenHosts 是一个连接器最多记多少个（超过的丢最早的）。
+const maxWrittenHosts = 5000
+
+func (s *store) noteWrittenHosts(ctx context.Context, connectorID string, hosts []string, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, host := range hosts {
+		digest := sha256.Sum256([]byte(host))
+		if _, err := tx.ExecContext(ctx, `INSERT INTO written_hosts (connector_id, host, at) VALUES (?, ?, ?)
+			ON CONFLICT (connector_id, host) DO UPDATE SET at = excluded.at`, connectorID, digest[:], at.Unix()); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM written_hosts WHERE connector_id = ? AND host NOT IN
+		(SELECT host FROM written_hosts WHERE connector_id = ? ORDER BY at DESC LIMIT ?)`, connectorID, connectorID, maxWrittenHosts); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *store) wroteHost(ctx context.Context, connectorID, host string) (bool, error) {
+	digest := sha256.Sum256([]byte(host))
+	var found int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM written_hosts WHERE connector_id = ? AND host = ?`, connectorID, digest[:]).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // --- 动态登记的客户端
 
 type storedClient struct {
 	ClientID  string
 	Secret    []byte // 加密的；公开客户端为 nil
 	AuthStyle oauth2.AuthStyle
+	ExpiresAt time.Time // 密钥的期限；零值 = 不过期（或者对方没说）
 }
 
+// expired 判断密钥是不是过了期限。
+func (c storedClient) expired(now time.Time) bool {
+	return !c.ExpiresAt.IsZero() && !now.Before(c.ExpiresAt)
+}
+
+const clientColumns = `client_id, client_secret, auth_style, expires_at`
+
+// oauthClient 是在这个授权服务器登记过、新接入用的那个客户端。
 func (s *store) oauthClient(ctx context.Context, issuer, redirect string) (storedClient, bool, error) {
+	return scanClient(s.db.QueryRowContext(ctx, `SELECT `+clientColumns+` FROM oauth_clients WHERE issuer = ? AND redirect_uri = ?`, issuer, redirect))
+}
+
+// oauthClientByID 是编号为 clientID 的那个客户端（新接入用的，或者被换下来、还有连接器在用的）。
+func (s *store) oauthClientByID(ctx context.Context, issuer, redirect, clientID string) (storedClient, bool, error) {
+	return scanClient(s.db.QueryRowContext(ctx, `SELECT `+clientColumns+` FROM oauth_clients WHERE issuer = ?1 AND redirect_uri = ?2 AND client_id = ?3
+		UNION ALL SELECT `+clientColumns+` FROM replaced_oauth_clients WHERE issuer = ?1 AND redirect_uri = ?2 AND client_id = ?3`, issuer, redirect, clientID))
+}
+
+func scanClient(row *sql.Row) (storedClient, bool, error) {
 	var client storedClient
-	err := s.db.QueryRowContext(ctx, `SELECT client_id, client_secret, auth_style FROM oauth_clients WHERE issuer = ? AND redirect_uri = ?`,
-		issuer, redirect).Scan(&client.ClientID, &client.Secret, &client.AuthStyle)
+	var expires sql.NullInt64
+	err := row.Scan(&client.ClientID, &client.Secret, &client.AuthStyle, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedClient{}, false, nil
+	}
+	if expires.Valid {
+		client.ExpiresAt = time.Unix(expires.Int64, 0)
 	}
 	return client, err == nil, err
 }
 
+// replacedClientKept 是换下来的客户端没有连接器用了以后再留多久：正在接入的（授权信息还没存进库）可能刚拿到它。
+const replacedClientKept = time.Hour
+
+// saveOAuthClient 存下刚登记的客户端，之后新接入的都用它；原来那个换下来留着（已经接好的连接器接着用），顺带删掉早就没人用的。
 func (s *store) saveOAuthClient(ctx context.Context, issuer, redirect string, client storedClient, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO oauth_clients (issuer, redirect_uri, client_id, client_secret, auth_style, created_at)
-		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (issuer, redirect_uri) DO UPDATE SET client_id = excluded.client_id,
-		client_secret = excluded.client_secret, auth_style = excluded.auth_style, created_at = excluded.created_at`,
-		issuer, redirect, client.ClientID, client.Secret, client.AuthStyle, at.Unix())
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	expires := sql.NullInt64{Int64: client.ExpiresAt.Unix(), Valid: !client.ExpiresAt.IsZero()}
+	for _, statement := range []struct {
+		query     string
+		arguments []any
+	}{
+		{`INSERT OR REPLACE INTO replaced_oauth_clients (issuer, redirect_uri, client_id, client_secret, auth_style, created_at, expires_at, replaced_at)
+			SELECT issuer, redirect_uri, client_id, client_secret, auth_style, created_at, expires_at, ? FROM oauth_clients
+			WHERE issuer = ? AND redirect_uri = ? AND client_id <> ?`, []any{at.Unix(), issuer, redirect, client.ClientID}},
+		{`INSERT OR REPLACE INTO oauth_clients (issuer, redirect_uri, client_id, client_secret, auth_style, created_at, expires_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, []any{issuer, redirect, client.ClientID, client.Secret, client.AuthStyle, at.Unix(), expires}},
+		{`DELETE FROM replaced_oauth_clients WHERE issuer = ? AND redirect_uri = ? AND client_id = ?`, []any{issuer, redirect, client.ClientID}},
+		{`DELETE FROM replaced_oauth_clients WHERE replaced_at < ? AND client_id NOT IN
+			(SELECT coalesce(json_extract(auth, '$.client_id'), '') FROM connectors UNION SELECT coalesce(json_extract(auth, '$.client_id'), '') FROM oauth_flows)`,
+			[]any{at.Add(-replacedClientKept).Unix()}},
+	} {
+		if _, err := tx.ExecContext(ctx, statement.query, statement.arguments...); err != nil {
+			return fmt.Errorf("存登记的客户端: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// forgetOAuthClient 删掉对方不认了的客户端；同一家的别的登记不动。
+func (s *store) forgetOAuthClient(ctx context.Context, issuer, redirect, clientID string) error {
+	for _, table := range []string{"oauth_clients", "replaced_oauth_clients"} {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE issuer = ? AND redirect_uri = ? AND client_id = ?`, issuer, redirect, clientID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // --- 进行中的授权
@@ -337,11 +443,16 @@ type flow struct {
 	connectorID string
 	verifier    []byte // 加密的
 	client      Client
+	auth        authorization // 这次授权用的：主人同意了才换到连接器上
 }
 
 func (s *store) insertFlow(ctx context.Context, state string, f flow, expires time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO oauth_flows (state, connector_id, verifier, client, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		state, f.connectorID, f.verifier, f.client, expires.Unix())
+	auth, err := json.Marshal(f.auth)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO oauth_flows (state, connector_id, verifier, client, expires_at, auth) VALUES (?, ?, ?, ?, ?, ?)`,
+		state, f.connectorID, f.verifier, f.client, expires.Unix(), string(auth))
 	return err
 }
 
@@ -351,10 +462,14 @@ func (s *store) takeFlow(ctx context.Context, state string, now time.Time) (flow
 		return flow{}, false, err
 	}
 	var f flow
-	err := s.db.QueryRowContext(ctx, `DELETE FROM oauth_flows WHERE state = ? RETURNING connector_id, verifier, client`, state).
-		Scan(&f.connectorID, &f.verifier, &f.client)
+	var auth sql.NullString
+	err := s.db.QueryRowContext(ctx, `DELETE FROM oauth_flows WHERE state = ? RETURNING connector_id, verifier, client, auth`, state).
+		Scan(&f.connectorID, &f.verifier, &f.client, &auth)
 	if errors.Is(err, sql.ErrNoRows) {
 		return flow{}, false, nil
+	}
+	if err == nil && auth.Valid { // 空 = 升级前发出去的（授权信息在连接器上）
+		err = json.Unmarshal([]byte(auth.String), &f.auth)
 	}
 	return f, err == nil, err
 }

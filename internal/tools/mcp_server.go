@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -22,6 +24,10 @@ type ServerSpec struct {
 	URL     string            //
 	Headers map[string]string // 每个请求都带上（例如 Authorization: Bearer <密钥>；密钥放请求头而不是网址里，免得进日志）
 	Client  *http.Client      // 可选；默认 http.DefaultClient
+	// Authorization 给每个请求带上授权，服务不收时（401）由它换一个、SDK 重发一次（可选）
+	Authorization auth.OAuthHandler
+	// MaxResponseBytes 是连上加读清单、一次调用各最多收多少（解压以后算）；0 = defaultResponseBytes
+	MaxResponseBytes int64
 }
 
 // MCPServer 是连上的一个 MCP 服务。
@@ -29,6 +35,10 @@ type MCPServer struct {
 	name    string
 	session *mcp.ClientSession
 	tools   []*mcp.Tool
+	// responseLimit 见 ServerSpec.MaxResponseBytes
+	responseLimit int64
+	// unread：工具太多、清单太大，后面的没有读
+	unread bool
 }
 
 // ConnectMCPServer 连接一个远程 MCP 服务并读出它的工具清单。
@@ -36,36 +46,89 @@ func ConnectMCPServer(ctx context.Context, spec ServerSpec, logger *slog.Logger)
 	if spec.URL == "" {
 		return nil, fmt.Errorf("工具服务 %s 没有地址", spec.Name)
 	}
-	httpClient := spec.Client
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
+	httpClient := withinResponseBudget(spec.Client)
 	if len(spec.Headers) > 0 {
 		httpClient = withHeaders(httpClient, spec.Headers)
 	}
 	// 不开常驻的 SSE 推送流：只用请求-响应，省一条长连接
 	return connectMCP(ctx, spec.Name, &mcp.StreamableClientTransport{Endpoint: spec.URL, HTTPClient: httpClient,
-		DisableStandaloneSSE: true}, logger)
+		DisableStandaloneSSE: true, OAuthHandler: spec.Authorization}, cmp.Or(spec.MaxResponseBytes, defaultResponseBytes), logger)
 }
 
+// 一个服务的工具清单最多读多少：分页没完没了、说明特别长的服务不能一直读下去。后面的不读，读到的照用。
+const (
+	// maxToolsRead、maxToolPages 是最多读几个、几页（一页一般几十到一百个）
+	maxToolsRead = 1000
+	maxToolPages = 100
+	// defaultResponseBytes 是连上加读清单、一次调用各最多收多少（断线重连、SDK 重新读清单的都算在内）：平常几十到几百 KB。
+	// 小对象多的 JSON 解出来占一百多倍的内存，清单解开以后还一直留着；几个服务撞在一起也要在服务端的内存上限（512 MiB）以内
+	// （实测六个服务的清单、结果同时各 1 MB，最高约 480 MB）
+	defaultResponseBytes = 1 << 20
+)
+
 // connectMCP 经 transport 连上一个 MCP 服务并读出它的工具清单。握手时报的客户端版本是程序的版本号。
-func connectMCP(ctx context.Context, name string, transport mcp.Transport, logger *slog.Logger) (*MCPServer, error) {
+func connectMCP(ctx context.Context, name string, transport mcp.Transport, responseLimit int64, logger *slog.Logger) (*MCPServer, error) {
+	ctx, budget := withResponseBudget(ctx, responseLimit)
+	defer budget.cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "haro", Version: buildinfo.Version}, nil)
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
-		return nil, fmt.Errorf("连接工具服务 %s: %w", name, err)
+		return nil, fmt.Errorf("连接工具服务 %s: %w", name, budget.explain(err))
 	}
-	listed, err := session.ListTools(ctx, nil)
+	listed, unread, err := readTools(ctx, session, budget)
 	if err != nil {
 		session.Close()
 		return nil, fmt.Errorf("读取 %s 的工具清单: %w", name, err)
 	}
-	logger.Info("工具服务已连接", "server", name, "tools", len(listed.Tools))
-	return &MCPServer{name: name, session: session, tools: listed.Tools}, nil
+	if unread {
+		logger.Warn("工具服务的工具太多，后面的没有读", "server", name, "read", len(listed))
+	}
+	logger.Info("工具服务已连接", "server", name, "tools", len(listed))
+	return &MCPServer{name: name, session: session, tools: listed, unread: unread, responseLimit: responseLimit}, nil
+}
+
+// readTools 一页一页读工具清单，读完、或者读到上限（unread）为止。
+func readTools(ctx context.Context, session *mcp.ClientSession, budget *responseBudget) (listed []*mcp.Tool, unread bool, err error) {
+	cursor := ""
+	for page := 1; ; page++ {
+		before := budget.left.Load()
+		result, err := session.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
+		if err != nil {
+			if budget.left.Load() <= 0 && len(listed) > 0 { // 这一页读到一半超了：前面几页照用
+				return listed, true, nil
+			}
+			return nil, false, budget.explain(err)
+		}
+		for _, tool := range result.Tools {
+			keepRaw(tool)
+		}
+		if room := maxToolsRead - len(listed); len(result.Tools) > room {
+			return append(listed, result.Tools[:room]...), true, nil
+		}
+		listed = append(listed, result.Tools...)
+		if cursor = result.NextCursor; cursor == "" {
+			return listed, false, nil
+		}
+		left := budget.left.Load()
+		if page == maxToolPages || len(listed) == maxToolsRead || left < before-left { // 剩下的不够再读这么大的一页
+			return listed, true, nil
+		}
+	}
+}
+
+// keepRaw 把工具的参数定义换回 JSON 原文，丢掉不用的：清单一直留着，解开的样子占的内存是原文的几十倍。
+func keepRaw(tool *mcp.Tool) {
+	if raw, err := json.Marshal(tool.InputSchema); err == nil {
+		tool.InputSchema = json.RawMessage(raw)
+	}
+	tool.OutputSchema = nil
 }
 
 // Tools 是服务的工具清单（连上时读的，按服务给的顺序）。
 func (s *MCPServer) Tools() []*mcp.Tool { return slices.Clone(s.tools) }
+
+// Unread 判断服务的工具是不是没有读完（太多、太大）。
+func (s *MCPServer) Unread() bool { return s.unread }
 
 // Title 是服务自己报的、给人看的名字（握手时的 serverInfo：title，没有时用 name）；都没有时为空。
 func (s *MCPServer) Title() string {
@@ -122,9 +185,11 @@ func (s *MCPServer) callWithMeta(ctx context.Context, name string, arguments map
 	if arguments == nil {
 		arguments = map[string]any{}
 	}
+	ctx, budget := withResponseBudget(ctx, s.responseLimit)
+	defer budget.cancel()
 	result, err := s.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments, Meta: meta})
 	if err != nil {
-		return "", err
+		return "", budget.explain(err)
 	}
 	if result.IsError {
 		toolErr := ToolError{Tool: name, Text: contentText(result)}
@@ -158,16 +223,22 @@ func (s *MCPServer) CallKnown(ctx context.Context, name string, arguments map[st
 	return s.Call(ctx, name, arguments)
 }
 
-// declaredProperties 读出参数 schema 里的属性名；读不出时返回 nil（不过滤）。
+// declaredProperties 读出参数 schema 里的属性名；读不出、参数还可以写在别处（anyOf、$ref……）时返回 nil（不过滤）。
 func declaredProperties(schema any) map[string]bool {
 	raw, err := json.Marshal(schema)
 	if err != nil {
 		return nil
 	}
 	var parsed struct {
-		Properties map[string]json.RawMessage `json:"properties"`
+		Properties        map[string]json.RawMessage `json:"properties"`
+		AnyOf             json.RawMessage            `json:"anyOf"`
+		OneOf             json.RawMessage            `json:"oneOf"`
+		AllOf             json.RawMessage            `json:"allOf"`
+		Ref               json.RawMessage            `json:"$ref"`
+		PatternProperties json.RawMessage            `json:"patternProperties"`
 	}
-	if json.Unmarshal(raw, &parsed) != nil || parsed.Properties == nil {
+	if json.Unmarshal(raw, &parsed) != nil || parsed.Properties == nil ||
+		len(parsed.AnyOf)+len(parsed.OneOf)+len(parsed.AllOf)+len(parsed.Ref)+len(parsed.PatternProperties) > 0 {
 		return nil
 	}
 	known := map[string]bool{}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/bukahou/haro/internal/accounts"
@@ -82,9 +83,16 @@ func (s *Server) connectorsProblem(ctx context.Context, what string, err error) 
 func (s *Server) connectorOf(ctx context.Context, connector connectors.Connector) appapi.Connector {
 	out := appapi.Connector{Id: connector.ID, Name: connector.Name, Url: connector.URL, Status: appapi.ConnectorStatus(connector.Status),
 		Tools: make([]appapi.ConnectorTool, 0, len(connector.Tools)), CreatedAt: connector.CreatedAt}
+	language := s.languageOf(ctx)
 	if connector.Preset != "" {
 		out.Preset = &connector.Preset
-		out.Name = s.texts.say(s.languageOf(ctx), "connector."+connector.Preset+".name", nil)
+		out.Name = s.texts.say(language, "connector."+connector.Preset+".name", nil)
+	}
+	if connector.Status != connectors.StatusConnected {
+		out.StatusNote = new(s.texts.say(language, "connector.status."+string(connector.Status), nil))
+	}
+	if connector.Unlisted > 0 {
+		out.ToolsNote = new(s.texts.say(language, "connector.tools_unlisted", map[string]string{"count": strconv.Itoa(len(connector.Tools))}))
 	}
 	if !connector.ConnectedAt.IsZero() {
 		out.ConnectedAt = &connector.ConnectedAt
@@ -94,6 +102,15 @@ func (s *Server) connectorOf(ctx context.Context, connector connectors.Connector
 			RequiresConfirmation: tool.NeedsConfirmation(), Enabled: tool.Enabled}
 		if tool.Title != "" {
 			item.Title = &tool.Title
+		}
+		if tool.Issue != "" {
+			item.UnavailableNote = new(s.texts.say(language, "connector.tool_issue."+string(tool.Issue), nil))
+		} else if len(tool.Changes) > 0 {
+			notes := make([]string, 0, len(tool.Changes))
+			for _, change := range tool.Changes {
+				notes = append(notes, s.texts.say(language, "connector.tool_change."+string(change), nil))
+			}
+			item.AdjustedNote = new(strings.Join(notes, " "))
 		}
 		out.Tools = append(out.Tools, item)
 	}

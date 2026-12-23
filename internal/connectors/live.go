@@ -2,12 +2,14 @@ package connectors
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/oauth2"
+	"unicode/utf8"
 
 	"github.com/bukahou/haro/internal/tools"
 )
@@ -26,8 +28,13 @@ type liveConnection struct {
 }
 
 type livePool struct {
-	mu   sync.Mutex
-	byID map[string]*liveConnection
+	mu     sync.Mutex
+	byID   map[string]*liveConnection
+	tokens map[string]*tokenKeeper // 要授权的连接器的令牌：连接闲置断开了也留着（可能有还没存下的）
+}
+
+func newLivePool() *livePool {
+	return &livePool{byID: map[string]*liveConnection{}, tokens: map[string]*tokenKeeper{}}
 }
 
 // get 是这个连接器的连接（还没有就建，不马上连）。
@@ -38,27 +45,55 @@ func (s *Service) connectionFor(connector Connector) *tools.RemoteConnection {
 		live.lastUsed = s.now()
 		return live.connection
 	}
-	connection := tools.NewRemoteConnection(tools.ServerSpec{Name: connector.Title(), URL: connector.URL, Client: s.authorizedClient(connector)},
-		nil, s.logger)
+	spec := tools.ServerSpec{Name: connector.Title(), URL: connector.URL, Client: s.clientFor(connector)}
+	if connector.auth.required() {
+		keeper, ok := s.live.tokens[connector.ID]
+		if !ok {
+			keeper = &tokenKeeper{service: s, connector: connector}
+			s.live.tokens[connector.ID] = keeper
+		}
+		spec.Authorization, spec.Client = keeper, watched(spec.Client, keeper)
+	}
+	connection := tools.NewRemoteConnection(spec, nil, s.logger)
 	s.live.byID[connector.ID] = &liveConnection{connection: connection, lastUsed: s.now()}
 	return connection
 }
 
-// authorizedClient 是连这个服务用的 HTTP 客户端：要授权的带上令牌（快过期时自动刷新），并看着 401。
-func (s *Service) authorizedClient(connector Connector) *http.Client {
-	base := s.clientFor(connector)
-	if !connector.auth.required() {
-		return base
+// watched 是看着刚换来的令牌收没收下的客户端（不改原来的）。
+func watched(client *http.Client, keeper *tokenKeeper) *http.Client {
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
 	}
-	transport := base.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	return &http.Client{Transport: &oauth2.Transport{Source: &savingSource{service: s, connector: connector},
-		Base: watchUnauthorized{base: transport, connector: connector, service: s}}}
+	clone := *client
+	clone.Transport = watchRenewed{base: base, keeper: keeper}
+	return &clone
 }
 
-// drop 断开这个连接器的会话（授权换了、删掉了）。
+// forget 断开会话、丢掉手上的令牌（授权换了、删掉了；下次用到时从库里读）。
+func (p *livePool) forget(id string) {
+	p.mu.Lock()
+	delete(p.tokens, id)
+	p.mu.Unlock()
+	p.drop(id)
+}
+
+// flush 把还没存下的令牌存进库；ids 为空 = 全部。
+func (p *livePool) flush(ctx context.Context, ids ...string) {
+	p.mu.Lock()
+	var keepers []*tokenKeeper
+	for id, keeper := range p.tokens {
+		if len(ids) == 0 || slices.Contains(ids, id) {
+			keepers = append(keepers, keeper)
+		}
+	}
+	p.mu.Unlock()
+	for _, keeper := range keepers {
+		keeper.flush(ctx)
+	}
+}
+
+// drop 断开这个连接器的会话。
 func (p *livePool) drop(id string) {
 	p.mu.Lock()
 	live, ok := p.byID[id]
@@ -99,6 +134,7 @@ func (s *Service) watchIdle(ctx context.Context) {
 			return
 		case <-ticker.C:
 			s.live.closeIdle(s.now().Add(-idleAfter))
+			s.live.flush(ctx)
 		}
 	}
 }
@@ -113,39 +149,90 @@ func (s *Service) refreshTools(ctx context.Context, connector Connector) error {
 		if current, readErr := s.store.connector(ctx, "", connector.ID); readErr == nil && current.Status != StatusExpired {
 			_ = s.store.setStatus(ctx, connector.ID, StatusUnreachable, s.now())
 		}
-		return fmt.Errorf("%w: %v", ErrUnreachable, err)
+		return shortenedError(withoutAddress(fmt.Errorf("%w: %w", ErrUnreachable, err), connector.URL), maxLoggedRunes)
 	}
-	listed := s.listTools(connector, server)
-	if err := s.adoptTools(ctx, connector, server, listed); err != nil {
-		return err
-	}
-	s.logger.Info("连接器的工具已读出", "connector", connector.ID, "service", connector.Title(), "tools", len(listed))
-	return nil
+	return s.adoptTools(ctx, connector, server)
 }
 
-// listTools 是服务现在报的工具。
-func (s *Service) listTools(connector Connector, server *tools.MCPServer) []Tool {
-	preset, _ := PresetOf(connector.Preset)
-	var listed []Tool
+// maxTitleRunes 是工具、服务自己报的名字最多存多少字。
+const maxTitleRunes = 200
+
+// listTools 是服务现在报的工具（最多 maxListedTools 个、一共 maxListedBytes，常用服务的全列），和没列出来的至少有几个。照服务报的存；太长的说明只存开头、
+// 太大的参数定义不存（常用服务的照存）。名字重复的只留第一个。
+func (s *Service) listTools(connector Connector, server *tools.MCPServer) (listed []Tool, unlisted int) {
+	preset, known := PresetOf(connector.Preset)
+	names := map[string]bool{}
+	on, size := 0, 0
+	if server.Unread() {
+		unlisted++
+	}
 	for _, tool := range server.Tools() {
-		parameters, _, err := tools.ToolParameters(tool)
-		if err != nil {
-			s.logger.Warn("服务的工具参数定义读不了：不提供这个工具", "connector", connector.ID, "tool", tool.Name, "err", err)
+		name := storedToolName(tool.Name)
+		if names[name] {
+			s.logger.Warn("服务报了两个同名的工具：只留第一个", "connector", connector.ID, "tool", name)
 			continue
 		}
-		readOnly := tools.MarkedReadOnly(tool.Annotations)
-		listed = append(listed, Tool{Name: tool.Name, Title: tools.ToolTitle(tool), Description: tool.Description, ReadOnly: readOnly,
-			RequiresConfirmation: tools.RequiresConfirmation(tool.Annotations), Enabled: preset.defaultEnabled(tool.Name, readOnly),
-			Parameters: parameters})
+		names[name] = true
+		if !known && (len(listed) == maxListedTools || size >= maxListedBytes) {
+			unlisted++
+			continue
+		}
+		parameters, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			parameters = []byte("null")
+		}
+		found := Tool{Name: name, Title: tools.ToolTitle(tool), Description: tool.Description, ReadOnly: tools.MarkedReadOnly(tool.Annotations),
+			RequiresConfirmation: tools.RequiresConfirmation(tool.Annotations), Parameters: parameters}
+		if !known {
+			found.Title, found.Description = firstRunes(found.Title, maxTitleRunes), firstRunes(strings.TrimSpace(found.Description), maxDescriptionRunes+1)
+			if len(parameters) > maxParameterBytes {
+				found.Parameters = nil
+			}
+			if size += len(found.Parameters); size > maxListedBytes {
+				unlisted++
+				continue
+			}
+		}
+		found.shape(connector.prefix, s.reserved, map[string]bool{}, known)
+		if found.Issue != "" {
+			s.logger.Warn("服务的这个工具用不了：列出来、不提供", "connector", connector.ID, "tool", name, "issue", found.Issue)
+		}
+		found.Enabled = preset.defaultEnabled(tool.Name, found.ReadOnly) && (known || found.Issue == "" && on < defaultOnTools)
+		if found.Enabled {
+			on++
+		}
+		listed = append(listed, found)
 	}
-	return listed
+	return listed, unlisted
+}
+
+// storedToolName 是存下来的工具名：太长的（用不了，见 IssueName）只留开头，接上原名的摘要 —— 还是超过 maxServiceToolName，不会指到别的
+// 工具，开头一样的几个也分得开。
+func storedToolName(name string) string {
+	if utf8.RuneCountInString(name) <= maxServiceToolName {
+		return name
+	}
+	suffix := "…" + shortDigest(name)
+	return firstRunes(name, maxServiceToolName+1-utf8.RuneCountInString(suffix)) + suffix
+}
+
+func firstRunes(text string, limit int) string {
+	if utf8.RuneCountInString(text) <= limit {
+		return text
+	}
+	return string([]rune(text)[:limit])
 }
 
 // adoptTools 存下服务现在的名字和工具，标成已接好。
-func (s *Service) adoptTools(ctx context.Context, connector Connector, server *tools.MCPServer, listed []Tool) error {
-	name := server.Title()
+func (s *Service) adoptTools(ctx context.Context, connector Connector, server *tools.MCPServer) error {
+	name := firstRunes(server.Title(), maxTitleRunes)
 	if name == "" {
 		name = connector.Name
 	}
-	return s.store.connected(ctx, connector.ID, name, nil, listed, s.now())
+	listed, unlisted := s.listTools(connector, server)
+	if err := s.store.connected(ctx, connector.ID, name, listed, unlisted, s.now()); err != nil {
+		return err
+	}
+	s.logger.Info("连接器的工具已读出", "connector", connector.ID, "service", connector.Title(), "tools", len(listed), "unlisted", unlisted)
+	return nil
 }

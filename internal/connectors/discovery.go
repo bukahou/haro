@@ -3,7 +3,9 @@ package connectors
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -147,16 +149,35 @@ func (s *Service) registerClient(ctx context.Context, client *http.Client, metad
 		auth.Registration, auth.ClientID, auth.AuthStyle = registrationMetadata, s.metadataURL, oauth2.AuthStyleInParams
 		return nil
 	}
-	stored, ok, err := s.store.oauthClient(ctx, metadata.Issuer, s.callbackURL)
-	if err != nil {
-		return err
-	}
-	if ok {
+	result := s.registering.DoChan(metadata.Issuer, func() (any, error) { // 同时加同一家的只登记一次
+		shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), discoveryTimeout)
+		defer cancel()
+		return s.dynamicClient(shared, client, metadata)
+	})
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %v", ErrUnreachable, ctx.Err())
+	case done := <-result:
+		if done.Err != nil {
+			return done.Err
+		}
+		stored := done.Val.(storedClient)
 		auth.Registration, auth.ClientID, auth.AuthStyle = registrationDynamic, stored.ClientID, stored.AuthStyle
 		return nil
 	}
+}
+
+// dynamicClient 是在这个授权服务器动态登记的客户端：存着的还能用就用它；没有、过了期限、密钥解不开、对方不认了的重新登记一个。
+func (s *Service) dynamicClient(ctx context.Context, client *http.Client, metadata *oauthex.AuthServerMeta) (storedClient, error) {
+	stored, ok, err := s.store.oauthClient(ctx, metadata.Issuer, s.callbackURL)
+	if err != nil {
+		return storedClient{}, err
+	}
+	if ok && s.stillRegistered(ctx, client, metadata, stored) {
+		return stored, nil
+	}
 	if metadata.RegistrationEndpoint == "" {
-		return fmt.Errorf("%w: 授权服务器 %s 只认事先登记的客户端", ErrUnsupported, metadata.Issuer)
+		return storedClient{}, fmt.Errorf("%w: 授权服务器 %s 只认事先登记的客户端", ErrUnsupported, metadata.Issuer)
 	}
 	method := "none"
 	if style := clientAuthStyle(metadata.TokenEndpointAuthMethodsSupported); style == oauth2.AuthStyleInParams {
@@ -167,19 +188,43 @@ func (s *Service) registerClient(ctx context.Context, client *http.Client, metad
 	registered, err := oauthex.RegisterClient(ctx, metadata.RegistrationEndpoint, &oauthex.ClientRegistrationMetadata{
 		RedirectURIs: []string{s.callbackURL}, TokenEndpointAuthMethod: method, GrantTypes: []string{"authorization_code", "refresh_token"},
 		ResponseTypes: []string{"code"}, ClientName: clientName, ClientURI: s.clientURI, ApplicationType: "web"}, client)
-	if err != nil {
-		return fmt.Errorf("%w: 在 %s 动态登记客户端: %v", ErrUnsupported, metadata.Issuer, err)
+	var refused *oauthex.ClientRegistrationError
+	switch {
+	case errors.As(err, &refused): // RFC 7591 §3.2.2：对方不收这样的登记
+		return storedClient{}, fmt.Errorf("%w: 在 %s 动态登记客户端被拒：%.64q", ErrUnsupported, metadata.Issuer, refused.ErrorCode)
+	case err != nil: // SDK 的错误里可能有对方回答的整段正文（带着刚发的密钥），不写出来
+		return storedClient{}, fmt.Errorf("%w: 在 %s 动态登记客户端没成", ErrUnreachable, metadata.Issuer)
+	}
+	if len(registered.ClientID)+len(registered.ClientSecret) > maxCredentialBytes { // 先核对再存
+		return storedClient{}, fmt.Errorf("%w: %s 给的客户端编号、密钥太长", ErrUnsupported, metadata.Issuer)
 	}
 	stored = storedClient{ClientID: registered.ClientID, AuthStyle: styleOf(registered.TokenEndpointAuthMethod)}
 	if registered.ClientSecret != "" {
 		stored.Secret = s.sealer.seal([]byte(registered.ClientSecret), clientSecretPurpose(metadata.Issuer))
+		stored.ExpiresAt = registered.ClientSecretExpiresAt
 	}
 	if err := s.store.saveOAuthClient(ctx, metadata.Issuer, s.callbackURL, stored, s.now()); err != nil {
-		return err
+		return storedClient{}, err
 	}
-	s.logger.Info("在授权服务器动态登记了客户端", "issuer", metadata.Issuer, "auth_method", registered.TokenEndpointAuthMethod)
-	auth.Registration, auth.ClientID, auth.AuthStyle = registrationDynamic, stored.ClientID, stored.AuthStyle
-	return nil
+	s.logger.Info("在授权服务器动态登记了客户端", "issuer", metadata.Issuer, "auth_method", registered.TokenEndpointAuthMethod, "again", ok)
+	return stored, nil
+}
+
+// stillRegistered 判断存着的客户端还能不能用。对方清掉了登记时，去同意的那一页只对主人显示出错、不跳回来（RFC 6749 §4.1.2.1），haro 收不到
+// 消息，所以先问换令牌的地址：拿一个随便写的授权码去换，它要先认客户端（§5.2），不认就回 invalid_client；认得的回 invalid_grant。
+// 别的回答（一时出错、连不上、只回 401 不写原因）看不出来，照旧用存着的。
+func (s *Service) stillRegistered(ctx context.Context, client *http.Client, metadata *oauthex.AuthServerMeta, stored storedClient) bool {
+	auth := authorization{Issuer: metadata.Issuer, AuthURL: metadata.AuthorizationEndpoint, TokenURL: metadata.TokenEndpoint,
+		Registration: registrationDynamic, ClientID: stored.ClientID, AuthStyle: stored.AuthStyle}
+	config, err := s.oauthConfig(ctx, Connector{auth: auth})
+	if errors.Is(err, errClientGone) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	_, err = config.Exchange(context.WithValue(ctx, oauth2.HTTPClient, client), "haro-check-"+rand.Text(), oauth2.VerifierOption(oauth2.GenerateVerifier()))
+	return !clientGone(err)
 }
 
 // styleOf 是登记结果里的 token_endpoint_auth_method 对应的带法（RFC 7591 的默认是 client_secret_basic）。

@@ -18,7 +18,7 @@ import (
 )
 
 // RemoteConnection 是到一个远程 MCP 服务的连接（联网搜索、连接器共用）：用到时才连；连接出了问题
-// （不是服务说这次调用有错）就丢掉会话，当次重连再试一次，之后用到时照样重连。
+// （不是服务说这次调用有错、也不是回答太大）就丢掉会话，当次重连再试一次，之后用到时照样重连。
 type RemoteConnection struct {
 	spec   ServerSpec
 	verify func(*MCPServer) error // 连上后核对（例如要用的工具都在）；nil = 不核对
@@ -103,7 +103,7 @@ func (r *RemoteConnection) drop(server *MCPServer) {
 func (r *RemoteConnection) Call(ctx context.Context, name string, arguments map[string]any, readOnly bool, sent func(err error)) (string, error) {
 	retry := retrypolicy.NewBuilder[string]().WithMaxRetries(1).
 		HandleIf(func(_ string, err error) bool {
-			return connectionFailed(ctx, err) && !errors.Is(err, brain.ErrOutcomeUnknown)
+			return connectionFailed(ctx, err) && !errors.Is(err, brain.ErrOutcomeUnknown) && !errors.Is(err, errResponsesTooLarge)
 		}).Build()
 	return failsafe.With(retry).WithContext(ctx).Get(func() (string, error) {
 		server, err := r.Connected(ctx)
@@ -124,10 +124,13 @@ func (r *RemoteConnection) Call(ctx context.Context, name string, arguments map[
 	})
 }
 
-// answered 判断对方是不是正常回应了（只是说这次调用有错）：工具自己报的错、协议层的错误回应、参数不对。
+// ErrNotAuthorized 是授权没过：服务在处理之前就拒绝了（401 / 403），或者没有能用的授权、请求没发出去。什么都没做，重连也没用。
+var ErrNotAuthorized = errors.New("服务没收下授权")
+
+// answered 判断对方是不是正常回应了（只是说这次调用有错）：工具自己报的错、协议层的错误回应、参数不对、授权没过。
 func answered(err error) bool {
 	var toolErr *ToolError
-	if errors.As(err, &toolErr) || errors.Is(err, brain.ErrInvalidArguments) {
+	if errors.As(err, &toolErr) || errors.Is(err, brain.ErrInvalidArguments) || errors.Is(err, ErrNotAuthorized) {
 		return true
 	}
 	var protocolErr *jsonrpc.Error
