@@ -221,13 +221,13 @@ func (s *Store) ErasePerson(ctx context.Context, person string) error {
 // 找不回来的清理（cleanup 每天做一次）：
 //
 //   - 看了没变、没看成的，每件只留最近 keptPlain 条；第一次的、有变化的不清。
-//   - 删掉满 keepDeleted 的、停了满 keepStopped 的整件清掉，每次看到的一起；改动记录里的内容跟着清。
+//   - 删掉满 KeepDeleted 的、停了满 KeepStopped 的整件清掉，每次看到的一起；改动记录里的内容跟着清。
 //
-// 一次最多清 cleanedChecks 条、cleanedWatches 件，再多的第二天接着清。清了什么都写进日志。定值
+// 一次最多清 cleanedChecks 条、cleanedWatches 件，再多的第二天接着清。清了什么都写进日志。定值；两个天数隐私政策里也写着
 const (
 	keptPlain      = 50
-	keepDeleted    = 30 * 24 * time.Hour
-	keepStopped    = 90 * 24 * time.Hour
+	KeepDeleted    = 30 * 24 * time.Hour
+	KeepStopped    = 90 * 24 * time.Hour
 	cleanedChecks  = 2000
 	cleanedWatches = 50
 )
@@ -255,7 +255,7 @@ func (s *Store) cleanup(ctx context.Context, now time.Time) (cleaned, error) {
 	defer tx.Rollback()
 	rows, err := tx.QueryContext(ctx, `DELETE FROM watches WHERE id IN (SELECT id FROM watches WHERE deleted_at <= ?1 OR deleted_at IS NULL AND
 		(stopped <> '' AND stopped_at <= ?2 OR paused = 1 AND updated_at <= ?2) ORDER BY id LIMIT ?3) RETURNING CAST(id AS TEXT)`,
-		now.Add(-keepDeleted).Unix(), now.Add(-keepStopped).Unix(), cleanedWatches)
+		now.Add(-KeepDeleted).Unix(), now.Add(-KeepStopped).Unix(), cleanedWatches)
 	if err != nil {
 		return out, fmt.Errorf("清停了的、删了的: %w", err)
 	}

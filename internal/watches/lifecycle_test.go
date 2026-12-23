@@ -593,13 +593,13 @@ func TestCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := d.service.Now()
-	if gone := clean(now.Add(keepDeleted - time.Minute)); len(gone.watches) != 0 {
+	if gone := clean(now.Add(KeepDeleted - time.Minute)); len(gone.watches) != 0 {
 		t.Errorf("没到时间：%+v", gone)
 	}
-	if gone := clean(now.Add(keepDeleted)); !slices.Equal(gone.watches, []string{fmt.Sprint(deleted.ID)}) {
+	if gone := clean(now.Add(KeepDeleted)); !slices.Equal(gone.watches, []string{fmt.Sprint(deleted.ID)}) {
 		t.Errorf("删了满时间：%+v", gone)
 	}
-	if gone := clean(now.Add(keepStopped)); !slices.Equal(gone.watches, []string{fmt.Sprint(stopped.ID)}) {
+	if gone := clean(now.Add(KeepStopped)); !slices.Equal(gone.watches, []string{fmt.Sprint(stopped.ID)}) {
 		t.Errorf("停了满时间：%+v", gone)
 	}
 	list, err := d.service.Changes(t.Context(), "主人", changes.Query{Limit: 10})

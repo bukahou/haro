@@ -82,7 +82,7 @@ func (watchSubject) Check(ctx context.Context, tx *sql.Tx, id string, _ *watchSt
 	case err != nil || !deleted.Valid:
 		return time.Time{}, err
 	}
-	return time.Unix(deleted.Int64, 0).UTC().Add(keepDeleted), nil
+	return time.Unix(deleted.Int64, 0).UTC().Add(KeepDeleted), nil
 }
 
 // Write 写回某个样子。盯的不是原来那样了的，下次从头看；还在盯的马上看一次。
