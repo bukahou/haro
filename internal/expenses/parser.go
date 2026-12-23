@@ -25,9 +25,10 @@ const saveTool = "save_receipt"
 func PromptValues() map[string]any { return map[string]any{"SaveTool": saveTool} }
 
 type receiptInput struct {
-	Readable bool          `json:"readable" jsonschema:"图里是不是看得清的小票、发票、收据或订单页（几张图时合起来看）；不是或看不清时为 false，别的都不用填"`
+	Readable bool          `json:"readable" jsonschema:"图里是不是看得清的小票、发票、收据、账单或订单页（几张图时合起来看）；不是或看不清时为 false，别的都不用填"`
 	Merchant string        `json:"merchant,omitempty" jsonschema:"店名（订单页写卖家或平台）"`
-	SpentAt  string        `json:"spent_at,omitempty" jsonschema:"消费的时间（RFC 3339，带时区偏移，按店所在地；只知道日期时写那天 12:00）"`
+	Bill     bool          `json:"bill,omitempty" jsonschema:"true = 是账单、检针单、付款通知、扣款通知这一类（水电煤、电话、房租、会费、信用卡……）；在店里买东西、吃饭当场付的小票不填"`
+	SpentAt  string        `json:"spent_at,omitempty" jsonschema:"消费的时间（RFC 3339，带时区偏移，按店所在地；只知道日期时写那天 12:00）。账单这一类写扣款日、付款期限，都没有的写发行日，可以在今天以后"`
 	Currency string        `json:"currency,omitempty" jsonschema:"币种（ISO 4217，例如 JPY、CNY、USD）"`
 	Items    []receiptItem `json:"items,omitempty" jsonschema:"每一样商品，和折扣、优惠券、积分抵扣这类负数行（按小票上的顺序）"`
 	Subtotal string        `json:"subtotal,omitempty" jsonschema:"小计（十进制数字，不带货币符号和千位分隔符）"`
@@ -148,7 +149,7 @@ func takenFromPhoto(spentAt string, photos []Photo) bool {
 // （指着自己、超出范围的不要）；每一行拿不准的项只留 ItemFields 里有的。
 func draftOf(input receiptInput, categories []string, hint Hint) Draft {
 	draft := Draft{Merchant: input.Merchant, Currency: strings.ToUpper(strings.TrimSpace(input.Currency)), Subtotal: input.Subtotal,
-		Tax: input.Tax, Total: input.Total, PaymentMethod: input.PaymentMethod, Note: hint.Note, Uncertain: input.Uncertain}
+		Tax: input.Tax, Total: input.Total, PaymentMethod: input.PaymentMethod, Note: hint.Note, Uncertain: input.Uncertain, Bill: input.Bill}
 	switch included := input.ItemsTax == itemsTaxIncluded; input.ItemsTax {
 	case itemsTaxIncluded, itemsTaxExcluded:
 		draft.ItemsIncludeTax = &included

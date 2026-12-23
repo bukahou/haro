@@ -22,7 +22,7 @@ func TestPersonDataCoverage(t *testing.T) {
 	registered := map[string]string{ // 包 → 登记用的常量
 		"notes": "dataMemory", "reminders": "dataReminders", "calendar": "dataCalendar", "todos": "dataTodos", "research": "dataResearch",
 		"conversationstore": "dataConversations", "expenses": "dataExpenses", "connectors": "dataConnectors",
-		"briefing": "dataBriefings", "watches": "dataWatches",
+		"briefing": "dataBriefings", "watches": "dataWatches", "ledgercare": "dataLedgerCare",
 	}
 	kept := map[string]string{
 		"accounts": "账号库自己：资料、家、终端、令牌随账号删（外键）",
@@ -49,7 +49,7 @@ func TestPersonDataCoverage(t *testing.T) {
 		t.Fatalf("没认出对话库的 person 列：%v", found)
 	}
 	var wiring strings.Builder
-	for _, source := range []string{"assembly.go", "app_api.go", "briefings.go", "watches.go"} {
+	for _, source := range []string{"assembly.go", "app_api.go", "briefings.go", "watches.go", "ledgercare.go"} {
 		data, err := os.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)

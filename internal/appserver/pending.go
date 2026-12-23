@@ -20,17 +20,21 @@ import (
 
 // 等你处理的几类（契约的 PendingKind）、点了去哪（PendingScreen）。
 const (
-	pendingConfirmation = "confirmation"
-	pendingTerminal     = "terminal"
-	pendingAccount      = "account"
-	pendingReceipt      = "receipt"
-	pendingWatch        = "watch"
+	pendingConfirmation  = "confirmation"
+	pendingTerminal      = "terminal"
+	pendingAccount       = "account"
+	pendingReceipt       = "receipt"
+	pendingWatch         = "watch"
+	pendingFixedCost     = "fixed_cost"
+	pendingFixedCostHint = "fixed_cost_hint"
 
 	screenConversation      = "conversation"
 	screenTerminalApprovals = "terminal_approvals"
 	screenAccounts          = "accounts"
 	screenReceipt           = "receipt"
 	screenWatch             = "watch"
+	screenFixedCost         = "fixed_cost"
+	screenFixedCosts        = "fixed_costs"
 )
 
 const (
@@ -63,6 +67,9 @@ func (s *Server) pendingSources() []pendingSource {
 	sources = append(sources, accountsToApprove{s})
 	if s.opts.Expenses != nil || s.closed(appapi.UnavailableFeatureExpenses) {
 		sources = append(sources, receiptsToHandle{s})
+	}
+	if s.opts.FixedCosts != nil {
+		sources = append(sources, fixedCostsAsking{s}, fixedCostHints{s})
 	}
 	if s.opts.Watches != nil {
 		sources = append(sources, expiredWatches{s})
@@ -293,10 +300,10 @@ func (r receiptsToHandle) list(ctx context.Context, account accounts.Account, li
 		if receipt.Status == expenses.StatusFailed || receipt.Draft == nil {
 			item.Detail = optional(r.s.texts.say(r.s.languageOf(ctx), "receipt_failure."+receipt.Failure, nil))
 		} else {
-			matches := r.s.receiptMatches(ctx, receipt)
-			notes := r.s.receiptNotes(ctx, receipt, matches)
+			matches, fixed := r.s.receiptMatches(ctx, receipt), r.s.receiptFixedCosts(ctx, receipt)
+			notes := r.s.receiptNotes(ctx, receipt, matches, fixed)
 			switch {
-			case len(matches) == 0 && receipt.Draft.Unsure():
+			case len(matches)+len(fixed) == 0 && receipt.Draft.Unsure():
 				item.Note = optional(r.s.pendingText(ctx, "receipt.unsure", nil))
 			case len(notes) > 0:
 				item.Note = &notes[0]

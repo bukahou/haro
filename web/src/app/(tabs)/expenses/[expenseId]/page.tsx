@@ -3,7 +3,7 @@
 // 一笔账：合计、时间、分类、付款、说明、明细、原图（几张，能加、去掉、调顺序：入账了的不重新读，金额照旧手改）；
 // 能改、能删。删掉的账、去掉的图都能撤销，过了服务端定的天数才彻底删。
 import clsx from "clsx";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Repeat, Trash2 } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
@@ -22,6 +22,7 @@ import { useUndoToast } from "@/components/changes/useUndoToast";
 import { ImageStrip, moved } from "@/components/expenses/ImageStrip";
 import { confirmDialog, showToast } from "@/components/overlay";
 import {
+  Banner,
   Button,
   Card,
   Empty,
@@ -80,7 +81,7 @@ function ExpenseView({ initial }: { initial: Expense }) {
       <div className="draft-layout">
         <div>
           {expense.images.length === 0 && (
-            <Empty>{t("expenses.noImage")}</Empty>
+            <Empty>{t(expense.fixed_cost_id ? "expenses.noImagePlain" : "expenses.noImage")}</Empty>
           )}
           <ImageStrip
             ids={expense.images}
@@ -115,6 +116,19 @@ function ExpenseView({ initial }: { initial: Expense }) {
           )}
         </div>
         <div className="stack">
+          {expense.fixed_cost_note && (
+            <Banner tone="accent" icon={Repeat}>
+              <div>{expense.fixed_cost_note}</div>
+              <div className="cap">{t("expenses.fixedCostHint")}</div>
+              {expense.fixed_cost_id && (
+                <div className="mt-2">
+                  <Button small href={`/expenses/fixed/${expense.fixed_cost_id}`}>
+                    {t("expenses.fixedCostLook")}
+                  </Button>
+                </div>
+              )}
+            </Banner>
+          )}
           <div className="card m-0">
             <span className="stat num">{money(expense.total)}</span>
             <div className="mt-3">

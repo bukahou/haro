@@ -20,11 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.35.0
+ * OpenAPI spec version: 0.36.0
  */
 import type { ExpenseDraft } from './expenseDraft';
 import type { ReceiptFailure } from './receiptFailure';
 import type { ReceiptFiling } from './receiptFiling';
+import type { ReceiptFixedCostMatch } from './receiptFixedCostMatch';
 import type { ReceiptMatch } from './receiptMatch';
 import type { ReceiptReconciliation } from './receiptReconciliation';
 import type { ReceiptStatus } from './receiptStatus';
@@ -67,8 +68,10 @@ export interface Receipt {
   refresh_after_seconds: number | null;
   /** 对账的结果；只有读好了、等确认的有（0.32.0） */
   reconciliation: ReceiptReconciliation | null;
-  /** 等确认的，可能和哪几笔账是同一次消费（取的时候现找；0.32.0）。确认时让主人选：合进其中一笔，还是另记 */
+  /** 等确认的，可能和哪几笔账是同一次消费（取的时候现找，认出来的那笔在前；0.32.0）。账单还会列出固定支出那几次已经记过的（金额可能不一样：合进去照单据的，0.36.0）。确认时让主人选：合进其中一笔，还是另记 */
   matches: ReceiptMatch[];
+  /** 等确认的，可能是哪条固定支出哪一次的单据（还没记过的：在等他说这次多少的，或者还没到日子的下一次；取的时候现找，认出来的那条在前，0.36.0）。已经记过的那次在 `matches` 里。确认时和 `matches` 一起让主人选：是其中一次（`fixed_cost_id` + `due_on`），还是另记 */
+  fixed_cost_matches: ReceiptFixedCostMatch[];
   /** 怎么入的账；没入账的是 null（0.32.0） */
   filing: ReceiptFiling | null;
   /** 只在 uploadReceipt 的回答里有：true = 这几张图以前交过，给的是原来那一张，没有另记（0.32.0） */

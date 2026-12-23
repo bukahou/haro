@@ -48,6 +48,7 @@ export function useTimeFormat() {
       const day = startOfDay(at) === startOfDay(now) ? {} : ({ ...(at.getFullYear() !== now.getFullYear() && { year: "numeric" }), month: "numeric", day: "numeric" } as const);
       return format.dateTime(at, { ...day, hour: "2-digit", minute: "2-digit" });
     },
+    day: (iso: string) => format.dateTime(new Date(iso), { month: "numeric", day: "numeric" }),
     // 列表里的短时间：今天的只写时刻，一周内写星期，更早的写日期
     short: (iso: string | null | undefined) => {
       if (!iso) return "";

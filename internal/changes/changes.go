@@ -29,12 +29,13 @@ type Kind string
 
 // 哪一类。
 const (
-	KindEvent    Kind = "event"    // 日程
-	KindReminder Kind = "reminder" // 语音定的提醒（存成一条日程）
-	KindExpense  Kind = "expense"  // 账目
-	KindMemory   Kind = "memory"   // 记住的事
-	KindTodo     Kind = "todo"     // 要办的
-	KindWatch    Kind = "watch"    // 盯着的
+	KindEvent     Kind = "event"      // 日程
+	KindReminder  Kind = "reminder"   // 语音定的提醒（存成一条日程）
+	KindExpense   Kind = "expense"    // 账目
+	KindMemory    Kind = "memory"     // 记住的事
+	KindTodo      Kind = "todo"       // 要办的
+	KindWatch     Kind = "watch"      // 盯着的
+	KindFixedCost Kind = "fixed_cost" // 固定支出
 )
 
 // Action 是做了什么。

@@ -3,6 +3,7 @@ package sqliteschema
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -165,12 +166,23 @@ func prepareLocation(path string, options Options) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(absolute), directoryMode); err != nil {
 		return "", fmt.Errorf("创建库所在的目录: %w", err)
 	}
-	if options.Private { // 先以 0600 建文件，SQLite 再打开它（已有的文件不改权限）
-		file, err := os.OpenFile(absolute, os.O_CREATE|os.O_RDWR, 0o600)
-		if err != nil {
+	if options.Private {
+		if err := createPrivately(absolute); err != nil {
 			return "", fmt.Errorf("建库文件: %w", err)
 		}
-		file.Close()
 	}
 	return (&url.URL{Scheme: "file", Path: absolute, RawQuery: settings.Encode()}).String(), nil
+}
+
+// createPrivately 先以 0600 建好空的库文件，SQLite 再打开它。已有的不碰、不打开：文件锁按进程算，关掉这个文件的任何一个描述符，
+// 本进程在它上面的锁就全放了，同一个文件上先开的库就没有锁护着了。
+func createPrivately(path string) error {
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	return file.Close()
 }

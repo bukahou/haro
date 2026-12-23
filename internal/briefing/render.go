@@ -9,6 +9,7 @@ import (
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/ledgercare"
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/todos"
 )
@@ -38,10 +39,11 @@ const (
 	SectionWeather   SectionKind = "weather"
 	SectionOvernight SectionKind = "overnight"
 	SectionReceipts  SectionKind = "receipts"
+	SectionLedger    SectionKind = "ledger"
 )
 
 // SectionKinds 是全部，照给主人看的顺序。
-var SectionKinds = []SectionKind{SectionSchedule, SectionTodos, SectionWeather, SectionOvernight, SectionReceipts}
+var SectionKinds = []SectionKind{SectionSchedule, SectionTodos, SectionWeather, SectionOvernight, SectionReceipts, SectionLedger}
 
 // Section 是一节：有几行，More 是没列出来的几件。
 type Section struct {
@@ -119,7 +121,7 @@ func (w writer) sections() []Section {
 	var sections []Section
 	for _, kind := range SectionKinds {
 		lines := map[SectionKind]func() []Line{SectionSchedule: w.schedule, SectionTodos: w.todos, SectionWeather: w.weatherLines,
-			SectionOvernight: w.leftOvernight, SectionReceipts: w.receiptLines}[kind]()
+			SectionOvernight: w.leftOvernight, SectionReceipts: w.receiptLines, SectionLedger: w.ledgerLines}[kind]()
 		if len(lines) == 0 {
 			continue
 		}
@@ -229,6 +231,15 @@ func (w writer) receiptLines() []Line {
 		return nil
 	}
 	return []Line{{Text: w.say(brain.PhraseBriefingReceipts, map[string]string{"count": strconv.Itoa(w.receipts)}), Target: brain.OutreachTarget{Screen: outreach.ScreenReceipts}}}
+}
+
+// ledgerLines 是上月小结出来的那天带的一句；数字在小结里，这里不念。
+func (w writer) ledgerLines() []Line {
+	if w.statement.IsZero() {
+		return nil
+	}
+	return []Line{{Text: ledgercare.Words{Phrases: w.phrases}.StatementReady(w.language, w.statement),
+		Target: brain.OutreachTarget{Screen: outreach.ScreenExpenseSummary, ID: w.statement.Format("2006-01")}}}
 }
 
 // worthSaying 判断有没有东西可说：只有「天气没查到」的不算。

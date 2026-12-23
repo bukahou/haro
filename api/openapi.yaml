@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.35.0
+  version: 0.36.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -264,6 +264,8 @@ paths:
         - receipt：读好了等核对的、没读成要重拍的小票（和 Overview.expenses.pending_receipts 是同样的几张）
         - watch：盯到期了的，问你要不要接着盯（0.35.0）。两个按钮：继续盯 = updateWatch `{"paused": false}`（从今天起重新算天数，没写 `days` 的按默认）；
           不盯了 = updateWatch `{"let_go": true}`。只问一次：7 天没理就不再列（`expires_at`），那一件停着，在「盯着的」里照样能重开。你自己停的、读不到停了的、等到了的不在这里
+        - fixed_cost：固定支出到日子了，金额每次不一样，问这次多少（0.36.0）：recordFixedCost，`target` 里的 `fixed_cost_id`、`due_on` 原样交回。没答的一次一条留着，一条固定支出最多留最近的 12 次
+        - fixed_cost_hint：连着三个月同一家店、同样金额，问要不要当固定支出（0.36.0）：acceptFixedCostHint / dismissFixedCostHint，只问一次
         哪一类的数据现在读不出来，只少那一类，写在 `unavailable` 里，别的照常。只要总数时用 Overview.pending，不用取这个清单。
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
@@ -763,7 +765,7 @@ paths:
           in: query
           required: false
           description: |
-            客户端认得哪些后来加的（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件，写了 `change_watch` 的才有盯着的（0.35.0）；
+            客户端认得哪些后来加的（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件，写了 `change_watch` 的才有盯着的（0.35.0），写了 `change_fixed_cost` 的才有固定支出的（0.36.0）；
             写了 `sources` 的，流里才有 `sources` 事件（0.29.0）；写了 `thinking` 的，流里才有 `thinking` 事件（0.31.0）。
             别的几类的 `change` 事件不写也给。不认识的值忽略
           style: form
@@ -819,7 +821,7 @@ paths:
           in: query
           required: false
           description: |
-            客户端认得哪些后来加的改动卡片（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件，写了 `change_watch` 的才有盯着的（0.35.0）。
+            客户端认得哪些后来加的改动卡片（可以重复，和 listTurns 的 blocks 同一套值）：写了 `change_todo` 的，流里才有要办的 `change` 事件，写了 `change_watch` 的才有盯着的（0.35.0），写了 `change_fixed_cost` 的才有固定支出的（0.36.0）。
             别的几类的 `change` 事件不写也给。不认识的值忽略
           style: form
           explode: true
@@ -2413,6 +2415,18 @@ paths:
           schema:
             type: string
             maxLength: 64
+        - name: fixed_cost_id
+          in: query
+          description: 是哪条固定支出的单据（`ReceiptFixedCostMatch.fixed_cost_id`，0.36.0），和 `due_on` 一起写：记上以后那一次就算答过了。不能和 `merge_into` 一起写；没有这一条回 404
+          schema:
+            type: string
+            maxLength: 64
+        - name: due_on
+          in: query
+          description: 哪一次（`ReceiptFixedCostMatch.due_on`，0.36.0）；那一次已经答过了回 409
+          schema:
+            type: string
+            format: date
       requestBody:
         required: true
         content:
@@ -2534,6 +2548,207 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/v1/expenses/settings:
+    get:
+      tags: [expenses]
+      operationId: getExpenseSettings
+      summary: 记账的设置：每月总额（0.36.0）
+      responses:
+        '200':
+          description: 设置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExpenseSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [expenses]
+      operationId: updateExpenseSettings
+      summary: 改记账的设置（0.36.0）
+      description: |
+        定了每月总额以后，用到八成、用完各在主对话里说一次（一个月各一次）。没定就没有这一项。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpenseSettingsPatch'
+      responses:
+        '200':
+          description: 改好的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExpenseSettings'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/fixed-costs:
+    get:
+      tags: [expenses]
+      operationId: listFixedCosts
+      summary: 固定支出：全部的，和看着像、还没问过你的规律（0.36.0）
+      description: |
+        还在记的在前，照下一次的先后。`hints` 是连着三个月同一家店、同样金额的，问你要不要当固定支出（「等你处理」里也有），答过的不再出现。
+      responses:
+        '200':
+          description: 清单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FixedCostList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [expenses]
+      operationId: createFixedCost
+      summary: 加一条固定支出（0.36.0）
+      description: |
+        金额固定的，到那天按家里的时区自动记一笔（`Expense.fixed_cost_id` 写着是哪一条），能撤销，撤销只撤那一次；每次不一样的（不写 `amount`），到那天进「等你处理」问这次多少。
+        名字、金额、币种、多久一次都一样的已经有一条在记了的，回 409（`detail` 写明是哪一条）：再加一条每次会记两遍。
+        从今天起记，以前的不补：`start` 是第一次，今天以前的只当推算的起点。那天以前几天里已经记过同样名字、同样金额的，当作就是这一次，不另记。
+        每月 31 号的，没有 31 号的月份跳过，和日程一样；月底用 `FREQ=MONTHLY;BYMONTHDAY=-1`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FixedCostInput'
+      responses:
+        '201':
+          description: 加好的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FixedCost'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/fixed-costs/{fixedCostId}:
+    parameters:
+      - $ref: '#/components/parameters/FixedCostId'
+    get:
+      tags: [expenses]
+      operationId: getFixedCost
+      summary: 一条固定支出（0.36.0）
+      responses:
+        '200':
+          description: 这一条
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FixedCost'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [expenses]
+      operationId: updateFixedCost
+      summary: 改、停、重开一条固定支出：只改写了的几项（0.36.0）
+      description: |
+        改金额、改日子只管以后的，记过的账不动；刚记过这一期又改了日子的，这一期不会再记一次。停下期间的不补。能撤销（最近的改动里，`kind=fixed_cost`）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FixedCostPatch'
+      responses:
+        '200':
+          description: 改好的
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FixedCost'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [expenses]
+      operationId: deleteFixedCost
+      summary: 不要这一条了；记过的账都留着，能找回（最近的改动里，kind=fixed_cost、action=deleted）（0.36.0）
+      responses:
+        '204':
+          description: 删了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/fixed-costs/{fixedCostId}/record:
+    parameters:
+      - $ref: '#/components/parameters/FixedCostId'
+    post:
+      tags: [expenses]
+      operationId: recordFixedCost
+      summary: 说这一次多少（0.36.0）
+      description: |
+        前三样正好写一样：`amount` 这次多少，记一笔账，日子是那一次的日子；`expense_id` 已经记过了，就是那一笔，不另记（自动记过的那一笔跟着拿掉，能撤销）；`skip: true` 这次没有。
+        `due_on` 是哪一次：在等的（`asking`）里的一个，或者下一次（`next`）；清单放久了、别处已经答过了的回 409，`detail` 直接显示。不写 = 最近在等的那次，没有在等的是下一次。
+        还没到日子就说了多少的，先记着这个数（`next_amount`），到那天照它记，现在不记账。答过的那笔账删了、撤销了，那一次又回到在等。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FixedCostRecord'
+      responses:
+        '200':
+          description: 记好以后的这一条
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FixedCost'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/fixed-cost-hints/{hintId}/accept:
+    parameters:
+      - $ref: '#/components/parameters/HintId'
+    post:
+      tags: [expenses]
+      operationId: acceptFixedCostHint
+      summary: 照这个规律加成固定支出（0.36.0）
+      responses:
+        '201':
+          description: 加好的那一条，能再改
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FixedCost'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/fixed-cost-hints/{hintId}/dismiss:
+    parameters:
+      - $ref: '#/components/parameters/HintId'
+    post:
+      tags: [expenses]
+      operationId: dismissFixedCostHint
+      summary: 不当固定支出，这家店这个金额不再问（0.36.0）
+      responses:
+        '204':
+          description: 记住了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/expenses/{expenseId}:
     parameters:
       - $ref: '#/components/parameters/ExpenseId'
@@ -3345,6 +3560,7 @@ components:
         - `sources`：回答的出处（0.29.0）：`ReplyBlock.type` = sources 的一块，和文字块上的 `passages`
         - `change_todo`：要办的改动卡片（`ReplyBlock.type` 也是 change，`Change.kind` 是 todo）。和 `change` 各管各的：两样都要就都写
         - `change_watch`：盯着的改动卡片（0.35.0）：`ReplyBlock.type` 也是 change，`Change.kind` 是 watch。同样各管各的
+        - `change_fixed_cost`：固定支出的改动卡片（0.36.0）：`ReplyBlock.type` 也是 change，`Change.kind` 是 fixed_cost。同样各管各的
         - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
         - `outreach`：haro 找你的消息（0.33.0）：`ReplyBlock.type` = outreach 的一块（`Outreach`），排在那一轮的文字前面。没写时那一轮只有文字
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
@@ -3418,6 +3634,20 @@ components:
         maxLength: 64
     ReceiptId:
       name: receiptId
+      in: path
+      required: true
+      schema:
+        type: string
+        maxLength: 64
+    FixedCostId:
+      name: fixedCostId
+      in: path
+      required: true
+      schema:
+        type: string
+        maxLength: 64
+    HintId:
+      name: hintId
       in: path
       required: true
       schema:
@@ -3714,6 +3944,26 @@ components:
         note:
           type: string
           description: 写好的一句，直接显示
+    ReceiptFixedCostMatch:
+      type: object
+      description: 可能就是这张单据的一次固定支出（币种一样、日子差不出一个月，0.36.0）
+      required: [fixed_cost_id, due_on, label, likely, note]
+      properties:
+        fixed_cost_id:
+          type: string
+        due_on:
+          type: string
+          format: date
+          description: 哪一次
+        label:
+          type: string
+          description: 是什么、哪一次，写好的一行（「电费，12月27日」）
+        likely:
+          type: boolean
+          description: true = 认过，多半就是这一次
+        note:
+          type: string
+          description: 写好的一句，直接显示
     ReceiptFiling:
       type: object
       description: 怎么入的账
@@ -3760,7 +4010,7 @@ components:
           description: true = 这几张图以前交过，卡片给的是原来那一张，没有另记
     Receipt:
       type: object
-      required: [receipt_id, status, images, created_at, revision, title, detail, notes, refresh_after_seconds, reconciliation, matches, filing]
+      required: [receipt_id, status, images, created_at, revision, title, detail, notes, refresh_after_seconds, reconciliation, matches, fixed_cost_matches, filing]
       properties:
         receipt_id:
           type: string
@@ -3819,9 +4069,14 @@ components:
             - $ref: '#/components/schemas/ReceiptReconciliation'
         matches:
           type: array
-          description: 等确认的，可能和哪几笔账是同一次消费（取的时候现找；0.32.0）。确认时让主人选：合进其中一笔，还是另记
+          description: 等确认的，可能和哪几笔账是同一次消费（取的时候现找，认出来的那笔在前；0.32.0）。账单还会列出固定支出那几次已经记过的（金额可能不一样：合进去照单据的，0.36.0）。确认时让主人选：合进其中一笔，还是另记
           items:
             $ref: '#/components/schemas/ReceiptMatch'
+        fixed_cost_matches:
+          type: array
+          description: 等确认的，可能是哪条固定支出哪一次的单据（还没记过的：在等他说这次多少的，或者还没到日子的下一次；取的时候现找，认出来的那条在前，0.36.0）。已经记过的那次在 `matches` 里。确认时和 `matches` 一起让主人选：是其中一次（`fixed_cost_id` + `due_on`），还是另记
+          items:
+            $ref: '#/components/schemas/ReceiptFixedCostMatch'
         filing:
           description: 怎么入的账；没入账的是 null（0.32.0）
           nullable: true
@@ -3993,7 +4248,7 @@ components:
           nullable: true
     Expense:
       type: object
-      required: [expense_id, merchant, spent_at, total, items, has_image, images, created_at, updated_at]
+      required: [expense_id, merchant, spent_at, total, items, has_image, images, fixed_cost_id, fixed_cost_note, created_at, updated_at]
       properties:
         expense_id:
           type: string
@@ -4039,6 +4294,14 @@ components:
           description: 原图编号（按顺序，取图用 getExpenseImageById）；手记的可以没有
           items:
             type: string
+        fixed_cost_id:
+          type: string
+          nullable: true
+          description: 是哪一条固定支出的（0.36.0）：到日子自动记的、答了这次多少的、交了单据的、认出来就是这一次的；不是的为 null。那一条可能已经删了
+        fixed_cost_note:
+          type: string
+          nullable: true
+          description: 写好的一句：是哪一次的，是不是自动记的（「固定支出，12月27日到日子自动记的」，0.36.0）；不是固定支出的为 null。自动记的删了、撤销了只管这一次，以后的照常记
         created_at:
           type: string
           format: date-time
@@ -4088,7 +4351,7 @@ components:
           description: 占这个月合计的比例（都换成默认货币以后；没算进合计的币种不算）
     ExpenseSummary:
       type: object
-      required: [month, count, total, previous, categories, merchants]
+      required: [month, count, total, previous, categories, merchants, fixed_costs, comparison, budget]
       properties:
         month:
           type: string
@@ -4110,6 +4373,352 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ExpenseGroup'
+        fixed_costs:
+          description: 这个月已经记了的里面，固定支出一共多少（0.36.0）；还没到日子的不在里面。一个月固定要付多少看 FixedCostList.monthly_note
+          allOf:
+            - $ref: '#/components/schemas/MoneyTotal'
+        comparison:
+          nullable: true
+          description: 和前几个月同期比（0.36.0）；记账还不满两个完整的月（没怎么记的月份不算）、比不了的是 null
+          allOf:
+            - $ref: '#/components/schemas/ExpenseComparison'
+        budget:
+          nullable: true
+          description: 每月总额用了多少（0.36.0）；没定总额、看的不是这个月的是 null
+          allOf:
+            - $ref: '#/components/schemas/ExpenseBudget'
+    ExpenseComparison:
+      type: object
+      description: |
+        和前几个月（最多三个）同一段日子比（0.36.0）。前几个月按中间的那个数算（中位数），不是平均：哪个月有一笔特别大的，不会把「平常」带高。
+        固定支出两边都不算进来：付款的日子前后差一两天，会看成多花了一大笔。
+      required: [months, through, note, total, categories]
+      properties:
+        months:
+          type: integer
+          description: 和前几个月比（2 或 3）
+        through:
+          type: string
+          format: date
+          description: 比到哪一天（含）；看以前的月份时是那个月的最后一天
+        note:
+          type: string
+          description: 写好的一句（「固定支出以外，这个月到 23 号花了 48,200 日元，前三个月同期一般是 39,000 日元」）
+        total:
+          $ref: '#/components/schemas/ExpenseComparedRow'
+        categories:
+          type: array
+          description: 每个分类，多出来最多的在前；两边都没有的不列
+          items:
+            $ref: '#/components/schemas/ExpenseComparedRow'
+    ExpenseComparedRow:
+      type: object
+      required: [category, spent, usual, over, note, biggest]
+      properties:
+        category:
+          nullable: true
+          description: 哪个分类；总数、没分类的是 null（没分类的那一行 `note` 里写明）
+          allOf:
+            - $ref: '#/components/schemas/ExpenseCategory'
+        spent:
+          $ref: '#/components/schemas/Money'
+        usual:
+          description: 前几个月同期一般多少
+          allOf:
+            - $ref: '#/components/schemas/Money'
+        over:
+          type: boolean
+          description: true = 算花多了（多三成以上、多出的钱也不少、笔数够看得出来）；标出来就行，门槛在服务端
+        note:
+          type: string
+          description: 写好的一句（「外食 18,400 日元，前三个月同期一般是 11,200 日元」）
+        biggest:
+          type: array
+          description: 这个月最大的几笔（最多三笔，多的在前；固定支出不在里面）。花多了的把它们列在下面，点了看那一笔
+          items:
+            $ref: '#/components/schemas/ExpenseComparedItem'
+    ExpenseComparedItem:
+      type: object
+      required: [expense_id, merchant, spent_at, total]
+      properties:
+        expense_id:
+          type: string
+        merchant:
+          type: string
+        spent_at:
+          type: string
+          format: date-time
+        total:
+          $ref: '#/components/schemas/Money'
+    ExpenseBudget:
+      type: object
+      description: 每月总额用了多少（0.36.0）
+      required: [limit, spent, share, note]
+      properties:
+        limit:
+          $ref: '#/components/schemas/Money'
+        spent:
+          description: 这个月到现在花了多少（换成 limit 的币种，固定支出也算）
+          allOf:
+            - $ref: '#/components/schemas/Money'
+        share:
+          type: number
+          minimum: 0
+          description: 用了几成（1 = 正好用完，会超过 1）
+        note:
+          type: string
+          description: 写好的一句（「这个月的 200,000 日元用了 164,000 日元，还剩 36,000 日元」）；有换算不了、没算进来的币种也写在这里
+    ExpenseSettings:
+      type: object
+      description: 记账的设置（0.36.0）
+      required: [monthly_total]
+      properties:
+        monthly_total:
+          nullable: true
+          description: 每月总额；没定的是 null
+          allOf:
+            - $ref: '#/components/schemas/Money'
+    ExpenseSettingsPatch:
+      type: object
+      minProperties: 1
+      description: 只写要改的；写 null 回 400
+      properties:
+        monthly_total:
+          description: 每月总额，大于 0；币种是自己的默认货币（Me.default_currency）
+          allOf:
+            - $ref: '#/components/schemas/Money'
+        clear_monthly_total:
+          type: boolean
+          description: true = 不定总额了；不能和 monthly_total 一起写。false 和没写一样
+    FixedCostState:
+      type: string
+      description: 现在怎样：active = 到日子就记（或者问）；paused = 停了；ended = 到头了（规则写明了次数、截止）。以后可能加，不认识的照 `state_label` 显示
+      x-extensible-enum: [active, paused, ended]
+    FixedCostList:
+      type: object
+      required: [fixed_costs, hints, repeats, monthly_note]
+      properties:
+        fixed_costs:
+          type: array
+          items:
+            $ref: '#/components/schemas/FixedCost'
+        hints:
+          type: array
+          items:
+            $ref: '#/components/schemas/FixedCostHint'
+        monthly_note:
+          type: string
+          nullable: true
+          description: 写好的一句：一个月合计大约多少（「一个月大约 92,000 日元，另有 2 项每次不一样」）。每年、每周的摊到每个月，外币换成默认货币（没有汇率的写明没算进来），停了的不算；一条在记的都没有时为 null
+        repeats:
+          type: array
+          description: 新建、改的时候能选的多久一次（写进 `rrule`），名字都写好了；现在的不在里面的（对 haro 说的）照 `repeat_label` 显示
+          items:
+            type: object
+            required: [rrule, label]
+            properties:
+              rrule:
+                type: string
+              label:
+                type: string
+    FixedCost:
+      type: object
+      description: 一条固定支出（0.36.0）。字都写好了，直接显示
+      required: [fixed_cost_id, name, category, payment_method, note, currency, currency_symbol, amount, amount_label, rrule, repeat_label, start, next, next_amount, next_label, last, asking, state, state_label, can_pause, can_resume, created_at, updated_at]
+      properties:
+        fixed_cost_id:
+          type: string
+        name:
+          type: string
+          description: 是什么（「房租」「Netflix」），记账时写在店名那一项
+        category:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ExpenseCategory'
+        payment_method:
+          type: string
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        currency:
+          type: string
+          description: 币种（ISO 4217）；每次不一样的，问的时候按它
+        currency_symbol:
+          type: string
+          description: 币种的符号，写好的（「¥」「CN¥」「$」），填金额的框旁边写它
+        amount:
+          nullable: true
+          description: 每次多少；每次不一样、到时候问的是 null
+          allOf:
+            - $ref: '#/components/schemas/Money'
+        amount_label:
+          type: string
+          description: 写好的（「80,000 日元」「每次不一样，到时候问你」）
+        rrule:
+          type: string
+        repeat_label:
+          type: string
+          description: 写好的多久一次（「每月」）
+        start:
+          type: string
+          format: date
+        next:
+          type: string
+          format: date
+          nullable: true
+          description: 下一次是哪天；停了的、到头了的是 null
+        next_label:
+          type: string
+          nullable: true
+          description: 写好的一句（「12月27日自动记」「12月27日问你多少」「12月27日照你说的记 8,123 日元」）
+        next_amount:
+          nullable: true
+          description: 主人先说好了的下一次多少（recordFixedCost 在到日子以前写的 `amount`），到那天照它记；没说的是 null
+          allOf:
+            - $ref: '#/components/schemas/Money'
+        last:
+          type: string
+          format: date
+          nullable: true
+          description: 最近一次是哪天；还没轮到过的是 null
+        asking:
+          type: array
+          description: 到日子了、在等主人说多少的几次（recordFixedCost），最近的在前；没有的是空的，停了的先不问、也是空的。最多留最近的 12 次，再早的不等了，写进那个月的小结
+          items:
+            $ref: '#/components/schemas/FixedCostAsk'
+        state:
+          $ref: '#/components/schemas/FixedCostState'
+        state_label:
+          type: string
+        can_pause:
+          type: boolean
+        can_resume:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    FixedCostAsk:
+      type: object
+      required: [due_on, label]
+      properties:
+        due_on:
+          type: string
+          format: date
+          description: 哪一次；答的时候原样写进 `FixedCostRecord.due_on`
+        label:
+          type: string
+          description: 写好的一句（「12月25日这次多少？」）
+    FixedCostHint:
+      type: object
+      description: 看着像固定支出的规律（0.36.0）
+      required: [hint_id, name, amount, note]
+      properties:
+        hint_id:
+          type: string
+        name:
+          type: string
+        amount:
+          $ref: '#/components/schemas/Money'
+        note:
+          type: string
+          description: 写好的一句（「10月3日、11月3日、12月3日都是 1,490 日元」）
+    FixedCostInput:
+      type: object
+      required: [name, rrule, start]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        category:
+          type: string
+          maxLength: 64
+          description: 分类的键；不写 = 不分类
+        payment_method:
+          type: string
+          maxLength: 200
+        note:
+          type: string
+          maxLength: 1000
+        amount:
+          description: 每次多少，大于 0；不写 = 每次不一样，到日子问
+          allOf:
+            - $ref: '#/components/schemas/Money'
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: 没写 amount 时，问的时候按哪个币种；不写 = 默认货币
+        rrule:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 多久一次（RFC 5545 RRULE 一行，`repeats` 里的一个就行），从 `start` 这一次起；最密一天一次
+        start:
+          type: string
+          format: date
+          description: 第一次是哪天（家里的日子），要是规则里的一次
+    FixedCostPatch:
+      type: object
+      minProperties: 1
+      description: 只写要改的，没写的不动；写 null 回 400
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        category:
+          type: string
+          maxLength: 64
+          description: 写空字符串 = 不分类
+        payment_method:
+          type: string
+          maxLength: 200
+        note:
+          type: string
+          maxLength: 1000
+        amount:
+          $ref: '#/components/schemas/Money'
+        clear_amount:
+          type: boolean
+          description: true = 改成每次不一样，到日子问；不能和 amount 一起写。false 和没写一样
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: 每次不一样的，问的时候按哪个币种；不能和 amount 一起写
+        rrule:
+          type: string
+          minLength: 1
+          maxLength: 500
+        start:
+          type: string
+          format: date
+          description: 换了日子、多久一次的，从哪天起重新数；只换 rrule 时也要写
+        paused:
+          type: boolean
+          description: true = 停下；false = 重开，从今天起接着记，停的那段不补
+    FixedCostRecord:
+      type: object
+      minProperties: 1
+      maxProperties: 2
+      description: amount、expense_id、skip 正好写一样，另加是哪一次（due_on）
+      properties:
+        amount:
+          $ref: '#/components/schemas/Money'
+        expense_id:
+          type: string
+          maxLength: 64
+          description: 已经记过的那一笔账
+        skip:
+          type: boolean
+          description: true = 这次没有
+        due_on:
+          type: string
+          format: date
+          description: 哪一次（`FixedCostAsk.due_on`、`PendingTarget.due_on` 或 `FixedCost.next`，原样交回）；和现在的对不上回 409。不写 = 最近在等的那次，没有在等的是下一次
     AccountUpdate:
       type: object
       description: 定这个账号的月上限（monthly_cap），或者去掉单独定的（clear_monthly_cap 写 true）；要写一个，两个都写回 400
@@ -4318,6 +4927,9 @@ components:
         watch_max_days:
           type: integer
           description: 一件最多盯多少天（WatchInput.days，0.35.0）
+        fixed_costs_max:
+          type: integer
+          description: 每人最多几条固定支出（0.36.0；停了的也算）；满了 createFixedCost 回 409。没开记账的服务端没有这一项
         connectors_max:
           type: integer
           description: 每个账号最多接几个外部服务（addConnector，0.33.0）；接满了回 409，`detail` 写明原因
@@ -4601,14 +5213,15 @@ components:
           description: 连接器（服务端设了加密授权用的密钥才开；开着但库打不开时照样是 true，接口回 503 feature_unavailable）
     PendingKind:
       type: string
-      description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票、watch 盯到期了的（0.35.0）。以后会加新的值：不认识的照样显示
-      x-extensible-enum: [confirmation, terminal, account, receipt, watch]
+      description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票、watch 盯到期了的（0.35.0）、fixed_cost 固定支出问这次多少、fixed_cost_hint 要不要当固定支出（0.36.0）。以后会加新的值：不认识的照样显示
+      x-extensible-enum: [confirmation, terminal, account, receipt, watch, fixed_cost, fixed_cost_hint]
     PendingScreen:
       type: string
       description: |
-        点了去哪：conversation 那条对话（卡片在里面）、terminal_approvals 管理员批终端的那一页、accounts 管理员的账号那一页、receipt 那张小票、watch 盯着的那一件（0.35.0）。
+        点了去哪：conversation 那条对话（卡片在里面）、terminal_approvals 管理员批终端的那一页、accounts 管理员的账号那一页、receipt 那张小票、watch 盯着的那一件（0.35.0）、
+        fixed_cost 那一条固定支出、fixed_costs 固定支出那一页（0.36.0）。
         以后可能加新的值：不认识的就不能点
-      x-extensible-enum: [conversation, terminal_approvals, accounts, receipt, watch]
+      x-extensible-enum: [conversation, terminal_approvals, accounts, receipt, watch, fixed_cost, fixed_costs]
     PendingTarget:
       type: object
       description: 点了去哪，带着那里要用的编号
@@ -4635,6 +5248,22 @@ components:
           type: integer
           format: int64
           description: screen = watch：盯着的哪一件（getWatch、updateWatch，0.35.0）
+        fixed_cost_id:
+          type: string
+          description: screen = fixed_cost：哪一条固定支出（getFixedCost、recordFixedCost，0.36.0）
+        due_on:
+          type: string
+          format: date
+          description: screen = fixed_cost：哪一次；答的时候（多少、这次没有都一样）原样写进 `FixedCostRecord.due_on`（0.36.0）
+        currency:
+          type: string
+          description: screen = fixed_cost：填金额按哪个币种（ISO 4217，0.36.0）
+        currency_symbol:
+          type: string
+          description: screen = fixed_cost：币种的符号，写好的（「¥」「CN¥」「$」，0.36.0）
+        hint_id:
+          type: string
+          description: screen = fixed_costs：哪一个规律（FixedCostHint.hint_id，0.36.0）
     PendingItem:
       type: object
       required: [pending_id, kind, title, detail, note, at, expires_at, target]
@@ -5273,8 +5902,9 @@ components:
       type: string
       description: |
         为什么找你：reminder = 自己定的提醒、日程带的提醒；todo = 要办的到期没办；research = 后台调查查完了（没查成的也算）；
-        briefing = 早晚的简报（0.34.0）；watch = 盯着的有变化、不盯了（0.35.0）。以后会加，不认识的照 `kind_label` 显示
-      x-extensible-enum: [reminder, todo, research, briefing, watch]
+        briefing = 早晚的简报（0.34.0）；watch = 盯着的有变化、不盯了（0.35.0）；
+        ledger = 记账：花多了、每月总额、上月小结、小票快到期、像是固定支出的规律（0.36.0）。以后会加，不认识的照 `kind_label` 显示
+      x-extensible-enum: [reminder, todo, research, briefing, watch, ledger]
     OutreachRoute:
       type: string
       description: 走哪条路：speak = 家里的终端说出来；chime = 终端响一声；app = 家里不出声，只放在 App。三条路在主对话里都留一条。以后可能加，不认识的照 `label` 显示
@@ -5282,15 +5912,16 @@ components:
     OutreachTarget:
       type: object
       description: 点开去哪。screen 不认识、对应的编号是 null 的，点不了或者去那一页就行
-      required: [screen, event_id, occurrence_start, todo_id, research_task_id, briefing_edition, watch_id]
+      required: [screen, event_id, occurrence_start, todo_id, research_task_id, briefing_edition, watch_id, expense_month, expense_category]
       properties:
         screen:
           type: string
           description: |
             calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id）；
             briefing = 简报（briefing_edition，getBriefing）；receipts = 等核对的小票（后两种 0.34.0）；
-            watch = 盯着的哪一件（watch_id，getWatch，0.35.0；可能已经删了）
-          x-extensible-enum: [calendar_event, todos, research_task, briefing, receipts, watch]
+            watch = 盯着的哪一件（watch_id，getWatch，0.35.0；可能已经删了）；
+            expense_summary = 记账的统计（expense_month 哪个月，说的只有一个分类时有 expense_category）；fixed_costs = 固定支出那一页（后两种 0.36.0）
+          x-extensible-enum: [calendar_event, todos, research_task, briefing, receipts, watch, expense_summary, fixed_costs]
         event_id:
           type: string
           nullable: true
@@ -5321,6 +5952,14 @@ components:
           format: int64
           nullable: true
           description: 盯着的哪一件（0.35.0）
+        expense_month:
+          type: string
+          nullable: true
+          description: 哪个月的统计（YYYY-MM，0.36.0）
+        expense_category:
+          type: string
+          nullable: true
+          description: 哪个分类（ExpenseCategory.key，0.36.0）；说的不止一个分类、是总数的为 null
     BriefingEdition:
       type: string
       description: 哪一份简报：morning = 早上那份；evening = 晚上那份。以后可能加，不认识的照写好的名字显示
@@ -5375,8 +6014,9 @@ components:
           type: string
           description: |
             schedule = 安排（早上是今天的，晚上是明天的）；todos = 要办的；weather = 天气（只在要带伞、明显变冷变热，或者没查到时有）；
-            overnight = 昨晚留下的（早上那份的钟点以前只放进 App、还没看的，和没确认的要紧提醒）；receipts = 等核对的小票。以后可能加，不认识的照 `label`、`lines` 显示
-          x-extensible-enum: [schedule, todos, weather, overnight, receipts]
+            overnight = 昨晚留下的（早上那份的钟点以前只放进 App、还没看的，和没确认的要紧提醒）；receipts = 等核对的小票；
+            ledger = 记账（上月小结出来的那天，0.36.0）。以后可能加，不认识的照 `label`、`lines` 显示
+          x-extensible-enum: [schedule, todos, weather, overnight, receipts, ledger]
         label:
           type: string
           description: 这一节的名字
@@ -6446,8 +7086,8 @@ components:
       type: string
       description: |
         改的是哪一类：event 日程、reminder 提醒、expense 账目、memory 记住的事、todo 要办的（要写 `blocks=change_todo`、`kind=todo` 才给）、
-        watch 盯着的（要写 `blocks=change_watch`、`kind=watch` 才给，0.35.0）。以后可能加新的值（同样要写明才给）
-      x-extensible-enum: [event, reminder, expense, memory, todo, watch]
+        watch 盯着的（要写 `blocks=change_watch`、`kind=watch` 才给，0.35.0）、fixed_cost 固定支出（要写 `blocks=change_fixed_cost`、`kind=fixed_cost` 才给，0.36.0）。以后可能加新的值（同样要写明才给）
+      x-extensible-enum: [event, reminder, expense, memory, todo, watch, fixed_cost]
     ChangeAction:
       type: string
       description: 做了什么：created 新增、updated 改、deleted 删、restored 找回。以后可能加新的值
@@ -6556,6 +7196,9 @@ components:
           type: integer
           format: int64
           description: kind = watch（0.35.0）：盯着的哪一件，点进去用 getWatch（可能已经删了，回 404）
+        fixed_cost_id:
+          type: string
+          description: kind = fixed_cost（0.36.0）：哪一条固定支出，点进去用 getFixedCost（可能已经删了，回 404）
     ChangeField:
       type: object
       required: [label, before, after]

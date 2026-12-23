@@ -36,6 +36,12 @@ type Receipts interface {
 	AwaitingReceipts(ctx context.Context, person string) (int, error)
 }
 
+// Ledger 是记账替他操心的那几件事（ledgercare.Service 实现）。
+type Ledger interface {
+	// StatementOn 判断 day 这天出不出上月小结，是哪个月的
+	StatementOn(ctx context.Context, person string, day time.Time) (month time.Time, due bool, err error)
+}
+
 // Messages 是「haro 找你」的消息（conversationstore.SQLiteStore 实现）。
 type Messages interface {
 	OutreachMessages(ctx context.Context, person string, query conversationstore.OutreachQuery) ([]conversationstore.OutreachMessage, error)
@@ -62,6 +68,7 @@ type Options struct {
 	Calendar Calendar
 	Todos    Todos
 	Receipts Receipts // nil = 没开记账
+	Ledger   Ledger   // 同上
 	Messages Messages // nil = 没有对话库
 	Home     weather.HomeLocator
 	// Forecaster 查天气；nil = 没开天气

@@ -148,7 +148,7 @@ func TestListAnswerTiers(t *testing.T) {
 	}
 	f.stub.refusal = &brain.TierError{Block: brain.TierBudgetReached, Values: map[string]string{"spent": "12000", "limit": "12000", "currency": "JPY"}}
 	_, list = choices("?conversation_id=" + id)
-	if hard = list[1].(map[string]any); hard["available"] != false || !strings.Contains(hard["reason"].(string), "12000 日元") || hard["switch_note"] != nil {
+	if hard = list[1].(map[string]any); hard["available"] != false || !strings.Contains(hard["reason"].(string), "12,000 日元") || hard["switch_note"] != nil {
 		t.Errorf("到上限了：%v", hard)
 	}
 	if status, _ := f.call(t, "GET", "/api/v1/answer-tiers?conversation_id=nope", key, ""); status != 404 {

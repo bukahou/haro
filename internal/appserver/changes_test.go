@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,6 +45,7 @@ type changesFixture struct {
 	todos    *todos.Service
 	receipts *scriptedParser // 读小票读出什么
 	guest    string          // 另一个账号的令牌
+	shift    *atomic.Int64   // 记账那边的钟往后拨多久（time.Duration）
 }
 
 // scriptedModel 每一轮照 next 里的回答。
@@ -80,9 +82,9 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 	t.Cleanup(func() { _ = books.Close() })
 	images, err := attachments.OpenFiles(t.TempDir())
 	must(err)
-	f.receipts = &scriptedParser{}
+	f.receipts, f.shift = &scriptedParser{}, &atomic.Int64{}
 	f.expenses = expenses.NewService(ctx, expenses.Options{Store: books, Images: images, Parser: f.receipts, Location: time.Local, Logger: quietLogger,
-		KeepDeleted: 30 * 24 * time.Hour})
+		KeepDeleted: 30 * 24 * time.Hour, Now: func() time.Time { return time.Now().Add(time.Duration(f.shift.Load())) }})
 	pictures := func(_ context.Context, _ string, ids []string) (found []attachments.Picture, err error) {
 		for _, id := range ids {
 			_, _, data := f.raw(t, "GET", "/api/v1/attachments/"+id, "", nil)
@@ -105,7 +107,7 @@ func newChangesFixture(t *testing.T, closed bool, replies ...braintest.Reply) *c
 		if closed {
 			options.Changes, options.Unavailable = changes.NewBook(f.calendar, f.todos, f.memory), []appapi.UnavailableFeature{appapi.UnavailableFeatureExpenses}
 		} else {
-			options.Changes, options.Expenses = changes.NewBook(f.calendar, f.todos, f.memory, f.expenses), f.expenses
+			options.Changes, options.Expenses, options.FixedCosts = changes.NewBook(f.calendar, f.todos, f.memory, f.expenses), f.expenses, f.expenses
 		}
 	})
 	_, err = f.store.ResolveLogin(ctx, "sub-guest", "客人", "")
@@ -608,7 +610,7 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 		kinds = append(kinds, string(known.kind))
 	}
 	standings := []string{string(todos.StandingOverdue), string(todos.StandingToday), string(todos.StandingLater), string(todos.StandingUndated), string(todos.StandingDone)}
-	pendingKinds := []string{pendingConfirmation, pendingTerminal, pendingAccount, pendingReceipt, pendingWatch}
+	pendingKinds := []string{pendingConfirmation, pendingTerminal, pendingAccount, pendingReceipt, pendingWatch, pendingFixedCost, pendingFixedCostHint}
 	actions := []string{string(changes.ActionCreated), string(changes.ActionUpdated), string(changes.ActionDeleted), string(changes.ActionRestored)}
 	var endings []string
 	for _, ending := range brain.TurnEndings {
@@ -625,7 +627,7 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 		"BriefingEdition": editions,
 		"ChangeScope":     {calendar.ScopeThis, calendar.ScopeFuture, calendar.ScopeAll},
 		"TodoStanding":    standings, "PhoneAlertKind": phoneAlertKinds, "PendingKind": pendingKinds,
-		"PendingScreen": {screenConversation, screenTerminalApprovals, screenAccounts, screenReceipt, screenWatch}} {
+		"PendingScreen": {screenConversation, screenTerminalApprovals, screenAccounts, screenReceipt, screenWatch, screenFixedCost, screenFixedCosts}} {
 		schema := spec.Components.Schemas[name].Value
 		listed, _ := json.Marshal(schema.Extensions["x-extensible-enum"])
 		if code, _ := json.Marshal(sent); len(schema.Enum) != 0 || string(listed) != string(code) {

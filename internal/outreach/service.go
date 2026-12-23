@@ -316,7 +316,7 @@ func (s *Service) chime(a brain.Announcement) bool {
 // noticeOf 是响哪种提示音。
 func noticeOf(a brain.Announcement) string {
 	switch Kind(a.Outreach.Kind) {
-	case KindResearch, KindWatch: // 平常的一声；提醒的那种是「到点了」
+	case KindResearch, KindWatch, KindLedger: // 平常的一声；提醒的那种是「到点了」
 		return realtimeproto.NoticeResearchDone
 	}
 	return realtimeproto.NoticeReminder

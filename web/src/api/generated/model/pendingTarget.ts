@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.35.0
+ * OpenAPI spec version: 0.36.0
  */
 import type { PendingScreen } from './pendingScreen';
 
@@ -41,4 +41,14 @@ export interface PendingTarget {
   receipt_id?: string;
   /** screen = watch：盯着的哪一件（getWatch、updateWatch，0.35.0） */
   watch_id?: number;
+  /** screen = fixed_cost：哪一条固定支出（getFixedCost、recordFixedCost，0.36.0） */
+  fixed_cost_id?: string;
+  /** screen = fixed_cost：哪一次；答的时候（多少、这次没有都一样）原样写进 `FixedCostRecord.due_on`（0.36.0） */
+  due_on?: string;
+  /** screen = fixed_cost：填金额按哪个币种（ISO 4217，0.36.0） */
+  currency?: string;
+  /** screen = fixed_cost：币种的符号，写好的（「¥」「CN¥」「$」，0.36.0） */
+  currency_symbol?: string;
+  /** screen = fixed_costs：哪一个规律（FixedCostHint.hint_id，0.36.0） */
+  hint_id?: string;
 }

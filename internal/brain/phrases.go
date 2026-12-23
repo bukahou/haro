@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/bukahou/haro/internal/money"
 )
 
 // 不经模型、直接念给主人的话：模型用不了时的说明（连不上、不收请求、出错、额度用完、账本读不出、模型拒答）。每种语言一份，
@@ -98,6 +100,11 @@ const (
 	PhraseRepeatWeeklyOn = phraseRepeat + "weekly_on"
 	PhraseRepeatCount    = phraseRepeat + "count"
 	PhraseRepeatUntil    = phraseRepeat + "until"
+	// 每几个月（{count}）、每月的哪几天（{days}，一天是 {day} 号或者最后一天）
+	phraseRepeatEvery     = phraseRepeat + "every_" // 后面接 RepeatUnit
+	PhraseRepeatMonthDays = phraseRepeat + "month_days"
+	PhraseRepeatMonthDay  = phraseRepeat + "month_day"
+	PhraseRepeatMonthLast = phraseRepeat + "month_last"
 	// 提醒：不提醒、到点时、提前多久（{span}）；全天的当天、前一天、前几天（{days}）的几点（{time}）
 	PhraseNoAlert         = "alert_none"
 	PhraseAlertAtStart    = "alert_at_start"
@@ -220,6 +227,54 @@ const (
 	PhraseResearchFailed  = "research_failed"
 	// PhraseExpenseCategory 后面接账目固定分类的键；已删的分类、没分类的也在这里
 	PhraseExpenseCategory = "expense_category."
+
+	// 记账提醒、固定支出（internal/ledgercare 拼；占位的名字见 phrases.json）
+	PhraseLedgerUncategorized = "ledger_uncategorized"
+	PhraseLedgerOver          = "ledger_over"
+	PhraseLedgerOverTotal     = "ledger_over_total"
+	PhraseLedgerCompared      = "ledger_compared"
+	PhraseLedgerComparedTotal = "ledger_compared_total"
+	PhraseLedgerMissing       = "ledger_missing"
+	PhraseLedgerBiggestFew    = "ledger_biggest_few"          // {items}
+	PhraseLedgerItemOn        = "ledger_item_on"              // {day} {amount}：不写店名的
+	PhraseLedgerUnrecorded    = "ledger_unrecorded"           // {items}
+	PhraseLedgerMissedDays    = "ledger_unrecorded_days"      // {what} {days}
+	PhraseLedgerMissedMore    = "ledger_unrecorded_more"      // {what} {days} {count}
+	PhraseLedgerMonthly       = "ledger_monthly"              // {total}
+	PhraseLedgerMonthlyVaries = "ledger_monthly_varying"      // {total} {count}
+	PhraseLedgerOnlyVarying   = "ledger_monthly_only_varying" // {count}
+	PhraseLedgerBudgetNear    = "ledger_budget_near"
+	PhraseLedgerBudgetUsed    = "ledger_budget_used"
+	PhraseLedgerBudgetNote    = "ledger_budget_note"
+	PhraseLedgerBudgetOver    = "ledger_budget_over"
+	PhraseLedgerMonth         = "ledger_month"
+	PhraseLedgerStatement     = "ledger_statement"
+	PhraseLedgerMore          = "ledger_more"
+	PhraseLedgerLess          = "ledger_less"
+	PhraseLedgerSame          = "ledger_same"
+	PhraseLedgerItem          = "ledger_item"
+	PhraseLedgerTop           = "ledger_top"
+	PhraseLedgerBiggest       = "ledger_biggest"
+	PhraseLedgerFixed         = "ledger_fixed"
+	PhraseLedgerReady         = "ledger_ready"
+	PhraseLedgerReceipts      = "ledger_receipts"
+	PhraseLedgerHabit         = "ledger_habit"
+	PhraseLedgerHabitUnnamed  = "ledger_habit_unnamed"
+	PhraseLedgerHabits        = "ledger_habits"         // {count} {names}
+	PhraseLedgerHabitsUnnamed = "ledger_habits_unnamed" // {count}
+	PhraseLedgerHabitDays     = "ledger_habit_days"
+	PhraseFixedVaries         = "fixed_varies"
+	PhraseFixedOn             = "fixed_on"
+	PhraseFixedNone           = "fixed_none"
+	PhraseFixedNextRecords    = "fixed_next_records"
+	PhraseFixedNextAsks       = "fixed_next_asks"
+	PhraseFixedNextSaid       = "fixed_next_said" // {day} {amount}
+	PhraseFixedAsking         = "fixed_asking"
+	PhraseFixedTwoMonths      = "fixed_two_months"
+	PhraseFixedThreeMonths    = "fixed_three_months"
+	PhraseFixedHalfYear       = "fixed_half_year"
+	PhraseFixedTwoWeeks       = "fixed_two_weeks"
+	PhraseFixedMonthEnd       = "fixed_month_end"
 )
 
 const (
@@ -241,13 +296,17 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseConfirmAction, PhraseConfirmActions, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
+	PhraseRepeatMonthDays, PhraseRepeatMonthDay, PhraseRepeatMonthLast, PhraseLedgerBiggestFew, PhraseLedgerItemOn, PhraseLedgerUnrecorded, PhraseLedgerMissedDays, PhraseLedgerMissedMore,
+	PhraseLedgerMonthly, PhraseLedgerMonthlyVaries, PhraseLedgerOnlyVarying, PhraseFixedNextSaid,
 	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
 	PhraseImportant, PhraseNotImportant, PhraseReachRoute + "speak", PhraseReachRoute + "chime", PhraseReachRoute + "app", PhraseQuietNone, PhraseBriefingOff,
 	PhraseBriefingHeading, PhraseBriefingRow, PhraseBriefingSeparator, PhraseBriefingMore, PhraseBriefingAloud, PhraseBriefingAloudRow, PhraseBriefingAllDay,
 	PhraseBriefingAt, PhraseBriefingUntil, PhraseBriefingDueToday, PhraseBriefingDueTodayBy, PhraseBriefingOverdue, PhraseBriefingDueTomorrow, PhraseBriefingOutside,
 	PhraseBriefingUmbrella, PhraseBriefingUmbrellaAmount, PhraseBriefingDegrees, PhraseBriefingHighLow, PhraseBriefingHigh, PhraseBriefingLow, PhraseBriefingWeatherUnknown,
 	PhraseWatchNoneMet, PhraseWatchFact, PhraseWatchDay, PhraseWatchHome, PhraseWatchAny, PhraseWatchAll, PhraseWatchWeather, PhraseWatchTellNow, PhraseWatchTellDaily,
-	PhraseWatchOnce, PhraseWatchOngoing, PhraseWatchOn, PhraseWatchOff, PhraseWatchEveryHour, PhraseWatchEveryHours, PhraseWatchEveryDay, PhraseWatchStopped + "expired", PhraseWatchStopped + "unreadable",
+	PhraseLedgerUncategorized, PhraseLedgerOver, PhraseLedgerOverTotal, PhraseLedgerCompared, PhraseLedgerComparedTotal, PhraseLedgerMissing, PhraseLedgerBudgetNear, PhraseLedgerBudgetUsed, PhraseLedgerBudgetNote, PhraseLedgerBudgetOver, PhraseLedgerMonth, PhraseLedgerStatement, PhraseLedgerMore, PhraseLedgerLess, PhraseLedgerSame,
+	PhraseLedgerItem, PhraseLedgerTop, PhraseLedgerBiggest, PhraseLedgerFixed, PhraseLedgerReady, PhraseLedgerReceipts, PhraseLedgerHabit, PhraseLedgerHabitUnnamed, PhraseLedgerHabits, PhraseLedgerHabitsUnnamed, PhraseLedgerHabitDays, PhraseFixedVaries, PhraseFixedNextRecords, PhraseFixedNextAsks, PhraseFixedAsking, PhraseFixedTwoMonths, PhraseFixedThreeMonths, PhraseFixedHalfYear, PhraseFixedTwoWeeks, PhraseFixedMonthEnd,
+	PhraseFixedOn, PhraseFixedNone, PhraseWatchOnce, PhraseWatchOngoing, PhraseWatchOn, PhraseWatchOff, PhraseWatchEveryHour, PhraseWatchEveryHours, PhraseWatchEveryDay, PhraseWatchStopped + "expired", PhraseWatchStopped + "unreadable",
 	PhraseWatchStopped + "blocked", PhraseWatchToldPassed, PhraseWatchToldDone, PhraseWatchToldNews, PhraseWatchToldMail, PhraseWatchTopic, PhraseWatchMail, PhraseWatchMailFrom, PhraseWatchMailSubject, PhraseWatchMailWords,
 	PhraseWatchQuoted, PhraseWatchOr, PhraseWatchLetter, PhraseWatchNoSubject, PhraseWatchWithheld,
 	PhraseBriefingLeft, PhraseBriefingUnconfirmed, PhraseBriefingLeftCount, PhraseBriefingReceipts, PhraseBriefingClosed, PhraseBriefingComing,
@@ -260,7 +319,7 @@ func numberedPhraseKeys() []string {
 	var keys []string
 	for _, edition := range []string{"morning", "evening"} { // internal/outreach 的 Edition
 		keys = append(keys, PhraseBriefingTitle+edition, PhraseBriefingEmpty+edition, PhraseBriefingColder+"_"+edition, PhraseBriefingWarmer+"_"+edition)
-		for _, section := range []string{"schedule", "todos", "weather", "overnight", "receipts"} { // internal/briefing 的 SectionKind
+		for _, section := range []string{"schedule", "todos", "weather", "overnight", "receipts", "ledger"} { // internal/briefing 的 SectionKind
 			keys = append(keys, PhraseBriefingSection+section+"_"+edition)
 		}
 	}
@@ -278,6 +337,9 @@ func numberedPhraseKeys() []string {
 	}
 	for _, unit := range []RepeatUnit{RepeatDaily, RepeatWeekly, RepeatMonthly, RepeatYearly, RepeatCustom} {
 		keys = append(keys, phraseRepeat+string(unit))
+		if unit != RepeatCustom {
+			keys = append(keys, phraseRepeatEvery+string(unit))
+		}
 	}
 	for day := range 7 {
 		keys = append(keys, phraseWeekday+strconv.Itoa(day))
@@ -358,7 +420,8 @@ func (p Phrases) Say(language, key string, values map[string]string) string {
 	return text
 }
 
-// moneyPlaceholders 把话里的 {名字:money} 换成按这种语言念的金额（数值取 values[名字]，币种取 values[PhraseCurrency]）。
+// moneyPlaceholders 把话里的 {名字:money} 换成这种语言写的金额（数值取 values[名字]，币种取 values[PhraseCurrency]），整数部分带千位逗号；
+// 念出来时由语音合成那一层去掉逗号（internal/speech 的 ungrouped）。
 func (p Phrases) moneyPlaceholders(language, text string, values map[string]string) string {
 	formats := p.Money[language]
 	code := values[PhraseCurrency]
@@ -367,7 +430,7 @@ func (p Phrases) moneyPlaceholders(language, text string, values map[string]stri
 		format = strings.ReplaceAll(formats[moneyAnyCurrency], "{currency}", code)
 	}
 	for name, value := range values {
-		text = strings.ReplaceAll(text, "{"+name+":money}", strings.ReplaceAll(format, "{amount}", value))
+		text = strings.ReplaceAll(text, "{"+name+":money}", strings.ReplaceAll(format, "{amount}", money.Grouped(value)))
 	}
 	return text
 }

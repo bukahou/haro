@@ -83,6 +83,9 @@ func outreachTargetOf(message brain.Outreach, now time.Time) appapi.OutreachTarg
 		out.BriefingEdition = optional(string(outreach.OpenableEdition(message, now.Local())))
 	case outreach.ScreenWatch:
 		out.WatchId = number()
+	case outreach.ScreenExpenseSummary:
+		month, category := outreach.ExpenseSummaryTarget(target.ID)
+		out.ExpenseMonth, out.ExpenseCategory = optional(month), optional(category)
 	}
 	return out
 }

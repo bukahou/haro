@@ -15,7 +15,7 @@ import (
 	"github.com/bukahou/haro/internal/tools"
 )
 
-// clearReceipt 是读得准的一张：12 点半，麺屋，1200 日元。
+// clearReceipt 是读得准的一张：12 点半，麺屋，1,200 日元。
 func clearReceipt() expenses.Draft {
 	yes, spent := true, time.Date(2026, 11, 10, 3, 30, 0, 0, time.UTC)
 	return expenses.Draft{Merchant: "麺屋", SpentAt: &spent, Currency: "JPY", Total: "1200", ItemsIncludeTax: &yes, Category: "dining",
@@ -93,7 +93,7 @@ func TestReceiptsInConversation(t *testing.T) {
 	}
 	how := card["filing"].(map[string]any)
 	change := how["change"].(map[string]any)
-	if card["status"] != "confirmed" || card["title"] != "读得准，已经入账" || card["detail"] != "麺屋，1200 日元" || how["filed_by"] != "auto" || how["undo_label"] != "撤销" ||
+	if card["status"] != "confirmed" || card["title"] != "读得准，已经入账" || card["detail"] != "麺屋，1,200 日元" || how["filed_by"] != "auto" || how["undo_label"] != "撤销" ||
 		change["title"] != "小票自动入账" || change["undo"].(map[string]any)["available"] != true || change["item"].(map[string]any)["expense"].(map[string]any)["note"] != "出差" ||
 		card["refresh_after_seconds"] != nil || fmt.Sprint(card["notes"]) != "[第一次用「餐饮」这个分类，请看一下对不对]" {
 		t.Errorf("直接入账的：%s", mustJSON(card))

@@ -1,0 +1,88 @@
+package expenses
+
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+// 同一个意思的规则存成同一种写法：模型写「每月 27 号」和表单选「每月」、从 27 号起是一回事。真的不一样的照原样。
+func TestFixedCostRuleIsStoredInItsSimplestForm(t *testing.T) {
+	l := newCashbook(t, on(2026, 12, 24, 10))
+	for i, c := range []struct {
+		written string
+		start   time.Time
+		want    string
+	}{
+		{"FREQ=MONTHLY;BYMONTHDAY=27", date(2026, 12, 27), "FREQ=MONTHLY"},
+		{"freq=monthly;interval=1;bymonthday=27", date(2026, 12, 27), "FREQ=MONTHLY"},
+		{"FREQ=MONTHLY;BYMONTHDAY=31", date(2027, 1, 31), "FREQ=MONTHLY"},
+		{"FREQ=MONTHLY;BYMONTHDAY=-1", date(2027, 1, 31), "FREQ=MONTHLY;BYMONTHDAY=-1"},
+		{"FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1", date(2027, 1, 31), "FREQ=MONTHLY;BYMONTHDAY=-1"},
+		{"FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=27", date(2026, 12, 27), "FREQ=MONTHLY;INTERVAL=2"},
+		{"FREQ=MONTHLY;INTERVAL=12", date(2026, 12, 27), "FREQ=YEARLY"},
+		{"FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=27", date(2026, 12, 27), "FREQ=YEARLY"},
+		{"FREQ=WEEKLY;BYDAY=MO;WKST=MO", date(2026, 12, 28), "FREQ=WEEKLY"},
+		{"FREQ=WEEKLY;INTERVAL=2;BYDAY=MO", date(2026, 12, 28), "FREQ=WEEKLY;INTERVAL=2"},
+		{"FREQ=MONTHLY;BYMONTHDAY=27;COUNT=12", date(2026, 12, 27), "FREQ=MONTHLY;COUNT=12"},
+		{"FREQ=MONTHLY;BYMONTHDAY=27;UNTIL=20271231", date(2026, 12, 27), "FREQ=MONTHLY;UNTIL=20271231"},
+		{"FREQ=MONTHLY;INTERVAL=4;BYMONTHDAY=27", date(2026, 12, 27), "FREQ=MONTHLY;INTERVAL=4"},
+		{"FREQ=MONTHLY;BYMONTHDAY=15,25", date(2027, 1, 15), "FREQ=MONTHLY;BYMONTHDAY=15,25"},
+		{"FREQ=MONTHLY;BYDAY=2FR", date(2027, 1, 8), "FREQ=MONTHLY;BYDAY=2FR"},
+		{"FREQ=WEEKLY;BYDAY=MO,TH", date(2026, 12, 28), "FREQ=WEEKLY;BYDAY=MO,TH"},
+	} {
+		f, err := l.CreateFixed(t.Context(), "主人", FixedInput{Name: string(rune('甲' + i)), Amount: "100", Currency: "JPY", Rule: c.written, Start: c.start, Source: SourceApp})
+		if err != nil {
+			t.Fatalf("%s: %v", c.written, err)
+		}
+		if f.Rule != c.want {
+			t.Errorf("%s 存成了 %s，应是 %s", c.written, f.Rule, c.want)
+		}
+	}
+	// 改日子时也一样：存着「每月」，改成 25 号起，不会说对不上
+	f := l.add("房租", "80000", "FREQ=MONTHLY;BYMONTHDAY=27", date(2026, 12, 27))
+	if moved, err := l.AmendFixed(t.Context(), "主人", f.ID, FixedPatch{Start: new(date(2026, 12, 25))}); err != nil || moved.Next != date(2026, 12, 25) || moved.Rule != "FREQ=MONTHLY" {
+		t.Errorf("改成 25 号：%+v %v", moved, err)
+	}
+}
+
+// 一样的不再加一条：不然每个月记两遍。写法、大小写、标点不一样的算一样；停了的、日子以外有一项不一样的照加。
+func TestFixedCostIsNotAddedTwice(t *testing.T) {
+	l := newCashbook(t, on(2026, 12, 24, 10))
+	rent := l.add("房租", "80000", "FREQ=MONTHLY", date(2026, 12, 27))
+	power := l.add("电费", "", "FREQ=MONTHLY", date(2026, 12, 27))
+	add := func(name, amount, currency, rule string, start time.Time) (FixedCost, error) {
+		return l.CreateFixed(t.Context(), "主人", FixedInput{Name: name, Amount: amount, Currency: currency, Rule: rule, Start: start, Source: SourceChat})
+	}
+	for _, again := range []struct {
+		name, amount, rule string
+		start              time.Time
+		have               FixedCost
+	}{{" 房租 ", "80000.00", "FREQ=MONTHLY;BYMONTHDAY=27", date(2026, 12, 27), rent}, {"房租", "80000", "FREQ=MONTHLY", date(2027, 1, 1), rent}, {"电费！", "", "FREQ=MONTHLY", date(2026, 12, 27), power}} {
+		_, err := add(again.name, again.amount, "JPY", again.rule, again.start)
+		if have, ok := AlreadyFixed(err); !ok || have.ID != again.have.ID {
+			t.Errorf("%q %s：应说明已经有 %s：%v", again.name, again.amount, again.have.Name, err)
+		}
+	}
+	for _, other := range [][4]string{{"房租", "85000", "JPY", "FREQ=MONTHLY"}, {"房租", "80000", "CNY", "FREQ=MONTHLY"}, {"房租", "80000", "JPY", "FREQ=MONTHLY;INTERVAL=2"}, {"房租", "", "JPY", "FREQ=MONTHLY"}} {
+		if _, err := add(other[0], other[1], other[2], other[3], date(2026, 12, 27)); err != nil {
+			t.Errorf("%v 不一样，照加：%v", other, err)
+		}
+	}
+	if _, err := l.CreateFixed(t.Context(), "别人", FixedInput{Name: "房租", Amount: "80000", Currency: "JPY", Rule: "FREQ=MONTHLY", Start: date(2026, 12, 27)}); err != nil {
+		t.Errorf("别人的不算：%v", err)
+	}
+	if _, err := l.AmendFixed(t.Context(), "主人", power.ID, FixedPatch{Paused: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add("电费", "", "JPY", "FREQ=MONTHLY", date(2026, 12, 27)); err != nil {
+		t.Errorf("停了的那条不算：%v", err)
+	}
+	list, err := l.FixedCosts(t.Context(), "主人")
+	if rents := len(slices.DeleteFunc(list, func(f FixedCost) bool { return f.Name != "房租" })); err != nil || rents != 5 {
+		t.Errorf("房租一共 %d 条 %v", rents, err)
+	}
+	if named, err := l.SameNamed(t.Context(), rent); err != nil || len(named) != 4 {
+		t.Errorf("同名的另外几条：%d %v", len(named), err)
+	}
+}

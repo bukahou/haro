@@ -183,7 +183,9 @@ func TestToolsMarkOutsideContent(t *testing.T) {
 		tools.UpdateCalendarEventTool: brain.OutsideSometimes, tools.RecallTool: brain.OutsideSometimes, tools.ListRemindersTool: brain.OutsideSometimes,
 		tools.FindExpensesTool: brain.OutsideSometimes, tools.ListChangesTool: brain.OutsideSometimes,
 		tools.ListTodosTool: brain.OutsideSometimes, tools.WatchForTool: brain.OutsideSometimes, tools.ListWatchesTool: brain.OutsideSometimes, // 网页上看到的字
-		tools.ChangeWatchTool: brain.OutsideSometimes}
+		tools.ChangeWatchTool: brain.OutsideSometimes, tools.ListFixedCostsTool: brain.OutsideSometimes, tools.ChangeFixedCostTool: brain.OutsideSometimes,
+		tools.AddFixedCostTool: brain.OutsideSometimes, // 结果里提到已经有的、同名的
+		tools.AddExpenseTool:   brain.OutsideSometimes} // 结果里提到像哪条固定支出
 	for _, spec := range fullTooling(t).toolbox.Specs() {
 		if spec.Outside != want[spec.Name] {
 			t.Errorf("%s 标的是 %q，应是 %q", spec.Name, spec.Outside, want[spec.Name])

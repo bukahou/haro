@@ -28,6 +28,7 @@ const (
 	KindResearch Kind = "research" // 后台调查查完了（没查成的也算）
 	KindBriefing Kind = "briefing" // 早晚的简报（internal/briefing）
 	KindWatch    Kind = "watch"    // 盯着的有变化、停下来了（internal/watches）
+	KindLedger   Kind = "ledger"   // 记账：花多了、上月小结、小票快到期……（internal/ledgercare）
 )
 
 // Route 是走哪条路。
@@ -57,6 +58,7 @@ var kindRules = []kindRule{
 	{kind: KindResearch, fallback: RouteChime},
 	{kind: KindBriefing, fallback: RouteApp},
 	{kind: KindWatch, fallback: RouteChime},
+	{kind: KindLedger, fallback: RouteApp},
 }
 
 // Kinds 是全部几类，照给主人看的顺序。
@@ -85,10 +87,13 @@ const (
 	ScreenBriefing      = "briefing"       // 哪一份简报（Edition）
 	ScreenReceipts      = "receipts"       // 等核对的小票
 	ScreenWatch         = "watch"          // 盯着的哪一件
+	// ScreenExpenseSummary 的编号是哪个月，说的只有一个分类时后面接上「/」和分类的键（ExpenseSummaryTarget）
+	ScreenExpenseSummary = "expense_summary"
+	ScreenFixedCosts     = "fixed_costs" // 固定支出那一页
 )
 
 // Screens 是全部（顺序和契约一样）。
-var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask, ScreenBriefing, ScreenReceipts, ScreenWatch}
+var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask, ScreenBriefing, ScreenReceipts, ScreenWatch, ScreenExpenseSummary, ScreenFixedCosts}
 
 // 编号：同一次找他总是同一个，由「是什么、哪一次」算出来，不另外发号 —— 再说一遍、重启以后再来一次都对得上，主对话里不会多出一轮。
 
@@ -107,6 +112,12 @@ func TodoMessage(at time.Time) *brain.Outreach {
 func ResearchMessage(taskID int64) *brain.Outreach {
 	id := strconv.FormatInt(taskID, 10)
 	return &brain.Outreach{ID: "research-" + id, Kind: string(KindResearch), Target: brain.OutreachTarget{Screen: ScreenResearchTask, ID: id}}
+}
+
+// ExpenseSummaryTarget 从 ScreenExpenseSummary 的编号里取出是哪个月（YYYY-MM）、哪个分类（空 = 不止一个、总数）。
+func ExpenseSummaryTarget(id string) (month, category string) {
+	month, category, _ = strings.Cut(id, "/")
+	return month, category
 }
 
 // WatchMessage 是盯着的一件有变化：checkID 是哪一次看到的。

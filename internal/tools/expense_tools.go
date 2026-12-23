@@ -46,6 +46,7 @@ type ExpenseBook interface {
 	Categories(ctx context.Context, person string) ([]expenses.Category, error)
 	CategoryUsed(ctx context.Context, person, key, except string) (bool, error)
 	CategoryOfMerchant(ctx context.Context, person, merchant string) (string, error)
+	MaybeFixed(ctx context.Context, person string, expense expenses.Expense) (likely expenses.Likely, ok bool, err error)
 	KeepDeleted() time.Duration
 }
 
@@ -69,12 +70,12 @@ func ExpenseTools(book ExpenseBook, pictures ConversationPictures, cash ExpenseM
 		if pictures != nil {
 			desk.addReceiptTool(server, keys)
 		}
-		AddTool(server, &mcp.Tool{Name: AddExpenseTool, Annotations: Changes,
+		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: AddExpenseTool, Annotations: Changes,
 			Description: "给主人记一笔花销（App 的账本里看得到）。主人说「午饭 1200」「昨天在全家买咖啡花了 300」「记一下电费 8000 日元」这类时用：" +
 				"不用先问，直接记，记好后一句话复述记了什么、多少钱、哪个分类（错了主人会让你改）。没说币种不填（用主人的默认货币），没说哪天不填（就是现在）。" +
 				"分类从这些键里选：" + keys + "；拿不准不填（会按这家店以前记的分类补）。都不合适时 category 不填，suggested_category 写建议的新分类名，" +
-				"复述时告诉主人可以在 App 里加这个分类。结果里 first_use_of_category 为 true 时顺带说一句这是第一次用这个分类。" +
-				withReceipt + "连金额都没说时才问主人。"},
+				"复述时告诉主人可以在 App 里加这个分类。结果里 first_use_of_category 为 true 时顺带说一句这是第一次用这个分类；有 maybe_fixed_cost 时问主人是不是那条固定支出的这一次，是的话用 " + ChangeFixedCostTool + " 的 same_as 认成同一笔。" +
+				withReceipt + "连金额都没说时才问主人。"}),
 			desk.add)
 		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: FindExpensesTool, Annotations: ReadOnly,
 			Description: "查主人的账：按时间段汇总（from、to，可以只看一个分类）、或按内容找（query，例如「咖啡」「牛肉」「亚马逊」，不限时间、意思相近的也找得到）。" +
@@ -152,6 +153,15 @@ type addExpenseOutput struct {
 	CategoryFromMerchant bool   `json:"category_from_merchant,omitempty"`
 	FirstUseOfCategory   bool   `json:"first_use_of_category,omitempty"`
 	SuggestedCategory    string `json:"suggested_category,omitempty"`
+	// MaybeFixedCost：像是哪条固定支出的这一次，要问主人
+	MaybeFixedCost *maybeFixedCost `json:"maybe_fixed_cost,omitempty"`
+}
+
+type maybeFixedCost struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Day             string `json:"day"`                        // 那条固定支出的哪天那次
+	AlreadyRecorded bool   `json:"already_recorded,omitempty"` // 那次已经自动记过了：是同一笔的话现在记了两遍
 }
 
 // add 记一笔：店名没说时用「花在什么上」；说了店名时「花在什么上」记成一行明细。分类认不出、没填时按这家店以前记的补。
@@ -185,6 +195,12 @@ func (d expenseDesk) add(ctx context.Context, in addExpenseInput) (addExpenseOut
 	}
 	if err != nil {
 		return addExpenseOutput{}, err
+	}
+	if likely, ok, err := d.book.MaybeFixed(ctx, person, expense); err != nil {
+		d.logger.Warn("没看成像不像固定支出：不提", "err", err)
+	} else if ok {
+		noteFromOutside(ctx, likely.Fixed.FromOutside)
+		out.MaybeFixedCost = &maybeFixedCost{ID: likely.Fixed.ID, Name: likely.Fixed.Name, Day: day(likely.Day), AlreadyRecorded: likely.Recorded}
 	}
 	out.Expense, err = d.view(ctx, person, expense)
 	return out, err

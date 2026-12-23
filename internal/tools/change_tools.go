@@ -41,16 +41,16 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 	logger = logger.With("tool", "changes")
 	return func(server *mcp.Server) {
 		AddTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ListChangesTool, Annotations: ReadOnly,
-			Description: "看主人最近改了什么：日程、提醒、记忆、账目、要办的、盯着的的新增、修改、删除（App 里改的也算），新的在前。" +
+			Description: "看主人最近改了什么：日程、提醒、记忆、账目、固定支出、要办的、盯着的的新增、修改、删除（App 里改的也算），新的在前。" +
 				"主人说「刚才那个别删」「改回去」「昨天删的那条是什么」时，先用它找到是哪一次，再用 " + UndoChangeTool + "。"}),
 			func(ctx context.Context, in listChangesInput) (listChangesOutput, error) {
 				query := changes.Query{Before: in.Before, Limit: listedChanges + 1} // 多取一条：看还有没有更早的
 				switch kind := changes.Kind(in.Kind); kind {
 				case "":
-				case changes.KindEvent, changes.KindReminder, changes.KindMemory, changes.KindExpense, changes.KindTodo, changes.KindWatch:
+				case changes.KindEvent, changes.KindReminder, changes.KindMemory, changes.KindExpense, changes.KindTodo, changes.KindWatch, changes.KindFixedCost:
 					query.Kinds = []changes.Kind{kind}
 				default:
-					return listChangesOutput{}, brain.InvalidArguments(errors.New("kind 只能是 event、reminder、memory、expense、todo、watch"))
+					return listChangesOutput{}, brain.InvalidArguments(errors.New("kind 只能是 event、reminder、memory、expense、todo、watch、fixed_cost"))
 				}
 				list, err := book.Changes(ctx, brain.SpeakerFrom(ctx), query)
 				if err != nil {
@@ -141,13 +141,16 @@ func changedItem(change changes.Change, location *time.Location) (brain.ActionIt
 	case changes.KindWatch:
 		watch, err := watches.WatchInChange(change, main, state)
 		return changeview.WatchItem(watch), err
+	case changes.KindFixedCost:
+		fixed, err := expenses.FixedInChange(change, main, state)
+		return changeview.FixedCostItem(fixed), err
 	}
 	event, err := calendar.EventInChange(change, main, state)
 	return changeview.EventItem(event, calendar.Scope{Kind: change.Scope, At: change.Occurrence}), err
 }
 
 type listChangesInput struct {
-	Kind   string `json:"kind,omitempty" jsonschema:"只看一类：event 日程、reminder 提醒、memory 记忆、expense 账目、todo 要办的、watch 盯着的；不填 = 都看"`
+	Kind   string `json:"kind,omitempty" jsonschema:"只看一类：event 日程、reminder 提醒、memory 记忆、expense 账目、todo 要办的、watch 盯着的、fixed_cost 固定支出；不填 = 都看"`
 	Before string `json:"before,omitempty" jsonschema:"再往前翻：上一次结果里最后一条的 id"`
 }
 
@@ -222,6 +225,14 @@ func itemView(ctx context.Context, change changes.Change, item changes.Item, sta
 		watch, err := watches.WatchInChange(change, item, state)
 		noteFromOutside(ctx, watch.FromOutside)
 		return watchSnapshot(watch, location), err
+	case changes.KindFixedCost:
+		fixed, err := expenses.FixedInChange(change, item, state)
+		view := fixedCostDesk{}.see(ctx, fixed)
+		view.Next, view.State = "", "" // 那时的样子里没有记到哪了
+		if fixed.Paused {
+			view.State = "paused"
+		}
+		return view, err
 	}
 	expense, err := expenses.ExpenseInChange(change, item, state)
 	return expenseDesk{location: location}.viewNamed(ctx, expense, nil), err

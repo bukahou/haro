@@ -26,7 +26,8 @@ const (
 	dataBriefings     = "briefings"     // 出过哪一份简报、查到的天气（internal/briefing）
 	dataResearch      = "research"      // 后台调查（internal/research）
 	dataConversations = "conversations" // 对话、背景记录池、图片（internal/conversationstore + 图片文件）
-	dataExpenses      = "expenses"      // 账目、小票（internal/expenses + 原图）
+	dataExpenses      = "expenses"      // 账目、小票、固定支出（internal/expenses + 原图）
+	dataLedgerCare    = "ledgercare"    // 记账的提醒说过哪几件（internal/ledgercare）
 	dataVoiceprints   = "voiceprints"   // 别的账号本人的声纹（haro-asr 的声纹目录）
 	dataConnectors    = "connectors"    // 连接器和授权（internal/connectors）
 	dataPersona       = "persona"       // 账号上次选的性格（internal/persona 的文件）

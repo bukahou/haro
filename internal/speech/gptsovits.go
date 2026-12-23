@@ -158,7 +158,7 @@ func (g *GPTSoVITSSynthesizer) Synthesize(ctx context.Context, utterance brain.U
 func (g *GPTSoVITSSynthesizer) post(ctx context.Context, utterance brain.Utterance) (*http.Response, error) {
 	ref := g.reference(utterance.Emotion)
 	payload, err := json.Marshal(gptSoVITSRequest{
-		Text: utterance.Text, TextLang: autoLanguage,
+		Text: ungrouped(utterance.Text), TextLang: autoLanguage,
 		RefAudioPath: path.Join(g.RefDir, ref.File), PromptText: ref.Text, PromptLang: ref.Lang,
 		TextSplitMethod: "cut0", // 服务端已经切好句了，不再切（再切会在句中插入停顿）
 		BatchSize:       1, MediaType: "wav", StreamingMode: g.StreamingMode,

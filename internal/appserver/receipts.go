@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	openapi_types "github.com/oapi-codegen/runtime/types"
 	"golang.org/x/text/currency"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
@@ -30,8 +31,8 @@ func (s *Server) receiptReply(ctx context.Context, receipt expenses.Receipt) app
 	title, detail := s.receiptTitle(ctx, receipt)
 	reply := appapi.Receipt{ReceiptId: receipt.ID, Status: appapi.ReceiptStatus(receipt.Status), Images: nonNil(receipt.Images),
 		CreatedAt: receipt.CreatedAt, ExpenseId: optional(receipt.ExpenseID), Revision: receipt.Revision, Title: title, Detail: detail,
-		Matches: s.receiptMatches(ctx, receipt), Filing: s.receiptFiling(ctx, receipt)}
-	reply.Notes = s.receiptNotes(ctx, receipt, reply.Matches)
+		Matches: s.receiptMatches(ctx, receipt), FixedCostMatches: s.receiptFixedCosts(ctx, receipt), Filing: s.receiptFiling(ctx, receipt)}
+	reply.Notes = s.receiptNotes(ctx, receipt, reply.Matches, reply.FixedCostMatches)
 	if receipt.Draft != nil {
 		draft := draftReply(*receipt.Draft, s.draftNote(ctx, receipt))
 		reply.Draft = &draft
@@ -83,6 +84,9 @@ func (s *Server) receiptTitle(ctx context.Context, receipt expenses.Receipt) (ti
 		return say("pending.receipt.failed"), nil
 	case expenses.StatusConfirmed:
 		title = say("receipt.filed." + filedKey(receipt.FiledBy, receipt.Merged))
+		if fixed := s.fixedCostFiled(ctx, receipt); fixed != "" && !receipt.Merged {
+			title = fixed
+		}
 	default:
 		title = say("pending.receipt.ready")
 	}
@@ -131,6 +135,37 @@ func (s *Server) receiptMatches(ctx context.Context, receipt expenses.Receipt) [
 	return matches
 }
 
+// receiptFixedCosts 是可能是哪条固定支出哪一次的单据。查不出来时少这几条（记日志）。
+func (s *Server) receiptFixedCosts(ctx context.Context, receipt expenses.Receipt) []appapi.ReceiptFixedCostMatch {
+	matches := []appapi.ReceiptFixedCostMatch{}
+	found, err := s.opts.Expenses.Asked(ctx, receipt)
+	if err != nil {
+		s.logger.Warn("找在等的固定支出出错：这次不给", "receipt", receipt.ID, "err", err)
+	}
+	language := s.languageOf(ctx)
+	for _, match := range found {
+		day := s.ledgerWords().Day(language, match.Day)
+		matches = append(matches, appapi.ReceiptFixedCostMatch{FixedCostId: match.Fixed.ID, DueOn: openapi_types.Date{Time: match.Day}, Label: *s.parts(ctx, match.Fixed.Name, day), Likely: match.Likely,
+			Note: s.texts.say(language, "receipt.match_fixed_cost", map[string]string{"name": match.Fixed.Name, "day": day})})
+	}
+	return matches
+}
+
+// fixedCostFiled 是入了账的小票是固定支出哪一次的，写好的一句；不是的、那一条删了的为空。
+func (s *Server) fixedCostFiled(ctx context.Context, receipt expenses.Receipt) string {
+	expense, err := s.opts.Expenses.Expense(ctx, receipt.Person, receipt.ExpenseID)
+	if err != nil || expense.FixedCostID == "" || s.opts.FixedCosts == nil {
+		return ""
+	}
+	f, err := s.opts.FixedCosts.FixedCost(ctx, receipt.Person, expense.FixedCostID)
+	day, errDay := time.Parse(time.DateOnly, expense.FixedDay)
+	if err != nil || errDay != nil {
+		return ""
+	}
+	language := s.languageOf(ctx)
+	return s.texts.say(language, "receipt.filed.fixed_cost", map[string]string{"name": f.Name, "day": s.ledgerWords().Day(language, day)})
+}
+
 // receiptFiling 是怎么入的账；没入账的为 nil。
 func (s *Server) receiptFiling(ctx context.Context, receipt expenses.Receipt) *appapi.ReceiptFiling {
 	if receipt.Status != expenses.StatusConfirmed {
@@ -146,6 +181,9 @@ func (s *Server) receiptFiling(ctx context.Context, receipt expenses.Receipt) *a
 	}
 	language := s.languageOf(ctx)
 	filing.Label = s.texts.say(language, "receipt.filed."+filedKey(receipt.FiledBy, receipt.Merged), nil)
+	if fixed := s.fixedCostFiled(ctx, receipt); fixed != "" && !receipt.Merged {
+		filing.Label = fixed
+	}
 	filing.UndoLabel = s.texts.say(language, undo, nil)
 	if receipt.ChangeID != "" {
 		change := s.changeWriter(ctx, receipt.Person).card(ctx, brain.ChangeRef{ID: receipt.ChangeID, Kind: string(changes.KindExpense), Action: string(action)})
@@ -170,13 +208,18 @@ func (s *Server) reconciliation(ctx context.Context, draft expenses.Draft) (resu
 }
 
 // receiptNotes 是卡片上要主人留意的几条。等确认的：可能记过的在最前，下面几条都没说到的，写明为什么没有直接入账；直接入账的：建议加的、第一次用到的分类。主人自己确认过的没有。
-func (s *Server) receiptNotes(ctx context.Context, receipt expenses.Receipt, matches []appapi.ReceiptMatch) []string {
+func (s *Server) receiptNotes(ctx context.Context, receipt expenses.Receipt, matches []appapi.ReceiptMatch, fixed []appapi.ReceiptFixedCostMatch) []string {
 	notes := []string{}
 	if receipt.Draft == nil || receipt.Status == expenses.StatusConfirmed && receipt.FiledBy != expenses.FiledAuto {
 		return notes
 	}
 	for _, match := range matches {
 		notes = append(notes, match.Note)
+	}
+	for _, match := range fixed {
+		if match.Likely || len(fixed) == 1 { // 离得远的几次只在选的时候列
+			notes = append(notes, match.Note)
+		}
 	}
 	if receipt.Status == expenses.StatusReady {
 		switch held := receipt.HeldBecause(time.Now()); held { // 对账、要留意的情况下面写着

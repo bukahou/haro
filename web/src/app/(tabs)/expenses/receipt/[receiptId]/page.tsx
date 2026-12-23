@@ -22,14 +22,14 @@ import { FieldChanges } from "@/components/changes/parts";
 import { draftDifferences } from "@/components/expenses/draftDifferences";
 import { ExpenseForm, stateOfDraft } from "@/components/expenses/ExpenseForm";
 import { ImageStrip, moved } from "@/components/expenses/ImageStrip";
-import { MatchChoice, type Choice } from "@/components/expenses/MatchChoice";
+import { choicesOf, MatchChoice, stillThere, type Choice } from "@/components/expenses/MatchChoice";
 import { ReceiptCardView, useReceipt } from "@/components/expenses/ReceiptCard";
 import { useCategories } from "@/components/expenses/useCategories";
 import { confirmDialog, showToast } from "@/components/overlay";
 import { Banner, Button, Failure, Loading, Page, Spinner } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
 import { useAccount } from "@/stores/account";
-import { nextRead } from "@/stores/changes";
+import { nextRead, useChanges } from "@/stores/changes";
 import { useReceipts } from "@/stores/receipts";
 
 const patience = 5; // 连着这么多次没读到才报错：手机切换网络、锁屏时一次没连上很平常
@@ -99,11 +99,15 @@ export default function ReceiptPage() {
     if (!receipt) return;
     setBusy(true);
     try {
-      const mergeInto = chosen && chosen !== "separate" ? chosen.mergeInto : undefined;
-      const expense = await confirmReceipt(receiptId, input, { revision: receipt.revision, ...(mergeInto && { merge_into: mergeInto }) });
+      const picked = chosen === "separate" ? null : chosen;
+      const expense = await confirmReceipt(receiptId, input, {
+        revision: receipt.revision,
+        ...(picked && ("mergeInto" in picked ? { merge_into: picked.mergeInto } : { fixed_cost_id: picked.fixedCostId, due_on: picked.dueOn })),
+      });
+      if (picked && "fixedCostId" in picked) useChanges.getState().announce(); // 那一次答过了：「等你处理」、固定支出那几页跟着变
       void useAccount.getState().refresh(); // 侧栏上待处理小票的红点
       void useReceipts.getState().read(receiptId); // 对话里的卡片跟着变
-      showToast(t(mergeInto ? "expenses.match.merged" : "expenses.confirmed"));
+      showToast(t(!picked ? "expenses.confirmed" : "mergeInto" in picked ? "expenses.match.merged" : "expenses.match.answered"));
       router.replace(`/expenses/${expense.expense_id}`);
     } catch (failure) {
       setProblems(fieldProblemsOf(failure));
@@ -147,9 +151,8 @@ export default function ReceiptPage() {
       <Banner tone="accent">{t("expenses.handedIn")}</Banner>
     </div>
   );
-  // 选好的那一笔要还在、还能合（别处可能删了、又给它加了小票）
-  const mergeable = (id: string) => receipt?.matches.some((match) => match.expense_id === id && match.can_merge);
-  const chosen = choice && (choice === "separate" || mergeable(choice.mergeInto)) ? choice : null;
+  // 选好的那一笔、那一次要还在、还能选（别处可能删了、又给它加了小票、已经答过了）
+  const chosen = choice && receipt && stillThere(choice, receipt) ? choice : null;
 
   if (error && (error.gone || !receipt || error.missed >= patience)) {
     return (
@@ -224,7 +227,8 @@ export default function ReceiptPage() {
       </Page>
     );
   }
-  const remarks = receipt.notes.filter((note) => !receipt.matches.some((match) => match.note === note)); // 像先前记过的几笔，下面让主人选，不写两遍
+  const choices = choicesOf(receipt);
+  const remarks = receipt.notes.filter((note) => !choices.some((match) => match.note === note)); // 像先前记过的几笔、像固定支出的单据，下面让主人选，不写两遍
   const stale = replaced && draftDifferences(replaced, receipt, {
     merchant: t("expenses.stale.merchant"),
     spent: t("expenses.stale.spent"),
@@ -259,9 +263,9 @@ export default function ReceiptPage() {
           {t("expenses.reviewHint")}
         </Banner>
       </div>
-      {receipt.matches.length > 0 && (
+      {choices.length > 0 && (
         <div className="mb-3.5">
-          <MatchChoice matches={receipt.matches} choice={chosen} onChoose={setChoice} />
+          <MatchChoice receipt={receipt} choice={chosen} onChoose={setChoice} />
         </div>
       )}
       <div className="draft-layout">
@@ -274,8 +278,8 @@ export default function ReceiptPage() {
             categories={categories}
             busy={busy}
             problems={problems}
-            submitLabel={t(chosen && chosen !== "separate" ? "expenses.match.merge" : "expenses.confirm")}
-            blocked={receipt.matches.length > 0 && !chosen ? t("expenses.match.choose") : undefined}
+            submitLabel={t(chosen && chosen !== "separate" && "mergeInto" in chosen ? "expenses.match.merge" : "expenses.confirm")}
+            blocked={choices.length > 0 && !chosen ? t("expenses.match.choose") : undefined}
             secondary={
               <Button kind="plain" onClick={discard}>
                 {t("expenses.discard")}

@@ -89,10 +89,12 @@ func NewService(lifetime context.Context, opts Options) *Service {
 		now = time.Now
 	}
 	subject := changes.Subject[expenseState](expenseSubject{keepDeleted: opts.KeepDeleted, now: now})
-	return &Service{log: changes.NewLog(opts.Store.db, now, []changes.Kind{changes.KindExpense}, changes.Register(expenseItem, subject)),
-		keepDeleted: opts.KeepDeleted, lifetime: lifetime, store: opts.Store, images: opts.Images, parser: opts.Parser, location: cmp.Or(opts.Location, time.Local),
+	service := &Service{keepDeleted: opts.KeepDeleted, lifetime: lifetime, store: opts.Store, images: opts.Images, parser: opts.Parser, location: cmp.Or(opts.Location, time.Local),
 		now: now, matcher: opts.Matcher, storeRetries: storeRetries, pruneAfter: opts.PruneAfter, logger: opts.Logger.With("component", "expenses"), slots: make(chan struct{}, parseConcurrency),
 		embedder: opts.Embedder, index: newVectorIndex(), wake: make(chan struct{}, 1), parses: map[string]parseRun{}}
+	service.log = changes.NewLog(opts.Store.db, now, []changes.Kind{changes.KindExpense, changes.KindFixedCost}, changes.Register(expenseItem, subject),
+		changes.Register(fixedItem, changes.Subject[fixedState](fixedSubject{service})))
+	return service
 }
 
 // Wait 等后台的解析、补向量停下（它们随 lifetime 停）：之后才能关账目的库、账本。
@@ -140,8 +142,9 @@ func (s *Service) Run(ctx context.Context) {
 // Prune 清到期的，一处出错不耽误另一处：
 // 小票 —— 交上来 ReceiptRetention 以后还没入账的连原图一起删；入了账的跟着账目，账目彻底删了才删。
 // 账目 —— 删掉满 keepDeleted 的连原图、改动记录里的内容一起彻底删；从账目里去掉满 keepDeleted 的图删文件。
+// 固定支出 —— 答过很久的几次、照着的账都删了的规律。
 func (s *Service) Prune(ctx context.Context) error {
-	return errors.Join(s.pruneReceipts(ctx), s.pruneDeleted(ctx))
+	return errors.Join(s.pruneReceipts(ctx), s.pruneDeleted(ctx), s.store.dropAnswered(ctx, s.today().AddDate(0, 0, -answeredKept)), s.dropStaleHabits(ctx))
 }
 
 func (s *Service) pruneReceipts(ctx context.Context) error {
@@ -668,6 +671,7 @@ func (s *Service) amended(ctx context.Context, person, id string, change func(cu
 		return Expense{}, Expense{}, err
 	}
 	after.ID, after.Images, after.ReceiptID, after.CreatedAt = before.ID, before.Images, before.ReceiptID, before.CreatedAt
+	after.FixedCostID, after.FixedDay, after.FixedAuto = before.FixedCostID, before.FixedDay, before.FixedAuto
 	if sameWords(before, after) {
 		after.FromOutside = before.FromOutside // 字没动，是谁写的照旧。主人在 App 的表单里改过字的，就是他自己的了
 	}
@@ -801,6 +805,8 @@ type Summary struct {
 	Categories []Group
 	Merchants  []Group
 	Previous   money.Sum
+	Fixed      money.Sum // 里面固定支出的
+	Biggest    *Expense  // 最大的一笔（换成默认货币比）；一笔都没有时为 nil
 }
 
 // Summarize 汇总 month 那个月；converter 把按币种分开的合计换成默认货币（排序按换算后的大小）。
@@ -815,10 +821,24 @@ func (s *Service) Summarize(ctx context.Context, person string, month time.Time,
 	if err != nil {
 		return Summary{}, err
 	}
-	summary := Summary{Month: from.In(s.location).Format(MonthLayout), From: from, To: to, Count: len(current), Sum: money.Sum{}, Previous: money.Sum{}}
+	summary := Summary{Month: from.In(s.location).Format(MonthLayout), From: from, To: to, Count: len(current), Sum: money.Sum{}, Previous: money.Sum{}, Fixed: money.Sum{}}
 	categories, merchants := map[string]*Group{}, map[string]*Group{}
-	for _, expense := range current {
+	size := func(sum money.Sum) int64 {
+		total, err := converter.Convert(sum, currency)
+		if err != nil {
+			return 0
+		}
+		return total.Amount.Micros
+	}
+	var most int64
+	for i, expense := range current {
 		summary.Sum.Add(expense.Total)
+		if expense.FixedCostID != "" {
+			summary.Fixed.Add(expense.Total)
+		}
+		if worth := size(money.Sum{expense.Total.Currency: expense.Total.Micros}); worth > most {
+			most, summary.Biggest = worth, &current[i]
+		}
 		for _, grouped := range []struct {
 			groups map[string]*Group
 			key    string
@@ -834,13 +854,6 @@ func (s *Service) Summarize(ctx context.Context, person string, month time.Time,
 	}
 	for _, expense := range previous {
 		summary.Previous.Add(expense.Total)
-	}
-	size := func(sum money.Sum) int64 {
-		total, err := converter.Convert(sum, currency)
-		if err != nil {
-			return 0
-		}
-		return total.Amount.Micros
 	}
 	sorted := func(groups map[string]*Group) []Group {
 		out := make([]Group, 0, len(groups))

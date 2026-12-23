@@ -24,6 +24,7 @@ type facts struct {
 	weather   weatherFacts
 	overnight []conversationstore.OutreachMessage
 	receipts  int
+	statement time.Time // 今天出的是哪个月的小结；零值 = 今天不出
 }
 
 // overnightScanned：找昨晚留下的时最多往回看几条没看过的。定值：一晚上留不下这么多
@@ -54,6 +55,15 @@ func (s *Service) collect(ctx context.Context, person string, edition outreach.E
 	if s.opts.Receipts != nil {
 		if found.receipts, err = s.opts.Receipts.AwaitingReceipts(ctx, person); err != nil {
 			return found, err
+		}
+	}
+	if s.opts.Ledger != nil && edition == outreach.EditionMorning {
+		month, due, err := s.opts.Ledger.StatementOn(ctx, person, day)
+		if err != nil {
+			return found, err
+		}
+		if due {
+			found.statement = month
 		}
 	}
 	if edition == outreach.EditionMorning {

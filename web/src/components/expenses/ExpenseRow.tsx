@@ -1,7 +1,7 @@
 "use client";
 
 // 列表里的一笔账：店名、分类、时间、付款方式、金额（原始币种）。按天分组的列表只写时刻；搜出来的跨月份，写日期和时刻（withDate）。
-import { Pencil, Receipt as ReceiptIcon } from "lucide-react";
+import { Pencil, Receipt as ReceiptIcon, Repeat } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 
@@ -16,7 +16,7 @@ export function ExpenseRow({ expense, withDate }: { expense: Expense; withDate?:
   const time = useTimeFormat();
   return (
     <Link className="row" href={`/expenses/${expense.expense_id}`}>
-      <Ico icon={expense.has_image ? ReceiptIcon : Pencil} tone={expense.has_image ? "accent" : "neutral"} />
+      <Ico icon={expense.has_image ? ReceiptIcon : expense.fixed_cost_id ? Repeat : Pencil} tone={expense.has_image || expense.fixed_cost_id ? "accent" : "neutral"} />
       <span className="grow">
         <span className="ell block">{expense.merchant}</span>
         <span className="cap">

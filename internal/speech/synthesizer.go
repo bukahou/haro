@@ -39,7 +39,7 @@ func NewPiperHTTPSynthesizer(baseURL string, sentenceTimeout time.Duration, clie
 // v3 起 Piper 只作开发用实现，不作备用。
 func (p *PiperHTTPSynthesizer) Synthesize(ctx context.Context, utterance brain.Utterance) iter.Seq2[realtimeproto.PCMAudio, error] {
 	return func(yield func(realtimeproto.PCMAudio, error) bool) {
-		audio, err := p.synthesizeWhole(ctx, utterance.Text)
+		audio, err := p.synthesizeWhole(ctx, ungrouped(utterance.Text))
 		yield(audio, err)
 	}
 }

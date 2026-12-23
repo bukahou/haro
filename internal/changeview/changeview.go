@@ -11,6 +11,7 @@ import (
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memory"
+	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/recurrence"
@@ -40,6 +41,62 @@ func NoteItem(note notes.Note) brain.ActionItem { return brain.ActionItem{Label:
 // ExpenseItem 是给主人看的一笔账。
 func ExpenseItem(expense expenses.Expense) brain.ActionItem {
 	return brain.ActionItem{Label: expense.Merchant, At: expense.SpentAt, Amount: expense.Total, FromOutside: expense.FromOutside}
+}
+
+// FixedCostItem 是给主人看的一条固定支出。
+func FixedCostItem(f expenses.FixedCost) brain.ActionItem {
+	item := brain.ActionItem{Label: f.Name, FromOutside: f.FromOutside}
+	if f.Amount != nil {
+		item.Amount = *f.Amount
+	}
+	return item
+}
+
+// FixedCostFields 是一条固定支出从 before 改成 after 改了哪几项。
+func FixedCostFields(before, after expenses.FixedCost, category CategoryNamer) []brain.ActionItem {
+	var fields fieldList
+	fields.add(brain.FieldFixedOn, before.Paused != after.Paused, fixedValue(before), fixedValue(after))
+	fields.text(brain.FieldFixedName, before.Name, after.Name)
+	fields.add(brain.FieldFixedAmount, !sameAmount(before, after), fixedAmount(before), fixedAmount(after))
+	fields.add(brain.FieldRepeat, before.Rule != after.Rule, FixedRepeat(before.Rule), FixedRepeat(after.Rule))
+	fields.add(brain.FieldFixedStart, !before.Start.Equal(after.Start), dayValue(before.Start), dayValue(after.Start))
+	if category != nil {
+		fields.add(brain.FieldCategory, before.Category != after.Category, category(before.Category), category(after.Category))
+	}
+	fields.text(brain.FieldPayment, before.PaymentMethod, after.PaymentMethod)
+	fields.text(brain.FieldNotes, before.Note, after.Note)
+	return fields
+}
+
+func fixedValue(f expenses.FixedCost) brain.ItemValue {
+	if f.Paused {
+		return brain.ItemValue{Phrase: brain.PhraseWatchOff}
+	}
+	return brain.ItemValue{Phrase: brain.PhraseFixedOn}
+}
+
+func sameAmount(a, b expenses.FixedCost) bool {
+	return (a.Amount == nil) == (b.Amount == nil) && (a.Amount == nil || *a.Amount == *b.Amount)
+}
+
+func fixedAmount(f expenses.FixedCost) brain.ItemValue {
+	if f.Amount == nil {
+		return brain.ItemValue{Phrase: brain.PhraseFixedVaries}
+	}
+	return brain.ItemValue{Amount: *f.Amount}
+}
+
+func dayValue(day time.Time) brain.ItemValue {
+	return brain.ItemValue{Time: &brain.TimeSpan{Start: day, End: day.AddDate(0, 0, 1), AllDay: true}}
+}
+
+// FixedRepeat 是一条固定支出多久一次：每几个月、每月哪几号的也说得清。
+func FixedRepeat(rule string) brain.ItemValue {
+	value := repeatValue(recurrence.Describe(rule, time.UTC))
+	if regular, ok := recurrence.RegularOf(rule, time.UTC); ok {
+		value.Repeat.Unit, value.Repeat.Every, value.Repeat.MonthDays = brain.RepeatUnit(regular.Unit), regular.Every, regular.MonthDays
+	}
+	return value
 }
 
 // TodoItem 是给主人看的一件要办的；scope 是重复的动到哪（calendar.ScopeAll 整个系列、ScopeThis 只这一次，空 = 不写），办完了的、
@@ -146,6 +203,13 @@ func Fields(change changes.Change, location *time.Location, categories CategoryN
 		}
 		after, err := todos.TodoInChange(change, main, main.After, location)
 		return TodoFields(before, after, location), err
+	case changes.KindFixedCost:
+		before, err := expenses.FixedInChange(change, main, main.Before)
+		if err != nil {
+			return nil, err
+		}
+		after, err := expenses.FixedInChange(change, main, main.After)
+		return FixedCostFields(before, after, categories), err
 	case changes.KindWatch:
 		before, err := watches.WatchInChange(change, main, main.Before)
 		if err != nil {
@@ -280,6 +344,19 @@ func TodoFields(before, after todos.Todo, location *time.Location) []brain.Actio
 func TodoReopened() brain.ActionItem {
 	return brain.ActionItem{Kind: brain.ItemField, Label: brain.FieldDone, Was: brain.ItemValue{Phrase: brain.PhraseTodoDone},
 		Now: brain.ItemValue{Phrase: brain.PhraseTodoOpen}}
+}
+
+// MonthlyTotalFields 是每月总额从 before 改成 after；nil = 没定。
+func MonthlyTotalFields(before, after *money.Amount) []brain.ActionItem {
+	value := func(total *money.Amount) (value brain.ItemValue) {
+		if total != nil {
+			value.Amount = *total
+		}
+		return value
+	}
+	var fields fieldList
+	fields.add(brain.FieldMonthlyTotal, value(before) != value(after), value(before), value(after))
+	return fields
 }
 
 // OutreachFields 是怎么找主人从 before 改成 after 改了哪几项：每一类走哪条路、安静时段、临时安静、早晚的简报。

@@ -20,8 +20,10 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.35.0
+ * OpenAPI spec version: 0.36.0
  */
+import type { ExpenseBudget } from './expenseBudget';
+import type { ExpenseComparison } from './expenseComparison';
 import type { ExpenseGroup } from './expenseGroup';
 import type { MoneyTotal } from './moneyTotal';
 
@@ -35,4 +37,10 @@ export interface ExpenseSummary {
   previous: MoneyTotal;
   categories: ExpenseGroup[];
   merchants: ExpenseGroup[];
+  /** 这个月已经记了的里面，固定支出一共多少（0.36.0）；还没到日子的不在里面。一个月固定要付多少看 FixedCostList.monthly_note */
+  fixed_costs: MoneyTotal;
+  /** 和前几个月同期比（0.36.0）；记账还不满两个完整的月（没怎么记的月份不算）、比不了的是 null */
+  comparison: ExpenseComparison | null;
+  /** 每月总额用了多少（0.36.0）；没定总额、看的不是这个月的是 null */
+  budget: ExpenseBudget | null;
 }

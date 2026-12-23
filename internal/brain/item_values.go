@@ -1,6 +1,8 @@
 package brain
 
 import (
+	"cmp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,12 +51,15 @@ const (
 	RepeatCustom  RepeatUnit = "custom"
 )
 
-// Repeat 是怎么重复。Days 是每周的哪几天（没写明的为空）；Count、Until 是一共几次、到哪天为止（零值 = 不停）。
+// Repeat 是怎么重复。Every 是每几个 Unit 一次（0、1 = 每个）；Days 是每周的哪几天，MonthDays 是每月的哪几号（-1 = 最后一天），没写明的为空；
+// Count、Until 是一共几次、到哪天为止（零值 = 不停）。
 type Repeat struct {
-	Unit  RepeatUnit     `json:"unit,omitempty"`
-	Days  []time.Weekday `json:"days,omitempty"`
-	Count int            `json:"count,omitempty"`
-	Until time.Time      `json:"until,omitzero"`
+	Unit      RepeatUnit     `json:"unit,omitempty"`
+	Every     int            `json:"every,omitempty"`
+	Days      []time.Weekday `json:"days,omitempty"`
+	MonthDays []int          `json:"month_days,omitempty"`
+	Count     int            `json:"count,omitempty"`
+	Until     time.Time      `json:"until,omitzero"`
 }
 
 // ItemAlerts 是提醒哪几次；一次都没有 = 不提醒。
@@ -146,12 +151,38 @@ func (p Phrases) WeekdayName(language string, day time.Weekday) string {
 	return p.Say(language, phraseWeekday+strconv.Itoa(int(day)), nil)
 }
 
+// namedIntervals 是有现成说法的几种「每几个」（每两个月、每半年）。
+var namedIntervals = map[RepeatUnit]map[int]string{RepeatMonthly: {2: PhraseFixedTwoMonths, 3: PhraseFixedThreeMonths, 6: PhraseFixedHalfYear}, RepeatWeekly: {2: PhraseFixedTwoWeeks}}
+
+// monthDaysText 是每月的哪几号。
+func (p Phrases) monthDaysText(language string, days []int) string {
+	var names []string
+	for _, day := range slices.SortedStableFunc(slices.Values(days), func(a, b int) int { return cmp.Compare(uint(a), uint(b)) }) { // 最后一天排在后面
+		if day < 0 {
+			names = append(names, p.Say(language, PhraseRepeatMonthLast, nil))
+		} else {
+			names = append(names, p.Say(language, PhraseRepeatMonthDay, map[string]string{"day": strconv.Itoa(day)}))
+		}
+	}
+	return strings.Join(names, p.Say(language, PhraseListComma, nil))
+}
+
 func (p Phrases) repeatText(language string, repeat Repeat) string {
 	key := PhraseRepeatNever
 	if repeat.Unit != RepeatNever {
 		key = phraseRepeat + string(repeat.Unit)
 	}
 	values := map[string]string{}
+	switch named := namedIntervals[repeat.Unit][repeat.Every]; {
+	case named != "":
+		key = named
+	case repeat.Every > 1:
+		key, values["count"] = phraseRepeatEvery+string(repeat.Unit), strconv.Itoa(repeat.Every)
+	case slices.Equal(repeat.MonthDays, []int{-1}):
+		key = PhraseFixedMonthEnd
+	case len(repeat.MonthDays) > 0:
+		key, values["days"] = PhraseRepeatMonthDays, p.monthDaysText(language, repeat.MonthDays)
+	}
 	if repeat.Unit == RepeatWeekly && len(repeat.Days) > 0 {
 		names := make([]string, 0, len(repeat.Days))
 		for _, day := range repeat.Days {
@@ -160,6 +191,9 @@ func (p Phrases) repeatText(language string, repeat Repeat) string {
 		key, values["days"] = PhraseRepeatWeeklyOn, strings.Join(names, p.Say(language, PhraseListComma, nil))
 	}
 	text, comma := p.Say(language, key, values), p.Say(language, PhraseItemComma, nil)
+	if repeat.Every > 1 && len(repeat.MonthDays) > 0 {
+		text += comma + p.monthDaysText(language, repeat.MonthDays)
+	}
 	if repeat.Count > 0 {
 		text += comma + p.Say(language, PhraseRepeatCount, map[string]string{"count": strconv.Itoa(repeat.Count)})
 	}

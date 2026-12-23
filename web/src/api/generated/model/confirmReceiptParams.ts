@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.35.0
+ * OpenAPI spec version: 0.36.0
  */
 
 export type ConfirmReceiptParams = {
@@ -31,4 +31,11 @@ export type ConfirmReceiptParams = {
    * @maxLength 64
    */
   merge_into?: string;
+  /**
+   * 是哪条固定支出的单据（`ReceiptFixedCostMatch.fixed_cost_id`，0.36.0），和 `due_on` 一起写：记上以后那一次就算答过了。不能和 `merge_into` 一起写；没有这一条回 404
+   * @maxLength 64
+   */
+  fixed_cost_id?: string;
+  /** 哪一次（`ReceiptFixedCostMatch.due_on`，0.36.0）；那一次已经答过了回 409 */
+  due_on?: string;
 };

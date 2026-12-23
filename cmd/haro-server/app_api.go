@@ -213,7 +213,8 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		options.Connectors = kit.connectors
 	}
 	if kit.expenses != nil { // 记账（在准备工具时就建好了：语音记账也用它）
-		options.Expenses, options.Rates = kit.expenses, deps.rates
+		options.Expenses, options.Rates, options.FixedCosts = kit.expenses, deps.rates, kit.expenses
+		options.FixedCostsChanged = kit.ledgerCare.Wake
 	}
 	personData = append(personData, accounts.NamedData{Name: dataVoiceprints,
 		Data: voiceprintEraser{asrURL: settings.ASRURL, client: deps.httpClient}})

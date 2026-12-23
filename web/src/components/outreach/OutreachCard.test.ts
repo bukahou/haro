@@ -32,6 +32,9 @@ test("点了去哪：日程带上是哪一次，要办的只有一件时去那�
     [targetOf("receipts"), "/expenses/new"],
     [targetOf("watch", { watch_id: 12 }), "/me/watches/12"],
     [targetOf("watch"), undefined],
+    [targetOf("expense_summary", { expense_month: "2026-12", expense_category: "dining" }), "/expenses/stats?month=2026-12&category=dining"],
+    [targetOf("expense_summary", { expense_month: "2026-11" }), "/expenses/stats?month=2026-11"],
+    [targetOf("fixed_costs"), "/expenses/fixed"],
     [targetOf("以后加的", { event_id: "ev1" }), undefined],
     [undefined, undefined],
   ];
