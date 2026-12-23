@@ -75,7 +75,8 @@ func WatchTools(service WatchDesk, places PlaceFinder, geocodingLanguage string,
 				"填 id 只看那一件，连同最近几次变化；照 value、change 答，不用再去读网页。"}),
 			func(ctx context.Context, in listWatchesInput) (listWatchesOutput, error) { return desk.list(ctx, in) })
 		AddChangeOrRemovalTool(server, takesUpTo(watches.LookTimeout+10*time.Second, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ChangeWatchTool,
-			Description: "改、停、重开、删盯着的一件。不想盯了但可能还要的用 stop；说不要了、删掉的用 delete（能找回）；到期了、读不到停了的，要接着盯用 resume。" +
+			Description: "改、停、重开、删盯着的一件。主人说不用盯了、别看了、不想盯了，都用 stop（不用确认，随时能重开，放着满 90 天自己清掉）；他明说删掉这一件才用 delete（能找回）；"+
+				"到期了、读不到停了的，要接着盯用 resume。" +
 				"改盯什么、换网页、换天气条件的会当场再看一次，看不了的不改。"})),
 			func(in changeWatchInput) bool { return in.Action == watchActionDelete },
 			desk.describe, desk.change)
@@ -254,7 +255,7 @@ func (d watchDesk) list(ctx context.Context, in listWatchesInput) (listWatchesOu
 
 type changeWatchInput struct {
 	ID         int64            `json:"id" jsonschema:"哪一件的编号"`
-	Action     string           `json:"action,omitempty" jsonschema:"stop 停下、resume 重开、delete 删掉；不填 = 改下面填了的几项"`
+	Action     string           `json:"action,omitempty" jsonschema:"stop 停下（不用盯了）、resume 重开、delete 删掉（主人明说删掉才用）；不填 = 改下面填了的几项"`
 	What       string           `json:"what,omitempty" jsonschema:"换成盯什么（写法同建的时候）"`
 	URL        string           `json:"url,omitempty" jsonschema:"换一个网页"`
 	Weather    *weatherForInput `json:"weather,omitempty" jsonschema:"换天气的条件：整个重写"`

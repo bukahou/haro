@@ -324,7 +324,10 @@
       "tool.set_how_to_reach_owner": "改怎么找你",
       "tool.update_todo": "改要办的",
       "tool.complete_todos": "给要办的打勾",
-      "tool.delete_todos": "删要办的"
+      "tool.delete_todos": "删要办的",
+      "tool.watch_for": "盯着：{what}",
+      "tool.list_watches": "看盯着的",
+      "tool.change_watch": "改盯着的"
     },
     "ja": {
       "over_monthly_budget": "今月の費用（AI と検索）がおよそ {spent:money}で、上限の {limit:money}に達したので、今月はもうお答えできません。",
@@ -649,7 +652,10 @@
       "tool.set_how_to_reach_owner": "お知らせのしかたを変更",
       "tool.update_todo": "やることを変更",
       "tool.complete_todos": "やることを完了にする",
-      "tool.delete_todos": "やることを削除"
+      "tool.delete_todos": "やることを削除",
+      "tool.watch_for": "見張りを開始：{what}",
+      "tool.list_watches": "見張りを確認",
+      "tool.change_watch": "見張りを変更"
     },
     "en": {
       "over_monthly_budget": "This month's spending on AI and search has reached about {spent:money}, the limit of {limit:money}, so I'll stop answering for this month.",
@@ -974,7 +980,10 @@
       "tool.set_how_to_reach_owner": "Change how haro reaches you",
       "tool.update_todo": "Edit a to-do",
       "tool.complete_todos": "Tick off to-dos",
-      "tool.delete_todos": "Delete to-dos"
+      "tool.delete_todos": "Delete to-dos",
+      "tool.watch_for": "Watch: {what}",
+      "tool.list_watches": "Check what is being watched",
+      "tool.change_watch": "Change what is being watched"
     }
   },
   "money": {
