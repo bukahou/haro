@@ -32,6 +32,8 @@ type MCPServer struct {
 	name    string
 	session *mcp.ClientSession
 	tools   []*mcp.Tool
+	// unread：工具太多、清单太大，后面的没有读
+	unread bool
 }
 
 // ConnectMCPServer 连接一个远程 MCP 服务并读出它的工具清单。
@@ -39,10 +41,7 @@ func ConnectMCPServer(ctx context.Context, spec ServerSpec, logger *slog.Logger)
 	if spec.URL == "" {
 		return nil, fmt.Errorf("工具服务 %s 没有地址", spec.Name)
 	}
-	httpClient := spec.Client
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
+	httpClient := withinResponseBudget(spec.Client)
 	if len(spec.Headers) > 0 {
 		httpClient = withHeaders(httpClient, spec.Headers)
 	}
@@ -51,33 +50,70 @@ func ConnectMCPServer(ctx context.Context, spec ServerSpec, logger *slog.Logger)
 		DisableStandaloneSSE: true, OAuthHandler: spec.Authorization}, logger)
 }
 
-// maxToolsRead 是一个服务的工具清单最多读多少个（分页没完没了的服务不能一直读下去）。
-const maxToolsRead = 1000
+// 一个服务的工具清单最多读多少：分页没完没了、说明特别长的服务不能一直读下去。后面的不读，读到的照用。
+const (
+	// maxToolsRead、maxToolPages 是最多读几个、几页（一页一般几十到一百个）
+	maxToolsRead = 1000
+	maxToolPages = 100
+	// maxToolListBytes 是连上、读清单一共最多收多少（解压以后算）：平常几十到几百 KB。小对象多的 JSON 解出来最多占四十几倍的内存
+	maxToolListBytes = 4 << 20
+)
+
+// maxCallBytes 是一次调用一共最多收多少（解压以后算，断线重连、SDK 重新读清单的都算在内）：平常的结果几十 KB。
+const maxCallBytes = 8 << 20
 
 // connectMCP 经 transport 连上一个 MCP 服务并读出它的工具清单。握手时报的客户端版本是程序的版本号。
 func connectMCP(ctx context.Context, name string, transport mcp.Transport, logger *slog.Logger) (*MCPServer, error) {
+	ctx, budget := withResponseBudget(ctx, maxToolListBytes)
+	defer budget.cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "haro", Version: buildinfo.Version}, nil)
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
-		return nil, fmt.Errorf("连接工具服务 %s: %w", name, err)
+		return nil, fmt.Errorf("连接工具服务 %s: %w", name, budget.explain(err))
 	}
-	var listed []*mcp.Tool
-	for tool, err := range session.Tools(ctx, nil) { // 一页一页读完
-		if err != nil {
-			session.Close()
-			return nil, fmt.Errorf("读取 %s 的工具清单: %w", name, err)
-		}
-		if listed = append(listed, tool); len(listed) == maxToolsRead {
-			logger.Warn("工具服务的工具太多，后面的没有读", "server", name, "read", len(listed))
-			break
-		}
+	listed, unread, err := readTools(ctx, session, budget)
+	if err != nil {
+		session.Close()
+		return nil, fmt.Errorf("读取 %s 的工具清单: %w", name, err)
+	}
+	if unread {
+		logger.Warn("工具服务的工具太多，后面的没有读", "server", name, "read", len(listed))
 	}
 	logger.Info("工具服务已连接", "server", name, "tools", len(listed))
-	return &MCPServer{name: name, session: session, tools: listed}, nil
+	return &MCPServer{name: name, session: session, tools: listed, unread: unread}, nil
+}
+
+// readTools 一页一页读工具清单，读完、或者读到上限（unread）为止。
+func readTools(ctx context.Context, session *mcp.ClientSession, budget *responseBudget) (listed []*mcp.Tool, unread bool, err error) {
+	cursor := ""
+	for page := 1; ; page++ {
+		before := budget.left.Load()
+		result, err := session.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
+		if err != nil {
+			if budget.left.Load() <= 0 && len(listed) > 0 { // 这一页读到一半超了：前面几页照用
+				return listed, true, nil
+			}
+			return nil, false, budget.explain(err)
+		}
+		if room := maxToolsRead - len(listed); len(result.Tools) > room {
+			return append(listed, result.Tools[:room]...), true, nil
+		}
+		listed = append(listed, result.Tools...)
+		if cursor = result.NextCursor; cursor == "" {
+			return listed, false, nil
+		}
+		left := budget.left.Load()
+		if page == maxToolPages || len(listed) == maxToolsRead || left < before-left { // 剩下的不够再读这么大的一页
+			return listed, true, nil
+		}
+	}
 }
 
 // Tools 是服务的工具清单（连上时读的，按服务给的顺序）。
 func (s *MCPServer) Tools() []*mcp.Tool { return slices.Clone(s.tools) }
+
+// Unread 判断服务的工具是不是没有读完（太多、太大）。
+func (s *MCPServer) Unread() bool { return s.unread }
 
 // Title 是服务自己报的、给人看的名字（握手时的 serverInfo：title，没有时用 name）；都没有时为空。
 func (s *MCPServer) Title() string {
@@ -134,9 +170,11 @@ func (s *MCPServer) callWithMeta(ctx context.Context, name string, arguments map
 	if arguments == nil {
 		arguments = map[string]any{}
 	}
+	ctx, budget := withResponseBudget(ctx, maxCallBytes)
+	defer budget.cancel()
 	result, err := s.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments, Meta: meta})
 	if err != nil {
-		return "", err
+		return "", budget.explain(err)
 	}
 	if result.IsError {
 		toolErr := ToolError{Tool: name, Text: contentText(result)}

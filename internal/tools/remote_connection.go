@@ -18,7 +18,7 @@ import (
 )
 
 // RemoteConnection 是到一个远程 MCP 服务的连接（联网搜索、连接器共用）：用到时才连；连接出了问题
-// （不是服务说这次调用有错）就丢掉会话，当次重连再试一次，之后用到时照样重连。
+// （不是服务说这次调用有错、也不是回答太大）就丢掉会话，当次重连再试一次，之后用到时照样重连。
 type RemoteConnection struct {
 	spec   ServerSpec
 	verify func(*MCPServer) error // 连上后核对（例如要用的工具都在）；nil = 不核对
@@ -103,7 +103,7 @@ func (r *RemoteConnection) drop(server *MCPServer) {
 func (r *RemoteConnection) Call(ctx context.Context, name string, arguments map[string]any, readOnly bool, sent func(err error)) (string, error) {
 	retry := retrypolicy.NewBuilder[string]().WithMaxRetries(1).
 		HandleIf(func(_ string, err error) bool {
-			return connectionFailed(ctx, err) && !errors.Is(err, brain.ErrOutcomeUnknown)
+			return connectionFailed(ctx, err) && !errors.Is(err, brain.ErrOutcomeUnknown) && !errors.Is(err, errResponsesTooLarge)
 		}).Build()
 	return failsafe.With(retry).WithContext(ctx).Get(func() (string, error) {
 		server, err := r.Connected(ctx)
