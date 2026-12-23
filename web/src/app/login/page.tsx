@@ -11,7 +11,7 @@ import { Suspense, useState } from "react";
 import { loginURL, markLoginStarted } from "@/api/config";
 import { Banner, Spinner } from "@/components/ui";
 
-const knownErrors: readonly string[] = ["pending_approval", "account_disabled", "invite_invalid", "login_cancelled", "login_failed", "missing", "not_started_here"];
+const knownErrors: readonly string[] = ["pending_approval", "account_disabled", "invite_invalid", "login_cancelled", "login_failed", "login_expired", "missing", "not_started_here"];
 
 function LoginPanel() {
   const t = useTranslations();
