@@ -8,6 +8,8 @@ package realtimeproto
 //	POST RegistrationPollPath  请求体 RegistrationPoll；成功 200 + RegistrationOutcome；轮询凭据不认得 404（CodeRegistrationNotFound）
 //	                           问得太勤 429（CodeRateLimited）：按 RegistrationStarted.Interval 来
 
+//	GET  PairingNoticePath     成功 200 + PairingNotice：还没配对、被拒绝的终端拿去放给人听的一句（不要凭证）
+
 // RegistrationPath 是开始登记的路径。
 const RegistrationPath = "/v1/terminal-registration"
 
@@ -19,6 +21,19 @@ const RegistrationPollPath = "/v1/terminal-registration/poll"
 
 // RegistrationPollRoute 是注册路由用的写法。
 const RegistrationPollRoute = "POST " + RegistrationPollPath
+
+// PairingNoticePath 是「这台还没配对」的那一句：终端断着的时候没有语音合成，由服务端合成好交给它放。
+const PairingNoticePath = "/v1/terminal-registration/notice"
+
+// PairingNoticeRoute 是注册路由用的写法。
+const PairingNoticeRoute = "GET " + PairingNoticePath
+
+// PairingNotice 是放给人听的一句。Audio 是 16 位单声道 PCM（base64）；合成不了时为空，终端照 Text 写日志、放断开的提示音。
+type PairingNotice struct {
+	Text       string `json:"text"`
+	SampleRate int    `json:"sample_rate,omitempty"`
+	Audio      []byte `json:"audio,omitempty"`
+}
 
 // MaxTerminalNameRunes 是终端报的名字最多几个字（超过的截掉）。
 const MaxTerminalNameRunes = 40

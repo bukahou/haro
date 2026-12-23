@@ -411,7 +411,10 @@ type ServerSettings struct {
 	MaxSegmentRunes      int `env:"HARO_MAX_SEGMENT_RUNES" envDefault:"40"`      // 超过这么多词还没断开就切（要大于 0）
 
 	// 终端 ↔ 服务端：默认都在本机，服务端只监听本机；终端在别的机器上时改监听地址（只在可信网络里）
-	ServerListen string `env:"HARO_SERVER_LISTEN" envDefault:"127.0.0.1:59130"` // haro-server 监听地址（局域网的入口：没配对的旧终端照旧能连）
+	ServerListen string `env:"HARO_SERVER_LISTEN" envDefault:"127.0.0.1:59130"` // haro-server 监听地址（局域网的入口）
+	// 局域网的入口要不要设备凭证。默认不要：没配对的旧终端照旧能连、能登记声纹，归管理员账号。打开以后和公网的入口一样，只收配对过的终端；
+	// 盯邮箱也要它开着（家里谁的设备都能连的时候，能混进声纹、冒充主人问信的内容）。打开之前先把家里的终端都配对（haro -pair）
+	TerminalCredentialRequired bool `env:"HARO_TERMINAL_CREDENTIAL_REQUIRED" envDefault:"false"`
 	// 公网的入口（例如 :59131；空 = 不开）：公网的路由只指它。这里语音连接、登记声纹都要设备凭证；登记终端、App 的接口照常
 	PublicListen string `env:"HARO_PUBLIC_LISTEN"`
 	// 一个账号同时连着几台终端（管理员不限）；0 = 不限
@@ -745,6 +748,9 @@ func (settings ServerSettings) validateListen() error {
 	}
 	if settings.PublicListen != "" && settings.AccountsDB == "" {
 		return fmt.Errorf("开公网的入口（HARO_PUBLIC_LISTEN）要有账号库（HARO_ACCOUNTS_DB）：那里只收配对过的终端")
+	}
+	if settings.TerminalCredentialRequired && settings.AccountsDB == "" {
+		return fmt.Errorf("局域网也要设备凭证（HARO_TERMINAL_CREDENTIAL_REQUIRED）要有账号库（HARO_ACCOUNTS_DB）：没有它终端配对不了，全都连不上")
 	}
 	if settings.TerminalMaxOnline < 0 {
 		return fmt.Errorf("HARO_TERMINAL_MAX_ONLINE 不能是负数，现在是 %d", settings.TerminalMaxOnline)

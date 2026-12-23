@@ -209,7 +209,7 @@ func loadSpeakerCheck(settings config.ASRSettings, logger *slog.Logger) (*asrser
 		return nil, nil, err
 	}
 	return &asrserver.SpeakerCheck{Embedder: embedder, Voiceprints: voiceprints, Threshold: settings.SpeakerThreshold,
-			WakeThreshold: settings.WakeSpeakerThreshold, Dir: settings.VoiceprintsDir, Model: embedder.ModelName()},
+			WakeThreshold: settings.WakeSpeakerThreshold, MinEnrollmentSimilarity: settings.EnrollmentMinSimilarity, Dir: settings.VoiceprintsDir, Model: embedder.ModelName()},
 		embedder.Close, nil
 }
 

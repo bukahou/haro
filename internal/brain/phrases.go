@@ -68,6 +68,8 @@ const (
 	PhraseCardCancel  = "card_cancel"
 	// {name}：这个人的连接器授权过期了、被撤销了（要在 App 或网页的连接器里重新接入）
 	PhraseConnectorReauthorize = "connector_reauthorize"
+	// PhraseTerminalNotPaired 是还没配对、连不上的终端放给人听的那一句
+	PhraseTerminalNotPaired = "terminal_not_paired"
 	// 要主人确认的操作念给他听：{action}（工具说明）、{items}（动哪几条）；几条一起时还有 {count}
 	PhraseConfirmAction  = "confirm_action"
 	PhraseConfirmActions = "confirm_actions"
@@ -217,7 +219,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
 	PhraseSpanMinutes, PhraseSpanPair, PhraseOverAccountMonthly, PhraseOverHardMonthly,
 	PhraseHardAdminOnly, PhraseHardClosed, PhraseHardUnavailable, PhraseHardThinkingTimeout, PhraseHardNoAnswer, PhraseOverMonthlyInHard, PhraseHardSwitchCost,
-	PhraseSpendingEstimated, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, toolLabelFallback,
+	PhraseSpendingEstimated, PhraseCardConfirm, PhraseCardCancel, PhraseConnectorReauthorize, PhraseTerminalNotPaired, toolLabelFallback,
 	PhraseConfirmAction, PhraseConfirmActions, PhraseItemDate, PhraseItemDateYear, PhraseItemAmount, PhraseItemScopeThis, PhraseItemScopeFuture,
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,

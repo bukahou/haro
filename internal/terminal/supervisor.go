@@ -64,6 +64,8 @@ type SupervisorDependencies struct {
 	ToneSink           assistant.AudioSink                                    // 播提示音用（跟系统默认）
 	Offline            realtimeproto.PCMAudio                                 // 「我和服务端断开了……」
 	Online             realtimeproto.PCMAudio                                 // 「我回来了」
+	// NotPaired 取「这台还没配对」的那一句（服务端合成的）；nil、取不到时放 Offline
+	NotPaired func(ctx context.Context) (realtimeproto.PCMAudio, error)
 }
 
 // Timing 是看守的各个时间。
@@ -182,6 +184,11 @@ func (s *Supervisor) connect(ctx context.Context, offline *offlineState) (Connec
 				s.logger.Error("和服务端的协议版本不兼容：把终端和服务端升到同一版本", "err", event.LastError(), "retry_in", event.Delay)
 				return
 			}
+			if errors.Is(event.LastError(), realtimeproto.ErrNotPaired) {
+				s.logger.Error("服务端只收配对过的终端，这台还没配对：运行 haro -pair，再在 App 的「添加终端」里输入显示的配对码，配好后重启 haro",
+					"err", event.LastError(), "retry_in", event.Delay)
+				return
+			}
 			if errors.Is(event.LastError(), realtimeproto.ErrInvalidCredential) {
 				s.logger.Error("服务端不认这台终端的设备凭证（多半是在 App 里移除了）：运行 haro -pair 重新配对，或删掉凭证文件按没配对连",
 					"err", event.LastError(), "retry_in", event.Delay)
@@ -203,6 +210,9 @@ func (s *Supervisor) connect(ctx context.Context, offline *offlineState) (Connec
 		case errors.Is(err, realtimeproto.ErrIncompatibleProtocol):
 			offline.announced = true
 			s.playTone(ctx, s.deps.Offline, "协议版本不兼容")
+		case errors.Is(err, realtimeproto.ErrNotPaired):
+			offline.announced = true
+			s.playTone(ctx, s.notPaired(ctx), "这台还没配对")
 		case errors.Is(err, realtimeproto.ErrInvalidCredential):
 			offline.announced = true
 			s.playTone(ctx, s.deps.Offline, "设备凭证被拒")
@@ -212,6 +222,24 @@ func (s *Supervisor) connect(ctx context.Context, offline *offlineState) (Connec
 		}
 		return nil, err
 	})
+}
+
+// notPairedWait：取「还没配对」那一句最多等多久（服务端第一次要现合成）。定值
+const notPairedWait = 30 * time.Second
+
+// notPaired 是没配对时放的那一句；取不到（旧版服务端、合成不了）时是断开的提示音。
+func (s *Supervisor) notPaired(ctx context.Context) realtimeproto.PCMAudio {
+	if s.deps.NotPaired == nil {
+		return s.deps.Offline
+	}
+	ctx, cancel := context.WithTimeout(ctx, notPairedWait)
+	defer cancel()
+	spoken, err := s.deps.NotPaired(ctx)
+	if err != nil {
+		s.logger.Warn("没取到「还没配对」的那一句：放断开的提示音", "err", err)
+		return s.deps.Offline
+	}
+	return spoken
 }
 
 // reconnectDelay 是下一次重连服务端前等多久（retries = 已经重试过几次）：

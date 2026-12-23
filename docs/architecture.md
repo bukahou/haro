@@ -33,12 +33,18 @@ haro 是一个家用语音助手：家里每个房间放一台**终端**（麦�
   响应里给错误码和它支持的版本；什么都不报的当普通 Realtime 客户端（只用标准事件）。终端被拒后提示一次，隔几分钟才再试；
 - **终端的身份**：配对过的终端握手时带设备凭证（`Authorization: Bearer`，haro 发的随机串、库里只存 SHA-256），服务端认出是哪台、属于哪个账号；
   凭证无效（在 App 里移除了）回 401（错误码 `invalid_credential`），⛔ 不退回成「没带」，终端提示重新配对、隔几分钟才再试。
-  没带凭证的终端照旧能连、归管理员账号（过渡期，只在局域网的入口）。普通 Realtime 客户端的 `Authorization` 是它自己的 API key，不看。
+  没带凭证的终端，局域网的入口默认照旧收、归管理员账号；`HARO_TERMINAL_CREDENTIAL_REQUIRED=true` 以后和公网的入口一样只收配对过的（默认关着：先把家里的终端都
+  `haro -pair` 再开）。普通 Realtime 客户端的 `Authorization` 是它自己的 API key，不看。
+  要凭证的入口不带凭证：语音连接、登记声纹、登记要读的句子都 401（错误码也是 `invalid_credential`，旧版终端认得：放断开的提示音、几分钟才再试，日志里写着要配对）；
+  新版终端从 `GET /v1/terminal-registration/notice` 取服务端合成好的一句「这台还没配对，在 App 里添加终端」放出来。
+  不要凭证的只有：登记终端（配对要先走它）、放给人听的那一句、App 自己验登录的接口、`/livez`、`/readyz`；haro-asr 只监听本机。
   **公网的入口单独一个端口**（`HARO_PUBLIC_LISTEN`，公网的路由只指它）：语音连接只收带着有效设备凭证的 haro 终端（没带的、普通 Realtime 客户端都 401），
   登记声纹也要凭证；登记终端、App 的接口和局域网一样。一个账号同时连着的终端有上限（`HARO_TERMINAL_MAX_ONLINE`，默认 3，管理员不限），
   多了握手回 `too_many_sessions`。
   **登记声纹**（`/v1/voiceprints/{名字}`，转给 haro-asr 之前经 `enrollmentGate`）：管理员的终端照旧用填的名字；别的账号的终端只能登记成这个账号的本人
-  （声纹名 `account-<编号>`，`accounts.VoiceprintNameOf`，终端填的不算），回给它的「认得哪些人」只有它自己；没带凭证的只有局域网的入口收。
+  （声纹名 `account-<编号>`，`accounts.VoiceprintNameOf`，终端填的不算），回给它的「认得哪些人」只有它自己；没带凭证的只有局域网的入口不要凭证时才收。
+  这次的几句两两比，相似度低于 `HARO_ENROLLMENT_MIN_SIMILARITY`（默认 0.4）的不存、原来的声纹不动，回 400（`voiceprint_unlike`，`reread` 写着重读哪几句）：
+  `haro -enroll` 只请他重读那几句再来，旧版终端照原样打印说明后退出。
   彻底删账号时经 haro-asr 删掉本人的声纹（`DELETE /v1/voiceprints/{名字}`，只在 haro-asr 上，服务端不往外转）。
   配对照 RFC 8628：`haro -pair` 调 `POST /v1/terminal-registration` 拿配对码（8 位、10 分钟、用一次）和轮询凭据、显示配对码，
   定时 `POST /v1/terminal-registration/poll` 问结果；人在 App 里输入配对码 = 绑到自己的账号，管理员批准 = 归一个新的匿名账号。

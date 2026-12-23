@@ -5,6 +5,7 @@ package realtimeproto
 //
 //	GET  EnrollmentScriptPath      成功 200 + EnrollmentScript（第一句以 haro-asr 关键词文件里的唤醒词开头）
 //	POST VoiceprintPath + {名字}   请求体 VoiceprintEnrollment；成功 200 + VoiceprintEnrollmentResult，失败 4xx/5xx + HTTPError
+//	                              （几句互相不像的 400、CodeVoiceprintUnlike，写着重读哪几句；什么都没存，原来的声纹不动）
 
 // VoiceprintPath 是声纹登记接口的路径前缀，后面接要登记的名字（路径转义）。
 const VoiceprintPath = "/v1/voiceprints/"

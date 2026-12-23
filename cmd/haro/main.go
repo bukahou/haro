@@ -146,11 +146,14 @@ func run(logger *slog.Logger) error {
 		ToneSink: local.OpenSpeaker(settings.AudioSink),
 		Offline:  sounds.Offline,
 		Online:   sounds.Online,
+		NotPaired: func(ctx context.Context) (realtimeproto.PCMAudio, error) {
+			return pairing.FetchNotice(ctx, settings.ServerURL, http.DefaultClient)
+		},
 	}, terminal.DefaultTiming, logger)
 	return supervisor.Run(ctx)
 }
 
-// deviceCredential 读配对后存下的设备凭证；没配对时为空（过渡期照旧能连，只在局域网）。
+// deviceCredential 读配对后存下的设备凭证；没配对时为空（服务端局域网的入口不要凭证时照旧能连）。
 func deviceCredential(settings config.TerminalSettings, logger *slog.Logger) (string, error) {
 	path, err := settings.DeviceCredentialPath()
 	if err != nil {
@@ -161,7 +164,7 @@ func deviceCredential(settings config.TerminalSettings, logger *slog.Logger) (st
 		return "", err
 	}
 	if credential == "" {
-		logger.Info("这台终端还没配对（haro -pair）：照旧不带设备凭证连服务端", "credential_file", path)
+		logger.Info("这台终端还没配对（haro -pair）：不带设备凭证连服务端，服务端只收配对过的时会被拒绝", "credential_file", path)
 	} else {
 		logger.Info("带着设备凭证连服务端", "credential_file", path)
 	}

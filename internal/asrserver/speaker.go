@@ -21,6 +21,8 @@ type SpeakerCheck struct {
 	// WakeThreshold：唤醒词（只有 1 秒多，声纹算不稳）达到这个值就能唤醒，并算认出是谁（这次醒着的话都算他）。
 	// 0 或高于 Threshold 时按 Threshold。
 	WakeThreshold float64
+	// MinEnrollmentSimilarity：登记时几句之间的相似度都要到这个值才存（voiceprint.Unlike）；0 = 不核对
+	MinEnrollmentSimilarity float64
 	// 远程登记：存到哪、用哪个模型算的；Dir 为空时不接受登记
 	Dir   string
 	Model string

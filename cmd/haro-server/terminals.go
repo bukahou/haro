@@ -100,3 +100,21 @@ func residentsOf(terminal brainserver.Terminal) brain.Residents {
 	return brain.Residents{Owner: terminal.Identity.Owner, Guest: terminal.Identity.Guest,
 		OwnerVoice: accounts.VoiceprintNameOf(terminal.Identity.Owner)}
 }
+
+// notPairedNotice 是没配对的终端被拒绝时放给人听的那一句：终端断着没有语音合成，由服务端合成一次。不知道对着的人说什么语言，用默认的。
+func notPairedNotice(phrases brain.Phrases, synthesizer brain.SpeechSynthesizer, logger *slog.Logger) *brainserver.SpokenNotice {
+	speak := func(ctx context.Context, text string) (realtimeproto.PCMAudio, error) {
+		var whole realtimeproto.PCMAudio
+		for audio, err := range synthesizer.Synthesize(ctx, brain.Utterance{Text: text, Emotion: brain.EmotionDefault}) {
+			if err != nil {
+				return realtimeproto.PCMAudio{}, err
+			}
+			whole.Format, whole.Data = audio.Format, append(whole.Data, audio.Data...)
+		}
+		if len(whole.Data) == 0 {
+			return whole, errors.New("语音合成没有给出声音")
+		}
+		return whole, nil
+	}
+	return brainserver.NewSpokenNotice(phrases.Say("", brain.PhraseTerminalNotPaired, nil), speak, logger)
+}

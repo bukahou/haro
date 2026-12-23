@@ -120,6 +120,13 @@ func (s *fakeSink) OpenStream(context.Context, realtimeproto.AudioFormat) (assis
 }
 func (s *fakeSink) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.played) }
 
+// written 是最后一次放了多少字节。
+func (s *fakeSink) written() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return int(s.played[len(s.played)-1])
+}
+
 type fakeStream struct {
 	sink *fakeSink
 	n    int
@@ -140,6 +147,7 @@ type rig struct {
 	brainUp      atomic.Bool
 	upAfterDials atomic.Int32 // 服务端在第几次连接失败之后起来（0 = 不自己起来）
 	incompatible atomic.Bool  // 服务端的协议版本和终端不兼容
+	unpaired     atomic.Bool  // 服务端只收配对过的，这台没配对
 	dials        atomic.Int32 // 连了几次服务端
 	microphone   atomic.Value // string：列出的那一个麦克风的 ID；空 = 没有麦克风
 	micOverride  string       // 配置指定的麦克风 ID
@@ -178,6 +186,9 @@ func (r *rig) dependencies() SupervisorDependencies {
 			r.mu.Unlock()
 			if r.incompatible.Load() {
 				return nil, fmt.Errorf("%w：服务端只支持更新的版本", realtimeproto.ErrIncompatibleProtocol)
+			}
+			if r.unpaired.Load() {
+				return nil, fmt.Errorf("%w：要设备凭证", realtimeproto.ErrNotPaired)
 			}
 			if !r.brainUp.Load() {
 				if n == r.upAfterDials.Load() { // 这次还连不上，下一次就起来了
@@ -455,6 +466,38 @@ func TestSupervisorBacksOffOnIncompatibleProtocol(t *testing.T) {
 	// 平常的重连间隔是 10–20 ms：不兼容之后的下一次要隔够 IncompatibleRetry
 	if dials := r.times(&r.dialedAt); len(dials) != 2 || gap(dials, 0) < timing.IncompatibleRetry {
 		t.Fatalf("不兼容时不该频繁重连：连了 %d 次，前两次间隔 %v", len(dials), gap(dials, 0))
+	}
+}
+
+// 还没配对、服务端只收配对过的：把服务端给的那一句放一次，之后隔 IncompatibleRetry 才再试；取不到那一句时放断开的提示音。
+func TestSupervisorSaysNotPaired(t *testing.T) {
+	timing := testTiming
+	timing.IncompatibleRetry = 300 * time.Millisecond
+	for name, test := range map[string]struct {
+		notice func(context.Context) (realtimeproto.PCMAudio, error)
+		played int // 放出来的字节数
+	}{
+		"服务端给了那一句": {func(context.Context) (realtimeproto.PCMAudio, error) {
+			return realtimeproto.PCMAudio{Format: realtimeproto.AudioFormat{SampleRate: 16000, Channels: 1}, Data: make([]byte, 64)}, nil
+		}, 64},
+		"旧版服务端没有": {func(context.Context) (realtimeproto.PCMAudio, error) {
+			return realtimeproto.PCMAudio{}, errors.New("HTTP 404")
+		}, 100},
+	} {
+		r := newRig()
+		r.unpaired.Store(true)
+		deps := r.dependencies()
+		deps.NotPaired = test.notice
+		ctx, cancel := context.WithCancel(context.Background())
+		go NewSupervisor(deps, timing, slog.New(slog.NewTextHandler(io.Discard, nil))).Run(ctx)
+		eventually(t, name+"：放一次", func() bool { return r.sink.count() == 1 })
+		eventually(t, name+"：再试过", func() bool { return r.dials.Load() >= 2 })
+		if dials := r.times(&r.dialedAt); gap(dials, 0) < timing.IncompatibleRetry || r.sink.count() != 1 || r.sink.written() != test.played {
+			t.Errorf("%s：两次间隔 %v，放了 %d 次、%d 字节", name, gap(dials, 0), r.sink.count(), r.sink.written())
+		}
+		r.unpaired.Store(false)
+		eventually(t, name+"：配好了连上", func() bool { return r.sessionCount() == 1 })
+		cancel()
 	}
 }
 
