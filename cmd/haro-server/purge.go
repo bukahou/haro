@@ -110,12 +110,13 @@ func (e expiredData) report(ctx context.Context, left time.Duration) error {
 	before := e.kept.FullBefore()
 	attributes := []any{"left", left.Round(time.Minute), "before", before.Format(time.RFC3339)}
 	var failed []error
+	found := 0
 	count := func(name, what string, full retention.Full, err error) {
 		if err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", what, err))
 			return
 		}
-		attributes = append(attributes, name, full.Count)
+		attributes, found = append(attributes, name, full.Count), found+full.Count
 		if full.Count > 0 {
 			attributes = append(attributes, name+"_oldest", full.Oldest.Format(time.DateOnly))
 		}
@@ -136,7 +137,11 @@ func (e expiredData) report(ctx context.Context, left time.Duration) error {
 		full, err := e.calendar.Full(ctx, before)
 		count("events", "日程", full, err)
 	}
-	e.logger.Warn("第一次彻底删之前先等几天：这些删掉已经满了期限，到时候彻底删，找不回来；要留的这几天里还能恢复", attributes...)
+	if found == 0 {
+		e.logger.Info("第一次彻底删之前先等几天：现在没有删掉满了期限的", attributes...)
+	} else {
+		e.logger.Warn("第一次彻底删之前先等几天：这些删掉已经满了期限，到时候彻底删，找不回来；要留的这几天里还能恢复", attributes...)
+	}
 	return errors.Join(failed...)
 }
 

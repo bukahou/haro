@@ -8087,7 +8087,7 @@ components:
             - $ref: '#/components/schemas/MemoryImportProgress'
         groups:
           type: array
-          description: 草稿，按记忆页的五组；没有东西的组不给。只有 ready 有
+          description: 草稿，按记忆页的五组，没有东西的组也在（换组时能选的就是它们）；不是 ready 的是空的
           items:
             $ref: '#/components/schemas/MemoryDraftGroup'
         withheld_note:

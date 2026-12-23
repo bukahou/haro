@@ -76,19 +76,17 @@ func (w memoryWriter) imported(ctx context.Context, person string, view memoryim
 	return out
 }
 
-// drafts 按记忆页的五组排好；没有东西的组不给。
+// drafts 按记忆页的五组排好；没有东西的组也给（换组时选得到）。
 func (w memoryWriter) drafts(items []notes.ImportItem) []appapi.MemoryDraftGroup {
 	groups := []appapi.MemoryDraftGroup{}
 	for _, topic := range memorytopic.All {
-		group := appapi.MemoryDraftGroup{Key: string(topic), Title: w.say("memory.group."+string(topic), nil)}
+		group := appapi.MemoryDraftGroup{Key: string(topic), Title: w.say("memory.group."+string(topic), nil), Items: []appapi.MemoryDraftItem{}}
 		for _, item := range items {
 			if item.Topic.Shown() == topic {
 				group.Items = append(group.Items, w.draft(item))
 			}
 		}
-		if len(group.Items) > 0 {
-			groups = append(groups, group)
-		}
+		groups = append(groups, group)
 	}
 	return groups
 }

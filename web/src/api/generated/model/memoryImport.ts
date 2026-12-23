@@ -44,7 +44,7 @@ export interface MemoryImport {
   note: string | null;
   /** 正在整理的时候：分几段整理、整理完几段；别的时候是 null */
   progress: MemoryImportProgress | null;
-  /** 草稿，按记忆页的五组；没有东西的组不给。只有 ready 有 */
+  /** 草稿，按记忆页的五组，没有东西的组也在（换组时能选的就是它们）；不是 ready 的是空的 */
   groups: MemoryDraftGroup[];
   /**
      * 有没收的（密码、证件号、卡号这类拿到就能用的）：写好的一句，说明没收什么、为什么；没有是 null

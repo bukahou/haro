@@ -204,13 +204,14 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 	built.title = &title
 	for _, kind := range []struct {
 		name   string
+		use    modelUse
 		values map[string]any
 		into   **brain.Agent
-	}{{agents.Backstory, backstory.PromptValues(), &built.backstory}, {agents.MemorySort, memorybook.SortPromptValues(), &built.memorySort},
-		{agents.MemoryCombine, memorybook.CombinePromptValues(), &built.memoryMerge},
-		{agents.MemoryImport, memoryimport.DraftPromptValues(), &built.memoryImport}, {agents.MemoryCompare, memoryimport.ComparePromptValues(), &built.memoryCheck}} {
+	}{{agents.Backstory, usedLive, backstory.PromptValues(), &built.backstory}, {agents.MemorySort, usedLive, memorybook.SortPromptValues(), &built.memorySort},
+		{agents.MemoryCombine, usedLive, memorybook.CombinePromptValues(), &built.memoryMerge},
+		{agents.MemoryImport, usedForImport, memoryimport.DraftPromptValues(), &built.memoryImport}, {agents.MemoryCompare, usedForImport, memoryimport.ComparePromptValues(), &built.memoryCheck}} {
 		definition := a.catalog[kind.name]
-		model, _, err := a.metered(definition)
+		model, _, err := a.meteredAs(definition, kind.use)
 		if err != nil {
 			return built, err
 		}
@@ -441,7 +442,11 @@ const (
 	usedTyped                        // 打字：屏幕上看得到它在想、随时能停，等得久一些
 	usedInBackground                 // 后台调查（见 meteredForResearch）
 	usedForWeb                       // 只为了联网搜一次、读一页（见 modelSearcher）：时限由代理的 timeout 管
+	usedForImport                    // 搬过来：一次写几千 token，主人看得到进度、能取消，不用抢那几秒
 )
+
+// importFirstToken 是搬过来时等它开始响应的上限：聊天的 4 秒是怕主人干等，这里慢一点也比没整理成好。定值
+const importFirstToken = 30 * time.Second
 
 // meteredAs 是 metered、meteredForResearch 和打字用的前台共用的部分。
 func (a agentAssembly) meteredAs(definition agents.Definition, use modelUse) (brain.ChatModel, string, error) {
@@ -496,6 +501,9 @@ func (a agentAssembly) meteredAs(definition agents.Definition, use modelUse) (br
 	}
 	if use == usedForWeb { // 照抄搜到的内容，不用使劲想；每次的开头都不一样，不值得写缓存一小时
 		spec.web, spec.effort, spec.cacheTTL, spec.firstTokenTimeout, spec.requestTimeout = ownWeb, "low", "", 0, 0
+	}
+	if use == usedForImport {
+		spec.firstTokenTimeout, spec.requestTimeout, spec.retries = importFirstToken, max(s.RequestTimeout, s.CloudLLMRequestTimeout), researchRetries
 	}
 	if definition.NoThinking && spec.thinking == llm.ThinkingAdaptive {
 		spec.thinking = llm.ThinkingDisabled

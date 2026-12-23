@@ -483,3 +483,41 @@ func TestEssentialsAreLeftToTheOwner(t *testing.T) {
 		t.Errorf("问了 %d 次，挑 %d 条", len(d.tidier.combined), len(d.page().Attention))
 	}
 }
+
+// 请他挑的时候去掉、改了一条，剩下的还挤：接着请他挑，不用等 haro 第二天再看一遍；不挤了就不用挑。
+func TestPickingGoesOnUntilThereIsRoom(t *testing.T) {
+	d := newDesk(t)
+	ctx := t.Context()
+	for i := range 9 {
+		d.remember(memory.Input{Content: fmt.Sprint(i, strings.Repeat("细", 160)), Source: notes.SourceOwner, Carry: memory.CarryUsual})
+	}
+	if len(d.page().Attention) != 0 {
+		t.Error("haro 还没看过，先不请他挑")
+	}
+	d.Tick(ctx)
+	attention := d.page().Attention
+	if len(attention) != 9 {
+		t.Fatalf("合不动了：挑 %d 条", len(attention))
+	}
+	none := memory.CarryNone
+	if _, err := d.Edit(ctx, owner, attention[0].ID, Patch{Carry: &none}); err != nil {
+		t.Fatal(err)
+	}
+	d.must(d.Remove(ctx, owner, attention[1].ID))
+	if left := len(d.page().Attention); left != 0 { // 7 × 161 = 1127，不到八成
+		t.Errorf("松了还请他挑 %d 条", left)
+	}
+	d.remember(memory.Input{Content: strings.Repeat("新", 160), Source: notes.SourceOwner, Carry: memory.CarryUsual})
+	d.clock = d.clock.Add(24 * time.Hour)
+	d.Tick(ctx)
+	d.remember(memory.Input{Content: strings.Repeat("又", 160), Source: notes.SourceOwner, Carry: memory.CarryUsual})
+	d.clock = d.clock.Add(24 * time.Hour)
+	d.Tick(ctx)
+	if attention = d.page().Attention; len(attention) != 9 {
+		t.Fatalf("又挤了：挑 %d 条", len(attention))
+	}
+	d.must(d.Remove(ctx, owner, attention[0].ID))
+	if left := len(d.page().Attention); left != 8 { // 还有 8 条，过八成
+		t.Errorf("还挤着，应接着挑剩下的 8 条：%d", left)
+	}
+}

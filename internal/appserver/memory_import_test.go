@@ -152,7 +152,7 @@ func TestMemoryImportOverHTTP(t *testing.T) {
 	patch(map[string]any{"draft_item_id": "x"}, `{"choice":"skip"}`, 404)
 	patch(beef, `{"choice":"replace"}`, 200)
 	view = patch(items[4], `{"text":"住在横滨市","group":"home","carry":"essential"}`, 200)
-	if home := view["groups"].([]any)[0].(map[string]any); home["key"] != "home" || home["items"].([]any)[0].(map[string]any)["carry_label"] != "永远带着" || view["save_label"] != "存这 6 条" {
+	if home := groupOf(view, memorytopic.Home); len(view["groups"].([]any)) != 5 || home["items"].([]any)[0].(map[string]any)["carry_label"] != "永远带着" || view["save_label"] != "存这 6 条" {
 		t.Errorf("改了以后：%v", view)
 	}
 	if stale := f.owner(t, "POST", path+"/save", `{"revision":0}`, 409); !strings.Contains(stale["detail"].(string), "别处改过") {

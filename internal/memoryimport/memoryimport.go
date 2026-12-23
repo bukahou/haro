@@ -47,8 +47,8 @@ const (
 	compareBatch = 60
 	knownRunes   = 20_000
 	maxKnown     = 1000
-	// askTimeout：一次最多等多久；attempts、retryDelay：没成的再试一次、中间等多久
-	askTimeout = 3 * time.Minute
+	// askTimeout：一次最多等多久（写满输出上限要两三分钟）；attempts、retryDelay：没成的再试一次、中间等多久
+	askTimeout = 5 * time.Minute
 	attempts   = 2
 	retryDelay = 3 * time.Second
 	// purgeEvery：多久清一次过期的草稿

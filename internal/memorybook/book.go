@@ -532,8 +532,11 @@ func (b *Book) Edit(ctx context.Context, person, id string, patch Patch) (Edited
 	var out Edited
 	if note > 0 {
 		if patch.Text != nil || patch.Carry != nil {
-			outcome, err := b.Notes.Rewrite(ctx, person, note, patch.Text, patch.Carry)
-			if err != nil {
+			var outcome memory.Outcome
+			if err := b.whilePicking(ctx, person, func() (err error) {
+				outcome, err = b.Notes.Rewrite(ctx, person, note, patch.Text, patch.Carry)
+				return err
+			}); err != nil {
 				return Edited{}, notFound(err)
 			}
 			out.NotCarried, out.Demoted = outcome.NotCarried, len(outcome.Demoted)
@@ -577,7 +580,10 @@ func (b *Book) Remove(ctx context.Context, person, id string) error {
 	case err != nil:
 		return err
 	case note > 0:
-		_, err = b.Notes.Forget(ctx, person, note)
+		err = b.whilePicking(ctx, person, func() error {
+			_, err := b.Notes.Forget(ctx, person, note)
+			return err
+		})
 	case b.Background == nil:
 		return ErrNotFound
 	default:

@@ -232,6 +232,36 @@ func chosen(list []notes.Note, combination Combination, used map[int]bool) (into
 	return members[0], members[1:], true
 }
 
+// whilePicking 做主人的一次改动：正请他挑着的时候（haro 合过、合不动了），去掉、改了一条，剩下的不用等 haro 再看一遍，还挤就接着请他挑。
+func (b *Book) whilePicking(ctx context.Context, person string, change func() error) error {
+	digest := func() (string, error) {
+		crowding, err := b.Notes.Crowding(ctx, person)
+		if err != nil || !crowded(crowding) {
+			return "", err
+		}
+		return digestOf(crowding.Mergeable), nil
+	}
+	before, err := digest()
+	if err != nil {
+		return err
+	}
+	seen, err := b.Notes.Tidied(ctx, person)
+	if err != nil {
+		return err
+	}
+	if err := change(); err != nil || before == "" || seen != before {
+		return err
+	}
+	after, err := digest()
+	if err == nil && after != "" {
+		err = b.Notes.SetTidied(ctx, person, after)
+	}
+	if err != nil { // 改动已经做了：只是要到明天 haro 看过以后才接着请他挑
+		b.Logger.Warn("记下剩下的几条看过了出错", "person", person, "err", err)
+	}
+	return nil
+}
+
 // attention 是要主人挑的：每次都带着的快放不下了，而 haro 已经合过、没有能合的、或者不该替他合；永远带着的快满了也是。放不下的在前，再是长的在前。
 func (b *Book) attention(ctx context.Context, person string) ([]Item, error) {
 	crowding, err := b.Notes.Crowding(ctx, person)
