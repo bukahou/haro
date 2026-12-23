@@ -1,6 +1,6 @@
 "use client";
 
-// 设置与关于：名字、默认货币（后端校验）、外观（这台浏览器自己的）、安静时段和要办的几点提醒（服务端定的，只看）、
+// 设置与关于：名字、默认货币（后端校验）、外观（这台浏览器自己的）、怎么找你（安静时段、每一类走哪条路）、
 // 版本（服务端、接口、网页）、登出。
 import { LogOut } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -12,7 +12,8 @@ import type { Me } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
 import { signOut } from "@/auth/logout";
 import { confirmDialog, showToast } from "@/components/overlay";
-import { Button, Card, Failure, Field, KV, KVRow, Loading, Page, Seg } from "@/components/ui";
+import { Button, Card, Failure, Field, KV, KVRow, Loading, Page, SecTitle, Seg } from "@/components/ui";
+import { OutreachSettingsSection } from "@/components/me/OutreachSettingsSection";
 import { useApi } from "@/lib/useApi";
 import { useAccount } from "@/stores/account";
 import { useClientConfig } from "@/stores/clientConfig";
@@ -90,19 +91,9 @@ export default function SettingsPage() {
         />
         <p className="cap mt-2.5">{t("settings.appearanceHint")}</p>
       </Card>
-      {config && (
-        <Card title={t("settings.quietHours")}>
-          <div className="num">{config.quiet_hours ? `${config.quiet_hours.label}（${config.quiet_hours.time_zone}）` : t("settings.quietHoursOff")}</div>
-          <p className="cap mt-1.5">{t(config.quiet_hours ? "settings.quietHoursHint" : "settings.quietHoursOffHint")}</p>
-        </Card>
-      )}
-      {config?.todos && (
-        <Card title={t("settings.todoNags")}>
-          <div>{config.todos.nag_note ?? t("settings.todoNagsOff")}</div>
-          {config.todos.nag_note && <p className="cap mt-1.5">{t("settings.todoNagsHint", { zone: config.todos.time_zone })}</p>}
-        </Card>
-      )}
-      <Card title={t("settings.about")}>
+      <OutreachSettingsSection />
+      <SecTitle>{t("settings.about")}</SecTitle>
+      <Card>
         <KV>
           <KVRow label={t("settings.serverVersion")}>
             <span className="num">{config?.server_version ?? "—"}</span>

@@ -5,11 +5,13 @@ import { after, beforeEach, test } from "node:test";
 import type { Change, ConfirmationCard, ReplyBlock, Turn } from "@/api/generated/model";
 
 import { openBrowser } from "../testing/browser.ts";
+import { outreachOf } from "../testing/outreach.ts";
 
 const browser = await openBrowser();
 const { useSession } = await import("../auth/session.ts");
 const { useChanges } = await import("./changes.ts");
 const { cardKey, mergeTurns, useChat } = await import("./chat.ts");
+const { useOutreach } = await import("./outreach.ts");
 after(() => browser.close());
 
 const said = "记一笔 500";
@@ -203,7 +205,7 @@ const open = (...held: Turn[]) => {
 
 test("改动的卡片：读记录、收事件流时都有，重复的事件不出两张；答完以后，前面说同一样东西的卡片也换成现在的样子", async () => {
   await open(turnOf(1, "记一条", [changeBlock("c1", "current")]));
-  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt"); // 要办的卡片、出处要另外写明才给
+  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt&blocks=outreach"); // 要办的卡片、出处要另外写明才给
   const before = useChanges.getState().touched;
   let duringStream: string[] = [];
   onMessage = (response) => {
@@ -215,7 +217,7 @@ test("改动的卡片：读记录、收事件流时都有，重复的事件不�
   await useChat.getState().send(conversationId, said);
   stop();
   assert.deepEqual(duringStream, ["tool", "change"]);
-  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt&blocks=thinking"]); // 流里另认「正在想」
+  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt&blocks=outreach&blocks=thinking"]); // 流里另认「正在想」
   assert.ok(useChanges.getState().touched > before); // 开着的日历、账目那几页据此重新读
   assert.equal(live(), null);
   assert.deepEqual(turns().map((turn) => turn.reply[0].change?.change_id), ["c1", "c2"]);
@@ -233,7 +235,7 @@ test("点了确认：那张卡片在往前翻出来的一页里，也重新取",
   const before = overviews;
   await useChat.getState().decide(conversationId, "act_1", true);
   await new Promise((resolve) => realSetTimeout(resolve, 20));
-  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt&blocks=thinking"], true]); // 「等你处理」少了一件
+  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt&blocks=outreach&blocks=thinking"], true]); // 「等你处理」少了一件
   assert.deepEqual(Object.keys(useChat.getState().decided).filter((key) => key.startsWith(conversationId)), [cardKey(conversationId, "act_1")]);
   assert.equal(shownCard()?.state, "confirmed");
   assert.equal(live(), null);
@@ -386,7 +388,7 @@ test("重新回答：服务端收下以后才拿掉原来的，新的慢慢出�
   stored = [newAnswer()];
   stream?.write({ type: "done", status: "completed", turn_changed: true });
   assert.deepEqual(await Promise.all([first, second]), [false, false]);
-  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt&blocks=thinking"]);
+  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=sources&blocks=receipt&blocks=outreach&blocks=thinking"]);
   assert.deepEqual([live(), replies()], [null, ["新的"]]);
 });
 
@@ -567,4 +569,39 @@ test("接着一个调查问：带上是哪个调查；没发出去、重发的�
   await useChat.getState().send(conversationId, said, { research: useChat.getState().threads[conversationId].following }); // 接着的调查也放回输入框上面
   await useChat.getState().send(conversationId, said);
   assert.deepEqual(bodies, [{ text: said, research_task_id: 7 }, { text: said, research_task_id: 7 }, { text: said }]);
+});
+
+// ---------- 从「找你的」点进来：翻到以前的一轮 ----------
+
+const state = () => useChat.getState().threads[conversationId];
+const seqs = () => turns().map((turn) => turn.seq);
+
+test("翻到以前的一轮：最新的一页里有的照平常；隔得远的只读那一段，不把中间的都读下来；重新读也还是那一段", async () => {
+  stored = Array.from({ length: 30 }, (_, index) => turnOf(index + 1, `第 ${index + 1} 句`));
+  await useChat.getState().openAt(conversationId, 29);
+  assert.deepEqual([seqs(), state().aside, asked.length], [[29, 30], false, 1]);
+  stored[3] = turnOf(4, "第 4 句", [{ type: "outreach", outreach: outreachOf("o4") }, { type: "text", text: "该吃药了" }]);
+  stored = stored.filter((turn) => turn.seq < 5 || turn.seq > 20); // 一页只有两轮：让第 4 轮落在那一页里
+  await useChat.getState().openAt(conversationId, 4);
+  assert.deepEqual([seqs(), state().aside, state().nextBefore], [[3, 4], true, 3]);
+  assert.equal(useOutreach.getState().known.o4.outreach.outreach_id, "o4"); // 「找你的」那一页看的是同一份
+  await useChat.getState().reread(conversationId);
+  await useChat.getState().loadOlder(conversationId);
+  assert.deepEqual([seqs(), state().aside], [[1, 2, 3, 4], true]);
+  await useChat.getState().load(conversationId);
+  assert.deepEqual([seqs(), state().aside], [[29, 30], false]);
+});
+
+test("停在以前的一段时说一句：先回到最新的，回答接在那里；要找的那一轮没有了，停在最新的", async () => {
+  stored = [1, 2, 3, 40, 41, 42].map((seq) => turnOf(seq, `第 ${seq} 句`));
+  await useChat.getState().openAt(conversationId, 3);
+  assert.deepEqual([seqs(), state().aside], [[2, 3], true]);
+  onMessage = (response) => {
+    stored.push(turnOf(43, said));
+    stream(response, [{ type: "text", text: "记好了" }, { type: "done", status: "completed" }]);
+  };
+  await useChat.getState().send(conversationId, said);
+  assert.deepEqual([seqs(), state().aside, live()], [[41, 42, 43], false, null]);
+  await useChat.getState().openAt(conversationId, 20);
+  assert.deepEqual([seqs(), state().aside], [[42, 43], false]);
 });

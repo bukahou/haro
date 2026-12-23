@@ -17,6 +17,7 @@ import { useAccount } from "./account";
 import { nextRead, useChanges, type StepTrouble } from "./changes";
 import { useConversations } from "./conversations";
 import { answerMark, applyEvent, revisionOf, type LiveBlock, type LiveRequest, type LiveTurn, type RevisionRequest } from "./liveTurn";
+import { useOutreach } from "./outreach";
 import { picturesOf, usePictures, whenUploaded } from "./pictures";
 import { useReceipts } from "./receipts";
 
@@ -36,6 +37,7 @@ export interface SendOptions {
 export interface ThreadState {
   turns: Turn[]; // 旧的在前
   nextBefore: number | null; // 再往前翻时带的 before；null = 到头了
+  aside: boolean; // 停在以前的一段（从「找你的」点进来的那一轮附近）：后面还有没读的，不接着读新的
   loaded: boolean;
   missing: boolean; // 这条对话不在了（删了 / 不是自己的）
   error: string | null;
@@ -47,7 +49,7 @@ export interface ThreadState {
   returned: ReturnedMessage | null;
 }
 
-const emptyThread: ThreadState = { turns: [], nextBefore: null, loaded: false, missing: false, error: null, loadingOlder: false, answering: false, live: null, following: null, nextTier: null, returned: null };
+const emptyThread: ThreadState = { turns: [], nextBefore: null, aside: false, loaded: false, missing: false, error: null, loadingOlder: false, answering: false, live: null, following: null, nextTier: null, returned: null };
 
 // 连接断了以后，隔多久看一次这一轮存好了没有、最多看多久（服务端照样会答完）
 const recoverEveryMillis = 5000;
@@ -57,6 +59,9 @@ const absentChecks = 2;
 
 // 起标题是后台做的，第一轮答完后过一会儿才有：答完时读一次列表，过一会儿再读一次
 const titleRecheckMillis = 8000;
+
+// 翻到以前的一轮时，后面再带几轮：看得出前后在说什么
+const turnsAfterGoal = 5;
 
 // 新读到的几轮并进手上的（旧的在前，同一轮以新读到的为准）；比手上最早的还早的不要，那些由往前翻接上。没有不一样的就原样交回，
 // 画面不重画、不滚动。
@@ -76,9 +81,12 @@ const changesIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap(
 
 const receiptsIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap((block) => (block.type === "receipt" && block.receipt ? [block.receipt] : [])));
 
-// 读到的几轮里，改动、小票现在的样子别的页也看：记进各自的 store
+const outreachIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap((block) => (block.type === "outreach" && block.outreach ? [block.outreach] : [])));
+
+// 读到的几轮里，改动、小票、haro 找你的消息现在的样子别的页也看：记进各自的 store
 function learnFrom(turns: Turn[], read: number) {
   useChanges.getState().learn(changesIn(turns), read);
+  useOutreach.getState().learn(outreachIn(turns), read);
   const cards = receiptsIn(turns);
   useReceipts.getState().learn(cards.flatMap((card) => card.receipt ?? []), read);
   for (const card of cards) if (!card.receipt) useReceipts.getState().forget(card.receipt_id, card.note);
@@ -108,6 +116,7 @@ interface ChatState {
   reopening: Record<string, true>; // 点了「再来一次」、还没有回答的操作
   cardTroubles: Record<string, StepTrouble>; // 「再来一次」没顺利做完的说明
   load: (conversationId: string) => Promise<void>;
+  openAt: (conversationId: string, seq: number) => Promise<void>;
   loadOlder: (conversationId: string) => Promise<void>;
   catchUp: (conversationId: string, fromSeq?: number) => Promise<void>;
   reread: (conversationId: string, seq?: number) => Promise<void>;
@@ -242,6 +251,7 @@ export const useChat = create<ChatState>((set, get) => {
     const previous = thread(conversationId).live;
     const kept = request.kind === "message" ? request.pictures : [];
     usePictures.getState().release(picturesIn(previous).filter((key) => !kept.includes(key)));
+    if (thread(conversationId).aside) await get().load(conversationId); // 停在以前的一段：先回到最新的，回答接在那里
     patch(conversationId, {
       returned: null,
       live: { request, blocks: [], thinking: null, turnId: null, answering: true, ending: null, failure: null, notSent: false, storedSeq: null,
@@ -333,13 +343,30 @@ export const useChat = create<ChatState>((set, get) => {
         const page = await listTurns(conversationId, { blocks });
         learnFrom(page.turns, read);
         taken.set(conversationId, Math.max(read, taken.get(conversationId) ?? 0));
-        patch(conversationId, { turns: page.turns, nextBefore: page.next_before, answering: page.answering ?? false, loaded: true, missing: false, error: null });
+        patch(conversationId, { turns: page.turns, nextBefore: page.next_before, aside: false, answering: page.answering ?? false, loaded: true, missing: false, error: null });
       } catch (failure) {
         if (problemOf(failure)?.code === "not_found") {
           patch(conversationId, { loaded: true, missing: true });
         } else {
           patch(conversationId, { loaded: true, error: problemMessage(failure) });
         }
+      }
+    },
+
+    // openAt 读到第 seq 轮：最新的一页里就有的照平常；隔得远的只读那一轮附近的一页，后面的等主人点「回到最新的」再读
+    openAt: async (conversationId, seq) => {
+      const has = () => thread(conversationId).turns.some((turn) => turn.seq === seq);
+      await (has() ? get().reread(conversationId) : get().load(conversationId));
+      if (has() || thread(conversationId).missing || thread(conversationId).error) return;
+      const read = nextRead();
+      try {
+        const page = await listTurns(conversationId, { before: seq + turnsAfterGoal + 1, blocks });
+        if (!page.turns.some((turn) => turn.seq === seq)) return;
+        learnFrom(page.turns, read);
+        taken.set(conversationId, Math.max(read, taken.get(conversationId) ?? 0));
+        patch(conversationId, { turns: page.turns, nextBefore: page.next_before, aside: true, answering: false, error: null });
+      } catch (failure) {
+        patch(conversationId, { error: problemMessage(failure) });
       }
     },
 
@@ -379,6 +406,7 @@ export const useChat = create<ChatState>((set, get) => {
           after = page.next_after ?? null;
         }
         take(conversationId, { turns: fresh, answering, next_before: null }, read);
+        patch(conversationId, { aside: false }); // 读到最新的了
       } catch (failure) {
         patch(conversationId, { error: problemMessage(failure) });
       }
@@ -388,9 +416,10 @@ export const useChat = create<ChatState>((set, get) => {
     reread: async (conversationId, seq) => {
       const current = thread(conversationId);
       if (!current.loaded || !current.turns.length) return get().load(conversationId);
+      const upTo = seq ?? (current.aside ? current.turns.at(-1)?.seq : undefined); // 停在以前的一段：重新读那一段
       const read = nextRead();
       try {
-        take(conversationId, await listTurns(conversationId, seq === undefined ? { blocks } : { before: seq + 1, blocks }), read);
+        take(conversationId, await listTurns(conversationId, upTo === undefined ? { blocks } : { before: upTo + 1, blocks }), read);
       } catch (failure) {
         patch(conversationId, { error: problemMessage(failure) });
       }

@@ -30,6 +30,13 @@ test("没有等着处理的时候不占一栏；正开着那一页、有一类�
   assert.deepEqual(drawn({ ...idle, pending: { total: 0, partial: true } }).at(-1), "pending");
 });
 
+test("haro 找过你、还没看的才有「找你的」：没看过的在红点上，没确认的另外数；都看过了就不占一栏", () => {
+  const found = (unseen: number, unconfirmed: number, pathname?: string) =>
+    sectionsOf({ ...busy, outreach: { unseen, unconfirmed } } as Overview, config, pathname ?? "/chat").filter((section) => section.key === "outreach").map(({ badge, unconfirmed: open }) => [badge, open]);
+  assert.deepEqual([found(3, 1), found(0, 1), found(0, 0), found(0, 0, "/outreach")], [[[3, 1]], [[0, 1]], [], [[0, 0]]]);
+  assert.equal(sectionsOf({ ...busy, outreach: { unseen: 1, unconfirmed: 0 } } as Overview, config, "/chat").at(-2)?.key, "pending"); // 挨着「等你处理」
+});
+
 test("服务端没开要办的就没有这一栏；还没读到时先留着；旧的服务端没有的几项当成没有", () => {
   assert.ok(!drawn(busy, { todos: null } as unknown as ClientConfig).includes("todos"));
   assert.deepEqual(drawn(null, null), ["calendar", "todos", "expenses", "me"]);

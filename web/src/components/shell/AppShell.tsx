@@ -1,6 +1,6 @@
 "use client";
 
-// 登录后的外壳。全站只有一条侧栏 —— 上面新对话、日历、要办的、记账、我的（有等着处理的时再加一栏「等你处理」），下面就是对话列表，
+// 登录后的外壳。全站只有一条侧栏 —— 上面新对话、日历、要办的、记账、我的（有等着处理的、haro 找过你还没看的时再加「等你处理」「找你的」），下面就是对话列表，
 // 左下角是自己的菜单（设置、管理员、登出）。
 // 宽屏：侧栏常驻，可以收成图标栏。窄屏（< 900px）：和 ChatGPT / Claude 的手机网页一样，侧栏平时藏着，
 // 页头左边的菜单按钮（MenuButton）把它从左边滑出来；点了里面的链接、点旁边、按 Esc 就收回去。
@@ -28,7 +28,7 @@ import { signOut } from "@/auth/logout";
 import { ConversationList } from "@/components/chat/ConversationList";
 import { OverlayHost, confirmDialog } from "@/components/overlay";
 import { PhotoHost } from "@/components/PhotoViewer";
-import { Avatar, Badge } from "@/components/ui";
+import { Avatar, Badge, Tag } from "@/components/ui";
 import { useRereading } from "@/lib/rereading";
 import { useWide } from "@/lib/useWide";
 import { overdueErasures, useAccount } from "@/stores/account";
@@ -167,7 +167,7 @@ function Sidebar() {
           }}
         />
         {sections.map((section) => (
-          <RailItem key={section.key} icon={section.icon} label={t(`tabs.${section.key}`)} href={section.href} on={meOn(section.href)} badge={section.badge} />
+          <RailItem key={section.key} icon={section.icon} label={t(`tabs.${section.key}`)} href={section.href} on={meOn(section.href)} badge={section.badge || section.unconfirmed} />
         ))}
         <button type="button" className="rail-me" onClick={() => setMenuOpen(true)} aria-label={t("shell.menu")}>
           <Avatar name={name} />
@@ -211,6 +211,7 @@ function Sidebar() {
         <Link key={section.key} className={clsx("nav-item", meOn(section.href) && "on")} href={section.href} aria-current={meOn(section.href) ? "page" : undefined}>
           <section.icon size={20} aria-hidden />
           {t(`tabs.${section.key}`)}
+          {!!section.unconfirmed && <Tag tone="danger">{t("outreach.unconfirmedCount", { count: section.unconfirmed })}</Tag>}
           <Badge count={section.badge} />
         </Link>
       ))}
@@ -275,7 +276,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refreshAccount, loadConversations]);
-  useRereading(refreshAccount); // 侧栏上「等你处理」的数：家里提出的、过了时间的，开着不动时也会变
+  useRereading(refreshAccount); // 侧栏上「等你处理」「找你的」的数：家里提出的、过了时间的，开着不动时也会变
   return (
     <>
       <Sidebar />

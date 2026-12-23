@@ -71,6 +71,8 @@ h1, h2, h3, h4, p { margin: 0; }
 .nav-item:hover { background: var(--fill); }
 .nav-item.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .nav-item .badge { margin-left: auto; }
+.nav-item .tag { margin-left: auto; font-weight: 400; }
+.nav-item .tag + .badge { margin-left: -4px; }
 .side .search { margin: 12px 2px 2px; flex: none; }
 .side .conv-items { padding: 0; min-height: 0; flex: 1; overflow-y: auto; }
 .side .conv { padding: 7px 10px; align-items: center; }
@@ -187,6 +189,8 @@ a.row:hover, button.row:hover { background: var(--fill); }
   height: 32px; padding: 0 12px; border-radius: 16px; border: 1.5px solid var(--line); background: var(--tile); font-size: 14px;
   display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; color: var(--ink); text-decoration: none;
 }
+.chip input { position: absolute; opacity: 0; pointer-events: none; } /* 单选的：看得见的是整个圆角框 */
+.chip:has(input:focus-visible) { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .chip.on { border-color: var(--accent-ink); color: var(--accent-ink); background: var(--accent-soft); }
 .seg { display: inline-flex; background: var(--fill); border-radius: 10px; padding: 2px; }
 .seg button { height: 32px; padding: 0 16px; border: 0; border-radius: 8px; background: none; cursor: pointer; font-size: 14px; }
@@ -415,6 +419,7 @@ label.match-option { cursor: pointer; }
   .chat { grid-template-columns: 1fr; }
   .msgs { padding: 16px 14px 10px; }
   .card-acts .btn.sm { height: 40px; padding: 0 16px; } /* 手指点得准 */
+  .route-choice .chip { height: 40px; border-radius: 20px; }
   .me-msg { max-width: 86%; }
   /* Markdown 表格：手机上每一行拆成一张卡片，格子前面写那一列的标题（data-th） */
   .ai-msg .table-scroll { overflow: visible; }
@@ -424,6 +429,14 @@ label.match-option { cursor: pointer; }
   .ai-msg table.cardify td { display: flex; justify-content: space-between; gap: 12px; border: 0; padding: 3px 0; text-align: right; }
   .ai-msg table.cardify td::before { content: attr(data-th); color: var(--muted); text-align: left; flex: none; max-width: 45%; }
 }
+
+/* haro 找你的：主对话里的一张卡片、「找你的」那一页的一条；从那一页点到对话里时，焦点落在它上面 */
+.outreach .said { white-space: pre-wrap; line-height: 1.7; }
+.outreach:focus { outline: none; }
+.msgs .outreach:focus { box-shadow: 0 0 0 2px var(--accent-ink); }
+.outreach-list { display: flex; flex-direction: column; gap: 10px; }
+.outreach-list .res-card { max-width: none; }
+.aside-bar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px; background: var(--bg); }
 
 /* ---------- 日历 ---------- */
 .cal-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }

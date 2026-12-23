@@ -9,7 +9,8 @@
     "todos": "要办的",
     "expenses": "记账",
     "me": "我的",
-    "pending": "等你处理"
+    "pending": "等你处理",
+    "outreach": "找你的"
   },
   "login": {
     "title": "登录 haro",
@@ -69,6 +70,7 @@
     "menu": {
       "spending": "花费",
       "pending": "等你处理",
+      "outreach": "找你的",
       "terminals": "终端",
       "profile": "主人资料",
       "home": "家的位置",
@@ -213,13 +215,16 @@
     "themeLight": "浅色",
     "themeDark": "深色",
     "appearanceHint": "只改这台浏览器。界面语言：中文",
-    "quietHours": "安静时段",
-    "quietHoursHint": "这段时间里，调查查完了不出声，等你下次说话再告诉你。日程和提醒照常响；要办的等过了这段时间再提醒。",
-    "quietHoursOff": "没设",
-    "quietHoursOffHint": "调查查完了，家里的终端马上出声告诉你。",
-    "todoNags": "要办的几点提醒",
-    "todoNagsOff": "不主动提醒",
-    "todoNagsHint": "家里的终端会说出来。几点是服务端定的，按家里的时间（{zone}）。"
+    "outreach": {
+      "title": "怎么找你",
+      "quietHours": "安静时段",
+      "from": "从",
+      "to": "到",
+      "zone": "按家里的时间（{zone}）",
+      "useDefault": "回到默认",
+      "defaultOption": "{label}（默认）",
+      "nags": "要办的几点催"
+    }
   },
   "admin": {
     "accounts": {
@@ -443,7 +448,9 @@
     "followFailed": "没读到要接着问的那个调查：{message}",
     "pictures": {
       "notAllSent": "有图片没传成：重试，或者去掉它再发。"
-    }
+    },
+    "toLatest": "回到最新的",
+    "asideNote": "这是以前的一段"
   },
   "changes": {
     "title": "最近的改动",
@@ -643,7 +650,8 @@
     "alertsLabel": "提醒",
     "substituteHoliday": "{name}（补休）",
     "readFailed": "没读到最新的，稍后再改",
-    "timeMissing": "填上开始和结束的时刻"
+    "timeMissing": "填上开始和结束的时刻",
+    "important": "要紧"
   },
   "todos": {
     "title": "要办的",
@@ -699,6 +707,30 @@
     "hint": "要你点头、核对的事都在这里，点一下就去处理。",
     "empty": "现在没有等你处理的事。",
     "notAllListed": "一共 {total} 件，这里先列了 {listed} 件；处理掉一些，后面的就会出来。"
+  },
+  "outreach": {
+    "title": "找你的",
+    "hint": "haro 提醒过你、催过你、告诉你查完了的，都留在这里。",
+    "entry": "提醒过你、催过你、查完了的都在这里",
+    "all": "全部",
+    "unseen": "没看过的",
+    "unconfirmed": "没确认",
+    "others": "其余的",
+    "unseenCount": "{count} 条没看过",
+    "unconfirmedCount": "没确认 {count}",
+    "new": "新的",
+    "acknowledge": "知道了",
+    "saidAgain": "{time} 又提醒了一遍",
+    "open": {
+      "event": "看日程",
+      "todos": "看要办的",
+      "research": "看调查"
+    },
+    "inChat": "在对话里看",
+    "older": "更早的",
+    "olderUnconfirmed": "更早的没确认的",
+    "empty": "haro 还没有找过你。",
+    "emptyUnseen": "都看过了。"
   },
   "expenses": {
     "title": "记账",
@@ -867,6 +899,7 @@
     "hint": "你自己接的外部服务，别的账号看不到。接好、开着的工具，打字时和认出是你的声音时，haro 都能用来帮你查。",
     "empty": "还没接任何服务。",
     "addTitle": "添加",
+    "counted": "已经接了 {count} 个，最多 {max} 个。",
     "connect": "接入",
     "added": "已添加",
     "notRegistered": "管理员还没在对方那里登记 haro，现在加不了。",
@@ -874,6 +907,8 @@
     "urlHint": "MCP 服务的 https 地址；要支持自动登记客户端",
     "connectedNow": "接好了：{name}",
     "connectedAt": "{time}接入",
+    "lastUsed": "上次用是{time}，用了「{tool}」",
+    "neverUsed": "还没有用过的记录",
     "reconnect": "重新接入",
     "remove": "断开",
     "removeTitle": "断开「{name}」？",
