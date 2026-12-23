@@ -14,6 +14,7 @@ import (
 	"github.com/bukahou/haro/internal/agents"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/config"
+	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/docstest"
 	"github.com/bukahou/haro/internal/money"
 	"github.com/bukahou/haro/internal/research"
@@ -56,7 +57,12 @@ func buildTestTooling(t *testing.T, adjust func(*config.ServerSettings), logger 
 	if err != nil {
 		t.Fatal(err)
 	}
-	deps := services{httpClient: &http.Client{}, modelHTTP: &http.Client{}, ledger: ledger, rates: money.SameCurrencyOnly{},
+	conversations, err := conversationstore.OpenSQLite(t.Context(), "") // 有它才有交小票的工具
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conversations.Close() })
+	deps := services{conversations: conversations, httpClient: &http.Client{}, modelHTTP: &http.Client{}, ledger: ledger, rates: money.SameCurrencyOnly{},
 		guard:   spending.NewGuard(ledger, spending.Limits{}, money.SameCurrencyOnly{}, logger),
 		pricing: spending.Pricing{Models: map[string]spending.TokenPrice{"base-model": {Free: true}, "hard-model": {Free: true}}}}
 	deps.hard = spending.NewHardTier(deps.guard, true)

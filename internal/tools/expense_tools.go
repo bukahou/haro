@@ -63,7 +63,7 @@ func ExpenseTools(book ExpenseBook, pictures ConversationPictures, cash ExpenseM
 	keys := strings.Join(expenses.BuiltinCategories, "、")
 	withReceipt := "拍了小票的不用这个：让主人在 App 里交小票。"
 	if pictures != nil {
-		withReceipt = "主人在对话里发了小票的图，不用这个，用 " + FileReceiptTool + "；他说要记一张小票、又没有发图时，请他在 App 里拍下来发。"
+		withReceipt = "主人在对话里发了小票的图，不用这个，用 " + FileReceiptTool + "；他说要记一张小票、又没有发图时，请他在 App 或网页的对话里发图，或者在记账页交。"
 	}
 	return func(server *mcp.Server) {
 		if pictures != nil {

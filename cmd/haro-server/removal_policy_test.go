@@ -144,7 +144,7 @@ func TestChangesAskOnlyAfterOutsideContent(t *testing.T) {
 			t.Errorf("%s：没看过别人写的内容，直接做：%v", name, err)
 		}
 	}
-	for _, name := range []string{tools.AddCalendarEventTool, tools.SetReminderTool, tools.AddExpenseTool, tools.RestoreMemoryTool, tools.RestoreReminderTool,
+	for _, name := range []string{tools.AddCalendarEventTool, tools.SetReminderTool, tools.AddExpenseTool, tools.FileReceiptTool, tools.RestoreMemoryTool, tools.RestoreReminderTool,
 		tools.AddTodoTool} {
 		if marked[name] {
 			t.Errorf("%s 不用问", name)

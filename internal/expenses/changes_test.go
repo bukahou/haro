@@ -29,11 +29,17 @@ type ledger struct {
 	now   time.Time
 }
 
-// brittleFiles 是存图的目录；stuck 时删不掉文件，beforeRemove 在每次删之前调用。
+// brittleFiles 是存图的目录；stuck 时删不掉文件，slow 是每次写多等多久，beforeRemove 在每次删之前调用。
 type brittleFiles struct {
 	*attachments.Files
 	stuck        bool
+	slow         time.Duration
 	beforeRemove func()
+}
+
+func (f *brittleFiles) Write(id string, data []byte) error {
+	time.Sleep(f.slow)
+	return f.Files.Write(id, data)
 }
 
 func (f *brittleFiles) Remove(id string) error {

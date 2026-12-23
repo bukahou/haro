@@ -103,11 +103,17 @@ func TestAccurateReceiptIsFiled(t *testing.T) {
 	}
 
 	must[changes.Change](t)(l.UndoChange(t.Context(), "主人", change.ID))
+	l.parser = fakeParser{unreadable: true} // 图没换，重新读却没读成
+	must[Receipt](t)(l.ReorderReceiptImages(t.Context(), "主人", receipt.ID, receipt.Images))
+	if waitParsed(t, l.Service, "主人", receipt.ID).Status != StatusFailed || must[changes.Change](t)(l.Change(t.Context(), "主人", change.ID)).Status.CanRedo {
+		t.Error("小票现在不是「解析好了」，那次入账找不回来")
+	}
+	l.parser = drafting{clearDraft()}
 	reordered := must[Receipt](t)(l.ReorderReceiptImages(t.Context(), "主人", receipt.ID, []string{receipt.Images[1], receipt.Images[0]}))
 	if reread := waitParsed(t, l.Service, "主人", reordered.ID); reread.Status != StatusReady {
 		t.Errorf("主人撤销过的，重新读了也不直接入账：%+v", reread)
 	}
-	if status := l.latest(t).Status; status.CanRedo {
+	if must[changes.Change](t)(l.Change(t.Context(), "主人", change.ID)).Status.CanRedo {
 		t.Error("小票又动过，那次入账找不回来了")
 	}
 	if _, err := l.RedoChange(t.Context(), "主人", change.ID); !errors.Is(err, changes.ErrChanged) {
@@ -186,8 +192,9 @@ func TestReceiptIsMergedIntoWhatWasSaid(t *testing.T) {
 		if l.look(t) != before || back.Status != StatusReady || !slices.Equal(back.Images, receipt.Images) || back.Merged {
 			t.Fatalf("拆开以后账目\n%s\n应为\n%s\n小票 %+v", l.look(t), before, back)
 		}
-		if removed := must[[]string](t)(l.store.expiredImages(t.Context(), l.now.Add(time.Hour))); len(removed) != 0 {
-			t.Errorf("还给小票的图不能算去掉了的：%v", removed)
+		var removed int
+		if err := l.store.db.QueryRow(`SELECT COUNT(*) FROM removed_images`).Scan(&removed); err != nil || removed != 0 {
+			t.Errorf("还给小票的图不能再记成从账目里去掉的：%d 张 %v", removed, err)
 		}
 		must[changes.Change](t)(l.RedoChange(t.Context(), "主人", change.ID))
 		if again := l.receiptNow(t, receipt.ID); l.look(t) != after || again.Status != StatusConfirmed || !again.Merged || len(again.Images) != 0 {
@@ -358,7 +365,7 @@ func TestNothingIsFiledBehindTheOwnersBack(t *testing.T) {
 	})
 }
 
-// 同样的图再交一次给原来那张，不另记；同时交两次也只有一张。没读成的重新读，入的账删掉了的才算新交的。
+// 同样的图再交一次给原来那张，不另记；同时交几次也只有一张。没读成的重新读，入的账删掉了的才算新交的。
 func TestSamePhotosAreHandedInOnce(t *testing.T) {
 	l, _ := filingLedger(t, clearDraft(), none)
 	photos := images(t, 2)
@@ -366,8 +373,10 @@ func TestSamePhotosAreHandedInOnce(t *testing.T) {
 		receipt Receipt
 		again   bool
 	}
-	results := make(chan outcome, 2)
-	for range 2 {
+	const hands = 8
+	l.files.slow = 5 * time.Millisecond // 存图的时候，后来的正好在看交没交过
+	results := make(chan outcome, hands)
+	for range hands {
 		go func() {
 			receipt, again, err := l.Upload(t.Context(), "主人", photos, Hint{})
 			if err != nil {
@@ -376,9 +385,20 @@ func TestSamePhotosAreHandedInOnce(t *testing.T) {
 			results <- outcome{receipt, again}
 		}()
 	}
-	one, two := <-results, <-results
-	if one.receipt.ID != two.receipt.ID || one.again == two.again {
-		t.Fatalf("同时交两次：%+v %+v", one, two)
+	one, taken := <-results, 0
+	for i, result := 1, one; ; i, result = i+1, <-results {
+		if !result.again {
+			taken++
+		}
+		if result.receipt.ID != one.receipt.ID {
+			t.Errorf("同时交几次，应是同一张：%s %s", result.receipt.ID, one.receipt.ID)
+		}
+		if i == hands {
+			break
+		}
+	}
+	if taken != 1 {
+		t.Fatalf("应只收下一次，收了 %d 次", taken)
 	}
 	filed := waitParsed(t, l.Service, "主人", one.receipt.ID)
 	swapped, again, err := l.Upload(t.Context(), "主人", [][]byte{photos[1], photos[0]}, Hint{})
