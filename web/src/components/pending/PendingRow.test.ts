@@ -29,6 +29,8 @@ test("每一类点了去能处理的那一页", () => {
     [{ screen: "fixed_cost", fixed_cost_id: "f1", due_on: "2026-12-25" }, "/expenses/fixed/f1"],
     [{ screen: "fixed_cost" }, undefined],
     [{ screen: "fixed_costs", hint_id: "h1" }, "/expenses/fixed"],
+    [{ screen: "mail", mail_id: "m/1" }, "/me/mails/m%2F1?from=pending"],
+    [{ screen: "mail" }, undefined],
     [{ screen: "conversation" }, undefined], // 没给编号：不知道去哪一条
     [{ screen: "receipt" }, undefined],
     [{ screen: "以后加的", receipt_id: "r1" }, undefined],

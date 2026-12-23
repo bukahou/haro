@@ -82,7 +82,8 @@
       "changes": "最近的改动",
       "research": "后台调查",
       "connectors": "连接器",
-      "watches": "盯着的"
+      "watches": "盯着的",
+      "mails": "发过的邮件"
     },
     "overview": {
       "online": "/ {total} 台在线",
@@ -130,7 +131,7 @@
       "near": "快到上限了",
       "reached": "到上限了，先用日常"
     },
-    "canRaise": "到上限后可以对 haro 说一声临时提高 {amount}",
+    "canRaise": "到上限后可以跟 haro 说要临时提高 {amount}，在「等你处理」里点了确认才算",
     "hardIncluded": "已经算在上面的合计里",
     "hardEstimated": "另有 {amount} 是估计的",
     "byPurpose": "按用途",
@@ -774,6 +775,92 @@
     "olderUnconfirmed": "更早的没确认的",
     "empty": "haro 还没有找过你。",
     "emptyUnseen": "都看过了。"
+  },
+  "mails": {
+    "title": "发过的邮件",
+    "hint": "haro 只起草，你看过、点了才发。一天最多发 {max} 封。",
+    "entry": "haro 起草、你点了才发的",
+    "waiting": "等你点发送",
+    "records": "发过的",
+    "empty": "还没有发过邮件。跟 haro 说要给谁写、写什么，它起草好了你再看。",
+    "emptyConnect": "用的是你自己的谷歌邮箱：先在「连接器」里接上，同意「发信」这一项。",
+    "toConnectors": "去连接器",
+    "older": "更早的",
+    "one": "邮件",
+    "gone": "这一封不在了：删掉了，或者没发出去的放久了。",
+    "cardLabel": "邮件「{subject}」",
+    "to": "收件人",
+    "cc": "抄送",
+    "subject": "标题",
+    "body": "正文",
+    "replyTo": "回的是",
+    "original": "原信",
+    "toMany": "{address} 等 {count} 人",
+    "send": "发给 {to}",
+    "final": "发出去就收不回来了",
+    "lookAbove": "上面标了要留意的，回去看一眼",
+    "edit": "改一下",
+    "discard": "不要了",
+    "retry": "再来一次",
+    "retryHint": "先回到等你点发送，不会直接发。",
+    "sendingLabel": "正在发",
+    "unsureLabel": "还不知道发出去没有",
+    "sending": "正在发给 {to}……",
+    "sendingHint": "最多等一分钟左右；关掉这一页也会发完。",
+    "clickedAt": "{time} 点的发送",
+    "seeSent": "在邮箱里看",
+    "checkMailbox": "去邮箱看",
+    "superseded": "有新的一版了",
+    "seeThis": "看这一版",
+    "more": "看全文",
+    "less": "收起",
+    "versions": {
+      "title": "改过的几版",
+      "previous": "上一版",
+      "next": "下一版",
+      "place": "第 {at} 版，共 {total} 版"
+    },
+    "addressAt": "{field} {at}",
+    "emptyAddress": "空的一行",
+    "removeAddress": "去掉 {address}",
+    "addTo": "加一个收件人",
+    "addCc": "加抄送",
+    "editHint": "存了是新的一版，还不会发，旧的能翻回去看。也可以直接跟 haro 说要怎么改。",
+    "saved": "存成新的一版了",
+    "elsewhere": {
+      "title": "这一封在别处改过了（{label}）。你动过的还在下面，没动过的已经换成新的。",
+      "field": "{field}在别处改成了：",
+      "none": "没有",
+      "keepMine": "接着改我的",
+      "useTheirs": "不要我的，看新的"
+    },
+    "closed": {
+      "title": "改到一半，这一封在别处处理过了：{state}。你改的没有存。",
+      "copy": "复制我写的正文",
+      "copied": "复制好了",
+      "copyFailed": "没复制成，请手动选中复制",
+      "dismiss": "知道了"
+    },
+    "remove": "删掉这条记录",
+    "removeTitle": "删掉这条记录？",
+    "removeBody": "这条记录里的收件人、标题、正文马上就没有，找不回来。邮箱里的那一封不动。",
+    "removeInTalk": "起草时的内容在「{title}」那条对话的记录里还有一份：要一起去掉，就删那条对话。",
+    "removeInVoice": "起草时的内容在「{title}」的记录里还有一份，不跟着删。",
+    "removed": "删掉了",
+    "inConversation": "在这条对话里写的",
+    "trouble": {
+      "unsure": {
+        "send": "连接断了，不知道发出去没有。连上以后自己会去看；看清楚之前不会再发一次。",
+        "edit": "连接断了，不知道改成没有。你写的还在，连上以后自己会去看。",
+        "other": "连接断了，不知道做成没有。连上以后自己会去看。"
+      },
+      "notDone": {
+        "send": "看过了：刚才那一下没有送到，还没有发。要发就再点一次。",
+        "edit": "看过了：刚才没有存成。你写的还在，再存一次。",
+        "other": "看过了：刚才没有做成，可以再点一次。"
+      },
+      "recheck": "现在就看看"
+    }
   },
   "watches": {
     "title": "盯着的",

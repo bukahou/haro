@@ -600,3 +600,29 @@ button.memory-main:hover .memory-text { color: var(--accent-ink); }
   .memory-row .btn.sm { height: 40px; }
   .draft-row > .seg button { height: 40px; }
 }
+
+/* ---------- 替你发的邮件 ---------- */
+.mail-card { overflow-wrap: anywhere; scroll-margin-top: 12px; }
+.mail-card.page { max-width: none; }
+.mail-card:focus { outline: none; }
+.mail-card:focus-visible { box-shadow: 0 0 0 2px var(--accent-ink); }
+.mail-recipients { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mail-mark { display: flex; align-items: flex-start; gap: 6px; width: fit-content; max-width: 100%; margin-top: 4px; padding: 3px 8px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); font-size: 13px; }
+.mail-mark.d { background: var(--danger-soft); color: var(--danger); }
+.mail-mark svg { flex: none; margin-top: 3px; }
+.mail-body { padding: 12px 14px; border-radius: 10px; background: var(--fill); }
+.mail-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.mail-text.folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+/* 写着完整的地址：长了换行，不截掉 */
+.btn.mail-send { height: auto; min-height: 34px; padding: 6px 14px; white-space: normal; text-align: left; overflow-wrap: anywhere; max-width: 100%; }
+.mail-send svg { flex: none; }
+.mail-look { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; color: var(--warn); }
+.mail-form { display: flex; flex-direction: column; gap: 14px; }
+.mail-form textarea.input { min-height: 220px; }
+.mail-addresses { border: 0; margin: 0; padding: 0; min-width: 0; }
+.mail-address { display: flex; align-items: center; gap: 4px; }
+.mail-address .input { flex: 1; min-width: 0; }
+@media (max-width: 899px) {
+  .card-acts .btn.mail-send { flex: 1 1 100%; height: auto; min-height: 44px; }
+  .mail-card .pager { margin-left: -10px; }
+}

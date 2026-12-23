@@ -16,7 +16,8 @@ import { without } from "@/lib/without";
 import { useAccount } from "./account";
 import { nextRead, useChanges, type StepTrouble } from "./changes";
 import { useConversations } from "./conversations";
-import { answerMark, applyEvent, revisionOf, type LiveBlock, type LiveRequest, type LiveTurn, type RevisionRequest } from "./liveTurn";
+import { answerMark, applyEvent, revisionOf, supersede, type LiveBlock, type LiveRequest, type LiveTurn, type RevisionRequest } from "./liveTurn";
+import { useMails } from "./mails";
 import { useOutreach } from "./outreach";
 import { picturesOf, usePictures, whenUploaded } from "./pictures";
 import { useReceipts } from "./receipts";
@@ -83,10 +84,17 @@ const receiptsIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap
 
 const outreachIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap((block) => (block.type === "outreach" && block.outreach ? [block.outreach] : [])));
 
-// 读到的几轮里，改动、小票、haro 找你的消息现在的样子别的页也看：记进各自的 store
+const mailsIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap((block) => (block.type === "mail" && block.mail ? [block.mail] : [])));
+
+// 这几轮里还等着点发送的邮件：haro 可能刚改了、按他说的不要了，别处也可能点了，要连前面几轮一起重新读
+const waitingMails = (turns: Turn[]) => mailsIn(turns).filter((mail) => mail.can_send && (useMails.getState().known[mail.mail_id]?.mail.can_send ?? true));
+export const hasWaitingMail = (turns: Turn[]) => waitingMails(turns).length > 0;
+
+// 读到的几轮里，改动、小票、haro 找你的消息、起草的邮件现在的样子别的页也看：记进各自的 store
 function learnFrom(turns: Turn[], read: number) {
   useChanges.getState().learn(changesIn(turns), read);
   useOutreach.getState().learn(outreachIn(turns), read);
+  useMails.getState().learn(mailsIn(turns), read);
   const cards = receiptsIn(turns);
   useReceipts.getState().learn(cards.flatMap((card) => card.receipt ?? []), read);
   for (const card of cards) if (!card.receipt) useReceipts.getState().forget(card.receipt_id, card.note);
@@ -167,6 +175,14 @@ export const useChat = create<ChatState>((set, get) => {
     if (live?.failure && live.storedSeq !== null && revision && answerMark(turnAt(conversationId, revision.seq)) !== live.replaces) patch(conversationId, { live: null });
   };
 
+  // rereadCards 重新读最近的一页；等着点发送的邮件不在那一页里的，单独取
+  const rereadCards = async (conversationId: string) => {
+    const since = nextRead();
+    await get().reread(conversationId);
+    const missed = waitingMails(thread(conversationId).turns).filter((mail) => (useMails.getState().known[mail.mail_id]?.read ?? 0) < since);
+    await Promise.all(missed.map((mail) => useMails.getState().read(mail.mail_id)));
+  };
+
   // settleRevision 是换回答的 settle：重新读那一轮，知道换没换就收尾，返回知道了没有
   const settleRevision = async (conversationId: string, request: RevisionRequest) => {
     await get().catchUp(conversationId, request.seq);
@@ -176,7 +192,7 @@ export const useChat = create<ChatState>((set, get) => {
     const turn = turnAt(conversationId, request.seq);
     const changed = answerMark(turn) !== live.replaces;
     if (live.failure?.kind === "unsure" && !changed) return false; // 可能还没收到
-    if (turn && changesIn([turn]).length) await get().reread(conversationId);
+    if (turn && (changesIn([turn]).length || hasWaitingMail(thread(conversationId).turns))) await rereadCards(conversationId);
     if (thread(conversationId).live !== live) return true;
     const failure = live.failure?.kind === "cut" && !changed ? ({ kind: "kept" } as const) : live.failure;
     const explain = failure?.kind === "problem" || failure?.kind === "kept";
@@ -198,9 +214,9 @@ export const useChat = create<ChatState>((set, get) => {
       patch(conversationId, { live: null });
     }
     usePictures.getState().release(picturesIn(live)); // 图也看记录里的了
-    // 这一轮改了东西、点了卡片、说了「刚才那段别记」：前面几轮里说同一样东西的卡片、标没标没记也变了，一起重新读。先换上记录再读，不然这一轮会摆两份
+    // 这一轮改了东西、改了邮件、点了卡片、说了「刚才那段别记」：前面几轮里说同一样东西的卡片、标没标没记也变了，一起重新读。先换上记录再读，不然这一轮会摆两份
     if (request.kind === "decision") await get().rereadCard(conversationId, request.actionId);
-    if (changesIn([stored]).length || stored.remembering?.remember === false) await get().reread(conversationId);
+    if (changesIn([stored]).length || hasWaitingMail(thread(conversationId).turns) || stored.remembering?.remember === false) await rereadCards(conversationId);
     return true;
   };
 
@@ -281,6 +297,17 @@ export const useChat = create<ChatState>((set, get) => {
             useChanges.getState().announce();
           }
           if (event.type === "receipt" && event.receipt?.receipt) useReceipts.getState().learn([event.receipt.receipt], nextRead());
+          if (event.type === "mail" && event.mail) { // 旧的几版在前面几轮里
+            const mail = event.mail;
+            useMails.getState().learn([mail], nextRead());
+            patch(conversationId, {
+              turns: thread(conversationId).turns.map((turn) => {
+                const reply = supersede(turn.reply, mail);
+                return reply === turn.reply ? turn : { ...turn, reply };
+              }),
+            });
+            void useAccount.getState().refresh();
+          }
           if (event.type === "confirmation") void useAccount.getState().refresh(); // 「等你处理」多了一件
       }
     };
