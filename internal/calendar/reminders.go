@@ -242,7 +242,7 @@ func (d ReminderDesk) Restore(ctx context.Context, person string, id int64) (rem
 		return reminders.Reminder{}, reminders.ErrNotFound
 	}
 	event, err := d.Calendar.store.get(ctx, reminder.EventID)
-	if errors.Is(err, ErrNotFound) || (err == nil && (event.Person != person || (event.DeletedAt != nil && event.Origin != OriginReminder))) {
+	if errors.Is(err, ErrNotFound) || (err == nil && (event.Person != person || d.Calendar.expired(event) || (event.DeletedAt != nil && event.Origin != OriginReminder))) {
 		return reminders.Reminder{}, errors.New("这个提醒的日程已经删了，不能恢复：要的话重新定一个")
 	}
 	if err != nil {

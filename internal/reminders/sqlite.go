@@ -114,6 +114,18 @@ func (s *SQLiteStore) ForEvent(ctx context.Context, eventID string) ([]Reminder,
 	return s.query(ctx, `SELECT `+columns+` FROM reminders WHERE event_id = ? AND cancelled_at IS NULL ORDER BY lead_seconds DESC, id`, eventID)
 }
 
+// Forget 实现 Store。
+func (s *SQLiteStore) Forget(ctx context.Context, eventIDs []string, before time.Time) error {
+	ids, err := json.Marshal(eventIDs)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM reminders WHERE event_id IN (SELECT value FROM json_each(?)) OR event_id IS NULL AND cancelled_at <= ?`, string(ids), before.Unix()); err != nil {
+		return fmt.Errorf("彻底删提醒: %w", err)
+	}
+	return nil
+}
+
 // Armed 是所有人挂在日程上、还会到点（或到了点还没说）的提醒。
 func (s *SQLiteStore) Armed(ctx context.Context) ([]Reminder, error) {
 	return s.query(ctx, `SELECT `+columns+` FROM reminders WHERE event_id IS NOT NULL AND cancelled_at IS NULL AND next_at IS NOT NULL ORDER BY id`)

@@ -171,20 +171,27 @@ func (s eventSubject) Current(ctx context.Context, tx *sql.Tx, id string) (*even
 	return stateOf(event), nil
 }
 
-// Check：语音定的提醒写回去以后不会再响的（时间过了），不能写：主人会以为到点还响。别的日程过去了也照样能恢复、改回去。
-func (s eventSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *eventState) (time.Time, error) {
+// Check：删掉到期了的写不回去，没到期的最晚留到什么时候；语音定的提醒写回去以后不会再响的（时间过了），不能写：主人会以为到点还响。
+// 别的日程过去了也照样能恢复、改回去。
+func (s eventSubject) Check(ctx context.Context, tx *sql.Tx, id string, target *eventState) (until time.Time, err error) {
 	event, err := getEvent(ctx, tx, id)
 	switch {
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, ErrNotFound), err == nil && target != nil && s.service.expired(event):
 		return time.Time{}, changes.ErrExpired
-	case err != nil || target == nil || event.Origin != OriginReminder:
+	case err != nil || target == nil:
 		return time.Time{}, err
+	}
+	if event.DeletedAt != nil && s.service.keep > 0 {
+		until = event.DeletedAt.Add(s.service.keep)
+	}
+	if event.Origin != OriginReminder {
+		return until, nil
 	}
 	rings, err := s.service.ringsAgain(target.applyTo(event))
 	if err == nil && !rings {
 		err = changes.ErrPast
 	}
-	return time.Time{}, err
+	return until, err
 }
 
 func (s eventSubject) Write(ctx context.Context, tx *sql.Tx, id string, target *eventState) error {

@@ -30,6 +30,7 @@ type Scheduler interface {
 	EventReminders(ctx context.Context, eventID string) ([]reminders.Reminder, error)
 	Armed(ctx context.Context) ([]reminders.Reminder, error)
 	RearmLater(eventID string)
+	Forget(ctx context.Context, eventIDs []string, before time.Time) error
 }
 
 // Phrases 给出到点说的固定的话（brain.Phrases.Say）。
@@ -47,6 +48,7 @@ type Service struct {
 	logger    *slog.Logger
 	log       *changes.Log // 改动记录，和日程在同一个库
 	changed   func(eventID string)
+	keep      time.Duration // 见 Options.KeepDeleted
 
 	// changing：改、删都是先读、改好再整条写回，一个接一个来，免得同时改的盖掉对方
 	changing sync.Mutex
@@ -61,6 +63,8 @@ type Options struct {
 	Location  *time.Location // 重复规则里的钟点、全天的日程按哪个时区；nil = time.Local
 	Now       func() time.Time
 	Logger    *slog.Logger
+	// KeepDeleted：删掉的日程留多久再彻底删（Purge 的调用方按它算），这期间能找回；零值 = 一直留着
+	KeepDeleted time.Duration
 	// Changed 在一条日程存下改动（新建、改、删、撤销、恢复）以后调用，不能阻塞；nil = 没人要知道
 	Changed func(eventID string)
 }
@@ -72,7 +76,7 @@ func NewService(store *Store, opts Options) *Service {
 		now = time.Now
 	}
 	s := &Service{store: store, scheduler: opts.Scheduler, say: opts.Phrases, defaults: opts.Defaults, limits: opts.Conflicts,
-		location: cmp.Or(opts.Location, time.Local), now: now, changed: opts.Changed, logger: opts.Logger.With("component", "calendar")}
+		location: cmp.Or(opts.Location, time.Local), now: now, changed: opts.Changed, keep: opts.KeepDeleted, logger: opts.Logger.With("component", "calendar")}
 	s.log = changes.NewLog(store.db, now, changeKinds, changes.Register(eventItem, changes.Subject[eventState](eventSubject{s})))
 	return s
 }
@@ -837,6 +841,31 @@ func randomID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(buf), nil
+}
+
+// Purge 彻底删掉 before 或更早删的日程（系统日历同步进来的也是）、它们在终端的提醒、改动记录里存着的内容；找不回来。返回删了几条。
+// 先删提醒再删日程：中间断了，下次还找得到是哪几条。
+func (s *Service) Purge(ctx context.Context, before time.Time) (int, error) {
+	s.changing.Lock() // 和撤销、恢复提醒排开
+	defer s.changing.Unlock()
+	due, err := s.store.deletedBefore(ctx, before)
+	if err != nil {
+		return 0, err
+	}
+	if s.scheduler != nil {
+		if err := s.scheduler.Forget(ctx, due, before); err != nil {
+			return 0, err
+		}
+	}
+	if len(due) == 0 {
+		return 0, nil
+	}
+	return len(due), s.store.purge(ctx, before, due)
+}
+
+// expired 判断一条删掉的日程到期没有（还没清到的也不给找回）。
+func (s *Service) expired(event Event) bool {
+	return event.DeletedAt != nil && s.keep > 0 && !event.DeletedAt.Add(s.keep).After(s.now())
 }
 
 // ErasePerson 删掉这个人的全部日程和同步记录（彻底删账号时用；终端那边的提醒由提醒的调度自己删）。
