@@ -197,6 +197,29 @@ func TestSilenceFollowsTheQuietHoursRules(t *testing.T) {
 	}
 }
 
+// 简报点不点得开只看是不是今天的那一份（家里的时区）：过了零点，前一天的就打不开了；别的消息不给是哪一份。
+func TestOnlyTodaysBriefingOpens(t *testing.T) {
+	home := time.FixedZone("家里", 9*60*60)
+	lastMinute := time.Date(2026, 12, 23, 23, 59, 0, 0, home)
+	evening, morning := *outreach.BriefingMessage(lastMinute, outreach.EditionEvening), *outreach.BriefingMessage(lastMinute, outreach.EditionMorning)
+	for name, c := range map[string]struct {
+		message brain.Outreach
+		now     time.Time
+		want    outreach.Edition
+	}{
+		"当天的":          {evening, lastMinute, outreach.EditionEvening},
+		"当天早上的":        {morning, lastMinute, outreach.EditionMorning},
+		"过了零点":         {evening, lastMinute.Add(time.Minute), ""},
+		"昨天的":          {morning, lastMinute.AddDate(0, 0, 1), ""},
+		"简报里的一行（没有编号）": {brain.Outreach{Target: evening.Target}, lastMinute, ""},
+		"别的消息":         {*outreach.TodoMessage(lastMinute), lastMinute, ""},
+	} {
+		if got := outreach.OpenableEdition(c.message, c.now); got != c.want {
+			t.Errorf("%s：%q，应是 %q", name, got, c.want)
+		}
+	}
+}
+
 // 简报的时间、开关：没定过的跟着默认；只写几点也算打开；关掉再打开还是原来的几点；能定的范围；没有的一份退回。
 func TestBriefingSchedule(t *testing.T) {
 	settings, err := outreach.OpenSettings(t.Context(), &memoryStore{}, func(string) (string, bool) { return "a1", true }, night, nil)

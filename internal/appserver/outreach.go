@@ -44,7 +44,7 @@ const blockOutreach = "outreach"
 // outreachOf 是给 App 的一条「haro 找你」。
 func (s *Server) outreachOf(language string, message conversationstore.OutreachMessage) appapi.Outreach {
 	out := appapi.Outreach{OutreachId: message.ID, Kind: message.Kind, KindLabel: s.texts.say(language, "outreach.kind."+message.Kind, nil),
-		Seen: message.Seen(), At: message.At, Target: outreachTargetOf(message.Target)}
+		Seen: message.Seen(), At: message.At, Target: outreachTargetOf(message.Outreach, time.Now())}
 	if message.Important {
 		out.Important, out.CanAcknowledge = true, !message.Answer.Acknowledged()
 		out.Answer = new(answerOf(message.Answer))
@@ -54,8 +54,9 @@ func (s *Server) outreachOf(language string, message conversationstore.OutreachM
 	return out
 }
 
-// outreachTargetOf 是给 App 的「点开去哪」。
-func outreachTargetOf(target brain.OutreachTarget) appapi.OutreachTarget {
+// outreachTargetOf 是给 App 的「点开去哪」，主对话、清单、简报里的每一行都用它。以前某一天的简报打不开了，不给是哪一份。
+func outreachTargetOf(message brain.Outreach, now time.Time) appapi.OutreachTarget {
+	target := message.Target
 	out := appapi.OutreachTarget{Screen: target.Screen}
 	number := func() *int64 {
 		id, err := strconv.ParseInt(target.ID, 10, 64)
@@ -72,7 +73,7 @@ func outreachTargetOf(target brain.OutreachTarget) appapi.OutreachTarget {
 	case outreach.ScreenResearchTask:
 		out.ResearchTaskId = number()
 	case outreach.ScreenBriefing:
-		out.BriefingEdition = optional(target.ID)
+		out.BriefingEdition = optional(string(outreach.OpenableEdition(message, now.Local())))
 	}
 	return out
 }
@@ -326,7 +327,7 @@ func (s *Server) outreachSettings(ctx context.Context, accountID string, view ou
 			edition := string(briefing.Edition)
 			out.Briefings = append(out.Briefings, appapi.BriefingSetting{Edition: edition, Label: s.opts.Phrases.Say(language, brain.PhraseBriefingTitle+edition, nil),
 				Note: s.texts.say(language, "briefing.note."+edition, nil), Enabled: briefing.Enabled, Time: clockText(briefing.At), DefaultTime: clockText(briefing.Default),
-				Earliest: clockText(briefing.Earliest), Latest: clockText(briefing.Latest), IsDefault: briefing.IsDefault})
+				Earliest: clockText(briefing.Earliest), Latest: clockText(briefing.Latest), IsDefault: briefing.IsDefault, PhoneAlert: s.phoneAlertOf(language, briefing)})
 		}
 	}
 	options := make([]appapi.OutreachRouteOption, 0, len(outreach.Routes))
@@ -341,6 +342,15 @@ func (s *Server) outreachSettings(ctx context.Context, accountID string, view ou
 		_, out.TodoNagNote = s.nagTimes(language, s.opts.OutreachSettings.HoursOf(accountID))
 	}
 	return out
+}
+
+// phoneAlertOf 是手机到点弹的那一条；不弹的是 nil。
+func (s *Server) phoneAlertOf(language string, briefing outreach.BriefingView) *appapi.BriefingPhoneAlert {
+	if !briefing.OnPhone {
+		return nil
+	}
+	edition := string(briefing.Edition)
+	return &appapi.BriefingPhoneAlert{Title: s.texts.say(language, "briefing.phone_title."+edition, nil), Body: s.texts.say(language, "briefing.phone_body."+edition, nil)}
 }
 
 // quietForChoices 是要临时安静时给他选的几个「多久」。定值

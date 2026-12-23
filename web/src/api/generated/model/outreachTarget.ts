@@ -48,6 +48,6 @@ export interface OutreachTarget {
   todo_id: number | null;
   /** @nullable */
   research_task_id: number | null;
-  /** 哪一份简报（0.34.0） */
+  /** 哪一份简报（0.34.0）。只有今天的（家里的时区）才有：以前某一天的打不开了，是 null，只有主对话里的文字 */
   briefing_edition: BriefingEdition | null;
 }

@@ -112,6 +112,44 @@ func TestOutreachMessages(t *testing.T) {
 	}
 }
 
+// 主对话、清单里的简报：只有今天的写明是哪一份，以前某一天的是 null（打不开），screen 照旧。
+func TestOldBriefingsDoNotOpen(t *testing.T) {
+	f := newChatFixture(t)
+	now := time.Now()
+	turn := func(seq int, at time.Time, edition outreach.Edition) brain.ConversationTurn {
+		return brain.ConversationTurn{Seq: seq, At: at, Outreach: outreach.BriefingMessage(at, edition), Ending: brain.EndingCompleted,
+			Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "附注", Synthetic: true}, {Role: brain.RoleAssistant, Text: "简报"}}}
+	}
+	turns := []brain.ConversationTurn{turn(1, now.AddDate(0, 0, -1), outreach.EditionMorning), turn(2, now.AddDate(0, 0, -1), outreach.EditionEvening), turn(3, now, outreach.EditionMorning)}
+	if err := f.conversations.SaveConversation(brain.ConversationRecord{Person: "主人", History: turns, TurnCount: len(turns), UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	const want = "1 briefing <nil>|2 briefing <nil>|3 briefing morning"
+	get := func(path string) map[string]any {
+		_, body := f.call(t, "GET", path, f.adminKey.AccessToken, "")
+		return body
+	}
+	opens := func(seq any, shown any) string {
+		target := shown.(map[string]any)["target"].(map[string]any)
+		return fmt.Sprintf("%v %v %v", seq, target["screen"], target["briefing_edition"])
+	}
+	var inChat, listed []string
+	for _, turn := range get("/api/v1/conversations/voice/turns?blocks=outreach")["turns"].([]any) {
+		turn := turn.(map[string]any)
+		inChat = append(inChat, opens(turn["seq"], turn["reply"].([]any)[0].(map[string]any)["outreach"]))
+	}
+	for _, item := range get("/api/v1/outreach")["items"].([]any) {
+		item := item.(map[string]any)
+		listed = append([]string{opens(item["seq"], item["outreach"])}, listed...)
+	}
+	if got := strings.Join(inChat, "|"); got != want {
+		t.Errorf("主对话：%s", got)
+	}
+	if got := strings.Join(listed, "|"); got != want {
+		t.Errorf("清单：%s", got)
+	}
+}
+
 // 怎么找他：名字、可选项、默认都由服务端给；只改交来的几项；写错的指到那一项；两个账号互不影响；要办的几点催跟着安静时段变，
 // client-config 里的照旧是服务端的默认。
 func TestOutreachSettings(t *testing.T) {
@@ -419,12 +457,37 @@ func TestQuietForAWhileAndBriefingSettings(t *testing.T) {
 		morning["default_time"] != "07:00" || morning["earliest"] != "04:00" || morning["latest"] != "11:30" || morning["is_default"] != true {
 		t.Errorf("早上那份：%v", morning)
 	}
+	alertsOf := func(body map[string]any) string {
+		var out []any
+		for _, briefing := range body["briefings"].([]any) {
+			out = append(out, briefing.(map[string]any)["phone_alert"])
+		}
+		return mustJSON(out)
+	}
+	alerts := map[string]string{} // 手机弹的那一条：早上那份才有，每种语言各有各的字
+	for _, language := range []string{"zh", "ja", "en"} {
+		_, body := f.call(t, "GET", "/api/v1/me/outreach-settings", owner, "", "Accept-Language", language)
+		alerts[alertsOf(body)] = language
+		if alert, ok := body["briefings"].([]any)[0].(map[string]any)["phone_alert"].(map[string]any); !ok || alert["title"] == "" || alert["body"] == "" {
+			t.Errorf("%s 手机弹的那一条：%v", language, alert)
+		}
+	}
+	if len(alerts) != 3 || !strings.HasSuffix(alertsOf(body), `},null]`) {
+		t.Errorf("手机弹的那一条：%v", alerts)
+	}
 	until := time.Now().Add(90 * time.Minute).UTC().Truncate(time.Second)
 	status, body = call("PATCH", `{"quiet_until":"`+until.Format(time.RFC3339)+`","briefings":[{"edition":"morning","time":"06:30"},{"edition":"evening","enabled":false}]}`)
 	briefings := body["briefings"].([]any)
 	if status != 200 || body["quiet_until"] != until.Format(time.RFC3339) || !strings.Contains(body["quiet_until_label"].(string), "提醒照响") || briefings[0].(map[string]any)["time"] != "06:30" ||
 		briefings[1].(map[string]any)["enabled"] != false || briefings[1].(map[string]any)["time"] != "21:00" || body["quiet_hours"].(map[string]any)["is_default"] != true {
 		t.Errorf("改了以后：%d %v", status, body)
+	}
+	_, body = call("PATCH", `{"kinds":[{"kind":"briefing","route":"speak"}]}`) // 走哪条路只管家里
+	if shown := alertsOf(body); shown == "[null,null]" {
+		t.Errorf("改了走哪条路，手机照弹：%s", shown)
+	}
+	if _, body = call("PATCH", `{"briefings":[{"edition":"morning","enabled":false}]}`); alertsOf(body) != "[null,null]" {
+		t.Errorf("关掉早上那份，手机不弹：%s", alertsOf(body))
 	}
 	if status, body = call("PATCH", `{"end_quiet":true,"briefings":[{"edition":"evening","use_default":true}]}`); status != 200 || body["quiet_until"] != nil ||
 		body["briefings"].([]any)[1].(map[string]any)["is_default"] != true {

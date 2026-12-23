@@ -40,6 +40,7 @@ export * from './blocksParameter';
 export * from './briefing';
 export * from './briefingEdition';
 export * from './briefingLine';
+export * from './briefingPhoneAlert';
 export * from './briefingSection';
 export * from './briefingSetting';
 export * from './briefingUpdate';

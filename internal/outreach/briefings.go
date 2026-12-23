@@ -26,11 +26,12 @@ type editionRule struct {
 	usual            time.Duration // 没定过时几点。来历：用户 2026-12-22「都同意」（07:00、21:00）
 	earliest, latest time.Duration // 能定在什么时候之间（都含）
 	expires          time.Duration // 那时没出成的（服务端停着），到这时还没出就不出了
+	onPhone          bool          // 手机到点弹一条（来历：D41，早上的弹，晚上的只放 App）；和家里走哪条路无关
 }
 
 // editionRules 照给主人看的顺序。早上的只能定在中午以前：说的是今天，过了中午就没用了；晚上的说的是明天，下午三点以后才定得准。
 var editionRules = []editionRule{
-	{edition: EditionMorning, usual: 7 * time.Hour, earliest: 4 * time.Hour, latest: 11*time.Hour + 30*time.Minute, expires: 12 * time.Hour},
+	{edition: EditionMorning, usual: 7 * time.Hour, earliest: 4 * time.Hour, latest: 11*time.Hour + 30*time.Minute, expires: 12 * time.Hour, onPhone: true},
 	{edition: EditionEvening, usual: 21 * time.Hour, earliest: 15 * time.Hour, latest: 23*time.Hour + 30*time.Minute, expires: 24 * time.Hour},
 }
 
@@ -64,6 +65,7 @@ type BriefingView struct {
 	At, Default      time.Duration // 从 0 点起多久；关着时 At 是再打开会用的
 	Earliest, Latest time.Duration
 	IsDefault        bool
+	OnPhone          bool // 手机到点弹一条；关着的不弹
 }
 
 // BriefingChange 改一份简报：UseDefault 回到默认，不和别的一起写；只写了几点也算打开。
@@ -78,6 +80,7 @@ func briefingView(rule editionRule, saved map[string]accounts.BriefingSchedule) 
 	if schedule, ok := saved[string(rule.edition)]; ok {
 		view.Enabled, view.At, view.IsDefault = !schedule.Off, time.Duration(schedule.Minutes)*time.Minute, false
 	}
+	view.OnPhone = rule.onPhone && view.Enabled
 	return view
 }
 
@@ -131,6 +134,14 @@ func clockOf(since time.Duration) string {
 func BriefingMessage(day time.Time, edition Edition) *brain.Outreach {
 	return &brain.Outreach{ID: "briefing-" + day.Format(time.DateOnly) + "-" + string(edition), Kind: string(KindBriefing),
 		Target: brain.OutreachTarget{Screen: ScreenBriefing, ID: string(edition)}}
+}
+
+// OpenableEdition 是点开这一条能看到哪一份：简报只取得到今天的，以前某一天的、不是简报的是空的。now 用家里的时区。
+func OpenableEdition(message brain.Outreach, now time.Time) Edition {
+	if edition := Edition(message.Target.ID); message.Target.Screen == ScreenBriefing && message.ID == BriefingMessage(now, edition).ID {
+		return edition
+	}
+	return ""
 }
 
 // 临时安静。

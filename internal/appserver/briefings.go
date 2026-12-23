@@ -8,6 +8,7 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/briefing"
 	"github.com/bukahou/haro/internal/outreach"
 )
@@ -42,7 +43,7 @@ func (s *Server) GetBriefing(ctx context.Context, request appapi.GetBriefingRequ
 		for _, line := range section.Lines {
 			item := appapi.BriefingLine{Text: line.Text}
 			if line.Target.Screen != "" {
-				item.Target = new(outreachTargetOf(line.Target))
+				item.Target = new(outreachTargetOf(brain.Outreach{Target: line.Target}, shown.Day))
 			}
 			written.Lines = append(written.Lines, item)
 		}

@@ -23,6 +23,7 @@
  * OpenAPI spec version: 0.34.0
  */
 import type { BriefingEdition } from './briefingEdition';
+import type { BriefingPhoneAlert } from './briefingPhoneAlert';
 
 /**
  * 一份简报的开关和时间（0.34.0）。走哪条路在 `kinds` 里 kind = briefing 的那一项
@@ -43,4 +44,9 @@ export interface BriefingSetting {
   latest: string;
   /** true = 没自己定过，跟着默认 */
   is_default: boolean;
+  /**
+     * 手机到点弹的那一条：App 照 `time`（家里的时区）排一条每天重复的本地通知，点了打开这一份（getBriefing）再取内容；几点、字变了、变成 null 了就重排、取消。
+     * 只管手机：和 `kinds` 里 briefing 走哪条路无关，那个只管家里的终端出不出声。null = 手机不弹（晚上那份、关掉了的）
+     */
+  phone_alert: BriefingPhoneAlert | null;
 }
