@@ -48,7 +48,8 @@ func citableForTest(messages []brain.ChatMessage) map[int][]brain.CitableResult 
 	return citable
 }
 
-// 关着引用时，发给 Claude 的请求和加这个功能之前逐字节一样（golden 是用那时的程序写下的）。
+// 关着引用时，发给 Claude 的请求和加这个功能之前逐字节一样（golden 是用那时的程序写下的；
+// 之后只改过一处：一轮里连着调工具的那个缓存断点改成留 5 分钟）。
 func TestRequestWithoutCitationsIsUnchanged(t *testing.T) {
 	golden, err := os.ReadFile("testdata/request-before-citations.json")
 	if err != nil {

@@ -159,7 +159,7 @@ type AnthropicChatModel struct {
 	citable            brain.CitableResults               // nil = 不开引用（见 anthropic_citations.go）
 }
 
-// 提示词缓存留多久（AnthropicOptions.CacheTTL 的取值）。断点都用同一个，不混用（混用时 1 小时的要排在前面）。
+// 提示词缓存留多久（AnthropicOptions.CacheTTL 的取值），用在断点 ① ②；一轮里连着调工具的断点 ③ 总是 5 分钟（见 markToolLoopForCache）。
 const (
 	CacheTTL5m = string(anthropic.CacheControlEphemeralTTLTTL5m)
 	CacheTTL1h = string(anthropic.CacheControlEphemeralTTLTTL1h)
@@ -294,7 +294,8 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 		}
 		deadline := newStreamDeadline(ctx, m.requestTimeout, m.firstTokenTimeout, m.firstOutputTimeout)
 		defer deadline.close()
-		stream := m.api.client.Messages.NewStreaming(deadline.ctx, params, option.WithMaxRetries(m.maxRetries))
+		estimator := newUsageEstimator(request, m.maxTokens, m.cacheTTL == anthropic.CacheControlEphemeralTTLTTL1h)
+		stream := m.api.client.Messages.NewStreaming(estimator.watch(deadline.ctx), params, option.WithMaxRetries(m.maxRetries))
 		defer stream.Close() // 调用方提前 break 时关掉连接，即中止生成
 		var message anthropic.Message
 		stopped := false // 收到了 message_stop
@@ -303,7 +304,7 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 			deadline.started()
 			event := stream.Current()
 			if err := message.Accumulate(event); err != nil {
-				yield(brain.ReplyDelta{Usage: partialUsage(message)}, fmt.Errorf("解析 Claude 的流式响应: %w", err))
+				yield(brain.ReplyDelta{Usage: estimator.estimated(partialUsage(message), err)}, fmt.Errorf("解析 Claude 的流式响应: %w", err))
 				return
 			}
 			switch event := event.AsAny().(type) {
@@ -313,6 +314,8 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 				cited.begin()
 				if event.ContentBlock.Type != "thinking" && event.ContentBlock.Type != "redacted_thinking" { // 开始说话、开始调工具
 					deadline.speaking()
+				} else if !yield(brain.ReplyDelta{Thinking: true}, nil) {
+					return
 				}
 			case anthropic.ContentBlockDeltaEvent:
 				switch delta := event.Delta.AsAny().(type) {
@@ -331,11 +334,13 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 			}
 		}
 		if err := stream.Err(); err != nil { // 出错、被取消：照样交出知道的那部分用量（记账不漏）
-			yield(brain.ReplyDelta{Usage: partialUsage(message)}, markUnavailable(ctx, fmt.Errorf("请求 Claude: %w", deadline.explain(err))))
+			yield(brain.ReplyDelta{Usage: estimator.estimated(partialUsage(message), err)},
+				markUnavailable(ctx, fmt.Errorf("请求 Claude: %w", deadline.explain(err))))
 			return
 		}
 		if !stopped || message.StopReason == "" {
-			yield(brain.ReplyDelta{Usage: partialUsage(message)}, markUnavailable(ctx, fmt.Errorf("请求 Claude: %w", errStreamUnfinished)))
+			yield(brain.ReplyDelta{Usage: estimator.estimated(partialUsage(message), errStreamUnfinished)},
+				markUnavailable(ctx, fmt.Errorf("请求 Claude: %w", errStreamUnfinished)))
 			return
 		}
 		usage := usageOf(message.Usage)
@@ -380,8 +385,8 @@ func (m *AnthropicChatModel) request(request brain.ChatRequest) (params anthropi
 		// 断点 ①：工具定义 + 系统提示词。对话窗口滑动（最早一轮掉出去）时它们照样命中缓存
 		params.System = []anthropic.TextBlockParam{{Text: system, CacheControl: m.cacheControl()}}
 	}
-	markPreviousTurnForCache(converted, m.cacheControl()) // 断点 ②
-	markToolLoopForCache(converted, m.cacheControl())     // 断点 ③
+	markPreviousTurnForCache(converted, m.cacheControl())                      // 断点 ②
+	markToolLoopForCache(converted, anthropic.NewCacheControlEphemeralParam()) // 断点 ③：只给这一轮的下一步读，5 分钟够了
 	params.Messages = converted
 	if len(tools) == 0 {
 		// 没有工具的请求，历史里却可能有工具往来（例如后台调查到上限后不再给工具、逼模型用已有资料写结论）：
@@ -540,7 +545,8 @@ func markPreviousTurnForCache(messages []anthropic.MessageParam, breakpoint anth
 
 // markToolLoopForCache 在一轮里连着调工具时（最后一条消息以工具结果开头）给最后一条消息的最后一块打缓存断点：
 // 这一轮的下一步原样带着到这里为止的全部内容，从缓存读，不再每一步都按没缓存的价格重付这一轮已有的工具往来
-// （后台调查一个任务就是一轮里十几步）。这一轮的第一步（最后一条是主人的话）不打：一问一答的轮次不多付写缓存的钱。
+// （后台调查一个任务就是一轮里十几步）。总是用留 5 分钟的：下一轮的开头和这里不一样（现在的情况不进历史），读不到它，
+// 留得久的写缓存更贵、白花；留得久的断点（① ②）排在它前面，符合接口的要求。这一轮的第一步（最后一条是主人的话）不打：一问一答的轮次不多付写缓存的钱。
 func markToolLoopForCache(messages []anthropic.MessageParam, breakpoint anthropic.CacheControlEphemeralParam) {
 	if len(messages) == 0 {
 		return

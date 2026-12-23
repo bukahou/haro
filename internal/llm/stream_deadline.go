@@ -5,11 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/bukahou/haro/internal/brain"
 )
 
 // errNoFirstToken 表示在期限内没等到模型开始回答。它不包着 context.Canceled：
 // 退路（FallbackChatModel）把 context.Canceled 当成「主人打断了」而不切换。
 var errNoFirstToken = errors.New("没等到模型开始回答")
+
+// errNoResponse 是没等到的那一种：连第一个流式事件都没来（另一种是 brain.ErrThinkingTimeout）。
+var errNoResponse = errors.New("没有回应")
 
 // streamDeadline 是一次流式请求的三个期限（0 = 不限）：整次请求最多 total；等第一个流式事件最多 firstToken
 // （没等到 = 连不上）；等它开始说话、调工具最多 firstOutput（开着思考时，第一个事件之后可以想很久）。
@@ -28,14 +33,14 @@ func newStreamDeadline(ctx context.Context, total, firstToken, firstOutput time.
 		ctx, release = context.WithTimeout(ctx, total)
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
-	watch := func(limit time.Duration, what string) *time.Timer {
+	watch := func(limit time.Duration, kind error) *time.Timer {
 		if limit <= 0 {
 			return nil
 		}
-		return time.AfterFunc(limit, func() { cancel(fmt.Errorf("%w（%s，等了 %v）", errNoFirstToken, what, limit)) })
+		return time.AfterFunc(limit, func() { cancel(fmt.Errorf("%w：%w（等了 %v）", errNoFirstToken, kind, limit)) })
 	}
-	return &streamDeadline{ctx: ctx, cancel: cancel, release: release, event: watch(firstToken, "没有回应"),
-		output: watch(firstOutput, "一直在想，没有开口")}
+	return &streamDeadline{ctx: ctx, cancel: cancel, release: release, event: watch(firstToken, errNoResponse),
+		output: watch(firstOutput, brain.ErrThinkingTimeout)}
 }
 
 // started 在收到第一个流式事件时调用：连上了，后面不再限「等第一个事件」。
