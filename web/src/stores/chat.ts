@@ -4,10 +4,12 @@
 // /chat/<编号>、切到别的页再回来，都不打断正在流回来的回答。
 import { create } from "zustand";
 
+import messages from "../../messages/zh.json";
+
 import { knownBlocks as blocks } from "@/api/blocks";
-import { createConversation, listTurns, retryConfirmation, stopTurn, uploadAttachment } from "@/api/generated/conversations/conversations";
+import { createConversation, listTurns, retryConfirmation, stopTurn } from "@/api/generated/conversations/conversations";
 import type { AnswerTier, ChatEvent, Conversation, ReplyBlock, ResearchCard, Turn, TurnPage } from "@/api/generated/model";
-import { problemMessage, problemOf } from "@/api/problem";
+import { fieldProblemsOf, problemMessage, problemOf } from "@/api/problem";
 import { decideStream, reviseStream, sendMessageStream, StreamCutError } from "@/api/stream";
 import { without } from "@/lib/without";
 
@@ -15,14 +17,15 @@ import { useAccount } from "./account";
 import { nextRead, useChanges, type StepTrouble } from "./changes";
 import { useConversations } from "./conversations";
 import { answerMark, applyEvent, revisionOf, type LiveBlock, type LiveRequest, type LiveTurn, type RevisionRequest } from "./liveTurn";
-import { canAskDaily } from "./tiers";
+import { picturesOf, usePictures, whenUploaded } from "./pictures";
+import { useReceipts } from "./receipts";
 
-// 没发出去、交回输入框的那一句：选的那一档不给用（到上限了、没开……）。字和图片原样放回去，要不要换一档由主人点
+// 没发出去、交回输入框的那一句：有图没传成、服务端说不行（到上限了、哪一张图不要、上一句还在答……）、没有网络。字和图片原样放回去
+//（图片在 usePictures 的那一排里），改不改、要不要换一档由主人定
 export interface ReturnedMessage {
   text: string;
-  image: File | null;
-  message: string; // 服务端写好的说明
-  code: string | null;
+  message: string | null; // 为什么没发出去；null = 主人自己停下的
+  code: string | null; // 服务端的错误码
 }
 
 export interface SendOptions {
@@ -71,16 +74,30 @@ export function mergeTurns(held: Turn[], read: Turn[]): Turn[] {
 
 const changesIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap((block) => (block.type === "change" && block.change ? [block.change] : [])));
 
+const receiptsIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap((block) => (block.type === "receipt" && block.receipt?.receipt ? [block.receipt.receipt] : [])));
+
+// 读到的几轮里，改动、小票现在的样子别的页也看：记进各自的 store
+function learnFrom(turns: Turn[], read: number) {
+  useChanges.getState().learn(changesIn(turns), read);
+  useReceipts.getState().learn(receiptsIn(turns), read);
+}
+
 // 要确认的操作在一条对话里才不重复（act_1、act_2……）：几条对话记在一起的表用这个当键
 export const cardKey = (conversationId: string, actionId: string) => `${conversationId}/${actionId}`;
 
 const cardIn = (block: ReplyBlock | LiveBlock, actionId: string) => block.type === "confirmation" && block.confirmation?.action_id === actionId;
 
-// 读回来的记录里有没有这一轮：说了话的按原话认，点卡片的按新的一轮认（同一条对话里别处也可能在说）
+// 读回来的记录里有没有这一轮：说了话的按原话和带的图认，点卡片的按新的一轮认（同一条对话里别处也可能在说）
 function storedTurn(turns: Turn[], live: LiveTurn): Turn | undefined {
   const { request } = live;
-  return turns.find((turn) => turn.seq > live.sinceSeq && (request.kind === "decision" || (request.kind === "message" && turn.said === request.text)));
+  if (request.kind === "decision") return turns.find((turn) => turn.seq > live.sinceSeq);
+  if (request.kind !== "message") return undefined;
+  const attached = picturesOf(request.pictures).map((picture) => picture.attachmentId);
+  const same = (turn: Turn) => turn.said === request.text && (turn.attachments === undefined || turn.attachments.join() === attached.join());
+  return turns.find((turn) => turn.seq > live.sinceSeq && same(turn));
 }
+
+const picturesIn = (live: LiveTurn | null) => (live?.request.kind === "message" ? live.request.pictures : []);
 
 interface ChatState {
   threads: Record<string, ThreadState>;
@@ -98,16 +115,18 @@ interface ChatState {
   start: (incognito: boolean, tier?: AnswerTier) => Promise<Conversation>;
   follow: (conversationId: string, research: ResearchCard | null) => void;
   pickNextTier: (conversationId: string, tier: AnswerTier | null) => void;
-  send: (conversationId: string, text: string, image: File | null, options?: SendOptions) => Promise<void>;
+  send: (conversationId: string, text: string, options?: SendOptions) => Promise<void>; // 带上输入框里选好的图
   revise: (conversationId: string, request: RevisionRequest) => Promise<boolean>;
   decide: (conversationId: string, actionId: string, confirm: boolean) => Promise<void>;
   retry: (conversationId: string) => Promise<void>;
   stop: (conversationId: string) => Promise<void>;
   dismiss: (conversationId: string) => void;
+  takeBack: (conversationId: string) => void; // 不知道收到没有的那一句，放回输入框自己改
   dismissReturned: (conversationId: string) => void;
 }
 
 export const useChat = create<ChatState>((set, get) => {
+  const uploading = new Map<string, AbortController>(); // 等图传完才说的那一句：按停止就不等了
   const taken = new Map<string, number>(); // 各条对话收下的是第几次读：先发的后到时不要，免得把换好的回答又盖回旧的
   const thread = (conversationId: string) => get().threads[conversationId] ?? emptyThread;
   const patch = (conversationId: string, change: Partial<ThreadState>) =>
@@ -121,7 +140,7 @@ export const useChat = create<ChatState>((set, get) => {
 
   // take 收下读到的一页：改动的卡片记进 useChanges，几轮并进手上的。接不上（中间隔着没读到的）就只留这一页，更早的再往前翻
   const take = (conversationId: string, page: Pick<TurnPage, "turns" | "answering" | "next_before">, read: number) => {
-    useChanges.getState().learn(changesIn(page.turns), read);
+    learnFrom(page.turns, read);
     if (read < (taken.get(conversationId) ?? 0)) return;
     taken.set(conversationId, read);
     const { turns, live } = thread(conversationId);
@@ -169,10 +188,30 @@ export const useChat = create<ChatState>((set, get) => {
     if (live.failure?.kind === "problem" || (live.ending && !stored.ending)) {
       patch(conversationId, { live: { ...live, storedSeq: stored.seq } }); // 话和回答已经在记录里了，只留说明
     } else {
-      if (live.imageURL) URL.revokeObjectURL(live.imageURL);
       patch(conversationId, { live: null });
     }
+    usePictures.getState().release(picturesIn(live)); // 图也看记录里的了
     return true;
+  };
+
+  // giveBack 把没发出去的那一句放回输入框：字、图、接着的调查、单独选的那一档都照原来的，写明为什么
+  const giveBack = (conversationId: string, request: LiveRequest & { kind: "message" }, message: string | null, code: string | null = null) => {
+    usePictures.getState().putBack(conversationId, request.pictures);
+    patch(conversationId, { live: null, returned: { text: request.text, message, code }, following: request.research, nextTier: request.tier });
+  };
+
+  // attach 等这一句的图都传好，交回编号；有没传成的、主人按了停止、没有网络的，这一句不发，放回输入框，交回 null
+  const attach = async (conversationId: string, request: LiveRequest & { kind: "message" }) => {
+    const stop = new AbortController();
+    uploading.set(conversationId, stop);
+    await whenUploaded(request.pictures, stop.signal);
+    uploading.delete(conversationId);
+    const pictures = picturesOf(request.pictures);
+    const failed = pictures.some((picture) => picture.trouble !== null);
+    if (failed || stop.signal.aborted) giveBack(conversationId, request, failed ? messages.chat.pictures.notAllSent : null);
+    else if (globalThis.navigator?.onLine === false) giveBack(conversationId, request, messages.common.offline);
+    else return pictures.flatMap((picture) => picture.attachmentId ?? []);
+    return null;
   };
 
   // recover 在连接断了以后隔一会儿看一次，直到这一轮存好；不知道收到没有的，查过几次都没有就让主人能重发（接着看，存好了照样换上）
@@ -199,13 +238,11 @@ export const useChat = create<ChatState>((set, get) => {
   // run 开一轮（说一句、点卡片、换最后一轮的回答），收事件流，答完以服务端存的记录为准；交回流刚结束时的样子。wasUnsure：上次断了、不知道收到没有的那句，再发一次
   const run = async (conversationId: string, request: LiveRequest, wasUnsure = false) => {
     const previous = thread(conversationId).live;
-    const image = request.kind === "message" ? request.image : null;
-    const reuse = previous?.request.kind === "message" && previous.request.image === image && previous.imageURL;
-    if (previous?.imageURL && !reuse) URL.revokeObjectURL(previous.imageURL);
-    const imageURL = image ? (reuse ? previous.imageURL : URL.createObjectURL(image)) : null;
+    const kept = request.kind === "message" ? request.pictures : [];
+    usePictures.getState().release(picturesIn(previous).filter((key) => !kept.includes(key)));
     patch(conversationId, {
       returned: null,
-      live: { request, imageURL, blocks: [], thinking: null, turnId: null, answering: true, ending: null, failure: null, notSent: false, storedSeq: null,
+      live: { request, blocks: [], thinking: null, turnId: null, answering: true, ending: null, failure: null, notSent: false, storedSeq: null,
         sinceSeq: thread(conversationId).turns.at(-1)?.seq ?? 0, stopping: false,
         replaces: answerMark(turnAt(conversationId, revisionOf(request)?.seq ?? 0)), turnChanged: null },
     });
@@ -232,17 +269,15 @@ export const useChat = create<ChatState>((set, get) => {
             useChanges.getState().learn([event.change], nextRead());
             useChanges.getState().announce();
           }
+          if (event.type === "receipt" && event.receipt?.receipt) useReceipts.getState().learn([event.receipt.receipt], nextRead());
           if (event.type === "confirmation") void useAccount.getState().refresh(); // 「等你处理」多了一件
       }
     };
     try {
       if (request.kind === "message") {
-        const attachment = request.image ? (await uploadAttachment(conversationId, request.image)).attachment_id : null;
-        if (thread(conversationId).live?.stopping) { // 图还没传完就按了停止：话不发了
-          patchLive(conversationId, { answering: false, ending: "cancelled" });
-          return null;
-        }
-        await sendMessageStream(conversationId, { text: request.text, attachment, ...(request.research && { research_task_id: request.research.task_id }), ...(request.tier && { tier: request.tier }) }, onEvent);
+        const attachments = await attach(conversationId, request);
+        if (!attachments) return null;
+        await sendMessageStream(conversationId, { text: request.text, ...(attachments.length && { attachments }), ...(request.research && { research_task_id: request.research.task_id }), ...(request.tier && { tier: request.tier }) }, onEvent);
       } else if (request.kind !== "decision") {
         await reviseStream(conversationId, request, onEvent);
       } else {
@@ -252,10 +287,10 @@ export const useChat = create<ChatState>((set, get) => {
       // 再发时服务端说上一句还在答：多半就是上次那句，它收到了
       const code = problemOf(failure)?.code ?? null;
       const lost = failure instanceof StreamCutError || (wasUnsure && code === "conflict");
-      if (request.kind === "message" && !accepted && canAskDaily(code)) { // 选的那一档不给用：这一句放回输入框，照原来选的摆着，不自己换
-        if (imageURL) URL.revokeObjectURL(imageURL);
-        const { text, image, research, tier } = request;
-        patch(conversationId, { live: null, returned: { text, image, message: problemMessage(failure), code }, following: research, nextTier: tier });
+      if (request.kind === "message" && !accepted && !lost) { // 服务端说不行：这一句放回输入框，照原来选的摆着，不自己换；说了是哪一张图的，标在那一张上
+        const problems = fieldProblemsOf(failure);
+        request.pictures.forEach((key, index) => problems[`/attachments/${index}`] && usePictures.getState().reject(key, problems[`/attachments/${index}`]));
+        giveBack(conversationId, request, problemMessage(failure), code);
         return null;
       }
       patchLive(conversationId, {
@@ -290,7 +325,7 @@ export const useChat = create<ChatState>((set, get) => {
       const read = nextRead();
       try {
         const page = await listTurns(conversationId, { blocks });
-        useChanges.getState().learn(changesIn(page.turns), read);
+        learnFrom(page.turns, read);
         taken.set(conversationId, Math.max(read, taken.get(conversationId) ?? 0));
         patch(conversationId, { turns: page.turns, nextBefore: page.next_before, answering: page.answering ?? false, loaded: true, missing: false, error: null });
       } catch (failure) {
@@ -309,7 +344,7 @@ export const useChat = create<ChatState>((set, get) => {
       const read = nextRead();
       try {
         const page = await listTurns(conversationId, { before: current.nextBefore, blocks });
-        useChanges.getState().learn(changesIn(page.turns), read);
+        learnFrom(page.turns, read);
         const { turns, nextBefore } = thread(conversationId);
         const joined = nextBefore === current.nextBefore; // 之间从头读过了：这一页接不上，再点一次
         const older = joined ? page.turns.filter((turn) => turn.seq < (turns[0]?.seq ?? Infinity)) : [];
@@ -405,9 +440,9 @@ export const useChat = create<ChatState>((set, get) => {
     pickNextTier: (conversationId, tier) => patch(conversationId, { nextTier: tier }),
 
     // 说一句：接着的调查、单独选的那一档只管这一句
-    send: async (conversationId, text, image, { research = null, tier = null } = {}) => {
+    send: async (conversationId, text, { research = null, tier = null } = {}) => {
       patch(conversationId, { following: null, nextTier: null });
-      await run(conversationId, { kind: "message", text, image, research, tier });
+      await run(conversationId, { kind: "message", text, pictures: usePictures.getState().take(conversationId), research, tier });
     },
 
     // revise 换最后一轮的回答（重新回答、接着写）。交回是不是停下了、原来的还在（出错的说明在 live 里）
@@ -429,6 +464,8 @@ export const useChat = create<ChatState>((set, get) => {
 
     stop: async (conversationId) => {
       const live = thread(conversationId).live;
+      const waiting = uploading.get(conversationId);
+      if (waiting) return waiting.abort(); // 图还没传完：话不发了，放回输入框
       if (live?.answering && !live.turnId) patchLive(conversationId, { stopping: true });
       if (live?.turnId) {
         await stopTurn(conversationId, live.turnId).catch(() => undefined); // 已经答完了也算停了
@@ -436,9 +473,13 @@ export const useChat = create<ChatState>((set, get) => {
     },
 
     dismiss: (conversationId) => {
-      const live = thread(conversationId).live;
-      if (live?.imageURL) URL.revokeObjectURL(live.imageURL);
+      usePictures.getState().release(picturesIn(thread(conversationId).live));
       patch(conversationId, { live: null });
+    },
+
+    takeBack: (conversationId) => {
+      const live = thread(conversationId).live;
+      if (live?.request.kind === "message" && live.storedSeq === null && !live.answering) giveBack(conversationId, live.request, null);
     },
 
     dismissReturned: (conversationId) => patch(conversationId, { returned: null }),

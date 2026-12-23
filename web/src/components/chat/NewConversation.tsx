@@ -15,8 +15,10 @@ import { MenuButton } from "@/components/shell/MenuButton";
 import { Failure, Toggle } from "@/components/ui";
 import { useApi } from "@/lib/useApi";
 import { useChat, type ReturnedMessage } from "@/stores/chat";
+import { newConversationTray, usePictures } from "@/stores/pictures";
 
 import { Composer } from "./Composer";
+import { PictureDrop } from "./PictureDrop";
 import { EmptyThread } from "./Thread";
 import { TierPicker } from "./TierPicker";
 
@@ -32,7 +34,7 @@ export function NewConversation() {
   const { data: research, error } = useApi(useCallback(() => (asked ? getResearchTask(asked) : Promise.resolve(null)), [asked]));
   return (
     <div className="chat solo">
-      <section className="thread">
+      <PictureDrop tray={newConversationTray}>
         <div className="thread-head">
           <MenuButton />
           <span className="ico n" style={{ width: 30, height: 30 }}>
@@ -59,6 +61,7 @@ export function NewConversation() {
           </div>
         </div>
         <Composer
+          tray={newConversationTray}
           busy={busy}
           placeholder={t("placeholder")}
           following={research?.question ?? (asked && !error ? "" : null)}
@@ -69,7 +72,7 @@ export function NewConversation() {
           returned={returned}
           onDismissReturned={() => setReturned(null)}
           resend="keep"
-          onSend={async (text, image, change) => {
+          onSend={async (text, change) => {
             setBusy(true);
             setReturned(null);
             const chosen = change?.tier ?? tier;
@@ -77,15 +80,16 @@ export function NewConversation() {
             try {
               const conversation = await useChat.getState().start(incognito, chosen);
               const following = asked && !error ? { task_id: asked, question: research?.question ?? "" } : null;
-              void useChat.getState().send(conversation.conversation_id, text, image, { research: following, tier: change ? null : nextTier });
+              usePictures.getState().carry(conversation.conversation_id); // 图从这里开始传
+              void useChat.getState().send(conversation.conversation_id, text, { research: following, tier: change ? null : nextTier });
               router.replace(`/chat/${conversation.conversation_id}`);
             } catch (failure) {
-              setReturned({ text, image, message: problemMessage(failure), code: problemOf(failure)?.code ?? null });
+              setReturned({ text, message: problemMessage(failure), code: problemOf(failure)?.code ?? null });
               setBusy(false);
             }
           }}
         />
-      </section>
+      </PictureDrop>
     </div>
   );
 }

@@ -5,11 +5,12 @@
 import clsx from "clsx";
 import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, ChevronRight, Copy, PenLine, RefreshCw, Square } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { memo, useCallback, useEffect, useId, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 
-import type { Change, CitedSource, ConfirmationCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
+import type { Change, CitedSource, ConfirmationCard, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
 import { ChangeCard } from "@/components/changes/ChangeCard";
+import { ReceiptCardView } from "@/components/expenses/ReceiptCard";
 import { OfferedActions } from "@/components/OfferedActions";
 import { confirmDialog, openDialog, showToast } from "@/components/overlay";
 import { SourceList } from "@/components/SourceList";
@@ -17,12 +18,13 @@ import { Banner, Button, Spinner, Tag } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
 import { useChat } from "@/stores/chat";
 import { answerMark, dailyRetry, draftOf, revisionOf, type LiveBlock, type LiveTurn, type RevisionRequest, type ThinkingSpan } from "@/stores/liveTurn";
+import { usePictures } from "@/stores/pictures";
 import { choiceOf, knownTier, useTiers } from "@/stores/tiers";
 
-import { AttachmentImage } from "./AttachmentImage";
 import { ConfirmationCardView, ToolLine } from "./Cards";
 import { answerTextOf, type CitationMark } from "./citationMarks";
 import { Markdown } from "./Markdown";
+import { SendingPictures, SentPictures } from "./Pictures";
 import { ResearchCardView } from "./ResearchCard";
 import { VersionPager } from "./VersionPager";
 
@@ -33,7 +35,8 @@ type Shown =
   | { type: "tools"; tools: { key: string; label: string; done: boolean }[] }
   | { type: "research"; research: ResearchCard }
   | { type: "confirmation"; confirmation: ConfirmationCard }
-  | { type: "change"; change: Change };
+  | { type: "change"; change: Change }
+  | { type: "receipt"; receipt: ReceiptCard };
 
 // 记录里的回答 → 要显示的几块：连着的工具合成一组；以后加的、这个版本不认识的块跳过
 function shownOfReply(blocks: ReplyBlock[]): Shown[] {
@@ -58,6 +61,8 @@ function shownOfReply(blocks: ReplyBlock[]): Shown[] {
       shown.push({ type: "confirmation", confirmation: block.confirmation });
     } else if (block.type === "change" && block.change) {
       shown.push({ type: "change", change: block.change });
+    } else if (block.type === "receipt" && block.receipt) {
+      shown.push({ type: "receipt", receipt: block.receipt });
     }
   });
   return shown;
@@ -159,6 +164,8 @@ function ShownBlocks({ shown, conversationId, busy }: { shown: Shown[]; conversa
             return <ConfirmationCardView key={index} confirmation={block.confirmation} conversationId={conversationId} busy={busy} />;
           case "change":
             return <ChangeCard key={block.change.change_id} change={block.change} />;
+          case "receipt":
+            return <ReceiptCardView key={index} card={block.receipt} />;
         }
       })}
     </>
@@ -202,13 +209,13 @@ function Elapsed({ span }: { span: ThinkingSpan }) {
 }
 
 // 还没写出字的时候：在想（服务端说在想的，写已经想了多久），旁边能停。读屏只报「正在想」一次，不跟着每秒念
-function Thinking({ live, conversationId }: { live: LiveTurn; conversationId: string }) {
+function Thinking({ live, conversationId, label }: { live: LiveTurn; conversationId: string; label?: string }) {
   const t = useTranslations("chat");
   const { thinking } = live;
   return (
     <div className="tool thinking">
       <Spinner />
-      <span role="status">{thinking?.label || t("thinking")}</span>
+      <span role="status">{label ?? (thinking?.label || t("thinking"))}</span>
       {thinking && <Elapsed key={thinking.at} span={thinking} />}
       <button type="button" className="act" onClick={() => void useChat.getState().stop(conversationId)}>
         <Square size={12} fill="currentColor" aria-hidden />
@@ -322,9 +329,11 @@ function Answer({ turn, conversationId, busy, explained, live, revisable, offere
 export const TurnView = memo(function TurnView(props: AnswerProps) {
   const t = useTranslations("chat");
   const { turn } = props;
+  const { attachments, attachment } = turn;
+  const attached = useMemo(() => attachments ?? (attachment ? [attachment] : []), [attachments, attachment]); // 以前的服务端只给第一张
   return (
     <>
-      {turn.attachment && <AttachmentImage attachmentId={turn.attachment} alt={t("sentImage")} />}
+      <SentPictures ids={attached} />
       {turn.said && <div className="me-msg">{turn.said}</div>}
       {turn.said && turn.terminal?.name && <p className="cap text-right">{t("saidOn", { name: turn.terminal.name })}</p>}
       <Answer key={answerMark(turn)} {...props} />
@@ -347,27 +356,24 @@ function failureText(t: ReturnType<typeof useTranslations<"chat">>, live: LiveTu
 }
 
 // 换回答的只写没换成的说明：回答画在那一轮里（TurnView）
-export function LiveView({ live, conversationId, onResend, onDismiss }: { live: LiveTurn; conversationId: string; onResend: () => void; onDismiss: () => void }) {
+export function LiveView({ live, conversationId, onResend, onDismiss, onTakeBack }: { live: LiveTurn; conversationId: string; onResend: () => void; onDismiss: () => void; onTakeBack: () => void }) {
   const daily = useTiers((state) => choiceOf(state.choices, "daily")?.label);
   const t = useTranslations("chat");
   const { request } = live;
   const revising = revisionOf(request) !== null;
   const said = request.kind === "message" ? request.text : request.kind === "decision" ? t(request.confirm ? "card.confirm" : "card.cancel") : "";
+  const sending = usePictures((state) => request.kind === "message" && request.pictures.some((key) => state.known[key] && !state.known[key].attachmentId)); // 图还没传完，话还没说出去
   const retrySeq = dailyRetry(live);
+  const ownWords = request.kind === "message" && live.storedSeq === null && live.failure?.kind === "unsure"; // 不知道收到没有的那一句
   const failure = live.failure && !live.answering ? failureText(t, live, live.failure) : null;
   return (
     <>
       {live.storedSeq === null && !revising && (
         <>
-          {live.imageURL && (
-            <div className="me-img">
-              {/* eslint-disable-next-line @next/next/no-img-element -- 本机选的图片（blob: 地址），不经 next/image */}
-              <img src={live.imageURL} alt={t("sentImage")} />
-            </div>
-          )}
-          <div className="me-msg">{said}</div>
+          {request.kind === "message" && <SendingPictures keys={request.pictures} />}
+          {said && <div className="me-msg">{said}</div>}
           <ShownBlocks shown={shownOfLive(live.blocks, live.answering && !live.thinking)} conversationId={conversationId} busy={live.answering} />
-          {live.answering && (live.thinking || (live.blocks.length === 0 && !live.failure)) && <Thinking live={live} conversationId={conversationId} />}
+          {live.answering && (live.thinking || (live.blocks.length === 0 && !live.failure)) && <Thinking live={live} conversationId={conversationId} label={sending ? t("sendingPictures") : undefined} />}
         </>
       )}
       {live.ending && !live.answering && !revising && t.has(`ending.${live.ending}`) && <p className="cap">{t(`ending.${live.ending}`)}</p>}
@@ -387,8 +393,9 @@ export function LiveView({ live, conversationId, onResend, onDismiss }: { live: 
                   {t(request.kind === "decision" ? "resendDecision" : "resend")}
                 </Button>
               )}
-              <Button small kind="plain" onClick={onDismiss}>
-                {t("dismiss")}
+              {/* 没说成的话不能一点就没了：给的是放回输入框，不是「知道了」 */}
+              <Button small kind="plain" onClick={ownWords ? onTakeBack : onDismiss}>
+                {t(ownWords ? "takeBack" : "dismiss")}
               </Button>
             </div>
           </Banner>

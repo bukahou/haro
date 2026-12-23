@@ -27,6 +27,7 @@ interface ItemRow {
   amount: string;
   tax_rate: string;
   discount_of?: number; // 折扣行折的是哪一行（下标）
+  derived: boolean; // 金额是算出来的（草稿里的 amount_derived；改过就不再标）
   uncertain: ReceiptItemField[]; // 草稿里这一行拿不准的格（改过的那格就不再标）
 }
 
@@ -60,6 +61,7 @@ const emptyItem = (): ItemRow => ({
   unit_price: "",
   amount: "",
   tax_rate: "",
+  derived: false,
   uncertain: [],
 });
 
@@ -96,6 +98,7 @@ export function stateOfDraft(draft: ExpenseDraft): ExpenseFormState {
       amount: item.amount,
       tax_rate: item.tax_rate ?? "",
       discount_of: item.discount_of,
+      derived: item.amount_derived ?? false,
       uncertain: item.uncertain ?? [],
     })),
     subtotal: draft.subtotal ?? "",
@@ -122,6 +125,7 @@ export function stateOfExpense(expense: Expense): ExpenseFormState {
       amount: item.amount.amount,
       tax_rate: item.tax_rate ?? "",
       discount_of: item.discount_of ?? undefined,
+      derived: false,
       uncertain: [],
     })),
     subtotal: expense.subtotal?.amount ?? "",
@@ -201,6 +205,7 @@ export function ExpenseForm({
   busy,
   problems: reported = {},
   submitLabel,
+  blocked,
   onSubmit,
   secondary,
 }: {
@@ -210,6 +215,7 @@ export function ExpenseForm({
   busy: boolean;
   problems?: FieldProblems; // 服务端指出哪一项不对时，说明显示在那一项下面
   submitLabel: string;
+  blocked?: string; // 还不能交的原因（例如要先选是不是同一笔），写在按钮旁边
   onSubmit: (input: ExpenseInput) => void;
   secondary?: React.ReactNode;
 }) {
@@ -247,7 +253,12 @@ export function ExpenseForm({
       )}
     </>
   );
+  // 有名称、没有金额的几行：读不出又算不出来的，要主人填
+  const missing = filledRows(state.items).filter(
+    ({ item }) => !item.amount.trim(),
+  );
   const ready =
+    !missing.length &&
     state.merchant.trim() &&
     state.day &&
     state.total.trim() &&
@@ -266,7 +277,9 @@ export function ExpenseForm({
         className={clsx(
           "input",
           numeric && "num",
-          row.uncertain.includes(flagged) && "uncertain",
+          (row.uncertain.includes(flagged) ||
+            (key === "amount" && missing.some((gap) => gap.index === index))) &&
+            "uncertain",
           problems[`/items/${index}/${key}`] && "invalid",
         )}
         value={row[key]}
@@ -276,6 +289,7 @@ export function ExpenseForm({
         onChange={(event) =>
           setItem(index, {
             [key]: event.target.value,
+            derived: key === "amount" ? false : row.derived,
             uncertain: row.uncertain.filter((field) => field !== flagged),
           })
         }
@@ -314,7 +328,7 @@ export function ExpenseForm({
       style={{ gap: 14 }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready) onSubmit(inputOf(state));
+        if (ready && !blocked) onSubmit(inputOf(state));
       }}
     >
       <div className="form-grid">
@@ -393,7 +407,19 @@ export function ExpenseForm({
                 </td>
                 <td>{itemField(index, "quantity", t("quantity"), true)}</td>
                 <td>{itemField(index, "unit_price", t("unitPrice"), true)}</td>
-                <td>{itemField(index, "amount", t("amount"), true)}</td>
+                <td>
+                  {itemField(
+                    index,
+                    "amount",
+                    t(item.amount.trim() ? "amount" : "amountMissing"),
+                    true,
+                  )}
+                  {item.derived && (
+                    <span className="wrn cap block" title={t("derivedHint")}>
+                      {t("derived")}
+                    </span>
+                  )}
+                </td>
                 <td>{itemField(index, "tax_rate", t("taxRate"), true)}</td>
                 <td>
                   <button
@@ -409,6 +435,13 @@ export function ExpenseForm({
             ))}
           </tbody>
         </table>
+        {missing.length > 0 && (
+          <p className="wrn text-sm">
+            {t("missingAmount", {
+              rows: missing.map(({ index }) => index + 1).join("、"),
+            })}
+          </p>
+        )}
         {itemProblems.map((message) => (
           <FieldError key={message} message={message} />
         ))}
@@ -502,10 +535,11 @@ export function ExpenseForm({
         />
       </Field>
       <div className="actions">
-        <Button kind="solid" type="submit" disabled={busy || !ready}>
+        <Button kind="solid" type="submit" disabled={busy || !ready || !!blocked}>
           {submitLabel}
         </Button>
         {secondary}
+        {blocked && <span className="cap">{blocked}</span>}
       </div>
     </form>
   );

@@ -105,7 +105,8 @@ function ExpenseView({ initial }: { initial: Expense }) {
                   ),
               )
             }
-            onAdd={(file) =>
+            addOne
+            onAdd={([file]) =>
               void changeImages(() => addExpenseImage(expense.expense_id, file))
             }
           />

@@ -64,7 +64,7 @@ export function confirmDialog(spec: { title: string; body?: React.ReactNode; con
 }
 
 // Tab 只在框里转，不跑到遮罩后面去
-function stayInside(event: React.KeyboardEvent<HTMLDivElement>) {
+export function stayInside(event: React.KeyboardEvent<HTMLDivElement>) {
   if (event.key !== "Tab") return;
   const stops = [...event.currentTarget.querySelectorAll<HTMLElement>("a[href], button:enabled, input:enabled, select:enabled, textarea:enabled")];
   const [first, last] = [stops[0], stops[stops.length - 1]];
@@ -75,18 +75,22 @@ function stayInside(event: React.KeyboardEvent<HTMLDivElement>) {
   (event.shiftKey ? last : first).focus();
 }
 
-function Dialog({ spec }: { spec: DialogSpec }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const box = useRef<HTMLDivElement>(null);
-  // 打开时焦点进到框里（读屏念标题），关掉后回到原来的地方
+// 打开时焦点进到框里（读屏念标题），关掉后回到原来的地方
+export function useReturnFocus(box: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
     const before = document.activeElement;
     box.current?.focus();
     return () => {
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
     };
-  }, []);
+  }, [box]);
+}
+
+function Dialog({ spec }: { spec: DialogSpec }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useReturnFocus(box);
   const press = async (button: DialogButton) => {
     if (!button.run) {
       closeDialog();

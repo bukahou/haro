@@ -27,6 +27,7 @@ import { isPlainEnter } from "@/lib/enterKey";
 import { signOut } from "@/auth/logout";
 import { ConversationList } from "@/components/chat/ConversationList";
 import { OverlayHost, confirmDialog } from "@/components/overlay";
+import { PhotoHost } from "@/components/PhotoViewer";
 import { Avatar, Badge } from "@/components/ui";
 import { useRereading } from "@/lib/rereading";
 import { useWide } from "@/lib/useWide";
@@ -280,6 +281,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <Sidebar />
       {drawerOpen && <div className="drawer-scrim" onClick={() => setDrawer(false)} aria-hidden />}
       <main className={clsx("main", collapsed && "collapsed")}>{children}</main>
+      <PhotoHost />
       <OverlayHost />
     </>
   );

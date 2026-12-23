@@ -1,6 +1,6 @@
 "use client";
 
-// 没发出去、放回输入框的那一句上面的说明：为什么没发出去（服务端写好的）、能换成日常再发。要不要换由主人点，⛔ 不自己换。
+// 没发出去、放回输入框的那一句上面的说明：为什么没发出去；难题不给用的，能换成日常再发。要不要换由主人点，⛔ 不自己换。
 import { AlertTriangle } from "lucide-react";
 import { useTranslations } from "next-intl";
 
