@@ -89,6 +89,7 @@ type terminal struct {
 	heard   atomic.Pointer[string]
 	chimes  atomic.Int32
 	cut     atomic.Bool // 说到一半（刚收到声音）就断开
+	barged  atomic.Bool // 刚开始播就被主人打断
 	stopped chan struct{}
 }
 
@@ -114,6 +115,10 @@ func (h *home) connect(synth brain.SpeechSynthesizer, cut bool) *terminal {
 						return
 					}
 					_ = device.session.Send(context.Background(), realtimeproto.HaroPlaybackStarted{})
+					if device.barged.Load() {
+						_ = device.session.Send(context.Background(), realtimeproto.ConversationItemTruncate{AudioEndMs: 1})
+						time.Sleep(100 * time.Millisecond) // 主人在说话
+					}
 					_ = device.session.Send(context.Background(), realtimeproto.HaroPlaybackStopped{})
 				}
 			case <-time.After(3 * time.Second):
@@ -267,6 +272,19 @@ func TestRetriesNeverLeaveTwoMessages(t *testing.T) {
 	}
 	if list, turns := mute.messages(); len(list) != 1 || turns != 1 || list[0].Seen() || list[0].Text != "该吃药了。" {
 		t.Errorf("响了一声的：%+v %d", list, turns)
+	}
+}
+
+// 播的时候被主人打断：算说过了（不再说一遍），没播完所以不算看过，App 里还标着；主对话里一条。
+func TestInterruptedIsToldButNotSeen(t *testing.T) {
+	h := newHome(t, filepath.Join(t.TempDir(), "conversations.db"))
+	h.connect(voice{}, false).barged.Store(true)
+	results := make(chan brain.AnnouncementOutcome, 1)
+	if !h.reach.Announce(occasion(outreach.KindReminder, results)) || wait(t, results) != brain.AnnouncementSpoken {
+		t.Fatal("打断的也算说过")
+	}
+	if list, turns := h.messages(); len(list) != 1 || turns != 1 || list[0].Seen() {
+		t.Errorf("%+v %d 轮", list, turns)
 	}
 }
 
