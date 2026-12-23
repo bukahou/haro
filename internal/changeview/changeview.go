@@ -87,11 +87,11 @@ func Fields(change changes.Change, location *time.Location, categories CategoryN
 		after, err := expenses.ExpenseInChange(change, main, main.After)
 		return ExpenseFields(before, after, categories), err
 	case changes.KindTodo:
-		before, err := todos.TodoInChange(change, main, main.Before)
+		before, err := todos.TodoInChange(change, main, main.Before, location)
 		if err != nil {
 			return nil, err
 		}
-		after, err := todos.TodoInChange(change, main, main.After)
+		after, err := todos.TodoInChange(change, main, main.After, location)
 		return TodoFields(before, after, location), err
 	}
 	sides, err := calendar.SidesOfChange(change)

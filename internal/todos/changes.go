@@ -60,8 +60,9 @@ func fromSeconds(value int64) time.Time {
 	return fromNull(sql.NullInt64{Int64: value, Valid: value != 0})
 }
 
-// TodoInChange 把改动记录里的一个样子（changes.Item 的 Before、After、Current）还原成要办的；state 为 nil（那时没有这一条）时 ErrNotFound。
-func TodoInChange(change changes.Change, item changes.Item, state json.RawMessage) (Todo, error) {
+// TodoInChange 把改动记录里的一个样子（changes.Item 的 Before、After、Current）还原成要办的，照改的那时候看到的写：重复的忘了打勾、那天又
+// 轮到了的，是那天那一次（日子按 location）。要现在的样子再过一遍 Service.Current。state 为 nil（那时没有这一条）时 ErrNotFound。
+func TodoInChange(change changes.Change, item changes.Item, state json.RawMessage, location *time.Location) (Todo, error) {
 	if item.Type != todoItem || state == nil {
 		return Todo{}, ErrNotFound
 	}
@@ -73,7 +74,7 @@ func TodoInChange(change changes.Change, item changes.Item, state json.RawMessag
 	if err := json.Unmarshal(state, &stored); err != nil {
 		return Todo{}, fmt.Errorf("改动记录里要办的解不开: %w", err)
 	}
-	return stored.todo(id, change.Person, change.At), nil
+	return stored.todo(id, change.Person, change.At).asOf(change.At, location)
 }
 
 // Tick 是一次改动里打勾的那一面：Done、Reopened 最多一个为 true（都不是 = 不是打勾的改动）；Next 是跟着出来（取消打勾时：收回去）的
@@ -84,16 +85,16 @@ type Tick struct {
 }
 
 // TickOf 看一次改动是不是打勾、取消打勾。内容已经清掉的看不出来，当成不是。
-func TickOf(change changes.Change) (Tick, error) {
+func TickOf(change changes.Change, location *time.Location) (Tick, error) {
 	var tick Tick
 	if change.Action != changes.ActionUpdated || change.Items[0].Before == nil || change.Items[0].After == nil {
 		return tick, nil
 	}
-	before, err := TodoInChange(change, change.Items[0], change.Items[0].Before)
+	before, err := TodoInChange(change, change.Items[0], change.Items[0].Before, location)
 	if err != nil {
 		return tick, err
 	}
-	after, err := TodoInChange(change, change.Items[0], change.Items[0].After)
+	after, err := TodoInChange(change, change.Items[0], change.Items[0].After, location)
 	if err != nil {
 		return tick, err
 	}
@@ -104,7 +105,7 @@ func TickOf(change changes.Change) (Tick, error) {
 		if tick.Reopened {
 			state = item.Before
 		}
-		next, err := TodoInChange(change, item, state)
+		next, err := TodoInChange(change, item, state, location)
 		if err != nil {
 			return tick, err
 		}

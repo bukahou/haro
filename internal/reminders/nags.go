@@ -14,7 +14,7 @@ import (
 	"github.com/bukahou/haro/internal/telemetry"
 )
 
-// 催：到期那天还没办的事，几件并成一句说出来（internal/todos 实现 Nags）。什么时候催、催谁、说什么由它每次现算，这里没有存着的
+// 催：到期那天还没办的事（明天一早就到期的，前一天晚上先说），几件并成一句说出来（internal/todos 实现 Nags）。什么时候催、催谁、说什么由它每次现算，这里没有存着的
 // 一条提醒；怎么说出来和提醒一样：同一个调度循环、同一个 Announcer（只在本人账号的终端上，没有音箱的不算，正说着话的等一等），
 // 到点后 CatchUpWindow 以内终端连上就补说，说过了写不进库的只补写。过了那半小时就算了：不记成错过（清单、情况说明里一直有）。
 
@@ -126,7 +126,7 @@ func (s *Scheduler) announceNag(nag Nag) bool {
 		return s.nags.source.NagLine(ctx, nag)
 	}
 	if s.announcer.Announce(brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: nag.Person, Latest: latest,
-		Note: "到点的催办：下面这句是 haro 自己说出来的（今天到期、还没打勾的事），不是在回答主人。",
+		Note: "到点的催办：下面这句是 haro 自己说出来的（到期了、明天一早就到期的，还没打勾的事），不是在回答主人。",
 		Done: func(outcome brain.AnnouncementOutcome) { s.nagFinished(nag, outcome) }}) {
 		return true
 	}

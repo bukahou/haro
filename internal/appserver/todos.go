@@ -31,6 +31,7 @@ type Todos interface {
 	Reopen(ctx context.Context, person string, id int64) (todos.Todo, error)
 	CheckReopen(ctx context.Context, todo todos.Todo) error
 	Delete(ctx context.Context, person string, id int64) (todos.Todo, error)
+	Current(todo todos.Todo) todos.Todo
 	StandingOf(todo todos.Todo) todos.Standing
 	DaysLeft(todo todos.Todo) int
 	Today() time.Time

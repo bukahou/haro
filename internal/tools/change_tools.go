@@ -76,7 +76,7 @@ func ChangeTools(book ChangeBook, location *time.Location, logger *slog.Logger) 
 				if err != nil || !takesAway(change, in.Redo) {
 					return nil, err
 				}
-				item, err := changedItem(change)
+				item, err := changedItem(change, location)
 				return []brain.ActionItem{item}, err
 			},
 			func(ctx context.Context, in undoChangeInput) (undoChangeOutput, error) {
@@ -118,7 +118,7 @@ func takesAway(change changes.Change, redo bool) bool {
 }
 
 // changedItem 是一次改动动到的那一条（给主人看的）。
-func changedItem(change changes.Change) (brain.ActionItem, error) {
+func changedItem(change changes.Change, location *time.Location) (brain.ActionItem, error) {
 	main := change.Items[0]
 	state := main.After
 	if change.Action == changes.ActionDeleted {
@@ -135,7 +135,7 @@ func changedItem(change changes.Change) (brain.ActionItem, error) {
 		expense, err := expenses.ExpenseInChange(change, main, state)
 		return changeview.ExpenseItem(expense), err
 	case changes.KindTodo:
-		todo, err := todos.TodoInChange(change, main, state)
+		todo, err := todos.TodoInChange(change, main, state, location)
 		return changeview.TodoItem(todo), err
 	}
 	event, err := calendar.EventInChange(change, main, state)
@@ -211,7 +211,7 @@ func itemView(ctx context.Context, change changes.Change, item changes.Item, sta
 		note, err := notes.NoteInChange(change, item, state)
 		return memoryView(note, location), err
 	case changes.KindTodo:
-		todo, err := todos.TodoInChange(change, item, state)
+		todo, err := todos.TodoInChange(change, item, state, location)
 		noteFromOutside(ctx, todo.FromOutside)
 		return todoSnapshot(todo, location), err
 	}

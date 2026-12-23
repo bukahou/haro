@@ -224,7 +224,7 @@ func TestNextOccurrence(t *testing.T) {
 	}{
 		{"提前办完：下周一", local(tokyo, 2026, 12, 5, 10, 0), OnDate(day(2026, 12, 7)), "FREQ=WEEKLY;BYDAY=MO", []Deadline{OnDate(day(2026, 12, 14))}, 0},
 		{"过期三周：还没过去的那个周一", local(tokyo, 2026, 12, 30, 10, 0), OnDate(day(2026, 12, 7)), "FREQ=WEEKLY;BYDAY=MO", []Deadline{OnDate(day(2027, 1, 4))}, 0},
-		{"昨天的今天才办：今天那次还没过去", local(tokyo, 2026, 12, 23, 0, 30), OnDate(day(2026, 12, 22)), "FREQ=DAILY", []Deadline{OnDate(day(2026, 12, 23))}, 0},
+		{"昨天的今天才办：今天那次一起办完，是明天", local(tokyo, 2026, 12, 23, 0, 30), OnDate(day(2026, 12, 22)), "FREQ=DAILY", []Deadline{OnDate(day(2026, 12, 24))}, 0},
 		{"有钟点的：今天那次的钟点过了，是明天", local(tokyo, 2026, 12, 23, 22, 0), At(local(tokyo, 2026, 12, 22, 21, 0)), "FREQ=DAILY", []Deadline{At(local(tokyo, 2026, 12, 24, 21, 0))}, 0},
 		{"跨年", local(tokyo, 2026, 12, 31, 23, 0), OnDate(day(2026, 12, 31)), "FREQ=DAILY", []Deadline{OnDate(day(2027, 1, 1)), OnDate(day(2027, 1, 2))}, 0},
 		{"每年", local(tokyo, 2026, 12, 31, 9, 0), OnDate(day(2026, 12, 31)), "FREQ=YEARLY", []Deadline{OnDate(day(2027, 12, 31))}, 0},
@@ -298,7 +298,7 @@ func TestTickingRepeatedTodoIsOneChange(t *testing.T) {
 	}
 	ticked := latest(t, s)
 	check("打勾", "2026-12-14")
-	if tick, err := TickOf(ticked); err != nil || !tick.Done || tick.Reopened || tick.Next == nil || tick.Next.Due.At.Day() != 14 {
+	if tick, err := TickOf(ticked, tokyo); err != nil || !tick.Done || tick.Reopened || tick.Next == nil || tick.Next.Due.At.Day() != 14 {
 		t.Errorf("看得出是打勾：%+v %v", tick, err)
 	}
 	if undone, err := s.UndoChange(ctx, owner, ticked.ID); err != nil || undone.Status.State != changes.StateUndone {
@@ -314,7 +314,7 @@ func TestTickingRepeatedTodoIsOneChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("取消打勾", "2026-12-07")
-	if tick, err := TickOf(latest(t, s)); err != nil || tick.Done || !tick.Reopened || tick.Next == nil {
+	if tick, err := TickOf(latest(t, s), tokyo); err != nil || tick.Done || !tick.Reopened || tick.Next == nil {
 		t.Errorf("看得出是取消打勾：%+v %v", tick, err)
 	}
 	if again, err := s.Change(ctx, owner, ticked.ID); err != nil || again.Status.State != changes.StateUndone { // 又回到了打勾之前
