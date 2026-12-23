@@ -284,6 +284,9 @@ type ServerSettings struct {
 	OverBudgetDailyCalls int     `env:"HARO_OVER_BUDGET_DAILY_CALLS" envDefault:"30"`
 	SearchDailyCredits   int     `env:"HARO_SEARCH_DAILY_CREDITS" envDefault:"30"` // 搜索积分每天上限（封在 Tavily 免费额度内）；0 = 不限
 	SearchCreditUSD      float64 `env:"HARO_SEARCH_CREDIT_USD"`                    // 每个搜索积分的美元价；0 = 免费额度内
+	// 每天的搜索积分用完以后，改用 Claude 自己的联网搜索、读网页（按钱算，算进每月的上限；HARO_CLOUD_LLM_API=anthropic 时才有）；
+	// false = 用完了就搜不了，等第二天
+	SearchOverflow bool `env:"HARO_SEARCH_OVERFLOW" envDefault:"true"`
 
 	// 语音识别：haro-asr 单独运行（模型等配置见 ASRSettings），服务端只认它的地址
 	ASRURL string `env:"HARO_ASR_URL"` // 流式转写服务的根地址（协议照 OpenAI Realtime 的转写会话），例如 http://127.0.0.1:59126

@@ -162,11 +162,12 @@ type budgetError struct {
 	phrase  string            // 念给主人的那句（brain.Phrase*）
 	values  map[string]string // 填进那句话里的数
 	monthly bool              // 是每月总费用到了上限
+	free    bool              // 是每天免费的搜索次数用完了
 }
 
 func (e *budgetError) Error() string { return e.message }
 func (e *budgetError) Is(target error) bool {
-	return target == ErrOverBudget || (e.monthly && target == brain.ErrMonthlyCapReached)
+	return target == ErrOverBudget || (e.monthly && target == brain.ErrMonthlyCapReached) || (e.free && target == brain.ErrFreeSearchesUsed)
 }
 func (e *budgetError) Phrase() (string, map[string]string) { return e.phrase, e.values }
 
@@ -328,8 +329,9 @@ func (g *Guard) AllowSearch(ctx context.Context, credits int) error {
 		return err
 	}
 	if used.Credits+credits > g.limits.SearchDailyCredits {
-		return overBudget(brain.PhraseOverSearchDaily, "used", strconv.Itoa(used.Credits), strconv.Itoa(g.limits.SearchDailyCredits), "",
-			"今天的搜索已经用了 %d 次（上限 %d 次），明天再搜吧。", used.Credits, g.limits.SearchDailyCredits)
+		return &budgetError{message: fmt.Sprintf("今天的搜索已经用了 %d 次（上限 %d 次），明天再搜吧。", used.Credits, g.limits.SearchDailyCredits),
+			phrase: brain.PhraseOverSearchDaily, free: true,
+			values: map[string]string{"used": strconv.Itoa(used.Credits), "limit": strconv.Itoa(g.limits.SearchDailyCredits)}}
 	}
 	return nil
 }

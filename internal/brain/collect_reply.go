@@ -12,6 +12,7 @@ type Reply struct {
 	ToolCalls []ToolCall
 	Usage     ReplyUsage      // 不知道时为零值
 	Replay    *ProviderReplay // 要原样带回的内容（见 ProviderReplay；没有时为 nil）
+	Web       *WebFindings    // 用服务商自己的联网工具拿到的（没用时为 nil）
 }
 
 // ErrTruncated 表示模型的输出到了上限、被截断：收齐回答的用途按失败处理（写了一半的摘要、结论不能用）。
@@ -35,6 +36,9 @@ func CollectReply(ctx context.Context, model ChatModel, request ChatRequest) (Re
 		reply.ToolCalls = append(reply.ToolCalls, delta.ToolCalls...)
 		if delta.Replay != nil {
 			reply.Replay = delta.Replay
+		}
+		if delta.Web != nil {
+			reply.Web = delta.Web
 		}
 		stop = delta.Stop
 	}

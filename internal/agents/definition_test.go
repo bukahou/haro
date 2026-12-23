@@ -31,6 +31,8 @@ func TestBuiltinDefinitions(t *testing.T) {
 		agents.Backstory:      {agents.ModeSubtask, agents.TierBase, "summary"},  // 背景记录池也是压缩对话
 		agents.Hard:           {agents.ModeHandoff, agents.TierHard, "chat"},     // 花费另按「哪一档」合计
 		agents.Receipt:        {agents.ModeSubtask, agents.TierBase, "vision"},   // 记账是看图
+		agents.WebSearch:      {agents.ModeSubtask, agents.TierBase, "search"},   // 后台调查用时由装配处改记调查
+		agents.WebRead:        {agents.ModeSubtask, agents.TierBase, "search"},
 	}
 	if len(catalog) != len(want) {
 		t.Errorf("程序里带了 %d 个代理，这里核对了 %d 个", len(catalog), len(want))

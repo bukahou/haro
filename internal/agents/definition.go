@@ -57,12 +57,14 @@ const (
 	Title          = "title"           // 起标题：App 里新建的对话第一轮答完后起标题
 	Backstory      = "backstory"       // 背景记录池：把主人的对话压成几条背景
 	Receipt        = "receipt"         // 记账：看小票、订单页的截图，读成账目草稿
+	WebSearch      = "web_search"      // 自带的联网搜索：每天免费的搜索次数用完以后，用模型自己的联网搜索搜一次
+	WebRead        = "web_read"        // 自带的读网页：同上，读一页
 )
 
 // known 是程序认识的代理，以及每个该用的调用方式（程序按这个方式调用它）。
 var known = map[string]Mode{Front: ModePrimary, Strong: ModeHandoff, Hard: ModeHandoff, Vision: ModeSubtask, Summary: ModeSubtask, SummaryTyped: ModeSubtask,
 	OverBudget: ModeSubtask, Research: ModeSubtask, ResearchReview: ModeSubtask, Title: ModeSubtask,
-	Backstory: ModeSubtask, Receipt: ModeSubtask}
+	Backstory: ModeSubtask, Receipt: ModeSubtask, WebSearch: ModeSubtask, WebRead: ModeSubtask}
 
 // agentFields 是只有部分代理认的配置项：值为 true 表示这个代理必须写。写在不认的代理上不会生效，起不来比悄悄不生效好。
 // 调查的时限、搜索次数由配置定（HARO_RESEARCH_*），不写在定义里。
@@ -71,6 +73,8 @@ var agentFields = map[string]map[string]bool{
 	Summary:        {"timeout": true},
 	SummaryTyped:   {"timeout": true},
 	ResearchReview: {"timeout": true},
+	WebSearch:      {"timeout": true},
+	WebRead:        {"timeout": true},
 }
 
 // Definition 是一个代理的定义。

@@ -97,7 +97,7 @@ func (b *Toolbox) add(server *MCPServer, caller toolCaller) error {
 		specs = append(specs, brain.ToolSpec{Name: tool.Name, Title: ToolTitle(tool), Description: tool.Description, Parameters: parameters,
 			ReadOnly: MarkedReadOnly(tool.Annotations), RequiresConfirmation: !sometimes && RequiresConfirmation(tool.Annotations),
 			MayRequireConfirmation: sometimes,
-			Outside:                outsideContentOf(tool)})
+			Outside:                outsideContentOf(tool), Timeout: timeoutOf(tool)})
 	}
 	for _, spec := range specs { // 全部校验过才加：不留下加了一半的服务
 		b.specs = append(b.specs, spec)

@@ -18,7 +18,7 @@ import (
 // 与额度、记账（internal/spending）。
 
 // startResearch 开启后台调查：先按定义装配好代理（写错了就起不来），再开任务账本，在后台开始处理队列。
-func startResearch(ctx context.Context, settings config.ServerSettings, assembly agentAssembly, searcher tools.WebSearcher,
+func startResearch(ctx context.Context, settings config.ServerSettings, assembly agentAssembly, free webSearchService, outage *tools.SearchOutage,
 	logger *slog.Logger) (*research.Runner, func() error, error) {
 	limits := researchLimits(settings)
 	built, err := assembly.researchAgents(limits)
@@ -29,6 +29,10 @@ func startResearch(ctx context.Context, settings config.ServerSettings, assembly
 	if err != nil {
 		return nil, nil, err
 	}
+	searcher, meter, err := assembly.webSearch(free, spending.PurposeResearch, outage)
+	if err != nil {
+		return nil, nil, err
+	}
 	store, err := research.OpenTaskStore(ctx, settings.ResearchDB)
 	if err != nil {
 		return nil, nil, err
@@ -36,7 +40,6 @@ func startResearch(ctx context.Context, settings config.ServerSettings, assembly
 	if settings.ResearchDB == "" {
 		logger.Warn("没设 HARO_RESEARCH_DB：调查任务只记在内存里，服务端重启后就忘了")
 	}
-	meter := spending.NewSearchMeter(assembly.guard, assembly.ledger, assembly.pricing, spending.PurposeResearch, tools.TavilyName)
 	runner, err := research.NewRunner(store, built, researchSearch{searcher: searcher}, meter, assembly.guard, limits, logger)
 	if err != nil {
 		return nil, nil, errors.Join(err, store.Close())

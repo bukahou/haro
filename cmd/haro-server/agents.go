@@ -278,6 +278,46 @@ func (a agentAssembly) researchAgents(limits research.Limits) (research.Agents, 
 	return built, nil
 }
 
+// modelSearcher 是免费的搜索次数用完以后接着用的：模型自己的联网搜索、读网页，花费记在 purpose 上。用不了这种工具（不是 Claude 的接口）、
+// 关掉了时为 nil。
+func (a agentAssembly) modelSearcher(purpose spending.Purpose, outage *tools.SearchOutage) (*tools.ModelSearcher, error) {
+	if !a.settings.SearchOverflow || a.settings.CloudLLMAPI != config.CloudAPIAnthropic || a.claude == nil {
+		return nil, nil
+	}
+	build := func(name string) (brain.Agent, error) {
+		definition := a.catalog[name]
+		definition.Purpose = string(purpose)
+		model, _, err := a.meteredAs(definition, usedForWeb)
+		if err != nil {
+			return brain.Agent{}, err
+		}
+		return a.agent(definition, spending.NewBudgetedChatModel(model, a.guard, a.logger), tools.ModelSearchPromptValues(), nil)
+	}
+	search, err := build(agents.WebSearch)
+	if err != nil {
+		return nil, err
+	}
+	read, err := build(agents.WebRead)
+	if err != nil {
+		return nil, err
+	}
+	return tools.NewModelSearcher(search, read, outage, a.logger), nil
+}
+
+// webSearch 是一个用途的联网搜索和它的额度：平常用 free，今天免费的次数用完以后改用模型自己的（见 modelSearcher；没有就等第二天）。
+func (a agentAssembly) webSearch(free webSearchService, purpose spending.Purpose, outage *tools.SearchOutage) (tools.WebSearcher, tools.SearchMeter, error) {
+	meter := spending.NewSearchMeter(a.guard, a.ledger, a.pricing, purpose, free.Name())
+	paid, err := a.modelSearcher(purpose, outage)
+	if err != nil {
+		return nil, nil, err
+	}
+	if paid == nil {
+		return free, meter, nil
+	}
+	overflow := tools.NewOverflowSearch(free, meter, paid, cmp.Or(a.settings.ToolTimeout, brain.DefaultToolTimeout))
+	return overflow, overflow, nil
+}
+
 // agent 按定义组装一个代理：model 是已经套好额度（和熔断）的模型，正文按 values 填好；定义里的工具名都要是会话或工具箱提供的。
 func (a agentAssembly) agent(definition agents.Definition, model brain.ChatModel, values map[string]any, toolbox brain.Toolbox) (brain.Agent, error) {
 	return a.agentChecked(definition, model, values, brain.UnknownTools(definition.Tools, toolbox))
@@ -334,11 +374,13 @@ const (
 	usedLive         modelUse = iota // 主人在等它说话
 	usedTyped                        // 打字：屏幕上看得到它在想、随时能停，等得久一些
 	usedInBackground                 // 后台调查（见 meteredForResearch）
+	usedForWeb                       // 只为了联网搜一次、读一页（见 modelSearcher）：时限由代理的 timeout 管
 )
 
 // meteredAs 是 metered、meteredForResearch 和打字用的前台共用的部分。
 func (a agentAssembly) meteredAs(definition agents.Definition, use modelUse) (brain.ChatModel, string, error) {
 	background := use == usedInBackground
+	ownWeb := map[string]llm.WebTool{agents.WebSearch: llm.WebToolSearch, agents.WebRead: llm.WebToolFetch}[definition.Name]
 	purpose, err := spending.ParsePurpose(definition.Purpose)
 	if err != nil {
 		return nil, "", fmt.Errorf("代理 %s（%s）：%w", definition.Name, definition.Source, err)
@@ -365,7 +407,7 @@ func (a agentAssembly) meteredAs(definition agents.Definition, use modelUse) (br
 		if definition.Name == agents.Hard { // 直接回答主人的：出处标到每一句。平常的那档不开（见 docs/architecture.md「回答的出处」）
 			spec.citable = tools.CitableResults
 		}
-	case s.LLMProvider == config.LLMLocal && !background: // base 档、本地模型
+	case s.LLMProvider == config.LLMLocal && !background && ownWeb == "": // base 档、本地模型
 		local, err := llm.NewOllamaChatModel(s.OllamaURL, s.Model, maxTokens, localModelOptions(s, a.client))
 		if err != nil {
 			return nil, "", err
@@ -382,6 +424,9 @@ func (a agentAssembly) meteredAs(definition agents.Definition, use modelUse) (br
 				spec.firstOutputTimeout = max(s.CloudLLMOutputTimeout, s.CloudLLMTypedOutputTimeout)
 			}
 		}
+	}
+	if use == usedForWeb { // 照抄搜到的内容，不用使劲想；每次的开头都不一样，不值得写缓存一小时
+		spec.web, spec.effort, spec.cacheTTL, spec.firstTokenTimeout, spec.requestTimeout = ownWeb, "low", "", 0, 0
 	}
 	if definition.NoThinking && spec.thinking == llm.ThinkingAdaptive {
 		spec.thinking = llm.ThinkingDisabled

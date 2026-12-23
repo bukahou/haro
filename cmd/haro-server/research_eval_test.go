@@ -54,6 +54,7 @@ import (
 	"github.com/bukahou/haro/internal/pricecatalog"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
+	"github.com/bukahou/haro/internal/tools"
 )
 
 // 组的名字（报告里也用）。
@@ -269,7 +270,7 @@ func runResearchCase(shared researchShared, settings config.ServerSettings, arm 
 		pricing: shared.pricing, ledger: recorded, guard: spending.NewGuard(recorded, spending.Limits{}, money.SameCurrencyOnly{}, logger), logger: logger}
 	searcher := connectWebSearch(settings, &http.Client{}, logger)
 	defer searcher.Close()
-	runner, stop, err := startResearch(ctx, settings, assembly, searcher, logger)
+	runner, stop, err := startResearch(ctx, settings, assembly, searcher, &tools.SearchOutage{}, logger)
 	if err != nil {
 		run.Error = err.Error()
 		return run

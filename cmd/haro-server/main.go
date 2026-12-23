@@ -277,6 +277,7 @@ type cloudModelSpec struct {
 	firstOutputTimeout time.Duration        // 等它开口（说话或调工具）最多多久；0 = 不限
 	requestTimeout     time.Duration        // 整次请求最多多久；0 = 只受调用方的 context 管
 	citable            brain.CitableResults // 不为 nil = 开引用（只对 anthropic 有效）
+	web                llm.WebTool          // 让模型用服务商自己的联网工具（只有 anthropic 有）；空 = 不用
 }
 
 // newCloudChatModel 按 HARO_CLOUD_LLM_API 创建云端的 model：openai = OpenAI 兼容接口（用 client），
@@ -287,7 +288,7 @@ func newCloudChatModel(settings config.ServerSettings, claude *llm.ClaudeAPI, sp
 		return llm.WithRequestTelemetry(llm.NewAnthropicChatModel(llm.AnthropicOptions{API: claude, Model: spec.model,
 			MaxTokens: spec.maxTokens, Effort: spec.effort, Thinking: spec.thinking, MaxRetries: spec.retries,
 			FirstTokenTimeout: spec.firstTokenTimeout, FirstOutputTimeout: spec.firstOutputTimeout, RequestTimeout: spec.requestTimeout,
-			CacheTTL: spec.cacheTTL, Citable: spec.citable}),
+			CacheTTL: spec.cacheTTL, Citable: spec.citable, Web: spec.web}),
 			llm.ProviderAnthropic, spec.model)
 	}
 	return llm.WithRequestTelemetry(llm.NewOpenAIChatModel(llm.OpenAIOptions{BaseURL: settings.CloudLLMURL, Model: spec.model,

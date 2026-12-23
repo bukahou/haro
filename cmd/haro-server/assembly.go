@@ -295,9 +295,13 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		kit.briefers = append(kit.briefers, brain.BriefLines(weather.LocationNote{Home: kit.household}.Brief)) // 每轮告诉模型主人家大致在哪（城市级）
 	}
 	// 联网搜索服务：设了密钥就有。前台的搜索工具、后台调查各是一组；看画面的专家查资料也用它（不算前台的工具组）
-	if searcher := connectWebSearch(settings, deps.httpClient, logger); searcher != nil {
-		shutdown.add("联网搜索", searcher.Close)
-		meter := spending.NewSearchMeter(deps.guard, deps.ledger, deps.pricing, spending.PurposeSearch, searcher.Name())
+	if free := connectWebSearch(settings, deps.httpClient, logger); free != nil {
+		shutdown.add("联网搜索", free.Close)
+		assembly, outage := newAgentAssembly(settings, catalog, deps, logger), &tools.SearchOutage{}
+		searcher, meter, err := assembly.webSearch(free, spending.PurposeSearch, outage)
+		if err != nil {
+			return kit, err
+		}
 		kit.expertSearch = func(ctx context.Context, query string) (string, error) {
 			return tools.QuickSearch(ctx, searcher, meter, query, logger)
 		}
@@ -305,7 +309,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 			builtins = append(builtins, tools.WebSearchTools(searcher, meter, logger))
 		}
 		if settings.ResearchesWithCloud() {
-			runner, closeRunner, err := startResearch(ctx, settings, newAgentAssembly(settings, catalog, deps, logger), searcher, logger)
+			runner, closeRunner, err := startResearch(ctx, settings, assembly, free, outage, logger)
 			if err := kit.closeIfUnreadable(appapi.UnavailableFeatureResearch, err, logger); err != nil {
 				return kit, err
 			}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -28,6 +29,7 @@ const (
 	metaInvalid  = "haro/invalid_arguments"   // 结果里：这个错误是参数不对（brain.ErrInvalidArguments），值是 true
 	metaNeeded   = "haro/confirmation_needed" // 结果里：什么都没做，要先问主人（brain.ConfirmationNeeded），值是原因和要动的几条
 	metaConfirms = "haro/confirms"            // 工具定义里：有时要先问主人（见 AddRemovalTool）
+	metaTimeout  = "haro/timeout"             // 工具定义里：单次执行最多多久（见 takesUpTo）
 	metaOutside  = "haro/outside_content"     // 工具定义里：结果会不会带回别人写的内容（brain.OutsideContent），见 bringsOutsideContent
 )
 
@@ -131,6 +133,24 @@ func bringsOutsideContent(when brain.OutsideContent, tool *mcp.Tool) *mcp.Tool {
 	tool.Meta = mcp.Meta{metaOutside: string(when)}
 	tool.Description += ExternalContentNote
 	return tool
+}
+
+// takesUpTo 标明这个工具单次执行最多多久（比会话的上限长的才要标）。
+func takesUpTo(limit time.Duration, tool *mcp.Tool) *mcp.Tool {
+	if limit > 0 {
+		if tool.Meta == nil {
+			tool.Meta = mcp.Meta{}
+		}
+		tool.Meta[metaTimeout] = limit.String()
+	}
+	return tool
+}
+
+// timeoutOf 读出工具定义上标的时限；没标的为 0。
+func timeoutOf(tool *mcp.Tool) time.Duration {
+	text, _ := tool.Meta[metaTimeout].(string)
+	limit, _ := time.ParseDuration(text)
+	return limit
 }
 
 // noteFromOutside 在结果带着别人写的字时记下（见 brain.NoteOutsideContent）：手机日历同步来的，或者主人自己的东西里标着字是模型看得到
