@@ -194,6 +194,9 @@ test("换成仔细查：换好以后看新的；换不成的写原因、照现�
   onPost = (response, path, body) => (asked.push(`${path} ${body}`), refuse(response, "难题这个月到上限了"));
   assert.equal(await changeDepth(7, "careful"), false);
   assert.deepEqual([asked, trouble(), task()?.depth], [['/api/v1/research/tasks/7/depth {"depth":"careful"}'], { kind: "problem", message: "难题这个月到上限了" }, undefined]);
+  served = running("在读", { progress: { ...running().progress!, step: "下一步" } });
+  await useResearch.getState().read(7);
+  assert.equal(trouble(), undefined); // 查到下一步了，刚才那句不再写着
   onPost = (response) => (served = careful, json(response, careful));
   assert.equal(await changeDepth(7, "careful"), true);
   assert.deepEqual([trouble(), task()?.depth_label], [undefined, "仔细查"]);

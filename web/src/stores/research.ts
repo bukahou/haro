@@ -17,6 +17,7 @@ interface ResearchTrouble {
   step: ResearchStep;
   trouble: StepTrouble;
   done: (task: ResearchTask) => boolean;
+  during?: string; // 说不行的时候查到哪一步：查到下一步了就不再写着那句
 }
 
 interface ResearchState {
@@ -43,10 +44,11 @@ export const useResearch = create<ResearchState>((set, get) => {
       if ((state.tasks[key]?.read ?? 0) > read) return state; // 先发的后到
       const found = state.troubles[key];
       const settled = found?.trouble.kind === "unsure"; // 不知道做成没有的，读到了就知道了
+      const passed = found?.during !== undefined && task.progress?.step !== found.during;
       return {
         tasks: { ...state.tasks, [key]: { task, read } },
         errors: without(state.errors, key),
-        troubles: !settled ? state.troubles : found.done(task) ? without(state.troubles, key) : { ...state.troubles, [key]: { ...found, trouble: { kind: "notDone" } } },
+        troubles: passed ? without(state.troubles, key) : !settled ? state.troubles : found.done(task) ? without(state.troubles, key) : { ...state.troubles, [key]: { ...found, trouble: { kind: "notDone" } } },
       };
     });
 
@@ -62,6 +64,8 @@ export const useResearch = create<ResearchState>((set, get) => {
       const trouble: StepTrouble = problemOf(failure) ? { kind: "problem", message: problemMessage(failure) } : { kind: "unsure" };
       set((state) => ({ troubles: { ...state.troubles, [key]: { step, trouble, done } } }));
       await get().read(taskId);
+      const during = get().tasks[key]?.task.progress?.step;
+      if (trouble.kind === "problem" && during) set((state) => ({ troubles: { ...state.troubles, [key]: { step, trouble, done, during } } }));
       worked = trouble.kind === "unsure" && !get().troubles[key]; // 其实做成了，只是没收到回答
     }
     set((state) => ({ acting: without(state.acting, key) }));
