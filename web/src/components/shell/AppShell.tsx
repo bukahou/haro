@@ -28,6 +28,7 @@ import { signOut } from "@/auth/logout";
 import { ConversationList } from "@/components/chat/ConversationList";
 import { OverlayHost, confirmDialog } from "@/components/overlay";
 import { Avatar, Badge } from "@/components/ui";
+import { useRereading } from "@/lib/rereading";
 import { useWide } from "@/lib/useWide";
 import { overdueErasures, useAccount } from "@/stores/account";
 import { useClientConfig } from "@/stores/clientConfig";
@@ -269,13 +270,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     void refreshAccount();
     void loadConversations();
     void useClientConfig.getState().load();
-    const onFocus = () => {
-      void refreshAccount();
-      void loadConversations();
-    };
+    const onFocus = () => void loadConversations();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refreshAccount, loadConversations]);
+  useRereading(refreshAccount); // 侧栏上「等你处理」的数：家里提出的、过了时间的，开着不动时也会变
   return (
     <>
       <Sidebar />
