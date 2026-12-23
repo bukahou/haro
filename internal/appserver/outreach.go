@@ -44,27 +44,35 @@ const blockOutreach = "outreach"
 // outreachOf 是给 App 的一条「haro 找你」。
 func (s *Server) outreachOf(language string, message conversationstore.OutreachMessage) appapi.Outreach {
 	out := appapi.Outreach{OutreachId: message.ID, Kind: message.Kind, KindLabel: s.texts.say(language, "outreach.kind."+message.Kind, nil),
-		Seen: message.Seen(), At: message.At, Target: appapi.OutreachTarget{Screen: message.Target.Screen}}
+		Seen: message.Seen(), At: message.At, Target: outreachTargetOf(message.Target)}
 	if message.Important {
 		out.Important, out.CanAcknowledge = true, !message.Answer.Acknowledged()
 		out.Answer = new(answerOf(message.Answer))
 		out.AnswerLabel = new(s.texts.say(language, "outreach.answer."+*out.Answer, nil))
 		out.SaidAgainAt = timeOrNil(message.Answer.SaidAgainAt)
 	}
+	return out
+}
+
+// outreachTargetOf 是给 App 的「点开去哪」。
+func outreachTargetOf(target brain.OutreachTarget) appapi.OutreachTarget {
+	out := appapi.OutreachTarget{Screen: target.Screen}
 	number := func() *int64 {
-		id, err := strconv.ParseInt(message.Target.ID, 10, 64)
+		id, err := strconv.ParseInt(target.ID, 10, 64)
 		if err != nil {
 			return nil
 		}
 		return &id
 	}
-	switch message.Target.Screen {
+	switch target.Screen {
 	case outreach.ScreenCalendarEvent:
-		out.Target.EventId, out.Target.OccurrenceStart = optional(message.Target.ID), timeOrNil(message.Target.OccurrenceStart)
+		out.EventId, out.OccurrenceStart = optional(target.ID), timeOrNil(target.OccurrenceStart)
 	case outreach.ScreenTodos:
-		out.Target.TodoId = number()
+		out.TodoId = number()
 	case outreach.ScreenResearchTask:
-		out.Target.ResearchTaskId = number()
+		out.ResearchTaskId = number()
+	case outreach.ScreenBriefing:
+		out.BriefingEdition = optional(target.ID)
 	}
 	return out
 }
@@ -217,7 +225,16 @@ func (s *Server) UpdateOutreachSettings(ctx context.Context, request appapi.Upda
 		return s.invalid(ctx, issues...), nil
 	}
 	view, err := s.opts.OutreachSettings.ChangeOf(ctx, account.ID, change)
+	var briefingTime *outreach.BriefingTimeError
 	switch {
+	case errors.Is(err, outreach.ErrSilencePast):
+		return s.invalid(ctx, fieldIssue{pointer: []string{"quiet_until"}, rule: "past"}), nil
+	case errors.Is(err, outreach.ErrSilenceTooLong):
+		return s.invalid(ctx, fieldIssue{pointer: []string{"quiet_until"}, rule: "quiet_too_long", values: map[string]string{"hours": strconv.Itoa(int(outreach.MaxSilence.Hours()))}}), nil
+	case errors.As(err, &briefingTime):
+		at := slices.IndexFunc(deref(request.Body.Briefings), func(briefing appapi.BriefingUpdate) bool { return briefing.Edition == string(briefingTime.Edition) })
+		return s.invalid(ctx, fieldIssue{pointer: []string{"briefings", strconv.Itoa(at), "time"}, rule: "clock_range",
+			values: map[string]string{"earliest": clockText(briefingTime.Earliest), "latest": clockText(briefingTime.Latest)}}), nil
 	case errors.Is(err, outreach.ErrSameTime):
 		return s.invalid(ctx, fieldIssue{pointer: []string{"quiet_hours", "end"}, rule: "same_time"}), nil
 	case err != nil:
@@ -232,6 +249,28 @@ func outreachChange(body appapi.OutreachSettingsUpdate) (change outreach.Change,
 		change.Quiet = &outreach.QuietChange{UseDefault: deref(quiet.UseDefault), Enabled: quiet.Enabled, Start: clockSince(quiet.Start), End: clockSince(quiet.End)}
 		if change.Quiet.UseDefault && (quiet.Enabled != nil || quiet.Start != nil || quiet.End != nil) {
 			issues = append(issues, fieldIssue{pointer: []string{"quiet_hours", "use_default"}, rule: "alone"})
+		}
+	}
+	change.QuietUntil, change.EndQuiet = body.QuietUntil, deref(body.EndQuiet)
+	if change.QuietUntil != nil && change.EndQuiet {
+		issues = append(issues, fieldIssue{pointer: []string{"end_quiet"}, rule: "exclusive", values: map[string]string{"other": "quiet_until"}})
+	}
+	for i, briefing := range deref(body.Briefings) {
+		at := []string{"briefings", strconv.Itoa(i)}
+		edition, reset := outreach.Edition(briefing.Edition), deref(briefing.UseDefault)
+		_, repeated := change.Briefings[edition]
+		switch {
+		case !slices.Contains(outreach.Editions(), edition), repeated:
+			issues = append(issues, fieldIssue{pointer: append(at, "edition"), rule: "unknown_choice"})
+		case reset && (briefing.Enabled != nil || briefing.Time != nil):
+			issues = append(issues, fieldIssue{pointer: append(at, "use_default"), rule: "alone"})
+		case !reset && briefing.Enabled == nil && briefing.Time == nil:
+			issues = append(issues, fieldIssue{pointer: append(at, "enabled"), rule: "required"})
+		default:
+			if change.Briefings == nil {
+				change.Briefings = map[outreach.Edition]outreach.BriefingChange{}
+			}
+			change.Briefings[edition] = outreach.BriefingChange{UseDefault: reset, Enabled: briefing.Enabled, At: clockSince(briefing.Time)}
 		}
 	}
 	for i, kind := range deref(body.Kinds) {
@@ -277,7 +316,19 @@ func (s *Server) outreachSettings(ctx context.Context, accountID string, view ou
 	if !view.Quiet.Enabled {
 		quiet.Label = say("quiet.off", nil)
 	}
-	out := appapi.OutreachSettings{QuietHours: quiet, Kinds: []appapi.OutreachKindSetting{}}
+	out := appapi.OutreachSettings{QuietHours: quiet, Kinds: []appapi.OutreachKindSetting{}, Briefings: []appapi.BriefingSetting{},
+		QuietUntil: timeOrNil(view.QuietUntil), QuietUntilOptions: s.quietOptions(language, view, time.Now())}
+	if out.QuietUntil != nil {
+		out.QuietUntilLabel = new(say("silence.label", map[string]string{"time": s.untilText(language, view.QuietUntil, time.Now())}))
+	}
+	if s.opts.Briefings != nil {
+		for _, briefing := range view.Briefings {
+			edition := string(briefing.Edition)
+			out.Briefings = append(out.Briefings, appapi.BriefingSetting{Edition: edition, Label: s.opts.Phrases.Say(language, brain.PhraseBriefingTitle+edition, nil),
+				Note: s.texts.say(language, "briefing.note."+edition, nil), Enabled: briefing.Enabled, Time: clockText(briefing.At), DefaultTime: clockText(briefing.Default),
+				Earliest: clockText(briefing.Earliest), Latest: clockText(briefing.Latest), IsDefault: briefing.IsDefault})
+		}
+	}
 	options := make([]appapi.OutreachRouteOption, 0, len(outreach.Routes))
 	for _, route := range outreach.Routes {
 		options = append(options, appapi.OutreachRouteOption{Route: string(route), Label: say("route."+string(route), nil)})
@@ -290,6 +341,34 @@ func (s *Server) outreachSettings(ctx context.Context, accountID string, view ou
 		_, out.TodoNagNote = s.nagTimes(language, s.opts.OutreachSettings.HoursOf(accountID))
 	}
 	return out
+}
+
+// quietForChoices 是要临时安静时给他选的几个「多久」。定值
+var quietForChoices = []time.Duration{time.Hour, 2 * time.Hour, 4 * time.Hour}
+
+// quietOptions 是要临时安静时给他选的几个：过多久、到明天早上（他每天的安静时段结束的时候）。
+func (s *Server) quietOptions(language string, view outreach.View, now time.Time) []appapi.QuietUntilOption {
+	options := make([]appapi.QuietUntilOption, 0, len(quietForChoices)+1)
+	add := func(key string, until time.Time, values map[string]string) {
+		values["time"] = s.untilText(language, until, now)
+		options = append(options, appapi.QuietUntilOption{Label: s.texts.say(language, "outreach.silence."+key, values), QuietUntil: until.UTC()})
+	}
+	soon := now.Truncate(time.Minute)
+	for _, span := range quietForChoices {
+		add("for_hours", soon.Add(span), map[string]string{"hours": strconv.Itoa(int(span.Hours()))})
+	}
+	today := now.Local()
+	add("until_morning", time.Date(today.Year(), today.Month(), today.Day()+1, int(view.Quiet.End/time.Hour), int(view.Quiet.End%time.Hour/time.Minute), 0, 0, time.Local),
+		map[string]string{})
+	return slices.DeleteFunc(options, func(option appapi.QuietUntilOption) bool { return option.QuietUntil.Sub(now) > outreach.MaxSilence })
+}
+
+// untilText 是「到什么时候」：今天的只写钟点。
+func (s *Server) untilText(language string, until, now time.Time) string {
+	if until.Local().Format(time.DateOnly) == now.Local().Format(time.DateOnly) {
+		return until.Local().Format("15:04")
+	}
+	return s.opts.Phrases.TimeText(language, until, until, false)
 }
 
 // nagTimes 是安静时段是 quiet 的那家，到期那天几点催、写好的一句；不催的是空的、nil。

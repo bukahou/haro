@@ -95,9 +95,13 @@ func outreachTurn(outreach Outreach, ending TurnEnding, fromOutside bool, note s
 }
 
 // cutOutreachNote 是「haro 找你」没放完时的附注：那句话留整句（App 里要看得出是什么事），在附注里写明主人听到了哪些（heard，按句算；空 = 一句都没有）。
-func cutOutreachNote(note, heard string) string {
-	if heard == "" {
+// differs：念的和记下的不一样，只说没放完。
+func cutOutreachNote(note, heard string, differs bool) string {
+	switch {
+	case heard == "":
 		return note + "这句没有放完就断了，主人一个字都没听到。"
+	case differs:
+		return note + "没有念完就断了，主人只听到前面一点。"
 	}
 	return note + "这句没有放完就断了，主人最多听到：「" + heard + "」。"
 }

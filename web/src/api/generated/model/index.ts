@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.33.0
+ * OpenAPI spec version: 0.34.0
  */
 
 export * from './acceptLanguageParameter';
@@ -37,6 +37,12 @@ export * from './backstoryItem';
 export * from './backstoryItemUpdate';
 export * from './backstoryUpdate';
 export * from './blocksParameter';
+export * from './briefing';
+export * from './briefingEdition';
+export * from './briefingLine';
+export * from './briefingSection';
+export * from './briefingSetting';
+export * from './briefingUpdate';
 export * from './calendarDefaults';
 export * from './calendarEvent';
 export * from './calendarSource';
@@ -197,6 +203,7 @@ export * from './profile';
 export * from './profileUpdate';
 export * from './purposeSpending';
 export * from './quietHours';
+export * from './quietUntilOption';
 export * from './rateLimitedResponse';
 export * from './receipt';
 export * from './receiptCard';

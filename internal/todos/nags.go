@@ -260,7 +260,7 @@ func (s *Service) UpcomingNags(ctx context.Context, person string, until time.Ti
 // NagClocks 是安静时段是 quiet 的那家平常到期那天几点催（从 0 点起多久，按 Location）：落在安静时段的已经挪好了。
 func (s *Service) NagClocks(quiet quiethours.Hours) []time.Duration {
 	var clocks []time.Duration
-	for _, at := range s.nagTimesOn(s.Today(), quiet) {
+	for _, at := range s.nagTimesOn(s.Today(), quiet.Daily()) {
 		at = at.In(s.location)
 		clocks = append(clocks, time.Duration(at.Hour())*time.Hour+time.Duration(at.Minute())*time.Minute)
 	}

@@ -73,7 +73,7 @@ func newChatFixtureWith(t *testing.T, model brain.ChatModel, tools brain.Toolbox
 func outreachSettingsOf(t *testing.T, store *accounts.Store) *outreach.Settings {
 	t.Helper()
 	settings, err := outreach.OpenSettings(t.Context(), store, func(person string) (string, bool) { return "", false },
-		quiethours.Hours{Start: 23 * time.Hour, End: 7 * time.Hour, Location: time.Local})
+		quiethours.Hours{Start: 23 * time.Hour, End: 7 * time.Hour, Location: time.Local}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

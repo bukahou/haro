@@ -22,6 +22,7 @@ const (
 	dataReminders     = "reminders"     // 提醒（internal/reminders）
 	dataCalendar      = "calendar"      // 日程（internal/calendar）
 	dataTodos         = "todos"         // 要办的（internal/todos）
+	dataBriefings     = "briefings"     // 出过哪一份简报、查到的天气（internal/briefing）
 	dataResearch      = "research"      // 后台调查（internal/research）
 	dataConversations = "conversations" // 对话、背景记录池、图片（internal/conversationstore + 图片文件）
 	dataExpenses      = "expenses"      // 账目、小票（internal/expenses + 原图）

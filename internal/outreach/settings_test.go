@@ -47,7 +47,7 @@ func TestSettingsArePerAccount(t *testing.T) {
 		owner   bool
 	}{"主人": {"a1", true}, "老大": {"a1", false}, "邻居": {"a2", true}}
 	accountOf := func(person string) (string, bool) { return people[person].account, people[person].owner }
-	settings, err := outreach.OpenSettings(ctx, store, accountOf, night)
+	settings, err := outreach.OpenSettings(ctx, store, accountOf, night, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestSettingsArePerAccount(t *testing.T) {
 		t.Errorf("存不进去的不生效：%v", err)
 	}
 	store.broken = false
-	again, err := outreach.OpenSettings(ctx, store, accountOf, night)
+	again, err := outreach.OpenSettings(ctx, store, accountOf, night, nil)
 	if err != nil || again.Of("主人") != his || again.RouteOf("主人", outreach.KindReminder) != outreach.RouteApp {
 		t.Errorf("重启以后：%v %v", again.Of("主人"), err)
 	}

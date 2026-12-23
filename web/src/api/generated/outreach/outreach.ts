@@ -20,9 +20,10 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.33.0
+ * OpenAPI spec version: 0.34.0
  */
 import type {
+  Briefing,
   ListOutreachParams,
   OutreachAcknowledged,
   OutreachCounts,
@@ -100,8 +101,23 @@ export const updateOutreachSettings = (
     },
       );
     }
+  /**
+ * 每次取都照现在的日程、要办的、小票重新算（天气用最近查到的，隔久了才重新查），所以可能和主对话里的那一条不一样：那一条是出的时候的样子。
+ * 几点出、开没开在 getOutreachSettings 的 `briefings`；关着的、还没到点的也取得到。点了主对话里 `target.screen` = briefing 的那一条，打开的就是它；
+ * `outreach_id` 和那一条对不上的，那一条是以前某一天的，只有主对话里的文字。
+ * @summary 早晚的简报：今天这一份现在的样子
+ */
+export const getBriefing = (
+    edition: string,
+ ) => {
+      return apiRequest<Briefing>(
+      {url: `/api/v1/briefings/${edition}`, method: 'GET'
+    },
+      );
+    }
   export type ListOutreachResult = NonNullable<Awaited<ReturnType<typeof listOutreach>>>
 export type MarkOutreachSeenResult = NonNullable<Awaited<ReturnType<typeof markOutreachSeen>>>
 export type AcknowledgeOutreachResult = NonNullable<Awaited<ReturnType<typeof acknowledgeOutreach>>>
 export type GetOutreachSettingsResult = NonNullable<Awaited<ReturnType<typeof getOutreachSettings>>>
 export type UpdateOutreachSettingsResult = NonNullable<Awaited<ReturnType<typeof updateOutreachSettings>>>
+export type GetBriefingResult = NonNullable<Awaited<ReturnType<typeof getBriefing>>>

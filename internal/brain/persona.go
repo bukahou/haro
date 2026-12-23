@@ -3,6 +3,7 @@ package brain
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -180,7 +181,11 @@ func (s *Session) briefing(conversation *Conversation, record *turnRecord) strin
 		lines = append(lines, conversationUnreadableNote)
 	}
 	lines = append(lines, record.extraNotes...)
-	for _, briefer := range s.parts.Briefers {
+	briefers := s.parts.Briefers
+	if !s.parts.TextOnly {
+		briefers = slices.Concat(briefers, s.parts.VoiceBriefers)
+	}
+	for _, briefer := range briefers {
 		briefing := briefer.Brief(person)
 		lines = append(lines, briefing.Lines...)
 		if briefing.Delivered != nil {

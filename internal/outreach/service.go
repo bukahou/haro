@@ -314,7 +314,7 @@ func noticeOf(a brain.Announcement) string {
 
 // speak 让终端说出来：说的那一轮就是主对话里的那一轮。改成响一声的（合成用不了）、说了却没存进对话库的，这里补上。
 func (s *Service) speak(a brain.Announcement) bool {
-	line := brain.AnnouncementLine{Text: a.Text, FromOutside: a.FromOutside, Language: a.Language}
+	line := brain.AnnouncementLine{Text: a.Text, FromOutside: a.FromOutside, Language: a.Language, Aloud: a.Aloud}
 	latest, before, answered := a.Latest, 0, false
 	a.Latest = func() (brain.AnnouncementLine, error) { // 真要开口的那一刻
 		before = s.timesSpoken(a.Person)
@@ -431,6 +431,16 @@ func (s *Service) Tell(announcement brain.Announcement, asked Route, until time.
 			}
 		}
 	})
+}
+
+// Unseen 判断这一条在主对话里、还没看过。没有对话库的（不记看没看过）、没有这一条的是 false。
+func (s *Service) Unseen(ctx context.Context, person, id string) (bool, error) {
+	_, records, _ := s.connected()
+	if records == nil {
+		return false, nil
+	}
+	message, ok, err := records.OutreachMessageOf(ctx, person, id)
+	return ok && !message.Seen(), err
 }
 
 // MarkSeen 记下这一条看过了（在家里已经告诉过他）。

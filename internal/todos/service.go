@@ -163,6 +163,34 @@ func (s *Service) Open(ctx context.Context, person string) ([]Todo, error) {
 	return list, err
 }
 
+// Around 是这几天的：今天到期还没办的、过期没办的（最近过期的在前）、明天到期的。重复的今天那次还没办的，不在明天里再列一遍。
+type Around struct{ Today, Overdue, Tomorrow []Todo }
+
+// DueAround 是 person 这几天到期的。
+func (s *Service) DueAround(ctx context.Context, person string) (Around, error) {
+	open, err := s.Open(ctx, person)
+	if err != nil {
+		return Around{}, err
+	}
+	var around Around
+	tomorrow := s.startOf(s.Today().AddDate(0, 0, 1))
+	for _, todo := range open {
+		switch s.StandingOf(todo) {
+		case StandingToday:
+			around.Today = append(around.Today, todo)
+			continue
+		case StandingOverdue:
+			around.Overdue = append(around.Overdue, todo)
+		}
+		if next := s.asOf(todo, tomorrow); next.StandingAt(tomorrow, s.location) == StandingToday {
+			around.Tomorrow = append(around.Tomorrow, next)
+		}
+	}
+	slices.Reverse(around.Overdue)
+	slices.SortFunc(around.Tomorrow, byDue(s.location))
+	return around, nil
+}
+
 // DonePosition 是办完的清单里的一个位置：什么时候办完的、编号。零值 = 最前面。记的是位置，不是哪一件：那一件后来取消打勾了，照样接着往下翻。
 type DonePosition struct {
 	At time.Time

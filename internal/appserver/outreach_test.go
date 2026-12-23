@@ -119,8 +119,12 @@ func TestOutreachSettings(t *testing.T) {
 	const path = "/api/v1/me/outreach-settings"
 	brief := func(body map[string]any) string {
 		quiet := body["quiet_hours"].(map[string]any)
+		kinds := body["kinds"].([]any)
+		if last := kinds[len(kinds)-1].(map[string]any); last["kind"] != "briefing" || last["route"] != "app" {
+			t.Errorf("简报默认只放 App：%v", last)
+		}
 		out := []string{fmt.Sprintf("%v %v %v", quiet["enabled"], quiet["label"], quiet["is_default"])}
-		for _, kind := range body["kinds"].([]any) {
+		for _, kind := range kinds[:len(kinds)-1] {
 			kind := kind.(map[string]any)
 			if len(kind["options"].([]any)) != 3 || kind["note"] == "" {
 				t.Errorf("可选项、说明：%v", kind)

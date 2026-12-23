@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.33.0
+ * OpenAPI spec version: 0.34.0
  */
 import type {
   AnswerTierList,
@@ -274,6 +274,7 @@ export const stopTurn = (
       );
     }
   /**
+ * 传了以后满一天还没有哪一句用上的，服务端删掉（0.34.0）；之后再带上它说话回 400、`errors` 指到是哪一张，重新传就行
  * @summary 在这条对话里传一张图片（请求体就是图片；服务端按照片的方向转正、缩到合适的尺寸、存成 JPEG）
  */
 export const uploadAttachment = (

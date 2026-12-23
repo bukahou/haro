@@ -189,6 +189,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		options.Changes = changes.NewBook(sources...)
 	}
 	options.OutreachSettings = kit.preferences
+	if kit.briefings != nil {
+		options.Briefings = kit.briefings
+	}
 	if deps.conversations != nil {
 		options.Outreach, options.OutreachAnswers = deps.conversations, kit.reach
 	}

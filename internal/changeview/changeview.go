@@ -224,7 +224,7 @@ func TodoReopened() brain.ActionItem {
 		Now: brain.ItemValue{Phrase: brain.PhraseTodoOpen}}
 }
 
-// OutreachFields 是怎么找主人从 before 改成 after 改了哪几项：每一类走哪条路、安静时段。
+// OutreachFields 是怎么找主人从 before 改成 after 改了哪几项：每一类走哪条路、安静时段、临时安静、早晚的简报。
 func OutreachFields(before, after outreach.View) []brain.ActionItem {
 	var fields fieldList
 	routes := map[outreach.Kind]outreach.Route{}
@@ -237,7 +237,36 @@ func OutreachFields(before, after outreach.View) []brain.ActionItem {
 	}
 	was, now := before.Quiet, after.Quiet
 	fields.add(brain.FieldQuietHours, was.Enabled != now.Enabled || now.Enabled && (was.Start != now.Start || was.End != now.End), quietValue(was), quietValue(now))
+	fields.add(brain.FieldQuietUntil, !before.QuietUntil.Equal(after.QuietUntil), quietUntilValue(before.QuietUntil), quietUntilValue(after.QuietUntil))
+	briefings := map[outreach.Edition]outreach.BriefingView{}
+	for _, briefing := range before.Briefings {
+		briefings[briefing.Edition] = briefing
+	}
+	for _, briefing := range after.Briefings {
+		was := briefings[briefing.Edition]
+		fields.add(brain.FieldBriefing+string(briefing.Edition), was.Enabled != briefing.Enabled || briefing.Enabled && was.At != briefing.At,
+			briefingValue(was), briefingValue(briefing))
+	}
 	return fields
+}
+
+func quietUntilValue(until time.Time) brain.ItemValue {
+	if until.IsZero() {
+		return brain.ItemValue{Phrase: brain.PhraseQuietNone}
+	}
+	return brain.ItemValue{Time: &brain.TimeSpan{Start: until}}
+}
+
+func briefingValue(briefing outreach.BriefingView) brain.ItemValue {
+	if !briefing.Enabled {
+		return brain.ItemValue{Phrase: brain.PhraseBriefingOff}
+	}
+	return brain.ItemValue{Time: &brain.TimeSpan{Start: clockOn(1, briefing.At), ClockOnly: true}}
+}
+
+// clockOn 是第 day 天的那个钟点（从 0 点起 since）：只拿来写钟点，是哪一天不要紧。
+func clockOn(day int, since time.Duration) time.Time {
+	return time.Date(2000, time.January, day, int(since/time.Hour), int(since%time.Hour/time.Minute), 0, 0, time.Local)
 }
 
 func routeValue(route outreach.Route) brain.ItemValue {
@@ -249,14 +278,11 @@ func quietValue(quiet outreach.QuietView) brain.ItemValue {
 	if !quiet.Enabled {
 		return brain.ItemValue{Phrase: brain.PhraseQuietNone}
 	}
-	clock := func(day int, since time.Duration) time.Time {
-		return time.Date(2000, time.January, day, int(since/time.Hour), int(since%time.Hour/time.Minute), 0, 0, time.Local)
-	}
 	ends := 1
 	if quiet.End < quiet.Start {
 		ends = 2
 	}
-	return brain.ItemValue{Time: &brain.TimeSpan{Start: clock(1, quiet.Start), End: clock(ends, quiet.End), ClockOnly: true}}
+	return brain.ItemValue{Time: &brain.TimeSpan{Start: clockOn(1, quiet.Start), End: clockOn(ends, quiet.End), ClockOnly: true}}
 }
 
 func doneValue(todo todos.Todo) brain.ItemValue {

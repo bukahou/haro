@@ -20,7 +20,8 @@ type Store interface {
 	ReplaceOutreachSettings(ctx context.Context, accountID string, settings accounts.OutreachSettings) (accounts.OutreachSettings, error)
 }
 
-// Settings 是每个账号怎么找他：安静时段、每一类走哪条路。没定过的跟着默认（默认改了跟着变）。存在账号库，内存里有一份：每次找他都要看。
+// Settings 是每个账号怎么找他：安静时段（每天的、临时的）、每一类走哪条路、早晚简报几点出（briefings.go）。没定过的跟着默认（默认改了跟着变）。
+// 存在账号库，内存里有一份：每次找他都要看。
 // 实现 quiethours.Book。
 //
 // 安静时段一家一份，这个账号的人都照它；每一类走哪条路只管账号本人的事：家里别的人没有 App，换成只放 App 就等于谁都不知道。
@@ -28,17 +29,22 @@ type Settings struct {
 	store     Store // nil = 没有账号库（App 的接口没开）：都用默认
 	accountOf func(person string) (accountID string, owner bool)
 	quiet     quiethours.Hours // 服务端的默认
+	now       func() time.Time
 
 	mu      sync.RWMutex
 	saved   map[string]accounts.OutreachSettings
-	changed func()
+	changed []func()
 }
 
 var _ quiethours.Book = (*Settings)(nil)
 
-// OpenSettings 读出所有账号的设置。accountOf 说一个人在哪个账号、是不是账号本人；quiet 是服务端默认的安静时段。
-func OpenSettings(ctx context.Context, store Store, accountOf func(person string) (accountID string, owner bool), quiet quiethours.Hours) (*Settings, error) {
-	s := &Settings{store: store, accountOf: accountOf, quiet: quiet, saved: map[string]accounts.OutreachSettings{}}
+// OpenSettings 读出所有账号的设置。accountOf 说一个人在哪个账号、是不是账号本人；quiet 是服务端默认的安静时段；now 是现在几点（nil = time.Now）。
+func OpenSettings(ctx context.Context, store Store, accountOf func(person string) (accountID string, owner bool), quiet quiethours.Hours,
+	now func() time.Time) (*Settings, error) {
+	if now == nil {
+		now = time.Now
+	}
+	s := &Settings{store: store, accountOf: accountOf, quiet: quiet, now: now, saved: map[string]accounts.OutreachSettings{}}
 	if store == nil {
 		return s, nil
 	}
@@ -50,11 +56,11 @@ func OpenSettings(ctx context.Context, store Store, accountOf func(person string
 	return s, nil
 }
 
-// OnChange 登记设置改了以后要做的事（例如让调度重新看几点催）；组装时调用一次。
+// OnChange 登记设置改了以后要做的事（例如让调度重新看几点催）；组装时调用。
 func (s *Settings) OnChange(changed func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.changed = changed
+	s.changed = append(s.changed, changed)
 }
 
 func (s *Settings) of(accountID string) accounts.OutreachSettings {
@@ -65,14 +71,15 @@ func (s *Settings) of(accountID string) accounts.OutreachSettings {
 
 // hours 是一份设置实际用的安静时段。
 func (s *Settings) hours(settings accounts.OutreachSettings) quiethours.Hours {
-	switch quiet := settings.Quiet; {
-	case quiet == nil:
-		return s.quiet
-	case quiet.Off:
-		return quiethours.Hours{Location: s.quiet.Location}
-	default:
-		return quiethours.Hours{Start: quiet.Start, End: quiet.End, Location: s.quiet.Location}
+	hours := s.quiet
+	if quiet := settings.Quiet; quiet != nil {
+		hours = quiethours.Hours{Start: quiet.Start, End: quiet.End, Location: s.quiet.Location}
+		if quiet.Off {
+			hours.Start, hours.End = 0, 0
+		}
 	}
+	hours.Silence = quiethours.Silence(settings.Silence)
+	return hours
 }
 
 // Of 实现 quiethours.Book：这个人所在账号的安静时段。
@@ -124,8 +131,10 @@ type KindView struct {
 
 // View 是一个账号现在的设置。
 type View struct {
-	Quiet QuietView
-	Kinds []KindView
+	Quiet      QuietView
+	QuietUntil time.Time // 临时安静到什么时候；没有、过了的是零值
+	Kinds      []KindView
+	Briefings  []BriefingView
 }
 
 // 服务端没设安静时段时，主人打开它先用这一段（和 HARO_QUIET_HOURS 的默认一样）。
@@ -151,6 +160,12 @@ func (s *Settings) viewOf(settings accounts.OutreachSettings) View {
 		}
 		view.Kinds = append(view.Kinds, kind)
 	}
+	for _, rule := range editionRules {
+		view.Briefings = append(view.Briefings, briefingView(rule, settings.Briefings))
+	}
+	if s.now().Before(settings.Silence.Until) {
+		view.QuietUntil = settings.Silence.Until
+	}
 	return view
 }
 
@@ -170,8 +185,11 @@ func (s *Settings) HoursOf(accountID string) quiethours.Hours { return s.hours(s
 
 // Change 是要改的几项；没写的不动。
 type Change struct {
-	Quiet  *QuietChange
-	Routes map[Kind]Route // 空的 Route = 回到默认
+	Quiet      *QuietChange
+	QuietUntil *time.Time // 临时安静到什么时候；EndQuiet = 现在就结束（不和它一起写）
+	EndQuiet   bool
+	Routes     map[Kind]Route // 空的 Route = 回到默认
+	Briefings  map[Edition]BriefingChange
 }
 
 // QuietChange 改安静时段：UseDefault 回到服务端的默认，不和别的一起写。
@@ -182,15 +200,20 @@ type QuietChange struct {
 }
 
 // Empty 判断是不是什么都没要改。
-func (c Change) Empty() bool { return c.Quiet == nil && len(c.Routes) == 0 }
+func (c Change) Empty() bool {
+	return c.Quiet == nil && c.QuietUntil == nil && !c.EndQuiet && len(c.Routes) == 0 && len(c.Briefings) == 0
+}
 
 // 改不了的几种（errors.Is 判断）。
 var (
-	ErrSameTime     = errors.New("安静时段的开始和结束不能一样：不要安静时段就关掉它")
-	ErrUnknownKind  = errors.New("没有这一类")
-	ErrUnknownRoute = errors.New("没有这条路")
-	ErrNotOwner     = brain.NoRetry(errors.New("只有这个账号的本人能改怎么找他"))
-	ErrNoAccounts   = brain.NoRetry(errors.New("没开 App 的接口：怎么找他只能在服务端的配置里改"))
+	ErrSameTime       = errors.New("安静时段的开始和结束不能一样：不要安静时段就关掉它")
+	ErrUnknownKind    = errors.New("没有这一类")
+	ErrUnknownRoute   = errors.New("没有这条路")
+	ErrUnknownEdition = errors.New("没有这一份简报")
+	ErrSilencePast    = errors.New("临时安静要到以后的一个时间：这个时间已经过了")
+	ErrSilenceTooLong = errors.New("临时安静不能这么久：更久的请改每天的安静时段")
+	ErrNotOwner       = brain.NoRetry(errors.New("只有这个账号的本人能改怎么找他"))
+	ErrNoAccounts     = brain.NoRetry(errors.New("没开 App 的接口：怎么找他只能在服务端的配置里改"))
 )
 
 // ChangeOf 改一个账号的设置，返回改后的；下一次找他就照新的。
@@ -199,8 +222,7 @@ func (s *Settings) ChangeOf(ctx context.Context, accountID string, change Change
 		return View{}, ErrNoAccounts
 	}
 	s.mu.Lock()
-	settings := s.saved[accountID]
-	settings.Routes = maps.Clone(settings.Routes)
+	settings := cloned(s.saved[accountID])
 	err := s.apply(&settings, change)
 	if err == nil {
 		settings, err = s.store.ReplaceOutreachSettings(ctx, accountID, settings) // 在锁里存：两处同时改时后一处接着前一处的
@@ -213,13 +235,19 @@ func (s *Settings) ChangeOf(ctx context.Context, accountID string, change Change
 	if err != nil {
 		return View{}, err
 	}
-	if changed != nil {
-		changed()
+	for _, tell := range changed {
+		tell()
 	}
 	return s.ViewOf(accountID), nil
 }
 
-// apply 把要改的几项写进 settings（调用方自己的一份）。
+// cloned 是自己的一份，改它不动内存里存着的。
+func cloned(settings accounts.OutreachSettings) accounts.OutreachSettings {
+	settings.Routes, settings.Briefings = maps.Clone(settings.Routes), maps.Clone(settings.Briefings)
+	return settings
+}
+
+// apply 把要改的几项写进 settings（cloned 的一份）。
 func (s *Settings) apply(settings *accounts.OutreachSettings, change Change) error {
 	if quiet := change.Quiet; quiet != nil && quiet.UseDefault {
 		settings.Quiet = nil
@@ -256,6 +284,17 @@ func (s *Settings) apply(settings *accounts.OutreachSettings, change Change) err
 		}
 		settings.Routes[string(kind)] = string(route)
 	}
+	for edition, briefing := range change.Briefings {
+		if settings.Briefings == nil {
+			settings.Briefings = map[string]accounts.BriefingSchedule{}
+		}
+		if err := applyBriefing(settings.Briefings, edition, briefing); err != nil {
+			return err
+		}
+	}
+	if change.QuietUntil != nil || change.EndQuiet {
+		return applySilence(settings, change.QuietUntil, change.EndQuiet, s.now())
+	}
 	return nil
 }
 
@@ -268,9 +307,8 @@ func (s *Settings) PreviewFor(person string, change Change) (before, after View,
 	case s.store == nil:
 		return before, after, ErrNoAccounts
 	}
-	settings := s.of(accountID)
+	settings := cloned(s.of(accountID))
 	before = s.viewOf(settings)
-	settings.Routes = maps.Clone(settings.Routes)
 	if err := s.apply(&settings, change); err != nil {
 		return before, after, err
 	}

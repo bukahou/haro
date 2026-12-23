@@ -3,7 +3,6 @@ package todos
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +14,9 @@ const (
 	briefedToday   = 5
 	briefedOverdue = 3
 )
+
+// BriefLabel 是情况说明里那一行的开头；早上的简报附上时指着它说（internal/briefing）。
+const BriefLabel = "主人要办的"
 
 // storeTimeout：情况说明里读库最多等这么久（库在本机，正常几毫秒）；定值
 const storeTimeout = 2 * time.Second
@@ -29,32 +31,22 @@ func (s *Service) Brief(person string) brain.Briefing {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
-	open, err := s.Open(ctx, person)
+	around, err := s.DueAround(ctx, person)
 	if err != nil {
 		s.logger.Warn("读要办的失败：这一轮不提", "person", person, "err", err)
 		return brain.Briefing{}
 	}
-	var today, overdue []Todo
-	for _, todo := range open {
-		switch s.StandingOf(todo) {
-		case StandingToday:
-			today = append(today, todo)
-		case StandingOverdue:
-			overdue = append(overdue, todo)
-		}
-	}
-	slices.Reverse(overdue) // 最近过期的在前
 	var parts []string
-	if len(today) > 0 {
-		parts = append(parts, "今天到期 "+s.briefed(today, briefedToday, false))
+	if len(around.Today) > 0 {
+		parts = append(parts, "今天到期 "+s.briefed(around.Today, briefedToday, false))
 	}
-	if len(overdue) > 0 {
-		parts = append(parts, "过期没办 "+s.briefed(overdue, briefedOverdue, true))
+	if len(around.Overdue) > 0 {
+		parts = append(parts, "过期没办 "+s.briefed(around.Overdue, briefedOverdue, true))
 	}
 	if len(parts) == 0 {
 		return brain.Briefing{}
 	}
-	return brain.Briefing{Lines: []string{"主人要办的：" + strings.Join(parts, "；") + "。他没问就不用提；问今天有什么事时说到。"}}
+	return brain.Briefing{Lines: []string{BriefLabel + "：" + strings.Join(parts, "；") + "。他没问就不用提；问今天有什么事时说到。"}}
 }
 
 // briefed 是写进情况说明的几件，最多 limit 件；withDate 时写上是哪天到期的。

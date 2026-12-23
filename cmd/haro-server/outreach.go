@@ -27,7 +27,7 @@ func openOutreach(ctx context.Context, settings config.ServerSettings, deps serv
 	if deps.accounts.store != nil {
 		store = deps.accounts.store
 	}
-	if kit.preferences, err = outreach.OpenSettings(ctx, store, kit.household.AccountOf, quietHours(settings)); err != nil {
+	if kit.preferences, err = outreach.OpenSettings(ctx, store, kit.household.AccountOf, quietHours(settings), nil); err != nil {
 		return err
 	}
 	kit.reach = outreach.NewService(outreach.Options{Voice: kit.notices, Settings: kit.preferences, HasTerminal: deps.accounts.terminalLookup(ctx, logger),

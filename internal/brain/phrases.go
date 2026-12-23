@@ -108,6 +108,40 @@ const (
 	// 怎么找主人：走哪条路（后面接 internal/outreach 的 Route）；没有安静时段
 	PhraseReachRoute = "reach_route_"
 	PhraseQuietNone  = "quiet_none"
+	// 简报关着
+	PhraseBriefingOff = "briefing_off"
+	// 早晚的简报（internal/briefing 拼）：PhraseBriefingTitle、PhraseBriefingEmpty 后面接哪一份；PhraseBriefingSection 后面接哪一节、哪一份；
+	// Colder、Warmer 后面接 _ 和哪一份（和昨天比、和今天比）
+	PhraseBriefingTitle          = "briefing_title_"
+	PhraseBriefingEmpty          = "briefing_empty_"
+	PhraseBriefingSection        = "briefing_section_"
+	PhraseBriefingHeading        = "briefing_heading"   // {title} {date}
+	PhraseBriefingRow            = "briefing_row"       // {label} {items}：主对话里的一行
+	PhraseBriefingSeparator      = "briefing_separator" // 一节里几件之间
+	PhraseBriefingMore           = "briefing_more"      // {count}
+	PhraseBriefingAloud          = "briefing_aloud"     // {title}：念的时候的开头
+	PhraseBriefingAloudRow       = "briefing_aloud_row" // {label} {items}：念的一节
+	PhraseBriefingAllDay         = "briefing_all_day"
+	PhraseBriefingAt             = "briefing_at"
+	PhraseBriefingUntil          = "briefing_until"
+	PhraseBriefingDueToday       = "briefing_due_today"
+	PhraseBriefingDueTodayBy     = "briefing_due_today_by"
+	PhraseBriefingOverdue        = "briefing_overdue"
+	PhraseBriefingDueTomorrow    = "briefing_due_tomorrow"
+	PhraseBriefingOutside        = "briefing_outside" // 标题是别人写的时，代替标题
+	PhraseBriefingUmbrella       = "briefing_umbrella"
+	PhraseBriefingUmbrellaAmount = "briefing_umbrella_amount"
+	PhraseBriefingColder         = "briefing_colder" // {degrees}
+	PhraseBriefingWarmer         = "briefing_warmer"
+	PhraseBriefingDegrees        = "briefing_degrees" // {change} {range}：冷热后面写上最高、最低温
+	PhraseBriefingHighLow        = "briefing_high_low"
+	PhraseBriefingHigh           = "briefing_high"
+	PhraseBriefingLow            = "briefing_low"
+	PhraseBriefingWeatherUnknown = "briefing_weather_unknown"
+	PhraseBriefingLeft           = "briefing_left"
+	PhraseBriefingUnconfirmed    = "briefing_unconfirmed"
+	PhraseBriefingLeftCount      = "briefing_left_count"
+	PhraseBriefingReceipts       = "briefing_receipts"
 	// 记住的事要不要每次都带着
 	PhraseCarryEssential = "carry_essential"
 	PhraseCarryUsual     = "carry_usual"
@@ -161,7 +195,11 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
 	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
-	PhraseImportant, PhraseNotImportant, PhraseReachRoute + "speak", PhraseReachRoute + "chime", PhraseReachRoute + "app", PhraseQuietNone,
+	PhraseImportant, PhraseNotImportant, PhraseReachRoute + "speak", PhraseReachRoute + "chime", PhraseReachRoute + "app", PhraseQuietNone, PhraseBriefingOff,
+	PhraseBriefingHeading, PhraseBriefingRow, PhraseBriefingSeparator, PhraseBriefingMore, PhraseBriefingAloud, PhraseBriefingAloudRow, PhraseBriefingAllDay,
+	PhraseBriefingAt, PhraseBriefingUntil, PhraseBriefingDueToday, PhraseBriefingDueTodayBy, PhraseBriefingOverdue, PhraseBriefingDueTomorrow, PhraseBriefingOutside,
+	PhraseBriefingUmbrella, PhraseBriefingUmbrellaAmount, PhraseBriefingDegrees, PhraseBriefingHighLow, PhraseBriefingHigh, PhraseBriefingLow, PhraseBriefingWeatherUnknown,
+	PhraseBriefingLeft, PhraseBriefingUnconfirmed, PhraseBriefingLeftCount, PhraseBriefingReceipts,
 	PhraseCarryEssential, PhraseCarryUsual, PhraseCarryNone, PhraseTodoOpen, PhraseTodoDone, PhraseTodoNagTodayOne, PhraseTodoNagTodayMany,
 	PhraseTodoNagTodayMore, PhraseTodoNagLeftOne, PhraseTodoNagLeftMany, PhraseTodoNagLeftMore, PhraseTodoNagBy, PhraseTodoNagSeparator,
 	PhraseTodoNagEarly, PhraseTodoNagEarlyMore, PhraseTodoNagByTomorrow, PhraseTodoNagByMidnight, PhraseTodoNagTodayAndEarly}
@@ -169,6 +207,12 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 // numberedPhraseKeys 是名字由别的清单决定的那些：每一项的名字、重复的单位、星期。
 func numberedPhraseKeys() []string {
 	var keys []string
+	for _, edition := range []string{"morning", "evening"} { // internal/outreach 的 Edition
+		keys = append(keys, PhraseBriefingTitle+edition, PhraseBriefingEmpty+edition, PhraseBriefingColder+"_"+edition, PhraseBriefingWarmer+"_"+edition)
+		for _, section := range []string{"schedule", "todos", "weather", "overnight", "receipts"} { // internal/briefing 的 SectionKind
+			keys = append(keys, PhraseBriefingSection+section+"_"+edition)
+		}
+	}
 	for _, field := range itemFields {
 		keys = append(keys, phraseItemField+field)
 	}

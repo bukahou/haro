@@ -20,8 +20,9 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.33.0
+ * OpenAPI spec version: 0.34.0
  */
+import type { BriefingUpdate } from './briefingUpdate';
 import type { OutreachKindUpdate } from './outreachKindUpdate';
 import type { OutreachQuietHoursUpdate } from './outreachQuietHoursUpdate';
 
@@ -32,4 +33,10 @@ export interface OutreachSettingsUpdate {
   quiet_hours?: OutreachQuietHoursUpdate;
   /** @maxItems 20 */
   kinds?: OutreachKindUpdate[];
+  /** 临时安静到什么时候（0.34.0）；已经过了的、超过 24 小时的回 400（更久的改 quiet_hours） */
+  quiet_until?: string;
+  /** true = 临时安静现在就结束（0.34.0；不能和 quiet_until 一起写） */
+  end_quiet?: boolean;
+  /** @maxItems 10 */
+  briefings?: BriefingUpdate[];
 }
