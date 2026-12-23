@@ -66,7 +66,8 @@ func MemoryTools(desk MemoryDesk, page MemoryPage, location *time.Location, logg
 				"你觉得该记的，填 model，不用先问。忌口、过敏、怎么称呼他，carry 填 essential；作息、习惯这类每次说话都该记着的填 usual。" +
 				"以前记过、现在变了的，用 " + UpdateMemoryTool + " 改那一条，不要再记一条。" +
 				"哪天要做什么、几点有什么事用记日程的工具，到点要说一句的用定提醒的工具，都不记在这里。" +
-				"不记密码、银行卡和账户号、证件号码、验证码和密钥这类拿到就能直接用的信息，也不记别人的隐私。" + memoryResultNote},
+				"不记密码、银行卡和账户号、证件号码、验证码和密钥这类拿到就能直接用的信息，也不记别人的隐私。" +
+				"不记你对主人情绪、性格的猜测和评价；他自己说的（「我怕坐飞机」）照记。" + memoryResultNote},
 			func(_ context.Context, in rememberInput) ([]brain.ActionItem, error) {
 				_, carry, err := in.marks()
 				if err != nil {
