@@ -21,7 +21,7 @@ const (
 // 小票是怎么入账的（Receipt.FiledBy）。
 const (
 	FiledByOwner = "owner" // 主人确认的
-	FiledAuto    = "auto"  // 读得准，直接入的（见 holdReason）
+	FiledAuto    = "auto"  // 读得准，直接入的（见 HeldBecause）
 )
 
 // 解析失败的原因（错误码，App 按它显示说明）。

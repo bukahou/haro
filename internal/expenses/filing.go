@@ -16,24 +16,34 @@ import (
 
 // 小票读好以后：读得准的直接入账，像是口头记过的合进去，别的留给主人看。
 //
-//   - 准不准只由 holdReason 判断：记账页交的、对话里交的都走这里。
+//   - 准不准只由 HeldBecause 判断：记账页交的、对话里交的都走这里。
 //   - 金额一样、日子差不多的账目由代码找（sameAmount），是不是同一次消费由模型说（Matcher）；它拿不准、像的已经有小票了的，都留给主人。
 //   - 读完到入账之间主人可能改了图、把小票作废、删了账号，也可能另外记了一笔：小票的状态和 revision 在入账的事务里核对，
 //     像的账目在锁里再找一遍，和给模型看的不一样就重新来。
 
-// holdReason 判断读出来的草稿为什么不能直接入账；空 = 能。
-func (s *Service) holdReason(receipt Receipt, draft Draft) string {
+// 为什么没有直接入账（HeldBecause）。给主人看的话在 App 的文字里，按这几个键写。
+const (
+	HeldUndone     = "undone"     // 主人撤销过
+	HeldUnbalanced = "unbalanced" // 对账对不上，或者没法核对
+	HeldRemarked   = "remarked"   // 有要主人留意的情况
+	HeldUnsure     = "unsure"     // 有看不清、拿不准的
+	HeldTime       = "time"       // 没有消费时间，或者在以后
+)
+
+// HeldBecause 判断读出来的草稿（Draft）为什么不能直接入账；空 = 能。
+func (r Receipt) HeldBecause(now time.Time) string {
+	draft := *r.Draft
 	switch result, _ := draft.Reconciliation(); {
-	case receipt.Returned:
-		return "主人撤销过"
-	case result != ReconciledMatched:
-		return "对账：" + result
-	case draft.Unsure(): // 倒推出来的那一行也标着拿不准
-		return "有拿不准的"
+	case r.Returned:
+		return HeldUndone
+	case result != ReconciledMatched: // 倒推出来的也在这里
+		return HeldUnbalanced
 	case len(draft.Remarks) > 0:
-		return "有要主人留意的"
-	case draft.SpentAt == nil || draft.SpentAt.After(s.now().Add(futureSlack)):
-		return "时间不对"
+		return HeldRemarked
+	case draft.Unsure():
+		return HeldUnsure
+	case draft.SpentAt == nil || draft.SpentAt.After(now.Add(futureSlack)):
+		return HeldTime
 	}
 	return ""
 }
@@ -44,7 +54,7 @@ const settleAttempts = 3
 // settle 存下读好的小票（receipt.Draft 是草稿）：能直接入账的入账、能合并的合并，别的存成「解析好了」等主人。
 // asking 是问模型用的 ctx（服务端停、又改了图时马上停下）；judged 记着模型看过哪几笔、怎么说：没存进去再来一次时，像的还是那几笔就不再问。
 func (s *Service) settle(ctx, asking context.Context, receipt Receipt, judged *judgement) error {
-	hold := s.holdReason(receipt, *receipt.Draft)
+	hold := receipt.HeldBecause(s.now())
 	for range settleAttempts {
 		if hold != "" {
 			break

@@ -275,6 +275,8 @@ type ChatMessage struct {
 	Changes []ChangeRef `json:"changes,omitempty"`
 	// Receipt：tool：这次调用交的小票的编号（一张卡片，内容用的时候按编号取）。不交给模型；旧版程序不认得，重写历史时会丢掉
 	Receipt string `json:"receipt,omitempty"`
+	// ReceiptAgain：Receipt 是以前交过的那一张，这次没有另记
+	ReceiptAgain bool `json:"receipt_again,omitempty"`
 	// Changed：tool：这次调用改过东西（不是只读的工具，做成了；没等到结果的也算）。办过事的一轮不能当成没办过重新回答
 	Changed bool `json:"changed,omitempty"`
 	// StandIn：assistant：这段字不是模型说的，是系统补的说明（停下、出错、没说话的一轮）

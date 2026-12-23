@@ -36,4 +36,6 @@ export interface ReceiptCard {
      * @nullable
      */
   note: string | null;
+  /** true = 这几张图以前交过，卡片给的是原来那一张，没有另记 */
+  resubmitted?: boolean;
 }

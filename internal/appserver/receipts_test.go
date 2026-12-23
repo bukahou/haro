@@ -104,8 +104,8 @@ func TestReceiptsInConversation(t *testing.T) {
 	if again := say("", `{"text":"第一张再交一次"}`); len(again) != 0 {
 		t.Errorf("流里也一样：%v", again)
 	}
-	if again := f.cards(t, "receipt", "?blocks=receipt"); len(again) != 1 || again[0]["receipt_id"] != first {
-		t.Errorf("交过的给原来那张：%v", again)
+	if again := f.cards(t, "receipt", "?blocks=receipt"); len(again) != 1 || again[0]["receipt_id"] != first || again[0]["resubmitted"] != true || cards[0]["resubmitted"] != false {
+		t.Errorf("交过的给原来那张，写明交过：%v", again)
 	}
 	second := cards[1]["receipt"].(map[string]any) // 读出来和第一张一模一样：可能是同一张拍了两次，留给主人
 	if list := f.list(t, "/api/v1/expenses?month=2026-11", "zh"); len(list) != 1 || second["status"] != "ready" || len(second["matches"].([]any)) != 1 {
@@ -117,6 +117,7 @@ func TestReceiptsInConversation(t *testing.T) {
 	}
 	back := f.cards(t, "receipt", "?blocks=receipt")[0]["receipt"].(map[string]any)
 	if back["status"] != "ready" || back["filing"] != nil || len(back["images"].([]any)) != 1 || back["title"] != "小票等你核对" ||
+		!strings.HasPrefix(fmt.Sprint(back["notes"]), "[你撤销过这一张，要你确认了才会再记") ||
 		back["reconciliation"].(map[string]any)["result"] != "matched" {
 		t.Errorf("撤销以后：%s", mustJSON(back))
 	}
@@ -156,6 +157,19 @@ func TestReceiptSaysWhatToLookAt(t *testing.T) {
 		}
 	}
 
+	// 看不准的、日子在以后的：说明里没有别的可写，卡片上也写明为什么没有直接入账；草稿的说明（会跟着账目存）里不写
+	tomorrow := time.Now().Add(48 * time.Hour)
+	for want, change := range map[string]func(*expenses.Draft){
+		"有几处看不准，确认之前看一眼":         func(d *expenses.Draft) { d.Uncertain = []string{"merchant"} },
+		"消费的时间不对（没有，或者在以后），请看一下": func(d *expenses.Draft) { d.SpentAt = &tomorrow },
+	} {
+		f.reads(change)
+		receipt := f.waitReceipt(t, f.hand(t, pngImage(t))["receipt_id"].(string))
+		if receipt["status"] != "ready" || receipt["notes"].([]any)[0] != want || strings.Contains(fmt.Sprint(receipt["draft"].(map[string]any)["note"]), want) {
+			t.Errorf("%s：%s", want, mustJSON(receipt))
+		}
+	}
+
 	spent := clearReceipt().SpentAt
 	lunch, err := f.expenses.Create(t.Context(), "主人", expenses.Draft{Merchant: "午饭", SpentAt: spent, Currency: "JPY", Total: "1200", Category: "entertainment", Note: "和小李"})
 	if err != nil {
@@ -181,8 +195,8 @@ func TestReceiptSaysWhatToLookAt(t *testing.T) {
 			t.Errorf("「等你处理」里写的要一样：%v", item)
 		}
 	}
-	if pending["total"] != float64(5) {
-		t.Errorf("一共 5 张等着：%v", pending["total"])
+	if pending["total"] != float64(7) {
+		t.Errorf("一共 7 张等着：%v", pending["total"])
 	}
 	if again := f.hand(t, photo); again["resubmitted"] != true || again["receipt_id"] != id || again["status"] != "ready" {
 		t.Errorf("同一张再交：%v", again)

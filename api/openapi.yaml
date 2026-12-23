@@ -3426,6 +3426,9 @@ components:
           type: string
           nullable: true
           description: 看不到的原因，写好的（例如「这张小票已经不在了」）；看得到时是 null
+        resubmitted:
+          type: boolean
+          description: true = 这几张图以前交过，卡片给的是原来那一张，没有另记
     Receipt:
       type: object
       required: [receipt_id, status, images, created_at, revision, title, detail, notes, refresh_after_seconds, reconciliation, matches, filing]
@@ -3473,7 +3476,7 @@ components:
           description: 店名和合计，写好的一行；还没读出来时是 null（0.32.0）
         notes:
           type: array
-          description: 要主人留意的几条，写好的，直接显示：对账对不上、有一行金额是算出来的、可能记过一笔一样的、第一次用到的分类……（0.32.0）。读得准、入了账的多半是空的
+          description: 要主人留意的几条，写好的，直接显示：可能记过一笔一样的、对账对不上、有一行金额是算出来的、有几处看不准、撤销过、第一次用到的分类……（0.32.0）。等确认的写明为什么没有直接入账；读得准、入了账的多半是空的
           items:
             type: string
         refresh_after_seconds:

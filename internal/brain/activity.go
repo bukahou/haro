@@ -62,6 +62,7 @@ type Card struct {
 	Change ChangeRef `json:"-"`
 	// ReceiptID：receipt：哪张小票。同样不记在 ChatMessage.Card 里，记在 ChatMessage.Receipt
 	ReceiptID string `json:"-"`
+	Again     bool   `json:"-"` // receipt：以前交过，给的是原来那一张（记在 ChatMessage.ReceiptAgain）
 }
 
 type cardSinkKey struct{}

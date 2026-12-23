@@ -84,6 +84,6 @@ func (d expenseDesk) fileReceipt(ctx context.Context, in fileReceiptInput) (file
 	if err != nil {
 		return fileReceiptOutput{}, err
 	}
-	brain.ShowCard(ctx, brain.Card{Kind: brain.CardReceipt, ReceiptID: receipt.ID})
+	brain.ShowCard(ctx, brain.Card{Kind: brain.CardReceipt, ReceiptID: receipt.ID, Again: again})
 	return fileReceiptOutput{ReceiptID: receipt.ID, Status: receipt.Status, HandedInBefore: again, Meaning: receiptMeanings[receipt.Status]}, nil
 }

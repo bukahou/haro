@@ -320,7 +320,7 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 				blocks = append(blocks, s.cardBlock(ctx, w.person, thread, *message.Card))
 			}
 			if message.Receipt != "" && w.blocks.has(blockReceipt) {
-				card := s.receiptCard(ctx, w.person, message.Receipt)
+				card := s.receiptCard(ctx, w.person, message.Receipt, message.ReceiptAgain)
 				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeReceipt, Receipt: &card})
 			}
 			for _, ref := range message.Changes {
@@ -647,7 +647,7 @@ func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEve
 		out.CallId = &event.CallID
 	case chat.EventCard:
 		if event.Card.Kind == brain.CardReceipt {
-			card := s.receiptCard(ctx, w.person, event.Card.ReceiptID)
+			card := s.receiptCard(ctx, w.person, event.Card.ReceiptID, event.Card.Again)
 			out.Type, out.Receipt = appapi.ChatEventTypeReceipt, &card
 			break
 		}

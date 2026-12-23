@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/currency"
@@ -51,9 +52,9 @@ func (s *Server) receiptReply(ctx context.Context, receipt expenses.Receipt) app
 	return reply
 }
 
-// receiptCard 是对话里的一张小票卡片：和 getReceipt 给的同一份；看不到了的写明原因。
-func (s *Server) receiptCard(ctx context.Context, person, id string) appapi.ReceiptCard {
-	card := appapi.ReceiptCard{ReceiptId: id}
+// receiptCard 是对话里的一张小票卡片：和 getReceipt 给的同一份；看不到了的写明原因。again = 这几张图以前交过，给的是原来那一张。
+func (s *Server) receiptCard(ctx context.Context, person, id string, again bool) appapi.ReceiptCard {
+	card := appapi.ReceiptCard{ReceiptId: id, Resubmitted: &again}
 	if s.opts.Expenses == nil {
 		card.Note = optional(s.pendingText(ctx, "unavailable.receipt", nil))
 		return card
@@ -167,7 +168,7 @@ func (s *Server) reconciliation(ctx context.Context, draft expenses.Draft) (resu
 	return result, s.texts.say(s.languageOf(ctx), key, nil)
 }
 
-// receiptNotes 是卡片上要主人留意的几条。等确认的：可能记过的在最前；直接入账的：建议加的、第一次用到的分类。主人自己确认过的没有。
+// receiptNotes 是卡片上要主人留意的几条。等确认的：可能记过的在最前，下面几条都没说到的，写明为什么没有直接入账；直接入账的：建议加的、第一次用到的分类。主人自己确认过的没有。
 func (s *Server) receiptNotes(ctx context.Context, receipt expenses.Receipt, matches []appapi.ReceiptMatch) []string {
 	notes := []string{}
 	if receipt.Draft == nil || receipt.Status == expenses.StatusConfirmed && receipt.FiledBy != expenses.FiledAuto {
@@ -175,6 +176,12 @@ func (s *Server) receiptNotes(ctx context.Context, receipt expenses.Receipt, mat
 	}
 	for _, match := range matches {
 		notes = append(notes, match.Note)
+	}
+	if receipt.Status == expenses.StatusReady {
+		switch held := receipt.HeldBecause(time.Now()); held { // 对账、要留意的情况下面写着
+		case expenses.HeldUndone, expenses.HeldUnsure, expenses.HeldTime:
+			notes = append(notes, s.texts.say(s.languageOf(ctx), "receipt.held."+held, nil))
+		}
 	}
 	return append(notes, s.draftRemarks(ctx, receipt)...)
 }
