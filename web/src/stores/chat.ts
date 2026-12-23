@@ -74,12 +74,14 @@ export function mergeTurns(held: Turn[], read: Turn[]): Turn[] {
 
 const changesIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap((block) => (block.type === "change" && block.change ? [block.change] : [])));
 
-const receiptsIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap((block) => (block.type === "receipt" && block.receipt?.receipt ? [block.receipt.receipt] : [])));
+const receiptsIn = (turns: Turn[]) => turns.flatMap((turn) => turn.reply.flatMap((block) => (block.type === "receipt" && block.receipt ? [block.receipt] : [])));
 
 // 读到的几轮里，改动、小票现在的样子别的页也看：记进各自的 store
 function learnFrom(turns: Turn[], read: number) {
   useChanges.getState().learn(changesIn(turns), read);
-  useReceipts.getState().learn(receiptsIn(turns), read);
+  const cards = receiptsIn(turns);
+  useReceipts.getState().learn(cards.flatMap((card) => card.receipt ?? []), read);
+  for (const card of cards) if (!card.receipt) useReceipts.getState().forget(card.receipt_id, card.note);
 }
 
 // 要确认的操作在一条对话里才不重复（act_1、act_2……）：几条对话记在一起的表用这个当键

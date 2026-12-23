@@ -23,6 +23,7 @@ interface ReceiptsState {
   undo: (receipt: Receipt) => Promise<void>;
   redo: (receiptId: string) => Promise<void>;
   dismiss: (receiptId: string) => void;
+  forget: (receiptId: string, note: string | null) => void; // 不在了（作废了、过期删了、记账没开）：手上的那份不算了
 }
 
 // 这一次没读到、以前的服务端没写隔多久的：隔这么多秒再取
@@ -61,8 +62,9 @@ export const useReceipts = create<ReceiptsState>((set, get) => ({
     try {
       get().learn([await getReceipt(receiptId)], read);
     } catch (failure) {
+      if (problemOf(failure)?.code === "not_found") return get().forget(receiptId, problemMessage(failure));
       const missed = (get().errors[receiptId]?.missed ?? 0) + 1;
-      set((state) => ({ errors: { ...state.errors, [receiptId]: { message: problemMessage(failure), gone: problemOf(failure)?.code === "not_found", missed } } }));
+      set((state) => ({ errors: { ...state.errors, [receiptId]: { message: problemMessage(failure), gone: false, missed } } }));
     }
   },
 
@@ -81,6 +83,13 @@ export const useReceipts = create<ReceiptsState>((set, get) => ({
     await useChanges.getState().step(changeId, "redo");
     await get().read(receiptId);
   },
+
+  forget: (receiptId, note) =>
+    set((state) => ({
+      known: without(state.known, receiptId),
+      errors: { ...state.errors, [receiptId]: { message: note ?? "", gone: true, missed: 0 } },
+      finished: state.finished.filter((id) => id !== receiptId),
+    })),
 
   dismiss: (receiptId) => set((state) => ({ finished: state.finished.filter((id) => id !== receiptId) })),
 }));

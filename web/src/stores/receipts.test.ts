@@ -106,6 +106,19 @@ test("撤销入账：小票回到等核对，记得是哪次改动，后悔了�
   assert.deepEqual([store().known.r1.receipt.status, store().undone], ["confirmed", {}]);
 });
 
+test("不在了（在别处作废了）：手上的那份不算了，不再去取，记账页也不提；又有了（恢复）就照新的", async () => {
+  store().learn([receiptOf()], nextRead());
+  store().learn([filed()], nextRead());
+  store().forget("r1", "这张小票已经不在了");
+  assert.deepEqual([store().known, store().errors.r1.message, store().finished], [{}, "这张小票已经不在了", []]);
+  const stop = watchReceipt("r1");
+  await settle();
+  assert.equal(reads(), 0);
+  stop();
+  store().learn([ready()], nextRead());
+  assert.deepEqual([store().known.r1.receipt.status, store().errors], ["ready", {}]);
+});
+
 test("交过的记着；先发的读后到不要，不会把读好的盖回在读", () => {
   const early = nextRead();
   store().learn([filed()], nextRead());

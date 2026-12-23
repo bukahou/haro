@@ -205,3 +205,26 @@ test("出处的标题照服务端写的；这次看过的网页不写编号", ()
   const live = during("regenerate", [{ type: "sources", sources: [web], kind: "consulted", label: "这次看过的网页" }]);
   assert.match(wordsOf(live), /这次看过的网页 甲的价格 a\.example$/);
 });
+
+test("带图的一轮：几张都在、按顺序，每张能点开；只发图不画空的气泡；以前的服务端只给第一张的照样显示", () => {
+  const shown = html([], { said: "", attachments: ["a1", "a2", "a3"], attachment: "a1" });
+  assert.deepEqual([shown.match(/class="cell"/g)?.length, shown.includes("me-pics n3"), shown.includes("me-msg")], [3, true, false]);
+  assert.deepEqual([...shown.matchAll(/aria-label="看大图：([^"]*)"/g)].map((found) => found[1]), ["第 1 张图（共 3 张）", "第 2 张图（共 3 张）", "第 3 张图（共 3 张）"]);
+  assert.equal(html([], { attachment: "a1" }).match(/class="cell"/g)?.length, 1);
+  assert.ok(!html([], { attachments: [] }).includes("me-pics"));
+});
+
+test("交了的小票：卡片照记录里的画；看不到的写原因；少了内容的跳过", () => {
+  const receipt = { receipt_id: "r1", receipt: null, note: "这张小票已经不在了" };
+  assert.equal(words([{ type: "receipt", receipt }, { type: "receipt" }, { type: "text", text: "收下了" }]), "删掉 这张小票已经不在了 收下了");
+});
+
+test("不知道收到没有的那一句：能放回输入框，不会一点就没了；查过没有的还能重发", () => {
+  const live = (notSent: boolean): LiveTurn => ({
+    request: { kind: "message", text: "看看这张", pictures: [], research: null, tier: null }, blocks: [], thinking: null, turnId: null, answering: false, ending: null,
+    failure: { kind: "unsure" }, notSent, storedSeq: null, sinceSeq: 0, stopping: false, replaces: "", turnChanged: null,
+  });
+  const shown = (notSent: boolean) => wordsOf(render(createElement(LiveView, { live: live(notSent), conversationId: "c1", onResend: () => undefined, onDismiss: () => undefined, onTakeBack: () => undefined })));
+  assert.match(shown(false), /看看这张 连接断了 .* 放回输入框$/);
+  assert.match(shown(true), /没查到这一句 .* 重发 放回输入框$/);
+});

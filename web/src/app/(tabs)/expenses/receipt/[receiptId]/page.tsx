@@ -123,6 +123,7 @@ export default function ReceiptPage() {
       cancel: t("common.cancel"),
       run: async () => {
         await discardReceipt(receiptId);
+        useReceipts.getState().forget(receiptId, null); // 对话里的卡片跟着变
         void useAccount.getState().refresh(); // 侧栏上待处理小票的红点
         router.replace("/expenses");
       },
@@ -153,7 +154,7 @@ export default function ReceiptPage() {
   if (error && (error.gone || !receipt || error.missed >= patience)) {
     return (
       <Page title={t("expenses.receipt")} back="/expenses/new">
-        <Failure message={error.message} />
+        <Failure message={error.message || t("expenses.card.gone")} />
       </Page>
     );
   }

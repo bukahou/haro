@@ -28,6 +28,7 @@ function Viewer({ photos, first }: { photos: Photo[]; first: number }) {
   const [zoomed, setZoomed] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
+  const heading = useRef<number | null>(null); // 按钮、方向键正在翻过去的那一张：滚到之前经过的不算
   useReturnFocus(box);
   useLayoutEffect(() => {
     const element = strip.current;
@@ -39,6 +40,7 @@ function Viewer({ photos, first }: { photos: Photo[]; first: number }) {
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     setZoomed(false);
     setAt(to);
+    heading.current = to;
     element.scrollTo({ left: to * element.clientWidth, behavior: still ? "auto" : "smooth" });
   };
   useEffect(() => {
@@ -65,8 +67,12 @@ function Viewer({ photos, first }: { photos: Photo[]; first: number }) {
         ref={strip}
         onScroll={(event) => {
           const { scrollLeft, clientWidth } = event.currentTarget;
-          if (clientWidth) setAt(Math.round(scrollLeft / clientWidth)); // 手指滑过去的
+          if (!clientWidth) return;
+          const now = Math.round(scrollLeft / clientWidth);
+          if (heading.current === null) setAt(now); // 手指滑过去的
+          else if (heading.current === now) heading.current = null;
         }}
+        onPointerDown={() => void (heading.current = null)}
       >
         {photos.map((photo, index) => (
           <div

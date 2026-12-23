@@ -47,7 +47,7 @@ export function ReceiptCardView({ card, own = false, children }: { card: Receipt
       <div className="res-card">
         <span className="hstack sub">
           <ReceiptIcon size={16} aria-hidden />
-          {(error?.gone ? null : card.note) ?? error?.message ?? t("gone")}
+          {card.note || error?.message || t("gone")}
         </span>
       </div>
     );
