@@ -17,6 +17,8 @@ import (
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/memoryimport"
+	"github.com/bukahou/haro/internal/sqliteschema"
 	"github.com/bukahou/haro/internal/watches"
 )
 
@@ -44,23 +46,27 @@ const (
 	RecipientModelRetention = "model_retention"
 	// RecipientModelWebSearch 是每天的搜索次数用完以后由云端模型的服务商自己搜（开着才有）
 	RecipientModelWebSearch = "model_web_search"
+	// RecipientNetwork 是 App、网页的流量经过的网络服务（隧道、CDN）：代码里看不出有没有，由部署的设置写明
+	RecipientNetwork = "network"
 )
 
 var recipientKinds = []string{RecipientLogin, RecipientModel, RecipientWebSearch, RecipientWeather, RecipientPublicData,
-	RecipientModelRetention, RecipientModelWebSearch}
+	RecipientModelRetention, RecipientModelWebSearch, RecipientNetwork}
 
 // PrivacyFacts 是隐私政策里照实际设置写的事（由组装服务端的地方按设置给出）。
 type PrivacyFacts struct {
 	Contact string // 联系邮箱；空 = 没设（正文写请联系管理员）
 	// KeepDeletedExpenses 是删掉的账目留多久再彻底删
 	KeepDeletedExpenses time.Duration
-	Recipients          []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
+	// KeepRemoved 是删掉的对话、日程、记忆、背景留多久再彻底删
+	KeepRemoved time.Duration
+	Recipients  []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
 }
 
 // PrivacyRecipient 是一个收到数据的外部服务。
 type PrivacyRecipient struct {
 	Kind  string   // Recipient*
-	Hosts []string // 收到数据的主机名
+	Hosts []string // 收到数据的主机名（RecipientNetwork 的是服务的名字）
 }
 
 type privacySection struct {
@@ -157,6 +163,9 @@ func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *te
 		"receipt_keep_days":   strconv.Itoa(int(expenses.ReceiptRetention / (24 * time.Hour))),
 		"deletion_grace_days": strconv.Itoa(int(accounts.DeletionGrace / (24 * time.Hour))),
 		"expense_keep_days":   daysText(facts.KeepDeletedExpenses),
+		"removed_keep_days":   daysText(facts.KeepRemoved),
+		"import_keep_days":    daysText(memoryimport.KeepFor),
+		"backup_keep_days":    daysText(sqliteschema.MaxBackupAge),
 		"confirmation_days":   daysText(brain.KeepConfirmationContent),
 		"watch_stopped_days":  daysText(watches.KeepStopped),
 		"watch_deleted_days":  daysText(watches.KeepDeleted),

@@ -30,10 +30,10 @@ const (
 	backupInfix = ".before-"
 	// retiredInfix：还原时把这个库现有的备份改名成 <原名>.kept-<时间>：之后再升级是新的一次，不能当成上次升级在重试而不备份
 	retiredInfix = ".kept-"
-	// keptBackups 是每个模块最多留最近几次升级之前的备份；maxBackupAge 是最多留多久：备份里有主人的内容，
+	// keptBackups 是每个模块最多留最近几次升级之前的备份；MaxBackupAge 是最多留多久（隐私政策里也写着）：备份里有主人的内容，
 	// 彻底删掉的东西不能一直留在里面
 	keptBackups  = 3
-	maxBackupAge = 30 * 24 * time.Hour
+	MaxBackupAge = 30 * 24 * time.Hour
 	// retryWindow：同一版的备份在这段时间里已经有了，就当是同一次升级在重试，不再存（留着最早那份）
 	retryWindow = 24 * time.Hour
 )
@@ -117,7 +117,7 @@ func pruneBackups(path, label string, now time.Time) error {
 		if !strings.HasPrefix(backup.Path, path+backupInfix+label+"-v") {
 			continue
 		}
-		if kept < keptBackups && now.Sub(backup.SavedAt) < maxBackupAge {
+		if kept < keptBackups && now.Sub(backup.SavedAt) < MaxBackupAge {
 			kept++
 			continue
 		}

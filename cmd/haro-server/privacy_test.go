@@ -31,6 +31,15 @@ func TestPrivacyFacts(t *testing.T) {
 			t.Errorf("%s：%v，应为 %v", recipient.Kind, recipient.Hosts, want[recipient.Kind])
 		}
 	}
+	if facts.KeepRemoved != cloud.KeepRemoved() {
+		t.Errorf("删掉的留多久：%v", facts.KeepRemoved)
+	}
+	// App、网页的流量经过的网络服务：设了才写，写的是名字
+	cloud.PrivacyNetworkService = "Example Tunnel"
+	if network := privacyFacts(cloud).Recipients[1]; network.Kind != appserver.RecipientNetwork || !slices.Equal(network.Hosts, []string{"Example Tunnel"}) {
+		t.Errorf("网络服务：%+v", network)
+	}
+	cloud.PrivacyNetworkService = ""
 	// 配了难题那一档、免费的搜索用完以后由服务商自己搜的，各多写一段；没有的时候一个字都不提
 	cloud.HardLLMModel, cloud.SearchOverflow, cloud.SearchDailyCredits = "hard-model", true, 30
 	kinds := []string{}

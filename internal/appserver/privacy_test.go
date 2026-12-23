@@ -11,6 +11,7 @@ import (
 
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/memoryimport"
 	"github.com/bukahou/haro/internal/watches"
 )
 
@@ -130,6 +131,43 @@ func TestPrivacyWatches(t *testing.T) {
 		}
 		if only := map[string]string{"zh": "haro 只在你提出要求时才", "ja": "あなたが求めたときだけ", "en": "only when you ask."}[language]; strings.Contains(sections[privacyConnectors], only) {
 			t.Errorf("%s 还写着「%s」", language, only)
+		}
+	}
+}
+
+// 记忆、保存与删除：能恢复几天、备份留几天、草稿几天删照代码和设置里的；哪些交给云端模型、关掉自动记以后怎样、谁说的话不保存、日志里有什么都写明了；
+// 流量经过的网络服务设了才写。
+func TestPrivacyMemoryAndRetention(t *testing.T) {
+	policy := privacyOf(t)
+	appTexts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := PrivacyFacts{KeepRemoved: 30 * 24 * time.Hour, Recipients: []PrivacyRecipient{{Kind: RecipientNetwork, Hosts: []string{"Example Tunnel"}}}}
+	draft := daysText(memoryimport.KeepFor)
+	for language, want := range map[string]map[string][]string{
+		"zh": {"conversations": {appTexts.say("zh", "memory.card.title", nil), appTexts.say("zh", "memory.auto.title", nil), "已经记下的照样用", "交给云端模型整理成一条一条", "原文整理完就不留", draft + " 天后删除", "说同一件事的合起来", "不存进对话记录"},
+			"retention": {"30 天内能恢复，之后彻底删除", "背景跟着去掉", "备份最多留 30 天", "运行日志"}, "voice": {"只在叫醒时认一次"}, privacyThirdParties: {"Example Tunnel", "它能看到经过的内容"}},
+		"ja": {"conversations": {appTexts.say("ja", "memory.card.title", nil), appTexts.say("ja", "memory.auto.title", nil), "そのまま使います", "元の文章は整理が終われば残しません", draft + " 日後に削除"},
+			"retention": {"30 日以内なら元に戻せ", "最長 30 日", "動作ログ"}, "voice": {"呼ばれたときの一度だけ"}, privacyThirdParties: {"Example Tunnel"}},
+		"en": {"conversations": {appTexts.say("en", "memory.card.title", nil), appTexts.say("en", "memory.auto.title", nil), "keeps using what it has already noted", "original text is not kept", draft + " days"},
+			"retention": {"within 30 days", "at most 30 days", "server's logs"}, "voice": {"checked only once"}, privacyThirdParties: {"Example Tunnel"}},
+	} {
+		sections := map[string]string{}
+		for _, section := range policy.render(language, facts, appTexts).Sections {
+			sections[section.Key] = strings.Join(section.Paragraphs, "\n")
+		}
+		for section, parts := range want {
+			for _, part := range parts {
+				if !strings.Contains(sections[section], part) {
+					t.Errorf("%s 的 %s 没写「%s」：%s", language, section, part, sections[section])
+				}
+			}
+		}
+	}
+	for _, section := range policy.render("zh", PrivacyFacts{}, appTexts).Sections {
+		if strings.Contains(strings.Join(section.Paragraphs, ""), "它能看到经过的内容") {
+			t.Errorf("没设的不写：%s", section.Key)
 		}
 	}
 }
