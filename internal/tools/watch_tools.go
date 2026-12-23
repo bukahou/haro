@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"time"
 
@@ -75,10 +76,10 @@ func WatchTools(service WatchDesk, places PlaceFinder, geocodingLanguage string,
 				"填 id 只看那一件，连同最近几次变化；照 value、change 答，不用再去读网页。"}),
 			func(ctx context.Context, in listWatchesInput) (listWatchesOutput, error) { return desk.list(ctx, in) })
 		AddChangeOrRemovalTool(server, takesUpTo(watches.LookTimeout+10*time.Second, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ChangeWatchTool,
-			Description: "改、停、重开、删盯着的一件。主人说不用盯了、别看了、不想盯了，都用 stop（不用确认，随时能重开，放着满 90 天自己清掉）；他明说删掉这一件才用 delete（能找回）；"+
+			Description: "改、停、重开、删盯着的一件。主人说不用盯了、别看了、不想盯了，都用 stop（不用确认，随时能重开，放着满 90 天自己清掉）；他明说删掉这一件才用 delete（能找回）；" +
 				"到期了、读不到停了的，要接着盯用 resume。" +
 				"改盯什么、换网页、换天气条件的会当场再看一次，看不了的不改。"})),
-			func(in changeWatchInput) bool { return in.Action == watchActionDelete },
+			changeWatchInput.askRule,
 			desk.describe, desk.change)
 	}
 }
@@ -262,6 +263,17 @@ type changeWatchInput struct {
 	EveryHours int              `json:"every_hours,omitempty" jsonschema:"几小时看一次，1–24"`
 	Days       int              `json:"days,omitempty" jsonschema:"从今天起再盯多少天，1–90"`
 	TellNow    *bool            `json:"tell_now,omitempty" jsonschema:"true = 有变化马上说出来；false = 终端响一声，一天最多一次"`
+}
+
+// askRule：删、改照平常的规矩；只是停下的（没有顺带改别的）不问 —— 盯着的内容都是别人写的，每次停都会问到。停了在 App 里看得到，随时能重开。
+func (in changeWatchInput) askRule() askRule {
+	switch {
+	case in.Action == watchActionDelete:
+		return askAsRemoval
+	case reflect.DeepEqual(in, changeWatchInput{ID: in.ID, Action: watchActionStop}):
+		return askNever
+	}
+	return askAsChange
 }
 
 // patch 把参数换成要改的几项；什么都没填的退回。

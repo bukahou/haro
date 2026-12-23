@@ -70,17 +70,37 @@ func AddRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, describe fu
 	addItemsTool(server, tool, func(In) allowance { return brain.AllowRemoval }, describe, run)
 }
 
-// AddChangeOrRemovalTool 注册一个又能改、又能删的工具（都找得回来）：removes 判断这一次是不是删，删的规矩同 AddRemovalTool，改的同 AddAskedChangeTool。
-func AddChangeOrRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, removes func(In) bool, describe func(context.Context, In) ([]brain.ActionItem, error),
+// askRule 是一次调用照哪种规矩先问主人。
+type askRule int
+
+const (
+	askAsRemoval askRule = iota // 删、取消：同 AddRemovalTool
+	askAsChange                 // 改：同 AddAskedChangeTool
+	askNever                    // 不问：随时改得回来、照着做了也不会少什么、不带来新的字
+)
+
+// AddChangeOrRemovalTool 注册一个又能改、又能删的工具（都找得回来）：ruleOf 判断这一次照哪种规矩问。
+func AddChangeOrRemovalTool[In, Out any](server *mcp.Server, tool *mcp.Tool, ruleOf func(In) askRule, describe func(context.Context, In) ([]brain.ActionItem, error),
 	run func(context.Context, In) (Out, error)) {
 	tool.Annotations = Destructive
 	tool.Description += removalNote
 	addItemsTool(server, tool, func(in In) allowance {
-		if removes(in) {
-			return brain.AllowRemoval
+		switch ruleOf(in) {
+		case askNever:
+			return allowUnasked
+		case askAsChange:
+			return brain.AllowChange
 		}
-		return brain.AllowChange
+		return brain.AllowRemoval
 	}, describe, run)
+}
+
+// allowUnasked 不问就放行；只来问的（brain.AskOnly）照旧不做。
+func allowUnasked(ctx context.Context, tool string, items []brain.ActionItem) error {
+	if brain.AskOnly(ctx) {
+		return brain.AllowChange(ctx, tool, items)
+	}
+	return nil
 }
 
 // allowance 是动手之前的核对：要不要先问主人。
