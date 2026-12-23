@@ -8316,7 +8316,7 @@ components:
       type: object
       description: 替你发的一封（0.38.0）。haro 只起草，你看过收件人、主题、全文，点了才发
       required: [mail_id, version, state, state_label, state_note, origin_label, to, cc, subject, body, reply_to, notices, written_label, expires_at, expires_note, sent_at,
-        conversation_id, mail_url, can_send, can_edit, can_discard, can_retry, can_delete]
+        conversation_id, conversation_title, mail_url, can_send, can_edit, can_discard, can_retry, can_delete]
       properties:
         mail_id:
           type: string
@@ -8379,6 +8379,10 @@ components:
           type: string
           nullable: true
           description: 在哪条对话里写的（家里的那条是 `voice`）；那条对话删了是 null
+        conversation_title:
+          type: string
+          nullable: true
+          description: 那条对话的标题；还没有标题的、家里的那条、删了的是 null（名字由 App 按语言写，见 `Conversation.title`）
         mail_url:
           type: string
           nullable: true

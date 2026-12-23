@@ -55,7 +55,8 @@ func (s *Server) mailOf(ctx context.Context, mail outgoingmail.Mail) appapi.Mail
 		To: s.mailRecipients(ctx, mail, mail.Content.To), Cc: s.mailRecipients(ctx, mail, mail.Content.Cc), Subject: mail.Content.Subject, Body: mail.Content.Body, Notices: []string{},
 		WrittenLabel: say("written."+string(mail.Author), map[string]string{"time": s.deadlineText(ctx, mail.WrittenAt)}),
 		CanSend:      mail.CanSend(), CanEdit: mail.CanChange(), CanDiscard: mail.CanSend(), CanRetry: mail.CanRetry(), CanDelete: mail.Settled() && !mail.Superseded(),
-		SentAt: moment(mail.SendingAt), MailUrl: optional(mail.URL), ConversationId: s.mailConversation(ctx, mail)}
+		SentAt: moment(mail.SendingAt), MailUrl: optional(mail.URL)}
+	out.ConversationId, out.ConversationTitle = s.mailConversation(ctx, mail)
 	if mail.Reply != nil {
 		out.ReplyTo = &appapi.MailReplyTo{Subject: mail.Reply.Subject, Url: optional(mail.Reply.URL)}
 	}
@@ -92,15 +93,19 @@ func (s *Server) mailRecipients(ctx context.Context, mail outgoingmail.Mail, lis
 	return recipients
 }
 
-// mailConversation 是在哪条对话里写的；那条删了的没有。
-func (s *Server) mailConversation(ctx context.Context, mail outgoingmail.Mail) *string {
-	if s.opts.Chat == nil || s.opts.Chat.CheckThread(ctx, mail.Person, mail.Thread) != nil {
-		return nil
+// mailConversation 是在哪条对话里写的、那条的标题（还没有的、语音那条没有）；那条删了的都没有。
+func (s *Server) mailConversation(ctx context.Context, mail outgoingmail.Mail) (id, title *string) {
+	if s.opts.Chat == nil {
+		return nil, nil
+	}
+	thread, err := s.opts.Chat.Thread(ctx, mail.Person, mail.Thread)
+	if err != nil {
+		return nil, nil
 	}
 	if mail.Thread == brain.VoiceThread {
-		return new(voiceConversationID)
+		return new(voiceConversationID), nil
 	}
-	return &mail.Thread
+	return &mail.Thread, optional(thread.Title)
 }
 
 // mailPerson 是这次请求的人；没登录、没开发邮件时 denied 不为 nil。

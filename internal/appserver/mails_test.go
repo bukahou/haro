@@ -16,6 +16,7 @@ import (
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
+	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/outgoingmail"
 	"github.com/bukahou/haro/internal/tools"
 )
@@ -126,10 +127,15 @@ func TestMailOverHTTP(t *testing.T) {
 	path := "/api/v1/mails/" + card["mail_id"].(string)
 	f.owner(t, "PATCH", path, `{"version":9,"body":"x"}`, 409)
 	bad := f.owner(t, "PATCH", path, `{"version":1,"to":[{"address":"小王"}]}`, 400)
-	if fmt.Sprint(bad["errors"]) == "<nil>" || !strings.Contains(fmt.Sprint(bad["errors"]), "/to/0/address") {
+	if fmt.Sprint(bad["errors"]) == "<nil>" || !strings.Contains(fmt.Sprint(bad["errors"]), "/to/0/address") || !strings.Contains(fmt.Sprint(bad["errors"]), "完整的邮箱地址") {
 		t.Errorf("地址不完整：%v", bad)
 	}
 	edited := f.owner(t, "PATCH", path, `{"version":1,"body":"周六一起去爬山吧？"}`, 200)
+	for deadline := time.Now().Add(5 * time.Second); f.owner(t, "GET", path, "", 200)["conversation_title"] == nil; time.Sleep(5 * time.Millisecond) { // 标题在后台起
+		if time.Now().After(deadline) {
+			t.Fatal("没有带上那条对话的标题")
+		}
+	}
 	if edited["version"] != 2.0 || !strings.HasPrefix(fmt.Sprint(edited["written_label"]), "你改的，") {
 		t.Errorf("改了：%v", edited)
 	}
@@ -257,6 +263,22 @@ func TestMailTexts(t *testing.T) {
 			if words["mail."+key] == "" {
 				t.Errorf("%s 缺 mail.%s", language, key)
 			}
+		}
+	}
+}
+
+// 连接器那一页写的谷歌邮箱能做什么：没开发邮件的写只读，开了的写点了才发。
+func TestPresetDescriptionSaysItSends(t *testing.T) {
+	gmail, _ := connectors.PresetOf(connectors.PresetGmail)
+	texts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for language, words := range texts.Languages {
+		readOnly := (&Server{texts: texts}).presetDescription(language, gmail)
+		sending := (&Server{opts: Options{Mail: &outgoingmail.Service{}}, texts: texts}).presetDescription(language, gmail)
+		if readOnly != words["connector.gmail.description"] || sending == readOnly || sending != words["connector.gmail.description_sending"] || sending == "" {
+			t.Errorf("%s：%q / %q", language, readOnly, sending)
 		}
 	}
 }

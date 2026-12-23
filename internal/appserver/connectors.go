@@ -126,6 +126,15 @@ func (s *Server) connectorOf(ctx context.Context, connector connectors.Connector
 	return out
 }
 
+// presetDescription 是一个常用服务能做什么；开了替主人发邮件的，写明能发、点了才发。
+func (s *Server) presetDescription(language string, preset connectors.Preset) string {
+	key := "connector." + preset.Key + ".description"
+	if preset.Sending != nil && s.opts.Mail != nil {
+		key += "_sending"
+	}
+	return s.texts.say(language, key, nil)
+}
+
 // ListConnectors 实现 appapi.StrictServerInterface。
 func (s *Server) ListConnectors(ctx context.Context, _ appapi.ListConnectorsRequestObject) (appapi.ListConnectorsResponseObject, error) {
 	person, denied := s.connectorsFor(ctx)
@@ -148,7 +157,7 @@ func (s *Server) ListConnectors(ctx context.Context, _ appapi.ListConnectorsRequ
 	language := s.languageOf(ctx)
 	for _, preset := range presets {
 		out.Presets = append(out.Presets, appapi.ConnectorPreset{Key: preset.Key, Available: preset.Available, Added: preset.Added,
-			Name: s.texts.say(language, "connector."+preset.Key+".name", nil), Description: s.texts.say(language, "connector."+preset.Key+".description", nil)})
+			Name: s.texts.say(language, "connector."+preset.Key+".name", nil), Description: s.presetDescription(language, preset.Preset)})
 	}
 	return out, nil
 }

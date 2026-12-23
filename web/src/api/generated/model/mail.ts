@@ -75,6 +75,11 @@ export interface Mail {
      */
   conversation_id: string | null;
   /**
+     * 那条对话的标题；还没有标题的、家里的那条、删了的是 null（名字由 App 按语言写，见 `Conversation.title`）
+     * @nullable
+     */
+  conversation_title: string | null;
+  /**
      * 在邮箱里打开（发出去的那一封；不知道发出去没有的是「已发送」）；没有是 null
      * @nullable
      */
