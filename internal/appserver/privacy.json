@@ -64,11 +64,11 @@
           "key": "watches",
           "heading": "盯着的",
           "paragraphs": [
-            "你可以让 haro 替你盯着一个网页、一个话题、天气，或者你邮箱里的来信：它隔一阵去看一次，有你要的变化就告诉你。你随时可以停下、删掉。",
+            "你可以让 haro 替你盯着一个网页、一个话题、天气，或者你邮箱里的来信：它隔一阵去看一次，有你要的变化就告诉你。开始盯的时候，会把你写的要盯什么交给云端模型，看等到了以后要不要停。你随时可以停下、删掉。",
             "盯网页时，由运营者的服务器直接打开那个网页，网站会看到服务器的公网地址。第一次看（和网页改版以后）会把页面上看得见的字交给云端模型，找出你要盯的在哪里；之后有了变化，只把相关的几行字交给它判断。",
             "盯话题时，haro 定时把搜索词发给搜索服务，再把搜到的新消息（标题、网站、摘要）交给云端模型，看是不是你要的。盯天气时，定时查那个地方的天气预报。",
             "盯邮箱时，haro 会按你定的条件（发件人、标题里的词、信里的词）自己去查新来的信，把符合的信的发件人、标题和开头一小段交给云端模型，看是不是你要的；还看不出来的，再把那封信的正文交给它。核对哪一封符合时，haro 可能读到同一个会话里别的信。来信的内容在 App 和网页里显示；家里的终端只响一声，只有凭声纹认出是你本人，才会回答来信说了什么。",
-            "每次看到的内容（网页上的那几行字、消息的标题和摘要、来信的发件人、标题和开头）保存在运营者的服务器上，你可以在 App 和网页里查看。停下（包括到期了、看不了停下的）满 {watch_stopped_days} 天的、删掉满 {watch_deleted_days} 天的，连同这些内容彻底删除。"
+            "每次看到的内容（网页上的那几行字、消息的标题和摘要、来信的发件人、标题和开头）保存在运营者的服务器上，你可以在 App 和网页里查看。停下（包括等到了、到期了、看不了停下的）满 {watch_stopped_days} 天的、删掉满 {watch_deleted_days} 天的，连同这些内容彻底删除；对话里告诉过你的那几句，跟着对话一起保存。"
           ]
         },
         {
@@ -187,11 +187,11 @@
           "key": "watches",
           "heading": "見張り",
           "paragraphs": [
-            "ウェブページ、話題、天気、またはあなたのメールボックスに届くメールを、haro に見張らせることができます。haro はときどき確認し、あなたが知りたい変化があれば知らせます。いつでも止めたり削除したりできます。",
+            "ウェブページ、話題、天気、またはあなたのメールボックスに届くメールを、haro に見張らせることができます。haro はときどき確認し、あなたが知りたい変化があれば知らせます。見張りを始めるときは、何を見張るかについてのあなたの言葉をクラウドのモデルに渡し、見つかったら終わりにするかどうかを判断します。いつでも止めたり削除したりできます。",
             "ウェブページの見張りでは、運営者のサーバーがそのページを直接開くため、サイトにはサーバーのグローバル IP アドレスが伝わります。最初に確認するとき（とページの作りが変わったあと）は、ページに表示されている文字をクラウドのモデルに渡して、見張る場所を探します。その後は、変化があったときに関係する数行だけを渡して判断します。",
             "話題の見張りでは、haro が定期的に検索語を検索サービスに送り、見つかった新しい情報（見出し、サイト名、要約）をクラウドのモデルに渡して、あなたが知りたいものかどうかを判断します。天気の見張りでは、その場所の予報を定期的に調べます。",
             "メールの見張りでは、haro があなたの決めた条件（差出人、件名の言葉、本文の言葉）で新着メールを自動的に探し、条件に合うメールの差出人、件名、冒頭の短い部分をクラウドのモデルに渡して、あなたが知りたいものかどうかを判断します。それでもわからないときは、そのメールの本文も渡します。どのメールが条件に合うかを確かめる際に、同じスレッドのほかのメールを haro が読むことがあります。メールの内容はアプリとウェブ版に表示されます。家の端末は音を鳴らすだけで、声紋であなた本人と確認できたときに限り、メールの内容について答えます。",
-            "確認のたびに見つけた内容（ページの該当する行、情報の見出しと要約、メールの差出人・件名・冒頭）は運営者のサーバーに保存され、アプリやウェブ版で確認できます。止めてから（期限切れや、確認できずに止まったものを含みます）{watch_stopped_days} 日、削除してから {watch_deleted_days} 日たったものは、これらの内容ごと完全に削除されます。"
+            "確認のたびに見つけた内容（ページの該当する行、情報の見出しと要約、メールの差出人・件名・冒頭）は運営者のサーバーに保存され、アプリやウェブ版で確認できます。止めてから（見つかって終わったもの、期限切れ、確認できずに止まったものを含みます）{watch_stopped_days} 日、削除してから {watch_deleted_days} 日たったものは、これらの内容ごと完全に削除されます。会話の中でお知らせした文は、会話と一緒に保存されます。"
           ]
         },
         {
@@ -310,11 +310,11 @@
           "key": "watches",
           "heading": "Watching",
           "paragraphs": [
-            "You can ask haro to watch a web page, a topic, the weather, or mail arriving in your mailbox: it checks from time to time and tells you when something you care about changes. You can stop or delete a watch at any time.",
+            "You can ask haro to watch a web page, a topic, the weather, or mail arriving in your mailbox: it checks from time to time and tells you when something you care about changes. When a watch starts, your words about what to watch are sent to the cloud model to judge whether it should stop once it happens. You can stop or delete a watch at any time.",
             "To watch a web page, the operator's server opens the page directly, so the website sees the server's public IP address. On the first check (and after the page is redesigned) the visible text of the page is sent to the cloud model to find what you want watched; after that, only the few relevant lines are sent, and only when something has changed.",
             "To watch a topic, haro regularly sends the search terms to the search service, then sends new results (title, site and summary) to the cloud model to judge whether they are what you want. To watch the weather, it regularly looks up the forecast for that place.",
             "To watch your mailbox, haro looks for new mail on its own using the conditions you set (sender, words in the subject, words in the message), and sends the sender, subject and opening lines of matching messages to the cloud model to judge whether they are what you want; if that is not enough to tell, it sends the body of that message too. While checking which message matches, haro may read other messages in the same thread. The contents are shown in the app and on the web; terminals at home only play a chime, and haro answers questions about the mail only when it recognizes you by your voiceprint.",
-            "What haro sees on each check (the relevant lines of a page, titles and summaries of results, the sender, subject and opening lines of mail) is stored on the operator's server, and you can view it in the app and on the web. {watch_stopped_days} days after a watch stops (including when it ends or can no longer be checked), or {watch_deleted_days} days after you delete it, it is permanently deleted along with this content."
+            "What haro sees on each check (the relevant lines of a page, titles and summaries of results, the sender, subject and opening lines of mail) is stored on the operator's server, and you can view it in the app and on the web. {watch_stopped_days} days after a watch stops (including when it has happened, ends or can no longer be checked), or {watch_deleted_days} days after you delete it, it is permanently deleted along with this content. The messages in which haro told you about a change are kept with the conversation."
           ]
         },
         {
