@@ -225,7 +225,7 @@ func TestOldGrantIsStillRevoked(t *testing.T) {
 		service.now = func() time.Time { return now }
 		connectFake(t, service, fake)
 		connectAs(t, service, fake, "account:b2")
-		now = now.Add(time.Minute)
+		now = now.Add(time.Millisecond) // 同一秒里也分得清先后
 		fake.down(true)
 		withdrawn(t, service, caller)
 		fake.down(false)

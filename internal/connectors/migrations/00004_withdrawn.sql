@@ -9,9 +9,9 @@ CREATE TABLE withdrawn_grants (
 	name         TEXT    NOT NULL,                -- 服务叫什么（告诉主人是哪一个）
 	auth         TEXT    NOT NULL,                -- 同 connectors.auth
 	token        BLOB    NOT NULL,                -- 同 connectors.token
-	withdrawn_at INTEGER NOT NULL
+	withdrawn_at INTEGER NOT NULL                 -- Unix 毫秒（和 connectors.authorized_at 比先后）
 );
-ALTER TABLE connectors ADD COLUMN authorized_at INTEGER; -- 现在这份令牌是主人什么时候同意的；NULL = 升级以前接的
+ALTER TABLE connectors ADD COLUMN authorized_at INTEGER; -- 现在这份令牌是主人什么时候同意的（Unix 毫秒）；NULL = 升级以前接的
 
 -- +goose Down
 ALTER TABLE connectors DROP COLUMN authorized_at;

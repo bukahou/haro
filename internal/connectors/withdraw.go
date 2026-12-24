@@ -188,7 +188,7 @@ func (s *store) withdraw(ctx context.Context, connector Connector, at time.Time)
 	}{
 		{`INSERT INTO withdrawn_grants (connector_id, person, preset, name, auth, token, withdrawn_at)
 			SELECT id, person, preset, ?, ?, token, ? FROM connectors WHERE id = ? AND token IS NOT NULL`,
-			[]any{connector.Name, string(auth), at.Unix(), connector.ID}},
+			[]any{connector.Name, string(auth), at.UnixMilli(), connector.ID}},
 		{`UPDATE connectors SET token = NULL, status = ?, updated_at = ? WHERE id = ?`, []any{StatusExpired, at.Unix(), connector.ID}},
 		{`DELETE FROM oauth_flows WHERE connector_id = ?`, []any{connector.ID}},
 	} {
@@ -213,7 +213,7 @@ func (s *store) withdrawn(ctx context.Context, person string) (grants []withdraw
 		if err := rows.Scan(&grant.id, &grant.connector.ID, &grant.connector.Person, &grant.connector.Preset, &grant.connector.Name, &auth, &grant.token, &at); err != nil {
 			return nil, err
 		}
-		grant.at = time.Unix(at, 0)
+		grant.at = time.UnixMilli(at)
 		if err := json.Unmarshal([]byte(auth), &grant.connector.auth); err != nil {
 			return nil, errors.Join(errors.New("收回的授权信息解不开"), err)
 		}
@@ -227,7 +227,7 @@ func (s *store) superseded(ctx context.Context, grant withdrawnGrant, now time.T
 	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM connectors WHERE token IS NOT NULL AND json_extract(auth, '$.issuer') = ?1 AND (person = ?2 OR authorized_at >= ?3))
 		OR EXISTS (SELECT 1 FROM oauth_flows f JOIN connectors c ON c.id = f.connector_id
 			WHERE f.expires_at > ?4 AND json_extract(COALESCE(f.auth, c.auth), '$.issuer') = ?1)`,
-		grant.connector.auth.Issuer, grant.connector.Person, grant.at.Unix(), now.Unix()).Scan(&found)
+		grant.connector.auth.Issuer, grant.connector.Person, grant.at.UnixMilli(), now.Unix()).Scan(&found)
 	return found, err
 }
 

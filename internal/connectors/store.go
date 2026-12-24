@@ -303,7 +303,7 @@ func (s *store) authorized(ctx context.Context, id string, auth authorization, s
 		return err
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE connectors SET auth = ?, token = ?, status = ?, connected_at = ?, authorized_at = ?, updated_at = ? WHERE id = ?`,
-		string(data), sealed, status, at.Unix(), at.Unix(), at.Unix(), id)
+		string(data), sealed, status, at.Unix(), at.UnixMilli(), at.Unix(), id)
 	return err
 }
 
