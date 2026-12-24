@@ -338,7 +338,7 @@ func (s *store) remove(ctx context.Context, person, id string) error {
 
 // erasePerson 删掉这个人的全部连接器（工具、进行中的授权跟着删）。
 func (s *store) erasePerson(ctx context.Context, person string) error {
-	return sqliteschema.ErasePerson(ctx, s.db, person, `DELETE FROM connectors WHERE person = ?`)
+	return sqliteschema.ErasePerson(ctx, s.db, person, `DELETE FROM connectors WHERE person = ?`, `DELETE FROM withdrawn_grants WHERE person = ?`)
 }
 
 // --- 模型写进参数、发给过这个服务的网站

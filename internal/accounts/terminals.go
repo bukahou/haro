@@ -337,7 +337,7 @@ func (s *Store) AuthenticateTerminal(ctx context.Context, credential string) (Te
 	if err != nil {
 		return Terminal{}, Account{}, err
 	}
-	return terminal, account, usable(account)
+	return terminal, account, s.usable(account)
 }
 
 // TouchTerminal 记下终端最近一次连进来的时间、版本、从哪里来的。

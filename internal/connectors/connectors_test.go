@@ -42,6 +42,8 @@ type fakeService struct {
 	refuseRefresh bool
 	bare401       bool // 授权码、刷新令牌不对时只回 401，不写错误码（不照规范的服务）
 	revoked       []string
+	revokeStatus  int // 不是 0 时 /revoke 回它
+	revokeAnswer  string
 	resources     []string          // 换令牌时带的 resource
 	clientSecret  string            // 动态登记发出去的密钥
 	clients       map[string]string // 现在认的客户端：编号 → 密钥
@@ -182,9 +184,13 @@ func newFakeService(t *testing.T) *fakeService {
 		_ = json.NewEncoder(w).Encode(answer)
 	})
 	mux.HandleFunc("/garbled", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, f.garbled) })
-	mux.HandleFunc("/revoke", func(_ http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/revoke", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		f.mu.Lock()
+		if f.revokeStatus != 0 {
+			w.WriteHeader(f.revokeStatus)
+			_, _ = io.WriteString(w, f.revokeAnswer)
+		}
 		f.revoked = append(f.revoked, r.Form.Get("token"))
 		f.mu.Unlock()
 	})

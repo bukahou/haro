@@ -382,6 +382,9 @@ func (s *Service) ErasePerson(ctx context.Context, person string) error {
 		s.revoke(ctx, connector)
 		s.live.forget(connector.ID)
 	}
+	if _, err := s.revokeWithdrawn(ctx, person); err != nil { // 注销时收回的，最后再请一次
+		return err
+	}
 	if err := s.store.erasePerson(ctx, person); err != nil {
 		return err
 	}

@@ -66,6 +66,9 @@ type Account struct {
 	LastUsedAt      time.Time // 零值 = 还没用过
 	AppVersion      string
 	DeletionDueAt   time.Time    // 软删除后彻底删的时间；零值 = 没删
+	ClosedByOwner   bool         // 他自己注销的（见 CloseAccount）；false 而有 DeletionDueAt = 管理员删的
+	ClosedAt        time.Time    // 停用、注销的时间；零值 = 没停用
+	ClosingSteps    []string     // 自己注销以后还没做完的几件（见 Closer）
 	MonthlyCap      money.Amount // 管理员给它定的月上限；零值 = 不设（管理员自己用全局的上限）
 	// ErasureFailingSince：到期了、彻底删却没删成，从什么时候起；零值 = 没有这回事。ErasureBlockedBy 是最近一次卡在哪几处
 	ErasureFailingSince time.Time
@@ -84,6 +87,8 @@ var (
 	ErrNotFound        = errors.New("没有这个账号")
 	ErrPendingApproval = errors.New("账号在等管理员同意")
 	ErrDisabled        = errors.New("账号已停用")
+	// ErrClosing：自己注销了、还没到期：只能看注销到哪了、撤销
+	ErrClosing      = errors.New("账号正在注销")
 	ErrInvalidToken    = errors.New("令牌无效")
 	ErrTokenExpired    = errors.New("令牌过期了")
 )
@@ -196,7 +201,7 @@ func (s *Store) EnsureAdmin(ctx context.Context, admin Admin) (Account, error) {
 	return s.BySubject(ctx, admin.Subject)
 }
 
-// ResolveLogin 是 akasha 登录回来后找账号：有就用（停用的、在等同意的报对应的错；带的邀请码不用掉）。
+// ResolveLogin 是 akasha 登录回来后找账号：有就用（停用的、在等同意的、正在注销的报对应的错；带的邀请码不用掉）。
 // 没有时：带着有效的邀请码 → 建一个正常的账号（来源 = 邀请），码标成用过（同一个事务）；带了无效 / 过期 / 用过的码 →
 // ErrInviteInvalid，不建账号；没带码 → 建一个等管理员同意的账号，报 ErrPendingApproval。
 func (s *Store) ResolveLogin(ctx context.Context, subject, displayName, invite string) (Account, error) {
@@ -212,16 +217,18 @@ func (s *Store) ResolveLogin(ctx context.Context, subject, displayName, invite s
 	case err != nil:
 		return Account{}, err
 	}
-	return account, usable(account)
+	return account, s.usable(account)
 }
 
 // usable 判断账号现在能不能用。
-func usable(account Account) error {
-	switch account.Status {
-	case StatusActive:
+func (s *Store) usable(account Account) error {
+	switch {
+	case account.Status == StatusActive:
 		return nil
-	case StatusPendingApproval:
+	case account.Status == StatusPendingApproval:
 		return ErrPendingApproval
+	case account.ClosedByOwner && account.DeletionDueAt.After(s.now()):
+		return ErrClosing
 	default:
 		return ErrDisabled
 	}
@@ -301,17 +308,18 @@ func (s *Store) UpdateProfile(ctx context.Context, id, displayName, currency str
 
 const selectAccount = `SELECT id, COALESCE(subject, ''), display_name, role, status, joined_via, default_currency, owner_person,
 	guest_person, created_at, COALESCE(last_used_at, 0), COALESCE(app_version, ''), COALESCE(deletion_due_at, 0),
-	COALESCE(monthly_cap_micros, 0), COALESCE(monthly_cap_currency, ''), COALESCE(erasure_failing_since, 0), erasure_blocked_by FROM accounts`
+	COALESCE(monthly_cap_micros, 0), COALESCE(monthly_cap_currency, ''), COALESCE(erasure_failing_since, 0), erasure_blocked_by,
+	closed_by_owner, COALESCE(disabled_at, 0), closing_steps FROM accounts`
 
 type rowScanner interface{ Scan(dest ...any) error }
 
 func scanAccount(row rowScanner) (Account, error) {
 	var account Account
-	var created, lastUsed, deletionDue, failingSince int64
-	var blockedBy string
+	var created, lastUsed, deletionDue, failingSince, closed int64
+	var blockedBy, steps string
 	err := row.Scan(&account.ID, &account.Subject, &account.DisplayName, &account.Role, &account.Status, &account.JoinedVia,
 		&account.DefaultCurrency, &account.OwnerPerson, &account.GuestPerson, &created, &lastUsed, &account.AppVersion, &deletionDue,
-		&account.MonthlyCap.Micros, &account.MonthlyCap.Currency, &failingSince, &blockedBy)
+		&account.MonthlyCap.Micros, &account.MonthlyCap.Currency, &failingSince, &blockedBy, &account.ClosedByOwner, &closed, &steps)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, ErrNotFound
 	}
@@ -330,6 +338,12 @@ func scanAccount(row rowScanner) (Account, error) {
 	}
 	if err := json.Unmarshal([]byte(blockedBy), &account.ErasureBlockedBy); err != nil {
 		return Account{}, fmt.Errorf("账号 %s 彻底删除卡在哪几处解不开: %w", account.ID, err)
+	}
+	if closed > 0 {
+		account.ClosedAt = time.Unix(closed, 0).UTC()
+	}
+	if err := json.Unmarshal([]byte(steps), &account.ClosingSteps); err != nil {
+		return Account{}, fmt.Errorf("账号 %s 注销还没做完的几件解不开: %w", account.ID, err)
 	}
 	return account, nil
 }

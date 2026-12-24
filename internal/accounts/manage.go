@@ -30,17 +30,17 @@ func (s *Store) Disable(ctx context.Context, id string) (Account, error) {
 		`status IN (?, ?) AND role != ?`, []any{StatusActive, StatusPendingApproval, RoleAdmin})
 }
 
-// Enable 恢复一个停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。
+// Enable 恢复一个停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。他自己注销的不行：只有他自己能撤销（ReopenAccount）。
 func (s *Store) Enable(ctx context.Context, id string) (Account, error) {
 	return s.updateAccount(ctx, id, `status = ?, disabled_at = NULL, deletion_due_at = NULL, erasure_failing_since = NULL,
 		erasure_blocked_by = '[]'`, []any{StatusActive},
-		`status = ?`, []any{StatusDisabled})
+		`status = ? AND closed_by_owner = 0`, []any{StatusDisabled})
 }
 
-// ScheduleDeletion 软删除一个账号：停用、DeletionGrace 以后彻底删（PurgeDue）。已经软删除的不改到期时间。
+// ScheduleDeletion 软删除一个账号：停用、DeletionGrace 以后彻底删（PurgeDue）。已经软删除的不改到期时间；他自己注销的算成管理员删的，他不能再撤销。
 func (s *Store) ScheduleDeletion(ctx context.Context, id string) (Account, error) {
 	now := s.now()
-	return s.updateAccount(ctx, id, `status = ?, disabled_at = COALESCE(disabled_at, ?), deletion_due_at = COALESCE(deletion_due_at, ?)`,
+	return s.updateAccount(ctx, id, `status = ?, disabled_at = COALESCE(disabled_at, ?), deletion_due_at = COALESCE(deletion_due_at, ?), closed_by_owner = 0`,
 		[]any{StatusDisabled, now.Unix(), now.Add(DeletionGrace).Unix()}, `role != ?`, []any{RoleAdmin})
 }
 

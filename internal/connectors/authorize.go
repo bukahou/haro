@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -200,46 +199,12 @@ func checkIssuer(iss string, auth authorization) error {
 
 // revoke 请对方作废这个连接器的授权（RFC 7009；对方支持时）。尽力而为：不成功只写日志，不挡删除。
 func (s *Service) revoke(ctx context.Context, connector Connector) {
-	if connector.auth.RevocationURL == "" {
-		return
-	}
 	s.live.flush(ctx, connector.ID) // 刚换来、还没存下的也要作废
 	token, err := s.token(ctx, connector.ID)
-	if err != nil || token == nil {
-		return
+	if err == nil {
+		err = s.revokeToken(ctx, connector, token)
 	}
-	value := token.RefreshToken
-	if value == "" {
-		value = token.AccessToken
-	}
-	config, err := s.oauthConfig(ctx, connector)
-	if err != nil {
-		return
-	}
-	form := url.Values{"token": {value}}
-	if connector.auth.AuthStyle != oauth2.AuthStyleInHeader {
-		form.Set("client_id", config.ClientID)
-		if config.ClientSecret != "" {
-			form.Set("client_secret", config.ClientSecret)
-		}
-	}
-	revokeCtx, cancel := context.WithTimeout(ctx, discoveryTimeout)
-	defer cancel()
-	request, err := http.NewRequestWithContext(revokeCtx, http.MethodPost, connector.auth.RevocationURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return
-	}
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if connector.auth.AuthStyle == oauth2.AuthStyleInHeader {
-		request.SetBasicAuth(url.QueryEscape(config.ClientID), url.QueryEscape(config.ClientSecret))
-	}
-	response, err := s.clientFor(connector).Do(request)
 	if err != nil {
 		s.logger.Warn("请对方作废授权没成（haro 这边照样删掉）", "connector", connector.ID, "err", err)
-		return
-	}
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		s.logger.Warn("请对方作废授权没成（haro 这边照样删掉）", "connector", connector.ID, "status", response.StatusCode)
 	}
 }

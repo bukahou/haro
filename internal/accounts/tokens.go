@@ -48,7 +48,7 @@ func (s *Store) IssueTokens(ctx context.Context, accountID string) (TokenPair, e
 	return pair, tx.Commit()
 }
 
-// Authenticate 用访问令牌找账号：令牌无效、过期、被作废，或账号不能用（等同意、停用）时报对应的错。
+// Authenticate 用访问令牌找账号：令牌无效、过期、被作废，或账号不能用（等同意、停用）时报对应的错。正在注销的连同 ErrClosing 一起返回。
 func (s *Store) Authenticate(ctx context.Context, accessToken string) (Account, error) {
 	var accountID string
 	var expires int64
@@ -68,7 +68,7 @@ func (s *Store) Authenticate(ctx context.Context, accessToken string) (Account, 
 	if err != nil {
 		return Account{}, err
 	}
-	return account, usable(account)
+	return account, s.usable(account)
 }
 
 // Refresh 用刷新令牌换一对新的：旧的刷新令牌标成用过（同一张并发刷新只有一方成功，按影响行数判断）。
@@ -113,7 +113,7 @@ func (s *Store) Refresh(ctx context.Context, refreshToken string) (TokenPair, er
 	if err != nil {
 		return TokenPair{}, err
 	}
-	if err := usable(account); err != nil {
+	if err := s.usable(account); err != nil && !errors.Is(err, ErrClosing) { // 正在注销的也换：他要登录着才能撤销
 		return TokenPair{}, err
 	}
 	pair, err := s.insertPair(ctx, tx, accountID, family)
