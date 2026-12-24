@@ -30,10 +30,14 @@ import (
 type scriptedParser struct {
 	unreadable atomic.Bool
 	next       atomic.Pointer[expenses.Draft]
-	language   atomic.Value // 最后一次收到的主人的语言
+	language   atomic.Value                            // 最后一次收到的主人的语言
+	before     func(context.Context, []expenses.Photo) // 读之前先做的（nil = 没有）：要定谁先读完时用
 }
 
-func (p *scriptedParser) Parse(_ context.Context, _ []expenses.Photo, _ []expenses.Category, hint expenses.Hint) (expenses.Draft, error) {
+func (p *scriptedParser) Parse(ctx context.Context, photos []expenses.Photo, _ []expenses.Category, hint expenses.Hint) (expenses.Draft, error) {
+	if p.before != nil {
+		p.before(ctx, photos)
+	}
 	p.language.Store(hint.Language)
 	if p.unreadable.Load() {
 		return expenses.Draft{}, expenses.ErrUnreadable
