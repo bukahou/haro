@@ -4173,6 +4173,8 @@ components:
         - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
         - `memory`：记忆页的入口（0.37.0）：`ReplyBlock.type` = memory 的一块（`MemoryCard`）；流里的 memory 事件也要写了才给
         - `mail`：起草的邮件（0.38.0）：`ReplyBlock.type` = mail 的一块（`Mail`）；流里的 mail 事件也要写了才给
+        - `event_group`：连着记了几条日程（一张学校通知、演出海报）合成一张卡片（0.39.0）：`ReplyBlock.type` = event_group 的一块（`EventGroup`），
+          代替那几张 change；流里的 event_group 事件也要写了才给。没写的照旧一条一张 change
         - `outreach`：haro 找你的消息（0.33.0）：`ReplyBlock.type` = outreach 的一块（`Outreach`），排在那一轮的文字前面。没写时那一轮只有文字
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
           家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
@@ -7644,8 +7646,9 @@ components:
         receipt = 交了一张小票（只给在 `blocks` 里写了 receipt 的，0.32.0）；
         outreach = 这一轮是 haro 来找你的（只给在 `blocks` 里写了 outreach 的，0.33.0），说的话是后面的 text 块；
         memory = 记忆页的入口（只给在 `blocks` 里写了 memory 的，0.37.0）；
-        mail = 起草、改了一封邮件（只给在 `blocks` 里写了 mail 的，0.38.0）
-      enum: [text, tool, research, confirmation, change, sources, receipt, outreach, memory, mail]
+        mail = 起草、改了一封邮件（只给在 `blocks` 里写了 mail 的，0.38.0）；
+        event_group = 连着记了几条日程，合成一张（只给在 `blocks` 里写了 event_group 的，0.39.0）
+      enum: [text, tool, research, confirmation, change, sources, receipt, outreach, memory, mail, event_group]
     ReplyBlock:
       type: object
       required: [type]
@@ -7675,6 +7678,8 @@ components:
           $ref: '#/components/schemas/MemoryCard'
         mail:
           $ref: '#/components/schemas/Mail'
+        event_group:
+          $ref: '#/components/schemas/EventGroup'
         placeholder:
           type: boolean
           description: type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它
@@ -8106,6 +8111,27 @@ components:
           type: string
           nullable: true
           description: 发的时候它叫什么（日程的标题、店名、要查的问题……），直接显示；那时已经没有了是 null。可能是别人写的字
+    EventGroup:
+      type: object
+      description: |
+        连着记了几条日程，一张卡片列出每一条（0.39.0）。不要哪条就撤销哪条（undoChange，和 Change 一样各撤各的），撤了的 `state` 是 undone，还列在里面。
+        拿不准的 haro 不记，在回答里问
+      required: [group_id, title, note, items]
+      properties:
+        group_id:
+          type: string
+        title:
+          type: string
+          description: 写好的（「记了 4 条日程」），直接显示
+        note:
+          type: string
+          nullable: true
+          description: 写好的（「去掉了 1 条」）；都还在是 null
+        items:
+          type: array
+          description: 每一条，按记的先后
+          items:
+            $ref: '#/components/schemas/Change'
     MessageSend:
       type: object
       required: [text]
@@ -8166,10 +8192,12 @@ components:
         started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt / memory / mail（按发生的顺序）→ sources → done 或 failed。
         memory 只给在地址里写了 `blocks=memory` 的（0.37.0）：记忆页的入口。
         mail 只给在地址里写了 `blocks=mail` 的（0.38.0）：起草、改了一封邮件，等你点发送。
+        event_group 只给在地址里写了 `blocks=event_group` 的（0.39.0）：连着记到第二条日程时起，每多一条来一次，里面是到现在为止的全部；
+        前面单独来过的 change（同一个 change_id）、同一个 group_id 的上一张都换成它。
         receipt 只给在地址里写了 `blocks=receipt` 的（0.32.0）：刚交上去，还在读；读好了不再发事件，照 `ReceiptCard` 说的再取。
         sources 只给在地址里写了 `blocks=sources` 的，没有资料可列时没有。
         thinking 只给在地址里写了 `blocks=thinking` 的（0.31.0）：正在想，还没开始写；每隔几秒一次，来了别的事件就是想完了
-      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed, receipt, memory, mail]
+      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed, receipt, memory, mail, event_group]
     ChatEvent:
       type: object
       required: [type]
@@ -8203,6 +8231,8 @@ components:
           $ref: '#/components/schemas/MemoryCard'
         mail:
           $ref: '#/components/schemas/Mail'
+        event_group:
+          $ref: '#/components/schemas/EventGroup'
         status:
           type: string
           enum: [completed, incomplete, cancelled]

@@ -42,7 +42,9 @@ func TestLookAtOneItem(t *testing.T) {
 		remove    func() error
 	}{
 		"日程": {calendarBox, ListCalendarTool, map[string]any{"id": saved.Event.ID, "at": next.Format(time.RFC3339)}, []string{saved.Event.ID, "看牙医", "带医保卡", next.Format("2006-01-02T15:04:05")},
-			func() error { return events.Delete(t.Context(), "主人", saved.Event.ID, calendar.Scope{Kind: calendar.ScopeAll}) }},
+			func() error {
+				return events.Delete(t.Context(), "主人", saved.Event.ID, calendar.Scope{Kind: calendar.ScopeAll})
+			}},
 		"要办的": {todoBox, ListTodosTool, map[string]any{"id": todo.ID}, []string{"交电费", `"id":1`}, func() error { _, err := kept.Delete(t.Context(), "主人", todo.ID); return err }},
 		"账":   {expenseBox, FindExpensesTool, map[string]any{"id": expense.ID}, []string{expense.ID, "甲店", "1200"}, func() error { return books.Delete(t.Context(), "主人", expense.ID) }},
 	} {

@@ -27,6 +27,8 @@
  * started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt / memory / mail（按发生的顺序）→ sources → done 或 failed。
  * memory 只给在地址里写了 `blocks=memory` 的（0.37.0）：记忆页的入口。
  * mail 只给在地址里写了 `blocks=mail` 的（0.38.0）：起草、改了一封邮件，等你点发送。
+ * event_group 只给在地址里写了 `blocks=event_group` 的（0.39.0）：连着记到第二条日程时起，每多一条来一次，里面是到现在为止的全部；
+ * 前面单独来过的 change（同一个 change_id）、同一个 group_id 的上一张都换成它。
  * receipt 只给在地址里写了 `blocks=receipt` 的（0.32.0）：刚交上去，还在读；读好了不再发事件，照 `ReceiptCard` 说的再取。
  * sources 只给在地址里写了 `blocks=sources` 的，没有资料可列时没有。
  * thinking 只给在地址里写了 `blocks=thinking` 的（0.31.0）：正在想，还没开始写；每隔几秒一次，来了别的事件就是想完了
@@ -49,4 +51,5 @@ export const ChatEventType = {
   receipt: 'receipt',
   memory: 'memory',
   mail: 'mail',
+  event_group: 'event_group',
 } as const;

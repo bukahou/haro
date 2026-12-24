@@ -35,6 +35,8 @@ export type ListTurnVersionsParams = {
    * - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
    * - `memory`：记忆页的入口（0.37.0）：`ReplyBlock.type` = memory 的一块（`MemoryCard`）；流里的 memory 事件也要写了才给
    * - `mail`：起草的邮件（0.38.0）：`ReplyBlock.type` = mail 的一块（`Mail`）；流里的 mail 事件也要写了才给
+   * - `event_group`：连着记了几条日程（一张学校通知、演出海报）合成一张卡片（0.39.0）：`ReplyBlock.type` = event_group 的一块（`EventGroup`），
+   *   代替那几张 change；流里的 event_group 事件也要写了才给。没写的照旧一条一张 change
    * - `outreach`：haro 找你的消息（0.33.0）：`ReplyBlock.type` = outreach 的一块（`Outreach`），排在那一轮的文字前面。没写时那一轮只有文字
    * - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
    *   家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）

@@ -30,7 +30,8 @@
  * receipt = 交了一张小票（只给在 `blocks` 里写了 receipt 的，0.32.0）；
  * outreach = 这一轮是 haro 来找你的（只给在 `blocks` 里写了 outreach 的，0.33.0），说的话是后面的 text 块；
  * memory = 记忆页的入口（只给在 `blocks` 里写了 memory 的，0.37.0）；
- * mail = 起草、改了一封邮件（只给在 `blocks` 里写了 mail 的，0.38.0）
+ * mail = 起草、改了一封邮件（只给在 `blocks` 里写了 mail 的，0.38.0）；
+ * event_group = 连着记了几条日程，合成一张（只给在 `blocks` 里写了 event_group 的，0.39.0）
  */
 export type ReplyBlockType = typeof ReplyBlockType[keyof typeof ReplyBlockType];
 
@@ -46,4 +47,5 @@ export const ReplyBlockType = {
   outreach: 'outreach',
   memory: 'memory',
   mail: 'mail',
+  event_group: 'event_group',
 } as const;

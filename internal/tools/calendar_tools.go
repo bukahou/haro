@@ -156,7 +156,8 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				"在主人的日历里记一个安排（App 里看得到）：哪天、几点有什么事，例如「下周三下午三点看牙医」。" +
 				"到点要你说一句话的（「十分钟后叫我」）用 " + SetReminderTool + "；要办完打勾的（「周五前交电费」）用 " + AddTodoTool + "；没有日子、以后用得上的事用记住的工具。" +
 				"全天的填 date，有钟点的填 start。提醒：主人说了提前多久填 alert_minutes（" + calendar.AllDayAlertBaseNote + "）；明说不用提醒填 no_alert；没说都不填，会按默认的补。" + importantRule +
-				"要紧的细节（带医保卡）写进 notes。" + calendarResultNote}),
+				"要紧的细节（带医保卡）写进 notes。一张通知、海报、文件里有好几个安排：同一步里一条调用一次，只记日期、时间看得准的；" +
+				"看不清、年份或者上午下午拿不准的先不记，列出来问主人。" + calendarResultNote}),
 			func(ctx context.Context, in addCalendarEventInput) (calendarEventOutput, error) {
 				input, err := in.calendarInput()
 				if err != nil {

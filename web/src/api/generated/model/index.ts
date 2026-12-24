@@ -102,6 +102,7 @@ export * from './deletedConversations';
 export * from './deleteEventParams';
 export * from './editScopeParameter';
 export * from './errorCode';
+export * from './eventGroup';
 export * from './eventInput';
 export * from './eventOrigin';
 export * from './expense';

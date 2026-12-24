@@ -394,6 +394,9 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 			}
 		}
 	}
+	if w.blocks.has(blockEventGroup) {
+		blocks = s.groupEvents(ctx, blocks)
+	}
 	if len(sources.List) > 0 {
 		list := s.citedSources(language, sources.List)
 		kind, label := s.sourcesHeading(language, sources)
@@ -681,7 +684,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, ctx context.Context, events
 				}
 				line = ":\n\n" // 注释行：客户端按规范跳过，只是不让中间的代理当成断了
 			} else {
-				data, err := json.Marshal(writer.event(ctx, event))
+				data, err := json.Marshal(writer.grouped(ctx, writer.event(ctx, event)))
 				if err != nil {
 					return
 				}
@@ -712,11 +715,26 @@ type eventWriter struct {
 	server         *Server
 	person, thread string
 	blocks         knownBlocks
+	events         []appapi.Change // 到现在为止连着记的几条日程（见 event_groups.go）；断开了是空的
 }
 
 // streamBlocks 是流里给哪些后来加的：最早的四类改动卡片总是给（0.27.0 起就是这样），别的（要办的卡片、出处）要在地址里写明。
 func streamBlocks(r *http.Request) knownBlocks {
 	return append(knownBlocks{blockChange}, r.URL.Query()["blocks"]...)
+}
+
+// grouped 把连着记的第二条日程起换成合起来的一张（客户端认得时）；别的事件原样返回。
+func (w *eventWriter) grouped(ctx context.Context, out appapi.ChatEvent) appapi.ChatEvent {
+	switch {
+	case !w.blocks.has(blockEventGroup) || out.Type == appapi.ChatEventTypeToolStarted || out.Type == appapi.ChatEventTypeToolFinished || out.Type == appapi.ChatEventTypeThinking:
+	case !newEvent(out.Change):
+		w.events = nil
+	default:
+		if w.events = append(w.events, *out.Change); len(w.events) > 1 {
+			return appapi.ChatEvent{Type: appapi.ChatEventTypeEventGroup, EventGroup: w.server.eventGroup(ctx, slices.Clone(w.events))}
+		}
+	}
+	return out
 }
 
 // event 是给 App 的一个事件。
