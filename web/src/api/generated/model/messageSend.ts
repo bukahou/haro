@@ -20,13 +20,13 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.38.0
+ * OpenAPI spec version: 0.39.0
  */
 import type { AnswerTier } from './answerTier';
 
 export interface MessageSend {
   /**
-     * 主人打的字。带了图片时可以是空字符串（只发图，0.32.0）；没带图时空的、只有空白的回 400
+     * 主人打的字。带了图片、文件时可以是空字符串（只发图，0.32.0；只发文件，0.39.0）；都没带时空的、只有空白的回 400
      * @maxLength 30000
      */
   text: string;
@@ -42,6 +42,12 @@ export interface MessageSend {
      * @items.maxLength 64
      */
   attachments?: string[];
+  /**
+     * 这一句带的文件（0.39.0）：先用 uploadFile 在这条对话里传，这里写拿到的 file_id。最多 limits.message_max_files 份、不能重复。
+     * 有一份不行整句都不发，回 400，`errors` 的 `pointer` 指到是第几份（例如 `#/files/0`），`detail` 直接显示
+     * @items.maxLength 64
+     */
+  files?: string[];
   /**
      * 这一句是接着哪个调查问的（0.29.0）：haro 先取出它的结论和来源再答（还没查完的，取出查到哪一步），之后也能打开来源里的网址。
      * 没有这个调查回 400（`detail` 是 research_task_id）

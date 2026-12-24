@@ -110,12 +110,18 @@ func newChatFixtureTiered(t *testing.T, model brain.ChatModel, tools brain.Toolb
 	if err := book.KeepConfirmationsIn(conversations); err != nil {
 		t.Fatal(err)
 	}
-	images, err := attachments.OpenFiles(t.TempDir())
+	attached := t.TempDir()
+	images, err := attachments.OpenFiles(attached)
 	if err != nil {
 		t.Fatal(err)
 	}
 	book.ShowPicturesFrom(images)
-	service := chat.NewService(ctx, chat.Options{Store: conversations, Retention: retention.NewWindow(30*24*time.Hour, 0, time.Now), Images: images, Logger: quietLogger,
+	documents, err := attachments.OpenDocuments(attached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book.ShowFilesFrom(documents)
+	service := chat.NewService(ctx, chat.Options{Store: conversations, Retention: retention.NewWindow(30*24*time.Hour, 0, time.Now), Images: images, Documents: documents, Logger: quietLogger,
 		Titler:  chat.AgentTitler{Agent: brain.Agent{Name: "起标题", Model: titleModel{}}},
 		Actions: book, Tiers: tiers,
 		Sessions: func(speaker chat.Speaker, thread conversationstore.Thread, activity brain.ActivityObserver) chat.TextSession {
@@ -141,7 +147,7 @@ func newChatFixtureTiered(t *testing.T, model brain.ChatModel, tools brain.Toolb
 	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	return fixture{server: server, store: store, admin: admin, adminKey: pair, images: images, conversations: conversations, conversationsDB: conversationsDB}
+	return fixture{server: server, store: store, admin: admin, adminKey: pair, images: images, conversations: conversations, conversationsDB: conversationsDB, chat: service}
 }
 
 // stream 发一句、读完事件流，返回各事件。

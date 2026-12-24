@@ -85,7 +85,7 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 			return brain.ConversationRecord{}, false, fmt.Errorf("解析 %s 没收尾的一轮: %w", person, err)
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id, results_withheld, pictures_withheld, outside_seen, ending,
+	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id, results_withheld, pictures_withheld, files_withheld, outside_seen, ending,
 		answered_at, cost_micros, cost_currency, continued, tier,
 		COALESCE((SELECT pictures FROM transcript t WHERE t.person = turns.person AND t.seq = turns.seq AND t.thread = turns.thread), '')
 		FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
@@ -99,7 +99,7 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 		var seq, at sql.NullInt64
 		var turn brain.ConversationTurn
 		var answer answerColumns
-		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID, &turn.ResultsWithheld, &turn.PicturesWithheld, &turn.OutsideSeen, &turn.Ending,
+		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID, &turn.ResultsWithheld, &turn.PicturesWithheld, &turn.FilesWithheld, &turn.OutsideSeen, &turn.Ending,
 			&answer.at, &answer.micros, &answer.currency, &turn.Continued, &turn.Tier, &pictures); err != nil {
 			return brain.ConversationRecord{}, false, err
 		}
@@ -188,9 +188,9 @@ func saveConversation(ctx context.Context, tx *sql.Tx, record brain.Conversation
 			if turn.Seq > 0 {
 				seq = sql.NullInt64{Int64: int64(turn.Seq), Valid: true}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, results_withheld, pictures_withheld,
-				outside_seen, ending, answered_at, cost_micros, cost_currency, continued, tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID, turn.ResultsWithheld, turn.PicturesWithheld,
+			if _, err := tx.ExecContext(ctx, `INSERT INTO turns (person, thread, part, position, seq, at, messages, via, terminal_id, results_withheld, pictures_withheld, files_withheld,
+				outside_seen, ending, answered_at, cost_micros, cost_currency, continued, tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				record.Person, record.Thread, part.name, position, seq, at, string(messages), turn.Via, turn.TerminalID, turn.ResultsWithheld, turn.PicturesWithheld, turn.FilesWithheld,
 				turn.OutsideSeen, turn.Ending, answer.at, answer.micros, answer.currency, turn.Continued, turn.Tier); err != nil {
 				return nil, err
 			}

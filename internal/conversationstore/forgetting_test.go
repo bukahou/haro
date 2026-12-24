@@ -450,7 +450,7 @@ func TestUpgradeKeepsBackgroundFromAlreadyDeletedConversations(t *testing.T) {
 	fill(t, store, "主人", "gone", "早就删了的", 11)
 	fill(t, store, "主人", "kept", "还在的", 21)
 	drop(store, "gone")
-	run(store, downOf(t, "00020_memory_page.sql"), `DELETE FROM goose_db_version WHERE version_id >= 20`, `DELETE FROM backstory_items`,
+	run(store, downOf(t, "00021_files.sql"), downOf(t, "00020_memory_page.sql"), `DELETE FROM goose_db_version WHERE version_id >= 20`, `DELETE FROM backstory_items`,
 		row+`('a', '主人', '从早就删了的来', 'gone', 11, 0, 0, 77), ('b', '主人', '从还在的来', 'kept', 21, 0, 1, 77)`)
 	store.Close()
 

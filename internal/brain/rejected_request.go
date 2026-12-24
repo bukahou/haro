@@ -25,16 +25,31 @@ func withoutToolResults(messages []ChatMessage, from int) ([]ChatMessage, int) {
 	return slimmed, replaced
 }
 
-// slimmedMessages 是补救时再问一次用的一份消息（原来的不动）：第 from 条起的工具结果、第 historyEnd 条之前（以前几轮）的图都换成一句说明，
-// 返回各换了几处。这一轮自己带的图不动：没有它就答不了主人问的。
+// slimmedMessages 是补救时再问一次用的一份消息（原来的不动）：第 from 条起的工具结果、第 historyEnd 条之前（以前几轮）的图、文件都换成一句说明，
+// 返回各换了几处。这一轮自己带的图、文件不动：没有它就答不了主人问的。
 func slimmedMessages(messages []ChatMessage, from, historyEnd int) (slimmed []ChatMessage, results, pictures int) {
 	slimmed, results = withoutToolResults(messages, from)
 	for i := from; i < historyEnd; i++ {
 		if n := len(slimmed[i].Images); n > 0 {
 			slimmed[i], pictures = withoutPictures(slimmed[i]), pictures+n
 		}
+		if n := len(slimmed[i].Documents); n > 0 && !slimmed[i].fresh {
+			slimmed[i], pictures = withoutFiles(slimmed[i], filesTooMany), pictures+n
+		}
 	}
 	return slimmed, results, pictures
+}
+
+// dropFresh 把这一句带的文件换成一句说明（直接改 messages），返回有没有。
+func dropFresh(messages []ChatMessage) bool {
+	for i := range messages {
+		if messages[i].fresh {
+			messages[i] = withoutFiles(messages[i], filesRejected)
+			messages[i].fresh = false
+			return true
+		}
+	}
+	return false
 }
 
 // withholdFromNowOn：去掉工具结果和以前的图以后模型服务收了，之后不再把它们带给模型。historyToo = 连以前几轮的一起去掉了。
@@ -43,7 +58,7 @@ func (s *Session) withholdFromNowOn(record *turnRecord, historyToo bool) {
 	results, pictures := 0, 0
 	if historyToo {
 		conversation := s.currentConversation()
-		results, pictures = conversation.withholdToolResults(), conversation.withholdPictures()
+		results, pictures = conversation.withholdToolResults(), conversation.withholdPictures()+conversation.withholdFiles()
 	}
 	s.logger.Warn("去掉工具结果和以前的图以后模型服务收了：它们之后不再带给模型（对话记录里都在）", "history_turns", results,
 		"picture_turns", pictures, "this_turn", record.resultsWithheld)
@@ -63,12 +78,15 @@ func refusedByService(err error) bool {
 	return errors.Is(err, ErrRequestRejected) || errors.Is(err, ErrModelRefused)
 }
 
-// withoutHistoryPictures 去掉 historyEnd 之前的图（这一轮的留着），返回去掉了几张；原来的不改。
+// withoutHistoryPictures 去掉 historyEnd 之前的图、文件（这一轮的留着），返回去掉了几张；原来的不改。
 func withoutHistoryPictures(messages []ChatMessage, historyEnd int) (slimmed []ChatMessage, pictures int) {
 	slimmed = slices.Clone(messages)
 	for i := range historyEnd {
 		if n := len(slimmed[i].Images); n > 0 {
 			slimmed[i], pictures = withoutPictures(slimmed[i]), pictures+n
+		}
+		if n := len(slimmed[i].Documents); n > 0 && !slimmed[i].fresh {
+			slimmed[i], pictures = withoutFiles(slimmed[i], filesTooMany), pictures+n
 		}
 	}
 	return slimmed, pictures

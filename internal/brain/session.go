@@ -394,10 +394,11 @@ func (s *Session) tryEmit(event realtimeproto.ServerEvent) bool {
 }
 
 // historyWithInstructions 返回「系统提示词 + 当前说话人的历史」的副本，和提示词里带的摘要（这一轮途中重写提示词时照用）、
-// 历史里有没有别人写的内容。revising 是正在换的那一轮（见 Conversation.snapshot）。
-func (s *Session) historyWithInstructions(revising *revision) (messages []ChatMessage, summary string, outside bool) {
-	summary, history, outside := s.currentConversation().snapshot(revising)
+// 历史里有没有别人写的内容。revising 是正在换的那一轮、fresh 是这一句新发的文件（见 Conversation.snapshot）。
+func (s *Session) historyWithInstructions(revising *revision, fresh []FileAttachment) (messages []ChatMessage, summary string, outside bool) {
+	summary, history, outside := s.currentConversation().snapshot(revising, fresh)
 	s.parts.Conversations.showPictures(history)
+	s.parts.Conversations.loadFiles(history)
 	if prompt := s.systemPrompt(summary); prompt != "" {
 		messages = append(messages, ChatMessage{Role: RoleSystem, Text: prompt})
 	}

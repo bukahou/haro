@@ -61,10 +61,12 @@ type turnRecord struct {
 	voiceSure bool
 	// endConversation：模型调用了 end_conversation（主人要结束这次对话）：这一轮说完，终端播完就休眠
 	endConversation bool
-	question        string       // 主人的原话（不含每轮附带的情况说明）
-	lookup          *ToolCall    // 主人这句是接着什么问的（TextInput.Lookup）
-	pictures        []Attachment // 主人这句带的图片；历史里记编号，不记图片本身
-	rounds          []toolRound  // 调用了工具的那几段（按顺序）
+	question        string           // 主人的原话（不含每轮附带的情况说明）
+	lookup          *ToolCall        // 主人这句是接着什么问的（TextInput.Lookup）
+	pictures        []Attachment     // 主人这句带的图片；历史里记编号，不记图片本身
+	files           []FileAttachment // 主人这句带的文件
+	filesWithheld   bool             // 模型服务没收下这句带的文件：之后不再带
+	rounds          []toolRound      // 调用了工具的那几段（按顺序）
 	// final 是最后一段（不再调用工具时）说的话。段号：第 i 段工具往来是第 i 段，最后一段的段号 = 工具往来的段数
 	// （和说出口的句子上的段号对上：被打断时只算最后一段里听到的）
 	final strings.Builder
@@ -250,6 +252,7 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 	}
 	question := ChatMessage{Role: RoleUser, Text: r.question, Lookup: r.lookup}
 	question.attach(r.pictures)
+	question.Files = r.files
 	turn := []ChatMessage{question}
 	for _, round := range r.rounds {
 		turn = append(turn, ChatMessage{Role: RoleAssistant, Text: round.text, ToolCalls: round.calls, Citations: round.cited})
@@ -340,7 +343,7 @@ func (s *Session) closeTurn(record *turnRecord, ending turnEnding) bool {
 	messages := record.messages(ending, answer, standIn != "")
 	s.showSources(messages)
 	s.rememberTurn(record.turn, ConversationTurn{At: record.startedAt, Messages: messages,
-		ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(), Ending: ending.stored(), Cost: record.cost.total(), Tier: record.tier},
+		ResultsWithheld: record.resultsWithheld, FilesWithheld: record.filesWithheld, OutsideSeen: record.guard.seen(), Ending: ending.stored(), Cost: record.cost.total(), Tier: record.tier},
 		record.contextTokens, record.contextUnknown)
 	cut := ending == turnInterrupted
 	if ending == turnCompleted && s.parts.TextOnly { // 打字：文字发出去就是告诉了（没有播放可等；打字会话答完这一句就关，留到下一轮会丢）
@@ -380,7 +383,7 @@ func (s *Session) keepOpenTurn(record *turnRecord) {
 		revises = record.revision.Seq
 	}
 	s.currentConversation().keepOpenTurn(record.turn, ConversationTurn{At: record.startedAt, Via: s.via(), TerminalID: s.parts.TerminalID,
-		Messages: record.messages(turnRestarted, restartedUnfinished, true), ResultsWithheld: record.resultsWithheld, OutsideSeen: record.guard.seen(),
+		Messages: record.messages(turnRestarted, restartedUnfinished, true), ResultsWithheld: record.resultsWithheld, FilesWithheld: record.filesWithheld, OutsideSeen: record.guard.seen(),
 		Ending: turnRestarted.stored(), Cost: record.cost.total(), Tier: record.tier, Revises: revises})
 }
 

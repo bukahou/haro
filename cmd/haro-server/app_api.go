@@ -164,6 +164,13 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		}
 		if images != nil {
 			chatOptions.Images = images
+			if options.AcceptsFiles = acceptsFiles(settings); options.AcceptsFiles {
+				documents, err := attachments.OpenDocuments(settings.AttachmentsDir)
+				if err != nil {
+					return nil, err
+				}
+				chatOptions.Documents, options.FileCosts = documents, newFileCosts(settings, deps)
+			}
 		} else {
 			logger.Info("App 的打字对话：没设 HARO_ATTACHMENTS_DIR，不收图片")
 		}

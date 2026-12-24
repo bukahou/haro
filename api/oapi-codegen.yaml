@@ -22,6 +22,9 @@ output-options:
     # 图片的上传、取回是二进制的请求体 / 响应，手写挂载（上传的请求体上限比别的接口大）
     - uploadAttachment
     - getAttachment
+    # 文件的上传、取回同上
+    - uploadFile
+    - getFile
     # 小票的上传、加一张图、原图的取回同上
     - uploadReceipt
     - getReceiptImage

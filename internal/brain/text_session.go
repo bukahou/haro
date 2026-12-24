@@ -20,6 +20,8 @@ type TextInput struct {
 	Person   string    // 登录的账号本人（App 里登录过，等同声纹确认）
 	Language string    // App 的语言（固定的话按它选）
 	Pictures []Picture // 这句带的图片，按顺序（最多 MaxPictures 张，由调用方核对）；只发图时 Text 可以是空的
+	// Files 是这句带的文件，按顺序（最多 MaxFiles 份，由调用方核对）；只发文件时 Text 可以是空的
+	Files []File
 	// Lookup：这一句是接着某样东西问的（例如一个查完的调查）：先替模型调用一次这个只读的工具，结果和模型自己调用的一样记、一样用；
 	// 重新回答时照样先查。nil = 平常的一句
 	Lookup *ToolCall
@@ -55,9 +57,15 @@ func (s *Session) SubmitText(input TextInput) error {
 			return err
 		}
 		var pictures []Attachment
-		if text, pictures = revising.previous.question(); len(input.Pictures) == 0 {
+		var files []FileAttachment
+		if text, pictures, files = revising.previous.question(); len(input.Pictures) == 0 {
 			for _, picture := range pictures { // 没给图片本身：编号照样留在这一轮里
 				input.Pictures = append(input.Pictures, Picture{Attachment: picture})
+			}
+		}
+		if len(input.Files) == 0 {
+			for _, file := range files {
+				input.Files = append(input.Files, File{FileAttachment: file})
 			}
 		}
 		input.Lookup = revising.previous.lookup()
@@ -75,7 +83,7 @@ func (s *Session) SubmitText(input TextInput) error {
 		}
 	}
 	job := &transcriptionJob{item: fmt.Sprintf("text-%d", textItems.Add(1)), done: done, text: text, started: time.Now(),
-		speaker: input.Person, speakerChecked: true, language: input.Language, pictures: input.Pictures,
+		speaker: input.Person, speakerChecked: true, language: input.Language, pictures: input.Pictures, files: input.Files,
 		lookup: input.Lookup, decision: input.Decision, revision: revising, tier: tier}
 	s.mu.Lock()
 	defer s.mu.Unlock()

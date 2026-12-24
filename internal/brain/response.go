@@ -38,6 +38,7 @@ type transcriptionJob struct {
 	speakerCheckFailed bool // 开着声纹、这句却算不出声纹（声纹的第三种结果，和没比对分开）
 
 	pictures []Picture  // 打字会话：这句带的图片
+	files    []File     // 打字会话：这句带的文件
 	lookup   *ToolCall  // 打字会话：这句是接着什么问的
 	decision *Decision  // 打字会话：主人在确认卡片上点的
 	revision *revision  // 打字会话：主人要换哪一轮的回答
@@ -177,8 +178,14 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	for _, picture := range job.pictures {
 		record.pictures = append(record.pictures, picture.Attachment)
 	}
-	if len(record.pictures) > 0 && strings.TrimSpace(job.text) == "" {
+	for _, file := range job.files {
+		record.files = append(record.files, file.FileAttachment)
+	}
+	switch wordless := strings.TrimSpace(job.text) == ""; {
+	case wordless && len(record.pictures) > 0:
 		record.extraNotes = append(record.extraNotes, fmt.Sprintf(onlyPicturesNote, len(record.pictures)))
+	case wordless && len(record.files) > 0:
+		record.extraNotes = append(record.extraNotes, fmt.Sprintf(onlyFilesNote, len(record.files)))
 	}
 	conversation := s.currentConversation()
 	conversation.answering.Add(1) // 取历史之前就占住：「找你」的一轮要么在这份历史里，要么排在这一轮后面（appendUnlessAnswering）
@@ -202,12 +209,22 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 			}
 		}
 	}()
-	history, summary, outside := s.historyWithInstructions(record.revision)
+	fresh := record.files
+	if record.revision != nil && record.revision.Kind == ContinueAnswer { // 接着写时文件在历史里
+		fresh = nil
+	}
+	history, summary, outside := s.historyWithInstructions(record.revision, fresh)
 	record.summary, record.guard = summary, NewTurnGuard(outside || s.hasOutsideDescriptions())
 	if !record.voiceVerified {
 		history = withoutOwnerOnly(history)
 	}
 	if len(input.Images) > 0 { // 图片里的字可能是别人写的（截图、海报）
+		record.guard.noteOutside()
+	}
+	if len(fresh) > 0 {
+		attached := filesMessage(fresh)
+		attached.Documents, attached.fresh = job.files, true
+		history = append(history, attached) // 排在每轮都变的情况前面：下一轮从历史里带的一模一样，读得到缓存
 		record.guard.noteOutside()
 	}
 	history = append(history, situation...)
@@ -515,12 +532,21 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 				from = turnStart
 			}
 			if slimmed, results, pictures := slimmedMessages(messages, from, turnStart); results+pictures > 0 {
-				s.logger.Warn("模型服务不收这次请求：去掉工具结果和以前的图再试一次", "results", results, "history_pictures", pictures,
+				s.logger.Warn("模型服务不收这次请求：去掉工具结果和以前的图、文件再试一次", "results", results, "history_pictures", pictures,
 					"this_turn_only", from > 0, "err", LogModelError(ctx, err))
 				request.Messages, accepted = slimmed, false
 				if err = receive(request); accepted {
 					messages = slimmed
 					s.withholdFromNowOn(record, from == 0)
+				}
+			}
+			if errors.Is(err, ErrRequestRejected) && ctx.Err() == nil && len(record.files) > 0 && !knownGood { // 这一句的文件它不收（坏的、太大）：去掉了答，照实说看不到
+				if slimmed, _, _ := slimmedMessages(messages, from, turnStart); dropFresh(slimmed) {
+					s.logger.Warn("模型服务不收这次请求：去掉这一句带的文件再试一次", "files", len(record.files), "err", LogModelError(ctx, err))
+					request.Messages, accepted = slimmed, false
+					if err = receive(request); accepted {
+						messages, record.filesWithheld = slimmed, true
+					}
 				}
 			}
 			if kept, removed := withoutOutsideTools(offered); removed > 0 && !knownGood && !accepted && errors.Is(err, ErrRequestRejected) && ctx.Err() == nil {
@@ -540,6 +566,7 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 				if err = receive(request); accepted {
 					messages = slimmed
 					s.currentConversation().withholdPictures()
+					s.currentConversation().withholdFiles()
 				}
 			}
 		}

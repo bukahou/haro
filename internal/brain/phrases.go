@@ -423,6 +423,11 @@ func (p Phrases) Say(language, key string, values map[string]string) string {
 	return text
 }
 
+// MoneyText 是一个金额给人看的写法（「37 日元」），四舍五入到整数。
+func (p Phrases) MoneyText(language string, amount money.Amount) string {
+	return p.moneyPlaceholders(language, "{amount:money}", map[string]string{"amount": amount.Rounded(), PhraseCurrency: amount.Currency})
+}
+
 // moneyPlaceholders 把话里的 {名字:money} 换成这种语言写的金额（数值取 values[名字]，币种取 values[PhraseCurrency]），整数部分带千位逗号；
 // 念出来时由语音合成那一层去掉逗号（internal/speech 的 ungrouped）。
 func (p Phrases) moneyPlaceholders(language, text string, values map[string]string) string {

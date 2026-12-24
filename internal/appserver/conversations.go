@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,6 +47,8 @@ type Chat interface {
 	Answering(person, thread string) bool
 	Upload(ctx context.Context, person, thread string, data []byte) (conversationstore.Attachment, error)
 	Image(ctx context.Context, person, id string) ([]byte, error)
+	UploadFile(ctx context.Context, person, thread, name string, body io.Reader) (file conversationstore.Attachment, preview string, err error)
+	File(ctx context.Context, person, id string) (*os.File, conversationstore.Attachment, error)
 	Search(ctx context.Context, person, query string) ([]conversationstore.FoundTurn, error)
 	Stop(ctx context.Context, person, thread, turnID string) error
 	Threads(ctx context.Context, person string) ([]conversationstore.Thread, error)
@@ -300,9 +303,9 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 	versions := turn.Versions
 	reply.Versions = &versions
 	var said []string
-	attached := []string{}
+	attached, files := []string{}, []appapi.SentFile{}
 	for _, message := range turn.Messages {
-		if message.Role == brain.RoleUser && !message.Synthetic && (message.Text != "" || len(message.Pictures()) > 0) { // 只发了图的是空字符串
+		if message.Role == brain.RoleUser && !message.Synthetic && (message.Text != "" || len(message.Pictures())+len(message.Files) > 0) { // 只发了图、文件的是空字符串
 			said = append(said, message.Text)
 		}
 	}
@@ -315,8 +318,11 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 		for _, picture := range message.Pictures() {
 			attached = append(attached, picture.ID)
 		}
+		for _, file := range message.Files {
+			files = append(files, w.server.sentFile(ctx, file))
+		}
 	}
-	reply.Attachments = &attached
+	reply.Attachments, reply.Files = &attached, &files
 	if len(attached) > 0 {
 		reply.Attachment = &attached[0]
 	}
@@ -500,7 +506,12 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{*invalid}))
 		return
 	}
-	if err != nil || strings.TrimSpace(message.Text) == "" && len(attached) == 0 {
+	files, invalid := filesOf(message)
+	if invalid != nil {
+		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{*invalid}))
+		return
+	}
+	if err != nil || strings.TrimSpace(message.Text) == "" && len(attached)+len(files) == 0 {
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "text"})
 		return
 	}
@@ -517,13 +528,13 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	turn, err := s.opts.Chat.Send(r.Context(), speaker, threadOf(r.PathValue("conversationId")),
-		chat.Message{Text: message.Text, Attachments: attached, Lookup: lookup, Tier: tier}, language)
+		chat.Message{Text: message.Text, Attachments: attached, Files: files, Lookup: lookup, Tier: tier}, language)
 	var missing *chat.AttachmentError
 	switch {
 	case errors.As(err, &missing):
 		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{attachmentIssue(message, missing)}))
 		return
-	case errors.Is(err, chat.ErrNoImages):
+	case errors.Is(err, chat.ErrNoImages), errors.Is(err, chat.ErrNoFiles):
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "attachment"})
 		return
 	case errors.Is(err, chat.ErrNotFound):
@@ -563,6 +574,13 @@ func attachmentsOf(message appapi.MessageSend) (attached []string, invalid *fiel
 
 // attachmentIssue 是这一句带的图片里有一张不行：指到请求里的那一项，说明按为什么不行写。
 func attachmentIssue(message appapi.MessageSend, missing *chat.AttachmentError) fieldIssue {
+	if missing.File {
+		issue := fieldIssue{pointer: []string{"files", strconv.Itoa(missing.Index)}, rule: "unknown_file"}
+		if errors.Is(missing, chat.ErrAttachmentGone) {
+			issue.rule = "file_gone"
+		}
+		return issue
+	}
 	issue := fieldIssue{pointer: []string{"attachment"}, rule: "unknown_image"}
 	if len(deref(message.Attachments)) > 0 {
 		issue.pointer = []string{"attachments", strconv.Itoa(missing.Index)}

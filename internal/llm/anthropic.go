@@ -408,6 +408,7 @@ func (m *AnthropicChatModel) request(request brain.ChatRequest) (params anthropi
 		params.System = []anthropic.TextBlockParam{{Text: system, CacheControl: m.cacheControl()}}
 	}
 	markPreviousTurnForCache(converted, m.cacheControl())                      // 断点 ②
+	markFilesForCache(converted, m.cacheControl())                             // 断点 ④：主人发的文件
 	markToolLoopForCache(converted, anthropic.NewCacheControlEphemeralParam()) // 断点 ③：只给这一轮的下一步读，5 分钟够了
 	params.Messages = converted
 	if len(tools) == 0 {
@@ -526,6 +527,9 @@ func convertMessages(messages []brain.ChatMessage, citable map[int][]brain.Citab
 			for _, image := range msg.Images {
 				blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(image)))
 			}
+			for _, document := range msg.Documents {
+				blocks = append(blocks, documentBlock(document))
+			}
 			addUser(blocks...)
 		}
 	}
@@ -565,6 +569,31 @@ func markPreviousTurnForCache(messages []anthropic.MessageParam, breakpoint anth
 			}
 		}
 		return
+	}
+}
+
+// documentBlock 是主人发的一份文件：PDF 照原样，文字文件照文字。
+func documentBlock(file brain.File) anthropic.ContentBlockParamUnion {
+	if file.Kind == brain.FilePDF {
+		return anthropic.NewDocumentBlock(anthropic.Base64PDFSourceParam{Data: base64.StdEncoding.EncodeToString(file.Data)})
+	}
+	return anthropic.NewDocumentBlock(anthropic.PlainTextSourceParam{Data: string(file.Data)})
+}
+
+// markFilesForCache 在最后一份文件后面打缓存断点：一份几十万 token，刚发的这一轮就写进缓存，下一轮、调完工具的下一步都读得到
+// （brain 把它排在每轮都变的「现在的情况」前面，历史里的一模一样）。没有文件时不打。
+func markFilesForCache(messages []anthropic.MessageParam, breakpoint anthropic.CacheControlEphemeralParam) {
+	for index := len(messages) - 1; index >= 0; index-- {
+		user := messages[index].OfUser
+		if user == nil {
+			continue
+		}
+		for i := len(user.Content) - 1; i >= 0; i-- {
+			if document := user.Content[i].OfDocument; document != nil {
+				document.CacheControl = breakpoint
+				return
+			}
+		}
 	}
 }
 

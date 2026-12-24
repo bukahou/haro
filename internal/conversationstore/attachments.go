@@ -13,12 +13,15 @@ import (
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
-// ErrAttachmentNotFound 是没有这张图（不是这个人的、或者没传过）。
+// ErrAttachmentNotFound 是没有这张图、这份文件（不是这个人的、或者没传过）。
 var ErrAttachmentNotFound = errors.New("没有这张图片")
 
-// Attachment 是 App 里发的一张图片（图片本身在 internal/attachments 的文件里）。
+// Attachment 是 App 里发的一张图片，或者一份文件（Kind 不是空的；本身在 internal/attachments 的目录里）。
 type Attachment struct {
 	ID, Person, Thread string
+	Kind               string // 空 = 图片；pdf、text = 文件（attachments.DocumentKind）
+	Name               string // 文件原来的名字
+	Pages, Runes       int    // PDF 有几页、文字文件有几个字
 	Width, Height      int
 	Bytes              int
 	TakenAt            string // 照片自带的拍摄时间（见 attachments.Picture.TakenAt）；空 = 没有
@@ -26,10 +29,11 @@ type Attachment struct {
 	FirstUse           bool // 占住之前没有记着哪一句用过它（只有 ClaimAttachments 填）
 }
 
-// AddAttachment 记下一张图片。
+// AddAttachment 记下一张图片、一份文件。
 func (s *SQLiteStore) AddAttachment(ctx context.Context, attachment Attachment) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO attachments (id, person, thread, width, height, bytes, taken_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		attachment.ID, attachment.Person, attachment.Thread, attachment.Width, attachment.Height, attachment.Bytes, attachment.TakenAt, attachment.CreatedAt.Unix())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO attachments (id, person, thread, kind, name, pages, runes, width, height, bytes, taken_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		attachment.ID, attachment.Person, attachment.Thread, attachment.Kind, attachment.Name, attachment.Pages, attachment.Runes, attachment.Width, attachment.Height, attachment.Bytes, attachment.TakenAt,
+		attachment.CreatedAt.Unix())
 	if err != nil {
 		return fmt.Errorf("记图片: %w", err)
 	}
@@ -41,14 +45,14 @@ func (s *SQLiteStore) AttachmentIDs(ctx context.Context) ([]string, error) {
 	return sqliteschema.Strings(ctx, s.db, `SELECT id FROM attachments UNION SELECT id FROM purged_images`)
 }
 
-// AttachmentOf 是这个人的一张图片。
+// AttachmentOf 是这个人的一张图片、一份文件。
 func (s *SQLiteStore) AttachmentOf(ctx context.Context, person, id string) (Attachment, error) {
 	attachment := Attachment{ID: id, Person: person}
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT thread, width, height, bytes, taken_at, created_at FROM attachments t WHERE id = ? AND person = ? AND `+
+	err := s.db.QueryRowContext(ctx, `SELECT thread, kind, name, pages, runes, width, height, bytes, taken_at, created_at FROM attachments t WHERE id = ? AND person = ? AND `+
 		notDeletedThread, id, person). // 对话删了，里面的图片也不给
 
-		Scan(&attachment.Thread, &attachment.Width, &attachment.Height, &attachment.Bytes, &attachment.TakenAt, &created)
+		Scan(&attachment.Thread, &attachment.Kind, &attachment.Name, &attachment.Pages, &attachment.Runes, &attachment.Width, &attachment.Height, &attachment.Bytes, &attachment.TakenAt, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Attachment{}, ErrAttachmentNotFound
 	} else if err != nil {
@@ -58,7 +62,7 @@ func (s *SQLiteStore) AttachmentOf(ctx context.Context, person, id string) (Atta
 	return attachment, nil
 }
 
-// ClaimAttachments 占住这条对话里传的几张图（要在一句话里带上），记成用上了，按 ids 的顺序交回；有一张不在了、不是这条对话里传的，就一张都不占，
+// ClaimAttachments 占住这条对话里传的几张图、几份文件（要在一句话里带上），记成用上了，按 ids 的顺序交回；有一张不在了、不是这条对话里传的，就一张都不占，
 // missing 是第几张（从 0 起；-1 = 都在）。和 DeleteUnusedAttachment 同时来时，要么占住了、它不删，要么已经删了、这里说不在了。
 func (s *SQLiteStore) ClaimAttachments(ctx context.Context, person, thread string, ids []string, at time.Time) (claimed []Attachment, missing int, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -68,8 +72,8 @@ func (s *SQLiteStore) ClaimAttachments(ctx context.Context, person, thread strin
 	defer tx.Rollback()
 	for i, id := range ids {
 		attachment := Attachment{ID: id, Person: person, Thread: thread}
-		err := tx.QueryRowContext(ctx, `SELECT width, height, bytes, used_at IS NULL FROM attachments t WHERE id = ? AND person = ? AND thread = ? AND `+notDeletedThread,
-			id, person, thread).Scan(&attachment.Width, &attachment.Height, &attachment.Bytes, &attachment.FirstUse)
+		err := tx.QueryRowContext(ctx, `SELECT kind, name, pages, runes, width, height, bytes, used_at IS NULL FROM attachments t WHERE id = ? AND person = ? AND thread = ? AND `+notDeletedThread,
+			id, person, thread).Scan(&attachment.Kind, &attachment.Name, &attachment.Pages, &attachment.Runes, &attachment.Width, &attachment.Height, &attachment.Bytes, &attachment.FirstUse)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, i, nil
 		}

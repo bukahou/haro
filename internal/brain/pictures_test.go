@@ -334,8 +334,8 @@ func TestOnlyPictures(t *testing.T) {
 	if note := request.Messages[len(request.Messages)-2]; !note.Synthetic || !strings.Contains(note.Text, "只发了 2 张图") {
 		t.Errorf("附注：%+v", note)
 	}
-	for said, want := range map[string]string{brain.OwnerWords("", 2): "（只发了 2 张图，没有写字）", brain.OwnerWords("这是什么", 1): "（发了 1 张图）这是什么",
-		brain.OwnerWords("你好", 0): "你好"} {
+	for said, want := range map[string]string{brain.OwnerWords("", 2, 0): "（只发了 2 张图，没有写字）", brain.OwnerWords("这是什么", 1, 0): "（发了 1 张图）这是什么",
+		brain.OwnerWords("你好", 0, 0): "你好", brain.OwnerWords("比一比", 1, 2): "（发了 1 张图、2 份文件）比一比", brain.OwnerWords(" ", 0, 1): "（只发了 1 份文件，没有写字）"} {
 		if said != want {
 			t.Errorf("%q 应为 %q", said, want)
 		}

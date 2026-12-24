@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.38.0
+  version: 0.39.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -1122,6 +1122,92 @@ paths:
           description: 图片
           content:
             image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/conversations/{conversationId}/files:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    post:
+      tags: [conversations]
+      operationId: uploadFile
+      summary: 在这条对话里传一份文件（0.39.0）：PDF、txt、md、csv；请求体就是文件
+      description: |
+        PDF 最多 limits.file_max_pages 页，一份最多 limits.file_max_bytes 字节；文字文件最多 limits.file_max_text_chars 个字，UTF-8、Shift_JIS、EUC-JP 都认得。
+        Word、Excel 不收。是什么文件看内容，不看名字和 Content-Type。不收的回 400，`detail` 直接显示（太多页、加了密码、打不开、认不出编码……）。
+        传好了还没发给模型，不花钱：先给人看 `size_label`、`cost_notes`、`preview`，他点了发送，再把 `file_id` 写进 MessageSend.files。
+        传了以后满一天还没有哪一句用上的，服务端删掉；用上了的跟着对话删。客户端开关 `features.files` 是 false 时回 501。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+        - name: name
+          in: query
+          required: true
+          description: 文件原来的名字（只给人看，也写给模型）
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 400
+      requestBody:
+        required: true
+        content:
+          application/pdf:
+            schema:
+              type: string
+              format: binary
+          text/plain:
+            schema:
+              type: string
+              format: binary
+          text/markdown:
+            schema:
+              type: string
+              format: binary
+          text/csv:
+            schema:
+              type: string
+              format: binary
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: 存好了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadedFile'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/files/{fileId}:
+    parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+    get:
+      tags: [conversations]
+      operationId: getFile
+      summary: 取回自己发过的一份文件（0.39.0）；文字文件是换成 UTF-8 以后的
+      responses:
+        '200':
+          description: 文件
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            text/plain:
               schema:
                 type: string
                 format: binary
@@ -5467,6 +5553,18 @@ components:
         message_max_attachments:
           type: integer
           description: 打字一句最多带几张图片（MessageSend.attachments，0.32.0）
+        message_max_files:
+          type: integer
+          description: 打字一句最多带几份文件（MessageSend.files，0.39.0）；没开收文件的服务端没有这一项，下面三项也没有
+        file_max_bytes:
+          type: integer
+          description: 上传的一份文件最多多少字节（0.39.0）
+        file_max_pages:
+          type: integer
+          description: 一份 PDF 最多几页（0.39.0）
+        file_max_text_chars:
+          type: integer
+          description: 一份文字文件最多几个字（0.39.0）
         research_condition_max_chars:
           type: integer
           description: 给调查补的一句条件最多几个字（addResearchCondition，0.29.0）
@@ -5775,6 +5873,9 @@ components:
         mail:
           type: boolean
           description: 替你发邮件（0.38.0）；没有这一项、false = 没开，不显示入口
+        files:
+          type: boolean
+          description: 收文件（uploadFile，0.39.0）；没有这一项、false = 没开，不显示入口
     PendingKind:
       type: string
       description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票、watch 盯到期了的（0.35.0）、fixed_cost 固定支出问这次多少、fixed_cost_hint 要不要当固定支出（0.36.0）、mail 等你点发送的邮件（0.38.0）。以后会加新的值：不认识的照样显示
@@ -7367,6 +7468,11 @@ components:
           description: 主人这句带的全部图片，按顺序（attachment_id，0.32.0）；没带图时是空的
           items:
             type: string
+        files:
+          type: array
+          description: 主人这句带的文件，按顺序（0.39.0）；没带时是空的。用 getFile 取
+          items:
+            $ref: '#/components/schemas/SentFile'
         via:
           type: string
           nullable: true
@@ -7906,6 +8012,60 @@ components:
           description: 现在用不了、没列出来的几块（和 Overview.unavailable 同一个清单）；平常是空的
           items:
             $ref: '#/components/schemas/UnavailableFeature'
+    UploadedFile:
+      type: object
+      description: 刚传好的一份文件（0.39.0）；还没发给模型
+      required: [file_id, name, kind, size_label, pages, preview, cost_notes]
+      properties:
+        file_id:
+          type: string
+        name:
+          type: string
+        kind:
+          $ref: '#/components/schemas/FileKind'
+        size_label:
+          type: string
+          description: 写好的多大（「12 页」「3,400 字」），直接显示
+        pages:
+          type: integer
+          nullable: true
+          description: PDF 有几页；别的是 null
+        preview:
+          type: string
+          nullable: true
+          description: 文字文件开头的一小段：编码认错了一眼看得出来；PDF 是 null
+        cost_notes:
+          type: array
+          description: |
+            发出去大约多少钱，每一档一句（日常、有难题那一档时还有难题），按配置里的单价算，写明了是大约；显示这一句要用的那一档的。估不出来时是空的
+          items:
+            $ref: '#/components/schemas/FileCostNote'
+    FileCostNote:
+      type: object
+      required: [tier, label]
+      properties:
+        tier:
+          $ref: '#/components/schemas/AnswerTier'
+        label:
+          type: string
+          description: 写好的（「发出去大约 37–71 日元，之后在这条对话里每说一句大约 2–4 日元」），直接显示
+    FileKind:
+      type: string
+      description: pdf；text 文字文件（txt、md、csv）。以后可能加新的值：不认识的照一般的文件显示
+      x-extensible-enum: [pdf, text]
+    SentFile:
+      type: object
+      description: 发过的一份文件（0.39.0）
+      required: [file_id, name, kind, size_label]
+      properties:
+        file_id:
+          type: string
+        name:
+          type: string
+        kind:
+          $ref: '#/components/schemas/FileKind'
+        size_label:
+          type: string
     MessageSend:
       type: object
       required: [text]
@@ -7913,7 +8073,7 @@ components:
         text:
           type: string
           maxLength: 30000
-          description: 主人打的字。带了图片时可以是空字符串（只发图，0.32.0）；没带图时空的、只有空白的回 400
+          description: 主人打的字。带了图片、文件时可以是空字符串（只发图，0.32.0；只发文件，0.39.0）；都没带时空的、只有空白的回 400
         attachment:
           type: string
           nullable: true
@@ -7924,6 +8084,14 @@ components:
           description: |
             这一句带的几张图片，按顺序（0.32.0）：每张先用 uploadAttachment 在这条对话里传，这里写拿到的 attachment_id。
             最多 limits.message_max_attachments 张、不能重复。有一张不行整句都不发，回 400，`errors` 的 `pointer` 指到是第几张（例如 `#/attachments/2`），`detail` 直接显示
+          items:
+            type: string
+            maxLength: 64
+        files:
+          type: array
+          description: |
+            这一句带的文件（0.39.0）：先用 uploadFile 在这条对话里传，这里写拿到的 file_id。最多 limits.message_max_files 份、不能重复。
+            有一份不行整句都不发，回 400，`errors` 的 `pointer` 指到是第几份（例如 `#/files/0`），`detail` 直接显示
           items:
             type: string
             maxLength: 64

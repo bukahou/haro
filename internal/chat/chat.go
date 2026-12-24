@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -83,16 +85,25 @@ type Tiers interface {
 	AllowedToChoose(person string) error
 }
 
-// Options 是打字对话的部件。Titler、Images、Recall、Actions、Tiers 可以是 nil
-// （不起标题 / 不收图片 / 只按文字找 / 卡片都当已失效 / 没有难题那一档）。
+// Documents 收、取 App 里发的文件（attachments.OpenDocuments 实现）；删的时候和图片一起（Images.Remove）。
+type Documents interface {
+	Accept(ctx context.Context, id string, body io.Reader) (attachments.Document, error)
+	Read(id string) ([]byte, error)
+	Open(id string) (*os.File, error)
+}
+
+// Options 是打字对话的部件。Titler、Images、Documents、Recall、Actions、Tiers 可以是 nil
+// （不起标题 / 不收图片 / 不收文件 / 只按文字找 / 卡片都当已失效 / 没有难题那一档）。
 type Options struct {
 	Store    Store
 	Sessions SessionFactory
 	Titler   Titler
 	Images   Images
-	Recall   Recaller
-	Actions  Actions
-	Tiers    Tiers
+	// Documents 不为 nil 时 Images 也要有
+	Documents Documents
+	Recall    Recaller
+	Actions   Actions
+	Tiers     Tiers
 	// Retention：删了的对话留多久再彻底删，这期间能恢复；nil = 一直留着
 	Retention *retention.Window
 	// ThreadsChanged 在这个人删了、恢复了一条对话以后调用（从它来的背景记录跟着看不到、又回来）；nil = 没人要知道
@@ -127,11 +138,12 @@ type Service struct {
 	lifetime   context.Context // 后台起标题跟着它停
 	store      Store
 	newSession SessionFactory
-	titler     Titler   // nil = 不起标题
-	images     Images   // nil = 不收图片
-	recall     Recaller // nil = 只按文字找
-	actions    Actions  // nil = 卡片都当已失效
-	tiers      Tiers    // nil = 没有难题那一档
+	titler     Titler    // nil = 不起标题
+	images     Images    // nil = 不收图片
+	documents  Documents // nil = 不收文件
+	recall     Recaller  // nil = 只按文字找
+	actions    Actions   // nil = 卡片都当已失效
+	tiers      Tiers     // nil = 没有难题那一档
 	kept       *retention.Window
 	changed    func(ctx context.Context, person string) error
 	logger     *slog.Logger
@@ -146,7 +158,7 @@ type turnKey struct{ person, thread string }
 
 // NewService 建打字对话；后台起标题随 lifetime 停。
 func NewService(lifetime context.Context, opts Options) *Service {
-	return &Service{lifetime: lifetime, store: opts.Store, newSession: opts.Sessions, titler: opts.Titler, images: opts.Images,
+	return &Service{lifetime: lifetime, store: opts.Store, newSession: opts.Sessions, titler: opts.Titler, images: opts.Images, documents: opts.Documents,
 		recall: opts.Recall, actions: opts.Actions, tiers: opts.Tiers, kept: opts.Retention, changed: opts.ThreadsChanged, logger: opts.Logger.With("component", "chat"), running: map[turnKey]*Turn{}}
 }
 
@@ -283,6 +295,7 @@ func (s *Service) threadOf(ctx context.Context, person, thread string) (conversa
 type Message struct {
 	Text        string
 	Attachments []string
+	Files       []string // 先用 UploadFile 传上来的编号，最多 brain.MaxFiles 份
 	// Lookup：接着某样东西问的（例如一个调查）：先替模型查一次，见 brain.TextInput.Lookup
 	Lookup *brain.ToolCall
 	// Tier：只有这一句用哪一档；空 = 照这条对话选的（语音那条是平常的）
@@ -302,10 +315,16 @@ func (s *Service) Send(ctx context.Context, speaker Speaker, thread string, mess
 	if err != nil {
 		return nil, err
 	}
-	input.Pictures = pictures
-	turn, err := s.start(speaker, found, input, brain.OwnerWords(message.Text, len(message.Attachments)))
-	if err != nil { // 这一句没有收下：图还算没发出去
+	files, releaseFiles, err := s.filesIn(ctx, speaker.Owner, thread, message.Files)
+	if err != nil {
 		release()
+		return nil, err
+	}
+	input.Pictures, input.Files = pictures, files
+	turn, err := s.start(speaker, found, input, brain.OwnerWords(message.Text, len(message.Attachments), len(message.Files)))
+	if err != nil { // 这一句没有收下：图、文件还算没发出去
+		release()
+		releaseFiles()
 	}
 	return turn, err
 }
@@ -352,6 +371,17 @@ func (s *Service) Revise(ctx context.Context, speaker Speaker, thread string, re
 			if input.Pictures, _, err = s.picturesIn(ctx, speaker.Owner, thread, ids); err != nil { // 本来就是那一轮用着的：换不成也不放开
 				var missing *AttachmentError
 				if errors.As(err, &missing) || errors.Is(err, ErrNoImages) {
+					return nil, &brain.RevisionError{Block: brain.BlockImageGone}
+				}
+				return nil, err
+			}
+			ids = ids[:0]
+			for _, file := range message.Files {
+				ids = append(ids, file.ID)
+			}
+			if input.Files, _, err = s.filesIn(ctx, speaker.Owner, thread, ids); err != nil {
+				var missing *AttachmentError
+				if errors.As(err, &missing) || errors.Is(err, ErrNoFiles) {
 					return nil, &brain.RevisionError{Block: brain.BlockImageGone}
 				}
 				return nil, err
@@ -767,6 +797,115 @@ func (s *Service) Upload(ctx context.Context, person, thread string, data []byte
 	return attachment, nil
 }
 
+// ErrNoFiles 是没开收文件。
+var ErrNoFiles = errors.New("没开收文件")
+
+// UploadFile 在这条对话里传一份文件，body 边收边存；name 是原来的名字（只给人看）。不收的返回 attachments 的几种错误。
+func (s *Service) UploadFile(ctx context.Context, person, thread, name string, body io.Reader) (conversationstore.Attachment, string, error) {
+	if s.documents == nil {
+		return conversationstore.Attachment{}, "", ErrNoFiles
+	}
+	if err := s.CheckThread(ctx, person, thread); err != nil {
+		return conversationstore.Attachment{}, "", err
+	}
+	id, err := randomID()
+	if err != nil {
+		return conversationstore.Attachment{}, "", err
+	}
+	document, err := s.documents.Accept(ctx, id, body)
+	if err != nil {
+		return conversationstore.Attachment{}, "", err
+	}
+	attachment := conversationstore.Attachment{ID: id, Person: person, Thread: thread, Kind: string(document.Kind), Name: fileName(name), Pages: document.Pages,
+		Runes: document.Runes, Bytes: document.Bytes, CreatedAt: time.Now()}
+	if err := s.store.AddAttachment(ctx, attachment); err != nil {
+		return conversationstore.Attachment{}, "", err
+	}
+	return attachment, document.Preview, nil
+}
+
+// maxFileNameRunes 是文件的名字最多留几个字。定值
+const maxFileNameRunes = 120
+
+// fileName 是给人看的名字：只占一行、不带目录，太长的从中间省掉（留着扩展名）。
+func fileName(name string) string {
+	name = brain.VisibleLine(name[strings.LastIndexAny(name, `/\`)+1:])
+	if runes := []rune(name); len(runes) > maxFileNameRunes {
+		name = string(runes[:maxFileNameRunes-20]) + "…" + string(runes[len(runes)-19:])
+	}
+	return name
+}
+
+// File 打开这个人的一份文件（用完要关），连同它的记录。
+func (s *Service) File(ctx context.Context, person, id string) (*os.File, conversationstore.Attachment, error) {
+	if s.documents == nil {
+		return nil, conversationstore.Attachment{}, ErrNoFiles
+	}
+	attachment, err := s.store.AttachmentOf(ctx, person, id)
+	if errors.Is(err, conversationstore.ErrAttachmentNotFound) || err == nil && attachment.Kind == "" {
+		return nil, attachment, ErrNotFound
+	} else if err != nil {
+		return nil, attachment, err
+	}
+	file, err := s.documents.Open(id)
+	if errors.Is(err, fs.ErrNotExist) {
+		s.logger.Warn("文件的记录在、文件没了：当成没有", "file", id)
+		return nil, attachment, ErrNotFound
+	}
+	return file, attachment, err
+}
+
+// filesIn 占住、取出这条对话里传的几份文件，按 ids 的顺序；同 picturesIn。
+func (s *Service) filesIn(ctx context.Context, person, thread string, ids []string) (files []brain.File, release func(), err error) {
+	if len(ids) == 0 {
+		return nil, func() {}, nil
+	}
+	if s.documents == nil {
+		return nil, nil, ErrNoFiles
+	}
+	claimed, release, err := s.claim(ctx, person, thread, ids, func(attachment conversationstore.Attachment) bool { return attachment.Kind != "" })
+	if err != nil {
+		var missing *AttachmentError
+		if errors.As(err, &missing) {
+			missing.File = true
+		}
+		return nil, nil, err
+	}
+	for i, found := range claimed {
+		data, err := s.documents.Read(found.ID)
+		if err != nil {
+			release()
+			if errors.Is(err, fs.ErrNotExist) {
+				err = &AttachmentError{Index: i, File: true, Err: ErrAttachmentGone}
+			}
+			return nil, nil, err
+		}
+		files = append(files, brain.File{Data: data, FileAttachment: brain.FileAttachment{ID: found.ID, Kind: found.Kind, Name: found.Name, Pages: found.Pages, Runes: found.Runes, Bytes: found.Bytes}})
+	}
+	return files, release, nil
+}
+
+// claim 占住这条对话里传的几张图、几份文件；有一张不在了、不是要的那一种（is）就一张都不占，返回 *AttachmentError。
+func (s *Service) claim(ctx context.Context, person, thread string, ids []string, is func(conversationstore.Attachment) bool) (claimed []conversationstore.Attachment, release func(), err error) {
+	claimed, missing, err := s.store.ClaimAttachments(ctx, person, thread, ids, time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	release = func() {
+		if err := s.store.ReleaseAttachments(context.WithoutCancel(ctx), claimed); err != nil {
+			s.logger.Warn("没收下的一句带的图片、文件没放开：当成用上了，不会自动清", "err", err)
+		}
+	}
+	if missing < 0 {
+		missing = slices.IndexFunc(claimed, func(attachment conversationstore.Attachment) bool { return !is(attachment) })
+	}
+	if missing >= 0 {
+		release()
+		return nil, nil, &AttachmentError{Index: missing, Err: ErrAttachmentNotFound}
+	}
+	return claimed, release, nil
+}
+
 // Image 取回这个人的一张图片（JPEG）。
 func (s *Service) Image(ctx context.Context, person, id string) ([]byte, error) {
 	if s.images == nil {
@@ -799,17 +938,9 @@ func (s *Service) picturesIn(ctx context.Context, person, thread string, ids []s
 	if s.images == nil {
 		return nil, nil, ErrNoImages
 	}
-	claimed, missing, err := s.store.ClaimAttachments(ctx, person, thread, ids, time.Now())
-	switch {
-	case err != nil:
+	claimed, release, err := s.claim(ctx, person, thread, ids, func(attachment conversationstore.Attachment) bool { return attachment.Kind == "" })
+	if err != nil {
 		return nil, nil, err
-	case missing >= 0:
-		return nil, nil, &AttachmentError{Index: missing, Err: ErrAttachmentNotFound}
-	}
-	release = func() {
-		if err := s.store.ReleaseAttachments(context.WithoutCancel(ctx), claimed); err != nil {
-			s.logger.Warn("没收下的一句带的图片没放开：当成用上了，不会自动清", "err", err)
-		}
 	}
 	for i, found := range claimed {
 		data, err := s.readImage(found.ID, ErrAttachmentGone)
@@ -883,13 +1014,16 @@ var (
 	ErrAttachmentGone = errors.New("这张图片已经没有了，要重新传")
 )
 
-// AttachmentError 是说的一句带的图片里有一张不行：Index 是第几张（从 0 起）。
+// AttachmentError 是说的一句带的图片、文件里有一张不行：Index 是第几张（从 0 起），File = 说的是文件。
 type AttachmentError struct {
 	Index int
+	File  bool
 	Err   error
 }
 
-func (e *AttachmentError) Error() string { return fmt.Sprintf("第 %d 张图：%v", e.Index+1, e.Err) }
+func (e *AttachmentError) Error() string {
+	return fmt.Sprintf("第 %d 张图（份文件）：%v", e.Index+1, e.Err)
+}
 func (e *AttachmentError) Unwrap() error { return e.Err }
 
 // searchLimit 是搜一次最多给几轮。

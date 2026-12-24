@@ -20,11 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.38.0
+ * OpenAPI spec version: 0.39.0
  */
 import type { AnswerAction } from './answerAction';
 import type { AnswerTier } from './answerTier';
 import type { ReplyBlock } from './replyBlock';
+import type { SentFile } from './sentFile';
 import type { TurnEnding } from './turnEnding';
 import type { TurnRemembering } from './turnRemembering';
 import type { TurnTerminal } from './turnTerminal';
@@ -49,6 +50,8 @@ export interface Turn {
   attachment?: string | null;
   /** 主人这句带的全部图片，按顺序（attachment_id，0.32.0）；没带图时是空的 */
   attachments?: string[];
+  /** 主人这句带的文件，按顺序（0.39.0）；没带时是空的。用 getFile 取 */
+  files?: SentFile[];
   /**
      * 这一轮从哪来：terminal = 家里的终端上说的，app = App、网页里打的；null = 开始记之前的
      * @nullable

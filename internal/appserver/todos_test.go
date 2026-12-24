@@ -12,6 +12,7 @@ import (
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/pdfpages"
 	"github.com/bukahou/haro/internal/todos"
 )
 
@@ -27,6 +28,7 @@ var tokyo = time.FixedZone("东京", 9*3600)
 
 // 写时间的那几句按进程的时区：测试在哪台机器上跑都是东京。
 func TestMain(m *testing.M) {
+	pdfpages.RunIfCounter() // 数 PDF 页数的进程就是测试的程序自己
 	time.Local = tokyo
 	os.Exit(m.Run())
 }

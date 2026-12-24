@@ -53,23 +53,31 @@ func (m *ChatMessage) attach(pictures []Attachment) {
 	}
 }
 
-// OwnerWords 是主人这句写成的一段文字：发了图的前面写明几张。给只看文字的地方用（摘要、背景记录、起标题）。
-func (m ChatMessage) OwnerWords() string { return OwnerWords(m.Text, len(m.Pictures())) }
+// OwnerWords 是主人这句写成的一段文字：发了图、文件的前面写明几张、几份（文件的名字是别人起的，不写）。给只看文字的地方用（摘要、背景记录、起标题）。
+func (m ChatMessage) OwnerWords() string { return OwnerWords(m.Text, len(m.Pictures()), len(m.Files)) }
 
 // ByOwner 判断这一条是主人说的话（系统合成的、空的不算）。
 func (m ChatMessage) ByOwner() bool {
 	return m.Role == RoleUser && !m.Synthetic && m.OwnerWords() != ""
 }
 
-// OwnerWords 是主人说的 text，发了 pictures 张图的前面写明。
-func OwnerWords(text string, pictures int) string {
-	switch {
-	case pictures == 0:
+// OwnerWords 是主人说的 text，发了 pictures 张图、files 份文件的前面写明。
+func OwnerWords(text string, pictures, files int) string {
+	var sent []string
+	if pictures > 0 {
+		sent = append(sent, fmt.Sprintf("%d 张图", pictures))
+	}
+	if files > 0 {
+		sent = append(sent, fmt.Sprintf("%d 份文件", files))
+	}
+	switch what := strings.Join(sent, "、"); {
+	case what == "":
 		return text
 	case strings.TrimSpace(text) == "":
-		return fmt.Sprintf("（只发了 %d 张图，没有写字）", pictures)
+		return "（只发了 " + what + "，没有写字）"
+	default:
+		return "（发了 " + what + "）" + text
 	}
-	return fmt.Sprintf("（发了 %d 张图）%s", pictures, text)
 }
 
 // onlyPicturesNote 是主人这句一个字都没写时给模型的附注：不然它前面只有系统附注，看不出主人说了什么。

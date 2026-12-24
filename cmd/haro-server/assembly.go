@@ -582,6 +582,11 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 			return brain.Components{}, options, brainExtras{}, err
 		}
 		components.Conversations.ShowPicturesFrom(pictures)
+		documents, err := attachments.OpenDocuments(settings.AttachmentsDir)
+		if err != nil {
+			return brain.Components{}, options, brainExtras{}, err
+		}
+		components.Conversations.ShowFilesFrom(documents)
 	}
 	if kit.reach != nil {
 		connectOutreach(kit.reach, components.Conversations, deps.conversations, shutdown)

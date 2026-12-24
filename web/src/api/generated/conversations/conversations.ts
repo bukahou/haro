@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.38.0
+ * OpenAPI spec version: 0.39.0
  */
 import type {
   AnswerTierList,
@@ -46,7 +46,9 @@ import type {
   TurnPage,
   TurnVersions,
   TurnsRemembered,
-  TurnsRememberedResult
+  TurnsRememberedResult,
+  UploadFileParams,
+  UploadedFile
 } from '../model';
 
 import { apiRequest } from '../../request';
@@ -334,6 +336,38 @@ export const getAttachment = (
       );
     }
   /**
+ * PDF 最多 limits.file_max_pages 页，一份最多 limits.file_max_bytes 字节；文字文件最多 limits.file_max_text_chars 个字，UTF-8、Shift_JIS、EUC-JP 都认得。
+ * Word、Excel 不收。是什么文件看内容，不看名字和 Content-Type。不收的回 400，`detail` 直接显示（太多页、加了密码、打不开、认不出编码……）。
+ * 传好了还没发给模型，不花钱：先给人看 `size_label`、`cost_notes`、`preview`，他点了发送，再把 `file_id` 写进 MessageSend.files。
+ * 传了以后满一天还没有哪一句用上的，服务端删掉；用上了的跟着对话删。客户端开关 `features.files` 是 false 时回 501。
+ * @summary 在这条对话里传一份文件（0.39.0）：PDF、txt、md、csv；请求体就是文件
+ */
+export const uploadFile = (
+    conversationId: string,
+    uploadFileBody: Blob,
+    params: UploadFileParams,
+ ) => {
+      return apiRequest<UploadedFile>(
+      {url: `/api/v1/conversations/${conversationId}/files`, method: 'POST',
+      headers: {'Content-Type': 'application/pdf', },
+      data: uploadFileBody,
+        params
+    },
+      );
+    }
+  /**
+ * @summary 取回自己发过的一份文件（0.39.0）；文字文件是换成 UTF-8 以后的
+ */
+export const getFile = (
+    fileId: string,
+ ) => {
+      return apiRequest<Blob>(
+      {url: `/api/v1/files/${fileId}`, method: 'GET',
+        responseType: 'blob'
+    },
+      );
+    }
+  /**
  * @summary 搜以前的对话（按文字和按意思找到的合在一起，新的在前；删了的对话里的不算）
  */
 export const searchTurns = (
@@ -363,4 +397,6 @@ export type ListTurnVersionsResult = NonNullable<Awaited<ReturnType<typeof listT
 export type StopTurnResult = NonNullable<Awaited<ReturnType<typeof stopTurn>>>
 export type UploadAttachmentResult = NonNullable<Awaited<ReturnType<typeof uploadAttachment>>>
 export type GetAttachmentResult = NonNullable<Awaited<ReturnType<typeof getAttachment>>>
+export type UploadFileResult = NonNullable<Awaited<ReturnType<typeof uploadFile>>>
+export type GetFileResult = NonNullable<Awaited<ReturnType<typeof getFile>>>
 export type SearchTurnsResult = NonNullable<Awaited<ReturnType<typeof searchTurns>>>

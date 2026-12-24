@@ -24,6 +24,7 @@ import (
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/chat"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/money"
@@ -74,6 +75,7 @@ type fixture struct {
 	// conversations、conversationsDB：对话库和它的文件
 	conversations   *conversationstore.SQLiteStore
 	conversationsDB string
+	chat            *chat.Service
 }
 
 func newFixture(t *testing.T) fixture {

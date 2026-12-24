@@ -71,6 +71,11 @@ func orphanImages(ctx context.Context, images *attachments.Files, conversations 
 	if err != nil {
 		return leftover{}, err
 	}
+	documents, err := images.Documents() // 对话里发的文件在下面另一层
+	if err != nil {
+		return leftover{}, err
+	}
+	files = append(files, documents...)
 	recorded := map[string]bool{}
 	note := func(ids []string, err error) error {
 		for _, id := range ids {

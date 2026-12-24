@@ -309,7 +309,7 @@ func toOpenAIMessages(messages []brain.ChatMessage, style ToolCallIDStyle) []ope
 		case msg.Role == brain.RoleTool:
 			converted = append(converted, openai.ToolMessage(msg.Text, newID(msg.ToolCallID, msg.ToolName)))
 		default: // 用户（含系统合成的情况说明）
-			converted = append(converted, openai.UserMessage(msg.Text))
+			converted = append(converted, openai.UserMessage(withDocuments(msg)))
 		}
 	}
 	return converted
@@ -332,4 +332,18 @@ func toOpenAITools(tools []brain.ToolSpec) ([]openai.ChatCompletionToolUnionPara
 		converted = append(converted, openai.ChatCompletionFunctionTool(definition))
 	}
 	return converted, nil
+}
+
+// withDocuments 是一条用户消息连同主人发的文件写成的文字。各家兼容接口都没有共同认的 PDF 写法：只写明这个模型看不了，不当成没发。
+func withDocuments(message brain.ChatMessage) string {
+	var text strings.Builder
+	text.WriteString(message.Text)
+	for _, document := range message.Documents {
+		if document.Kind == brain.FilePDF {
+			text.WriteString("\n（这份 PDF 你看不了：现在用的模型不认 PDF。照实告诉主人）")
+			continue
+		}
+		text.WriteString("\n<文件>\n" + string(document.Data) + "\n</文件>")
+	}
+	return text.String()
 }
