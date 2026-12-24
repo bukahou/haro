@@ -315,6 +315,9 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 		reply.Said = &text
 	}
 	for _, message := range turn.Messages {
+		if message.About != nil {
+			reply.About = turnAbout(message.About)
+		}
 		for _, picture := range message.Pictures() {
 			attached = append(attached, picture.ID)
 		}
@@ -517,10 +520,17 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	speaker := speakerOf(account)
 	language := languageFrom(r.Context())
-	lookup, denied := s.askedResearch(r.Context(), account.OwnerPerson, message.ResearchTaskId)
-	if denied != nil {
-		_ = denied.write(w)
+	about, lookup, invalid := s.aboutOf(r.Context(), account, message.About)
+	if invalid != nil {
+		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{*invalid}))
 		return
+	}
+	if about == nil {
+		var denied *problemReply
+		if lookup, denied = s.askedResearch(r.Context(), account.OwnerPerson, message.ResearchTaskId); denied != nil {
+			_ = denied.write(w)
+			return
+		}
 	}
 	tier, known := tierOf(message.Tier)
 	if !known {
@@ -528,7 +538,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	turn, err := s.opts.Chat.Send(r.Context(), speaker, threadOf(r.PathValue("conversationId")),
-		chat.Message{Text: message.Text, Attachments: attached, Files: files, Lookup: lookup, Tier: tier}, language)
+		chat.Message{Text: message.Text, Attachments: attached, Files: files, Lookup: lookup, About: about, Tier: tier}, language)
 	var missing *chat.AttachmentError
 	switch {
 	case errors.As(err, &missing):

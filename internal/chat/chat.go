@@ -298,6 +298,8 @@ type Message struct {
 	Files       []string // 先用 UploadFile 传上来的编号，最多 brain.MaxFiles 份
 	// Lookup：接着某样东西问的（例如一个调查）：先替模型查一次，见 brain.TextInput.Lookup
 	Lookup *brain.ToolCall
+	// About：这一句带着的是哪一条，见 brain.TextInput.About
+	About *brain.About
 	// Tier：只有这一句用哪一档；空 = 照这条对话选的（语音那条是平常的）
 	Tier brain.AnswerTier
 }
@@ -309,7 +311,7 @@ func (s *Service) Send(ctx context.Context, speaker Speaker, thread string, mess
 	if err != nil {
 		return nil, err
 	}
-	input := brain.TextInput{Text: message.Text, Person: speaker.Owner, Language: language, Lookup: message.Lookup,
+	input := brain.TextInput{Text: message.Text, Person: speaker.Owner, Language: language, Lookup: message.Lookup, About: message.About,
 		Tier: cmp.Or(message.Tier, found.Tier)}
 	pictures, release, err := s.picturesIn(ctx, speaker.Owner, thread, message.Attachments)
 	if err != nil {

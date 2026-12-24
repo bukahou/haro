@@ -23,6 +23,7 @@
  * OpenAPI spec version: 0.39.0
  */
 
+export * from './aboutItem';
 export * from './acceptLanguageParameter';
 export * from './accountStatus';
 export * from './accountSummary';
@@ -325,6 +326,7 @@ export * from './todoStanding';
 export * from './tokenPair';
 export * from './tokenPairTokenType';
 export * from './turn';
+export * from './turnAbout';
 export * from './turnEnding';
 export * from './turnPage';
 export * from './turnRef';

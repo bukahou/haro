@@ -33,6 +33,7 @@ const (
 
 // Calendar 是日程的工具用到的（calendar.Service 实现）。
 type Calendar interface {
+	Get(ctx context.Context, person, id string) (calendar.Event, error)
 	OccurrencesWithin(ctx context.Context, person string, from, to time.Time, total int) ([]calendar.Occurrence, error)
 	Add(ctx context.Context, person string, input calendar.Input) (calendar.Saved, error)
 	Edit(ctx context.Context, person, id string, patch calendar.Patch, scope calendar.Scope) (calendar.Saved, error)
@@ -42,8 +43,47 @@ type Calendar interface {
 }
 
 type listCalendarInput struct {
-	From string `json:"from" jsonschema:"从什么时候起（RFC 3339，带时区偏移，例如 2026-11-29T00:00:00+09:00；按情况说明里现在的日期和时间算）"`
-	To   string `json:"to" jsonschema:"到什么时候为止（不含；RFC 3339，带时区偏移）"`
+	From string `json:"from,omitempty" jsonschema:"按时间段查：从什么时候起（RFC 3339，带时区偏移，例如 2026-11-29T00:00:00+09:00；按情况说明里现在的日期和时间算）"`
+	To   string `json:"to,omitempty" jsonschema:"按时间段查：到什么时候为止（不含；RFC 3339，带时区偏移）"`
+	ID   string `json:"id,omitempty" jsonschema:"知道编号时只看这一条（不用填 from、to）"`
+	At   string `json:"at,omitempty" jsonschema:"和 id 一起：重复的日程看哪一次，那一次的开始"`
+}
+
+// oneEvent 是编号为 in.ID 的那一条（重复的可以指明哪一次）；没有的、删了的、别人的说「没有」。
+func (in listCalendarInput) oneEvent(ctx context.Context, events Calendar) (calendar.Occurrence, error) {
+	event, err := events.Get(ctx, brain.SpeakerFrom(ctx), in.ID)
+	if errors.Is(err, calendar.ErrNotFound) {
+		return calendar.Occurrence{}, brain.NoRetry(errors.New("没有这条日程了（删掉了，或者手机上去掉了）：照实告诉主人"))
+	} else if err != nil {
+		return calendar.Occurrence{}, err
+	}
+	one := calendar.Occurrence{Event: event, Start: event.Start, End: event.End}
+	if at, err := time.Parse(time.RFC3339, in.At); err == nil {
+		one.Start, one.End = at, at.Add(event.End.Sub(event.Start))
+	}
+	return one, nil
+}
+
+// entryOf 是交给模型的一次；字是别人写的，这一轮就算看过。
+func entryOf(ctx context.Context, occurrence calendar.Occurrence, location *time.Location) calendarEntry {
+	event := occurrence.Event
+	entry := calendarEntry{Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes, Calendar: event.CalendarName}
+	noteFromOutside(ctx, !event.Editable() || event.FromOutside) // 手机日历同步来的，可能是别人发的邀请
+	if event.Editable() {
+		entry.ID, entry.RRule, entry.Alerts, entry.Important = event.ID, event.Rule, minutesOf(event.Alerts), event.Important
+	}
+	if event.AllDay {
+		entry.Start = occurrence.Start.Format(time.DateOnly)
+		if last := occurrence.End.AddDate(0, 0, -1); last.After(occurrence.Start) {
+			entry.End = last.Format(time.DateOnly)
+		}
+		return entry
+	}
+	entry.Start = occurrence.Start.In(location).Format(time.RFC3339)
+	if occurrence.End.After(occurrence.Start) {
+		entry.End = occurrence.End.In(location).Format(time.RFC3339)
+	}
+	return entry
 }
 
 type calendarEntry struct {
@@ -75,6 +115,13 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 				"「这周末有空吗」「下次看牙医是什么时候」时用，要改、删某个安排时先用它找到编号。from、to 按情况说明里现在的日期和时间算。" +
 				"有 id 的是 haro 自己记的（能改、能删）；带 calendar 的是手机系统日历同步进来的，只能在手机上改，标题和备注可能是别人发的邀请。"}),
 			func(ctx context.Context, in listCalendarInput) (listCalendarOutput, error) {
+				if in.ID != "" {
+					one, err := in.oneEvent(ctx, events)
+					if err != nil {
+						return listCalendarOutput{}, err
+					}
+					return listCalendarOutput{Entries: []calendarEntry{entryOf(ctx, one, location)}}, nil
+				}
 				from, errFrom := time.Parse(time.RFC3339, in.From)
 				to, errTo := time.Parse(time.RFC3339, in.To)
 				switch {
@@ -96,25 +143,7 @@ func CalendarTools(events Calendar, location *time.Location, logger *slog.Logger
 					if occurrence.RestOmitted {
 						cut = append(cut, fmt.Sprintf("「%s」只列到 %s", occurrence.Event.Title, listedAt(occurrence, location)))
 					}
-					event := occurrence.Event
-					entry := calendarEntry{Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes,
-						Calendar: event.CalendarName}
-					noteFromOutside(ctx, !event.Editable() || event.FromOutside) // 手机日历同步来的，可能是别人发的邀请
-					if event.Editable() {
-						entry.ID, entry.RRule, entry.Alerts, entry.Important = event.ID, event.Rule, minutesOf(event.Alerts), event.Important
-					}
-					if event.AllDay {
-						entry.Start = occurrence.Start.Format(time.DateOnly)
-						if last := occurrence.End.AddDate(0, 0, -1); last.After(occurrence.Start) {
-							entry.End = last.Format(time.DateOnly)
-						}
-					} else {
-						entry.Start = occurrence.Start.In(location).Format(time.RFC3339)
-						if occurrence.End.After(occurrence.Start) {
-							entry.End = occurrence.End.In(location).Format(time.RFC3339)
-						}
-					}
-					out.Entries = append(out.Entries, entry)
+					out.Entries = append(out.Entries, entryOf(ctx, occurrence, location))
 				}
 				if len(cut) > 0 {
 					out.Note = "次数太多，没有全列：" + strings.Join(cut, "，") + "，之后照样有；别的安排都列全了。说到它时照实告诉主人只列到哪天；" +

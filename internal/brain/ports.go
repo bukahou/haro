@@ -281,6 +281,7 @@ type ChatMessage struct {
 	fresh     bool
 	// Lookup：user：这一句是接着某样东西问的，先查了它（TextInput.Lookup）；重新回答时照样先查。不交给模型
 	Lookup     *ToolCall  `json:"lookup,omitempty"`
+	About      *About     `json:"about,omitempty"`        // user：这一句带着的是哪一条；旧版程序不认得，重写历史时会丢掉
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // assistant：这一轮模型要求调用的工具
 	ToolName   string     `json:"tool_name,omitempty"`    // tool：这条是哪个工具的结果
 	ToolCallID string     `json:"tool_call_id,omitempty"` // tool：对应哪一次调用（ToolCall.ID）

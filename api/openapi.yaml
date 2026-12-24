@@ -7473,6 +7473,11 @@ components:
           description: 主人这句带的文件，按顺序（0.39.0）；没带时是空的。用 getFile 取
           items:
             $ref: '#/components/schemas/SentFile'
+        about:
+          nullable: true
+          description: 主人这句带着的是哪一条（0.39.0）；没带是 null
+          allOf:
+            - $ref: '#/components/schemas/TurnAbout'
         via:
           type: string
           nullable: true
@@ -8066,6 +8071,41 @@ components:
           $ref: '#/components/schemas/FileKind'
         size_label:
           type: string
+    AboutItem:
+      type: object
+      required: [kind, id]
+      properties:
+        kind:
+          type: string
+          description: event 日程、expense 账、research 调查、todo 要办的；不认识的回 400
+          x-extensible-enum: [event, expense, research, todo]
+        id:
+          type: string
+          maxLength: 64
+          description: 它的编号（event_id、expense_id；调查、要办的编号写成字符串）
+        occurrence_start:
+          type: string
+          format: date-time
+          nullable: true
+          description: 重复的日程说的是哪一次（那一次的开始）；别的不用给
+    TurnAbout:
+      type: object
+      description: 主人这一句带着的是哪一条（0.39.0）
+      required: [kind, id, occurrence_start, label]
+      properties:
+        kind:
+          type: string
+          x-extensible-enum: [event, expense, research, todo]
+        id:
+          type: string
+        occurrence_start:
+          type: string
+          format: date-time
+          nullable: true
+        label:
+          type: string
+          nullable: true
+          description: 发的时候它叫什么（日程的标题、店名、要查的问题……），直接显示；那时已经没有了是 null。可能是别人写的字
     MessageSend:
       type: object
       required: [text]
@@ -8101,7 +8141,14 @@ components:
           nullable: true
           description: |
             这一句是接着哪个调查问的（0.29.0）：haro 先取出它的结论和来源再答（还没查完的，取出查到哪一步），之后也能打开来源里的网址。
-            没有这个调查回 400（`detail` 是 research_task_id）
+            没有这个调查回 400（`detail` 是 research_task_id）。认得 about 的客户端用 about（kind = research）；两个都写时只看 about
+        about:
+          nullable: true
+          description: |
+            这一句带着哪一条（0.39.0）：在一条日程、一笔账、一个调查、一件要办的页面上点「问 haro」。haro 先看它现在的样子再答；
+            已经没有了（删掉了）的照样发，haro 照实说。之后历史里的这一轮带着 Turn.about
+          allOf:
+            - $ref: '#/components/schemas/AboutItem'
         tier:
           description: 只有这一句用哪一档（0.31.0）；不填照这条对话选的
           allOf:

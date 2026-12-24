@@ -22,6 +22,7 @@
  *
  * OpenAPI spec version: 0.39.0
  */
+import type { AboutItem } from './aboutItem';
 import type { AnswerTier } from './answerTier';
 
 export interface MessageSend {
@@ -50,10 +51,15 @@ export interface MessageSend {
   files?: string[];
   /**
      * 这一句是接着哪个调查问的（0.29.0）：haro 先取出它的结论和来源再答（还没查完的，取出查到哪一步），之后也能打开来源里的网址。
-     * 没有这个调查回 400（`detail` 是 research_task_id）
+     * 没有这个调查回 400（`detail` 是 research_task_id）。认得 about 的客户端用 about（kind = research）；两个都写时只看 about
      * @nullable
      */
   research_task_id?: number | null;
+  /**
+     * 这一句带着哪一条（0.39.0）：在一条日程、一笔账、一个调查、一件要办的页面上点「问 haro」。haro 先看它现在的样子再答；
+     * 已经没有了（删掉了）的照样发，haro 照实说。之后历史里的这一轮带着 Turn.about
+     */
+  about?: AboutItem | null;
   /** 只有这一句用哪一档（0.31.0）；不填照这条对话选的 */
   tier?: AnswerTier;
 }

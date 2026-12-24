@@ -189,9 +189,19 @@ var errNoTodoIDs = brain.InvalidArguments(errors.New("ids 不能为空：要说�
 
 type listTodosInput struct {
 	Show string `json:"show,omitempty" jsonschema:"open 没办的（不填就是它）、overdue 只看过期的、done 最近办完的"`
+	ID   int64  `json:"id,omitempty" jsonschema:"知道编号时只看这一件（办完了的也看得到）"`
 }
 
 func (in listTodosInput) list(ctx context.Context, desk TodoDesk) (listTodosOutput, error) {
+	if in.ID != 0 {
+		one, err := desk.Get(ctx, brain.SpeakerFrom(ctx), in.ID)
+		if errors.Is(err, todos.ErrNotFound) {
+			return listTodosOutput{}, brain.NoRetry(errors.New("没有这一件了（删掉了）：照实告诉主人"))
+		} else if err != nil {
+			return listTodosOutput{}, err
+		}
+		return listTodosOutput{Todos: []todoJSON{todoView(ctx, desk, one)}}, nil
+	}
 	var list []todos.Todo
 	var err error
 	limit := listedOpenTodos

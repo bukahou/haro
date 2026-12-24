@@ -128,14 +128,14 @@ func (t ConversationTurn) question() (text string, pictures []Attachment, files 
 	return "", nil, nil
 }
 
-// lookup 是主人那一句接着什么问的（TextInput.Lookup）；平常的一句是 nil。
-func (t ConversationTurn) lookup() *ToolCall {
+// lookup 是主人那一句接着什么问的（TextInput.Lookup、About）；平常的一句都是 nil。
+func (t ConversationTurn) lookup() (*ToolCall, *About) {
 	for _, message := range t.Messages {
 		if message.Role == RoleUser && !message.Synthetic {
-			return message.Lookup
+			return message.Lookup, message.About
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // Turn 是对话里编号为 seq 的那一轮；没有时为 nil。

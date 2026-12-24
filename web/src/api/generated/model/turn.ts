@@ -26,6 +26,7 @@ import type { AnswerAction } from './answerAction';
 import type { AnswerTier } from './answerTier';
 import type { ReplyBlock } from './replyBlock';
 import type { SentFile } from './sentFile';
+import type { TurnAbout } from './turnAbout';
 import type { TurnEnding } from './turnEnding';
 import type { TurnRemembering } from './turnRemembering';
 import type { TurnTerminal } from './turnTerminal';
@@ -52,6 +53,8 @@ export interface Turn {
   attachments?: string[];
   /** 主人这句带的文件，按顺序（0.39.0）；没带时是空的。用 getFile 取 */
   files?: SentFile[];
+  /** 主人这句带着的是哪一条（0.39.0）；没带是 null */
+  about?: TurnAbout | null;
   /**
      * 这一轮从哪来：terminal = 家里的终端上说的，app = App、网页里打的；null = 开始记之前的
      * @nullable

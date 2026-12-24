@@ -39,6 +39,7 @@ type transcriptionJob struct {
 
 	pictures []Picture  // 打字会话：这句带的图片
 	files    []File     // 打字会话：这句带的文件
+	about    *About     // 打字会话：这句带着的是哪一条
 	lookup   *ToolCall  // 打字会话：这句是接着什么问的
 	decision *Decision  // 打字会话：主人在确认卡片上点的
 	revision *revision  // 打字会话：主人要换哪一轮的回答
@@ -168,7 +169,7 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	record.voiceVerified = job.speakerChecked && s.parts.Residents.verified(job.speaker)
 	record.voiceSure = record.voiceVerified && job.speakerSure
 	s.useConnectorsOf(speaker, record.voiceVerified) // 连接器的工具只给声纹认出的本人（系统提示词里的工具介绍跟着这一轮的清单）
-	record.lookup, record.decision, record.revision = job.lookup, job.decision, job.revision
+	record.lookup, record.about, record.decision, record.revision = job.lookup, job.about, job.decision, job.revision
 	record.extraNotes = s.wakeNotes(job)
 	record.tier = cmp.Or(job.tier, TierDaily)
 	if record.tier == TierDaily { // 难题那档由模型自己标到每一句
