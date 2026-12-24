@@ -59,6 +59,11 @@ func TestCloseAndReopen(t *testing.T) {
 	if _, err := store.CloseAccount(ctx, mom.ID, nil); !errors.Is(err, ErrAccountState) {
 		t.Errorf("再注销一次：%v", err)
 	}
+	for voice, want := range map[string]bool{VoiceprintNameOf(mom.OwnerPerson): true, VoiceprintNameOf(dad.OwnerPerson): false, "主人": false} {
+		if store.OwnerForgotten(ctx, voice) != want {
+			t.Errorf("%s：声音还认不认应是 %v", voice, !want)
+		}
+	}
 	if _, err := store.Authenticate(ctx, old.AccessToken); !errors.Is(err, ErrInvalidToken) {
 		t.Errorf("原来的令牌：%v", err)
 	}
@@ -93,6 +98,9 @@ func TestCloseAndReopen(t *testing.T) {
 		t.Errorf("令牌换得了新的：%v", err)
 	}
 	reopened, err := store.ReopenAccount(ctx, mom.ID)
+	if store.OwnerForgotten(ctx, VoiceprintNameOf(mom.OwnerPerson)) {
+		t.Error("撤销以后声音接着认")
+	}
 	if err != nil || reopened.Status != StatusActive || reopened.ClosedByOwner || !reopened.DeletionDueAt.IsZero() || len(reopened.ClosingSteps) != 0 {
 		t.Fatalf("撤销：%+v %v", reopened, err)
 	}
