@@ -2,13 +2,15 @@
 
 // 登录页：跳到服务端的登录入口（服务端经 akasha 登录，网页不直接调 akasha），带着链接里的邀请码。
 // 登录没成时（回调页带着 ?error=<错误码> 回来）按码说明（错误码是契约里的 OidcError，按码显示、不看文字）。
-import { AlertTriangle, KeyRound, Sparkles } from "lucide-react";
+import { AlertTriangle, KeyRound, LogOut, Sparkles } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 
 import { loginURL, markLoginStarted } from "@/api/config";
+import { useSession } from "@/auth/session";
+import { useSignedIn } from "@/auth/useSignedIn";
 import { Banner, Spinner } from "@/components/ui";
 
 const knownErrors: readonly string[] = ["pending_approval", "account_disabled", "invite_invalid", "login_cancelled", "login_failed", "login_expired", "missing", "not_started_here"];
@@ -19,6 +21,8 @@ function LoginPanel() {
   const invite = params.get("invite");
   const error = params.get("error");
   const failure = error ? (knownErrors.includes(error) ? error : "login_failed") : null;
+  const { hydrated } = useSignedIn();
+  const ended = useSession((state) => state.ended);
   const [leaving, setLeaving] = useState(false);
   return (
     <main className="flex min-h-dvh items-center justify-center p-6">
@@ -35,6 +39,11 @@ function LoginPanel() {
         {failure && (
           <Banner tone={failure === "pending_approval" ? "warn" : "danger"} icon={AlertTriangle}>
             {t(`callback.errors.${failure}`)}
+          </Banner>
+        )}
+        {hydrated && ended && !failure && (
+          <Banner tone="warn" icon={LogOut}>
+            {t(`login.ended.${ended}`)}
           </Banner>
         )}
         {invite && (

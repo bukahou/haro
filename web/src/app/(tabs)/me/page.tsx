@@ -1,9 +1,9 @@
 "use client";
 
 // 「我的」：概览（后端一次算好：账号、等你处理、找你的和要办的各几件、这个月的花费、终端、记录、调查、管理员的待处理）+ 各页的入口
-// （要办的、盯着的、连接器、发过的邮件服务端开了才有）。
+// （要办的、盯着的、连接器、发过的邮件、导出、谁能找你服务端开了才有）。
 // 宽屏时设置和管理员也在侧栏左下角的菜单里；手机上没有那个菜单，所以这里也列着。
-import { BellRing, Eye, FlaskConical, History, Home, Inbox, KeyRound, MailCheck, MonitorSmartphone, Plug, Settings, Sparkles, Users } from "lucide-react";
+import { BellRing, Eye, FlaskConical, History, Home, Inbox, KeyRound, MailCheck, MonitorSmartphone, PackageOpen, Plug, Server, Settings, Sparkles, Users, UserX } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 
@@ -23,6 +23,8 @@ export default function MePage() {
   const { data, error, loading } = useApi(loadOverview, { live: true });
   const connectors = useClientConfig((state) => state.config?.features.connectors ?? false);
   const mails = useClientConfig((state) => state.config?.features.mail ?? false);
+  const exporting = useClientConfig((state) => state.config?.features.data_export ?? false);
+  const services = useClientConfig((state) => state.config?.features.services ?? false);
   const watching = useClientConfig((state) => state.config?.limits.watches_max !== undefined);
   const to = useTranslations("outreach");
   const tw = useTranslations("watches");
@@ -100,6 +102,11 @@ export default function MePage() {
             <ListRow href="/me/home" icon={Home} tone="neutral" title={t("menu.home")} sub={t("overview.home")} />
             {connectors && <ListRow href="/me/connectors" icon={Plug} tone="neutral" title={t("menu.connectors")} sub={unavailable.includes("connectors") ? t("unavailable.row") : t("overview.connectors")} />}
           </Group>
+          <SecTitle>{t("accountData")}</SecTitle>
+          <Group>
+            {exporting && <ListRow href="/me/export" icon={PackageOpen} tone="neutral" title={t("menu.export")} sub={t("overview.export")} />}
+            <ListRow href="/me/closing" icon={UserX} tone="neutral" title={t("menu.closing")} sub={t("overview.closing")} />
+          </Group>
           {data.admin && (
             <>
               <SecTitle>{t("menu.admin")}</SecTitle>
@@ -126,6 +133,7 @@ export default function MePage() {
                   sub={data.admin.pending_terminals ? t("overview.pendingTerminals", { count: data.admin.pending_terminals }) : null}
                 />
                 <ListRow href="/me/admin/invites" icon={KeyRound} tone="neutral" title={t("menu.invites")} />
+                {services && <ListRow href="/me/admin/services" icon={Server} tone="neutral" title={t("menu.services")} sub={t("overview.services")} />}
               </Group>
             </>
           )}

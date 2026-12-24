@@ -2,13 +2,13 @@
 
 // 管理员：邀请码。生成（备注、多少小时后过期，不填用服务端的默认）后码和登录链接只显示这一次；
 // 列表看状态（没用 / 用过 / 过期 / 撤销）、撤销没用的。
-import { Copy } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { createInvite, listInvites, revokeInvite } from "@/api/generated/admin/admin";
 import type { CreatedInvite, InviteStatus } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
+import { CopyText } from "@/components/CopyText";
 import { confirmDialog, showToast } from "@/components/overlay";
 import { Button, Card, Empty, Failure, Field, Group, Loading, Page, SecTitle, Tag } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
@@ -16,18 +16,6 @@ import { useApi } from "@/lib/useApi";
 
 const loadInvites = () => listInvites();
 const statusTone: Record<InviteStatus, "accent" | "neutral" | "danger"> = { unused: "accent", used: "neutral", expired: "neutral", revoked: "danger" };
-
-function Copyable({ value, large }: { value: string; large?: boolean }) {
-  const t = useTranslations("common");
-  return (
-    <div className="hstack w-full">
-      <code className={large ? "num grow break-all text-xl tracking-widest" : "cap grow break-all"}>{value}</code>
-      <Button small icon={Copy} onClick={() => void navigator.clipboard.writeText(value).then(() => showToast(t("copied")), () => showToast(t("copyFailed")))}>
-        {t("copy")}
-      </Button>
-    </div>
-  );
-}
 
 function CreateForm({ reload }: { reload: () => void }) {
   const t = useTranslations("admin.invites");
@@ -73,11 +61,11 @@ function CreateForm({ reload }: { reload: () => void }) {
       {created && (
         <div className="banner a mt-3.5 flex-col" style={{ gap: 10 }}>
           <div className="b">{t("created")}</div>
-          <Copyable value={created.code} large />
+          <CopyText value={created.code} large />
           {created.share_url && (
             <>
               <div className="cap">{t("share")}</div>
-              <Copyable value={created.share_url} />
+              <CopyText value={created.share_url} />
             </>
           )}
         </div>
