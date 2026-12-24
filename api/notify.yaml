@@ -1,0 +1,171 @@
+openapi: 3.0.3
+info:
+  title: haro 集群内的通知入口
+  version: 1.0.0
+  description: |
+    给同一个集群里的服务（例如监控）用：出事了、恢复了，交给 haro，由它去找主人。
+    和 App 的接口（openapi.yaml）是两回事：另一个监听地址，只在集群里，⛔ 不经公网；经公网隧道进来的请求一律 404。
+
+    约定：
+    - 鉴权：`Authorization: Bearer <令牌>`。令牌由管理员在 App 里发，一个服务一个，随时能作废；来源叫什么在发的时候定，请求里改不了。
+    - 收下了是 200，`accepted` 总是 true；没收下是 RFC 9457（`application/problem+json`）：照 `code` 判断，`retryable` = 过一会儿原样再发有没有用。
+    - 同一件事一直用同一个 `event_id`：再发一次不会多一条，也不会再告诉主人一遍。
+    - 以后会加值的清单写成 `type: string` + `x-extensible-enum`：不认识的值当成「收下了」。
+servers:
+  - url: http://haro-notify.example.svc:8082
+    description: 占位（真实地址由部署决定）
+security:
+  - serviceToken: []
+paths:
+  /cluster/v1/notices:
+    post:
+      operationId: sendNotice
+      summary: 告诉 haro 一件事：出事了、变严重了、恢复了
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Notice'
+      responses:
+        '200':
+          description: 收下了（重复的、过时的也是 200：不用再发）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          description: 内容不对（validation_failed），原样再发也一样；请求体不是 JSON、有不认识的项也是它
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: 没带令牌、令牌不对、已经作废了（unauthorized）
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          description: 请求体超过 64 KiB（too_large）
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          description: 发得太快（rate_limited），过 `Retry-After` 秒再发
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: haro 出错了（internal），没收下，过一会儿再发
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: 现在收不了（unavailable），过 `Retry-After` 秒再发
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+  schemas:
+    Notice:
+      type: object
+      additionalProperties: false
+      required: [event_id, status, severity, title, occurred_at]
+      properties:
+        event_id:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: 这件事在你那边的编号：从出事到恢复一直是它。恢复以后又出同样的事，用同一个编号就算「又出事了」
+        status:
+          type: string
+          enum: [problem, recovered]
+          description: problem = 出事了（还没好的时候再发也是它）；recovered = 恢复了
+        severity:
+          type: string
+          enum: [critical, warning, info]
+          description: critical = 严重的，家里会说出来（安静时段里不出声）；warning、info 只放在 App 里。`recovered` 的照出事时的写，不看
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: 一句话说是什么事，会念给主人听：写人话，把编号、网址、大段英文名放到 body 里。念的时候只取前 40 个字
+        body:
+          type: string
+          maxLength: 4000
+          description: 详细的，纯文字；只在 App 里看，不念
+        url:
+          type: string
+          maxLength: 2000
+          description: 去哪看，只收 https，不能带用户名密码
+        occurred_at:
+          type: string
+          format: date-time
+          description: |
+            这次变化是什么时候发生的（出事的时间、恢复的时间），带时区。haro 靠它认先后：比已经知道的还早的不算数。
+            还没好的时候再发，可以一直写出事的那个时间。晚于现在的当成现在
+    Receipt:
+      type: object
+      required: [accepted, result, alert_id]
+      properties:
+        accepted:
+          type: boolean
+          description: 总是 true：收下了，不用再发
+        result:
+          type: string
+          x-extensible-enum: [recorded, updated, unchanged, reopened, recovered, outdated]
+          description: |
+            recorded = 新的一件；updated = 还是那一件，内容或轻重换成新的了；unchanged = 和已经知道的一样；reopened = 恢复以后又出事了；
+            recovered = 记下恢复了（没收到过出事的也记下）；outdated = 比已经知道的早，没有改动
+        alert_id:
+          type: integer
+          format: int64
+          description: haro 这边的编号，查问题时用
+    Problem:
+      type: object
+      required: [type, title, status, code, detail, retryable]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          type: string
+          x-extensible-enum: [unauthorized, validation_failed, too_large, rate_limited, not_found, unavailable, internal]
+        detail:
+          type: string
+          description: 给人看的说明
+        retryable:
+          type: boolean
+          description: true = 没收下，过一会儿原样再发；false = 再发也一样，先改内容或者换令牌
+        errors:
+          type: array
+          description: validation_failed 时哪几项不对
+          items:
+            type: object
+            required: [pointer, detail]
+            properties:
+              pointer:
+                type: string
+                description: 指到请求体里的那一项（例如 `/url`）
+              detail:
+                type: string

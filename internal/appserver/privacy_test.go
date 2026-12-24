@@ -13,6 +13,7 @@ import (
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memoryimport"
+	"github.com/bukahou/haro/internal/servicealerts"
 	"github.com/bukahou/haro/internal/watches"
 )
 
@@ -103,6 +104,39 @@ func TestPrivacyPolicyFacts(t *testing.T) {
 		for _, scope := range preset.Scopes {
 			if !strings.Contains(presets, scope) {
 				t.Errorf("常用服务 %s 的权限 %s 没写上：%s", preset.Key, scope, presets)
+			}
+		}
+	}
+}
+
+// 集群里的服务能给管理员发消息：开着入口才有这一节，谁看得到、什么交给模型、留多久都写明了，天数照代码里的。
+func TestPrivacyServices(t *testing.T) {
+	policy := privacyOf(t)
+	appTexts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, silent := daysText(servicealerts.KeepRecovered), daysText(servicealerts.KeepSilent)
+	for language, want := range map[string][]string{
+		"zh": {"只有管理员本人看得到", "一起交给云端模型", "只在管理员问起来时", "留 " + recovered + " 天", "满 " + silent + " 天"},
+		"ja": {"管理者本人だけ", "クラウドのモデルにも渡します", "尋ねたときだけ", recovered + " 日間", silent + " 日間"},
+		"en": {"Only the admin can see", "sent to the cloud model along with", "only when the admin asks", recovered + " days", silent + " days"},
+	} {
+		written := func(facts PrivacyFacts) string {
+			for _, section := range policy.render(language, facts, appTexts).Sections {
+				if section.Key == privacyServices {
+					return section.Heading + "\n" + strings.Join(section.Paragraphs, "\n")
+				}
+			}
+			return ""
+		}
+		if text := written(PrivacyFacts{}); text != "" {
+			t.Errorf("%s 没开入口也写了：%s", language, text)
+		}
+		text := written(PrivacyFacts{HearsServices: true})
+		for _, part := range want {
+			if !strings.Contains(text, part) {
+				t.Errorf("%s 没写「%s」：%s", language, part, text)
 			}
 		}
 	}

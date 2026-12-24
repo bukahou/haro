@@ -424,6 +424,9 @@ type ServerSettings struct {
 	TerminalCredentialRequired bool `env:"HARO_TERMINAL_CREDENTIAL_REQUIRED" envDefault:"false"`
 	// 公网的入口（例如 :59131；空 = 不开）：公网的路由只指它。这里语音连接、登记声纹都要设备凭证；登记终端、App 的接口照常
 	PublicListen string `env:"HARO_PUBLIC_LISTEN"`
+	// NotifyListen 是集群内的通知入口单独的监听地址：同一个集群里的服务（例如监控）拿管理员在 App 里发的令牌，把出事了、恢复了交进来，由 haro 去找管理员。
+	// 只给集群里连：⛔ 不接公网的网关、隧道。空 = 不开。要 App 的接口（令牌在那里发）
+	NotifyListen string `env:"HARO_NOTIFY_LISTEN"`
 	// 一个账号同时连着几台终端（管理员不限）；0 = 不限
 	TerminalMaxOnline int `env:"HARO_TERMINAL_MAX_ONLINE" envDefault:"3"`
 	// 新建的匿名账号（终端批准、终端带邀请码登记时建的）的月上限（默认货币），建的时候就定下；0 = 不单独定，用 HARO_MEMBER_MONTHLY_CAP
@@ -755,6 +758,12 @@ func (settings ServerSettings) validateListen() error {
 	}
 	if settings.PublicListen != "" && settings.PublicListen == settings.ServerListen {
 		return fmt.Errorf("HARO_PUBLIC_LISTEN 和 HARO_SERVER_LISTEN 不能是同一个地址（公网的入口要单独一个）")
+	}
+	if settings.NotifyListen != "" && (settings.NotifyListen == settings.ServerListen || settings.NotifyListen == settings.PublicListen) {
+		return fmt.Errorf("HARO_NOTIFY_LISTEN 不能和 HARO_SERVER_LISTEN、HARO_PUBLIC_LISTEN 是同一个地址（集群内的通知入口要单独一个，不能让公网连得到）")
+	}
+	if settings.NotifyListen != "" && !settings.AppAPIEnabled() {
+		return fmt.Errorf("开集群内的通知入口（HARO_NOTIFY_LISTEN）要有 App 的接口（HARO_APP_PUBLIC_URL）：令牌由管理员在那里发")
 	}
 	if settings.PublicListen != "" && settings.AccountsDB == "" {
 		return fmt.Errorf("开公网的入口（HARO_PUBLIC_LISTEN）要有账号库（HARO_ACCOUNTS_DB）：那里只收配对过的终端")

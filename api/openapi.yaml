@@ -280,7 +280,7 @@ paths:
       summary: 下载做好的那一份（0.40.0）：zip，要带令牌（没有不用登录就能打开的链接）；收 Range，断了能接着下
       responses:
         '200':
-          description: 整份；文件名在 `Content-Disposition`
+          description: 整份；文件名在 `Content-Disposition`，`ETag` 认是哪一份：断了接着下时放进 `If-Range`，换了一份的会从头给整份（200）
           content:
             application/zip:
               schema:
@@ -4377,6 +4377,129 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/admin/services:
+    get:
+      tags: [admin]
+      operationId: listNotifyingServices
+      summary: 谁能找你：集群里哪些服务有令牌、最近一次用是什么时候（0.40.0）
+      description: 要 `Features.services` 是 true（没开的回 501）。令牌本身不在里面。
+      responses:
+        '200':
+          description: 能用的在前；作废了的留 30 天
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotifyingServices'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [admin]
+      operationId: createNotifyingService
+      summary: 给一个服务发令牌（0.40.0）：令牌只在这次的回答里给，之后看不到
+      description: 409 的 `detail` 直接显示：已经有一个叫这个名字的（先作废它）、太多了。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotifyingServiceInput'
+      responses:
+        '201':
+          description: 发了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedNotifyingService'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/admin/services/{serviceId}:
+    parameters:
+      - name: serviceId
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+    delete:
+      tags: [admin]
+      operationId: revokeNotifyingService
+      summary: 作废一个服务的令牌（0.40.0）：马上用不了，没说的也不说了；它说过的事还看得到
+      responses:
+        '204':
+          description: 作废了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/service-alerts:
+    get:
+      tags: [admin]
+      operationId: listServiceAlerts
+      summary: 集群里的服务说的事（0.40.0），最近有变化的在前
+      parameters:
+        - name: state
+          in: query
+          required: false
+          description: 只要哪种；不带 = 都要
+          schema:
+            type: string
+            enum: [open, recovered]
+        - name: before
+          in: query
+          required: false
+          description: 往前翻（上一页的 next_before）；不带 = 从最新的开始
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        '200':
+          description: 一页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceAlertPage'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/admin/service-alerts/{alertId}:
+    parameters:
+      - name: alertId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    get:
+      tags: [admin]
+      operationId: getServiceAlert
+      summary: 集群里的服务说的一件事（0.40.0）
+      responses:
+        '200':
+          description: 这一件现在的样子
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceAlert'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 components:
   securitySchemes:
     bearerAuth:
@@ -5678,6 +5801,156 @@ components:
           type: string
           nullable: true
           description: 发给对方的登录地址（浏览器打开就用这个码登录、登录完到网页版）；没有网页版时为 null
+    NotifyingServices:
+      type: object
+      description: 谁能找你（0.40.0）
+      required: [services, can_create, blocked_note, name_max_length, note]
+      properties:
+        services:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotifyingService'
+        can_create:
+          type: boolean
+          description: 还能不能再发一个
+        blocked_note:
+          type: string
+          nullable: true
+          description: 不能再发的原因，写好的
+        name_max_length:
+          type: integer
+          description: 名字最多几个字
+        note:
+          type: string
+          description: 写好的几句：这是做什么的、没消息不等于没事
+    NotifyingService:
+      type: object
+      description: 一个有令牌的服务
+      required: [service_id, name, active, created_at, last_used_at, last_used_label, revoked_at, revoked_label]
+      properties:
+        service_id:
+          type: string
+        name:
+          type: string
+          description: 来源叫什么：家里念的、消息里写的都是它
+        active:
+          type: boolean
+          description: false = 作废了
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 最近一次用；没用过的是 null
+        last_used_label:
+          type: string
+          description: 写好的（「最近一次用：12月24日 14:05」「还没用过」）。⛔ 不要根据它显示「一切正常」：没消息不等于没事
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_label:
+          type: string
+          nullable: true
+          description: 写好的（「12月24日 14:05 作废了」）；能用的是 null
+    NotifyingServiceInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+          description: 来源叫什么（例如「AtlHyper」）：会念出来，短一点。最多几个字见 NotifyingServices.name_max_length
+    CreatedNotifyingService:
+      type: object
+      required: [service, token, note]
+      properties:
+        service:
+          $ref: '#/components/schemas/NotifyingService'
+        token:
+          type: string
+          description: 令牌。只给这一次：给他复制的按钮，离开这一页就没有了；别存、别写进日志
+        note:
+          type: string
+          description: 写好的一句：只显示这一次
+    ServiceAlertState:
+      type: string
+      description: open = 还没恢复；recovered = 恢复了。以后可能加，不认识的照 `state_label` 显示
+      x-extensible-enum: [open, recovered]
+    ServiceAlertSeverity:
+      type: string
+      description: critical = 严重的；warning、info = 不严重的。以后可能加，不认识的照 `severity_label` 显示
+      x-extensible-enum: [critical, warning, info]
+    ServiceAlert:
+      type: object
+      description: 集群里的服务说的一件事（0.40.0）。同一件再来只更新这一条
+      required: [alert_id, service_name, state, state_label, severity, severity_label, title, body, url, url_host, started_at, recovered_at, last_received_at, last_received_label, note]
+      properties:
+        alert_id:
+          type: integer
+          format: int64
+        service_name:
+          type: string
+          description: 哪个服务说的
+        state:
+          $ref: '#/components/schemas/ServiceAlertState'
+        state_label:
+          type: string
+          description: 写好的（「还没恢复」「12月24日 14:05 恢复了」）
+        severity:
+          $ref: '#/components/schemas/ServiceAlertSeverity'
+        severity_label:
+          type: string
+        title:
+          type: string
+          description: 对方写的：纯文字，不当成 Markdown、网页代码
+        body:
+          type: string
+          nullable: true
+          description: 对方写的详细内容，纯文字（有换行），不当成 Markdown、网页代码，里面的网址不自动变成链接
+        url:
+          type: string
+          nullable: true
+          description: 去哪看（对方给的，只有 https）；点了用系统的浏览器打开，旁边写上 `url_host`
+        url_host:
+          type: string
+          nullable: true
+          description: 去的是哪个网站
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 这一次出事的时间（对方说的）；只收到过恢复的是 null
+        recovered_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_received_at:
+          type: string
+          format: date-time
+          description: 最近一次收到这件事的消息
+        last_received_label:
+          type: string
+          description: 写好的（「最近一次收到：12月24日 14:05」）
+        note:
+          type: string
+          nullable: true
+          description: 要一起显示的一句：一天里第几次了、来源的令牌作废了（之后有没有恢复不会再更新）
+    ServiceAlertPage:
+      type: object
+      required: [items, next_before]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceAlert'
+        next_before:
+          type: string
+          nullable: true
+          description: 还有更早的：下一页的 before；没有了是 null
     ClientConfig:
       type: object
       required: [server_version, api_version, min_app_version, limits, calendar_alert_options, features]
@@ -6127,6 +6400,9 @@ components:
         data_export:
           type: boolean
           description: 能导出全部数据（0.40.0）；没有或 false 时不显示入口
+        services:
+          type: boolean
+          description: 集群里的服务能来找管理员（0.40.0）；没有或 false 时不显示「谁能找你」、服务说的事那两页。只有管理员用得了（别人回 403）
         connectors:
           type: boolean
           description: 连接器（服务端设了加密授权用的密钥才开；开着但库打不开时照样是 true，接口回 503 feature_unavailable）
@@ -6834,8 +7110,9 @@ components:
       description: |
         为什么找你：reminder = 自己定的提醒、日程带的提醒；todo = 要办的到期没办；research = 后台调查查完了（没查成的也算）；
         briefing = 早晚的简报（0.34.0）；watch = 盯着的有变化、不盯了（0.35.0）；
-        ledger = 记账：花多了、每月总额、上月小结、小票快到期、像是固定支出的规律（0.36.0）；export = 要的数据导出做好了、没做成（0.40.0，总是只放 App，设置里没有这一类）。以后会加，不认识的照 `kind_label` 显示
-      x-extensible-enum: [reminder, todo, research, briefing, watch, ledger, export]
+        ledger = 记账：花多了、每月总额、上月小结、小票快到期、像是固定支出的规律（0.36.0）；export = 要的数据导出做好了、没做成（0.40.0，总是只放 App，设置里没有这一类）；
+        service = 集群里的服务说出事了、恢复了（0.40.0，只有管理员有；设置里定的是严重的那种怎么告诉你，不严重的总是只放 App）。以后会加，不认识的照 `kind_label` 显示
+      x-extensible-enum: [reminder, todo, research, briefing, watch, ledger, service, export]
     OutreachRoute:
       type: string
       description: 走哪条路：speak = 家里的终端说出来；chime = 终端响一声；app = 家里不出声，只放在 App。三条路在主对话里都留一条。以后可能加，不认识的照 `label` 显示
@@ -6843,7 +7120,7 @@ components:
     OutreachTarget:
       type: object
       description: 点开去哪。screen 不认识、对应的编号是 null 的，点不了或者去那一页就行
-      required: [screen, event_id, occurrence_start, todo_id, research_task_id, briefing_edition, watch_id, expense_month, expense_category]
+      required: [screen, event_id, occurrence_start, todo_id, research_task_id, briefing_edition, watch_id, expense_month, expense_category, service_alert_id]
       properties:
         screen:
           type: string
@@ -6851,8 +7128,9 @@ components:
             calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id）；
             briefing = 简报（briefing_edition，getBriefing）；receipts = 等核对的小票（后两种 0.34.0）；
             watch = 盯着的哪一件（watch_id，getWatch，0.35.0；可能已经删了）；
-            expense_summary = 记账的统计（expense_month 哪个月，说的只有一个分类时有 expense_category）；fixed_costs = 固定支出那一页（后两种 0.36.0）；data_export = 导出全部数据那一页（0.40.0）
-          x-extensible-enum: [calendar_event, todos, research_task, briefing, receipts, watch, expense_summary, fixed_costs, data_export]
+            expense_summary = 记账的统计（expense_month 哪个月，说的只有一个分类时有 expense_category）；fixed_costs = 固定支出那一页（后两种 0.36.0）；data_export = 导出全部数据那一页（0.40.0）；
+            service_alerts = 集群里的服务说的事（0.40.0；说的只有一件时有 service_alert_id，getServiceAlert，可能已经清掉了）
+          x-extensible-enum: [calendar_event, todos, research_task, briefing, receipts, watch, expense_summary, fixed_costs, data_export, service_alerts]
         event_id:
           type: string
           nullable: true
@@ -6891,6 +7169,11 @@ components:
           type: string
           nullable: true
           description: 哪个分类（ExpenseCategory.key，0.36.0）；说的不止一个分类、是总数的为 null
+        service_alert_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: 服务说的哪一件（0.40.0）；几件并成一条的是 null，去那一页
     BriefingEdition:
       type: string
       description: 哪一份简报：morning = 早上那份；evening = 晚上那份。以后可能加，不认识的照写好的名字显示
@@ -7069,7 +7352,8 @@ components:
           nullable: true
           description: |
             只给本人看的几行，接在那句话下面显示（0.35.0）：盯邮箱告诉你来信的那条，每封一行「发件人：标题」，新的在前。家里的终端不念，那句话里也没有；
-            锁屏的通知里别放。没有的、那一件已经删了的是 null
+            锁屏的通知里别放。集群里的服务说的事（0.40.0）：每件现在怎样了（「还没恢复」「12月24日 14:05 恢复了」），每次取都是最新的。
+            没有的、那一件已经删了的是 null
           items:
             type: string
         seen:

@@ -340,6 +340,11 @@ func TestValidateBrainTable(t *testing.T) {
 		{"撞车列负数条", func(s *ServerSettings) { s.CalendarConflictLimit = -1 }, "HARO_CALENDAR_CONFLICT_LIMIT"},
 		{"记账没有存原图的目录", func(s *ServerSettings) { s.ExpensesDB, s.AttachmentsDir = "/tmp/expenses.db", "" }, "HARO_ATTACHMENTS_DIR"},
 		{"公网的入口和局域网同一个地址", func(s *ServerSettings) { s.PublicListen, s.AccountsDB = s.ServerListen, "/tmp/a.db" }, "HARO_PUBLIC_LISTEN"},
+		{"通知入口和局域网的同一个地址", func(s *ServerSettings) { s.NotifyListen = s.ServerListen }, "HARO_NOTIFY_LISTEN"},
+		{"通知入口和公网的同一个地址", func(s *ServerSettings) {
+			s.PublicListen, s.NotifyListen, s.AccountsDB = ":59131", ":59131", "/tmp/a.db"
+		}, "HARO_NOTIFY_LISTEN"},
+		{"通知入口没有 App 的接口", func(s *ServerSettings) { s.NotifyListen = ":59132" }, "HARO_APP_PUBLIC_URL"},
 		{"公网的入口没有账号库", func(s *ServerSettings) { s.PublicListen, s.AccountsDB = ":59131", "" }, "HARO_ACCOUNTS_DB"},
 		{"局域网要凭证却没有账号库", func(s *ServerSettings) { s.TerminalCredentialRequired, s.AccountsDB = true, "" }, "HARO_TERMINAL_CREDENTIAL_REQUIRED"},
 		{"每账号在线终端是负数", func(s *ServerSettings) { s.TerminalMaxOnline = -1 }, "HARO_TERMINAL_MAX_ONLINE"},

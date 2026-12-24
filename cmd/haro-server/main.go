@@ -141,6 +141,9 @@ func run(logger *slog.Logger) error {
 	if entry.app, err = buildAppAPI(ctx, settings, deps, kit, appBrain{components: components, options: options, title: extras.title, backstory: extras.backstory, imports: extras.memoryImports}, entry.online, logger, &shutdown); err != nil {
 		return err
 	}
+	if entry.notify, err = buildNotifyEntrance(ctx, settings, deps, kit, logger); err != nil {
+		return err
+	}
 	return serve(ctx, settings, components, options, deps, entry, logger)
 }
 

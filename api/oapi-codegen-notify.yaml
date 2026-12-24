@@ -1,0 +1,10 @@
+# oapi-codegen 的设置：从 api/notify.yaml（集群内的通知入口）生成服务端的接口代码。生成：go generate ./internal/notifyapi/
+package: notifyapi
+output: notifyapi.gen.go # 相对 go generate 的目录（internal/notifyapi）
+generate:
+  std-http-server: true
+  strict-server: true
+  models: true
+  embedded-spec: true
+output-options:
+  skip-prune: true

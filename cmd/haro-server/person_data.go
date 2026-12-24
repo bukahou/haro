@@ -36,6 +36,7 @@ const (
 	dataPersona       = "persona"       // 账号上次选的性格（internal/persona 的文件）
 	dataSpending      = "spending"      // 花费：金额留着，不再对应到这个账号（internal/spending）
 	dataExports       = "exports"       // 导出的那一份（internal/dataexport 的文件）
+	dataServiceAlerts = "servicealerts" // 集群里的服务说的事（internal/servicealerts）
 )
 
 // conversationEraser 删一个人的对话：先让对话簿忘掉（内存里的不再写盘），再删图片、文件，最后删对话库里的（各条线程、完整记录、背景记录池）。

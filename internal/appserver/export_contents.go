@@ -92,6 +92,7 @@ func (s *Server) WriteExport(ctx context.Context, account accounts.Account, lang
 		{exportStepRecords, s.opts.Research != nil, c.research},
 		{exportStepRecords, s.opts.Watches != nil, c.watches},
 		{exportStepRecords, s.opts.Mail != nil, c.mails},
+		{exportStepRecords, s.hearsServices(ctx), c.serviceAlerts},
 		{exportStepRecords, true, c.settings},
 		{exportStepRecords, true, c.contentsPage},
 	} {
@@ -552,6 +553,22 @@ func (c *contents) mails() error {
 		}
 	}
 	return c.archive.JSON("mails.json", map[string]any{"mails": records})
+}
+
+// serviceAlerts 是集群里的服务说的事（只有管理员有）。
+func (c *contents) serviceAlerts() error {
+	list := []appapi.ServiceAlert{}
+	for before := (*string)(nil); ; {
+		page, err := replied[appapi.ListServiceAlerts200JSONResponse](c.s.ListServiceAlerts(c.ctx, appapi.ListServiceAlertsRequestObject{Params: appapi.ListServiceAlertsParams{Before: before}}))
+		if err != nil {
+			return err
+		}
+		list = append(list, page.Items...)
+		if before = page.NextBefore; before == nil {
+			break
+		}
+	}
+	return c.archive.JSON("service-alerts.json", map[string]any{"alerts": list})
 }
 
 // settings 是账号的设置；连接器只写接了哪几个（App 里看得到的那些），没有授权。

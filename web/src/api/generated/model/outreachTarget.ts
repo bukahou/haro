@@ -32,7 +32,8 @@ export interface OutreachTarget {
      * calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id）；
      * briefing = 简报（briefing_edition，getBriefing）；receipts = 等核对的小票（后两种 0.34.0）；
      * watch = 盯着的哪一件（watch_id，getWatch，0.35.0；可能已经删了）；
-     * expense_summary = 记账的统计（expense_month 哪个月，说的只有一个分类时有 expense_category）；fixed_costs = 固定支出那一页（后两种 0.36.0）；data_export = 导出全部数据那一页（0.40.0）
+     * expense_summary = 记账的统计（expense_month 哪个月，说的只有一个分类时有 expense_category）；fixed_costs = 固定支出那一页（后两种 0.36.0）；data_export = 导出全部数据那一页（0.40.0）；
+     * service_alerts = 集群里的服务说的事（0.40.0；说的只有一件时有 service_alert_id，getServiceAlert，可能已经清掉了）
      */
   screen: string;
   /**
@@ -67,4 +68,9 @@ export interface OutreachTarget {
      * @nullable
      */
   expense_category: string | null;
+  /**
+     * 服务说的哪一件（0.40.0）；几件并成一条的是 null，去那一页
+     * @nullable
+     */
+  service_alert_id: number | null;
 }

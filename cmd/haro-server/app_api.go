@@ -31,6 +31,8 @@ type entrypoints struct {
 	online   *brainserver.OnlineTerminals
 	app      http.Handler
 	accounts *accounts.Store // 账号库（终端的登记、设备凭证）；App 的接口没开时为 nil
+	// notify 是集群内的通知入口；没开时为 nil
+	notify http.Handler
 	// notPaired 是没配对的终端放给人听的那一句；两个入口共用（只合成一次）
 	notPaired *brainserver.SpokenNotice
 }
@@ -229,6 +231,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		options.Changes = changes.NewBook(sources...)
 	}
 	options.OutreachSettings = kit.preferences
+	if kit.services != nil {
+		options.Services, options.ServiceAlerts = store, kit.services
+	}
 	if kit.briefings != nil {
 		options.Briefings = kit.briefings
 	}

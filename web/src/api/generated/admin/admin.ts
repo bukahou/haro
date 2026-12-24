@@ -26,9 +26,15 @@ import type {
   AccountSummary,
   AccountUpdate,
   CreatedInvite,
+  CreatedNotifyingService,
   Invite,
   InviteInput,
-  PendingTerminal
+  ListServiceAlertsParams,
+  NotifyingServiceInput,
+  NotifyingServices,
+  PendingTerminal,
+  ServiceAlert,
+  ServiceAlertPage
 } from '../model';
 
 import { apiRequest } from '../../request';
@@ -172,6 +178,66 @@ export const rejectTerminal = (
     },
       );
     }
+  /**
+ * 要 `Features.services` 是 true（没开的回 501）。令牌本身不在里面。
+ * @summary 谁能找你：集群里哪些服务有令牌、最近一次用是什么时候（0.40.0）
+ */
+export const listNotifyingServices = (
+
+ ) => {
+      return apiRequest<NotifyingServices>(
+      {url: `/api/v1/admin/services`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * 409 的 `detail` 直接显示：已经有一个叫这个名字的（先作废它）、太多了。
+ * @summary 给一个服务发令牌（0.40.0）：令牌只在这次的回答里给，之后看不到
+ */
+export const createNotifyingService = (
+    notifyingServiceInput: NotifyingServiceInput,
+ ) => {
+      return apiRequest<CreatedNotifyingService>(
+      {url: `/api/v1/admin/services`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: notifyingServiceInput
+    },
+      );
+    }
+  /**
+ * @summary 作废一个服务的令牌（0.40.0）：马上用不了，没说的也不说了；它说过的事还看得到
+ */
+export const revokeNotifyingService = (
+    serviceId: string,
+ ) => {
+      return apiRequest<void>(
+      {url: `/api/v1/admin/services/${serviceId}`, method: 'DELETE'
+    },
+      );
+    }
+  /**
+ * @summary 集群里的服务说的事（0.40.0），最近有变化的在前
+ */
+export const listServiceAlerts = (
+    params?: ListServiceAlertsParams,
+ ) => {
+      return apiRequest<ServiceAlertPage>(
+      {url: `/api/v1/admin/service-alerts`, method: 'GET',
+        params
+    },
+      );
+    }
+  /**
+ * @summary 集群里的服务说的一件事（0.40.0）
+ */
+export const getServiceAlert = (
+    alertId: number,
+ ) => {
+      return apiRequest<ServiceAlert>(
+      {url: `/api/v1/admin/service-alerts/${alertId}`, method: 'GET'
+    },
+      );
+    }
   export type ListAccountsResult = NonNullable<Awaited<ReturnType<typeof listAccounts>>>
 export type UpdateAccountResult = NonNullable<Awaited<ReturnType<typeof updateAccount>>>
 export type DeleteAccountResult = NonNullable<Awaited<ReturnType<typeof deleteAccount>>>
@@ -184,3 +250,8 @@ export type RevokeInviteResult = NonNullable<Awaited<ReturnType<typeof revokeInv
 export type ListPendingTerminalsResult = NonNullable<Awaited<ReturnType<typeof listPendingTerminals>>>
 export type ApproveTerminalResult = NonNullable<Awaited<ReturnType<typeof approveTerminal>>>
 export type RejectTerminalResult = NonNullable<Awaited<ReturnType<typeof rejectTerminal>>>
+export type ListNotifyingServicesResult = NonNullable<Awaited<ReturnType<typeof listNotifyingServices>>>
+export type CreateNotifyingServiceResult = NonNullable<Awaited<ReturnType<typeof createNotifyingService>>>
+export type RevokeNotifyingServiceResult = NonNullable<Awaited<ReturnType<typeof revokeNotifyingService>>>
+export type ListServiceAlertsResult = NonNullable<Awaited<ReturnType<typeof listServiceAlerts>>>
+export type GetServiceAlertResult = NonNullable<Awaited<ReturnType<typeof getServiceAlert>>>

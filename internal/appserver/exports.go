@@ -66,7 +66,11 @@ func (s *Server) exportSections(ctx context.Context) []appapi.NoteSection {
 	if closed := s.closedNames(ctx); closed != "" {
 		excluded.Items = append(excluded.Items, s.exportText(ctx, "excluded.unavailable", map[string]string{"features": closed}))
 	}
-	return []appapi.NoteSection{s.noteSection(ctx, nil, "export.contents", "export.contents.conversations", "export.contents.calendar", "export.contents.expenses", "export.contents.records", "export.contents.settings"), excluded}
+	inside := []string{"export.contents.conversations", "export.contents.calendar", "export.contents.expenses", "export.contents.records"}
+	if s.hearsServices(ctx) {
+		inside = append(inside, "export.contents.services")
+	}
+	return []appapi.NoteSection{s.noteSection(ctx, nil, "export.contents", append(inside, "export.contents.settings")...), excluded}
 }
 
 func (s *Server) exportOf(ctx context.Context, export accounts.DataExport, step string) appapi.DataExport {

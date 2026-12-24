@@ -29,6 +29,8 @@
 export interface Features {
   /** 能导出全部数据（0.40.0）；没有或 false 时不显示入口 */
   data_export?: boolean;
+  /** 集群里的服务能来找管理员（0.40.0）；没有或 false 时不显示「谁能找你」、服务说的事那两页。只有管理员用得了（别人回 403） */
+  services?: boolean;
   /** 连接器（服务端设了加密授权用的密钥才开；开着但库打不开时照样是 true，接口回 503 feature_unavailable） */
   connectors: boolean;
   /** 替你发邮件（0.38.0）；没有这一项、false = 没开，不显示入口 */

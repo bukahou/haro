@@ -45,13 +45,7 @@ const blockOutreach = "outreach"
 func (s *Server) outreachOf(ctx context.Context, language string, message conversationstore.OutreachMessage) appapi.Outreach {
 	out := appapi.Outreach{OutreachId: message.ID, Kind: message.Kind, KindLabel: s.texts.say(language, "outreach.kind."+message.Kind, nil),
 		Seen: message.Seen(), At: message.At, Target: outreachTargetOf(message.Outreach, time.Now())}
-	if s.opts.Watches != nil && message.Kind == string(outreach.KindWatch) {
-		lines, err := s.opts.Watches.ToldLines(ctx, message.Person, message.ID, language)
-		if err != nil { // 那句话照样看得到
-			s.logger.Warn("盯着的那条消息里只给本人看的几行没读出来", "id", message.ID, "err", err)
-		}
-		out.OwnerLines = listOrNil(lines)
-	}
+	out.OwnerLines = s.ownerLines(ctx, language, message)
 	if message.Important {
 		out.Important, out.CanAcknowledge = true, !message.Answer.Acknowledged()
 		out.Answer = new(answerOf(message.Answer))
@@ -59,6 +53,26 @@ func (s *Server) outreachOf(ctx context.Context, language string, message conver
 		out.SaidAgainAt = timeOrNil(message.Answer.SaidAgainAt)
 	}
 	return out
+}
+
+// ownerLines 是接在那句话下面、只给本人看的几行：盯邮箱来信的发件人和标题，服务说的事现在怎样了。读不出来的不给，那句话照样看得到。
+func (s *Server) ownerLines(ctx context.Context, language string, message conversationstore.OutreachMessage) *[]string {
+	read := map[string]func(ctx context.Context, person, messageID, language string) ([]string, error){}
+	if s.opts.Watches != nil {
+		read[string(outreach.KindWatch)] = s.opts.Watches.ToldLines
+	}
+	if s.opts.ServiceAlerts != nil {
+		read[string(outreach.KindService)] = s.opts.ServiceAlerts.ToldLines
+	}
+	told := read[message.Kind]
+	if told == nil {
+		return nil
+	}
+	lines, err := told(ctx, message.Person, message.ID, language)
+	if err != nil {
+		s.logger.Warn("「找你」的消息里只给本人看的几行没读出来", "id", message.ID, "err", err)
+	}
+	return listOrNil(lines)
 }
 
 // outreachTargetOf 是给 App 的「点开去哪」，主对话、清单、简报里的每一行都用它。以前某一天的简报打不开了，不给是哪一份。
@@ -83,6 +97,8 @@ func outreachTargetOf(message brain.Outreach, now time.Time) appapi.OutreachTarg
 		out.BriefingEdition = optional(string(outreach.OpenableEdition(message, now.Local())))
 	case outreach.ScreenWatch:
 		out.WatchId = number()
+	case outreach.ScreenServiceAlerts:
+		out.ServiceAlertId = number()
 	case outreach.ScreenExpenseSummary:
 		month, category := outreach.ExpenseSummaryTarget(target.ID)
 		out.ExpenseMonth, out.ExpenseCategory = optional(month), optional(category)
@@ -233,7 +249,10 @@ func (s *Server) UpdateOutreachSettings(ctx context.Context, request appapi.Upda
 	if s.opts.OutreachSettings == nil {
 		return s.notImplemented(ctx), nil
 	}
-	change, issues := outreachChange(*request.Body)
+	kinds := s.opts.OutreachSettings.ViewOf(account.ID).Kinds // 这个账号有的几类
+	change, issues := outreachChange(*request.Body, func(asked outreach.Kind) bool {
+		return slices.ContainsFunc(kinds, func(kind outreach.KindView) bool { return kind.Kind == asked })
+	})
 	if len(issues) > 0 {
 		return s.invalid(ctx, issues...), nil
 	}
@@ -256,8 +275,8 @@ func (s *Server) UpdateOutreachSettings(ctx context.Context, request appapi.Upda
 	return appapi.UpdateOutreachSettings200JSONResponse(s.outreachSettings(ctx, account.ID, view)), nil
 }
 
-// outreachChange 核对交来的几项，换成要改的。
-func outreachChange(body appapi.OutreachSettingsUpdate) (change outreach.Change, issues []fieldIssue) {
+// outreachChange 核对交来的几项，换成要改的；offered 判断这个账号有没有这一类。
+func outreachChange(body appapi.OutreachSettingsUpdate, offered func(outreach.Kind) bool) (change outreach.Change, issues []fieldIssue) {
 	if quiet := body.QuietHours; quiet != nil {
 		change.Quiet = &outreach.QuietChange{UseDefault: deref(quiet.UseDefault), Enabled: quiet.Enabled, Start: clockSince(quiet.Start), End: clockSince(quiet.End)}
 		if change.Quiet.UseDefault && (quiet.Enabled != nil || quiet.Start != nil || quiet.End != nil) {
@@ -289,7 +308,7 @@ func outreachChange(body appapi.OutreachSettingsUpdate) (change outreach.Change,
 	for i, kind := range deref(body.Kinds) {
 		at := []string{"kinds", strconv.Itoa(i)}
 		switch route, reset := outreach.Route(deref(kind.Route)), deref(kind.UseDefault); {
-		case !slices.Contains(outreach.Kinds(), outreach.Kind(kind.Kind)):
+		case !offered(outreach.Kind(kind.Kind)):
 			issues = append(issues, fieldIssue{pointer: append(at, "kind"), rule: "unknown_choice"})
 		case reset == (kind.Route != nil):
 			issues = append(issues, fieldIssue{pointer: append(at, "route"), rule: "exactly_one", values: map[string]string{"other": "use_default"}})
