@@ -695,7 +695,10 @@ func serve(ctx context.Context, settings config.ServerSettings, components brain
 	entry entrypoints, logger *slog.Logger) error {
 	newSession := func(terminal brainserver.Terminal) brainserver.Session {
 		parts := components
-		parts.Residents = residentsOf(terminal) // 别的账号的终端只认它的本人
+		parts.Residents = residentsOf(terminal)         // 别的账号的终端只认它的本人
+		if store := deps.accounts.store; store != nil { // 注销了的人：声音不再认得，彻底删的时候才删声纹（撤销了接着认）
+			parts.Residents.Forgotten = func(speaker string) bool { return store.OwnerForgotten(ctx, speaker) }
+		}
 		if terminal.Identity != nil {
 			parts.TerminalID = terminal.Identity.TerminalID
 		}

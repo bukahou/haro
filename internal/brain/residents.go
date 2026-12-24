@@ -10,6 +10,16 @@ type Residents struct {
 	// OtherAccount 判断一个声纹名是不是别的账号的本人（accounts.IsAccountVoiceprint）：不分账号的终端上他们也算访客，
 	// 不能替这家人确认危险的操作、提高上限，也看不到自己账号的东西。nil = 没有别的账号
 	OtherAccount func(speaker string) bool
+	// Forgotten 判断一个声纹名是不是已经注销的账号的本人：当成没登记过的声音，不管在哪台终端上。nil = 没有
+	Forgotten func(speaker string) bool
+}
+
+// heard 是声纹报的名字在这里算谁：注销了的当成没认出来。
+func (r Residents) heard(speaker string) string {
+	if speaker != "" && r.Forgotten != nil && r.Forgotten(speaker) {
+		return ""
+	}
+	return speaker
 }
 
 // VisitorPerson 是不分账号的终端上的访客（别的账号的人）：看不到这家人的资料和记忆，只给不碰这家人数据的工具

@@ -167,6 +167,18 @@ func (s *Store) MonthlyCapOf(ctx context.Context, id string) (money.Amount, erro
 	return cap, nil
 }
 
+// ClosedReason 实现 spending.AccountCaps：停用了、正在注销的账号不能再花钱；能用的、库里没有的是 nil。
+func (s *Store) ClosedReason(ctx context.Context, id string) error {
+	account, err := s.ByID(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.usable(account)
+}
+
 // IdleAnonymous 是 before 之前就再没连过的匿名账号（终端建的、没有 akasha 账号）：它的终端都没在 before 之后连过
 // （没连过的按建的时间算；一台终端都没有的按账号建的时间）。已经软删除的不算。
 func (s *Store) IdleAnonymous(ctx context.Context, before time.Time) ([]Account, error) {

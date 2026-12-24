@@ -240,6 +240,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	personData = append(personData, accounts.NamedData{Name: dataVoiceprints,
 		Data: voiceprintEraser{asrURL: settings.ASRURL, client: deps.httpClient}})
+	personData = append(personData, accounts.NamedData{Name: dataSpending, Data: spendingEraser{ledger: deps.ledger}})
 	purger := accounts.Purger{Store: store, Data: personData, Logger: logger.With("component", "account-purge"),
 		IdleAnonymousAfter: time.Duration(settings.AnonymousIdleDays) * 24 * time.Hour}
 	shutdown.background("彻底删到期的账号", func() { heldFor(ctx, deps.cleanupHold, func() { purger.Run(ctx) }) })

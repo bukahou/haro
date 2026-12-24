@@ -1,6 +1,10 @@
 package accounts
 
-import "strings"
+import (
+	"context"
+	"errors"
+	"strings"
+)
 
 // 账号下面的两个「人」（对话、记忆、提醒等存储按人存）：新账号是「account:<编号>」和「account:<编号>:guest」；
 // 管理员账号沿用原来的声纹名和全家共用（见 EnsureAdmin）。写法只在这里定义。
@@ -42,6 +46,15 @@ const voiceprintPrefix = "account-"
 func IsAccountVoiceprint(name string) bool {
 	id, found := strings.CutPrefix(name, voiceprintPrefix)
 	return found && id != ""
+}
+
+// OwnerForgotten 判断声纹报的这个名字是不是自己注销了账号的人（还没彻底删）：从注销那一刻起不再认他的声音。读不出来的当成是：宁可不认。
+func (s *Store) OwnerForgotten(ctx context.Context, voiceprint string) bool {
+	if !IsAccountVoiceprint(voiceprint) {
+		return false
+	}
+	account, err := s.ByID(ctx, strings.TrimPrefix(voiceprint, voiceprintPrefix))
+	return account.ClosedByOwner || err != nil && !errors.Is(err, ErrNotFound)
 }
 
 // VoiceprintNameOf 是这个人登记声纹、被认出时用的名字：PersonsOf 写出来的本人是「account-<编号>」（访客不登记声纹）；

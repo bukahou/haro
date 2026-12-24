@@ -89,8 +89,8 @@ var (
 	ErrDisabled        = errors.New("账号已停用")
 	// ErrClosing：自己注销了、还没到期：只能看注销到哪了、撤销
 	ErrClosing      = errors.New("账号正在注销")
-	ErrInvalidToken    = errors.New("令牌无效")
-	ErrTokenExpired    = errors.New("令牌过期了")
+	ErrInvalidToken = errors.New("令牌无效")
+	ErrTokenExpired = errors.New("令牌过期了")
 )
 
 // Admin 是配置里的管理员：akasha 的 sub，和他原来的「人」（声纹名、全家共用）。

@@ -643,6 +643,23 @@ func (s *Service) Stop(ctx context.Context, person, thread, turnID string) error
 	return session.Send(ctx, realtimeproto.ResponseCancel{})
 }
 
+// StopPerson 停下这个人正在答的每一句（注销账号时）；说到的照样写进历史。
+func (s *Service) StopPerson(ctx context.Context, person string) error {
+	s.mu.Lock()
+	var sessions []TextSession
+	for key, turn := range s.running {
+		if key.person == person && turn.session != nil {
+			sessions = append(sessions, turn.session)
+		}
+	}
+	s.mu.Unlock()
+	var failed error
+	for _, session := range sessions {
+		failed = errors.Join(failed, session.Send(ctx, realtimeproto.ResponseCancel{}))
+	}
+	return failed
+}
+
 // Threads 是这个人的 App 对话（不含删了的，新的在前）。
 func (s *Service) Threads(ctx context.Context, person string) ([]conversationstore.Thread, error) {
 	return s.store.Threads(ctx, person, false)

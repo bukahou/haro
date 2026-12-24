@@ -408,6 +408,24 @@ func (r *Runner) Cancel(ctx context.Context, person string, id int64) (Task, err
 	return r.store.Get(ctx, id)
 }
 
+// CancelAll 停掉这个人排队中、在查的全部调查（注销账号时）。
+func (r *Runner) CancelAll(ctx context.Context, person string) error {
+	active, err := r.store.Active(ctx)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, task := range active {
+		var finished *FinishedError
+		if task.Person != person {
+			continue
+		} else if _, err := r.Cancel(ctx, person, task.ID); err != nil && !errors.As(err, &finished) {
+			failed = errors.Join(failed, err)
+		}
+	}
+	return failed
+}
+
 func (r *Runner) runTask(ctx context.Context, id int64) {
 	defer func() {
 		r.mu.Lock()

@@ -13,6 +13,7 @@ import (
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/endpoint"
 	"github.com/bukahou/haro/internal/realtimeproto"
+	"github.com/bukahou/haro/internal/spending"
 )
 
 // 按人存数据的地方（彻底删账号时逐个删）的名字：每一处在建好时登记（tooling.personData），测试拿这张表对照
@@ -32,6 +33,8 @@ const (
 	dataConnectors    = "connectors"    // 连接器和授权（internal/connectors）
 	dataMail          = "outgoing_mail" // 起草的、发过的邮件（internal/outgoingmail）
 	dataPersona       = "persona"       // 账号上次选的性格（internal/persona 的文件）
+	dataSpending      = "spending"      // 花费：金额留着，不再对应到这个账号（internal/spending）
+	dataExports       = "exports"       // 导出的那一份（internal/dataexport 的文件）
 )
 
 // conversationEraser 删一个人的对话：先让对话簿忘掉（内存里的不再写盘），再删对话库里的（各条线程、完整记录、背景记录池），
@@ -71,6 +74,17 @@ func (e conversationEraser) ErasePerson(ctx context.Context, person string) erro
 		}
 	}
 	return nil
+}
+
+// spendingEraser 把一个账号的花费改记到「注销了的账号」名下：金额留着，每月总额对得上。
+type spendingEraser struct{ ledger spending.Ledger }
+
+func (e spendingEraser) ErasePerson(ctx context.Context, person string) error {
+	account, owner, ok := accounts.ParsePerson(person)
+	if !ok || !owner {
+		return nil
+	}
+	return e.ledger.ForgetAccount(ctx, account)
 }
 
 // voiceprintEraser 删一个账号本人的声纹（经同一个 Pod 里的 haro-asr：它删盘上的、重新加载，立刻不再认）。

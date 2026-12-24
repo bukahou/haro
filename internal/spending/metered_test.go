@@ -180,3 +180,6 @@ func TestMeteredRecordsAbandonedRequestAsUnknown(t *testing.T) {
 		t.Errorf("拿不到用量也应记一行：%+v", got)
 	}
 }
+
+func (l *chargeLog) ForgetAccount(context.Context, string) error  { return nil }
+func (l *contextLog) ForgetAccount(context.Context, string) error { return nil }

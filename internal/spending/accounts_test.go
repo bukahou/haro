@@ -27,6 +27,66 @@ func (c fakeCaps) MonthlyCapOf(_ context.Context, account string) (money.Amount,
 	return c[account], nil
 }
 
+// closedAccounts 是停用了、注销了的账号。
+var errClosed = errors.New("账号正在注销")
+
+func (c fakeCaps) ClosedReason(_ context.Context, account string) error {
+	if account == "closing" {
+		return errClosed
+	}
+	return nil
+}
+
+// 正在注销的账号不再花钱；彻底删掉以后，它花过的钱改记到「注销了的账号」名下：每月总额不变，按它的编号查不到，别人的不动；还没写进账本的那几笔一样。
+func TestClosedAccounts(t *testing.T) {
+	ctx := context.Background()
+	inner, err := OpenLedger(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := &flakyLedger{Ledger: inner}
+	ledger := WithAttribution(WithBookkeeping(broken, quietLogger), testAccountOf)
+	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.Local)
+	guard := NewGuard(ledger, Limits{Currency: "JPY", Monthly: jpy(1000)}, fixedRates{}, quietLogger)
+	guard.now = func() time.Time { return now }
+	guard.UseAccounts(testAccountOf, fakeCaps{})
+	for person, want := range map[string]error{"acct:closing": errClosed, "acct:a": nil, "主人": nil} {
+		if err := guard.AllowPaidLLM(forPerson(person)); !errors.Is(err, want) || (err == nil) != (want == nil) {
+			t.Errorf("%s：%v，应是 %v", person, err, want)
+		}
+	}
+	spend := func(person string, yen float64) {
+		_ = ledger.Record(forPerson(person), Charge{At: now, Purpose: PurposeChat, Item: "llm:x", Cost: jpy(yen)})
+	}
+	spend("acct:closing", 120)
+	spend("acct:a", 30)
+	spend("主人", 7)
+	broken.failing.Store(true)
+	spend("acct:closing", 5) // 写不进，留在内存里
+	if err := ledger.ForgetAccount(ctx, "closing"); err != nil {
+		t.Fatal(err)
+	}
+	broken.failing.Store(false)
+	since := now.Add(-time.Hour)
+	for account, want := range map[string]string{"closing": "0 JPY", "a": "30 JPY", "": "7 JPY", ClosedAccount: "125 JPY"} {
+		if err := ledger.FlushPending(ctx); err != nil {
+			t.Fatal(err)
+		}
+		totals, err := ledger.AccountTotal(ctx, account, since)
+		sum, _ := guard.inDefault(totals.Counted())
+		if err != nil || sum.Rounded()+" JPY" != want {
+			t.Errorf("%q：%s %v，应是 %s", account, sum.Rounded(), err, want)
+		}
+	}
+	whole, err := ledger.Total(ctx, since)
+	if sum, _ := guard.inDefault(whole.Counted()); err != nil || sum.Rounded() != "162" {
+		t.Errorf("总额不变：%s %v", sum.Rounded(), err)
+	}
+	if err := ledger.ForgetAccount(ctx, ""); err == nil {
+		t.Error("管理员的不能改记")
+	}
+}
+
 func forPerson(person string) context.Context {
 	return brain.WithBillingPerson(context.Background(), person)
 }

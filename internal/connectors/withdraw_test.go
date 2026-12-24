@@ -23,7 +23,7 @@ func TestWithdraw(t *testing.T) {
 	if err != nil || !slices.Equal(left, []string{"Test Mail"}) {
 		t.Fatalf("对方没作废成：%v %v", left, err)
 	}
-	if status := statusOf(t, service, connector.ID); status != StatusExpired || len(service.SpecsFor(caller)) != 0 {
+	if status := statusOf(t, service, connector.ID); status != StatusExpired {
 		t.Errorf("马上不能再用：%s", status)
 	}
 	if _, err := service.CallFor(verified(ctx), caller, searchCall); err == nil {

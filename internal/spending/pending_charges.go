@@ -54,6 +54,21 @@ func (l *pendingChargesLedger) FlushPending(ctx context.Context) error {
 	return l.flushLocked(ctx)
 }
 
+// ForgetAccount 连待补写的一起改记。
+func (l *pendingChargesLedger) ForgetAccount(ctx context.Context, account string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.Ledger.ForgetAccount(ctx, account); err != nil {
+		return err
+	}
+	for i := range l.pending {
+		if l.pending[i].Account == account {
+			l.pending[i].Account = ClosedAccount
+		}
+	}
+	return nil
+}
+
 // CheckWritable 先补写之前没写进的（补写不成就是写不进），再确认拿得到写锁。
 func (l *pendingChargesLedger) CheckWritable(ctx context.Context) error {
 	if err := l.FlushPending(ctx); err != nil {
