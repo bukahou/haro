@@ -283,3 +283,45 @@ func TestDenseReminderLeavesRoomForOthers(t *testing.T) {
 		t.Errorf("只看一天时全给：%d 次 %q %v", len(day.Entries), day.Note, err)
 	}
 }
+
+// 带着重复日程的某一次问：那一次单独删了、挪走了的，照实说没有了；还在的给那一次。一次的日程不看是哪一次。
+func TestOneOccurrence(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.Local)
+	box, events := newCalendarBoxWithService(t, now)
+	add := func(input calendar.Input) string {
+		t.Helper()
+		saved, err := events.Add(t.Context(), "主人", input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved.Event.ID
+	}
+	day := func(days int) time.Time { return now.Add(time.Hour).AddDate(0, 0, days) }
+	weekly := add(calendar.Input{Title: "看牙医", Start: day(0), End: day(0).Add(time.Hour), Rule: "FREQ=WEEKLY"})
+	once := add(calendar.Input{Title: "体检", Start: day(1), End: day(1).Add(time.Hour)})
+	date := func(days int) time.Time { return time.Date(2026, 12, 25+days, 0, 0, 0, 0, time.UTC) }
+	allDay := add(calendar.Input{Title: "倒垃圾", Start: date(0), End: date(1), AllDay: true, Rule: "FREQ=DAILY"})
+	if err := events.Delete(t.Context(), "主人", weekly, calendar.Scope{Kind: calendar.ScopeThis, At: day(7)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := events.Delete(t.Context(), "主人", allDay, calendar.Scope{Kind: calendar.ScopeThis, At: date(1)}); err != nil {
+		t.Fatal(err)
+	}
+	moved := day(14).Add(3 * time.Hour)
+	if _, err := events.Edit(t.Context(), "主人", weekly, calendar.Patch{When: &calendar.When{Start: moved}}, calendar.Scope{Kind: calendar.ScopeThis, At: day(14)}); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		id   string
+		at   time.Time
+		want string
+	}{
+		"还在的": {weekly, day(21), day(21).Format("2006-01-02T15:04")}, "删了的": {weekly, day(7), ""}, "挪走了的": {weekly, day(14), ""}, "本来就没有的": {weekly, day(3), ""},
+		"全天的": {allDay, date(2), "2026-12-27"}, "全天的、删了": {allDay, date(1), ""}, "一次的": {once, day(5), day(1).Format("2006-01-02T15:04")},
+	} {
+		out, err := box.Call(ownerTurn(), brain.ToolCall{Name: ListCalendarTool, Arguments: map[string]any{"id": c.id, "at": c.at.Format(time.RFC3339)}})
+		if gone := err != nil && strings.Contains(err.Error(), "那一次没有了"); gone != (c.want == "") || c.want != "" && !strings.Contains(out, c.want) {
+			t.Errorf("%s：%s %v", name, out, err)
+		}
+	}
+}

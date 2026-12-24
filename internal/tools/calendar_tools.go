@@ -57,11 +57,20 @@ func (in listCalendarInput) oneEvent(ctx context.Context, events Calendar) (cale
 	} else if err != nil {
 		return calendar.Occurrence{}, err
 	}
-	one := calendar.Occurrence{Event: event, Start: event.Start, End: event.End}
-	if at, err := time.Parse(time.RFC3339, in.At); err == nil {
-		one.Start, one.End = at, at.Add(event.End.Sub(event.Start))
+	at, err := time.Parse(time.RFC3339, in.At)
+	if err != nil || event.Rule == "" {
+		return calendar.Occurrence{Event: event, Start: event.Start, End: event.End}, nil
 	}
-	return one, nil
+	occurrences, err := events.OccurrencesWithin(ctx, brain.SpeakerFrom(ctx), at, at.Add(time.Second), maxCalendarEntries)
+	if err != nil {
+		return calendar.Occurrence{}, err
+	}
+	for _, occurrence := range occurrences {
+		if occurrence.Event.ID == event.ID && occurrence.Start.Equal(at) {
+			return occurrence, nil
+		}
+	}
+	return calendar.Occurrence{}, brain.NoRetry(errors.New("这条日程还在，但是那一次没有了（单独删掉了，或者改了时间）：照实告诉主人；要看改到什么时候，按时间段查"))
 }
 
 // entryOf 是交给模型的一次；字是别人写的，这一轮就算看过。
