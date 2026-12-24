@@ -244,6 +244,14 @@ func TestOldBackupsArePruned(t *testing.T) {
 			t.Errorf("应清掉：%s", backup)
 		}
 	}
+	path = filepath.Join(t.TempDir(), "y.db")
+	only := save("schema", 1, 400*day)
+	if err := pruneBackups(path, "schema", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(only); err != nil {
+		t.Errorf("没有更新的，唯一的一份留着：%v", err)
+	}
 }
 
 // 系统时间比上次写库晚很多天（多半是时间不对）：打开时不清备份；时间正常时照清。

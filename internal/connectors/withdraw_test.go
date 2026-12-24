@@ -308,16 +308,19 @@ func TestNoRevocationWhileConnecting(t *testing.T) {
 	}
 
 	// 去了没同意：过了期限就照样作废
-	withdrawn(t, service, caller)
 	fake.set(func() { fake.onExchange = nil })
 	fake.down(true)
+	withdrawn(t, service, caller)
 	if _, err := service.Authorize(t.Context(), caller, connector.ID, ClientWeb); err != nil {
 		t.Fatal(err)
 	}
 	fake.down(false)
-	now = now.Add(flowLifetime + time.Second)
-	retry(t, service)
-	if pending(t, service, caller) != 0 {
+	now = now.Add(flowLifetime - time.Second)
+	if retry(t, service); pending(t, service, caller) == 0 {
+		t.Error("还没到期限，主人可能正在同意")
+	}
+	now = now.Add(2 * time.Second)
+	if retry(t, service); pending(t, service, caller) != 0 {
 		t.Error("没同意完、过了期限的不挡")
 	}
 }
