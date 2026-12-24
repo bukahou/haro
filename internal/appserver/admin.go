@@ -38,7 +38,7 @@ func (s *Server) accountSummary(ctx context.Context, account accounts.Account) (
 		return appapi.AccountSummary{}, err
 	}
 	row := appapi.AccountSummary{AccountId: account.ID, DisplayName: account.DisplayName, Role: appapi.Role(account.Role),
-		Status: appapi.AccountStatus(account.Status), JoinedVia: appapi.JoinedVia(account.JoinedVia),
+		Status: appapi.AccountStatus(account.Status), JoinedVia: appapi.JoinedVia(account.JoinedVia), ClosedByOwner: new(account.ClosedByOwner),
 		SpentThisMonth: s.moneyTotal(ctx, spent), Cap: optionalMoney(limit)}
 	byDefault := limit.Micros > 0 && account.MonthlyCap.Micros <= 0
 	row.CapIsDefault = &byDefault

@@ -11,6 +11,7 @@ import (
 	"github.com/bukahou/haro/internal/backstory"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/conversationstore"
+	"github.com/bukahou/haro/internal/dataexport"
 	"github.com/bukahou/haro/internal/endpoint"
 	"github.com/bukahou/haro/internal/realtimeproto"
 	"github.com/bukahou/haro/internal/spending"
@@ -74,6 +75,17 @@ func (e conversationEraser) ErasePerson(ctx context.Context, person string) erro
 		}
 	}
 	return nil
+}
+
+// exportEraser 删掉一个账号的导出（注销时已经删过一次）。
+type exportEraser struct{ exports *dataexport.Service }
+
+func (e exportEraser) ErasePerson(ctx context.Context, person string) error {
+	account, owner, ok := accounts.ParsePerson(person)
+	if !ok || !owner {
+		return nil
+	}
+	return e.exports.Discard(ctx, account)
 }
 
 // spendingEraser 把一个账号的花费改记到「注销了的账号」名下：金额留着，每月总额对得上。

@@ -58,6 +58,11 @@ func (s *Store) imageIDs(ctx context.Context) ([]string, error) {
 		UNION SELECT attachment_id FROM removed_images`)
 }
 
+func (s *Store) personImageIDs(ctx context.Context, person string) ([]string, error) {
+	return sqliteschema.Strings(ctx, s.db, `SELECT i.attachment_id FROM receipt_images i JOIN receipts r ON r.id = i.receipt_id WHERE r.person = ?1
+		UNION SELECT i.attachment_id FROM expense_images i JOIN expenses e ON e.id = i.expense_id WHERE e.person = ?1`, person)
+}
+
 // replace 把一笔的图整组换成 images（按顺序；空 = 都去掉）。
 func (t imageTable) replace(ctx context.Context, db sqliteschema.Querier, id string, images []string) error {
 	if _, err := db.ExecContext(ctx, t.clear, id); err != nil {

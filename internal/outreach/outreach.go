@@ -29,6 +29,8 @@ const (
 	KindBriefing Kind = "briefing" // 早晚的简报（internal/briefing）
 	KindWatch    Kind = "watch"    // 盯着的有变化、停下来了（internal/watches）
 	KindLedger   Kind = "ledger"   // 记账：花多了、上月小结、小票快到期……（internal/ledgercare）
+	// KindExport：他要的数据导出做好了、没做成（internal/dataexport）。总是只放 App（交来时就定了 RouteApp），不在 kindRules 里：设置里没有这一类
+	KindExport Kind = "export"
 )
 
 // Route 是走哪条路。
@@ -90,10 +92,11 @@ const (
 	// ScreenExpenseSummary 的编号是哪个月，说的只有一个分类时后面接上「/」和分类的键（ExpenseSummaryTarget）
 	ScreenExpenseSummary = "expense_summary"
 	ScreenFixedCosts     = "fixed_costs" // 固定支出那一页
+	ScreenDataExport     = "data_export" // 导出全部数据那一页
 )
 
 // Screens 是全部（顺序和契约一样）。
-var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask, ScreenBriefing, ScreenReceipts, ScreenWatch, ScreenExpenseSummary, ScreenFixedCosts}
+var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask, ScreenBriefing, ScreenReceipts, ScreenWatch, ScreenExpenseSummary, ScreenFixedCosts, ScreenDataExport}
 
 // 编号：同一次找他总是同一个，由「是什么、哪一次」算出来，不另外发号 —— 再说一遍、重启以后再来一次都对得上，主对话里不会多出一轮。
 
@@ -112,6 +115,11 @@ func TodoMessage(at time.Time) *brain.Outreach {
 func ResearchMessage(taskID int64) *brain.Outreach {
 	id := strconv.FormatInt(taskID, 10)
 	return &brain.Outreach{ID: "research-" + id, Kind: string(KindResearch), Target: brain.OutreachTarget{Screen: ScreenResearchTask, ID: id}}
+}
+
+// ExportMessage 是一份数据导出有了结果。
+func ExportMessage(exportID string) *brain.Outreach {
+	return &brain.Outreach{ID: "export-" + exportID, Kind: string(KindExport), Target: brain.OutreachTarget{Screen: ScreenDataExport}}
 }
 
 // ExpenseSummaryTarget 从 ScreenExpenseSummary 的编号里取出是哪个月（YYYY-MM）、哪个分类（空 = 不止一个、总数）。

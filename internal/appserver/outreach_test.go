@@ -234,7 +234,7 @@ func TestOutreachValuesMatchTheContract(t *testing.T) {
 	sections := spec.Components.Schemas["BriefingSection"].Value.Properties["kind"].Value
 	for name, c := range map[string][2]string{
 		"answer":  {mustJSON(spec.Components.Schemas["OutreachAnswer"].Value.Extensions["x-extensible-enum"]), mustJSON(outreachAnswers)},
-		"kind":    {mustJSON(spec.Components.Schemas["OutreachKind"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Kinds())},
+		"kind":    {mustJSON(spec.Components.Schemas["OutreachKind"].Value.Extensions["x-extensible-enum"]), mustJSON(append(outreach.Kinds(), outreach.KindExport))}, // 导出总是只放 App，设置里没有
 		"route":   {mustJSON(spec.Components.Schemas["OutreachRoute"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Routes)},
 		"section": {mustJSON(sections.Extensions["x-extensible-enum"]), mustJSON(briefing.SectionKinds)},
 		"screen":  {mustJSON(screens.Extensions["x-extensible-enum"]), mustJSON(outreach.Screens)},

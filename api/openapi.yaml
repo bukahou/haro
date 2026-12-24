@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.39.0
+  version: 0.40.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -227,6 +227,146 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/v1/me/export:
+    get:
+      tags: [me]
+      operationId: getDataExport
+      summary: 导出全部数据那一页（0.40.0）：里面有什么、没有什么，最近的那一份做到哪了
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这一页；在做的时候隔几秒再取一次
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataExportPage'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [me]
+      operationId: startDataExport
+      summary: 做一份导出（0.40.0）：马上回，在后台做；做好了、没做成都进「haro 找你」。原来做好的那份删掉
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '202':
+          description: 开始做了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataExport'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 现在做不了：正在做、正在做别人的、存东西的地方不够；`detail` 直接显示
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      tags: [me]
+      operationId: discardDataExport
+      summary: 不要了（0.40.0）：在做的停下，做好的删掉；没有时也回 204
+      responses:
+        '204':
+          description: 没有了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/me/export/file:
+    get:
+      tags: [me]
+      operationId: getDataExportFile
+      summary: 下载做好的那一份（0.40.0）：zip，要带令牌（没有不用登录就能打开的链接）；收 Range，断了能接着下
+      responses:
+        '200':
+          description: 整份；文件名在 `Content-Disposition`
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: 接着下的那一段
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/me/closing:
+    get:
+      tags: [me]
+      operationId: getAccountClosing
+      summary: 注销账号那一页（0.40.0）：还没注销时是会怎样、要输什么确认；正在注销时是哪天彻底删、撤销以后哪些回得来
+      x-allowed-while-closing: true
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 这一页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountClosing'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [me]
+      operationId: closeAccount
+      summary: |
+        注销自己的账号（0.40.0）：全部设备马上退出登录（这一台也是，回答里的是最后一次）、终端解绑、外部服务的授权作废。
+        30 天内用原来的方式登录回来能撤销，之后彻底删
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountCloseConfirm'
+      responses:
+        '200':
+          description: 注销了；这个令牌已经不能用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountClosing'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 不能注销（管理员的账号）、已经在注销；`detail` 直接显示
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    delete:
+      tags: [me]
+      operationId: undoAccountClosing
+      summary: 撤销注销（0.40.0）：账号接着用
+      x-allowed-while-closing: true
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 撤销了；写着哪些要重新来
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountClosing'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 没在注销；`detail` 直接显示
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/me/overview:
     get:
       tags: [me]
@@ -4497,7 +4637,7 @@ components:
         稳定的错误码（App 按它判断，不看文字）。not_implemented = 这个接口契约里有、服务端还没做（HTTP 501；分批上线时出现）；
         feature_unavailable = 这一块的库打不开，服务端关掉了它，别的照常（HTTP 503；要管理员在服务端还原，重试没有用。现在关掉了哪几块见 Overview.unavailable）；
         hard_budget_reached = 难题这个月到它自己的上限了；monthly_budget_reached = 这个月的总花费到上限了；hard_unavailable = 难题现在用不了
-        （这三个 0.31.0 加的，HTTP 409；照样显示 `detail`）。以后可能加新的值，不认识的照样显示 `detail`（0.32.0 起写成开放的清单，传的内容没变）
+        （这三个 0.31.0 加的，HTTP 409；照样显示 `detail`）；account_closing = 这个账号正在注销（0.40.0，HTTP 403）：去 getAccountClosing 那一页，没撤销之前别的接口都不能用。以后可能加新的值，不认识的照样显示 `detail`（0.32.0 起写成开放的清单，传的内容没变）
       x-extensible-enum:
         - unauthorized
         - token_expired
@@ -4521,6 +4661,7 @@ components:
         - hard_budget_reached
         - monthly_budget_reached
         - hard_unavailable
+        - account_closing
         - internal
     OidcError:
       type: string
@@ -5983,6 +6124,9 @@ components:
       description: 服务端开了哪些可选的功能（没开的功能，App 不显示入口）
       required: [connectors]
       properties:
+        data_export:
+          type: boolean
+          description: 能导出全部数据（0.40.0）；没有或 false 时不显示入口
         connectors:
           type: boolean
           description: 连接器（服务端设了加密授权用的密钥才开；开着但库打不开时照样是 true，接口回 503 feature_unavailable）
@@ -6690,8 +6834,8 @@ components:
       description: |
         为什么找你：reminder = 自己定的提醒、日程带的提醒；todo = 要办的到期没办；research = 后台调查查完了（没查成的也算）；
         briefing = 早晚的简报（0.34.0）；watch = 盯着的有变化、不盯了（0.35.0）；
-        ledger = 记账：花多了、每月总额、上月小结、小票快到期、像是固定支出的规律（0.36.0）。以后会加，不认识的照 `kind_label` 显示
-      x-extensible-enum: [reminder, todo, research, briefing, watch, ledger]
+        ledger = 记账：花多了、每月总额、上月小结、小票快到期、像是固定支出的规律（0.36.0）；export = 要的数据导出做好了、没做成（0.40.0，总是只放 App，设置里没有这一类）。以后会加，不认识的照 `kind_label` 显示
+      x-extensible-enum: [reminder, todo, research, briefing, watch, ledger, export]
     OutreachRoute:
       type: string
       description: 走哪条路：speak = 家里的终端说出来；chime = 终端响一声；app = 家里不出声，只放在 App。三条路在主对话里都留一条。以后可能加，不认识的照 `label` 显示
@@ -6707,8 +6851,8 @@ components:
             calendar_event = 哪条日程（event_id；提醒也是日程）；todos = 要办的那一页（说的只有一件时有 todo_id）；research_task = 哪个调查（research_task_id）；
             briefing = 简报（briefing_edition，getBriefing）；receipts = 等核对的小票（后两种 0.34.0）；
             watch = 盯着的哪一件（watch_id，getWatch，0.35.0；可能已经删了）；
-            expense_summary = 记账的统计（expense_month 哪个月，说的只有一个分类时有 expense_category）；fixed_costs = 固定支出那一页（后两种 0.36.0）
-          x-extensible-enum: [calendar_event, todos, research_task, briefing, receipts, watch, expense_summary, fixed_costs]
+            expense_summary = 记账的统计（expense_month 哪个月，说的只有一个分类时有 expense_category）；fixed_costs = 固定支出那一页（后两种 0.36.0）；data_export = 导出全部数据那一页（0.40.0）
+          x-extensible-enum: [calendar_event, todos, research_task, briefing, receipts, watch, expense_summary, fixed_costs, data_export]
         event_id:
           type: string
           nullable: true
@@ -8136,6 +8280,121 @@ components:
           description: 现在用不了、没列出来的几块（和 Overview.unavailable 同一个清单）；平常是空的
           items:
             $ref: '#/components/schemas/UnavailableFeature'
+    NoteSection:
+      type: object
+      description: 写好的一段：标题和几条，直接显示
+      required: [title, items]
+      properties:
+        title:
+          type: string
+        items:
+          type: array
+          items:
+            type: string
+    DataExportPage:
+      type: object
+      required: [sections, keep_note, can_start, blocked_note, export]
+      properties:
+        sections:
+          type: array
+          description: 里面有什么、没有导出什么
+          items:
+            $ref: '#/components/schemas/NoteSection'
+        keep_note:
+          type: string
+          description: 写好的一句：做好以后留多久、只有本人能下载
+        can_start:
+          type: boolean
+          description: 现在能不能再做一份
+        blocked_note:
+          type: string
+          nullable: true
+          description: 现在不能做时写好的一句（正在做、正在做别人的）；能做是 null
+        export:
+          nullable: true
+          description: 最近的那一份；没做过、不要了的是 null
+          allOf:
+            - $ref: '#/components/schemas/DataExport'
+    DataExport:
+      type: object
+      required: [export_id, state, label, note, created_at, expires_at, bytes, refresh_after_seconds]
+      properties:
+        export_id:
+          type: string
+        state:
+          type: string
+          description: running 在做；ready 做好了，能下载；failed 没做成；expired 满期限删掉了
+          x-extensible-enum: [running, ready, failed, expired]
+        label:
+          type: string
+          description: 写好的（「正在做」「做好了，12.3 MB」），直接显示
+        note:
+          type: string
+          nullable: true
+          description: 写好的一句：做到哪了、什么时候删、为什么没做成
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 什么时候删；没做好的是 null
+        bytes:
+          type: integer
+          format: int64
+          nullable: true
+          description: 多大；没做好的是 null
+        refresh_after_seconds:
+          type: integer
+          nullable: true
+          description: 在做的时候隔几秒再取一次；别的是 null
+    AccountCloseConfirm:
+      type: object
+      required: [display_name]
+      properties:
+        display_name:
+          type: string
+          maxLength: 200
+          description: 再输一次显示名称（`AccountClosing.confirm_name`）
+    AccountClosing:
+      type: object
+      required: [state, title, sections, problems, can_close, blocked_note, confirm_name, can_undo, due_at]
+      properties:
+        state:
+          type: string
+          description: open 没在注销；closing 正在注销（别的接口都回 403 account_closing）
+          x-extensible-enum: [open, closing]
+        title:
+          type: string
+          description: 写好的（「正在注销，1月23日彻底删除」）
+        sections:
+          type: array
+          description: 会怎样、撤销以后哪些回得来、哪些要重新来
+          items:
+            $ref: '#/components/schemas/NoteSection'
+        problems:
+          type: array
+          description: 没做成的（「谷歌邮箱：对方还没作废授权，会接着试」），一条一句；没有是空的
+          items:
+            type: string
+        can_close:
+          type: boolean
+        blocked_note:
+          type: string
+          nullable: true
+          description: 不能注销时为什么（管理员的账号）；能的是 null
+        confirm_name:
+          type: string
+          nullable: true
+          description: 注销要输的名字（显示名称）；正在注销的是 null
+        can_undo:
+          type: boolean
+        due_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 哪天彻底删；没在注销的是 null
     UploadedFile:
       type: object
       description: 刚传好的一份文件（0.39.0）；还没发给模型
@@ -9981,6 +10240,9 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/Role'
+        closed_by_owner:
+          type: boolean
+          description: 他自己注销的（0.40.0）：管理员恢复不了，只有他自己能撤销
         status:
           $ref: '#/components/schemas/AccountStatus'
         joined_via:

@@ -25,6 +25,8 @@ output-options:
     # 文件的上传、取回同上
     - uploadFile
     - getFile
+    # 导出的那一份是大文件、收 Range，手写挂载
+    - getDataExportFile
     # 小票的上传、加一张图、原图的取回同上
     - uploadReceipt
     - getReceiptImage

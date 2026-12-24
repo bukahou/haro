@@ -45,6 +45,18 @@ func (s *SQLiteStore) AttachmentIDs(ctx context.Context) ([]string, error) {
 	return sqliteschema.Strings(ctx, s.db, `SELECT id FROM attachments UNION SELECT id FROM purged_images`)
 }
 
+// PersonSize 是导出这个人的对话大约多大：没删的对话里的图片、文件的编号，和说过的字一共多少字节。
+func (s *SQLiteStore) PersonSize(ctx context.Context, person string) (attachments []string, textBytes int64, err error) {
+	const kept = `NOT EXISTS (SELECT 1 FROM threads t WHERE t.person = x.person AND t.thread = x.thread AND t.deleted_at IS NOT NULL)`
+	if attachments, err = sqliteschema.Strings(ctx, s.db, `SELECT id FROM attachments x WHERE person = ? AND `+kept, person); err != nil {
+		return nil, 0, fmt.Errorf("读附件: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(LENGTH(CAST(messages AS BLOB))), 0) FROM transcript x WHERE person = ? AND `+kept, person).Scan(&textBytes); err != nil {
+		return nil, 0, fmt.Errorf("数对话多大: %w", err)
+	}
+	return attachments, textBytes, nil
+}
+
 // AttachmentOf 是这个人的一张图片、一份文件。
 func (s *SQLiteStore) AttachmentOf(ctx context.Context, person, id string) (Attachment, error) {
 	attachment := Attachment{ID: id, Person: person}

@@ -12,10 +12,11 @@ type loginGate struct {
 	server  *Server
 	routes  *http.ServeMux  // 契约里的每个接口
 	secured map[string]bool // 要登录的（按路由的写法）
+	closing map[string]bool // 正在注销的账号也能用的（契约里标了 x-allowed-while-closing）
 }
 
 func newLoginGate(spec *openapi3.T, server *Server) loginGate {
-	gate := loginGate{server: server, routes: http.NewServeMux(), secured: map[string]bool{}}
+	gate := loginGate{server: server, routes: http.NewServeMux(), secured: map[string]bool{}, closing: map[string]bool{}}
 	for path, item := range spec.Paths.Map() {
 		for method, operation := range item.Operations() {
 			pattern := method + " " + path
@@ -25,6 +26,7 @@ func newLoginGate(spec *openapi3.T, server *Server) loginGate {
 				requirements = operation.Security
 			}
 			gate.secured[pattern] = len(*requirements) > 0
+			gate.closing[pattern], _ = operation.Extensions["x-allowed-while-closing"].(bool)
 		}
 	}
 	return gate
@@ -35,7 +37,7 @@ func newLoginGate(spec *openapi3.T, server *Server) loginGate {
 func (g loginGate) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pattern := g.routes.Handler(r); g.secured[pattern] {
-			account, ok := g.server.bearerAccount(w, r)
+			account, ok := g.server.bearerOf(w, r, g.closing[pattern])
 			if !ok {
 				return
 			}

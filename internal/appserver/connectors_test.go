@@ -62,6 +62,10 @@ func (f *fakeConnectors) SetTools(_ context.Context, _, _ string, changes map[st
 	return connectors.Connector{ID: "c1", Status: connectors.StatusConnected, CreatedAt: time.Unix(1, 0).UTC()}, nil
 }
 
+func (f *fakeConnectors) Unrevoked(context.Context, string) ([]connectors.Connector, error) {
+	return nil, nil
+}
+
 func (f *fakeConnectors) Remove(context.Context, string, string) error { return connectors.ErrNotFound }
 
 func (f *fakeConnectors) FinishAuthorization(context.Context, url.Values) connectors.Outcome {

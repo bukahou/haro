@@ -145,6 +145,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		}
 		reportOrphanImages(ctx, images, deps.conversations, kit.expenses, slices.Contains(kit.closed, appapi.UnavailableFeatureExpenses), logger)
 	}
+	var talking *chat.Service
 	if deps.conversations != nil { // 打字对话要对话库（线程、完整记录）
 		chatOptions := chat.Options{Store: deps.conversations, Sessions: assembled.textSessions(logger), Tiers: deps.hard, Retention: deps.removed, Logger: logger}
 		if assembled.backstory != nil {
@@ -179,9 +180,18 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		if images != nil {
 			shutdown.background("清没发出去的图片", func() { heldFor(ctx, deps.cleanupHold, func() { conversations.RunUnsentCleanup(ctx) }) })
 		}
-		options.Chat = conversations
+		options.Chat, talking = conversations, conversations
 	}
+	exports, err := openExports(ctx, settings, deps, kit, images, logger, shutdown)
+	if err != nil {
+		return nil, err
+	}
+	options.Closing = newCloser(ctx, store, closingParts{chat: talking, kit: kit, imports: assembled.imports, exports: exports, online: online}, logger, shutdown)
 	personData := kit.personData
+	if exports != nil {
+		options.Exports = exports
+		personData = append(personData, accounts.NamedData{Name: dataExports, Data: exportEraser{exports}})
+	}
 	if remembered, ok := assembled.options.PersonaState.(*persona.FileState); ok {
 		personData = append(personData, accounts.NamedData{Name: dataPersona, Data: remembered})
 	}

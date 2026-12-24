@@ -90,13 +90,18 @@ func languageFrom(ctx context.Context) string {
 // bearerAccount 是手写挂载、要登录的接口（打字的流）验令牌：和契约里要登录的接口同一套（Authenticate、错误码），
 // 不行时已经回好了 401 / 500。
 func (s *Server) bearerAccount(w http.ResponseWriter, r *http.Request) (accounts.Account, bool) {
+	return s.bearerOf(w, r, false)
+}
+
+// bearerOf 同 bearerAccount；evenClosing 时正在注销的账号也行。
+func (s *Server) bearerOf(w http.ResponseWriter, r *http.Request, evenClosing bool) (accounts.Account, bool) {
 	token, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !found || strings.TrimSpace(token) == "" {
 		s.writeProblem(w, r, http.StatusUnauthorized, appapi.ErrorCodeUnauthorized, nil)
 		return accounts.Account{}, false
 	}
 	account, err := s.accounts.Authenticate(r.Context(), strings.TrimSpace(token))
-	if err != nil {
+	if err != nil && !(evenClosing && errors.Is(err, accounts.ErrClosing)) {
 		status, code := accountProblem(err)
 		if status == http.StatusInternalServerError {
 			s.logger.Error("验令牌出错", "err", err)

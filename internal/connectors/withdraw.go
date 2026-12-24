@@ -40,13 +40,13 @@ func (s *Service) Withdraw(ctx context.Context, person string) (unrevoked []stri
 	return s.revokeWithdrawn(ctx, person)
 }
 
-// Unrevoked 是 person 收回了、对方还没作废的几个叫什么。
-func (s *Service) Unrevoked(ctx context.Context, person string) (names []string, err error) {
+// Unrevoked 是 person 收回了、对方还没作废的几个（只有编号、是哪种服务、叫什么）。
+func (s *Service) Unrevoked(ctx context.Context, person string) (list []Connector, err error) {
 	grants, err := s.store.withdrawn(ctx, person)
 	for _, grant := range grants {
-		names = append(names, grant.connector.Title())
+		list = append(list, grant.connector)
 	}
-	return names, err
+	return list, err
 }
 
 // RetryWithdrawn 再请一次对方作废（全部人的）。

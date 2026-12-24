@@ -310,8 +310,10 @@ type ServerSettings struct {
 
 	// App 的接口（/api/v1/...，契约 api/openapi.yaml）：设了 HARO_APP_PUBLIC_URL 才开。登录经 haro 后端代理 akasha（OIDC，机密客户端），
 	// App 不直接调 akasha。下面的地址、凭证都跟部署有关，没有默认值；凭证只来自环境变量（K8s Secret）
-	AppPublicURL   string `env:"HARO_APP_PUBLIC_URL"`  // 公网上 App 连的根地址（例如 https://haro.example.com），登录回调 = 它 + /api/v1/auth/oidc/callback
-	AccountsDB     string `env:"HARO_ACCOUNTS_DB"`     // 账号库（SQLite 文件）
+	AppPublicURL string `env:"HARO_APP_PUBLIC_URL"` // 公网上 App 连的根地址（例如 https://haro.example.com），登录回调 = 它 + /api/v1/auth/oidc/callback
+	AccountsDB   string `env:"HARO_ACCOUNTS_DB"`    // 账号库（SQLite 文件）
+	// ExportsDir 是「导出全部数据」做好的压缩包放在哪（数据盘上单独的一个目录，留 24 小时）；空 = 不开导出
+	ExportsDir     string `env:"HARO_EXPORTS_DIR"`
 	AttachmentsDir string `env:"HARO_ATTACHMENTS_DIR"` // App 里发的图片、小票的原图存在哪（目录）；空 = 不收图片
 	ExpensesDB     string `env:"HARO_EXPENSES_DB"`     // 记账（主人自己的账目、小票）：SQLite 文件路径；空 = 没有记账。要 HARO_ATTACHMENTS_DIR 存小票的原图
 	// 删掉的东西留多少天再彻底删（这期间能找回）：哪一类:几天，几类用逗号隔开。现在只有账目（expense）会彻底删，连原图；别的类别（日程、记忆、要办的……）一直留着，写了也不认
