@@ -60,7 +60,7 @@ func TestFilesOverHTTP(t *testing.T) {
 		t.Errorf("%v", table)
 	}
 	for name, body := range map[string]string{"最多 100 页": string(pdfsample.Pages(101, 0)), "Word、Excel 先存成": "PK\x03\x04word", "打不开": "%PDF-1.7 坏的", "这份文件是空的": " "} {
-		if bad := upload(conversation, "x.pdf", body, 400); !strings.Contains(fmt.Sprint(bad["detail"]), name) {
+		if bad := upload(conversation, "x.pdf", body, 400); !strings.Contains(fmt.Sprint(bad["detail"]), name) || strings.HasPrefix(fmt.Sprint(bad["detail"]), "请求的内容不对") {
 			t.Errorf("%s：%v", name, bad)
 		}
 	}

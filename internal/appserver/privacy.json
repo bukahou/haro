@@ -35,7 +35,7 @@
           "key": "conversations",
           "heading": "对话与记忆",
           "paragraphs": [
-            "你和 haro 的对话——说的话、打的字、上传的图片和文件、haro 的回答——保存在运营者的服务器上，你可以在 App 和网页里查看、删除。上传的照片自带的信息，haro 只读方向和拍摄时间，不读也不保存拍摄地点。选了又没发出去的图片、文件，满一天自动删除。",
+            "你和 haro 的对话——说的话、打的字、上传的图片和文件、haro 的回答——保存在运营者的服务器上，你可以在 App 和网页里查看、删除。上传的照片自带的信息，haro 只读方向和拍摄时间，不读也不保存拍摄地点。文件不做这样的处理：里面自带的信息（例如 PDF 的作者）跟着文件一起保存，也一起交给云端模型。选了又没发出去的图片、文件，满一天自动删除。",
             "聊天时，haro 会把以后用得上的事自己记下来：闲下来以后把对话里值得记住的整理成几条背景，你顺口说到的、你让它记住的记进记忆。记了什么都在 App 和网页的「haro 记得的」那一页，可以查看、修改、去掉。你让它做的「后台调查」也会保存结果。这些用来让以后的回答更贴近你。",
             "你可以关掉「haro 自己记」：关了以后它不再自己记，你让它记住的照样记，已经记下的照样用。你也可以说「刚才那段别记」，或者在对话里点那一轮不要记。",
             "整理背景、给记着的事分组、快放不下时把说同一件事的合起来，都会把对话里的话或者记着的事交给云端模型。",
@@ -170,7 +170,7 @@
           "key": "conversations",
           "heading": "会話と記憶",
           "paragraphs": [
-            "あなたと haro の会話（話した内容、入力した文字、アップロードした画像とファイル、haro の応答）は運営者のサーバーに保存され、アプリやウェブ版で確認・削除できます。アップロードした写真に含まれる情報のうち、haro が読み取るのは向きと撮影日時だけで、撮影場所は読み取らず、保存もしません。選んだまま送らなかった画像やファイルは、1 日たつと自動的に削除されます。",
+            "あなたと haro の会話（話した内容、入力した文字、アップロードした画像とファイル、haro の応答）は運営者のサーバーに保存され、アプリやウェブ版で確認・削除できます。アップロードした写真に含まれる情報のうち、haro が読み取るのは向きと撮影日時だけで、撮影場所は読み取らず、保存もしません。ファイルにはこの処理をしません。ファイルに含まれる情報（PDF の作成者など）は、ファイルと一緒に保存し、クラウドのモデルにも一緒に送ります。選んだまま送らなかった画像やファイルは、1 日たつと自動的に削除されます。",
             "会話の中で、haro は後で役に立ちそうなことを自分で記録します。空いている時間に、会話の中で覚えておく価値のあることをいくつかの「背景」にまとめ、あなたが何気なく話したことや、覚えるよう頼んだことは「記憶」に入れます。記録した内容はすべてアプリとウェブ版の「haro が覚えていること」のページで確認・変更・削除できます。頼んだ「バックグラウンド調査」の結果も保存します。これらは今後の応答をあなたに合ったものにするために使います。",
             "「haro が自分で記録」はオフにできます。オフにすると haro は自分では記録しなくなりますが、覚えるよう頼んだことは記録し、すでに記録したものはそのまま使います。「今の話は記録しないで」と言うか、会話の中でその部分を記録しないよう選ぶこともできます。",
             "背景をまとめるとき、記録を分類するとき、入りきらなくなりそうで同じことの記録をまとめるときは、会話の内容や記録した内容をクラウドのモデルに渡します。",
@@ -305,7 +305,7 @@
           "key": "conversations",
           "heading": "Conversations and memory",
           "paragraphs": [
-            "Your conversations with haro—what you say or type, images and files you upload, and haro's answers—are stored on the operator's server. You can view and delete them in the app and on the web. Of the information embedded in a photo you upload, haro reads only its orientation and the time it was taken; it does not read or keep where it was taken. Images and files you pick but never send are deleted automatically after one day.",
+            "Your conversations with haro—what you say or type, images and files you upload, and haro's answers—are stored on the operator's server. You can view and delete them in the app and on the web. Of the information embedded in a photo you upload, haro reads only its orientation and the time it was taken; it does not read or keep where it was taken. Files are not processed this way: information embedded in them (such as a PDF's author) is kept with the file and sent to the cloud model along with it. Images and files you pick but never send are deleted automatically after one day.",
             "As you talk, haro notes things that will be useful later. When idle, it turns what is worth remembering in your conversations into a few “background” items; things you mention in passing and things you ask it to remember go into “memories”. Everything it has noted is on the “What haro remembers” page in the app and on the web, where you can view, change or remove it. Results of “background research” you request are kept too. These help haro answer in a way that fits you.",
             "You can turn off “haro notes things itself”. haro then stops noting things by itself; it still remembers what you ask it to, and keeps using what it has already noted. You can also say “don't remember what I just said”, or mark a turn in a conversation as not to be remembered.",
             "To prepare the background, sort what it remembers into groups, and combine notes about the same thing when space runs short, haro sends what was said in your conversations, or what it remembers, to the cloud model.",
