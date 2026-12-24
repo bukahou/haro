@@ -1,7 +1,6 @@
 package appserver
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -30,31 +29,29 @@ func TestRateLimitSources(t *testing.T) {
 	}
 }
 
-// 记着的来源有上限：满了丢最久没来的，刚来过的还在（额度不会因此重新算）。
-func TestRateLimiterKeepsABoundedTable(t *testing.T) {
+// 登录、刷新用严的一档，用完是 429、写明过几秒再来；别的来源、别的接口不受影响。
+func TestRateLimitTiers(t *testing.T) {
 	limiter := newRateLimiter(t.Context())
-	used := 0
-	handler := limiter.wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { used++ }), &Server{texts: mustTexts(t)})
-	refresh := func(ip string) int {
-		request := httptest.NewRequest("POST", PathPrefix+"auth/refresh", nil)
+	handler := limiter.wrap(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), &Server{texts: mustTexts(t)})
+	send := func(path, ip string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest("POST", PathPrefix+path, nil)
 		request.Header.Set("CF-Connecting-IP", ip)
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, request)
-		return recorder.Code
+		return recorder
 	}
-	for refresh("203.0.113.7") == http.StatusOK { // 用完这个来源的额度
+	passed := 0
+	for send("auth/refresh", "203.0.113.7").Code == http.StatusOK {
+		passed++
 	}
-	for i := range limiterMaxKeys + 200 {
-		refresh(fmt.Sprintf("2001:db8:%x:%x::1", i>>16, i&0xffff))
-		if i%1000 == 0 {
-			refresh("203.0.113.7") // 一直在来
-		}
+	if passed != strictPerMinute/2 {
+		t.Errorf("一下子放过了 %d 次", passed)
 	}
-	if len(limiter.entries) > limiterMaxKeys {
-		t.Errorf("记着 %d 个来源，上限是 %d", len(limiter.entries), limiterMaxKeys)
+	if refused := send("auth/refresh", "203.0.113.7"); refused.Code != http.StatusTooManyRequests || refused.Header().Get("Retry-After") != "6" {
+		t.Errorf("%d %q", refused.Code, refused.Header().Get("Retry-After"))
 	}
-	if status := refresh("203.0.113.7"); status != http.StatusTooManyRequests {
-		t.Errorf("一直在来的来源被挤掉、额度重新算了：%d", status)
+	if send("auth/refresh", "203.0.113.8").Code != http.StatusOK || send("me", "203.0.113.7").Code != http.StatusOK {
+		t.Error("别的来源、别的接口不受影响")
 	}
 }
 
