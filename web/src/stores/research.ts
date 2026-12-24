@@ -3,14 +3,14 @@
 // 后台调查：对话里的卡片和「调查」那一页看的是同一份。查到哪一步、能不能取消、能不能补条件、换不换得了查法都是服务端给的，这里只存最近一次读到的。
 import { create } from "zustand";
 
-import { addResearchCondition, cancelResearchTask, changeResearchDepth, getResearchTask } from "@/api/generated/memory/memory";
+import { addResearchCondition, cancelResearchTask, changeResearchDepth, getResearchTask, researchAgain } from "@/api/generated/memory/memory";
 import type { ResearchDepth, ResearchTask } from "@/api/generated/model";
 import { problemMessage, problemOf } from "@/api/problem";
 import { without } from "@/lib/without";
 
 import { nextRead, type StepTrouble } from "./changes";
 
-export type ResearchStep = "cancel" | "condition" | "depth";
+export type ResearchStep = "cancel" | "condition" | "depth" | "again";
 
 // 点了没顺利做完：点的是哪一步、怎么了；done 看重新读到的样子，判断其实做成了没有
 interface ResearchTrouble {
@@ -29,6 +29,7 @@ interface ResearchState {
   cancel: (taskId: number) => Promise<boolean>;
   addCondition: (taskId: number, text: string) => Promise<boolean>;
   changeDepth: (taskId: number, to: ResearchDepth) => Promise<boolean>; // 换成仔细查 / 普通的查，查到的都留着
+  again: (taskId: number) => Promise<number | null>; // 再查一次：交回新的那一个；没派成是 null
 }
 
 // 还在查的没写多久再读（以前的服务端、刚派出去的）、这一次没读到：隔这么久
@@ -96,6 +97,21 @@ export const useResearch = create<ResearchState>((set, get) => {
     },
 
     changeDepth: (taskId, to) => act(taskId, "depth", () => changeResearchDepth(taskId, { depth: to }), (task) => task.depth === to),
+
+    again: async (taskId) => {
+      const key = String(taskId);
+      const latest = () => get().tasks[key]?.task.next_task_id ?? null;
+      const before = latest();
+      let created: number | null = null;
+      const request = async () => {
+        const task = await researchAgain(taskId);
+        created = task.task_id;
+        return task;
+      };
+      if (!(await act(taskId, "again", request, (task) => (task.next_task_id ?? null) !== before))) return null;
+      if (created !== null) void get().read(taskId); // 旧的那一个也写着后来又查过了
+      return created ?? latest();
+    },
   };
 });
 

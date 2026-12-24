@@ -12,7 +12,7 @@ Object.assign(globalThis, { document: page });
 const { createElement } = await import("react");
 const { render, wordsOf } = await import("../testing/render.ts");
 const { useResearch, watchResearch } = await import("./research.ts");
-const { ResearchActions, ResearchConditions, ResearchProgress } = await import("@/components/me/ResearchParts");
+const { ResearchActions, ResearchComparison, ResearchConditions, ResearchProgress } = await import("@/components/me/ResearchParts");
 after(() => browser.close());
 
 const offered = { available: true, reason: null };
@@ -205,7 +205,7 @@ test("换成仔细查：换好以后看新的；换不成的写原因、照现�
   assert.deepEqual([trouble(), task()?.depth], [undefined, "normal"]);
 });
 
-const actions = (shown: ResearchTask) => render(createElement(ResearchActions, { task: shown, follow: "/chat/new?research=7" }));
+const actions = (shown: ResearchTask) => render(createElement(ResearchActions, { task: shown, follow: () => undefined }));
 
 test("画面：在查的写到哪一步，能补条件、能取消；来不及补的点不了；查完能接着问；旧服务端没有这些也不坏", () => {
   assert.equal(wordsOf(render(createElement(ResearchProgress, { task: running() }))), "在读第 1 页");
@@ -215,11 +215,55 @@ test("画面：在查的写到哪一步，能补条件、能取消；来不及�
   assert.match(actions(running("", { change_depth: { ...deeper, available: false, reason: "到上限了" } })), /aria-disabled="true"[^>]*>.*改成仔细查/s);
   assert.equal(wordsOf(render(createElement(ResearchProgress, { task: running("在搜", { estimate: "约 3 分钟、约 10 日元" }) }))), "在搜 约 3 分钟、约 10 日元");
   assert.match(actions(running("", { add_condition: { available: false, reason: "来不及了" } })), /aria-disabled="true"[^>]*>.*补一句条件/s);
-  assert.match(actions(done()), /href="\/chat\/new\?research=7".*接着问/s);
+  assert.equal(wordsOf(actions(done())), "接着问");
   assert.equal(actions(done({ status: "failed", conclusion: null })), "");
   assert.equal(render(createElement(ResearchProgress, { task: done() })), "");
   const old = running("", { progress: undefined, cancel: undefined, add_condition: undefined });
   assert.deepEqual([wordsOf(render(createElement(ResearchProgress, { task: old }))), actions(old)], ["还在查，查完 haro 会说一声", ""]);
   assert.equal(render(createElement(ResearchConditions, { conditions: undefined })), "");
   assert.equal(wordsOf(render(createElement(ResearchConditions, { conditions: ["便宜的"] }))), "补的条件 便宜的");
+});
+
+// ---------- 再查一次 ----------
+
+const again = (taskId: number) => useResearch.getState().again(taskId);
+
+test("再查一次：交回新的那一个，旧的跟着写上后来又查过；连点只派一个", async () => {
+  served = done({ again: offered });
+  await useResearch.getState().read(7);
+  const fresh = running("在搜", { task_id: 8, previous_task_id: 7 });
+  let posts = 0;
+  onPost = (response) => (posts++, (served = done({ again: offered, next_task_id: 8 })), json(response, fresh, 201));
+  assert.deepEqual(await Promise.all([again(7), again(7)]), [8, null]);
+  await settle();
+  assert.deepEqual([posts, useResearch.getState().tasks["8"].task.previous_task_id, task()?.next_task_id, trouble()], [1, 7, 8, undefined]);
+});
+
+test("再查不了：写服务端说的原因，查完了的也写；没收到回答的重新看一眼，其实派出去了就去新的那一个，没派成就说没做成", async () => {
+  served = done({ again: offered });
+  await useResearch.getState().read(7);
+  onPost = (response) => refuse(response, "同时最多查 3 件：等有一件查完再来。");
+  assert.equal(await again(7), null);
+  const shown = () => wordsOf(render(createElement(ResearchActions, { task: task()!, onAgain: () => undefined })));
+  Object.assign(useResearch.getInitialState(), { troubles: useResearch.getState().troubles }); // 渲染成 HTML 时 zustand 交出的是最初的状态
+  assert.equal(shown(), "再查一次 分享结论 同时最多查 3 件：等有一件查完再来。");
+  onPost = (response) => void response.destroy();
+  assert.equal(await again(7), null);
+  assert.deepEqual(trouble(), { kind: "notDone" });
+  onPost = (response) => (served = done({ again: offered, next_task_id: 9 }), void response.destroy());
+  assert.equal(await again(7), 9);
+  assert.equal(trouble(), undefined);
+  Object.assign(useResearch.getInitialState(), { troubles: {} });
+});
+
+test("画面：再查一次只在接口给了、又是「调查」那一页时有；没有结论的不能分享；和上次比照接口写，没比成的不写", () => {
+  const page = (shown: ResearchTask) => wordsOf(render(createElement(ResearchActions, { task: shown, onAgain: () => undefined })));
+  assert.equal(page(done({ again: offered })), "再查一次 分享结论");
+  assert.equal(page(done({ again: null })), "分享结论");
+  assert.equal(page(done({ again: offered, status: "failed", conclusion: null })), "再查一次");
+  assert.equal(wordsOf(actions(done({ again: offered }))), "接着问"); // 对话里的卡片
+  const compared = (comparison: ResearchTask["comparison"]) => wordsOf(render(createElement(ResearchComparison, { task: done({ comparison }) })));
+  assert.equal(compared({ title: "和 12月1日那次比", changes: ["原来 19,800 日元，现在 17,800 日元"], note: null }), "和 12月1日那次比 原来 19,800 日元，现在 17,800 日元");
+  assert.equal(compared({ title: "和 12月1日那次比", changes: [], note: "要紧的都没变" }), "和 12月1日那次比 要紧的都没变");
+  assert.deepEqual([compared(null), compared(undefined)], ["", ""]);
 });

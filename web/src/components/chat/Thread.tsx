@@ -18,12 +18,14 @@ import { Banner, Button, Spinner, Tag } from "@/components/ui";
 import { useChanges } from "@/stores/changes";
 import { hasWaitingMail, useChat } from "@/stores/chat";
 import { useConversations } from "@/stores/conversations";
+import { useTakesFiles } from "@/stores/files";
 import { canRevise, dailyRetry, revisionOf } from "@/stores/liveTurn";
 import { knownTier } from "@/stores/tiers";
 
+import type { AboutName } from "./about";
 import { Composer } from "./Composer";
 import { useConversationTitle } from "./ConversationList";
-import { PictureDrop } from "./PictureDrop";
+import { DropToSend } from "./DropToSend";
 import { TierPicker } from "./TierPicker";
 import { LiveView, TurnView } from "./TurnView";
 
@@ -117,7 +119,7 @@ export function Thread({ conversationId }: { conversationId: string }) {
   const t = useTranslations("chat");
   const conversation = useConversations((state) => state.list?.find((item) => item.conversation_id === conversationId));
   const state = useChat((store) => store.threads[conversationId]);
-  const { load, openAt, loadOlder, reread, send, retry, stop, dismiss, takeBack, dismissReturned, follow, pickNextTier } = useChat.getState();
+  const { load, openAt, loadOlder, reread, send, retry, stop, dismiss, takeBack, dismissReturned, askAbout, pickNextTier } = useChat.getState();
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true); // 在底部时，新内容进来跟着滚到底
   const olderAnchor = useRef<number | null>(null);
@@ -157,7 +159,8 @@ export function Thread({ conversationId }: { conversationId: string }) {
   const turns = state?.turns;
   const live = state?.live ?? null;
   const revision = live && revisionOf(live.request); // 正在重新回答、接着写：画在那一轮里
-  const following = state?.following ?? null;
+  const about = state?.about ?? null;
+  const aboutName: AboutName = about?.label ? { state: "read", label: about.label } : { state: "unread" };
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -212,7 +215,7 @@ export function Thread({ conversationId }: { conversationId: string }) {
 
   const voice = conversation?.kind === "voice";
   return (
-    <PictureDrop tray={conversationId}>
+    <DropToSend tray={conversationId}>
       <ThreadHead conversation={conversation} conversationId={conversationId} />
       {voice && (
         <div className="mx-5 mt-3">
@@ -296,8 +299,10 @@ export function Thread({ conversationId }: { conversationId: string }) {
         tray={conversationId}
         busy={answeringHere}
         placeholder={t("placeholder")}
-        following={following?.question}
-        onUnfollow={() => follow(conversationId, null)}
+        about={about}
+        aboutName={aboutName}
+        onDropAbout={() => askAbout(conversationId, null)}
+        tier={knownTier(conversation?.tier)}
         nextTier={state?.nextTier}
         onClearNextTier={() => pickNextTier(conversationId, null)}
         returned={state?.returned}
@@ -306,23 +311,24 @@ export function Thread({ conversationId }: { conversationId: string }) {
         onStop={() => void stop(conversationId)}
         onSend={(text, change) => {
           pinned.current = true;
-          void send(conversationId, text, { research: following, tier: change ? change.tier : state?.nextTier });
+          void send(conversationId, text, { about, tier: change ? change.tier : state?.nextTier });
           if (change?.keep) {
             void useConversations.getState().changeTier(conversationId, change.tier).catch((failure: unknown) => showToast(problemMessage(failure)));
           }
         }}
       />
-    </PictureDrop>
+    </DropToSend>
   );
 }
 
 export function EmptyThread({ incognito }: { incognito: boolean }) {
   const t = useTranslations("chat");
+  const takesFiles = useTakesFiles();
   return (
     <div className="empty" style={{ margin: "auto" }}>
       <div className="big">{incognito ? <VenetianMask size={26} /> : <MessageCircle size={26} />}</div>
       <div className="b text-lg text-ink">{incognito ? t("incognitoTitle") : t("emptyTitle")}</div>
-      <p className="sub mx-auto mt-1.5 max-w-xs">{incognito ? t("incognitoHint") : t("emptyHint")}</p>
+      <p className="sub mx-auto mt-1.5 max-w-xs">{incognito ? t("incognitoHint") : `${t("emptyHint")}${t(takesFiles ? "canSendFiles" : "canSendPictures")}`}</p>
     </div>
   );
 }

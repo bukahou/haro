@@ -5,12 +5,13 @@ import { FlaskConical } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import type { ResearchCard } from "@/api/generated/model";
-import { ResearchActions, ResearchConditions, ResearchProgress, useResearchTask } from "@/components/me/ResearchParts";
+import { ResearchActions, ResearchComparison, ResearchConditions, ResearchProgress, useResearchTask } from "@/components/me/ResearchParts";
 import { researchTone } from "@/components/me/researchTone";
 import { Button, Spinner, Tag } from "@/components/ui";
 import { useChat } from "@/stores/chat";
 import { isRunning } from "@/stores/research";
 
+import { aboutResearch } from "./about";
 import { Markdown } from "./Markdown";
 
 export function ResearchCardView({ research, conversationId }: { research: ResearchCard; conversationId: string }) {
@@ -37,13 +38,14 @@ export function ResearchCardView({ research, conversationId }: { research: Resea
         <>
           <ResearchConditions conditions={task.conditions} />
           <ResearchProgress task={task} />
+          <ResearchComparison task={task} />
           {task.conclusion && (
             <div className="ai-msg excerpt two">
               <Markdown text={task.conclusion} />
             </div>
           )}
           {task.stop_reason && <div className="cap">{task.stop_reason}</div>}
-          <ResearchActions task={task} follow={() => useChat.getState().follow(conversationId, research)} />
+          <ResearchActions task={task} follow={() => useChat.getState().askAbout(conversationId, aboutResearch(research))} />
         </>
       )}
       <div>

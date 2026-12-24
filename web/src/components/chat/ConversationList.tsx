@@ -10,6 +10,7 @@ import Link from "next/link";
 import type { Conversation } from "@/api/generated/model";
 import { useTimeFormat } from "@/lib/format";
 import { useConversations } from "@/stores/conversations";
+import { useDraftConversations } from "@/stores/draftConversations";
 
 // 对话的标题：后端给的；还没有标题时按种类写（语音那条的名字由 App 按语言写，见契约 Conversation.title）
 export function useConversationTitle() {
@@ -23,12 +24,14 @@ export function ConversationList({ activeId, filter }: { activeId: string | null
   const time = useTimeFormat();
   const titleOf = useConversationTitle();
   const { list, error } = useConversations();
+  const drafts = useDraftConversations((state) => state.drafts); // 为了传文件先建好、还没说第一句的
+  const hidden = Object.values(drafts).map((draft) => draft.conversation_id);
   if (error && !list) return <p className="cap px-2.5 py-3">{error}</p>;
   if (!list) return null;
   const needle = filter.trim().toLowerCase();
   const voice = list.filter((item) => item.kind === "voice");
   const chats = list.filter(
-    (item) => item.kind !== "voice" && (!needle || `${titleOf(item)} ${item.last_text ?? ""}`.toLowerCase().includes(needle)),
+    (item) => item.kind !== "voice" && !hidden.includes(item.conversation_id) && (!needle || `${titleOf(item)} ${item.last_text ?? ""}`.toLowerCase().includes(needle)),
   );
   const item = (conversation: Conversation) => {
     const Icon = conversation.kind === "voice" ? Mic : conversation.incognito ? VenetianMask : MessageCircle;

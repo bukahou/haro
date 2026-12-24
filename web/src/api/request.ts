@@ -5,7 +5,7 @@
 //   - 同一个页面里并发的 401 共用同一次刷新（refreshing）；
 //   - 几个标签页之间用 Web Locks 排队，拿到锁后重新读一次令牌：等锁期间别的标签页可能已经换过了，⛔ 不能拿旧的刷新令牌再去换。
 // 别的标签页换了一次登录（可能是另一个人）时不重发：这个请求是前一次登录的，整页重来（rereadSession）。
-import axios, { AxiosError, type AxiosRequestConfig } from "axios";
+import axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from "axios";
 
 import { rereadSession, useSession, type Login, type Tokens } from "@/auth/session";
 
@@ -76,8 +76,25 @@ export async function refreshTokens(used: Login): Promise<Tokens | null> {
   return refreshing;
 }
 
+// 要文件（responseType: "blob"）的请求出错时，说明也被当成文件收了下来：读回成 problem，给人看的才是服务端写的那一句
+async function readProblem(error: unknown): Promise<unknown> {
+  if (error instanceof AxiosError && error.response?.data instanceof Blob && error.response.data.type.includes("json")) {
+    try {
+      error.response.data = JSON.parse(await error.response.data.text());
+    } catch {
+      // 断在半路的：没有说明可给
+    }
+  }
+  return error;
+}
+
 // apiRequest 是 orval 的 mutator：生成的函数都调它。
 export async function apiRequest<T>(config: AxiosRequestConfig): Promise<T> {
+  return (await apiResponse<T>(config)).data;
+}
+
+// apiResponse 连响应头一起给（文件名写在头里的下载）
+export async function apiResponse<T>(config: AxiosRequestConfig): Promise<AxiosResponse<T>> {
   const send = (accessToken?: string) =>
     client.request<T>({
       timeout: timeoutOf(config.data),
@@ -90,16 +107,18 @@ export async function apiRequest<T>(config: AxiosRequestConfig): Promise<T> {
     });
   const login = useSession.getState();
   try {
-    return (await send(login.tokens?.accessToken)).data;
+    return await send(login.tokens?.accessToken);
   } catch (error) {
     if (!(error instanceof AxiosError) || error.response?.status !== 401 || !login.tokens) {
-      throw error;
+      throw await readProblem(error);
     }
     const renewed = await refreshTokens(login);
     if (!renewed) {
-      throw error;
+      throw await readProblem(error);
     }
-    return (await send(renewed.accessToken)).data;
+    return await send(renewed.accessToken).catch(async (failure: unknown) => {
+      throw await readProblem(failure);
+    });
   }
 }
 

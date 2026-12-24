@@ -1,19 +1,22 @@
 "use client";
 
-// 记账：一个月的账目（合计、和上个月比、按分类筛、按天列），刚读好直接入账的小票（能撤销）、还没入账的几张在顶上。合计、换算都是后端算好的。
-import { BarChart3, Camera, Pencil, Receipt as ReceiptIcon, Repeat, Search } from "lucide-react";
+// 记账：一个月的账目（合计、和上个月比、按分类筛、按天列），刚读好直接入账的小票（能撤销）、还没入账的几张在顶上；能导出成表格。合计、换算都是后端算好的。
+import { BarChart3, Camera, Download, Pencil, Receipt as ReceiptIcon, Repeat, Search } from "lucide-react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
+import { fetchExpenseTable } from "@/api/expenseExport";
 import { listExpenses, listReceipts, summarizeExpenses } from "@/api/generated/expenses/expenses";
 import type { Expense } from "@/api/generated/model";
 import { ExpenseRow } from "@/components/expenses/ExpenseRow";
 import { MonthSwitch } from "@/components/expenses/month";
 import { ReceiptCardView, useReceipt } from "@/components/expenses/ReceiptCard";
+import { openDialog, showToast } from "@/components/overlay";
 import { Banner, Button, Chip, Empty, Failure, Group, ListRow, Loading, MoneyAmount, Page } from "@/components/ui";
 import { dateOfKey, dayKeyOf } from "@/lib/calendarDays";
 import { useMoneyFormat } from "@/lib/format";
+import { saveFile } from "@/lib/saveFile";
 import { useApi } from "@/lib/useApi";
 import { nextRead } from "@/stores/changes";
 import { isReading, useReceipts } from "@/stores/receipts";
@@ -73,10 +76,33 @@ function OpenReceipts() {
   );
 }
 
+// 导出哪些：正在看的那个月，或者全部；没下载成的原因写在框里
+function useExportDialog() {
+  const t = useTranslations();
+  const format = useFormatter();
+  const download = async (month?: string) => {
+    const { name, content } = await fetchExpenseTable(month);
+    saveFile(content, name);
+    showToast(t("expenses.export.done", { name }));
+  };
+  return (month: string) =>
+    openDialog({
+      title: t("expenses.export.title"),
+      stacked: true,
+      body: t("expenses.export.body"),
+      buttons: [
+        { label: t("expenses.export.month", { month: format.dateTime(dateOfKey(`${month}-01`), { year: "numeric", month: "long" }) }), run: () => download(month) },
+        { label: t("expenses.export.all"), run: () => download() },
+        { label: t("common.cancel"), kind: "plain" },
+      ],
+    });
+}
+
 function Ledger() {
   const t = useTranslations("expenses");
   const format = useFormatter();
   const money = useMoneyFormat();
+  const openExport = useExportDialog();
   const query = useSearchParams(); // 从统计里点过来的：看哪个月、哪个分类的
   const [month, setMonth] = useState(query.get("month") ?? undefined); // 不带 = 服务端的这个月
   const [category, setCategory] = useState(query.get("category"));
@@ -127,12 +153,17 @@ function Ledger() {
           </Button>
         </div>
         {summary.data && (
-          <div className="mt-2">
-            <MoneyAmount total={summary.data.total} large />
-            <p className="cap">
-              {t("count", { count: summary.data.count })} · {t("previous", { amount: money(summary.data.previous.total) })}
-            </p>
-            {summary.data.budget && <p className="cap whitespace-pre-line">{summary.data.budget.note}</p>}
+          <div className="between items-end mt-2">
+            <div className="grow">
+              <MoneyAmount total={summary.data.total} large />
+              <p className="cap">
+                {t("count", { count: summary.data.count })} · {t("previous", { amount: money(summary.data.previous.total) })}
+              </p>
+              {summary.data.budget && <p className="cap whitespace-pre-line">{summary.data.budget.note}</p>}
+            </div>
+            <Button small kind="plain" onClick={() => shownMonth && openExport(shownMonth)} icon={Download}>
+              {t("export.open")}
+            </Button>
           </div>
         )}
         <Failure message={summary.error} />

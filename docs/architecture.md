@@ -769,7 +769,16 @@ Next.js（standalone）+ React + next-intl（先只有中文，文字在 `web/me
   只有一档可选的账号看不到开关。换的是这条对话的，或者只是下一句的（`MessageSend.tier`，发出去就没有了）；最后一轮能换另一档重新回答，要先看花费的先看再确认。
 - **发图**（`web/src/stores/pictures.ts`、`web/src/components/chat/PictureTray.tsx`）：选、拍、拖、贴进来的在输入框上面排一排，一句最多几张由 `limits.message_max_attachments` 给。
   选了就开始传，一次传一张（慢的网络上几张一起传，每张都超时），没传成的能重试、不耽误别的；新对话的等发出第一句、对话建好再传。发出去时没传完的接着传，传好了才说这一句。
-- **没发成的那一句**：图没传成、服务端明说不行（到上限了、第几张图不行、上一句还在答）、没有网络、图没传完就按了停止，字、图片、接着的调查都放回输入框，写明原因；第几张图不行标在那一张上。
+  排队、重试、搬家、放回输入框这一套和文件共用（`uploadTrays.ts`）。
+- **发文件**（`web/src/stores/files.ts`、`web/src/components/chat/FileTray.tsx`）：`features.files` 开了才有入口；拖进来、贴进来的，图片进图片那一排，别的进文件这一排。几份、多大照 `limits`，超了当场说；收不收、几页、开头、多少钱都照接口写，
+  多少钱写这一句要用的那一档的。和图片不一样的：没传好不能发（点发送之前要看得到几页）；服务端说不收的不给重试。传到一半去别的对话接着传；选好的只在内存里，刷新、关掉之前浏览器先问一句（`beforeunload`，手机的浏览器多半不问，所以下面也写着别刷新）。
+  新对话里选了文件要先有对话才传得上去：悄悄先建一条（`draftConversations.ts`，平常的、无痕的各一条），发第一句时用它，没发的下次接着用、不在这个标签页的列表里露出来；换成（不）无痕的，改传到那一条里。
+- **取回发过的文件**（`web/src/components/chat/Files.tsx`、`web/src/lib/saveFile.ts`）：只下载，⛔ 不在网页的网址下打开（别人写的文件里可能藏着网页代码），存之前去掉类型。账目表格的导出（`api/expenseExport.ts`）也走它：文件名照 `Content-Disposition`
+  （跨域要服务端放行这个头），收到的不是 `text/csv` 就不存；出错时的说明也是当文件收下来的，在 `request.ts` 里读回成 problem。
+- **问 haro**（`web/src/components/chat/about.ts`）：日程（重复的带上是哪一次）、账、调查、要办的四种详情页上的按钮，去 `/chat/new?about=<种类>&id=<编号>&occurrence=<哪一次>`：地址里只有编号，名字再去读，读不到、已经没有了也照样带着问。
+  对话里调查卡片的「接着问」是同一个（`MessageSend.about`，不再用 `research_task_id`）。记录里那句话上面写着带的是哪一条，点了去那一页；接口没给名字的写明那时候已经没有了。
+- **几条日程一张卡片**（`web/src/components/changes/EventGroupCard.tsx`）：`blocks=event_group`；收流时换掉前面单独来过的那几张和同一张更早的样子。每一条看的是 `useChanges` 里最近一次读到的，在哪里去掉的都跟着变。
+- **没发成的那一句**：图、文件没传成、服务端明说不行（到上限了、第几张图、第几份文件不行、上一句还在答）、没有网络、图没传完就按了停止，字、图片、文件、带着的那一条都放回输入框，写明原因；第几个不行标在那一个上。
   发出去以后断了、不知道收到没有的留在画面上去查，查过没有的能重发，也能放回输入框。
 - **看大图**（`web/src/components/PhotoViewer.tsx`）：对话、小票、账目的图共用。左右翻靠浏览器自己的横向滚动（一次停一张），放大时看原来的大小。图片快看到时才取（`BlobImage`）。
 - **小票**（`web/src/stores/receipts.ts`、`web/src/components/expenses/ReceiptCard.tsx`）：对话里的卡片、记账页、核对页看同一份；在读的按 `refresh_after_seconds` 再取，看不见时停。
@@ -779,7 +788,8 @@ Next.js（standalone）+ React + next-intl（先只有中文，文字在 `web/me
   ⛔ 前端不自己换。
 - **正在想**：收流时 `blocks` 多带一个 `thinking`；写着想了多久（两次对时之间自己每秒数）、旁边能停，来了别的事件就收起。
 - **调查**（`web/src/stores/research.ts`）：对话里的卡片和「调查」那一页看同一份；还在查的按 `refresh_after_seconds` 再取，看不见时停。
-  换查法先给看 `change_depth.note` 再确认；换不成的写原因，查到下一步就收起。
+  换查法先给看 `change_depth.note` 再确认；换不成的写原因，查到下一步就收起。再查一次在那一页上（接口给了 `again` 才有），派好了去新的那一个；没收到回答的重新读旧的那一个，看它有没有写上新的。
+  分享（`web/src/components/me/ShareConclusion.tsx`）：先把 `text` 给他看、能改，`note` 摆在最上面，再交给系统的分享（`navigator.share`），没有的只有复制。
 - 依赖装的时候不运行安装脚本（`web/.npmrc` 的 `ignore-scripts=true`，CI、镜像构建都一样）。
 
 ## App 的接口（`internal/appserver`）

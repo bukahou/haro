@@ -19,6 +19,7 @@ import {
 import type { Expense } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
 import { useUndoToast } from "@/components/changes/useUndoToast";
+import { AskHaro } from "@/components/chat/AskHaro";
 import { ImageStrip, moved } from "@/components/expenses/ImageStrip";
 import { confirmDialog, showToast } from "@/components/overlay";
 import {
@@ -69,13 +70,16 @@ function ExpenseView({ initial }: { initial: Expense }) {
       title={expense.merchant}
       back="/expenses"
       actions={
-        <Button
-          small
-          icon={Pencil}
-          href={`/expenses/${expense.expense_id}/edit`}
-        >
-          {t("common.edit")}
-        </Button>
+        <>
+          <AskHaro kind="expense" id={expense.expense_id} />
+          <Button
+            small
+            icon={Pencil}
+            href={`/expenses/${expense.expense_id}/edit`}
+          >
+            {t("common.edit")}
+          </Button>
+        </>
       }
     >
       <div className="draft-layout">

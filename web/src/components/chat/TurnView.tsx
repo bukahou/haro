@@ -7,9 +7,10 @@ import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, ChevronRight, Copy, 
 import { useTranslations } from "next-intl";
 import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 
-import type { Change, CitedSource, ConfirmationCard, Mail, MemoryCard, Outreach, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
+import type { Change, CitedSource, ConfirmationCard, EventGroup, Mail, MemoryCard, Outreach, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
 import { ChangeCard } from "@/components/changes/ChangeCard";
+import { EventGroupCard } from "@/components/changes/EventGroupCard";
 import { ReceiptCardView } from "@/components/expenses/ReceiptCard";
 import { MailCard } from "@/components/mail/MailCard";
 import { OfferedActions } from "@/components/OfferedActions";
@@ -20,12 +21,15 @@ import { SourceList } from "@/components/SourceList";
 import { Banner, Button, Group, ListRow, Spinner, Tag } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
 import { useChat } from "@/stores/chat";
+import { useFiles } from "@/stores/files";
 import { answerMark, dailyRetry, draftOf, revisionOf, type LiveBlock, type LiveTurn, type RevisionRequest, type ThinkingSpan } from "@/stores/liveTurn";
 import { usePictures } from "@/stores/pictures";
 import { choiceOf, knownTier, useTiers } from "@/stores/tiers";
 
+import { AboutSaid } from "./AboutTag";
 import { ConfirmationCardView, ToolLine } from "./Cards";
 import { answerTextOf, type CitationMark } from "./citationMarks";
+import { SendingFiles, SentFiles } from "./Files";
 import { Markdown } from "./Markdown";
 import { SendingPictures, SentPictures } from "./Pictures";
 import { RememberTurn } from "./RememberTurn";
@@ -40,6 +44,7 @@ type Shown =
   | { type: "research"; research: ResearchCard }
   | { type: "confirmation"; confirmation: ConfirmationCard }
   | { type: "change"; change: Change }
+  | { type: "event_group"; event_group: EventGroup } // 连着记的几条日程，一张卡片
   | { type: "receipt"; receipt: ReceiptCard }
   | { type: "memory"; memory: MemoryCard } // 「haro 记得的」那一页的入口
   | { type: "mail"; mail: Mail } // 起草、改了一封邮件，等着点发送
@@ -72,6 +77,8 @@ function shownOfReply(blocks: ReplyBlock[]): Shown[] {
       shown.push({ type: "confirmation", confirmation: block.confirmation });
     } else if (block.type === "change" && block.change) {
       shown.push({ type: "change", change: block.change });
+    } else if (block.type === "event_group" && block.event_group) {
+      shown.push({ type: "event_group", event_group: block.event_group });
     } else if (block.type === "receipt" && block.receipt) {
       shown.push({ type: "receipt", receipt: block.receipt });
     } else if (block.type === "memory" && block.memory) {
@@ -179,6 +186,8 @@ function ShownBlocks({ shown, conversationId, busy, seq }: { shown: Shown[]; con
             return <ConfirmationCardView key={index} confirmation={block.confirmation} conversationId={conversationId} busy={busy} />;
           case "change":
             return <ChangeCard key={block.change.change_id} change={block.change} />;
+          case "event_group":
+            return <EventGroupCard key={block.event_group.group_id} group={block.event_group} />;
           case "receipt":
             return <ReceiptCardView key={index} card={block.receipt} />;
           case "memory":
@@ -365,6 +374,8 @@ export const TurnView = memo(function TurnView(props: AnswerProps) {
   return (
     <>
       <SentPictures ids={attached} />
+      <SentFiles files={turn.files} />
+      <AboutSaid about={turn.about} gone />
       {turn.said && (
         <div className="me-msg" id={turnAnchor(turn.seq)} tabIndex={-1}>
           {turn.said}
@@ -397,7 +408,8 @@ export function LiveView({ live, conversationId, onResend, onDismiss, onTakeBack
   const { request } = live;
   const revising = revisionOf(request) !== null;
   const said = request.kind === "message" ? request.text : request.kind === "decision" ? t(request.confirm ? "card.confirm" : "card.cancel") : "";
-  const sending = usePictures((state) => request.kind === "message" && request.pictures.some((key) => state.known[key] && !state.known[key].attachmentId)); // 图还没传完，话还没说出去
+  const sendingPictures = usePictures((state) => request.kind === "message" && request.pictures.some((key) => state.known[key]?.done === false)); // 图还没传完，话还没说出去
+  const sendingFiles = useFiles((state) => request.kind === "message" && request.files.some((key) => state.known[key]?.done === false));
   const retrySeq = dailyRetry(live);
   const ownWords = request.kind === "message" && live.storedSeq === null && live.failure?.kind === "unsure"; // 不知道收到没有的那一句
   const failure = live.failure && !live.answering ? failureText(t, live, live.failure) : null;
@@ -405,10 +417,16 @@ export function LiveView({ live, conversationId, onResend, onDismiss, onTakeBack
     <>
       {live.storedSeq === null && !revising && (
         <>
-          {request.kind === "message" && <SendingPictures keys={request.pictures} />}
+          {request.kind === "message" && (
+            <>
+              <SendingPictures keys={request.pictures} />
+              <SendingFiles keys={request.files} />
+              <AboutSaid about={request.about} gone={false} />
+            </>
+          )}
           {said && <div className="me-msg">{said}</div>}
           <ShownBlocks shown={shownOfLive(live.blocks, live.answering && !live.thinking)} conversationId={conversationId} busy={live.answering} />
-          {live.answering && (live.thinking || (live.blocks.length === 0 && !live.failure)) && <Thinking live={live} conversationId={conversationId} label={sending ? t("sendingPictures") : undefined} />}
+          {live.answering && (live.thinking || (live.blocks.length === 0 && !live.failure)) && <Thinking live={live} conversationId={conversationId} label={sendingPictures ? t("sendingPictures") : sendingFiles ? t("sendingFiles") : undefined} />}
         </>
       )}
       {live.ending && !live.answering && !revising && t.has(`ending.${live.ending}`) && <p className="cap">{t(`ending.${live.ending}`)}</p>}
