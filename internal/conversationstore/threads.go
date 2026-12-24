@@ -202,7 +202,7 @@ func (s *SQLiteStore) ThreadTurnsAfter(ctx context.Context, person, thread strin
 }
 
 // recordedTurnsQuery 是 recordedTurns 要的那几列。
-const recordedTurnsQuery = `SELECT seq, at, messages, pictures, via, terminal_id, ending, answered_at, continued, tier,
+const recordedTurnsQuery = `SELECT seq, at, messages, pictures, files, via, terminal_id, ending, answered_at, continued, tier,
 	(SELECT COUNT(*) FROM turn_versions v WHERE v.person = transcript.person AND v.seq = transcript.seq) FROM transcript`
 
 // recordedTurns 读 query 查出的几轮（用 recordedTurnsQuery 开头），照查出的顺序。
@@ -216,9 +216,9 @@ func (s *SQLiteStore) recordedTurns(ctx context.Context, person, query string, a
 	for rows.Next() {
 		var turn RecordedTurn
 		var at sql.NullInt64
-		var data, pictures string
+		var data, pictures, files string
 		var answer answerColumns
-		if err := rows.Scan(&turn.Seq, &at, &data, &pictures, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Tier, &turn.Versions); err != nil {
+		if err := rows.Scan(&turn.Seq, &at, &data, &pictures, &files, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Tier, &turn.Versions); err != nil {
 			return nil, fmt.Errorf("读对话记录: %w", err)
 		}
 		turn.AnsweredAt, _ = answer.values()
@@ -228,7 +228,7 @@ func (s *SQLiteStore) recordedTurns(ctx context.Context, person, query string, a
 		if err := json.Unmarshal([]byte(data), &turn.Messages); err != nil {
 			return nil, fmt.Errorf("对话 %s #%d 的消息解不开: %w", person, turn.Seq, err)
 		}
-		if err := restorePictures(turn.Messages, pictures); err != nil {
+		if err := restoreAttached(turn.Messages, pictures, files); err != nil {
 			return nil, fmt.Errorf("对话 %s #%d: %w", person, turn.Seq, err)
 		}
 		turns = append(turns, turn)

@@ -87,7 +87,8 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT part, seq, at, messages, via, terminal_id, results_withheld, pictures_withheld, files_withheld, outside_seen, ending,
 		answered_at, cost_micros, cost_currency, continued, tier,
-		COALESCE((SELECT pictures FROM transcript t WHERE t.person = turns.person AND t.seq = turns.seq AND t.thread = turns.thread), '')
+		COALESCE((SELECT pictures FROM transcript t WHERE t.person = turns.person AND t.seq = turns.seq AND t.thread = turns.thread), ''),
+		COALESCE((SELECT files FROM transcript t WHERE t.person = turns.person AND t.seq = turns.seq AND t.thread = turns.thread), '')
 		FROM turns WHERE person = ? AND thread = ? ORDER BY part, position`,
 		person, thread)
 	if err != nil {
@@ -95,12 +96,12 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var part, messages, pictures string
+		var part, messages, pictures, files string
 		var seq, at sql.NullInt64
 		var turn brain.ConversationTurn
 		var answer answerColumns
 		if err := rows.Scan(&part, &seq, &at, &messages, &turn.Via, &turn.TerminalID, &turn.ResultsWithheld, &turn.PicturesWithheld, &turn.FilesWithheld, &turn.OutsideSeen, &turn.Ending,
-			&answer.at, &answer.micros, &answer.currency, &turn.Continued, &turn.Tier, &pictures); err != nil {
+			&answer.at, &answer.micros, &answer.currency, &turn.Continued, &turn.Tier, &pictures, &files); err != nil {
 			return brain.ConversationRecord{}, false, err
 		}
 		turn.AnsweredAt, turn.Cost = answer.values()
@@ -111,7 +112,7 @@ func (s *SQLiteStore) LoadConversation(person, thread string) (brain.Conversatio
 		if err := json.Unmarshal([]byte(messages), &turn.Messages); err != nil {
 			return brain.ConversationRecord{}, false, fmt.Errorf("解析 %s 的一轮对话: %w", person, err)
 		}
-		if err := restorePictures(turn.Messages, pictures); err != nil {
+		if err := restoreAttached(turn.Messages, pictures, files); err != nil {
 			return brain.ConversationRecord{}, false, fmt.Errorf("解析 %s 的第 %d 轮: %w", person, turn.Seq, err)
 		}
 		switch part {
@@ -204,10 +205,15 @@ func saveConversation(ctx context.Context, tx *sql.Tx, record brain.Conversation
 			if err != nil {
 				return nil, err
 			}
-			result, err := tx.ExecContext(ctx, `INSERT INTO transcript (person, seq, thread, at, messages, pictures, via, terminal_id, outside_seen, ending,
-				answered_at, cost_micros, cost_currency, continued, tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			files, err := filesColumn(turn.Messages)
+			if err != nil {
+				return nil, err
+			}
+			result, err := tx.ExecContext(ctx, `INSERT INTO transcript (person, seq, thread, at, messages, pictures, files, via, terminal_id, outside_seen, ending,
+				answered_at, cost_micros, cost_currency, continued, tier) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (person, seq) DO UPDATE SET messages = excluded.messages,
 					pictures = CASE excluded.pictures WHEN '' THEN transcript.pictures ELSE excluded.pictures END,
+					files = CASE excluded.files WHEN '' THEN transcript.files ELSE excluded.files END,
 					ending = CASE excluded.ending WHEN '' THEN transcript.ending ELSE excluded.ending END,
 					outside_seen = CASE excluded.outside_seen WHEN 'yes' THEN 'yes' ELSE transcript.outside_seen END,
 					answered_at = COALESCE(excluded.answered_at, transcript.answered_at),
@@ -216,7 +222,7 @@ func saveConversation(ctx context.Context, tx *sql.Tx, record brain.Conversation
 					continued = MAX(excluded.continued, transcript.continued),
 					tier = CASE excluded.tier WHEN '' THEN transcript.tier ELSE excluded.tier END
 				WHERE transcript.at IS excluded.at AND transcript.thread = excluded.thread`,
-				record.Person, seq, record.Thread, at, string(messages), pictures, turn.Via, turn.TerminalID, turn.OutsideSeen, turn.Ending,
+				record.Person, seq, record.Thread, at, string(messages), pictures, files, turn.Via, turn.TerminalID, turn.OutsideSeen, turn.Ending,
 				answer.at, answer.micros, answer.currency, turn.Continued, turn.Tier)
 			if err != nil {
 				return nil, err

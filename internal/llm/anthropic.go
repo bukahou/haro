@@ -294,12 +294,18 @@ func (e *RefusalError) Phrase() (string, map[string]string) { return brain.Phras
 // 用着 Claude 自己的联网工具时，一次回答可能分几次请求才说得完（pause_turn）：接着请求，合成一次交出。
 func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
 	return func(yield func(brain.ReplyDelta, error) bool) {
+		release, err := holdDocuments(ctx, request)
+		if err != nil {
+			yield(brain.ReplyDelta{}, err)
+			return
+		}
+		defer release()
 		params, sent, err := m.request(request)
 		if err != nil {
 			yield(brain.ReplyDelta{}, err)
 			return
 		}
-		deadline := newStreamDeadline(ctx, m.requestTimeout, m.firstTokenTimeout, m.firstOutputTimeout)
+		deadline := newStreamDeadline(ctx, longerWith(request, m.requestTimeout), longerWith(request, m.firstTokenTimeout), longerWith(request, m.firstOutputTimeout))
 		defer deadline.close()
 		paused := pausedTurn{}
 		for m.streamOnce(ctx, deadline, request, params, sent, &paused, yield) {

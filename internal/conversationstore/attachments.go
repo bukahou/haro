@@ -111,6 +111,7 @@ type pictureColumn struct{ table, column string }
 var pictureColumns = []pictureColumn{
 	{"transcript", "messages"},
 	{"transcript", "pictures"},     // 一句带几张的，旧版重写消息时会丢掉第一张以外的，这里还有
+	{"transcript", "files"},        // 主人发的文件，同上
 	{"turns", "messages"},          // 还带给模型的几轮：和完整记录撞了编号的那几轮只在这里（TranscriptKeptError）
 	{"conversations", "open_turn"}, // 没答完就断了的一轮：下次在这条对话里说话才接进记录
 	{"turn_versions", "messages"},  // 换掉的旧回答
@@ -191,7 +192,7 @@ func (s *SQLiteStore) TurnsBySeq(ctx context.Context, person string, seqs []int6
 }
 
 // foundTurnsQuery 是 foundTurns 要的那几列。
-const foundTurnsQuery = `SELECT t.thread, t.seq, t.at, t.messages, t.pictures, t.via, t.terminal_id, t.ending, t.answered_at, t.continued, t.tier,
+const foundTurnsQuery = `SELECT t.thread, t.seq, t.at, t.messages, t.pictures, t.files, t.via, t.terminal_id, t.ending, t.answered_at, t.continued, t.tier,
 	(SELECT COUNT(*) FROM turn_versions v WHERE v.person = t.person AND v.seq = t.seq), t.remerge = 1, t.outside_seen FROM transcript t`
 
 // foundTurns 读几轮，query 用 foundTurnsQuery 开头。
@@ -205,9 +206,9 @@ func (s *SQLiteStore) foundTurns(ctx context.Context, query string, args ...any)
 	for rows.Next() {
 		var turn FoundTurn
 		var at sql.NullInt64
-		var data, pictures string
+		var data, pictures, files string
 		var answer answerColumns
-		if err := rows.Scan(&turn.Thread, &turn.Seq, &at, &data, &pictures, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Tier, &turn.Versions,
+		if err := rows.Scan(&turn.Thread, &turn.Seq, &at, &data, &pictures, &files, &turn.Via, &turn.TerminalID, &turn.Ending, &answer.at, &turn.Continued, &turn.Tier, &turn.Versions,
 			&turn.Remerge, &turn.OutsideSeen); err != nil {
 			return nil, fmt.Errorf("找对话: %w", err)
 		}
@@ -218,7 +219,7 @@ func (s *SQLiteStore) foundTurns(ctx context.Context, query string, args ...any)
 		if turn.Messages, err = decodeMessages(data); err != nil {
 			return nil, fmt.Errorf("第 %d 轮的消息解不开: %w", turn.Seq, err)
 		}
-		if err := restorePictures(turn.Messages, pictures); err != nil {
+		if err := restoreAttached(turn.Messages, pictures, files); err != nil {
 			return nil, fmt.Errorf("第 %d 轮: %w", turn.Seq, err)
 		}
 		found = append(found, turn)

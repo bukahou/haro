@@ -6,8 +6,10 @@ ALTER TABLE attachments ADD COLUMN name TEXT NOT NULL DEFAULT '';     -- 文件�
 ALTER TABLE attachments ADD COLUMN pages INTEGER NOT NULL DEFAULT 0;  -- PDF 有几页
 ALTER TABLE attachments ADD COLUMN runes INTEGER NOT NULL DEFAULT 0;  -- 文字文件有几个字
 ALTER TABLE turns ADD COLUMN files_withheld INTEGER NOT NULL DEFAULT 0; -- 1 = 这一轮发的文件不再带给模型
+ALTER TABLE transcript ADD COLUMN files TEXT NOT NULL DEFAULT '';       -- 主人这一句发的文件（JSON）：旧版程序重写消息时会丢掉，读的时候照这里补
 
 -- +goose Down
+ALTER TABLE transcript DROP COLUMN files;
 ALTER TABLE turns DROP COLUMN files_withheld;
 ALTER TABLE attachments DROP COLUMN runes;
 ALTER TABLE attachments DROP COLUMN pages;

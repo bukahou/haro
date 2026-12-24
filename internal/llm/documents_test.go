@@ -1,10 +1,13 @@
 package llm
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bukahou/haro/internal/brain"
 )
@@ -60,5 +63,46 @@ func TestAnthropicSendsDocuments(t *testing.T) {
 	}
 	if shown := withDocuments(attached); !strings.Contains(shown, "不认 PDF") || !strings.Contains(shown, "山田,1200") || strings.Contains(shown, "%PDF") {
 		t.Errorf("别家的接口：%q", shown)
+	}
+}
+
+// 带着文件的几次请求加起来太大时排队：前面的答完才轮到；不带文件的不受影响；等着时取消了马上回来。带着文件时等它开始响应也等得久一些。
+func TestDocumentsQueue(t *testing.T) {
+	carrying := func(bytes int) brain.ChatRequest {
+		return brain.ChatRequest{Messages: []brain.ChatMessage{{Role: brain.RoleUser, Documents: []brain.File{{Data: make([]byte, bytes)}}}}}
+	}
+	var releases []func()
+	for range 2 {
+		release, err := holdDocuments(t.Context(), carrying(10<<20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases = append(releases, release)
+	}
+	short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := holdDocuments(short, carrying(1)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("满了要等：%v", err)
+	}
+	if release, err := holdDocuments(short, brain.ChatRequest{}); err != nil {
+		t.Errorf("不带文件的不排：%v", err)
+	} else {
+		release()
+	}
+	releases[0]()
+	release, err := holdDocuments(t.Context(), carrying(10<<20))
+	if err != nil {
+		t.Errorf("前面的答完了：%v", err)
+	}
+	for _, release := range append(releases[1:], release) {
+		release()
+	}
+	if release, err := holdDocuments(t.Context(), carrying(documentsInFlight+1)); err != nil { // 比上限还大的独占，不会永远等着
+		t.Error(err)
+	} else {
+		release()
+	}
+	if longerWith(carrying(1), 4*time.Second) != 4*time.Second+documentsWait || longerWith(brain.ChatRequest{}, 4*time.Second) != 4*time.Second || longerWith(carrying(1), 0) != 0 {
+		t.Error("只有带着文件时放宽，不限的照旧不限")
 	}
 }
