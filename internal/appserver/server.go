@@ -98,6 +98,9 @@ type Research interface {
 	Cancel(ctx context.Context, person string, id int64) (research.Task, error)
 	AddCondition(ctx context.Context, person string, id int64, condition string) (research.Task, error)
 	ChangeDepth(ctx context.Context, person string, id int64, depth research.Depth) (research.Task, error)
+	Again(ctx context.Context, person string, id int64) (research.Task, error)
+	Share(ctx context.Context, person string, id int64) (research.Shared, error)
+	Search(ctx context.Context, person, query string, limit int) ([]research.Task, error)
 	// CarefulOffered 判断有没有仔细的那种；AllowCareful 判断这个人现在能不能用；Estimate 是大约多久、多少钱（写好的一句）
 	CarefulOffered() bool
 	AllowCareful(ctx context.Context, person string) error

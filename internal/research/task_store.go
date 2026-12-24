@@ -102,7 +102,7 @@ type Task struct {
 type NewTask struct {
 	Person, Question string
 	Depth            Depth // 空 = 普通
-	// PreviousID：再查一次的是哪一个（0 = 新的问题）；这时 Question 可以是空的：问题、补过的条件都照上一次的
+	// PreviousID：再查一次的是哪一个（0 = 新的问题）；这时问题、补过的条件都照上一次的，不看 Question、Conditions
 	PreviousID int64
 	Conditions []string
 	TellAloud  bool // 见 Task.TellAloud

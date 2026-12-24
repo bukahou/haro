@@ -84,9 +84,7 @@ func (r *Runner) followPrevious(ctx context.Context, request *NewTask, active []
 	case slices.ContainsFunc(active, func(task Task) bool { return task.PreviousID == previous.ID }):
 		return ErrAlreadyAgain
 	}
-	if strings.TrimSpace(request.Question) == "" {
-		request.Question, request.Conditions = previous.Question, previous.Conditions
-	}
+	request.Question, request.Conditions = previous.Question, previous.Conditions
 	request.FromOutside = request.FromOutside || previous.FromOutside
 	return nil
 }

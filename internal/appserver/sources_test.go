@@ -110,6 +110,33 @@ func (d *fakeDesk) ChangeDepth(ctx context.Context, person string, id int64, dep
 	return task, nil
 }
 
+// Again 照给的那个另派一个：在查的、没有的不派。
+func (d *fakeDesk) Again(ctx context.Context, person string, id int64) (research.Task, error) {
+	previous, err := d.Task(ctx, person, id)
+	if err != nil || d.refuse != nil {
+		return research.Task{}, cmpError(err, d.refuse)
+	}
+	if !previous.Status.Finished() {
+		return research.Task{}, research.ErrStillRunning
+	}
+	return research.Task{ID: 9, Question: previous.Question, Status: research.StatusQueued, PreviousID: id}, nil
+}
+
+func (d *fakeDesk) Share(ctx context.Context, person string, id int64) (research.Shared, error) {
+	task, err := d.Task(ctx, person, id)
+	if err != nil {
+		return research.Shared{}, err
+	}
+	if task.Conclusion == "" {
+		return research.Shared{}, research.ErrNoConclusion
+	}
+	return research.Shared{Task: task, Title: "标题", Conclusion: "结论。", Cleaned: d.refuse == nil}, nil
+}
+
+func (d *fakeDesk) Search(_ context.Context, _, query string, _ int) ([]research.Task, error) {
+	return slices.DeleteFunc(slices.Clone(d.tasks), func(task research.Task) bool { return !strings.Contains(task.Question, query) }), nil
+}
+
 func cmpError(first, second error) error {
 	if first != nil {
 		return first

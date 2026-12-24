@@ -68,6 +68,9 @@ func (p problemReply) VisitEditBackstoryItemResponse(w http.ResponseWriter) erro
 func (p problemReply) VisitDeleteBackstoryItemResponse(w http.ResponseWriter) error {
 	return p.write(w)
 }
+func (p problemReply) VisitExportExpensesResponse(w http.ResponseWriter) error    { return p.write(w) }
+func (p problemReply) VisitResearchAgainResponse(w http.ResponseWriter) error     { return p.write(w) }
+func (p problemReply) VisitShareResearchResponse(w http.ResponseWriter) error     { return p.write(w) }
 func (p problemReply) VisitListChangesResponse(w http.ResponseWriter) error       { return p.write(w) }
 func (p problemReply) VisitGetChangeResponse(w http.ResponseWriter) error         { return p.write(w) }
 func (p problemReply) VisitUndoChangeResponse(w http.ResponseWriter) error        { return p.write(w) }

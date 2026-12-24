@@ -34,6 +34,8 @@ export interface Limits {
   todo_notes_max_chars: number;
   /** 打字一句最多带几张图片（MessageSend.attachments，0.32.0） */
   message_max_attachments?: number;
+  /** 同时最多查几件（0.39.0）；没开调查的服务端没有这一项 */
+  research_max_running?: number;
   /** 打字一句最多带几份文件（MessageSend.files，0.39.0）；没开收文件的服务端没有这一项，下面三项也没有 */
   message_max_files?: number;
   /** 上传的一份文件最多多少字节（0.39.0） */

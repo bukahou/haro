@@ -27,6 +27,7 @@ import type {
   BackstoryItemUpdate,
   BackstoryUpdate,
   ListNotesParams,
+  ListResearchTasksParams,
   MemoryAuto,
   MemoryDraftItemUpdate,
   MemoryImport,
@@ -44,6 +45,7 @@ import type {
   NoteUpdate,
   ResearchCondition,
   ResearchDepthChange,
+  ResearchShare,
   ResearchTask,
   SearchMemoryParams,
   SearchNotesParams
@@ -326,13 +328,14 @@ export const restoreNote = (
       );
     }
   /**
- * @summary 后台调查（新的在前）
+ * @summary 后台调查（新的在前）；带 q 是搜（0.39.0）：问题、补的条件、结论里有的都算
  */
 export const listResearchTasks = (
-
+    params?: ListResearchTasksParams,
  ) => {
       return apiRequest<ResearchTask[]>(
-      {url: `/api/v1/research/tasks`, method: 'GET'
+      {url: `/api/v1/research/tasks`, method: 'GET',
+        params
     },
       );
     }
@@ -362,6 +365,33 @@ export const changeResearchDepth = (
       {url: `/api/v1/research/tasks/${taskId}/depth`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: researchDepthChange
+    },
+      );
+    }
+  /**
+ * 能不能查看 `ResearchTask.again`。查完以后新的 `comparison` 写明和上一次比变了什么。
+ * 还没查完、已经在重新查了、同时查的到上限了（limits.research_max_running）、额度用完了都回 409，`detail` 直接显示；
+ * 上一次是仔细查的、现在用不了仔细的，回的同 changeResearchDepth。
+ * @summary 再查一次（0.39.0）：同一个问题、同样的条件另查一个，旧的留着；返回新的那一个
+ */
+export const researchAgain = (
+    taskId: number,
+ ) => {
+      return apiRequest<ResearchTask>(
+      {url: `/api/v1/research/tasks/${taskId}/again`, method: 'POST'
+    },
+      );
+    }
+  /**
+ * 只是把字写好，交给系统的分享、复制；haro 不发给谁，也不生成网址。第一次要几秒（请模型去掉说到你的地方），之后马上回。
+ * 没有结论的回 409。发之前给人看一眼 `text`，能改。
+ * @summary 分享结论（0.39.0）：给一份能发给别人的（标题、结论、出处），不带对话、去掉说到你的地方
+ */
+export const shareResearch = (
+    taskId: number,
+ ) => {
+      return apiRequest<ResearchShare>(
+      {url: `/api/v1/research/tasks/${taskId}/share`, method: 'POST'
     },
       );
     }
@@ -417,5 +447,7 @@ export type RestoreNoteResult = NonNullable<Awaited<ReturnType<typeof restoreNot
 export type ListResearchTasksResult = NonNullable<Awaited<ReturnType<typeof listResearchTasks>>>
 export type GetResearchTaskResult = NonNullable<Awaited<ReturnType<typeof getResearchTask>>>
 export type ChangeResearchDepthResult = NonNullable<Awaited<ReturnType<typeof changeResearchDepth>>>
+export type ResearchAgainResult = NonNullable<Awaited<ReturnType<typeof researchAgain>>>
+export type ShareResearchResult = NonNullable<Awaited<ReturnType<typeof shareResearch>>>
 export type CancelResearchTaskResult = NonNullable<Awaited<ReturnType<typeof cancelResearchTask>>>
 export type AddResearchConditionResult = NonNullable<Awaited<ReturnType<typeof addResearchCondition>>>

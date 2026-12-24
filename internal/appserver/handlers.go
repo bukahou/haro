@@ -183,6 +183,9 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 	if s.opts.Watches != nil {
 		config.Limits.WatchesMax, config.Limits.WatchMaxDays = new(watches.MaxPerPerson), new(watches.MaxDays)
 	}
+	if s.opts.Research != nil {
+		config.Limits.ResearchMaxRunning = new(research.MaxRunning)
+	}
 	if s.opts.AcceptsFiles {
 		config.Limits.MessageMaxFiles, config.Limits.FileMaxBytes = new(brain.MaxFiles), new(attachments.MaxDocumentBytes)
 		config.Limits.FileMaxPages, config.Limits.FileMaxTextChars = new(attachments.MaxDocumentPages), new(attachments.MaxTextRunes)

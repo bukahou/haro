@@ -41,7 +41,7 @@ func ResearchTools(desk ResearchDesk, teller ResearchTeller) Builtin {
 			"调用后马上告诉主人已经开始查、查好了再说，然后可以继续聊别的。一次就能搜到答案的问题用 " + WebSearchTool + "，不用它。"
 		start := func(ctx context.Context, in startResearchInput, depth research.Depth) (startResearchOutput, error) {
 			person := brain.SpeakerFrom(ctx)
-			task, ahead, err := desk.Start(ctx, research.NewTask{Person: person, Question: in.Question, Depth: depth, TellAloud: in.TellAloud})
+			task, ahead, err := desk.Start(ctx, research.NewTask{Person: person, Question: in.Question, Depth: depth, TellAloud: in.TellAloud, PreviousID: in.AgainID})
 			if err != nil {
 				return startResearchOutput{}, err
 			}
@@ -105,6 +105,7 @@ func ResearchTools(desk ResearchDesk, teller ResearchTeller) Builtin {
 				"主人问「查得怎么样了」「上次让你查的那个结果是什么」、或者说要听查完的调查的结论时用。" +
 				"还在查的，progress 是现在查到哪一步：主人问到时照它说。" +
 				"主人接着问查完的调查时也用它取结论和来源，要看细节就用 " + ReadWebPagesTool + " 读来源里的网址。" +
+				"再查一次的，compared_with_previous 是和上次比变了什么（空的 = 要紧的都没变）：先说它。" +
 				"讲结论先说一两句要点，主人要细节再展开，不要一口气把整段念完。"}),
 			func(ctx context.Context, in researchStatusInput) (research.StatusReport, error) {
 				return desk.Status(ctx, brain.SpeakerFrom(ctx), in.ID)
@@ -168,6 +169,7 @@ func longestWaitNote(longest time.Duration) string {
 
 type startResearchInput struct {
 	Question  string `json:"question" jsonschema:"要调查的问题，用主人说话的语言写完整、具体（包含主人关心的点）；照主人的意思写，不要加主人没说的条件（住在哪、截止日期这类自己推测的不要加）；要写到家附近的，用町名或车站名，不写门牌号、房间号"`
+	AgainID   int64  `json:"again_id,omitempty" jsonschema:"主人要把以前查过的再查一次（「再查一下现在还是不是这样」）时填那个调查的编号（编号看 research_status）：照原来的问题和补过的条件查，旧的留着，查完写明和上次比变了什么；这时 question 照抄原来的。主人要换问题的不填，当新的派"`
 	TellAloud bool   `json:"tell_aloud,omitempty" jsonschema:"主人要求这个查完马上告诉他时（「查完直接跟我说」）填 true：查完终端会说一句查完了，不念结论。没这么要求的不填"`
 }
 
