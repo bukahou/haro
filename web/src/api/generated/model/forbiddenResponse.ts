@@ -25,6 +25,9 @@
 import type { Problem } from './problem';
 
 /**
- * 没有权限（例如不是管理员）
+ * 现在不能用，`code` 区分：forbidden = 没有权限（例如不是管理员）；account_closing = 这个账号正在注销（0.40.0）。
+ *
+ * 正在注销的账号登录得进来（startLogin、finishLogin、refreshTokens 照常），但是要登录的接口只有 getAccountClosing、undoAccountClosing 能用（契约里标着 `x-allowed-while-closing`），
+ * 别的都回这个 403 account_closing：去注销那一页，⛔ 不当成令牌失效去刷新、退出登录。不用登录的（getClientConfig、getPrivacyPolicy、logout……）不受影响。
  */
 export type ForbiddenResponse = Problem;

@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/dataexport"
 )
@@ -208,4 +210,46 @@ func mapValues(contents map[string]string) (values []string) {
 		values = append(values, value)
 	}
 	return values
+}
+
+// 契约里写的和真的一样：正在注销时，要登录的接口除了标着 x-allowed-while-closing 的都回 403 account_closing，契约里也都列了 403；标着的、不用登录的都不回。
+func TestClosingRefusalsMatchTheContract(t *testing.T) {
+	f := newChatFixtureWith(t, &scriptedModel{braintest.NewModel(t)}, nil, func(options *Options) {
+		options.Closing, options.AcceptsFiles = closerOf(options.Accounts.(*accounts.Store)), true
+	})
+	key := f.member(t, "妈妈")
+	_, me := f.call(t, "GET", "/api/v1/me", key, "")
+	id := me["account_id"].(string)
+	if _, err := f.store.CloseAccount(t.Context(), id, nil); err != nil {
+		t.Fatal(err)
+	}
+	back, err := f.store.IssueTokens(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := appapi.GetSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parameter, checked := regexp.MustCompile(`\{[^}]+\}`), 0
+	for path, item := range spec.Paths.Map() {
+		for method, operation := range item.Operations() {
+			allowed, _ := operation.Extensions["x-allowed-while-closing"].(bool)
+			public := operation.Security != nil && len(*operation.Security) == 0
+			if allowed || public {
+				continue
+			}
+			checked++
+			if operation.Responses.Value("403") == nil {
+				t.Errorf("%s 没写会回 403", operation.OperationID)
+			}
+			status, answer := f.call(t, method, parameter.ReplaceAllString(path, "1"), back.AccessToken, "", "CF-Connecting-IP", fmt.Sprintf("203.0.113.%d", checked)) // 每个接口换一个来源：不碰限流
+			if status != http.StatusForbidden || answer["code"] != "account_closing" {
+				t.Errorf("%s（%s %s）：%d %v", operation.OperationID, method, path, status, answer["code"])
+			}
+		}
+	}
+	if checked < 150 {
+		t.Errorf("只查了 %d 个接口", checked)
+	}
 }

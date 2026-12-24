@@ -58,12 +58,12 @@ func (s *Store) CloseAccount(ctx context.Context, id string, steps []string) (Ac
 // ReopenAccount 撤销自己注销的（还没到期的）：账号接着用。令牌、终端回不来，要重新登录、重新配对。
 func (s *Store) ReopenAccount(ctx context.Context, id string) (Account, error) {
 	return s.updateAccount(ctx, id, `status = ?, disabled_at = NULL, deletion_due_at = NULL, closed_by_owner = 0, closing_steps = '[]', erasure_failing_since = NULL,
-		erasure_blocked_by = '[]'`, []any{StatusActive}, `status = ? AND closed_by_owner = 1 AND deletion_due_at > ?`, []any{StatusDisabled, s.now().Unix()})
+		erasure_blocked_by = '[]'`, []any{StatusActive}, closedByOwner+` AND deletion_due_at > ?`, []any{s.now().Unix()})
 }
 
 // unfinishedClosings 是正在注销、还有几件没做完的账号。
 func (s *Store) unfinishedClosings(ctx context.Context) ([]Account, error) {
-	return s.accountsWhere(ctx, `closed_by_owner = 1 AND closing_steps != '[]'`)
+	return s.accountsWhere(ctx, closedByOwner+` AND closing_steps != '[]'`)
 }
 
 // closingStepDone 记下这一件做完了；这期间撤销了注销的不记。
@@ -76,7 +76,7 @@ func (s *Store) closingStepDone(ctx context.Context, id, step string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE accounts SET closing_steps = ? WHERE id = ? AND closed_by_owner = 1`, string(left), id)
+	_, err = s.db.ExecContext(ctx, `UPDATE accounts SET closing_steps = ? WHERE id = ? AND `+closedByOwner, string(left), id)
 	return err
 }
 

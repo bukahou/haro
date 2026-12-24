@@ -32,7 +32,7 @@ export interface AccountSummary {
   account_id: string;
   display_name: string;
   role: Role;
-  /** 他自己注销的（0.40.0）：管理员恢复不了，只有他自己能撤销 */
+  /** 他自己注销的（0.40.0）：管理员恢复不了，再点删除也什么都不变，只有他自己能撤销 */
   closed_by_owner?: boolean;
   status: AccountStatus;
   joined_via: JoinedVia;

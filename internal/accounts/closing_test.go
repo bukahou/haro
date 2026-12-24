@@ -127,15 +127,107 @@ func TestCloseAndReopen(t *testing.T) {
 	if due, err := store.DueForDeletion(ctx); err != nil || len(due) != 1 || due[0].ID != mom.ID {
 		t.Errorf("到期的：%v %v", due, err)
 	}
-	// 管理员删的那种：自己撤销不了
-	if _, err := store.CloseAccount(ctx, dad.ID, nil); err != nil {
+	// 管理员又点删除：照旧是他自己注销的，到期时间不变；管理员恢复不了，他自己还能撤销，声音照旧不认
+	if _, err := store.CloseAccount(ctx, dad.ID, []string{"connectors"}); err != nil {
 		t.Fatal(err)
 	}
-	if taken, err := store.ScheduleDeletion(ctx, dad.ID); err != nil || taken.ClosedByOwner || !taken.DeletionDueAt.Equal(now.Add(DeletionGrace).Truncate(time.Second).UTC()) {
-		t.Errorf("管理员又删了一次：到期时间不变，算管理员删的：%+v %v", taken, err)
+	due := now.Add(DeletionGrace).Truncate(time.Second).UTC()
+	now = now.Add(24 * time.Hour)
+	if taken, err := store.ScheduleDeletion(ctx, dad.ID); err != nil || !taken.ClosedByOwner || !taken.DeletionDueAt.Equal(due) || len(taken.ClosingSteps) != 1 {
+		t.Errorf("管理员又删了一次：%+v %v", taken, err)
+	}
+	for name, press := range map[string]func(context.Context, string) (Account, error){"恢复": store.Enable, "同意": store.Approve, "停用": store.Disable} {
+		if _, err := press(ctx, dad.ID); !errors.Is(err, ErrAccountState) {
+			t.Errorf("管理员点%s：%v", name, err)
+		}
+	}
+	if !store.OwnerForgotten(ctx, VoiceprintNameOf(dad.OwnerPerson)) {
+		t.Error("声音照旧不认")
+	}
+	if back, err := store.ReopenAccount(ctx, dad.ID); err != nil || back.Status != StatusActive {
+		t.Errorf("他自己还能撤销：%+v %v", back, err)
+	}
+	// 管理员删的那种：自己撤销不了，管理员能撤销
+	if _, err := store.ScheduleDeletion(ctx, dad.ID); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := store.ReopenAccount(ctx, dad.ID); !errors.Is(err, ErrAccountState) {
 		t.Errorf("管理员删的自己撤销不了：%v", err)
+	}
+	if back, err := store.Enable(ctx, dad.ID); err != nil || back.Status != StatusActive {
+		t.Errorf("管理员撤销删除：%+v %v", back, err)
+	}
+}
+
+// 退回旧程序时，管理员把自己注销的恢复了（旧程序不认得 closed_by_owner，写的是它原来那一句），再升回来：账号照常用，声音认得，没做完的几件不再做；
+// 之后管理员停用、删除，都算管理员的。
+func TestRestoredByOldProgram(t *testing.T) {
+	store, ctx := openTest(t), t.Context()
+	admin, err := store.EnsureAdmin(ctx, testAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := func(subject string) Account {
+		t.Helper()
+		account, _, _ := joinedAccount(t, store, admin, subject)
+		if _, err := store.CloseAccount(ctx, account.ID, []string{"connectors"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(`UPDATE accounts SET status = 'active', disabled_at = NULL, deletion_due_at = NULL, erasure_failing_since = NULL, erasure_blocked_by = '[]' WHERE id = ?`, account.ID); err != nil {
+			t.Fatal(err)
+		}
+		return account
+	}
+	mom, dad, kid := restored("sub-mom"), restored("sub-dad"), restored("sub-kid")
+	if got, err := store.ByID(ctx, mom.ID); err != nil || got.ClosedByOwner || got.Status != StatusActive {
+		t.Errorf("%+v %v", got, err)
+	}
+	if store.OwnerForgotten(ctx, VoiceprintNameOf(mom.OwnerPerson)) {
+		t.Error("声音要认得")
+	}
+	if left, err := store.unfinishedClosings(ctx); err != nil || len(left) != 0 {
+		t.Errorf("没做完的几件不再做：%v %v", left, err)
+	}
+	if off, err := store.Disable(ctx, mom.ID); err != nil || off.ClosedByOwner || len(off.ClosingSteps) != 0 {
+		t.Errorf("管理员停用：%+v %v", off, err)
+	}
+	if on, err := store.Enable(ctx, mom.ID); err != nil || on.Status != StatusActive {
+		t.Errorf("管理员恢复：%+v %v", on, err)
+	}
+	if gone, err := store.ScheduleDeletion(ctx, dad.ID); err != nil || gone.ClosedByOwner || len(gone.ClosingSteps) != 0 {
+		t.Errorf("管理员删除：%+v %v", gone, err)
+	}
+	// 旧程序里恢复以后又停用的
+	if _, err := store.db.Exec(`UPDATE accounts SET status = 'disabled', disabled_at = 1 WHERE id = ?`, kid.ID); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := store.Enable(ctx, kid.ID); err != nil || on.Status != StatusActive || on.ClosedByOwner {
+		t.Errorf("旧程序里停用的：%+v %v", on, err)
+	}
+	// 配成管理员的：以前注销、删除留下的不算了，以后不当管理员也不会到期删
+	if _, err := store.CloseAccount(ctx, kid.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE accounts SET subject = subject || '-old' WHERE id = ?`, admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	promoted, err := store.EnsureAdmin(ctx, Admin{Subject: "sub-kid", DisplayName: "孩子", Person: kid.OwnerPerson, GuestPerson: kid.GuestPerson})
+	if err != nil || promoted.ClosedByOwner || !promoted.DeletionDueAt.IsZero() || promoted.Role != RoleAdmin {
+		t.Errorf("%+v %v", promoted, err)
+	}
+}
+
+// 管理员没有要改的时候，启动不写账号库：盘满了也起得来。
+func TestEnsureAdminWritesOnlyWhenNeeded(t *testing.T) {
+	store, ctx := openTest(t), t.Context()
+	if _, err := store.EnsureAdmin(ctx, testAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`CREATE TRIGGER full BEFORE UPDATE ON accounts BEGIN SELECT RAISE(FAIL, '盘满了'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.EnsureAdmin(ctx, testAdmin); err != nil {
+		t.Error(err)
 	}
 }
 

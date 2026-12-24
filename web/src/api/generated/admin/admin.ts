@@ -67,7 +67,7 @@ export const updateAccount = (
       );
     }
   /**
- * @summary 删除账号（软删除：马上停用，30 天后连同这个账号的全部数据彻底删掉；到期前 enableAccount 可以撤销）。管理员的账号删不了（409）
+ * @summary 删除账号（软删除：马上停用，30 天后连同这个账号的全部数据彻底删掉；到期前 enableAccount 可以撤销）。他自己注销的（closed_by_owner）照旧：到期时间不变，管理员撤销不了，只有他自己能撤销。管理员的账号删不了（409）
  */
 export const deleteAccount = (
     accountId: string,
@@ -100,7 +100,7 @@ export const disableAccount = (
       );
     }
   /**
- * @summary 恢复停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。不是停用的回 409
+ * @summary 恢复停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。不是停用的、他自己注销的（closed_by_owner）回 409
  */
 export const enableAccount = (
     accountId: string,

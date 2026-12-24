@@ -191,7 +191,10 @@ func (s *Store) EnsureAdmin(ctx context.Context, admin Admin) (Account, error) {
 			return Account{}, fmt.Errorf("管理员账号原来对应的人是 %q / %q，配置里是 %q / %q：人名改了的话数据就对不上了，先查清楚",
 				account.OwnerPerson, account.GuestPerson, admin.Person, admin.GuestPerson)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET role = ?, status = ? WHERE id = ?`, RoleAdmin, StatusActive, account.ID); err != nil {
+		// 没有要改的就不写：盘满了也起得来。以前停用、删除、注销留下的一起清掉：以后不再是管理员时，不能照旧到期彻底删
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET role = ?1, status = ?2, disabled_at = NULL, deletion_due_at = NULL, closed_by_owner = 0, closing_steps = '[]',
+			erasure_failing_since = NULL, erasure_blocked_by = '[]' WHERE id = ?3 AND (role != ?1 OR status != ?2 OR deletion_due_at IS NOT NULL OR closed_by_owner = 1)`,
+			RoleAdmin, StatusActive, account.ID); err != nil {
 			return Account{}, err
 		}
 	}
@@ -306,10 +309,13 @@ func (s *Store) UpdateProfile(ctx context.Context, id, displayName, currency str
 	return s.ByID(ctx, id)
 }
 
+// closedByOwner 判断这一行是他自己注销的（SQL）。不能只看那一列：旧程序不认得它，管理员在旧程序里恢复了的账号，状态和到期时间都改了，那一列还是 1
+const closedByOwner = `(closed_by_owner = 1 AND status = '` + string(StatusDisabled) + `' AND deletion_due_at IS NOT NULL)`
+
 const selectAccount = `SELECT id, COALESCE(subject, ''), display_name, role, status, joined_via, default_currency, owner_person,
 	guest_person, created_at, COALESCE(last_used_at, 0), COALESCE(app_version, ''), COALESCE(deletion_due_at, 0),
 	COALESCE(monthly_cap_micros, 0), COALESCE(monthly_cap_currency, ''), COALESCE(erasure_failing_since, 0), erasure_blocked_by,
-	closed_by_owner, COALESCE(disabled_at, 0), closing_steps FROM accounts`
+	` + closedByOwner + `, COALESCE(disabled_at, 0), closing_steps FROM accounts`
 
 type rowScanner interface{ Scan(dest ...any) error }
 

@@ -206,6 +206,8 @@ paths:
                 $ref: '#/components/schemas/Me'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     patch:
       tags: [me]
       operationId: updateMe
@@ -227,6 +229,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/me/export:
     get:
       tags: [me]
@@ -243,6 +247,8 @@ paths:
                 $ref: '#/components/schemas/DataExportPage'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [me]
       operationId: startDataExport
@@ -258,6 +264,8 @@ paths:
                 $ref: '#/components/schemas/DataExport'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: 现在做不了：正在做、正在做别人的、存东西的地方不够；`detail` 直接显示
           content:
@@ -273,6 +281,8 @@ paths:
           description: 没有了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/me/export/file:
     get:
       tags: [me]
@@ -295,6 +305,8 @@ paths:
                 format: binary
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/me/closing:
@@ -339,6 +351,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: 不能注销（管理员的账号）、已经在注销；`detail` 直接显示
           content:
@@ -393,6 +407,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/pending:
     get:
       tags: [me]
@@ -420,6 +436,8 @@ paths:
                 $ref: '#/components/schemas/PendingList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/outreach:
     get:
       tags: [outreach]
@@ -461,6 +479,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/outreach/seen:
     post:
       tags: [outreach]
@@ -485,6 +505,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/outreach/{outreachId}/acknowledge:
     parameters:
       - name: outreachId
@@ -515,6 +537,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/me/profile:
@@ -531,6 +555,8 @@ paths:
                 $ref: '#/components/schemas/Profile'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     put:
       tags: [me]
       operationId: replaceProfile
@@ -552,6 +578,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/me/home:
     get:
       tags: [me]
@@ -568,6 +596,8 @@ paths:
                 $ref: '#/components/schemas/Home'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     put:
       tags: [me]
       operationId: replaceHome
@@ -589,6 +619,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/me/outreach-settings:
     get:
       tags: [outreach]
@@ -605,6 +637,8 @@ paths:
                 $ref: '#/components/schemas/OutreachSettings'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     patch:
       tags: [outreach]
       operationId: updateOutreachSettings
@@ -628,6 +662,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/briefings/{edition}:
     parameters:
       - name: edition
@@ -656,6 +692,8 @@ paths:
                 $ref: '#/components/schemas/Briefing'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/places:
@@ -683,6 +721,8 @@ paths:
                   $ref: '#/components/schemas/Place'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/countries:
     get:
       tags: [me]
@@ -701,6 +741,8 @@ paths:
                   $ref: '#/components/schemas/Country'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/conversations:
     get:
       tags: [conversations]
@@ -719,6 +761,8 @@ paths:
                   $ref: '#/components/schemas/Conversation'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [conversations]
       operationId: createConversation
@@ -772,6 +816,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/conversations/deleted:
@@ -790,6 +836,8 @@ paths:
                 $ref: '#/components/schemas/DeletedConversations'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/conversations/{conversationId}:
     parameters:
       - $ref: '#/components/parameters/ConversationId'
@@ -838,6 +886,8 @@ paths:
           description: 删了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -858,6 +908,8 @@ paths:
                 $ref: '#/components/schemas/Conversation'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/conversations/{conversationId}/turns:
@@ -897,6 +949,8 @@ paths:
                 $ref: '#/components/schemas/TurnPage'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '400':
           $ref: '#/components/responses/ValidationFailed'
         '404':
@@ -1007,6 +1061,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1038,6 +1094,8 @@ paths:
                 $ref: '#/components/schemas/ConfirmationCard'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1072,6 +1130,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/conversations/{conversationId}/turns/{seq}/regenerate:
@@ -1187,6 +1247,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/conversations/{conversationId}/turns/{turnId}/stop:
@@ -1207,6 +1269,8 @@ paths:
           description: 停了（或者已经答完了）
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/conversations/{conversationId}/attachments:
@@ -1243,6 +1307,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/attachments/{attachmentId}:
@@ -1267,6 +1333,8 @@ paths:
                 format: binary
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/conversations/{conversationId}/files:
@@ -1325,6 +1393,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/files/{fileId}:
@@ -1353,6 +1423,8 @@ paths:
                 format: binary
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/turns/search:
@@ -1381,6 +1453,8 @@ paths:
                   $ref: '#/components/schemas/FoundTurn'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/memory:
     get:
       tags: [memory]
@@ -1401,6 +1475,8 @@ paths:
                 $ref: '#/components/schemas/MemoryPage'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/memory/search:
     get:
       tags: [memory]
@@ -1426,6 +1502,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/memory/settings:
     patch:
       tags: [memory]
@@ -1449,6 +1527,8 @@ paths:
                 $ref: '#/components/schemas/MemoryAuto'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/memory/seen:
     post:
       tags: [memory]
@@ -1471,6 +1551,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/memory/items/{memoryItemId}:
     parameters:
       - $ref: '#/components/parameters/MemoryItemId'
@@ -1500,6 +1582,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1513,6 +1597,8 @@ paths:
           description: 去掉了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/memory/items/{memoryItemId}/restore:
@@ -1533,6 +1619,8 @@ paths:
                 $ref: '#/components/schemas/MemoryItem'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/mails:
@@ -1562,6 +1650,8 @@ paths:
                 $ref: '#/components/schemas/MailList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/mails/{mailId}:
     parameters:
       - $ref: '#/components/parameters/MailId'
@@ -1587,6 +1677,8 @@ paths:
                 $ref: '#/components/schemas/Mail'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     patch:
@@ -1616,6 +1708,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1632,6 +1726,8 @@ paths:
           description: 删掉了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1664,6 +1760,8 @@ paths:
                 $ref: '#/components/schemas/Mail'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1695,6 +1793,8 @@ paths:
                 $ref: '#/components/schemas/Mail'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1717,6 +1817,8 @@ paths:
                 $ref: '#/components/schemas/Mail'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1748,6 +1850,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
   /api/v1/memory/imports/{importId}:
@@ -1768,6 +1872,8 @@ paths:
                 $ref: '#/components/schemas/MemoryImport'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -1779,6 +1885,8 @@ paths:
           description: 不要了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/memory/imports/{importId}/items/{draftItemId}:
@@ -1814,6 +1922,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1847,6 +1957,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -1865,6 +1977,8 @@ paths:
                 $ref: '#/components/schemas/Backstory'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     patch:
       tags: [memory]
       operationId: updateBackstory
@@ -1884,6 +1998,8 @@ paths:
                 $ref: '#/components/schemas/Backstory'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/memory/backstory/items/{itemId}:
     parameters:
       - name: itemId
@@ -1913,6 +2029,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -1924,6 +2042,8 @@ paths:
           description: 删了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/memory/notes:
@@ -1949,6 +2069,8 @@ paths:
                 $ref: '#/components/schemas/NoteList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/memory/notes/search:
     get:
       tags: [memory]
@@ -1975,6 +2097,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/memory/notes/{noteId}:
     parameters:
       - $ref: '#/components/parameters/NoteId'
@@ -2006,6 +2130,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2019,6 +2145,8 @@ paths:
           description: 忘了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/memory/notes/{noteId}/restore:
@@ -2037,6 +2165,8 @@ paths:
                 $ref: '#/components/schemas/Note'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/research/tasks:
@@ -2065,6 +2195,8 @@ paths:
                   $ref: '#/components/schemas/ResearchTask'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/research/tasks/{taskId}:
     parameters:
       - name: taskId
@@ -2088,6 +2220,8 @@ paths:
                 $ref: '#/components/schemas/ResearchTask'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/research/tasks/{taskId}/depth:
@@ -2195,6 +2329,8 @@ paths:
                 $ref: '#/components/schemas/ResearchShare'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2225,6 +2361,8 @@ paths:
                 $ref: '#/components/schemas/ResearchTask'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2265,6 +2403,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2326,6 +2466,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/changes/{changeId}:
     parameters:
       - $ref: '#/components/parameters/ChangeId'
@@ -2344,6 +2486,8 @@ paths:
                 $ref: '#/components/schemas/Change'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '503':
@@ -2371,6 +2515,8 @@ paths:
                 $ref: '#/components/schemas/Change'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2398,6 +2544,8 @@ paths:
                 $ref: '#/components/schemas/Change'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2437,6 +2585,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/calendar/holidays:
     get:
       tags: [calendar]
@@ -2467,6 +2617,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/calendar/events:
     post:
       tags: [calendar]
@@ -2489,6 +2641,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/calendar/events/{eventId}:
     parameters:
       - name: eventId
@@ -2510,6 +2664,8 @@ paths:
                 $ref: '#/components/schemas/CalendarEvent'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     patch:
@@ -2546,6 +2702,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2564,6 +2722,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2610,6 +2770,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/calendar/syncs:
     get:
       tags: [calendar]
@@ -2626,6 +2788,8 @@ paths:
                   $ref: '#/components/schemas/CalendarSync'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/calendar/syncs/{calendarId}:
     parameters:
       - name: calendarId
@@ -2656,6 +2820,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     delete:
       tags: [calendar]
       operationId: unsyncCalendar
@@ -2665,6 +2831,8 @@ paths:
           description: 去掉了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/watches:
@@ -2683,6 +2851,8 @@ paths:
                 $ref: '#/components/schemas/WatchList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [watches]
       operationId: createWatch
@@ -2710,6 +2880,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
   /api/v1/watches/{watchId}:
@@ -2730,6 +2902,8 @@ paths:
                 $ref: '#/components/schemas/Watch'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     patch:
@@ -2759,6 +2933,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2772,6 +2948,8 @@ paths:
           description: 删了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/watches/{watchId}/checks:
@@ -2809,6 +2987,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/todos:
@@ -2843,6 +3023,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [todos]
       operationId: createTodo
@@ -2866,6 +3048,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
   /api/v1/todos/{todoId}:
@@ -2886,6 +3070,8 @@ paths:
                 $ref: '#/components/schemas/Todo'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     patch:
@@ -2914,6 +3100,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2927,6 +3115,8 @@ paths:
           description: 删了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/todos/{todoId}/complete:
@@ -2950,6 +3140,8 @@ paths:
                 $ref: '#/components/schemas/TodoCompletion'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2975,6 +3167,8 @@ paths:
                 $ref: '#/components/schemas/Todo'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -2995,6 +3189,8 @@ paths:
                   $ref: '#/components/schemas/Receipt'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [expenses]
       operationId: uploadReceipt
@@ -3057,6 +3253,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
   /api/v1/receipts/{receiptId}:
@@ -3075,6 +3273,8 @@ paths:
                 $ref: '#/components/schemas/Receipt'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -3086,6 +3286,8 @@ paths:
           description: 删了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3107,6 +3309,8 @@ paths:
                 format: binary
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/receipts/{receiptId}/images:
@@ -3145,6 +3349,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3173,6 +3379,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3195,6 +3403,8 @@ paths:
                 format: binary
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -3211,6 +3421,8 @@ paths:
                 $ref: '#/components/schemas/Receipt'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3268,6 +3480,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3301,6 +3515,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/expenses/export:
     get:
       tags: [expenses]
@@ -3335,6 +3551,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '503':
           $ref: '#/components/responses/FeatureUnavailable'
   /api/v1/expenses:
@@ -3369,6 +3587,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [expenses]
       operationId: createExpense
@@ -3390,6 +3610,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/expenses/summary:
     get:
       tags: [expenses]
@@ -3408,6 +3630,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/expenses/settings:
     get:
       tags: [expenses]
@@ -3422,6 +3646,8 @@ paths:
                 $ref: '#/components/schemas/ExpenseSettings'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     patch:
       tags: [expenses]
       operationId: updateExpenseSettings
@@ -3445,6 +3671,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/fixed-costs:
     get:
       tags: [expenses]
@@ -3461,6 +3689,8 @@ paths:
                 $ref: '#/components/schemas/FixedCostList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [expenses]
       operationId: createFixedCost
@@ -3487,6 +3717,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
   /api/v1/fixed-costs/{fixedCostId}:
@@ -3505,6 +3737,8 @@ paths:
                 $ref: '#/components/schemas/FixedCost'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     patch:
@@ -3530,6 +3764,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -3541,6 +3777,8 @@ paths:
           description: 删了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/fixed-costs/{fixedCostId}/record:
@@ -3571,6 +3809,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3591,6 +3831,8 @@ paths:
                 $ref: '#/components/schemas/FixedCost'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3607,6 +3849,8 @@ paths:
           description: 记住了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/expenses/{expenseId}:
@@ -3625,6 +3869,8 @@ paths:
                 $ref: '#/components/schemas/Expense'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     put:
@@ -3648,6 +3894,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -3660,6 +3908,8 @@ paths:
           description: 删了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/expenses/{expenseId}/image:
@@ -3679,6 +3929,8 @@ paths:
                 format: binary
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/expenses/{expenseId}/images:
@@ -3715,6 +3967,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3743,6 +3997,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/expenses/{expenseId}/images/{imageId}:
@@ -3763,6 +4019,8 @@ paths:
                 format: binary
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -3778,6 +4036,8 @@ paths:
                 $ref: '#/components/schemas/Expense'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/expense-categories:
@@ -3796,6 +4056,8 @@ paths:
                   $ref: '#/components/schemas/ExpenseCategory'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [expenses]
       operationId: addExpenseCategory
@@ -3817,6 +4079,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/expense-categories/{categoryKey}:
     parameters:
       - name: categoryKey
@@ -3834,6 +4098,8 @@ paths:
           description: 删了
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/connectors:
@@ -3856,6 +4122,8 @@ paths:
                 $ref: '#/components/schemas/ConnectorList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
     post:
       tags: [connectors]
       operationId: addConnector
@@ -3904,6 +4172,8 @@ paths:
           description: 已删掉
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/connectors/{connectorId}/authorize:
@@ -3930,6 +4200,8 @@ paths:
                 $ref: '#/components/schemas/ConnectorAuthorization'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '422':
@@ -3964,6 +4236,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/connectors/oauth/callback:
@@ -4036,6 +4310,8 @@ paths:
                 $ref: '#/components/schemas/Spending'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/terminals:
     get:
       tags: [terminals]
@@ -4054,6 +4330,8 @@ paths:
                   $ref: '#/components/schemas/Terminal'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/terminals/pair:
     post:
       tags: [terminals]
@@ -4077,6 +4355,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
         '429':
@@ -4105,6 +4385,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -4116,6 +4398,8 @@ paths:
           description: 已移除
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/admin/accounts:
@@ -4173,7 +4457,7 @@ paths:
     delete:
       tags: [admin]
       operationId: deleteAccount
-      summary: 删除账号（软删除：马上停用，30 天后连同这个账号的全部数据彻底删掉；到期前 enableAccount 可以撤销）。管理员的账号删不了（409）
+      summary: 删除账号（软删除：马上停用，30 天后连同这个账号的全部数据彻底删掉；到期前 enableAccount 可以撤销）。他自己注销的（closed_by_owner）照旧：到期时间不变，管理员撤销不了，只有他自己能撤销。管理员的账号删不了（409）
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
       responses:
@@ -4245,7 +4529,7 @@ paths:
     post:
       tags: [admin]
       operationId: enableAccount
-      summary: 恢复停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。不是停用的回 409
+      summary: 恢复停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。不是停用的、他自己注销的（closed_by_owner）回 409
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
       responses:
@@ -4701,7 +4985,11 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Forbidden:
-      description: 没有权限（例如不是管理员）
+      description: |
+        现在不能用，`code` 区分：forbidden = 没有权限（例如不是管理员）；account_closing = 这个账号正在注销（0.40.0）。
+
+        正在注销的账号登录得进来（startLogin、finishLogin、refreshTokens 照常），但是要登录的接口只有 getAccountClosing、undoAccountClosing 能用（契约里标着 `x-allowed-while-closing`），
+        别的都回这个 403 account_closing：去注销那一页，⛔ 不当成令牌失效去刷新、退出登录。不用登录的（getClientConfig、getPrivacyPolicy、logout……）不受影响。
       content:
         application/problem+json:
           schema:
@@ -4760,7 +5048,7 @@ components:
         稳定的错误码（App 按它判断，不看文字）。not_implemented = 这个接口契约里有、服务端还没做（HTTP 501；分批上线时出现）；
         feature_unavailable = 这一块的库打不开，服务端关掉了它，别的照常（HTTP 503；要管理员在服务端还原，重试没有用。现在关掉了哪几块见 Overview.unavailable）；
         hard_budget_reached = 难题这个月到它自己的上限了；monthly_budget_reached = 这个月的总花费到上限了；hard_unavailable = 难题现在用不了
-        （这三个 0.31.0 加的，HTTP 409；照样显示 `detail`）；account_closing = 这个账号正在注销（0.40.0，HTTP 403）：去 getAccountClosing 那一页，没撤销之前别的接口都不能用。以后可能加新的值，不认识的照样显示 `detail`（0.32.0 起写成开放的清单，传的内容没变）
+        （这三个 0.31.0 加的，HTTP 409；照样显示 `detail`）；account_closing = 这个账号正在注销（0.40.0，HTTP 403，哪些接口会回见共用的回答 Forbidden）：去 getAccountClosing 那一页，没撤销之前别的接口都不能用。以后可能加新的值，不认识的照样显示 `detail`（0.32.0 起写成开放的清单，传的内容没变）
       x-extensible-enum:
         - unauthorized
         - token_expired
@@ -10526,7 +10814,7 @@ components:
           $ref: '#/components/schemas/Role'
         closed_by_owner:
           type: boolean
-          description: 他自己注销的（0.40.0）：管理员恢复不了，只有他自己能撤销
+          description: 他自己注销的（0.40.0）：管理员恢复不了，再点删除也什么都不变，只有他自己能撤销
         status:
           $ref: '#/components/schemas/AccountStatus'
         joined_via:
