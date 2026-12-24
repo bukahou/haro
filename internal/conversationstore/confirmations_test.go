@@ -54,7 +54,7 @@ func TestRecoverConfirmations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 { // 再重启一次也一样
-		if _, _, err := store.RecoverConfirmations(now); err != nil {
+		if _, _, err := store.RecoverConfirmations(now, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -125,5 +125,52 @@ func TestConfirmationsFollowThreadsAndPeople(t *testing.T) {
 	}
 	if got := mustLoad(t, store, "老大", "", "act_1"); got.State != brain.ConfirmationOpen {
 		t.Errorf("别人的不动：%+v", got)
+	}
+}
+
+// 没收好、之后再来的那一次：这次启动以后才问的、正在做的不动。
+func TestRecoverConfirmationsLeavesNewOnes(t *testing.T) {
+	store, _ := openTestStore(t)
+	started := time.Now()
+	later := started.Add(time.Minute)
+	for id, at := range map[string]time.Time{"上次没问完": started.Add(-time.Minute), "正在问": later, "上次做到一半": started.Add(-time.Minute), "正在做": later} {
+		mustAdd(t, store, brain.ConfirmationRecord{ActionID: id, Person: "主人", Source: brain.ViaTerminal, ProposedAt: at, ExpiresAt: at.Add(time.Hour)})
+	}
+	for id, at := range map[string]time.Time{"上次做到一半": started.Add(-time.Second), "正在做": later} {
+		if ok, err := store.TakeConfirmation("主人", "", id, at); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	if unheard, unknown, err := store.RecoverConfirmations(started, later.Add(time.Minute)); err != nil || unheard != 1 || unknown != 1 {
+		t.Errorf("%d %d %v", unheard, unknown, err)
+	}
+	if got := mustLoad(t, store, "主人", "", "正在问"); got.State != brain.ConfirmationOpen {
+		t.Errorf("正在问的：%+v", got)
+	}
+	if got := mustLoad(t, store, "主人", "", "正在做"); got.Reason != "" {
+		t.Errorf("正在做的：%+v", got)
+	}
+}
+
+// 启动时的清理、补做写不进去：库照样打得开、读得出。
+func TestOpenSurvivesFailedUpkeep(t *testing.T) {
+	store, path := openTestStore(t)
+	for _, statement := range []string{
+		`INSERT INTO outreach_early_answers (person, outreach_id, at) VALUES ('主人', 'old', 1)`,
+		`INSERT INTO backstory_sources (item_id, person, seq, thread) VALUES (999, '主人', 1, '')`,
+		`CREATE TRIGGER full_answers BEFORE DELETE ON outreach_early_answers BEGIN SELECT RAISE(FAIL, '盘满了'); END`,
+		`CREATE TRIGGER full_sources BEFORE DELETE ON backstory_sources BEGIN SELECT RAISE(FAIL, '盘满了'); END`,
+	} {
+		if _, err := store.db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again, err := OpenSQLite(t.Context(), path)
+	if err != nil {
+		t.Fatalf("清理没成不能打不开：%v", err)
+	}
+	defer again.Close()
+	if _, _, err := again.LoadConversation("主人", ""); err != nil {
+		t.Error(err)
 	}
 }

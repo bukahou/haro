@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bukahou/haro/internal/catchup"
 	"github.com/bukahou/haro/internal/money"
 )
 
@@ -133,23 +134,24 @@ func NewConversationBook(store ConversationStore, opts Options, logger *slog.Log
 // PersistentConfirmations 是存盘的那份等确认的操作（对话库实现）。
 type PersistentConfirmations interface {
 	ConfirmationStore
-	// RecoverConfirmations 启动时收好上次没了结的：家里提出、问话没说完的作废，取走了没记下结果的写明不知道
-	RecoverConfirmations(now time.Time) (unheard, unknown int, err error)
+	// RecoverConfirmations 启动时收好上次没了结的：家里提出、问话没说完的作废，取走了没记下结果的写明不知道；只动 started 以前的
+	RecoverConfirmations(started, now time.Time) (unheard, unknown int, err error)
 	// PruneConfirmations 清掉 before 之前处理完的、过期的几次里主人的内容，只留结果
 	PruneConfirmations(before time.Time) (int, error)
 }
 
-// KeepConfirmationsIn 把等主人确认的操作存进 store（服务端重启以后还在）。组装时、开始接待之前调用一次。
-func (b *ConversationBook) KeepConfirmationsIn(store PersistentConfirmations) error {
-	unheard, unknown, err := store.RecoverConfirmations(time.Now())
-	if err != nil {
-		return err
-	}
-	if unheard+unknown > 0 {
-		b.logger.Warn("上次停下时有等确认的操作没了结", "not_asked_cancelled", unheard, "outcome_unknown", unknown)
-	}
+// KeepConfirmationsIn 把等主人确认的操作存进 store（服务端重启以后还在），收好上次没了结的。组装时、开始接待之前调用一次。
+// 没收好的（盘满了）不耽误启动：没问完的到了时效照样作废，之后再收。
+func (b *ConversationBook) KeepConfirmationsIn(store PersistentConfirmations) {
 	b.confirmations = store
-	return nil
+	started := time.Now()
+	catchup.Do(b.lifetime, b.logger, "上次停下时没了结的确认，收好", func(context.Context) error {
+		unheard, unknown, err := store.RecoverConfirmations(started, time.Now())
+		if unheard+unknown > 0 {
+			b.logger.Warn("上次停下时有等确认的操作没了结", "not_asked_cancelled", unheard, "outcome_unknown", unknown)
+		}
+		return err
+	})
 }
 
 // 处理完的、过期的要确认的操作，内容（参数、要动的几条）留 KeepConfirmationContent，之后只剩结果（隐私政策里写着）；

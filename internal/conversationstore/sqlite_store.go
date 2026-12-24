@@ -21,9 +21,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/catchup"
 	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
@@ -45,13 +47,9 @@ func OpenSQLite(ctx context.Context, path string) (*SQLiteStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开对话库: %w", err)
 	}
-	if err := forgetOldEarlyAnswers(ctx, db, time.Now()); err != nil { // 旧版彻底删人时不认得这张表：留下的在这里清掉
-		return nil, errors.Join(fmt.Errorf("打开对话库: %w", err), db.Close())
-	}
 	store := &SQLiteStore{db: db}
-	if err := store.noteOldSources(ctx); err != nil {
-		return nil, errors.Join(fmt.Errorf("打开对话库: %w", err), db.Close())
-	}
+	catchup.Do(ctx, slog.Default(), "旧版彻底删人时不认得的「先应了」，清掉", func(ctx context.Context) error { return forgetOldEarlyAnswers(ctx, db, time.Now()) })
+	catchup.Do(ctx, slog.Default(), "旧版记的背景，补上来处", store.noteOldSources)
 	return store, nil
 }
 

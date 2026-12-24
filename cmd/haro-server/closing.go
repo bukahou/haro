@@ -137,7 +137,7 @@ func openExports(ctx context.Context, settings config.ServerSettings, deps servi
 	if err != nil {
 		return nil, err
 	}
-	service, err := dataexport.Open(ctx, dataexport.Options{Dir: settings.ExportsDir, Records: deps.accounts.store, Logger: logger.With("component", "data-export"),
+	service := dataexport.Open(ctx, dataexport.Options{Dir: settings.ExportsDir, Records: deps.accounts.store, Logger: logger.With("component", "data-export"),
 		Size: func(ctx context.Context, account accounts.Account) (int64, error) {
 			return exportSize(ctx, deps, kit, images, account.OwnerPerson)
 		},
@@ -154,9 +154,6 @@ func openExports(ctx context.Context, settings config.ServerSettings, deps servi
 			kit.reach.Tell(brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: owner, Language: export.Language, Text: phrases.Say(export.Language, key, nil),
 				Outreach: outreach.ExportMessage(export.ID), About: about, Note: about + "：下面这句是 haro 自己说的，不是在回答主人。", Done: func(brain.AnnouncementOutcome) {}}, outreach.RouteApp, time.Now())
 		}})
-	if err != nil {
-		return nil, err
-	}
 	shutdown.add("导出", service.Close)
 	shutdown.background("清到期的导出", func() { service.Run(ctx) })
 	return service, nil

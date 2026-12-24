@@ -141,9 +141,7 @@ func TestOverBudgetRaiseLeavesACard(t *testing.T) {
 			t.Cleanup(func() { _ = store.Close() })
 			options := brain.Options{MaxHistoryTurn: 6, MonthlyRaise: money.Of(500, "JPY")}
 			book := brain.NewConversationBook(store, options, quiet)
-			if err := book.KeepConfirmationsIn(store); err != nil {
-				t.Fatal(err)
-			}
+			book.KeepConfirmationsIn(store)
 			model := braintest.NewModel(t, braintest.Reply{Err: capReached{}}, braintest.Say("提高了。"))
 			cap := &fakeCap{}
 			activity := &activityRecorder{}

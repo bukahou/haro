@@ -173,14 +173,15 @@ func (s *SQLiteStore) ReopenConfirmation(person, thread, actionID string, items 
 }
 
 // RecoverConfirmations 在服务端启动时把上次没了结的收好：家里提出的、那一轮没说完就重启了的作废（主人可能没听到问话；
-// App 里的照留，卡片已经在屏幕上）；取走了、没记下结果的写明不知道做没做成。返回各有几次。
-func (s *SQLiteStore) RecoverConfirmations(now time.Time) (unheard, unknown int, err error) {
-	if unheard, err = s.updateConfirmations(`state = ?, reason = ?, decided_at = ? WHERE state = 'open' AND source = ? AND asked = 0`,
-		brain.ConfirmationCancelled, brain.ReasonNotAsked, now.UnixMilli(), brain.ViaTerminal); err != nil {
+// App 里的照留，卡片已经在屏幕上）；取走了、没记下结果的写明不知道做没做成。只动 started（这次启动）以前的：没收好的之后再来时，
+// 新的已经在问、在做了。返回各有几次。
+func (s *SQLiteStore) RecoverConfirmations(started, now time.Time) (unheard, unknown int, err error) {
+	if unheard, err = s.updateConfirmations(`state = ?, reason = ?, decided_at = ? WHERE state = 'open' AND source = ? AND asked = 0 AND proposed_at <= ?`,
+		brain.ConfirmationCancelled, brain.ReasonNotAsked, now.UnixMilli(), brain.ViaTerminal, started.UnixMilli()); err != nil {
 		return 0, 0, err
 	}
-	unknown, err = s.updateConfirmations(`reason = ?, finished_at = ? WHERE state = ? AND finished_at IS NULL`,
-		brain.ReasonOutcomeUnknown, now.UnixMilli(), brain.ConfirmationConfirmed)
+	unknown, err = s.updateConfirmations(`reason = ?, finished_at = ? WHERE state = ? AND finished_at IS NULL AND decided_at <= ?`,
+		brain.ReasonOutcomeUnknown, now.UnixMilli(), brain.ConfirmationConfirmed, started.UnixMilli())
 	return unheard, unknown, err
 }
 

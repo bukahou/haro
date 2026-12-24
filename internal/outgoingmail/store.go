@@ -238,9 +238,9 @@ func (s *Store) finish(ctx context.Context, id string, state State, reason Reaso
 	return err
 }
 
-// abandonSending 把「正在发」的都记成不知道发出去没有（启动时：上次停的时候没等到结果）。
-func (s *Store) abandonSending(ctx context.Context, now time.Time) (int64, error) {
-	result, err := s.db.ExecContext(ctx, `UPDATE mails SET state = 'unknown', finished_at = ? WHERE state = 'sending'`, now.Unix())
+// abandonSending 把 started（这次启动）以前点的、还写着「正在发」的都记成不知道发出去没有（上次停的时候没等到结果）。
+func (s *Store) abandonSending(ctx context.Context, started, now time.Time) (int64, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE mails SET state = 'unknown', finished_at = ? WHERE state = 'sending' AND sending_at <= ?`, now.Unix(), started.Unix())
 	if err != nil {
 		return 0, fmt.Errorf("改发到一半的邮件: %w", err)
 	}

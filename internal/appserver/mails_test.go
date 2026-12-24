@@ -89,10 +89,7 @@ func newMailFixtureExpiring(t *testing.T, ttl time.Duration, replies ...braintes
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := outgoingmail.NewService(t.Context(), store, outgoingmail.Options{Mailer: post, AskedTTL: ttl, Logger: quietLogger})
-	if err != nil {
-		t.Fatal(err)
-	}
+	service := outgoingmail.NewService(t.Context(), store, outgoingmail.Options{Mailer: post, AskedTTL: ttl, Logger: quietLogger})
 	t.Cleanup(func() { _ = service.Close() })
 	proof := &mailProof{}
 	service.ProofreadWith(proof)

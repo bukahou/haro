@@ -66,10 +66,7 @@ func newExportRig(t *testing.T, source Source) *exportRig {
 
 func (rig *exportRig) open(t *testing.T, source Source) {
 	t.Helper()
-	service, err := Open(t.Context(), rig.options)
-	if err != nil {
-		t.Fatal(err)
-	}
+	service := Open(t.Context(), rig.options)
 	service.UseSource(source)
 	t.Cleanup(func() { _ = service.Close() })
 	rig.service = service
@@ -260,5 +257,71 @@ func TestNames(t *testing.T) {
 	}
 	if long := FileName(strings.Repeat("长", 300) + ".pdf"); len([]rune(long)) > maxNameRunes || !strings.HasSuffix(long, ".pdf") {
 		t.Errorf("%q", long)
+	}
+}
+
+// failingRecords 写不进去（盘满了）的库。
+type failingRecords struct {
+	*accounts.Store
+	full *bool
+}
+
+func (f failingRecords) SaveExport(ctx context.Context, export accounts.DataExport) error {
+	if *f.full {
+		return errors.New("盘满了")
+	}
+	return f.Store.SaveExport(ctx, export)
+}
+
+// 上次停机时没做完的：库写不进去、文件删不掉、目录建不了，服务照样起得来；半份的先删掉腾地方，之后清理时再记成没做成、告诉他。
+func TestInterruptedExportNeverBlocksStartup(t *testing.T) {
+	ctx := t.Context()
+	rig := newExportRig(t, fakeSource(func(context.Context, accounts.Account, *Archive) error { return nil }))
+	interrupted := accounts.DataExport{AccountID: rig.mom.ID, ID: "half", State: accounts.ExportRunning, Language: "zh", CreatedAt: rig.now}
+	if err := rig.store.SaveExport(ctx, interrupted); err != nil {
+		t.Fatal(err)
+	}
+	half := func() {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(rig.options.Dir, partName("half")), []byte("半份"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	half()
+	full := true
+	rig.options.Records = failingRecords{rig.store, &full}
+	rig.open(t, nil)
+	if files := rig.files(t); len(files) != 0 {
+		t.Errorf("写不进库也先把半份删掉：%v", files)
+	}
+	full = false
+	if err := rig.service.clean(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if told := rig.wait(t); told.State != accounts.ExportFailed || told.Problem != ProblemInterrupted {
+		t.Errorf("补上：%+v", told)
+	}
+	if export, _, _, _ := rig.service.Of(ctx, rig.mom.ID); export.State != accounts.ExportFailed {
+		t.Errorf("%+v", export)
+	}
+
+	if os.Getuid() != 0 { // 目录动不了（root 不受权限管）
+		half()
+		if err := os.Chmod(rig.options.Dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		rig.open(t, nil)
+		if len(rig.files(t)) != 1 {
+			t.Fatal("这一步要删不掉")
+		}
+		_ = os.Chmod(rig.options.Dir, 0o700)
+	}
+	rig.options.Dir = filepath.Join(rig.options.Dir, partName("half"), "exports")
+	if err := os.WriteFile(filepath.Dir(rig.options.Dir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rig.open(t, nil) // 目录建不了
+	if _, err := rig.service.Start(ctx, rig.mom, "zh"); err == nil {
+		t.Error("建不了目录：照实说做不了")
 	}
 }

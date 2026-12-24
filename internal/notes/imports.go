@@ -112,8 +112,8 @@ type ImportStore interface {
 	DeleteImport(ctx context.Context, person, id string) error
 	// ApplyImport 把草稿存成记事，算一次改动；Revision 对不上、已经不在等他点头了时 ErrImportChanged，什么都不动。
 	ApplyImport(ctx context.Context, person string, imported ImportedNotes) error
-	// FailUnfinishedImports 把正在整理的都记成没整理成（启动时：上次退出的时候还没整理完，原文没有留）。
-	FailUnfinishedImports(ctx context.Context, problem string) (int64, error)
+	// FailUnfinishedImports 把 started（这次启动）以前的、还在整理的都记成没整理成（上次退出的时候还没整理完，原文没有留）。
+	FailUnfinishedImports(ctx context.Context, problem string, started time.Time) (int64, error)
 	// PurgeImports 删掉在 before 或更早开始的，连草稿。
 	PurgeImports(ctx context.Context, before time.Time) (int64, error)
 }
@@ -299,8 +299,8 @@ func (s *SQLiteStore) DeleteImport(ctx context.Context, person, id string) error
 }
 
 // FailUnfinishedImports 实现 ImportStore。
-func (s *SQLiteStore) FailUnfinishedImports(ctx context.Context, problem string) (int64, error) {
-	result, err := s.db.ExecContext(ctx, `UPDATE note_imports SET state = 'failed', problem = ? WHERE state = 'sorting'`, problem)
+func (s *SQLiteStore) FailUnfinishedImports(ctx context.Context, problem string, started time.Time) (int64, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE note_imports SET state = 'failed', problem = ? WHERE state = 'sorting' AND created_at <= ?`, problem, started.Unix())
 	if err != nil {
 		return 0, fmt.Errorf("改搬过来的草稿: %w", err)
 	}

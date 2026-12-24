@@ -111,7 +111,7 @@ func (o *office) open() {
 	o.t.Helper()
 	store, err := OpenStore(o.t.Context(), o.path)
 	o.must(err)
-	o.Service, err = NewService(o.t.Context(), store, Options{Mailer: o.post, Location: time.UTC, Now: func() time.Time { return o.clock }, Logger: slog.New(slog.NewTextHandler(&o.log, nil))})
+	o.Service = NewService(o.t.Context(), store, Options{Mailer: o.post, Location: time.UTC, Now: func() time.Time { return o.clock }, Logger: slog.New(slog.NewTextHandler(&o.log, nil))})
 	o.must(err)
 }
 
@@ -611,5 +611,31 @@ func TestOnlyVisibleWordsAreSent(t *testing.T) {
 	o.draft("friend@example.com", "第三封")
 	if log := o.log.String(); strings.Contains(log, "friend@") || strings.Contains(log, "while sending") || !strings.Contains(log, "outgoingmail.NotSentError") {
 		t.Errorf("日志：%s", log)
+	}
+}
+
+// 上次发到一半的记不下（盘满了）：照样起得来，那一封写着不知道、不会再发；之后再收拾时，正在发的不动。
+func TestStartupSurvivesUnsettledMail(t *testing.T) {
+	o := newOffice(t)
+	mail := o.draft("friend@example.com", "发到一半")
+	if taken, err := o.store.take(t.Context(), owner, mail.ID, 1, o.clock, o.clock, DailyLimit); err != nil || !taken {
+		t.Fatal(taken, err)
+	}
+	if _, err := o.store.db.Exec(`CREATE TRIGGER full BEFORE UPDATE ON mails BEGIN SELECT RAISE(FAIL, '盘满了'); END`); err != nil {
+		t.Fatal(err)
+	}
+	o.must(o.Close())
+	o.open()
+	if got := o.latest(mail.ID); got.State != StateUnknown || got.CanSend() || got.CanRetry() || !strings.Contains(o.log.String(), "盘满了") {
+		t.Errorf("%+v %s", got, o.log.String())
+	}
+	if _, err := o.store.db.Exec(`DROP TRIGGER full`); err != nil {
+		t.Fatal(err)
+	}
+	if settled, err := o.store.abandonSending(t.Context(), o.clock.Add(-time.Second), o.clock); err != nil || settled != 0 {
+		t.Errorf("启动以后才点的不动：%d %v", settled, err)
+	}
+	if settled, err := o.store.abandonSending(t.Context(), o.clock, o.clock); err != nil || settled != 1 {
+		t.Errorf("以前的：%d %v", settled, err)
 	}
 }

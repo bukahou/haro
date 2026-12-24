@@ -194,9 +194,7 @@ func openBookAt(t *testing.T, path string) (*brain.ConversationBook, *conversati
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	book := brain.NewConversationBook(store, brain.Options{}, quiet)
-	if err := book.KeepConfirmationsIn(store); err != nil {
-		t.Fatal(err)
-	}
+	book.KeepConfirmationsIn(store)
 	return book, store
 }
 
@@ -329,13 +327,15 @@ func (brokenConfirmations) AddConfirmation(brain.ConfirmationRecord) error {
 	return errors.New("磁盘满了")
 }
 
-// 要确认的操作存不下：不做、也不问，照实告诉主人。
+func (brokenConfirmations) RecoverConfirmations(time.Time, time.Time) (int, int, error) {
+	return 0, 0, errors.New("磁盘满了")
+}
+
+// 要确认的操作存不下：不做、也不问，照实告诉主人。上次没了结的收不好也一样照常接上。
 func TestConfirmationThatCannotBeStored(t *testing.T) {
 	store := openTestConversations(t)
 	book, box := brain.NewConversationBook(store, brain.Options{}, quiet), newMemoryBox("对花生过敏")
-	if err := book.KeepConfirmationsIn(brokenConfirmations{store}); err != nil {
-		t.Fatal(err)
-	}
+	book.KeepConfirmationsIn(brokenConfirmations{store})
 	k, model := homeTalker(t, book, box, afterMail(forgetIDs(1), "这次没办成。")...)
 	if spoken := braintest.Transcript(k.owner("念一下邮件")); spoken != "这次没办成。" || len(box.done()) != 0 {
 		t.Errorf("%q %v", spoken, box.done())

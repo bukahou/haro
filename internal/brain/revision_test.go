@@ -72,9 +72,7 @@ func (c *typedChat) open() {
 	}
 	c.t.Cleanup(func() { _ = store.Close() })
 	c.store, c.book = store, brain.NewConversationBook(store, c.opts, quiet)
-	if err := c.book.KeepConfirmationsIn(store); err != nil {
-		c.t.Fatal(err)
-	}
+	c.book.KeepConfirmationsIn(store)
 }
 
 func (c *typedChat) session() *brain.Session {

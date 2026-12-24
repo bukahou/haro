@@ -107,9 +107,7 @@ func newChatFixtureTiered(t *testing.T, model brain.ChatModel, tools brain.Toolb
 	t.Cleanup(func() { _ = conversations.Close() })
 	options := brain.Options{MaxHistoryTurn: 6}
 	book := brain.NewConversationBook(conversations, options, quietLogger)
-	if err := book.KeepConfirmationsIn(conversations); err != nil {
-		t.Fatal(err)
-	}
+	book.KeepConfirmationsIn(conversations)
 	attached := t.TempDir()
 	images, err := attachments.OpenFiles(attached)
 	if err != nil {

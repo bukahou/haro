@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,8 +31,10 @@ const (
 	backupInfix = ".before-"
 	// retiredInfix：还原时把这个库现有的备份改名成 <原名>.kept-<时间>：之后再升级是新的一次，不能当成上次升级在重试而不备份
 	retiredInfix = ".kept-"
+	// unfinishedSuffix：正在存、还没存完的
+	unfinishedSuffix = ".unfinished"
 	// keptBackups 是每个模块最多留最近几次升级之前的备份；MaxBackupAge 是最多留多久（隐私政策里也写着）：备份里有主人的内容，
-	// 彻底删掉的东西不能一直留在里面
+	// 彻底删掉的东西不能一直留在里面。每个库最近的一份不管多旧都留着：没有它就退不回去了，下次升级存了新的才清掉
 	keptBackups  = 3
 	MaxBackupAge = 30 * 24 * time.Hour
 	// retryWindow：同一版的备份在这段时间里已经有了，就当是同一次升级在重试，不再存（留着最早那份）
@@ -56,7 +59,7 @@ func backupPath(path, label string, version int64) string {
 
 // backupBeforeMigrate 在有待跑的迁移时，先把库原样存一份（SQLite 的 VACUUM INTO：一致的快照，库开着也能做）。
 // 迁移出了错（哪怕事务回滚了）、或迁移后发现数据不对，都能拿它还原（见 Restore）。库还是空的（第一次建）时不备份。
-// 不管要不要迁移，都清掉过期的、太多的备份；库很多天没写过（lastWritten）时先不清：系统时间可能不对。
+// 不管要不要迁移，都清掉过期的、太多的备份；库很多天没写过（lastWritten）时先不清：系统时间可能不对。清不掉的只记错误，之后每天再清（PruneExpired）。
 func backupBeforeMigrate(ctx context.Context, db *sql.DB, files fs.FS, path string, options Options, lastWritten time.Time) error {
 	provider, err := newProvider(db, files, options.gooseOptions()...)
 	if err != nil {
@@ -82,7 +85,10 @@ func backupBeforeMigrate(ctx context.Context, db *sql.DB, files fs.FS, path stri
 		slog.Default().Warn("库很多天没写过，系统时间可能不对：这次不清旧的备份", "db", path, "last_written", lastWritten)
 		return nil
 	}
-	return pruneBackups(path, options.label(), now)
+	if err := pruneBackups(path, options.label(), now); err != nil {
+		slog.Default().Error("清旧的备份出错（之后再清）", "db", path, "err", err)
+	}
+	return nil
 }
 
 func saveBackup(ctx context.Context, db *sql.DB, backup string) error {
@@ -93,7 +99,7 @@ func saveBackup(ctx context.Context, db *sql.DB, backup string) error {
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
-	unfinished := backup + ".unfinished" // 存完再改名：存到一半断了，不会留下一份看着像样的
+	unfinished := backup + unfinishedSuffix // 存完再改名：存到一半断了，不会留下一份看着像样的
 	if err := removeIfPresent(unfinished); err != nil {
 		return err
 	}
@@ -106,27 +112,59 @@ func saveBackup(ctx context.Context, db *sql.DB, backup string) error {
 	return os.Rename(unfinished, backup)
 }
 
-// pruneBackups 清掉 label 这个模块过期的、多出来的备份。
+// ownBackup 认自己存的备份（backupPath 的写法，还原时改过名的也算），label 是哪个模块；ownUnfinished 是存到一半断了的。
+// 别的名字（主人自己拷的）不认得，⛔ 不清。
+var (
+	ownBackup     = regexp.MustCompile(`^\.before-([a-z]+)-v[0-9]+(\.kept-[0-9]{8}-[0-9]{6})?$`)
+	ownUnfinished = regexp.MustCompile(`^\.before-[a-z]+-v[0-9]+\.unfinished$`)
+)
+
+// pruneBackups 清掉 label 这个模块过期的、多出来的备份；整个库最近的一份留着。
 func pruneBackups(path, label string, now time.Time) error {
-	backups, err := Backups(path)
+	backups, err := ownBackups(path)
 	if err != nil {
 		return err
 	}
+	var failed error
 	kept := 0
-	for _, backup := range backups { // 新的在前
-		if !strings.HasPrefix(backup.Path, path+backupInfix+label+"-v") {
+	for i, backup := range backups { // 新的在前
+		if ownBackup.FindStringSubmatch(backup.Path[len(path):])[1] != label {
 			continue
 		}
-		if kept < keptBackups && now.Sub(backup.SavedAt) < MaxBackupAge {
+		if i == 0 || kept < keptBackups && now.Sub(backup.SavedAt) < MaxBackupAge {
 			kept++
 			continue
 		}
-		if err := removeIfPresent(backup.Path); err != nil {
-			return err
-		}
+		failed = errors.Join(failed, removeIfPresent(backup.Path))
 	}
-	return nil
+	return failed
 }
+
+// PruneExpired 清掉 path 这个库满了 MaxBackupAge 的备份（哪个模块的都算），最近的一份不管多旧都留着；返回清了几份。
+// 不重启的话打开库时那一次清理轮不到，所以每天也清一次。
+func PruneExpired(path string, now time.Time) (removed int, err error) {
+	backups, err := ownBackups(path)
+	if err != nil {
+		return 0, err
+	}
+	if len(backups) > 0 {
+		backups = backups[1:]
+	}
+	halves, err := filesBeside(path, ownUnfinished.MatchString)
+	for _, backup := range append(backups, halves...) {
+		if now.Sub(backup.SavedAt) < MaxBackupAge {
+			continue
+		}
+		if failed := removeIfPresent(backup.Path); failed != nil {
+			err = errors.Join(err, failed)
+			continue
+		}
+		removed++
+	}
+	return removed, err
+}
+
+func ownBackups(path string) ([]Backup, error) { return filesBeside(path, ownBackup.MatchString) }
 
 // Backup 是一份升级表结构之前的备份。
 type Backup struct {
@@ -136,13 +174,20 @@ type Backup struct {
 
 // Backups 列出 path 这个库的备份，新的在前。
 func Backups(path string) ([]Backup, error) {
+	return filesBeside(path, func(suffix string) bool {
+		return strings.HasPrefix(suffix, backupInfix) && !strings.HasSuffix(suffix, unfinishedSuffix)
+	})
+}
+
+// filesBeside 是和 path 同一个目录、名字是 path 加上 wanted 认的那种后缀的文件，新的在前。
+func filesBeside(path string, wanted func(suffix string) bool) ([]Backup, error) {
 	entries, err := os.ReadDir(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
 	var backups []Backup
 	for _, entry := range entries {
-		if !strings.HasPrefix(entry.Name(), filepath.Base(path)+backupInfix) || strings.HasSuffix(entry.Name(), ".unfinished") {
+		if suffix, beside := strings.CutPrefix(entry.Name(), filepath.Base(path)); !beside || !wanted(suffix) {
 			continue
 		}
 		info, err := entry.Info()

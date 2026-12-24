@@ -612,9 +612,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	startWatches(ctx, deps.cleanupHold, kit, shutdown)
 	startServiceAlerts(ctx, deps.cleanupHold, kit, shutdown)
 	if deps.conversations != nil { // 等主人确认的操作存进对话库：发版、重启以后还能点
-		if err := components.Conversations.KeepConfirmationsIn(deps.conversations); err != nil {
-			return brain.Components{}, options, brainExtras{}, err
-		}
+		components.Conversations.KeepConfirmationsIn(deps.conversations)
 		shutdown.background("清处理完的确认", func() {
 			heldFor(ctx, deps.cleanupHold, func() { components.Conversations.RunConfirmationCleanup(ctx) })
 		})
@@ -658,12 +656,9 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		kit.mail.ProofreadWith(outgoingmail.AgentProofreader{Agent: *built.mailCheck})
 	}
 	if kit.memory != nil {
-		imports, err := memoryimport.NewService(ctx, memoryimport.Options{Store: kit.memoryImports, Keeper: kit.memory, Background: importBackground(extras.backstory),
+		imports := memoryimport.NewService(ctx, memoryimport.Options{Store: kit.memoryImports, Keeper: kit.memory, Background: importBackground(extras.backstory),
 			Written: kit.household.Profile, Sorter: memoryimport.AgentSorter{Drafter: *built.memoryImport, Comparer: *built.memoryCheck, Logger: logger},
 			OverBudget: func(err error) bool { return errors.Is(err, spending.ErrOverBudget) }, Logger: logger})
-		if err != nil {
-			return brain.Components{}, options, brainExtras{}, err
-		}
 		shutdown.add("搬过来", imports.Close)
 		shutdown.background("清过期的搬过来的草稿", func() { heldFor(ctx, deps.cleanupHold, func() { imports.Run(ctx) }) })
 		extras.memoryImports = imports
@@ -671,6 +666,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	if err := startPurge(ctx, settings, deps, kit, components.Conversations, extras.backstory, logger, shutdown); err != nil {
 		return brain.Components{}, options, brainExtras{}, err
 	}
+	startBackupCleanup(ctx, settings, deps.cleanupHold, logger, shutdown)
 	if settings.WakeArbitration > 0 { // 多台终端同时听到唤醒词：只让最合适的那台回答
 		components.WakeArbiter = brain.NewWakeArbiter(settings.WakeArbitration)
 	}

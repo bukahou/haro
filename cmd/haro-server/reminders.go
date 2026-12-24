@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -50,8 +49,8 @@ func startReminders(ctx context.Context, settings config.ServerSettings, removed
 	reach.UseReminders(calendarService, scheduler)
 	notices.OnSpoke(reach.Spoke) // 本人说了话：等着他应的要紧提醒算应了
 	scheduler.UseEvents(calendarService)
-	if err := calendarService.Adopt(ctx); err != nil {
-		return timekeeping{}, fmt.Errorf("把原来的提醒收编成日程: %w", err)
+	if err := calendarService.Adopt(ctx); err != nil { // 没收编成的照样到点响，只是日程里看不到：下次启动再来（运行中不再来：正在定的提醒也是先存提醒、再挂日程）
+		logger.Error("有原来的提醒没收编成日程", "err", err)
 	}
 	if err := calendarService.Reconcile(ctx); err != nil { // 核对不了不耽误启动：已经挂着的照样响
 		logger.Error("核对日程的提醒出错", "err", err)

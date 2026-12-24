@@ -38,7 +38,7 @@ func TestCloseAccountOverHTTP(t *testing.T) {
 	_, me := call("GET", "me", key, "")
 	id, name := me["account_id"].(string), me["display_name"].(string)
 	status, page := call("GET", "me/closing", key, "")
-	if status != 200 || page["state"] != "open" || page["can_close"] != true || page["confirm_name"] != name || page["due_at"] != nil || !strings.Contains(mustJSON(page), "最多再留 30 天") {
+	if status != 200 || page["state"] != "open" || page["can_close"] != true || page["confirm_name"] != name || page["due_at"] != nil || !strings.Contains(mustJSON(page), "备份满 30 天清掉") {
 		t.Fatalf("还没注销：%d %s", status, mustJSON(page))
 	}
 	if status, wrong := call("POST", "me/closing", key, `{"display_name":"别的名字"}`); status != 400 || !strings.Contains(mustJSON(wrong["errors"]), "/display_name") {
@@ -88,11 +88,8 @@ func TestDataExportOverHTTP(t *testing.T) {
 	told := make(chan accounts.DataExport, 1)
 	model := braintest.NewModel(t, braintest.Say("看到了 "+nasty), braintest.Say("好。"), braintest.Say("别人的"))
 	f := newChatFixtureWith(t, &scriptedModel{model}, nil, func(options *Options) {
-		service, err := dataexport.Open(t.Context(), dataexport.Options{Dir: filepath.Join(t.TempDir(), "exports"), Records: options.Accounts.(*accounts.Store), Logger: quietLogger,
+		service := dataexport.Open(t.Context(), dataexport.Options{Dir: filepath.Join(t.TempDir(), "exports"), Records: options.Accounts.(*accounts.Store), Logger: quietLogger,
 			Tell: func(export accounts.DataExport) { told <- export }})
-		if err != nil {
-			t.Fatal(err)
-		}
 		t.Cleanup(func() { _ = service.Close() })
 		options.Exports, options.AcceptsFiles = service, true
 	})

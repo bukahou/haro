@@ -15,6 +15,7 @@ import (
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/retention"
+	"github.com/bukahou/haro/internal/sqliteschema"
 	"github.com/bukahou/haro/internal/todos"
 )
 
@@ -239,4 +240,34 @@ func (e expiredData) purgeConversations(ctx context.Context, before time.Time) (
 		}
 	}
 	return gone, nil
+}
+
+// --- 升级之前自动留的备份
+
+// startBackupCleanup 每天清掉满期限的备份（sqliteschema.PruneExpired），随 ctx 结束。
+func startBackupCleanup(ctx context.Context, settings config.ServerSettings, hold time.Duration, logger *slog.Logger, shutdown *shutdownSteps) {
+	shutdown.background("清旧的备份", func() {
+		heldFor(ctx, hold, func() {
+			for {
+				pruneBackups(databaseFiles(settings), time.Now(), logger)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(purgeInterval):
+				}
+			}
+		})
+	})
+}
+
+func pruneBackups(files []databaseFile, now time.Time, logger *slog.Logger) {
+	for _, file := range files {
+		removed, err := sqliteschema.PruneExpired(file.path, now)
+		if err != nil {
+			logger.Error("清旧的备份出错（明天再清）", "db", file.path, "err", err)
+		}
+		if removed > 0 {
+			logger.Info("清掉了满期限的备份", "db", file.path, "backups", removed)
+		}
+	}
 }

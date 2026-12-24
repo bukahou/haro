@@ -44,10 +44,7 @@ func TestServicesOverHTTP(t *testing.T) {
 		}
 		settings.OfferTo(outreach.KindService, func(account string) bool { return account == admin.ID })
 		options.OutreachSettings = settings
-		exports, err := dataexport.Open(t.Context(), dataexport.Options{Dir: filepath.Join(t.TempDir(), "exports"), Records: registered, Logger: quietLogger, Tell: func(export accounts.DataExport) { told <- export }})
-		if err != nil {
-			t.Fatal(err)
-		}
+		exports := dataexport.Open(t.Context(), dataexport.Options{Dir: filepath.Join(t.TempDir(), "exports"), Records: registered, Logger: quietLogger, Tell: func(export accounts.DataExport) { told <- export }})
 		t.Cleanup(func() { _ = exports.Close() })
 		options.Exports = exports
 	})

@@ -92,48 +92,33 @@ type Service struct {
 
 type running struct {
 	account string
+	export  string // 哪一份（编号）
 	cancel  context.CancelFunc
 	done    chan struct{}
 	step    string
 }
 
-// Open 建好存导出的目录；上次没做完的记成没做成，没有主的文件删掉。
-func Open(ctx context.Context, options Options) (*Service, error) {
+// Open 建好存导出的目录，收拾上次留下的（见 clean）。目录建不了、收拾不成的只记错误：别的功能照常，之后每次清理时再来，做导出时照实说没做成。
+func Open(ctx context.Context, options Options) *Service {
 	if options.Free == nil {
 		options.Free = freeBytes
 	}
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	if err := os.MkdirAll(options.Dir, 0o700); err != nil {
-		return nil, fmt.Errorf("建放导出的目录: %w", err)
-	}
 	lifetime, stop := context.WithCancel(context.Background())
 	s := &Service{Options: options, lifetime: lifetime, stop: stop}
-	if err := s.recover(ctx); err != nil {
-		stop()
-		return nil, err
+	if err := errors.Join(s.makeDir(), s.clean(ctx)); err != nil {
+		options.Logger.Error("收拾上次留下的导出出错（过一会儿再试）", "err", err)
 	}
-	return s, nil
+	return s
 }
 
-func (s *Service) recover(ctx context.Context) error {
-	exports, err := s.Records.Exports(ctx)
-	if err != nil {
-		return err
+func (s *Service) makeDir() error {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return fmt.Errorf("建放导出的目录: %w", err)
 	}
-	for _, export := range exports {
-		if export.State != accounts.ExportRunning {
-			continue
-		}
-		export.State, export.Problem, export.FinishedAt = accounts.ExportFailed, ProblemInterrupted, s.Now()
-		if err := s.Records.SaveExport(ctx, export); err != nil {
-			return err
-		}
-		s.Logger.Warn("上次停机时导出还没做完：记成没做成", "account", export.AccountID)
-		s.tell(export)
-	}
-	return s.clean(ctx)
+	return nil
 }
 
 // UseSource 接上写内容的那一边；开始接待之前调用一次。
@@ -166,41 +151,58 @@ func (s *Service) Close() error {
 	return nil
 }
 
-// clean 删掉到期的、没有主的文件。
+// clean 删掉到期的、没有主的文件；写着正在做、其实没有在做的（上次停机时没做完、结果没记下来）记成没做成，告诉他。
+// 先删文件再写库：盘满了写不进库时，得先腾出地方。一样没做成不耽误别的。
 func (s *Service) clean(ctx context.Context) error {
+	abandoned, err := s.cleanUp(ctx)
+	for _, export := range abandoned {
+		s.Logger.Warn("导出没做完就停了：记成没做成", "account", export.AccountID)
+		s.tell(export)
+	}
+	return err
+}
+
+func (s *Service) cleanUp(ctx context.Context) (abandoned []accounts.DataExport, err error) {
 	s.mu.Lock() // 和开始做、做好排开：正在写的文件还没有记成做好，不能当成没有主的
 	defer s.mu.Unlock()
 	exports, err := s.Records.Exports(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	keep := map[string]bool{}
+	var changed []accounts.DataExport
 	for _, export := range exports {
 		switch {
-		case export.State == accounts.ExportRunning:
+		case export.State == accounts.ExportRunning && s.current != nil && s.current.export == export.ID:
 			keep[partName(export.ID)] = true
+		case export.State == accounts.ExportRunning:
+			export.State, export.Problem, export.FinishedAt = accounts.ExportFailed, ProblemInterrupted, s.Now()
+			changed = append(changed, export)
 		case export.State != accounts.ExportReady:
 		case s.Now().Before(export.ExpiresAt):
 			keep[fileName(export.ID)] = true
 		default:
 			export.State = accounts.ExportExpired
-			if err := s.Records.SaveExport(ctx, export); err != nil {
-				return err
-			}
-			s.Logger.Info("导出满期限：删掉", "account", export.AccountID)
+			changed = append(changed, export)
 		}
 	}
 	entries, err := os.ReadDir(s.Dir)
-	if err != nil {
-		return err
-	}
-	var failed error
 	for _, entry := range entries {
 		if ours := strings.HasSuffix(entry.Name(), partSuffix) || strings.HasSuffix(entry.Name(), fileSuffix); ours && !keep[entry.Name()] {
-			failed = errors.Join(failed, os.Remove(filepath.Join(s.Dir, entry.Name())))
+			err = errors.Join(err, removeFile(filepath.Join(s.Dir, entry.Name())))
 		}
 	}
-	return failed
+	for _, export := range changed {
+		switch saved := s.Records.SaveExport(ctx, export); {
+		case saved != nil:
+			err = errors.Join(err, saved)
+		case export.State == accounts.ExportFailed:
+			abandoned = append(abandoned, export)
+		default:
+			s.Logger.Info("导出满期限：删掉", "account", export.AccountID)
+		}
+	}
+	return abandoned, err
 }
 
 const (
@@ -238,6 +240,9 @@ func (s *Service) Start(ctx context.Context, account accounts.Account, language 
 	if err != nil {
 		return accounts.DataExport{}, err
 	}
+	if err := s.makeDir(); err != nil {
+		return accounts.DataExport{}, err
+	}
 	free, err := s.Free(s.Dir)
 	if err != nil {
 		return accounts.DataExport{}, err
@@ -262,7 +267,7 @@ func (s *Service) Start(ctx context.Context, account accounts.Account, language 
 		}
 	}
 	making, cancel := context.WithCancel(s.lifetime)
-	job := &running{account: account.ID, cancel: cancel, done: make(chan struct{})}
+	job := &running{account: account.ID, export: export.ID, cancel: cancel, done: make(chan struct{})}
 	s.current = job
 	s.Logger.Info("开始导出", "account", account.ID, "estimated_bytes", need)
 	s.work.Go(func() {
