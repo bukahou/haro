@@ -94,18 +94,31 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 	if err != nil { // 判断失败（每天的次数用完、连不上……）：照样告诉主人到上限了
 		s.logger.Warn("💴 上限到了：判断要不要提高的那次调用没成", "err", err)
 	}
-	for _, call := range reply.ToolCalls {
-		if !slices.ContainsFunc(tools, func(spec ToolSpec) bool { return spec.Name == call.Name }) { // 执行方自己守门：只做给了它的
-			s.logger.Warn("💴 额度判断调用了没给它的工具：不执行", "tool", call.Name)
-			continue
+	calls := slices.DeleteFunc(slices.Clone(reply.ToolCalls), func(call ToolCall) bool {
+		if slices.ContainsFunc(tools, func(spec ToolSpec) bool { return spec.Name == call.Name }) {
+			return false
 		}
-		switch call.Name {
-		case RaiseMonthlyCapTool:
-			s.holdForConfirmation(ctx, record, call, nil)
-		case confirmActionTool:
-			s.confirmAction(ctx, record, call)
-		case cancelActionTool:
-			s.cancelAction(record, call)
+		s.logger.Warn("💴 额度判断调用了没给它的工具：不执行", "tool", call.Name) // 执行方自己守门：只做给了它的
+		return true
+	})
+	if len(calls) > 0 { // 和平常的一轮一样记下来：要主人点的卡片跟着那次结果，重新打开对话、从「等你处理」点进来都在
+		s.assignToolCallIDs(calls)
+		round := record.beginRound("", calls)
+		for _, call := range calls {
+			calling, result := s.toolStarted(ctx, record, round, call), ""
+			switch call.Name {
+			case RaiseMonthlyCapTool:
+				result = s.holdForConfirmation(calling, record, call, nil)
+			case confirmActionTool:
+				result = s.confirmAction(calling, record, call)
+			case cancelActionTool:
+				result = s.cancelAction(record, call)
+			}
+			record.recordResult(round, call, result)
+			if s.parts.Activity != nil {
+				s.parts.Activity.ToolFinished(call.ID)
+			}
+			s.keepOpenTurn(record)
 		}
 	}
 	s.mu.Lock()
@@ -118,6 +131,9 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 	}
 	if question := s.askOwner(record); question != "" {
 		return s.answerFixed(ctx, record, question)
+	}
+	if s.parts.TextOnly && len(record.proposed) > 0 { // 卡片已经出来了：模型不说话，由固定的话请他点
+		return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, PhraseCapRaiseOnCard, map[string]string{"raise": s.opts.MonthlyRaise.Rounded(), PhraseCurrency: s.opts.MonthlyRaise.Currency}))
 	}
 	var spoken SpokenError
 	if errors.As(capErr, &spoken) {

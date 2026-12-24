@@ -8,6 +8,7 @@ import (
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
+	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/money"
 )
 
@@ -126,6 +127,65 @@ func TestOverBudgetRaiseIsConfirmedInTheApp(t *testing.T) {
 	if !slicesContains(second.ToolNames(), "confirm_action") || !strings.Contains(second.Messages[1].Text, "act_1") || !strings.Contains(second.Messages[1].Text, "家里口头同意不算") ||
 		!strings.HasSuffix(second.Messages[1].Text, "\n</situation>") {
 		t.Errorf("第二句的判断要看得到等着的操作：%+v %v", second.Messages, second.ToolNames())
+	}
+}
+
+// 上限到了以后提出来的也有卡片能点：家里说的记在历史里（「等你处理」点进去就是它），打字的当场就出、说清在卡片上点；点了就提高。
+func TestOverBudgetRaiseLeavesACard(t *testing.T) {
+	for name, typed := range map[string]bool{"家里": false, "打字": true} {
+		t.Run(name, func(t *testing.T) {
+			store, err := conversationstore.OpenSQLite(t.Context(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			options := brain.Options{MaxHistoryTurn: 6, MonthlyRaise: money.Of(500, "JPY")}
+			book := brain.NewConversationBook(store, options, quiet)
+			if err := book.KeepConfirmationsIn(store); err != nil {
+				t.Fatal(err)
+			}
+			model := braintest.NewModel(t, braintest.Reply{Err: capReached{}}, braintest.Say("提高了。"))
+			cap := &fakeCap{}
+			activity := &activityRecorder{}
+			parts := brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Synthesizer: fakeSynthesizer{}, MonthlyCap: cap, Conversations: book,
+				OverBudget: &brain.Agent{Name: "额度判断", Model: braintest.NewModel(t, braintest.Call("raise_monthly_cap", nil)), Instructions: judgeInstructions}}
+			thread, typedParts := "", parts
+			typedParts.TextOnly, typedParts.Activity = true, activity
+			if typed {
+				thread = "t1"
+				typedParts.Thread = thread
+				session := brain.NewSession(typedParts, options, quiet)
+				t.Cleanup(func() { _ = session.Close() })
+				textInput(t, session, brain.TextInput{Text: "把上限提高一点", Person: "主人", Language: "zh"})
+				record, _, _ := store.LoadConversation("主人", thread)
+				said := record.History[0].Messages[len(record.History[0].Messages)-1].Text
+				if _, cards := activity.snapshot(); len(cards) != 1 || cards[0].Kind != brain.CardConfirmation || cards[0].Tool != "raise_monthly_cap" || !strings.Contains(said, "卡片") || !strings.Contains(said, "500") || strings.Contains(said, "跟我说一声") {
+					t.Errorf("当场出卡片、说清在卡片上点：%q %+v", said, cards)
+				}
+			} else {
+				newTalker(t, parts, options).owner("把上限提高一点")
+			}
+			record, ok, _ := store.LoadConversation("主人", thread)
+			if !ok {
+				t.Fatal("没记进历史")
+			}
+			var carded *brain.Card
+			for _, message := range record.History[0].Messages {
+				if message.Card != nil {
+					carded = message.Card
+				}
+			}
+			if carded == nil || carded.Kind != brain.CardConfirmation || carded.Tool != "raise_monthly_cap" || !actionOpen(t, book, "主人", thread, carded.ActionID) || cap.count() != 0 {
+				t.Fatalf("历史里要有那张确认卡片：%+v %+v", carded, record.History[0].Messages)
+			}
+			typedParts.Thread = thread
+			clicking := brain.NewSession(typedParts, options, quiet)
+			t.Cleanup(func() { _ = clicking.Close() })
+			textInput(t, clicking, brain.TextInput{Person: "主人", Language: "zh", Decision: &brain.Decision{ActionID: carded.ActionID, Confirm: true}})
+			if cap.count() != 1 {
+				t.Errorf("在卡片上点了：提高了 %d 次", cap.count())
+			}
+		})
 	}
 }
 
