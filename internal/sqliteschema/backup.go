@@ -34,7 +34,7 @@ const (
 	// unfinishedSuffix：正在存、还没存完的
 	unfinishedSuffix = ".unfinished"
 	// keptBackups 是每个模块最多留最近几次升级之前的备份；MaxBackupAge 是最多留多久（隐私政策里也写着）：备份里有主人的内容，
-	// 彻底删掉的东西不能一直留在里面。每个库最近的一份不管多旧都留着：没有它就退不回去了，下次升级存了新的才清掉
+	// 彻底删掉的东西不能一直留在里面，最近的一份也一样
 	keptBackups  = 3
 	MaxBackupAge = 30 * 24 * time.Hour
 	// retryWindow：同一版的备份在这段时间里已经有了，就当是同一次升级在重试，不再存（留着最早那份）
@@ -119,7 +119,7 @@ var (
 	ownUnfinished = regexp.MustCompile(`^\.before-[a-z]+-v[0-9]+\.unfinished$`)
 )
 
-// pruneBackups 清掉 label 这个模块过期的、多出来的备份；整个库最近的一份留着。
+// pruneBackups 清掉 label 这个模块过期的、多出来的备份。
 func pruneBackups(path, label string, now time.Time) error {
 	backups, err := ownBackups(path)
 	if err != nil {
@@ -127,11 +127,11 @@ func pruneBackups(path, label string, now time.Time) error {
 	}
 	var failed error
 	kept := 0
-	for i, backup := range backups { // 新的在前
+	for _, backup := range backups { // 新的在前
 		if ownBackup.FindStringSubmatch(backup.Path[len(path):])[1] != label {
 			continue
 		}
-		if i == 0 || kept < keptBackups && now.Sub(backup.SavedAt) < MaxBackupAge {
+		if kept < keptBackups && now.Sub(backup.SavedAt) < MaxBackupAge {
 			kept++
 			continue
 		}
@@ -140,15 +140,12 @@ func pruneBackups(path, label string, now time.Time) error {
 	return failed
 }
 
-// PruneExpired 清掉 path 这个库满了 MaxBackupAge 的备份（哪个模块的都算），最近的一份不管多旧都留着；返回清了几份。
+// PruneExpired 清掉 path 这个库满了 MaxBackupAge 的备份（哪个模块的都算，最近的一份也清：隐私政策写着最多留这么久）；返回清了几份。
 // 不重启的话打开库时那一次清理轮不到，所以每天也清一次。
 func PruneExpired(path string, now time.Time) (removed int, err error) {
 	backups, err := ownBackups(path)
 	if err != nil {
 		return 0, err
-	}
-	if len(backups) > 0 {
-		backups = backups[1:]
 	}
 	halves, err := filesBeside(path, ownUnfinished.MatchString)
 	for _, backup := range append(backups, halves...) {

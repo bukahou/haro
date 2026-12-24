@@ -152,7 +152,7 @@ func TestExpiredBackupsAreCleared(t *testing.T) {
 	}
 	pruneBackups([]databaseFile{{path: filepath.Join(dir, "没有了", "x.db")}, {path: filepath.Join(dir, "a.db")}, {path: filepath.Join(dir, "b.db")}}, now, slog.New(slog.DiscardHandler))
 	left, err := filepath.Glob(filepath.Join(dir, "*"))
-	if want := []string{filepath.Join(dir, "a.db.before-schema-v2"), filepath.Join(dir, "b.db.before-schema-v1")}; err != nil || !slices.Equal(left, want) {
+	if want := []string{filepath.Join(dir, "a.db.before-schema-v2")}; err != nil || !slices.Equal(left, want) {
 		t.Errorf("%v %v", left, err)
 	}
 }

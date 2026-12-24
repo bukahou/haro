@@ -249,8 +249,8 @@ func TestOldBackupsArePruned(t *testing.T) {
 	if err := pruneBackups(path, "schema", now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(only); err != nil {
-		t.Errorf("没有更新的，唯一的一份留着：%v", err)
+	if _, err := os.Stat(only); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("过期了的，唯一的一份也清：%v", err)
 	}
 }
 
@@ -282,7 +282,7 @@ func TestBackupsAreKeptWhenClockLooksWrong(t *testing.T) {
 	}
 }
 
-// 每天那一次：只清自己存的、满期限的；每个库最近的一份不管多旧都留着，存了更新的才清掉。
+// 每天那一次：只清自己存的、满期限的，最近的一份也清。
 func TestExpiredBackupsArePruned(t *testing.T) {
 	now := time.Now()
 	const day = 24 * time.Hour
@@ -290,9 +290,9 @@ func TestExpiredBackupsArePruned(t *testing.T) {
 		files map[string]time.Duration // 库名后面的 → 多久以前存的
 		drop  []string
 	}{
-		"唯一的一份":   {files: map[string]time.Duration{".before-schema-v1": 400 * day}},
+		"唯一的一份":   {files: map[string]time.Duration{".before-schema-v1": 31 * day}, drop: []string{".before-schema-v1"}},
 		"有新的了":    {files: map[string]time.Duration{".before-schema-v1": 31 * day, ".before-schema-v2": 2 * day}, drop: []string{".before-schema-v1"}},
-		"都过期了":    {files: map[string]time.Duration{".before-schema-v1": 60 * day, ".before-calendar-v3": 40 * day, ".before-todos-v1": 50 * day}, drop: []string{".before-schema-v1", ".before-todos-v1"}},
+		"都过期了":    {files: map[string]time.Duration{".before-schema-v1": 60 * day, ".before-calendar-v3": 40 * day, ".before-todos-v1": 50 * day}, drop: []string{".before-schema-v1", ".before-calendar-v3", ".before-todos-v1"}},
 		"差一点":     {files: map[string]time.Duration{".before-schema-v1": MaxBackupAge - time.Minute, ".before-schema-v2": day}},
 		"还原时改过名的": {files: map[string]time.Duration{".before-schema-v1.kept-20261101-120000": 40 * day, ".before-schema-v1": day}, drop: []string{".before-schema-v1.kept-20261101-120000"}},
 		"存到一半的":   {files: map[string]time.Duration{".before-schema-v1.unfinished": 40 * day, ".before-schema-v2.unfinished": day}, drop: []string{".before-schema-v1.unfinished"}},

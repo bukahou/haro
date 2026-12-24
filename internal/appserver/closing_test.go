@@ -47,7 +47,7 @@ func TestCloseAccountOverHTTP(t *testing.T) {
 	_, me := call("GET", "me", key, "")
 	id, name := me["account_id"].(string), me["display_name"].(string)
 	status, page := call("GET", "me/closing", key, "")
-	if status != 200 || page["state"] != "open" || page["can_close"] != true || page["confirm_name"] != name || page["due_at"] != nil || !strings.Contains(mustJSON(page), "备份满 30 天清掉") {
+	if status != 200 || page["state"] != "open" || page["can_close"] != true || page["confirm_name"] != name || page["due_at"] != nil || !strings.Contains(mustJSON(page), "最多再留 30 天") {
 		t.Fatalf("还没注销：%d %s", status, mustJSON(page))
 	}
 	if status, wrong := call("POST", "me/closing", key, `{"display_name":"别的名字"}`); status != 400 || !strings.Contains(mustJSON(wrong["errors"]), "/display_name") {
