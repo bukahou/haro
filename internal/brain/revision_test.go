@@ -592,7 +592,7 @@ func TestVersionsAreCapped(t *testing.T) {
 	if len(versions) != brain.MaxAnswerVersions || versions[0].Version != 3 || versions[len(versions)-1].Version != brain.MaxAnswerVersions+2 {
 		t.Errorf("留了 %d 份，从第 %d 份起", len(versions), versions[0].Version)
 	}
-	if _, err := c.store.ErasePerson(t.Context(), "主人"); err != nil {
+	if err := c.store.ErasePerson(t.Context(), "主人"); err != nil {
 		t.Fatal(err)
 	}
 	if left := c.versions(1); len(left) != 0 {

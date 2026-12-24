@@ -314,7 +314,7 @@ func TestOwnerChangesDuringMergeWin(t *testing.T) {
 	}
 
 	merger.during = func() { // 彻底删账号时后台正好在并：删完不写回，内存里的也清掉
-		if err := service.Erase(t.Context(), "主人", func() error { _, err := store.ErasePerson(t.Context(), "主人"); return err }); err != nil {
+		if err := service.Erase(t.Context(), "主人", func() error { return store.ErasePerson(t.Context(), "主人") }); err != nil {
 			t.Error(err)
 		}
 	}

@@ -198,7 +198,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	if deps.conversations != nil {
 		personData = append(personData, accounts.NamedData{Name: dataConversations,
 			Data: conversationEraser{book: assembled.components.Conversations, store: deps.conversations,
-				backstory: assembled.backstory, images: images, logger: logger}})
+				backstory: assembled.backstory, images: images}})
 	}
 	if kit.memory != nil {
 		options.Memory = kit.memory

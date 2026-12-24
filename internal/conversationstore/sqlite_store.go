@@ -287,17 +287,17 @@ func (e *TranscriptKeptError) Error() string {
 }
 
 // ErasePerson 删掉这个人的全部对话（各条线程、完整记录和向量、换掉的回答、背景记录池、等确认的操作、「找你」的记录、附件的记录），返回附件的编号（文件由调用方删）。彻底删账号时用。
-func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) ([]string, error) {
-	attachmentIDs, err := sqliteschema.Strings(ctx, s.db, `SELECT id FROM attachments WHERE person = ?1 UNION SELECT id FROM purged_images WHERE person = ?1`, person)
-	if err != nil {
-		return nil, fmt.Errorf("读附件: %w", err)
-	}
-	err = sqliteschema.ErasePerson(ctx, s.db, person,
+func (s *SQLiteStore) ErasePerson(ctx context.Context, person string) error {
+	return sqliteschema.ErasePerson(ctx, s.db, person,
 		`DELETE FROM transcript_vectors WHERE person = ?`, `DELETE FROM turn_versions WHERE person = ?`, `DELETE FROM outreach WHERE person = ?`, `DELETE FROM outreach_early_answers WHERE person = ?`,
 		`DELETE FROM transcript WHERE person = ?`,
 		`DELETE FROM turns WHERE person = ?`, `DELETE FROM conversations WHERE person = ?`, `DELETE FROM threads WHERE person = ?`,
 		`DELETE FROM attachments WHERE person = ?`, `DELETE FROM purged_images WHERE person = ?`, `DELETE FROM unremembered_turns WHERE person = ?`, `DELETE FROM last_seqs WHERE person = ?`,
 		`DELETE FROM backstory_sources WHERE person = ?`, `DELETE FROM backstory_removed WHERE person = ?`, `DELETE FROM backstory_items WHERE person = ?`, `DELETE FROM backstory_state WHERE person = ?`,
 		`DELETE FROM confirmations WHERE person = ?`)
-	return attachmentIDs, err
+}
+
+// EverySentFile 是这个人发过的全部图片、文件的编号（删了的对话里的、彻底删了文件还没删成的都算）。
+func (s *SQLiteStore) EverySentFile(ctx context.Context, person string) ([]string, error) {
+	return sqliteschema.Strings(ctx, s.db, `SELECT id FROM attachments WHERE person = ?1 UNION SELECT id FROM purged_images WHERE person = ?1`, person)
 }

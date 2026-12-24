@@ -117,7 +117,7 @@ func TestConfirmationsFollowThreadsAndPeople(t *testing.T) {
 	if got := mustLoad(t, store, "主人", "", "act_1"); got.State != brain.ConfirmationOpen {
 		t.Errorf("别的对话里的不动：%+v", got)
 	}
-	if _, err := store.ErasePerson(t.Context(), "主人"); err != nil {
+	if err := store.ErasePerson(t.Context(), "主人"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok, err := store.LoadConfirmation("主人", "", "act_1"); ok || err != nil {

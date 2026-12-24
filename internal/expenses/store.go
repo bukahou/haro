@@ -857,20 +857,20 @@ func (s *Store) deleteCategory(ctx context.Context, person, key string) error {
 	return nil
 }
 
-// erasePerson 删掉这个人的全部账目（删掉了还没到期的也算）、小票、自己加的分类、改动记录，返回原图的编号（文件由调用方删）。
-func (s *Store) erasePerson(ctx context.Context, person string) ([]string, error) {
-	images, err := sqliteschema.Strings(ctx, s.db, `SELECT i.attachment_id FROM receipt_images i JOIN receipts r ON r.id = i.receipt_id WHERE r.person = ?
-		UNION SELECT i.attachment_id FROM expense_images i JOIN expenses e ON e.id = i.expense_id WHERE e.person = ?
-		UNION SELECT attachment_id FROM removed_images WHERE person = ?`, person, person, person)
-	if err != nil {
-		return nil, fmt.Errorf("读原图: %w", err)
-	}
-	err = sqliteschema.ErasePerson(ctx, s.db, person, append([]string{
+// erasePerson 删掉这个人的全部账目（删掉了还没到期的也算）、小票、自己加的分类、改动记录。原图要先删（everyImageOf）。
+func (s *Store) erasePerson(ctx context.Context, person string) error {
+	return sqliteschema.ErasePerson(ctx, s.db, person, append([]string{
 		`DELETE FROM receipt_images WHERE receipt_id IN (SELECT id FROM receipts WHERE person = ?)`, `DELETE FROM receipts WHERE person = ?`,
 		`DELETE FROM expense_images WHERE expense_id IN (SELECT id FROM expenses WHERE person = ?)`, `DELETE FROM removed_images WHERE person = ?`,
 		`DELETE FROM expense_vectors WHERE expense_id IN (SELECT id FROM expenses WHERE person = ?)`, `DELETE FROM expenses WHERE person = ?`,
 		`DELETE FROM categories WHERE person = ?`, `DELETE FROM fixed_costs WHERE person = ?`, `DELETE FROM fixed_cost_slots WHERE person = ?`,
 		`DELETE FROM fixed_cost_hints WHERE person = ?`,
 		`DELETE FROM expense_settings WHERE person = ?`}, changes.EraseStatements...)...)
-	return images, err
+}
+
+// everyImageOf 是这个人的全部原图（去掉了、文件还没删成的也算）。
+func (s *Store) everyImageOf(ctx context.Context, person string) ([]string, error) {
+	return sqliteschema.Strings(ctx, s.db, `SELECT i.attachment_id FROM receipt_images i JOIN receipts r ON r.id = i.receipt_id WHERE r.person = ?1
+		UNION SELECT i.attachment_id FROM expense_images i JOIN expenses e ON e.id = i.expense_id WHERE e.person = ?1
+		UNION SELECT attachment_id FROM removed_images WHERE person = ?1`, person)
 }

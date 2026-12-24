@@ -163,7 +163,8 @@ func TestErasePerson(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ids, err := store.ErasePerson(ctx, "走的人")
+	ids, err := store.EverySentFile(ctx, "走的人")
+	err = errors.Join(err, store.ErasePerson(ctx, "走的人"))
 	if err != nil || len(ids) != 1 || ids[0] != "img-走的人" {
 		t.Fatalf("删：%v %v", ids, err)
 	}

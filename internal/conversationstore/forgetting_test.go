@@ -192,7 +192,7 @@ func TestPurgeThread(t *testing.T) {
 	if last, err := store.LastSeq("主人"); err != nil || last != 52 {
 		t.Errorf("编号不重用：%d %v", last, err)
 	}
-	if ids, err := store.ErasePerson(ctx, "主人"); err != nil || len(ids) != 3 {
+	if ids, err := store.EverySentFile(ctx, "主人"); errors.Join(err, store.ErasePerson(ctx, "主人")) != nil || len(ids) != 3 {
 		t.Errorf("彻底删账号：%v %v", ids, err)
 	}
 	for _, row := range rowsOf(t, store) {

@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 
 	"github.com/bukahou/haro/internal/accounts"
@@ -38,43 +38,43 @@ const (
 	dataExports       = "exports"       // 导出的那一份（internal/dataexport 的文件）
 )
 
-// conversationEraser 删一个人的对话：先让对话簿忘掉（内存里的不再写盘），再删对话库里的（各条线程、完整记录、背景记录池），
-// 最后删图片文件（文件删不掉只记日志：记录已经没了，谁也取不到）。
+// conversationEraser 删一个人的对话：先让对话簿忘掉（内存里的不再写盘），再删图片、文件，最后删对话库里的（各条线程、完整记录、背景记录池）。
+// 文件要在记录前面删：半路停了、有一张删不掉，记录都还在，下次接着删；反过来的话就再也没有谁知道那些文件是他的。
 type conversationEraser struct {
 	book      *brain.ConversationBook
 	store     *conversationstore.SQLiteStore
 	backstory *backstory.Service // nil = 没有背景记录池
 	images    *attachments.Files // nil = 没有图片
-	logger    *slog.Logger
 }
 
 func (e conversationEraser) ErasePerson(ctx context.Context, person string) error {
 	if e.book != nil {
 		e.book.Forget(person)
 	}
-	var ids []string
-	erase := func() (err error) {
-		ids, err = e.store.ErasePerson(ctx, person)
-		return err
-	}
-	var err error
-	if e.backstory != nil { // 后台正好在并的话，那份结果作废（不会删完又写回来）
-		err = e.backstory.Erase(ctx, person, erase)
-	} else {
-		err = erase()
-	}
-	if err != nil {
-		return err
-	}
-	if e.images == nil {
-		return nil
-	}
-	for _, id := range ids {
-		if err := e.images.Remove(id); err != nil && e.logger != nil {
-			e.logger.Warn("删图片文件出错（记录已删）", "image", id, "err", err)
+	if e.images != nil {
+		ids, err := e.store.EverySentFile(ctx, person)
+		if err != nil {
+			return err
+		}
+		if err := removeAll(e.images, ids); err != nil {
+			return err
 		}
 	}
-	return nil
+	erase := func() error { return e.store.ErasePerson(ctx, person) }
+	if e.backstory != nil { // 后台正好在并的话，那份结果作废（不会删完又写回来）
+		return e.backstory.Erase(ctx, person, erase)
+	}
+	return erase()
+}
+
+// removeAll 把这几个文件都删一遍；有删不掉的，删完别的再报错。
+func removeAll(images *attachments.Files, ids []string) (failed error) {
+	for _, id := range ids {
+		if err := images.Remove(id); err != nil {
+			failed = errors.Join(failed, fmt.Errorf("删文件 %s: %w", id, err))
+		}
+	}
+	return failed
 }
 
 // exportEraser 删掉一个账号的导出（注销时已经删过一次）。
