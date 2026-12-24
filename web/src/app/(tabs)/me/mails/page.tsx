@@ -1,6 +1,7 @@
 "use client";
 
-// 发过的邮件：还等着点发送的在最上面，下面是点过发送的（发出去的、没发成的、不知道发出去没有的），新的在前。点开看全文、删。
+// 发过的邮件：还等着点发送的在最上面，再是过期了没发的（能再拿出来看），下面是点过发送的（发出去的、没发成的、不知道发出去没有的），新的在前。
+// 点开看全文、删。
 import { MailCheck } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect } from "react";
@@ -16,7 +17,7 @@ import { useChanges } from "@/stores/changes";
 import { useClientConfig } from "@/stores/clientConfig";
 import { useMails } from "@/stores/mails";
 
-const plainStates = ["sent", "waiting"]; // 看在哪一栏、什么图标就知道的，不用再写
+const plainStates = ["sent", "waiting", "expired"]; // 看在哪一栏、什么图标就知道的，不用再写
 
 function MailRow({ mail: given }: { mail: Mail }) {
   const mail = useMail(given);
@@ -35,12 +36,26 @@ function MailRow({ mail: given }: { mail: Mail }) {
         <>
           <span className="block break-anywhere">{t("send", { to: sendingTo(mail) })}</span>
           <span className="block">
-            {mail.sent_at ? time.moment(mail.sent_at) : mail.expires_note}
+            {mail.sent_at ? time.moment(mail.sent_at) : (mail.expires_note ?? mail.written_label)}
             {!plainStates.includes(mail.state) && <span className={look.tone === "danger" ? "dng" : undefined}> · {mail.state_label}</span>}
           </span>
         </>
       }
     />
+  );
+}
+
+function MailSection({ title, mails }: { title: string | null; mails: Mail[] }) {
+  if (mails.length === 0) return null;
+  return (
+    <>
+      {title && <SecTitle>{title}</SecTitle>}
+      <Group>
+        {mails.map((mail) => (
+          <MailRow key={mail.mail_id} mail={mail} />
+        ))}
+      </Group>
+    </>
   );
 }
 
@@ -53,31 +68,18 @@ export default function MailsPage() {
   useEffect(() => void open(), [open, touched]);
   useRereading(open);
   const mailsOf = (ids: string[]) => ids.flatMap((id) => known[id]?.mail ?? []);
-  const waiting = mailsOf(records.waiting ?? []).filter((mail) => mail.can_send);
+  const listed = mailsOf([...(records.waiting ?? []), ...records.expired]);
+  const waiting = listed.filter((mail) => mail.state === "waiting");
+  const expired = listed.filter((mail) => mail.state === "expired"); // 看着它到点的，从上面挪下来
   const sent = mailsOf(records.ids).filter((mail) => mail.sent_at !== null); // 又回到等着点的，在上面
   return (
     <Page title={t("title")} back="/me" sub={max !== undefined && t("hint", { max })}>
       <Failure message={records.error} />
       {records.waiting === null && !records.error && <Loading />}
-      {waiting.length > 0 && (
-        <>
-          <SecTitle>{t("waiting")}</SecTitle>
-          <Group>
-            {waiting.map((mail) => (
-              <MailRow key={mail.mail_id} mail={mail} />
-            ))}
-          </Group>
-          {sent.length > 0 && <SecTitle>{t("records")}</SecTitle>}
-        </>
-      )}
-      {sent.length > 0 && (
-        <Group>
-          {sent.map((mail) => (
-            <MailRow key={mail.mail_id} mail={mail} />
-          ))}
-        </Group>
-      )}
-      {records.waiting !== null && !waiting.length && !sent.length && (
+      <MailSection title={t("waiting")} mails={waiting} />
+      <MailSection title={t("expired")} mails={expired} />
+      <MailSection title={listed.length > 0 ? t("records") : null} mails={sent} />
+      {records.waiting !== null && !waiting.length && !expired.length && !sent.length && (
         <Empty icon={MailCheck}>
           <p>{t("empty")}</p>
           <p className="mt-1.5">{t("emptyConnect")}</p>

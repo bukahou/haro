@@ -74,7 +74,7 @@ function MailActions({ mail, box, more }: { mail: Mail; box: React.RefObject<HTM
         {mail.can_retry && (
           <Button small disabled={!!acting} onClick={() => step(retry(mail))}>
             {acting === "retry" && <Spinner />}
-            {t("retry")}
+            {mail.retry_label}
           </Button>
         )}
         {edit}
@@ -92,7 +92,7 @@ function MailActions({ mail, box, more }: { mail: Mail; box: React.RefObject<HTM
         )}
         {more}
       </div>
-      {mail.can_send && <div className="cap">{[mail.expires_note, t("final")].filter(Boolean).join("；")}</div>}
+      {mail.expires_note && <div className="cap">{[mail.expires_note, mail.can_send && t("final")].filter(Boolean).join("；")}</div>}
       {mail.can_retry && <div className="cap">{t("retryHint")}</div>}
     </>
   );
@@ -145,7 +145,7 @@ export function MailCard({ mail: given, page = false, more }: { mail: Mail; page
           </div>
         </div>
       </div>
-      {shown.state_note && <div className="break-anywhere">{shown.state_note}</div>}
+      {shown.state_note && <div className={mail.state === "waiting" ? "break-anywhere dng" : "break-anywhere"}>{shown.state_note}</div>}
       {draft && !editing && <ClosedMeanwhile draft={draft} mail={mail} />}
       {editing ? (
         <MailForm mail={mail} draft={draft} onDone={() => box.current?.focus({ preventScroll: true })} />

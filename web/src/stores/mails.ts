@@ -22,6 +22,7 @@ export type MailTrouble = { kind: "problem"; message: string } | { kind: "unsure
 
 export interface MailRecords {
   waiting: string[] | null; // 等着点发送的；null = 还没读到
+  expired: string[]; // 过期了没发的，刚过期的在前
   ids: string[]; // 点过发送的，新的在前
   nextBefore: string | null;
   loadingOlder: boolean;
@@ -57,7 +58,7 @@ const recheckMillis = 2000;
 const longestRecheckMillis = 30_000;
 const untouchedChecks = 2;
 
-const noRecords: MailRecords = { waiting: null, ids: [], nextBefore: null, loadingOlder: false, error: null };
+const noRecords: MailRecords = { waiting: null, expired: [], ids: [], nextBefore: null, loadingOlder: false, error: null };
 
 export const useMails = create<MailsState>((set, get) => {
   const wakes = new Map<string, () => void>(); // 正在隔一会儿看一次的：叫一声就马上看
@@ -160,7 +161,7 @@ export const useMails = create<MailsState>((set, get) => {
         }
         return { known, errors: mails.reduce((errors, mail) => without(errors, mail.mail_id), state.errors) };
       });
-      if (mails.some(({ mail_id: id }) => before[id]?.mail.can_send && !get().known[id].mail.can_send)) void useAccount.getState().refresh(); // 发了、不要了、过期了：「等你处理」少一件
+      if (mails.some(({ mail_id: id }) => before[id]?.mail.state === "waiting" && get().known[id].mail.state !== "waiting")) void useAccount.getState().refresh(); // 发了、不要了、过期了：「等你处理」少一件
     },
 
     read: async (mailId) => void (await look(mailId)),
@@ -169,7 +170,7 @@ export const useMails = create<MailsState>((set, get) => {
 
     send: (mail) => act(mail.mail_id, "send", () => sendMail(mail.mail_id, { version: mail.version }), (now) => now.can_send),
     retry: (mail) => act(mail.mail_id, "retry", () => retryMail(mail.mail_id, { version: mail.version }), (now) => now.can_retry),
-    discard: (mailId) => act(mailId, "discard", () => discardMail(mailId), (now) => now.can_send),
+    discard: (mailId) => act(mailId, "discard", () => discardMail(mailId), (now) => now.can_discard),
     remove: (mailId) => act(mailId, "remove", () => deleteMail(mailId), () => true),
 
     startEdit: (mail) => {
@@ -218,13 +219,14 @@ export const useMails = create<MailsState>((set, get) => {
       const read = nextRead();
       try {
         const page = await listMails();
-        get().learn([...page.waiting, ...page.records], read);
+        get().learn([...page.waiting, ...page.expired, ...page.records], read);
         if (turn !== opened) return;
         const newest = idsOf(page.records);
         const held = get().records.ids.filter((id) => !get().gone[id]);
         const joined = held.some((id) => newest.includes(id)); // 接不上（中间隔着没读到的）就只留这一页
         patchRecords({
           waiting: idsOf(page.waiting),
+          expired: idsOf(page.expired),
           ids: joined ? [...newest, ...held.filter((id) => !newest.includes(id))] : newest,
           ...(joined ? {} : { nextBefore: page.next_before }),
           error: null,

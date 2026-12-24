@@ -26,9 +26,9 @@ test("等着点的：收件人的完整地址、标出来的、抄送、标题�
   const shown = words({
     body: long, cc: [recipientOf("legal@example.org", { marks: [{ kind: "not_in_original", label: "原信里没有这个人" }] })],
     to: [recipientOf("tanaka@examp1e.com", { name: "田中", marks: [{ kind: "looks_like", label: "看起来像 tanaka@example.com，地址不一样" }, { kind: "以后加的", label: "以后加的标记" }] })],
-    notices: ["写这封的时候，haro 看过别人写的内容。"], reply_to: { subject: "合同", url: null },
+    notices: ["写这封的时候，haro 看过别人写的内容。"], reply_to: { subject: "合同", from: { address: "tanaka@example.com", name: "田中" }, sent_at: "2026-12-20T00:30:00Z", url: null },
   });
-  for (const part of ["等你点发送 你刚才说的 · haro 写的，15:20", "tanaka@ examp1e.com 田中", "看起来像 tanaka@example.com，地址不一样", "以后加的标记", "抄送 legal@ example.org", "原信里没有这个人", "标题 周末", "回的是 合同",
+  for (const part of ["等你点发送 你刚才说的 · haro 写的，15:20", "tanaka@ examp1e.com 田中", "看起来像 tanaka@example.com，地址不一样", "以后加的标记", "抄送 legal@ example.org", "原信里没有这个人", "标题 周末", "回的是 合同 tanaka@ example.com 田中 12/20",
     "haro 看过别人写的内容", long, "发给 tanaka@examp1e.com 等 2 人", "改一下", "不要了", "15:30 前没点就作废；发出去就收不回来了", "上面标了要留意的"]) assert.ok(shown.includes(part), `没有「${part}」：${shown.slice(0, 900)}`);
   assert.ok(!shown.includes("看全文")); // 要点头的一定给全文
   assert.ok(!words().includes("上面标了要留意的")); // 没有标的、短的不提
@@ -36,13 +36,21 @@ test("等着点的：收件人的完整地址、标出来的、抄送、标题�
 
 test("每种状态能点什么只看接口给的；不认识的状态照样显示", () => {
   assert.deepEqual(buttons(), ["发给 wang@example.com", "改一下", "不要了"]);
-  assert.deepEqual(buttons({ state: "failed", state_note: "连不上邮箱，没有发。" }), ["再来一次", "改一下"]);
+  assert.deepEqual(buttons({ state: "failed", state_note: "连不上邮箱，没有发。" }), ["再拿出来看看", "改一下"]);
   assert.match(words({ state: "failed", state_note: "连不上邮箱，没有发。" }), /没发出去 .* 连不上邮箱，没有发。.*先回到等你点发送，不会直接发/);
-  assert.deepEqual(buttons({ state: "expired" }), ["再来一次", "改一下"]);
+  assert.deepEqual(buttons({ state: "expired" }), ["再拿出来看看", "改一下"]);
   assert.deepEqual(buttons({ state: "sent", mail_url: "https://mail.example.com/m1" }), ["看全文", "在邮箱里看"]);
   assert.deepEqual(buttons({ state: "unknown", state_note: "先去「已发送」里看一眼", mail_url: "https://mail.example.com/sent" }), ["看全文", "去邮箱看"]); // 没有再发一次
   assert.deepEqual(buttons({ state: "sent", mail_url: "javascript:alert(1)" }), ["看全文"]);
   assert.match(words({ state: "以后加的", state_label: "排着队呢", can_send: false, can_edit: false, can_discard: false }), /^排着队呢/);
+});
+
+test("还留着要填的空：写明为什么、没有发送的按钮，能改、能不要；几点前有效照写，不写「发出去就收不回来」", () => {
+  const blanks = { can_send: false, state_note: "还有要你填的空：「[电话]」。改好了才能发。", notices: ["这几处你没说过，看一眼：「今天会交接好」"] };
+  assert.deepEqual(buttons(blanks), ["改一下", "不要了"]);
+  const shown = words(blanks);
+  for (const part of ["等你点发送", "还有要你填的空：「[电话]」。改好了才能发。", "「今天会交接好」", "15:30 前没点就作废"]) assert.ok(shown.includes(part), `没有「${part}」：${shown}`);
+  assert.ok(!shown.includes("收不回来"));
 });
 
 test("发过的、不要了的在对话里先给几行，单独那一页一直给全文；有了新的一版的只留一行，一样都不能点", () => {

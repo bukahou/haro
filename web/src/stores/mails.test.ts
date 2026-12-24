@@ -21,7 +21,7 @@ let asked: string[] = [];
 let overviews = 0;
 let offline = false;
 let reply: ((response: ServerResponse, done: () => void) => void) | null = null;
-let pages: { waiting: Mail[]; records: Mail[]; next_before: string | null }[] = [];
+let pages: { waiting: Mail[]; expired: Mail[]; records: Mail[]; next_before: string | null }[] = [];
 const answer = (response: ServerResponse, status: number, body: unknown) => void response.writeHead(status, { "Content-Type": status < 400 ? "application/json" : "application/problem+json" }).end(JSON.stringify(body));
 const conflict = (response: ServerResponse, detail: string) => answer(response, 409, { status: 409, code: "conflict", title: "Conflict", detail });
 const cutAfter = (response: ServerResponse, done: () => void) => (done(), void response.destroy()); // 做了，回答没到
@@ -33,7 +33,7 @@ const steps: Record<string, () => void> = {
     mail = mailOf("m1", { ...mail, ...mailOf("m1", { state: "sent" }), version: mail.version, body: mail.body });
   },
   discard: () => (mail = mailOf("m1", { state: "discarded", version: mail.version })),
-  retry: () => (mail = mailOf("m1", { state: "waiting", version: mail.version })),
+  retry: () => (mail = mailOf("m1", { state: "waiting", version: mail.version + 1 })),
 };
 
 // 假的钟：几秒的 setTimeout（隔一会儿看一次）由 pass 拨着走，请求自己的超时照常
@@ -52,7 +52,7 @@ const pass = async () => {
 beforeEach(() => {
   useSession.getState().signIn({ accessToken: "a", refreshToken: "r" });
   [mail, posted, asked, overviews, offline, reply, pages, waits] = [mailOf("m1"), 0, [], 0, false, null, [], []];
-  useMails.setState({ known: {}, gone: {}, errors: {}, acting: {}, troubles: {}, drafts: {}, records: { waiting: null, ids: [], nextBefore: null, loadingOlder: false, error: null } });
+  useMails.setState({ known: {}, gone: {}, errors: {}, acting: {}, troubles: {}, drafts: {}, records: { waiting: null, expired: [], ids: [], nextBefore: null, loadingOlder: false, error: null } });
   useMails.getState().learn([mail], nextRead());
   browser.serve((request, body, response) => {
     if (offline) return void response.destroy();
@@ -208,12 +208,13 @@ test("存的时候断了：其实存成了的收起来；没送到的字还在�
 test("发送记录：往前翻的接上，重新读最新的一页时留着翻出来的；翻的时候又从头读过的不接", async () => {
   const sent = (id: string) => mailOf(id, { state: "sent", to: [recipientOf(`${id}@example.com`)] });
   pages = [
-    { waiting: [mailOf("w")], records: [sent("c"), sent("b")], next_before: "b" },
-    { waiting: [], records: [sent("a")], next_before: null },
-    { waiting: [], records: [sent("d"), sent("c")], next_before: "c" },
+    { waiting: [mailOf("w")], expired: [mailOf("e", { state: "expired" })], records: [sent("c"), sent("b")], next_before: "b" },
+    { waiting: [], expired: [], records: [sent("a")], next_before: null },
+    { waiting: [], expired: [], records: [sent("d"), sent("c")], next_before: "c" },
   ];
   await store().open();
   assert.deepEqual([store().records.waiting, store().records.ids, store().records.nextBefore], [["w"], ["c", "b"], "b"]);
+  assert.deepEqual([store().records.expired, store().known.e.mail.state], [["e"], "expired"]);
   await store().loadOlder();
   assert.deepEqual([asked.at(-1), store().records.ids, store().records.nextBefore], ["/api/v1/mails?before=b", ["c", "b", "a"], null]);
   await store().open();
