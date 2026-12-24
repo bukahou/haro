@@ -175,7 +175,7 @@ func (s *SQLiteStore) turns(ctx context.Context, query string, args ...any) ([]T
 	return turns, rows.Err()
 }
 
-// transcriptTurn 从存下的消息里取出主人说的话（不是系统附注的那几条用户消息）和 haro 最后的回答。
+// transcriptTurn 从存下的消息里取出主人说的话（不是系统附注的那几条用户消息）和 haro 最后的回答；只能跟本人说的不取。
 func transcriptTurn(person string, seq int64, at sql.NullInt64, data string, outside brain.OutsideSeen) (TranscriptTurn, error) {
 	var messages []brain.ChatMessage
 	if err := json.Unmarshal([]byte(data), &messages); err != nil {
@@ -188,6 +188,7 @@ func transcriptTurn(person string, seq int64, at sql.NullInt64, data string, out
 	var said []string
 	for _, message := range messages {
 		switch {
+		case message.OwnerOnly: // 只能跟本人说的（邮箱来信、集群里的服务说的事）：按意思找不到，谁来找都一样
 		case message.Role == brain.RoleUser && !message.Synthetic && message.Text != "":
 			said = append(said, message.Text)
 		case message.Role == brain.RoleAssistant && message.Text != "":

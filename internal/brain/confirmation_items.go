@@ -76,7 +76,7 @@ const (
 // itemFields 是全部（启动时核对每种语言都有名字）。
 var itemFields = []string{FieldTitle, FieldSays, FieldTime, FieldLocation, FieldNotes, FieldRepeat, FieldAlerts, FieldImportant, FieldContent, FieldCarry,
 	FieldMerchant, FieldTotal, FieldTax, FieldCategory, FieldPayment, FieldItems, FieldImages, FieldDue, FieldDone,
-	FieldReach + "reminder", FieldReach + "todo", FieldReach + "research", FieldReach + "briefing", FieldReach + "watch", FieldQuietHours, FieldQuietUntil,
+	FieldReach + "reminder", FieldReach + "todo", FieldReach + "research", FieldReach + "briefing", FieldReach + "watch", FieldReach + "ledger", FieldReach + "service", FieldQuietHours, FieldQuietUntil,
 	FieldBriefing + "morning", FieldBriefing + "evening", FieldWhat, FieldTarget, FieldEvery, FieldUntil, FieldTellNow, FieldOnce, FieldWatching, FieldFixedName, FieldFixedOn, FieldFixedAmount, FieldFixedStart, FieldFixedThis, FieldMonthlyTotal, FieldRecentTurns}
 
 // ActionItem 是一次要确认的操作要动的一条。

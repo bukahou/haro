@@ -162,6 +162,9 @@ func (b *Toolbox) OfferOnlyTo(tool string, to func(person string) bool) error {
 		return fmt.Errorf("没有叫 %s 的工具", tool)
 	}
 	b.offered[tool] = to
+	for i := range b.specs {
+		b.specs[i].OwnerOnly = b.specs[i].OwnerOnly || b.specs[i].Name == tool
+	}
 	return nil
 }
 

@@ -2,6 +2,7 @@ package brain
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 	"time"
 
@@ -85,6 +86,8 @@ type turnRecord struct {
 	capRaisedTo money.Amount
 	// changed：哪几次调用改过东西（按调用编号，见 ChatMessage.Changed）
 	changed map[string]bool
+	// ownerOnly：哪几次调用的结果只能给本人看（按调用编号，见 ToolSpec.OwnerOnly）
+	ownerOnly []string
 	// contextTokens：这一轮请求模型时带的上下文——最大的那次请求的输入 token（模型报的；不知道时为 0）
 	contextTokens int
 	// contextUnknown：这一轮有说完了的请求没报输入用量（模型服务不报）：按 token 压缩对这一轮不起作用
@@ -273,7 +276,7 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 			message := ChatMessage{Role: RoleTool, ToolName: call.Name, ToolCallID: call.ID, Text: result, Changes: round.changes[call.ID],
 				Receipt: round.receipts[call.ID].ReceiptID, ReceiptAgain: round.receipts[call.ID].Again, MemoryPage: round.memoryPage[call.ID],
 				Mail:    round.mails[call.ID],
-				Changed: r.changed[call.ID]}
+				Changed: r.changed[call.ID], OwnerOnly: slices.Contains(r.ownerOnly, call.ID)}
 			if card, ok := round.cards[call.ID]; ok {
 				message.Card = &card
 			}
