@@ -21,9 +21,10 @@ type SpeakerCheck struct {
 	// WakeThreshold：唤醒词（只有 1 秒多，声纹算不稳）达到这个值就能唤醒，并算认出是谁（这次醒着的话都算他）。
 	// 0 或高于 Threshold 时按 Threshold。
 	WakeThreshold float64
-	// SureThreshold、SureMargin：确认危险的操作时，这次醒着期间要有一句（唤醒词也算）到过 SureThreshold，或者过了唤醒的门槛、又比第二像的人高
-	// SureMargin 以上（只登记了一个人时没有第二，只看 SureThreshold）。SureThreshold 为 0 时按 Threshold；SureMargin 为 0 = 不看差距
-	SureThreshold, SureMargin float64
+	// SureThreshold、SureMargin、SureMarginFloor：确认危险的操作时，这次醒着期间要有一句（唤醒词也算）到过 SureThreshold；或者唤醒词以外的
+	// 有一句自己到过 SureMarginFloor、又比第二像的人高 SureMargin 以上（只登记了一个人时没有第二，只看 SureThreshold）。唤醒词太短，分数低时
+	// 差距说明不了什么：没登记的人也常常像其中一个多一点。SureThreshold 为 0 时按 Threshold；SureMargin 为 0 = 不看差距
+	SureThreshold, SureMargin, SureMarginFloor float64
 	// MinEnrollmentSimilarity：登记时几句之间的相似度都要到这个值才存（voiceprint.Unlike）；0 = 不核对
 	MinEnrollmentSimilarity float64
 	// 远程登记：存到哪、用哪个模型算的；Dir 为空时不接受登记
@@ -53,15 +54,20 @@ type identity struct {
 
 // identify 看一句话像谁：达到 Threshold 才算认出来。
 func (c *SpeakerCheck) identify(samples []float32) (identity, error) {
-	return c.compare(samples, c.Threshold)
+	return c.compare(samples, c.Threshold, true)
 }
 
-// identifyWake 比对唤醒词的声纹：达到唤醒的门槛就算认出来。
+// identifyWake 比对唤醒词的声纹：达到唤醒的门槛就算认出来；确实像不像不看差距。
 func (c *SpeakerCheck) identifyWake(samples []float32) (identity, error) {
-	return c.compare(samples, c.wakeThreshold())
+	return c.compare(samples, c.wakeThreshold(), false)
 }
 
-func (c *SpeakerCheck) compare(samples []float32, threshold float64) (identity, error) {
+// identifyAwake 看醒着以后的一句像谁：门槛同唤醒的，够不够像他差距也算。
+func (c *SpeakerCheck) identifyAwake(samples []float32) (identity, error) {
+	return c.compare(samples, c.wakeThreshold(), true)
+}
+
+func (c *SpeakerCheck) compare(samples []float32, threshold float64, byMargin bool) (identity, error) {
 	embedding, err := c.Embedder.Embed(samples)
 	if err != nil {
 		return identity{}, err
@@ -76,7 +82,8 @@ func (c *SpeakerCheck) compare(samples []float32, threshold float64) (identity, 
 		enough = c.Threshold
 	}
 	found.name = closest
-	found.sure = score >= enough || c.SureMargin > 0 && second > -1 && score >= c.wakeThreshold() && score-second >= c.SureMargin
+	apart := byMargin && c.SureMargin > 0 && second > -1 && score-second >= c.SureMargin
+	found.sure = score >= enough || apart && score >= max(c.wakeThreshold(), c.SureMarginFloor)
 	return found, nil
 }
 

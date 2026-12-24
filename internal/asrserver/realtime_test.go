@@ -1001,12 +1001,14 @@ func TestSureOfTheSpeaker(t *testing.T) {
 		"唤醒词就很像":         {both, near(0.6, 0.1), [][]float32{near(0.1, 0.1)}, []bool{true}},
 		"说到第二句才像":        {both, near(0.25, 0.2), [][]float32{near(0.3, 0.25), near(0.55, 0.5), near(0.1, 0)}, []bool{false, true, true}},
 		"没到门槛，比第二像的人高得多": {both, near(0.25, 0.2), [][]float32{near(0.4, 0.2)}, []bool{true}},
+		"分数太低的，差距再大也不算":  {both, near(0.25, 0.2), [][]float32{near(0.22, 0.05), near(0.34, 0), near(0.36, 0.05)}, []bool{false, false, true}},
+		"叫醒那一声不看差距":      {both, near(0.4, 0.05), [][]float32{near(0.1, 0.1)}, []bool{false}},
 		"像的是另一个人":        {both, near(0.25, 0.2), [][]float32{near(0.2, 0.7)}, []bool{false}},
 		"只登记了一个人，没有第二可比": {only, near(0.3, 0), [][]float32{near(0.45, 0), near(0.5, 0)}, []bool{false, true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			embedder := &switchableEmbedder{}
-			speakers := &SpeakerCheck{Embedder: embedder, Threshold: 0.5, WakeThreshold: 0.2, SureThreshold: 0.5, SureMargin: 0.15, Voiceprints: test.registered}
+			speakers := &SpeakerCheck{Embedder: embedder, Threshold: 0.5, WakeThreshold: 0.2, SureThreshold: 0.5, SureMargin: 0.15, SureMarginFloor: 0.35, Voiceprints: test.registered}
 			conn, ctx := dialWakeSessionWith(t, &fixedTranscriber{text: "好的"}, &fakeSpotter{}, speakers)
 			embedder.current.Store(test.wake)
 			sendKeyword(t, ctx, conn)

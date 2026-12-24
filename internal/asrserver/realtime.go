@@ -573,7 +573,7 @@ func (s *transcriptionSession) listenForSpeaker(itemID string, pcm []byte) <-cha
 	}
 	go func() {
 		defer close(done)
-		heard, err := s.deps.Speakers.identifyWake(pcm16ToFloat(pcm))
+		heard, err := s.deps.Speakers.identifyAwake(pcm16ToFloat(pcm))
 		if err != nil { // 太短算不出来的：等下一句
 			return
 		}

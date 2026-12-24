@@ -112,7 +112,7 @@ haro 是一个家用语音助手：家里每个房间放一台**终端**（麦�
   声纹只在叫醒时认一次（`asrserver` 的 `awakeSpeaker`）：唤醒词过了唤醒门槛（`HARO_WAKE_SPEAKER_THRESHOLD`）就算认出是谁，
   这次醒着的每句话（追问、打断、确认）都算他、算声纹确认，不再每句比对 —— 短句和打断句（混着 haro 的回声）的分数天生偏低，每句都比常被当成陌生人。
   代价是醒着时外放、旁人的声音也算他，靠对话窗口短（`HARO_WAKE_IDLE` 25 秒）兜底；陌生人、外放喊唤醒词仍叫不醒。
-  另外看这次醒着期间有没有一句确实像他（`speaker_sure`：到过 `HARO_SURE_SPEAKER_THRESHOLD`，或者过了唤醒门槛、比第二像的人高 `HARO_SURE_SPEAKER_MARGIN` 以上；唤醒词也算一句，
+  另外看这次醒着期间有没有一句确实像他（`speaker_sure`：到过 `HARO_SURE_SPEAKER_THRESHOLD`，唤醒词也算一句；或者唤醒词以外的有一句到过 `HARO_SURE_SPEAKER_MARGIN_FLOOR`、又比第二像的人高 `HARO_SURE_SPEAKER_MARGIN` 以上，
   睡着清掉）：和识别同时算，不改算谁说的，只在确认危险的操作时用（见「主人的确认」）。识别服务和服务端要一起换：旧的识别服务不带这一项，当成不够像。
   手动唤醒、唤醒词的声纹算不出来时，这次醒着第一句过了 `HARO_SPEAKER_THRESHOLD` 的人算数；没开唤醒词时每句照常比对。
   这句的声纹算不出来时（`speaker_check_failed`）沿用这次醒着最近认出的人的对话，但不算声纹确认；还没认出过谁就进全家共用的对话。

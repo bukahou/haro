@@ -209,7 +209,7 @@ func loadSpeakerCheck(settings config.ASRSettings, logger *slog.Logger) (*asrser
 		return nil, nil, err
 	}
 	return &asrserver.SpeakerCheck{Embedder: embedder, Voiceprints: voiceprints, Threshold: settings.SpeakerThreshold,
-			WakeThreshold: settings.WakeSpeakerThreshold, SureThreshold: settings.SureSpeakerThreshold, SureMargin: settings.SureSpeakerMargin, MinEnrollmentSimilarity: settings.EnrollmentMinSimilarity, Dir: settings.VoiceprintsDir, Model: embedder.ModelName()},
+			WakeThreshold: settings.WakeSpeakerThreshold, SureThreshold: settings.SureSpeakerThreshold, SureMargin: settings.SureSpeakerMargin, SureMarginFloor: settings.SureSpeakerFloor, MinEnrollmentSimilarity: settings.EnrollmentMinSimilarity, Dir: settings.VoiceprintsDir, Model: embedder.ModelName()},
 		embedder.Close, nil
 }
 
@@ -240,7 +240,7 @@ func loadVoiceprints(settings config.ASRSettings, model string, logger *slog.Log
 	switch {
 	case len(voiceprints) > 0:
 		logger.Info("声纹已启用", "speakers", names, "unusable", len(skipped), "threshold", settings.SpeakerThreshold,
-			"wake_threshold", settings.WakeSpeakerThreshold, "sure_threshold", settings.SureSpeakerThreshold, "sure_margin", settings.SureSpeakerMargin)
+			"wake_threshold", settings.WakeSpeakerThreshold, "sure_threshold", settings.SureSpeakerThreshold, "sure_margin", settings.SureSpeakerMargin, "sure_margin_floor", settings.SureSpeakerFloor)
 	case len(skipped) > 0:
 		logger.Warn("声纹已启用，但登记过的声纹都用不上（原因见上面每一份）：重新登记之前暂不过滤", "unusable", len(skipped), "dir", dir)
 	default:
