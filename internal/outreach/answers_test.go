@@ -186,6 +186,9 @@ func TestImportantReminderIsRepeatedOnce(t *testing.T) {
 	if len(brief.Lines) != 1 || !strings.Contains(brief.Lines[0], "该吃药了") || !strings.Contains(brief.Lines[0], "说了两遍") || len(f.reach.Brief("老大").Lines) != 0 {
 		t.Fatalf("他开口时告诉他：%q", brief.Lines)
 	}
+	if len(brief.Basis) != 1 || !strings.Contains(brief.Basis[0], "该吃药了") || strings.Contains(brief.Basis[0], "告诉他") {
+		t.Errorf("留在历史里的依据只写是什么事：%q", brief.Basis)
+	}
 	brief.Interrupted()
 	if again := f.reach.Brief("主人"); len(again.Lines) != 1 || !strings.Contains(again.Lines[0], brain.CutNote) {
 		t.Errorf("被打断的再附上一次：%q", again.Lines)

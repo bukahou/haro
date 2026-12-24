@@ -202,6 +202,9 @@ func TestUndeliveredReminderCatchesUpOrIsMissed(t *testing.T) {
 	if len(briefing.Lines) != 1 || !strings.Contains(briefing.Lines[0], "该吃药了") || briefing.Delivered == nil {
 		t.Fatalf("错过的应附在情况说明里：%+v", briefing)
 	}
+	if len(briefing.Basis) != 1 || !strings.Contains(briefing.Basis[0], "该吃药了") || strings.Contains(briefing.Basis[0], "告诉他") {
+		t.Errorf("留在历史里的依据只写是什么事：%q", briefing.Basis)
+	}
 	if other := s.Brief("老大"); len(other.Lines) != 0 {
 		t.Errorf("只告诉定的那个人：%+v", other)
 	}

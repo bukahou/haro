@@ -92,7 +92,7 @@ func (s *Service) Brief(person string) brain.Briefing {
 	}
 	left := max(0, len(groups)-briefedAtMost)
 	groups = groups[left:] // 最近的几件先说
-	var lines, keys []string
+	var lines, basis, keys []string
 	var told []conversationstore.OutreachMessage
 	for _, group := range groups {
 		message, key := group.latest, answerKey(group.latest)
@@ -108,17 +108,18 @@ func (s *Service) Brief(person string) brain.Briefing {
 		if len(group.earlier) > 0 {
 			earlier = earlierNote(len(group.earlier), group.earlier[0].Due, "没应")
 		}
-		line := fmt.Sprintf("要紧的提醒%s（%s 的）%s，不知道他听到没有%s。先回答主人这次说的话，再顺便告诉他一声。", words,
-			message.Due.Local().Format("1月2日 15:04"), how, earlier)
+		fact := fmt.Sprintf("要紧的提醒%s（%s 的）%s，不知道他听到没有%s。", words, message.Due.Local().Format("1月2日 15:04"), how, earlier)
+		line := fact + "先回答主人这次说的话，再顺便告诉他一声。"
 		if s.cuts.Count(key) > 0 {
 			line += brain.CutNote
 		}
-		lines, keys, told = append(lines, line), append(keys, key), append(told, group.all()...)
+		lines, basis, keys, told = append(lines, line), append(basis, fact), append(keys, key), append(told, group.all()...)
 	}
 	if left > 0 {
-		lines = append(lines, "没确认的要紧提醒除了上面这些，还有 "+strconv.Itoa(left)+" 件更早的：只说还有几件、在 App 的「找你的」里看得到，下次再说是什么。")
+		more := "没确认的要紧提醒除了上面这些，还有 " + strconv.Itoa(left) + " 件更早的"
+		lines, basis = append(lines, more+"：只说还有几件、在 App 的「找你的」里看得到，下次再说是什么。"), append(basis, more)
 	}
-	return brain.Briefing{Lines: lines, Interrupted: func() { s.cuts.Add(keys) }, Delivered: func() {
+	return brain.Briefing{Lines: lines, Basis: basis, Interrupted: func() { s.cuts.Add(keys) }, Delivered: func() {
 		ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 		defer cancel()
 		s.settleAll(ctx, records, told, "他开口时告诉过他了")

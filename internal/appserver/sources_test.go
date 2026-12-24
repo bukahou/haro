@@ -82,7 +82,7 @@ func (d *fakeDesk) Start(context.Context, research.NewTask) (research.Task, int,
 	return research.Task{}, 0, nil
 }
 
-func (d *fakeDesk) Status(ctx context.Context, person string, id *int64) (research.StatusReport, error) {
+func (d *fakeDesk) Status(ctx context.Context, person string, id *int64, _ bool) (research.StatusReport, error) {
 	task, err := d.Task(ctx, person, *id)
 	return research.StatusReport{Tasks: []research.Task{task}}, err
 }

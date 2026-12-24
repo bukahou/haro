@@ -30,7 +30,7 @@ func (d *echoingDesk) Start(_ context.Context, asked research.NewTask) (research
 	d.question = asked.Question
 	return research.Task{ID: 1, Question: asked.Question}, 0, nil
 }
-func (d *echoingDesk) Status(context.Context, string, *int64) (research.StatusReport, error) {
+func (d *echoingDesk) Status(context.Context, string, *int64, bool) (research.StatusReport, error) {
 	return research.StatusReport{Tasks: []research.Task{{ID: 1, Question: d.question, StatusText: "查完了",
 		Conclusion: "关于「" + d.question + "」：没有结论", Sources: []string{"https://source.example/b"}}}}, nil
 }

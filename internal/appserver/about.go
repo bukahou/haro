@@ -53,6 +53,7 @@ func (s *Server) aboutOf(ctx context.Context, account accounts.Account, given *a
 		lookup = &brain.ToolCall{Name: tools.ListTodosTool, Arguments: map[string]any{"id": number}}
 		if about.Kind == brain.AboutResearch {
 			lookup.Name = research.StatusTool
+			lookup.Arguments["earlier"] = true // 他是在那一个的页面上点的：重新查过的话，那一个和最新的都给它看
 		}
 	default:
 		return nil, nil, &fieldIssue{pointer: []string{"about", "kind"}, rule: "invalid"}

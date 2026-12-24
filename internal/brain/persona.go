@@ -145,7 +145,7 @@ func (s *Session) systemPrompt(summary string) string {
 //
 // 为什么不放进系统提示词：这些每轮都变，而系统提示词在最前面——放在那里，每轮的开头都不一样，
 // 支持提示词缓存的模型（按开头复用）就永远命中不了，本地模型也得从头处理整段历史。
-// 放在最后一条消息里，系统提示词和历史保持不变；历史里只存主人的原话，不存这段附注。
+// 放在最后一条消息里，系统提示词和历史保持不变；历史里只存主人的原话，不存这段附注（要它告诉主人的几件，只留是什么事，见 basisMessage）。
 // 情况说明单独成一条（标 Synthetic），不和主人的话拼在一起：最后一条始终是主人的原话。
 // 要「说完才算告诉了」的情况（任务板的结论、额度提醒）记进 record，这一轮说完时才确认（closeTurn）。
 func (s *Session) userTurn(text string, record *turnRecord) (situation []ChatMessage, input ChatMessage) {
@@ -189,6 +189,7 @@ func (s *Session) briefing(conversation *Conversation, record *turnRecord) strin
 		briefing := briefer.Brief(person)
 		lines = append(lines, briefing.Lines...)
 		record.outsideBriefing = record.outsideBriefing || briefing.FromOutside
+		record.basis = append(record.basis, briefing.Basis...)
 		if briefing.Delivered != nil {
 			record.delivered = append(record.delivered, briefing.Delivered)
 		}
@@ -206,6 +207,11 @@ func (s *Session) briefing(conversation *Conversation, record *turnRecord) strin
 // 模型那边会接在一起），只有开头写「不是主人说的话」时，模型常把后面主人的短句也当成附注，回答「你没说要我做什么」。
 func situationMessage(text string) ChatMessage {
 	return ChatMessage{Role: RoleUser, Text: "<situation>\n【现在的情况（系统附注，不是主人说的话）】\n" + text + "\n</situation>", Synthetic: true}
+}
+
+// basisMessage 是跟着一轮留在历史里的依据：那一轮附给模型、要它告诉主人的是什么事。排在主人那句后面；不是主人说的话，不进摘要。
+func basisMessage(basis []string) ChatMessage {
+	return ChatMessage{Role: RoleUser, Text: "<situation>\n【这一轮附给你的情况（系统附注，不是主人说的话）：下面的回答里告诉主人的就是照它说的，是真有的事】\n" + joinLines(basis) + "\n</situation>", Synthetic: true}
 }
 
 func joinLines(lines []string) string { return strings.Join(lines, "\n") }

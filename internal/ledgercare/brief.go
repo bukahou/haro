@@ -51,7 +51,8 @@ func (s *Service) Brief(person string) brain.Briefing {
 	if len(ids) == 0 {
 		return brain.Briefing{}
 	}
-	return brain.Briefing{Lines: []string{"固定支出到日子了，金额每次不一样，还不知道这次多少：" + strings.Join(texts, "、") +
+	fact := "固定支出到日子了，金额每次不一样，还不知道这次多少：" + strings.Join(texts, "、")
+	return brain.Briefing{Basis: []string{fact}, Lines: []string{fact +
 		"。先答主人这一句，最后顺便问一句最近的那次多少，之前还有没说的带一句；他说了多少、说这次没有，用 record_fixed_cost 记（id 是前面那串，due_on 是哪次）。他不接就算了，今天不再问。" + cut},
 		Delivered: func() {
 			late, cancel := context.WithTimeout(context.Background(), storeTimeout)

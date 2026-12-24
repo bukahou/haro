@@ -17,7 +17,7 @@ import (
 type ResearchDesk interface {
 	Start(ctx context.Context, task research.NewTask) (research.Task, int, error)
 	ChangeDepth(ctx context.Context, person string, id int64, depth research.Depth) (research.Task, error)
-	Status(ctx context.Context, person string, id *int64) (research.StatusReport, error)
+	Status(ctx context.Context, person string, id *int64, earlier bool) (research.StatusReport, error)
 	AddCondition(ctx context.Context, person string, id int64, condition string) (research.Task, error)
 	Cancel(ctx context.Context, person string, id int64) (research.Task, error)
 	LongestWait(depth research.Depth) time.Duration
@@ -106,9 +106,10 @@ func ResearchTools(desk ResearchDesk, teller ResearchTeller) Builtin {
 				"还在查的，progress 是现在查到哪一步：主人问到时照它说。" +
 				"主人接着问查完的调查时也用它取结论和来源，要看细节就用 " + ReadWebPagesTool + " 读来源里的网址。" +
 				"再查一次的，compared_with_previous 是和上次比变了什么（空的 = 要紧的都没变；没有这一项 = 没比成，照实说）：先说它。" +
+				"recheck_note 写着这一个是哪天查的、后来重新查过没有：照它说，不要把旧的当成现在的。" +
 				"讲结论先说一两句要点，主人要细节再展开，不要一口气把整段念完。"}),
 			func(ctx context.Context, in researchStatusInput) (research.StatusReport, error) {
-				return desk.Status(ctx, brain.SpeakerFrom(ctx), in.ID)
+				return desk.Status(ctx, brain.SpeakerFrom(ctx), in.ID, in.Earlier)
 			})
 		// 和派调查一样：改得了的只是自己的调查，查的时候只读搜索给的网页。所以看过别人写的内容的那一轮也不问主人
 		AddTool(server, &mcp.Tool{Name: research.ConditionTool, Annotations: Changes,
@@ -201,7 +202,8 @@ type startResearchOutput struct {
 }
 
 type researchStatusInput struct {
-	ID *int64 `json:"id,omitempty" jsonschema:"可选：调查的编号；不给就列出最近的几个"`
+	ID      *int64 `json:"id,omitempty" jsonschema:"可选：调查的编号；不给就列出最近的几个"`
+	Earlier bool   `json:"earlier,omitempty" jsonschema:"重新查过的调查，主人明说要以前那次的结论（「上次查的是多少」）时填 true，id 填以前那个；平常不填，给的是最新那次的"`
 }
 
 type addConditionInput struct {

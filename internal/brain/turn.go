@@ -65,6 +65,7 @@ type turnRecord struct {
 	lookup          *ToolCall        // 主人这句是接着什么问的（TextInput.Lookup）
 	about           *About           // 主人这句带着的是哪一条
 	outsideBriefing bool             // 这一轮附的情况里有别人写的字（Briefing.FromOutside）
+	basis           []string         // 这一轮附的、要他告诉主人的几件是什么事（Briefing.Basis）：跟着这一轮留在历史里
 	pictures        []Attachment     // 主人这句带的图片；历史里记编号，不记图片本身
 	files           []FileAttachment // 主人这句带的文件
 	filesWithheld   bool             // 模型服务没收下这句带的文件：之后不再带
@@ -256,6 +257,9 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 	question.attach(r.pictures)
 	question.Files = r.files
 	turn := []ChatMessage{question}
+	if len(r.basis) > 0 {
+		turn = append(turn, basisMessage(r.basis))
+	}
 	for _, round := range r.rounds {
 		turn = append(turn, ChatMessage{Role: RoleAssistant, Text: round.text, ToolCalls: round.calls, Citations: round.cited})
 		for _, call := range round.calls {

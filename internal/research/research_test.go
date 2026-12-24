@@ -411,15 +411,15 @@ func TestResearchFindsAnswerAndBriefsOnce(t *testing.T) {
 		t.Errorf("任务板应只提查完了、先回答这句再问要不要听，听完就算告诉了：%+v", briefing)
 	}
 	// 不在一轮回答里查（没有收集处）：不算告诉了；按编号查到那一个，别人的编号查不到
-	if found, err := rig.runner.Status(ctx, "主人", &task.ID); err != nil || len(found.Tasks) != 1 || found.Tasks[0].Conclusion != scriptedConclusion {
+	if found, err := rig.runner.Status(ctx, "主人", &task.ID, false); err != nil || len(found.Tasks) != 1 || found.Tasks[0].Conclusion != scriptedConclusion {
 		t.Errorf("按编号查：%+v %v", found, err)
 	}
-	if found, err := rig.runner.Status(ctx, "别人", &task.ID); err != nil || len(found.Tasks) != 0 || found.Note == "" {
+	if found, err := rig.runner.Status(ctx, "别人", &task.ID, false); err != nil || len(found.Tasks) != 0 || found.Note == "" {
 		t.Errorf("别人的编号查不到：%+v %v", found, err)
 	}
 	// 主人要听、一轮回答里取了结论：同样登记「主人听完才算告诉了」；还没确认听完之前，任务板照样附上
 	var heard deliveries
-	if found, err := rig.runner.Status(brain.WithDeliveries(ctx, &heard), "主人", nil); err != nil || len(found.Tasks) != 1 ||
+	if found, err := rig.runner.Status(brain.WithDeliveries(ctx, &heard), "主人", nil, false); err != nil || len(found.Tasks) != 1 ||
 		found.Tasks[0].Conclusion != scriptedConclusion || len(heard) != 1 {
 		t.Fatalf("取结论：应带上结论，并登记一件听完才算数的事（%d 件）：%+v %v", len(heard), found, err)
 	}
@@ -437,7 +437,7 @@ func TestResearchFindsAnswerAndBriefsOnce(t *testing.T) {
 		t.Errorf("不给别人看：%v", others.Lines)
 	}
 	var again deliveries
-	if _, err := rig.runner.Status(brain.WithDeliveries(ctx, &again), "主人", nil); err != nil || len(again) != 0 {
+	if _, err := rig.runner.Status(brain.WithDeliveries(ctx, &again), "主人", nil, false); err != nil || len(again) != 0 {
 		t.Errorf("已经告诉过的结论再取一次：不用再登记（%d 件，%v）", len(again), err)
 	}
 }
@@ -466,7 +466,7 @@ func TestBoardNoticeIsRepeatedOnceAfterInterruption(t *testing.T) {
 	if reported, err := rig.store.Get(ctx, task.ID); err != nil || !reported.Reported {
 		t.Errorf("当告诉过了：应标成已告诉：%+v %v", reported, err)
 	}
-	if found, err := rig.runner.Status(ctx, "主人", &task.ID); err != nil || found.Tasks[0].Conclusion == "" {
+	if found, err := rig.runner.Status(ctx, "主人", &task.ID, false); err != nil || found.Tasks[0].Conclusion == "" {
 		t.Errorf("结论照样能问：%+v %v", found, err)
 	}
 }

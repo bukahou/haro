@@ -76,8 +76,10 @@ type Task struct {
 	Conditions []string `json:"conditions,omitempty"`
 	// PreviousID 是再查一次时上一次的那个（0 = 不是再查的），NextID 是后来再查它的最新一个（0 = 没有）；Compared 是和上一次比（nil = 没比）
 	PreviousID int64       `json:"previous_id,omitempty"`
-	NextID     int64       `json:"checked_again_as,omitempty"`
+	NextID     int64       `json:"-"`
 	Compared   *Comparison `json:"compared_with_previous,omitempty"`
+	// RecheckNote 是后来重新查过、正在重新查时给模型看的一句（Runner.Status 填）
+	RecheckNote string `json:"recheck_note,omitempty"`
 	// SourceTitles 是 Sources 各自的标题（一一对应；没有标题的、开始记之前的为空）
 	SourceTitles []string `json:"-"`
 	// Progress 是在查的查到哪一步（Runner 填；结束了的是 nil），ProgressText 是它写成的一句，交给对话里的模型

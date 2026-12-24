@@ -613,7 +613,7 @@ func (d *recordedDesk) Start(_ context.Context, asked research.NewTask) (researc
 	return research.Task{ID: int64(len(d.started)), Question: asked.Question, StatusText: "调查中", CreatedAt: time.Now()}, 0, nil
 }
 
-func (d *recordedDesk) Status(context.Context, string, *int64) (research.StatusReport, error) {
+func (d *recordedDesk) Status(context.Context, string, *int64, bool) (research.StatusReport, error) {
 	return research.StatusReport{}, nil
 }
 

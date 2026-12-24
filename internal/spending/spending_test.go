@@ -116,6 +116,9 @@ func TestGuardLimits(t *testing.T) {
 		t.Fatalf("850 < 1000，应允许：%v", err)
 	}
 	briefing := guard.Brief("主人")
+	if len(briefing.Basis) != 1 || strings.Contains(briefing.Basis[0], "告诉主人") {
+		t.Errorf("留在历史里的依据只写是什么事：%q", briefing.Basis)
+	}
 	if len(briefing.Lines) != 1 || !strings.Contains(briefing.Lines[0], "1000 JPY") || briefing.Delivered == nil {
 		t.Errorf("到 80%% 应提醒一次：%+v", briefing)
 	}

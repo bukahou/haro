@@ -751,7 +751,7 @@ func (s *Scheduler) Brief(person string) brain.Briefing {
 		s.logger.Warn("读错过的提醒失败：这一轮不提", "person", person, "err", err)
 		return brain.Briefing{}
 	}
-	var lines []string
+	var lines, basis []string
 	var ids, givenUp []int64
 	var told, dropped []*brain.Outreach
 	for _, reminder := range missed {
@@ -768,12 +768,12 @@ func (s *Scheduler) Brief(person string) brain.Briefing {
 		if s.poster != nil {
 			earlier = s.poster.EarlierMisses(person, message)
 		}
-		line := fmt.Sprintf("提醒 #%d%s本该在 %s 说，那时没有在线的终端，没能说出来%s。先回答主人这次说的话，再顺便告诉他一声。",
-			reminder.ID, words, reminder.MissedAt.In(s.location).Format("1月2日 15:04"), earlier)
+		fact := fmt.Sprintf("提醒 #%d%s本该在 %s 说，那时没有在线的终端，没能说出来%s。", reminder.ID, words, reminder.MissedAt.In(s.location).Format("1月2日 15:04"), earlier)
+		line := fact + "先回答主人这次说的话，再顺便告诉他一声。"
 		if s.cuts.Count(reminder.ID) > 0 {
 			line += brain.CutNote
 		}
-		lines = append(lines, line)
+		lines, basis = append(lines, line), append(basis, fact)
 		ids, told = append(ids, reminder.ID), append(told, message)
 	}
 	if len(givenUp) > 0 {
@@ -783,7 +783,7 @@ func (s *Scheduler) Brief(person string) brain.Briefing {
 	if len(lines) == 0 {
 		return brain.Briefing{}
 	}
-	return brain.Briefing{Lines: lines, Delivered: func() { s.missTold(person, ids, told) }, Interrupted: func() { s.cuts.Add(ids) }}
+	return brain.Briefing{Lines: lines, Basis: basis, Delivered: func() { s.missTold(person, ids, told) }, Interrupted: func() { s.cuts.Add(ids) }}
 }
 
 // missTold 记下这几条错过的提醒（主对话里对着 messages）已经告诉主人了。

@@ -170,6 +170,9 @@ type Briefer interface {
 // Briefing 是一个 Briefer 这一轮附上的情况。
 type Briefing struct {
 	Lines []string
+	// Basis：Lines 里要他告诉主人的那几件是什么事（只写事，不写怎么说）。跟着这一轮留在历史里：附注只有这一轮有，不留的话，之后几轮它找不到
+	// 自己那句话的依据，会当成编的，向主人改口。每轮都附的（时间、任务板上在查的）不用写
+	Basis []string
 	// FromOutside：Lines 里有别人写的字（例如调查里变了什么）：这一轮算看过别人写的内容
 	FromOutside bool
 	// Delivered 在这一轮说完、主人也听完了（播放没被打断）之后调用：这些情况算是告诉主人了（任务板上失败的调查、

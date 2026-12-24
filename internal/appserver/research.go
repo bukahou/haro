@@ -249,5 +249,5 @@ func (s *Server) askedResearch(ctx context.Context, person string, id *int64) (*
 		failed := s.internalError(ctx, "读接着问的调查", err)
 		return nil, &failed
 	}
-	return &brain.ToolCall{Name: research.StatusTool, Arguments: map[string]any{"id": *id}}, nil
+	return &brain.ToolCall{Name: research.StatusTool, Arguments: map[string]any{"id": *id, "earlier": true}}, nil
 }

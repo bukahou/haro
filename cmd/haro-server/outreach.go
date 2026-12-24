@@ -110,6 +110,9 @@ func researchAnnouncement(phrases brain.Phrases, task research.Task) brain.Annou
 	}
 	values["question"] = string(question)
 	about := fmt.Sprintf("后台调查 #%d 结束了（%s；结论用 %s 取）", task.ID, task.Status.Label(), research.StatusTool)
+	if task.PreviousID != 0 {
+		about = fmt.Sprintf("后台调查 #%d 结束了（把 #%d 再查一次的；%s；结论和变了什么用 %s 取）", task.ID, task.PreviousID, task.Status.Label(), research.StatusTool)
+	}
 	return brain.Announcement{Reason: realtimeproto.UnpromptedResearch, Person: task.Person, Language: task.Language, FromOutside: task.FromOutside,
 		Text:     phrases.Say(task.Language, key, values),
 		Outreach: outreach.ResearchMessage(task.ID), About: about, Note: about + "：下面这句是 haro 自己说出来的，不是在回答主人。"}

@@ -3,9 +3,11 @@ package research
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
@@ -123,6 +125,9 @@ func TestBoardTellsOnlyTheRecheck(t *testing.T) {
 	if !briefing.FromOutside || !strings.Contains(briefing.Lines[0], "把 #3 再查一次的") || !strings.Contains(briefing.Lines[0], "只提这一次") || strings.Contains(briefing.Lines[0], "19,800") {
 		t.Errorf("%+v", briefing)
 	}
+	if len(briefing.Basis) != 1 || !strings.Contains(briefing.Basis[0], "便宜了 2,000 日元") || strings.Contains(briefing.Basis[0], "告诉") {
+		t.Errorf("留在历史里的依据只写是什么事：%q", briefing.Basis)
+	}
 	briefing.Delivered()
 	board()
 	finish(create(fourth), StatusDone, &Comparison{Changes: []string{}})
@@ -131,6 +136,74 @@ func TestBoardTellsOnlyTheRecheck(t *testing.T) {
 	}
 	finish(create(5), StatusDone, nil)
 	board("没比成")
+}
+
+// 问一个已经重新查过的：给最新的那次，旧的只写是哪天的、被哪个换掉了，不给旧结论；主人明说要旧的才两份都给。列最近几个时一样。
+// 还在重新查、重新查了没查成的：旧的照旧给，写明。
+func TestStatusOfARecheckedTask(t *testing.T) {
+	rig := newRig(t, &scriptedModel{}, rigSetup{})
+	store, ctx := rig.store, t.Context()
+	add := func(previous int64, status Status, conclusion string, compared *Comparison) int64 {
+		t.Helper()
+		task, err := store.Create(ctx, NewTask{Person: "主人", Question: "耳机多少钱", PreviousID: previous})
+		if err == nil && compared != nil {
+			err = store.SaveComparison(ctx, task.ID, *compared)
+		}
+		if err == nil && status != StatusQueued {
+			_, err = store.Finish(ctx, task.ID, status, conclusion, nil, "")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task.ID
+	}
+	status := func(id int64, earlier bool) StatusReport {
+		t.Helper()
+		var asked *int64
+		if id != 0 {
+			asked = &id
+		}
+		report, err := rig.runner.Status(ctx, "主人", asked, earlier)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	conclusions := func(report StatusReport) (list []string) {
+		for _, task := range report.Tasks {
+			list = append(list, fmt.Sprintf("#%d %s", task.ID, task.Conclusion))
+		}
+		return list
+	}
+	today := brain.DateText(time.Now())
+	first := add(0, StatusDone, "乐天 49,800", nil)
+	add(first, StatusQueued, "", nil)
+	if report := status(first, false); !slices.Equal(conclusions(report), []string{"#1 乐天 49,800"}) || !strings.Contains(report.Tasks[0].RecheckNote, "正在重新查（#2）") {
+		t.Errorf("还在重新查：%+v", report)
+	}
+	if _, err := store.Finish(ctx, 2, StatusFailed, "", nil, "连不上"); err != nil {
+		t.Fatal(err)
+	}
+	if report := status(first, false); !slices.Equal(conclusions(report), []string{"#1 乐天 49,800"}) || !strings.Contains(report.Tasks[0].RecheckNote, "#2") || !strings.Contains(report.Tasks[0].RecheckNote, "没查成") {
+		t.Errorf("重新查了没查成：%+v", report)
+	}
+	add(2, StatusDone, "亚马逊 51,000", &Comparison{Changes: []string{"最便宜的换成亚马逊"}})
+	report := status(first, false)
+	if !slices.Equal(conclusions(report), []string{"#3 亚马逊 51,000", "#1 "}) || report.Tasks[0].Compared == nil {
+		t.Errorf("先给最新的，旧的不给结论：%+v", report.Tasks)
+	}
+	if note := report.Tasks[1].RecheckNote; !strings.Contains(note, "#3") || !strings.Contains(note, today) {
+		t.Errorf("写明旧的是哪天的、新的是哪个：%q", note)
+	}
+	if report := status(first, true); !slices.Equal(conclusions(report), []string{"#1 乐天 49,800", "#3 亚马逊 51,000"}) || !strings.Contains(report.Tasks[0].RecheckNote, "新的是 #3") {
+		t.Errorf("明说要旧的，两份都给：%+v", report)
+	}
+	if report := status(3, false); !slices.Equal(conclusions(report), []string{"#3 亚马逊 51,000"}) || report.Tasks[0].RecheckNote != "" {
+		t.Errorf("问的就是最新的：%+v", report)
+	}
+	if report := status(0, false); !slices.Equal(conclusions(report), []string{"#3 亚马逊 51,000", "#2 ", "#1 "}) || !strings.Contains(report.Tasks[2].RecheckNote, "#3") {
+		t.Errorf("最近几个：%+v", report)
+	}
 }
 
 // 已经在重新查的不另派一个；同时最多三件，再派的说满了。
