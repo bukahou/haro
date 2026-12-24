@@ -126,7 +126,7 @@ func (s *Service) note(person, what string, err error) {
 	failed.count++
 	failed.retry = s.now().Add(min(checkEvery<<min(failed.count, 16), maxRetryAfter))
 	s.failures[person] = failed
-	s.logger.Warn(what, "person", person, "failures", failed.count, "retry_at", failed.retry.Format(time.DateTime), "err", err)
+	s.logger.Log(context.Background(), brain.UpkeepLogLevel(err), what, "person", person, "failures", failed.count, "retry_at", failed.retry.Format(time.DateTime), "err", err)
 }
 
 // Open 读出所有人的背景记录池（提示词用的那一段留在内存里）。idleAfter 是一条对话闲多久算闲下来。

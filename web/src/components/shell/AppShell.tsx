@@ -30,7 +30,7 @@ import { ConversationList } from "@/components/chat/ConversationList";
 import { OverlayHost, confirmDialog } from "@/components/overlay";
 import { PhotoHost } from "@/components/PhotoViewer";
 import { Avatar, Badge, Tag } from "@/components/ui";
-import { forgetKept } from "@/lib/downloadSink";
+import { forgetKeptInTime } from "@/lib/downloadSink";
 import { useRereading } from "@/lib/rereading";
 import { useWide } from "@/lib/useWide";
 import { overdueErasures, useAccount } from "@/stores/account";
@@ -276,11 +276,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     void refreshAccount();
     void loadConversations();
     void useClientConfig.getState().load();
-    void forgetKept(); // 上次导出下完、留在浏览器里的那一份
     const onFocus = () => void loadConversations();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refreshAccount, loadConversations]);
+  useEffect(forgetKeptInTime, []); // 上次导出下完、留在浏览器里的那一份
   useRereading(refreshAccount); // 侧栏上「等你处理」「找你的」的数：家里提出的、过了时间的，开着不动时也会变
   return (
     <>

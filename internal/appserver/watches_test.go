@@ -522,3 +522,39 @@ func TestTopicAndMailWatches(t *testing.T) {
 		t.Errorf("授权过期：%v", got)
 	}
 }
+
+// vanishingWatches 里 gone 那一件列出来以后主人就删了。
+type vanishingWatches struct {
+	Watches
+	gone string
+}
+
+func (v vanishingWatches) Get(ctx context.Context, person string, id int64) (watches.Watch, error) {
+	watch, err := v.Watches.Get(ctx, person, id)
+	if err == nil && watch.What == v.gone {
+		_, _ = v.Delete(ctx, person, id)
+		return v.Watches.Get(ctx, person, id)
+	}
+	return watch, err
+}
+
+// 做导出的时候主人删掉了盯着的一件：别的照样做成，里面没有它。
+func TestExportSurvivesDeletedWatch(t *testing.T) {
+	store, err := watches.OpenStore(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	service := watches.NewService(store, watches.Options{Reader: &shopWindow{text: "没有货"}, Judge: &shopReader{}, Phrases: phrasesOf(t), Location: tokyo, Now: time.Now, SiteGap: -1, Logger: quietLogger})
+	f, told := exportFixture(t, echoModel{}, nil, func(options *Options) {
+		options.Watches, options.Changes = vanishingWatches{service, "删掉的"}, changes.NewBook(service)
+	})
+	for _, what := range []string{"留着的", "删掉的"} {
+		if status, out := f.call(t, "POST", "/api/v1/watches", f.adminKey.AccessToken, fmt.Sprintf(`{"what":%q,"page":{"url":"https://shop.example.com/%d"}}`, what, len(what))); status != 201 {
+			t.Fatal(status, out)
+		}
+	}
+	if text := f.exported(t, told)["watches.json"]; !strings.Contains(text, "留着的") || strings.Contains(text, "删掉的") {
+		t.Errorf("%s", text)
+	}
+}

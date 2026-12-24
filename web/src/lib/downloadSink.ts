@@ -62,6 +62,13 @@ export async function forgetKept(all = false): Promise<void> {
   }
 }
 
+// forgetKeptInTime 打开一页时清一次、开着到了时候再清一次（刚下完的那时还不能清）；返回离开时要做的。没登录的登录页也要用：登录失效了就没有别的地方清
+export function forgetKeptInTime(): () => void {
+  void forgetKept();
+  const timer = setTimeout(() => void forgetKept(), keptMillis + 1000);
+  return () => clearTimeout(timer);
+}
+
 function inMemory(name: string, type: string): DownloadSink {
   const block = 8 << 20;
   let blocks: Blob[] = [];

@@ -216,8 +216,8 @@ type Guard struct {
 // AccountCaps 是每个账号的月上限（accounts.Store 实现）：零值 = 不设。管理员（账号为空）用全局的上限，不问它。
 type AccountCaps interface {
 	MonthlyCapOf(ctx context.Context, account string) (money.Amount, error)
-	// ClosedReason 是这个账号现在为什么不能花钱（停用了、正在注销）；能用的、库里没有的是 nil
-	ClosedReason(ctx context.Context, account string) error
+	// ClosedReason 是这个账号现在为什么不能花钱（停用了、正在注销）；能用的、库里没有的是 nil。读不出时 err 不为空
+	ClosedReason(ctx context.Context, account string) (closed, err error)
 }
 
 // UseAccounts 接上账号：ctx 里标的人（brain.WithBillingPerson）按 accountOf 换成账号，按账号的月上限判断；
@@ -369,8 +369,12 @@ func (g *Guard) allowMonthly(ctx context.Context) error {
 // allowAccountMonthly 看这个账号这个月的花费到没到管理员给它定的上限（管理员、没定上限的不看）。
 func (g *Guard) allowAccountMonthly(ctx context.Context, account string) error {
 	if account != "" && g.caps != nil { // 停用了、注销了的账号：后台的整理、调查都停下，不再替他花钱
-		if err := g.caps.ClosedReason(ctx, account); err != nil {
-			return err
+		closed, err := g.caps.ClosedReason(ctx, account)
+		if err != nil {
+			return fmt.Errorf("看账号能不能花钱: %w", err)
+		}
+		if closed != nil {
+			return fmt.Errorf("%w：%w", brain.ErrAccountClosed, closed)
 		}
 	}
 	limit, err := g.accountCap(ctx, account)

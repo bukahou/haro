@@ -15,9 +15,12 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
+	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/connectors"
+	"github.com/bukahou/haro/internal/dataexport"
 	"github.com/bukahou/haro/internal/outgoingmail"
 	"github.com/bukahou/haro/internal/tools"
 )
@@ -85,14 +88,21 @@ func newMailFixture(t *testing.T, replies ...braintest.Reply) mailFixture {
 func newMailFixtureExpiring(t *testing.T, ttl time.Duration, replies ...braintest.Reply) mailFixture {
 	t.Helper()
 	post := &postbox{}
+	box, service := mailToolbox(t, post, ttl)
+	proof := &mailProof{}
+	service.ProofreadWith(proof)
+	return mailFixture{newChatFixtureWith(t, &scriptedModel{braintest.NewModel(t, replies...)}, box, func(options *Options) { options.Mail = service }), post, service, proof}
+}
+
+// mailToolbox 是主人能用的写邮件的工具，和它们背后的那一边。
+func mailToolbox(t *testing.T, post *postbox, ttl time.Duration) (*tools.Toolbox, *outgoingmail.Service) {
+	t.Helper()
 	store, err := outgoingmail.OpenStore(t.Context(), filepath.Join(t.TempDir(), "mail.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	service := outgoingmail.NewService(t.Context(), store, outgoingmail.Options{Mailer: post, AskedTTL: ttl, Logger: quietLogger})
 	t.Cleanup(func() { _ = service.Close() })
-	proof := &mailProof{}
-	service.ProofreadWith(proof)
 	box, err := tools.NewToolbox(t.Context(), quietLogger, tools.MailTools(service, time.Local, quietLogger))
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +113,7 @@ func newMailFixtureExpiring(t *testing.T, ttl time.Duration, replies ...braintes
 			t.Fatal(err)
 		}
 	}
-	return mailFixture{newChatFixtureWith(t, &scriptedModel{braintest.NewModel(t, replies...)}, box, func(options *Options) { options.Mail = service }), post, service, proof}
+	return box, service
 }
 
 // 从对话里起草到发出去：卡片（要写 blocks=mail 才给）、等你处理、改字、点了发、记录、删；别的账号看不到。
@@ -361,5 +371,51 @@ func TestPresetDescriptionSaysItSends(t *testing.T) {
 		if readOnly != words["connector.gmail.description"] || sending == readOnly || sending != words["connector.gmail.description_sending"] || sending == "" {
 			t.Errorf("%s：%q / %q", language, readOnly, sending)
 		}
+	}
+}
+
+// 没发出去的草稿（等着点发送的、过期了的）App 里看得到：导出里也有，标明没有发；发过的不混在一起。
+func TestUnsentMailsAreExported(t *testing.T) {
+	told := make(chan accounts.DataExport, 1)
+	draft := func(body string) braintest.Reply {
+		return braintest.Call(tools.DraftMailTool, map[string]any{"to": []map[string]any{{"address": "friend@example.com"}}, "subject": "周末", "body": body})
+	}
+	box, service := mailToolbox(t, &postbox{}, 0)
+	f := newChatFixtureWith(t, &scriptedModel{braintest.NewModel(t, draft("发了的那封"), braintest.Say("好。"), draft("没发的那封"), braintest.Say("好。"))}, box, func(options *Options) {
+		exports := dataexport.Open(t.Context(), dataexport.Options{Dir: filepath.Join(t.TempDir(), "exports"), Records: options.Accounts.(*accounts.Store), Logger: quietLogger,
+			Tell: func(export accounts.DataExport) { told <- export }})
+		t.Cleanup(func() { _ = exports.Close() })
+		options.Mail, options.Exports = service, exports
+	})
+	_, created := f.call(t, "POST", "/api/v1/conversations", f.adminKey.AccessToken, `{}`)
+	for i, said := range []string{"给 friend@example.com 写封信", "再给 friend@example.com 写一封"} {
+		f.stream(t, created["conversation_id"].(string), f.adminKey.AccessToken, fmt.Sprintf(`{"text":%q}`, said))
+		if i == 0 {
+			waiting, err := service.Waiting(t.Context(), "主人")
+			if err != nil || len(waiting) != 1 {
+				t.Fatal(waiting, err)
+			}
+			if sent, err := service.Send(t.Context(), "主人", waiting[0].ID, 1); err != nil || sent.State != outgoingmail.StateSent {
+				t.Fatal(sent, err)
+			}
+		}
+	}
+	var out struct {
+		Mails  []appapi.Mail `json:"mails"`
+		Unsent struct {
+			Note    string        `json:"note"`
+			Waiting []appapi.Mail `json:"waiting"`
+			Expired []appapi.Mail `json:"expired"`
+		} `json:"unsent"`
+	}
+	contents := f.exported(t, told)
+	if err := json.Unmarshal([]byte(contents["mails.json"]), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Mails) != 1 || out.Mails[0].Body != "发了的那封" || len(out.Unsent.Waiting) != 1 || out.Unsent.Waiting[0].Body != "没发的那封" || !strings.Contains(out.Unsent.Note, "没有发") {
+		t.Errorf("%s", contents["mails.json"])
+	}
+	if !strings.Contains(contents["index.html"], "没发出去的") {
+		t.Errorf("目录里要写：%s", contents["index.html"])
 	}
 }

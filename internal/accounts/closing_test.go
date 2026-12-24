@@ -283,3 +283,28 @@ func TestCloserFinishesItsSteps(t *testing.T) {
 		t.Errorf("撤销以后不再做：%v %v", ran, err)
 	}
 }
+
+// 账号一改好就断开它的终端，不等对方作废授权那些慢的。
+func TestClosingDisconnectsBeforeTheSlowSteps(t *testing.T) {
+	store, ctx := openTest(t), t.Context()
+	admin, err := store.EnsureAdmin(ctx, testAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mom, _, _ := joinedAccount(t, store, admin, "sub-mom")
+	var order []string
+	closer := &Closer{Store: store, Logger: slog.New(slog.DiscardHandler),
+		Closed: func(id string) {
+			if account, err := store.ByID(ctx, id); err != nil || id != mom.ID || account.Status != StatusDisabled {
+				t.Errorf("账号要先改好：%+v %v", account, err)
+			}
+			order = append(order, "断开")
+		},
+		Steps: []ClosingStep{{Name: "慢的", Run: func(context.Context, Account) error { order = append(order, "慢的"); return nil }}}}
+	if _, err := closer.Close(ctx, admin.ID); !errors.Is(err, ErrIsAdmin) || len(order) != 0 {
+		t.Fatalf("没注销成的不断开：%v %v", order, err)
+	}
+	if _, err := closer.Close(ctx, mom.ID); err != nil || !slices.Equal(order, []string{"断开", "慢的"}) {
+		t.Errorf("%v %v", order, err)
+	}
+}

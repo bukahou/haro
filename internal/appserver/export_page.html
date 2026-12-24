@@ -28,5 +28,5 @@ img{max-width:100%;max-height:24rem;display:block;margin:.5rem 0;border-radius:.
 {{range .Reply}}{{if .Card}}<div class="card">{{.Text}}</div>{{else}}<div class="text">{{.Text}}</div>{{end}}{{end}}</div>
 {{end}}{{end}}
 
-{{define "foot"}}</body></html>
+{{define "foot"}}{{if .}}<p class="mut">{{.}}</p>{{end}}</body></html>
 {{end}}

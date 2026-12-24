@@ -506,6 +506,43 @@ func TestStateLinesAndCleaning(t *testing.T) {
 	}
 }
 
+// 给人看的清单：还没恢复的在前，严重的在最上面，同样轻重的新的在前；恢复了的在后，新的在前。哪一页断开都一件不重、一件不漏。
+func TestUrgentAlertsComeFirst(t *testing.T) {
+	h := openHouse(t, "", &inbox{})
+	for _, one := range []struct {
+		title     string
+		severity  Severity
+		recovered bool
+	}{{"严重·早", SeverityCritical, false}, {"留意", SeverityWarning, false}, {"知道一下·早", SeverityInfo, false}, {"严重·好了", SeverityCritical, true}, {"严重·晚", SeverityCritical, false},
+		{"知道一下·晚", SeverityInfo, false}, {"知道一下·好了", SeverityInfo, true}} {
+		h.now = h.now.Add(time.Minute)
+		h.send(notice(one.title, one.severity, one.title), one.recovered)
+	}
+	open := []string{"严重·晚", "严重·早", "留意", "知道一下·晚", "知道一下·早"}
+	recovered := []string{"知道一下·好了", "严重·好了"}
+	for state, want := range map[State][]string{StateOpen: open, StateRecovered: recovered, "": append(slices.Clone(open), recovered...)} {
+		for limit := 1; limit <= len(want)+1; limit++ {
+			var titles []string
+			for query := (Query{State: state, UrgentFirst: true, Limit: limit}); len(titles) <= len(want); {
+				page, err := h.service.Alerts(t.Context(), owner, query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(page) == 0 {
+					break
+				}
+				for _, alert := range page {
+					titles = append(titles, alert.Title)
+				}
+				query.Before = CursorOf(page[len(page)-1])
+			}
+			if !slices.Equal(titles, want) {
+				t.Errorf("%q 一页 %d 件：%v，应是 %v", state, limit, titles, want)
+			}
+		}
+	}
+}
+
 // 翻页：最近有变化的在前，一件不重、一件不漏；按怎样了分开看。
 func TestPaging(t *testing.T) {
 	h := openHouse(t, "", &inbox{})

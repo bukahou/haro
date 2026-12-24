@@ -2,6 +2,7 @@ package appserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -10,12 +11,15 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
+	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/chat"
@@ -46,7 +50,10 @@ const conversationsPerIndex = 5000
 // everyBlock 是对话里的卡片全都要。
 var everyBlock = []string{"sources", "change", "change_todo", "change_watch", "change_fixed_cost", "receipt", "memory", "mail", "event_group", "outreach"}
 
-// replied 取出接口方法回的那一种；回的是出错的（problemReply）时报错。
+// errGone：接口说没有了（404）：做的时候主人删掉了。
+var errGone = errors.New("已经没有了")
+
+// replied 取出接口方法回的那一种；回的是出错的（problemReply）时报错，没有了的能用 gone 认出来。
 func replied[T any](reply any, err error) (T, error) {
 	var none T
 	if err != nil {
@@ -56,6 +63,9 @@ func replied[T any](reply any, err error) (T, error) {
 		return got, nil
 	}
 	if refused, ok := reply.(problemReply); ok {
+		if refused.problem.Code == appapi.ErrorCodeNotFound {
+			return none, fmt.Errorf("取 %T：%w", none, errGone)
+		}
 		return none, fmt.Errorf("取 %T：%d %s", none, refused.problem.Status, refused.problem.Code)
 	}
 	return none, fmt.Errorf("取 %T：回的是 %T", none, reply)
@@ -143,7 +153,11 @@ func (c *contents) conversations() error {
 		if conversation.Incognito {
 			link.Mark = c.say("page.incognito", nil)
 		}
-		if err := c.conversation(conversation, link); err != nil {
+		switch err := c.conversation(conversation, link); {
+		case gone(err): // 目录里不写；写了一半的已经收好尾
+			c.s.logger.Info("导出：做的时候他删掉了这条对话，不接着写", "conversation", conversation.ConversationId)
+			continue
+		case err != nil:
 			return fmt.Errorf("对话 %s: %w", conversation.ConversationId, err)
 		}
 		if len(c.index) < conversationsPerIndex {
@@ -176,7 +190,11 @@ func (c *contents) eachPage(id string, visit func([]appapi.Turn) error) error {
 }
 
 // conversation 写一条对话的 JSON 和网页（压缩包里同一时间只能写一个文件：取两遍，不攒在内存里）。
+// 主人这时删掉了它：还没写的不写，写了一半的收好尾（JSON 解得开、网页写明为什么到这里为止），返回的错误 gone 认得出。
 func (c *contents) conversation(conversation appapi.Conversation, link conversationLink) error {
+	if _, err := c.s.opts.Chat.Thread(c.ctx, c.account.OwnerPerson, threadOf(conversation.ConversationId)); err != nil {
+		return err
+	}
 	into, err := c.archive.Create("conversations/" + link.File + ".json")
 	if err != nil {
 		return err
@@ -218,6 +236,10 @@ func (c *contents) conversation(conversation appapi.Conversation, link conversat
 		}
 		return nil
 	})
+	if gone(err) {
+		_, writing := io.WriteString(into, "],\n\"deleted_while_exporting\": true\n}\n")
+		return cmp.Or(writing, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -238,10 +260,13 @@ func (c *contents) conversation(conversation appapi.Conversation, link conversat
 		}
 		return exportPages.ExecuteTemplate(page, "turns", shown)
 	})
+	if gone(err) {
+		return cmp.Or(exportPages.ExecuteTemplate(page, "foot", c.say("page.deleted", nil)), err)
+	}
 	if err != nil {
 		return err
 	}
-	return exportPages.ExecuteTemplate(page, "foot", nil)
+	return exportPages.ExecuteTemplate(page, "foot", "")
 }
 
 type shownTurn struct {
@@ -266,7 +291,7 @@ func (c *contents) shownTurn(turn appapi.Turn) shownTurn {
 		shown.Images = append(shown.Images, shownFile{Path: "../" + imagePath(id)})
 	}
 	for _, file := range deref(turn.Files) {
-		shown.Files = append(shown.Files, shownFile{Name: file.Name, Path: "../" + filePath(file)})
+		shown.Files = append(shown.Files, shownFile{Name: file.Name, Path: "../" + (&url.URL{Path: filePath(file)}).EscapedPath()})
 	}
 	for _, block := range turn.Reply {
 		if text := deref(block.Text); block.Type == appapi.ReplyBlockTypeText {
@@ -319,10 +344,17 @@ func cardText(block appapi.ReplyBlock) string {
 
 func imagePath(id string) string { return "images/" + dataexport.FileName(id) + ".jpg" }
 
+// sentFileExtensions 是两种文件该有的扩展名（第一个是名字不像时补在后面的）：收的时候看的是内容，不是名字，
+// 名字是 .html 的点开会当网页跑。
+var sentFileExtensions = map[string][]string{string(attachments.DocumentPDF): {".pdf"}, string(attachments.DocumentText): {".txt", ".md", ".csv"}}
+
 func filePath(file appapi.SentFile) string {
 	name := dataexport.FileName(file.Name)
 	if name == "" {
 		name = file.Kind
+	}
+	if known := sentFileExtensions[file.Kind]; len(known) > 0 && !slices.Contains(known, strings.ToLower(path.Ext(name))) {
+		name += known[0]
 	}
 	return "files/" + dataexport.FileName(file.FileId) + "-" + name
 }
@@ -524,35 +556,50 @@ func (c *contents) watches() error {
 	}
 	out := make([]watched, 0, len(list.Watches))
 	for _, watch := range list.Watches {
-		one := watched{Watch: watch, Checks: []appapi.WatchCheck{}}
-		for before := (*int64)(nil); ; {
-			page, err := replied[appapi.ListWatchChecks200JSONResponse](c.s.ListWatchChecks(c.ctx, appapi.ListWatchChecksRequestObject{WatchId: watch.WatchId, Params: appapi.ListWatchChecksParams{Before: before}}))
-			if err != nil {
-				return err
-			}
-			one.Checks = append(one.Checks, page.Checks...)
-			if before = page.NextBefore; before == nil {
-				break
-			}
+		checks, err := c.watchChecks(watch.WatchId)
+		if gone(err) { // 做的时候他删掉了
+			continue
 		}
-		out = append(out, one)
+		if err != nil {
+			return err
+		}
+		out = append(out, watched{Watch: watch, Checks: checks})
 	}
 	return c.archive.JSON("watches.json", map[string]any{"watches": out})
 }
 
+func (c *contents) watchChecks(id int64) ([]appapi.WatchCheck, error) {
+	checks := []appapi.WatchCheck{}
+	for before := (*int64)(nil); ; {
+		page, err := replied[appapi.ListWatchChecks200JSONResponse](c.s.ListWatchChecks(c.ctx, appapi.ListWatchChecksRequestObject{WatchId: id, Params: appapi.ListWatchChecksParams{Before: before}}))
+		if err != nil {
+			return nil, err
+		}
+		checks = append(checks, page.Checks...)
+		if before = page.NextBefore; before == nil {
+			return checks, nil
+		}
+	}
+}
+
+// mails 是发过的（没发成的也在，各写着结果）；没点发送的草稿另外放，标明没有发。
 func (c *contents) mails() error {
 	records := []appapi.Mail{}
+	unsent := map[string]any{"note": c.say("mails.unsent", nil)}
 	for before := (*string)(nil); ; {
 		page, err := replied[appapi.ListMails200JSONResponse](c.s.ListMails(c.ctx, appapi.ListMailsRequestObject{Params: appapi.ListMailsParams{Before: before}}))
 		if err != nil {
 			return err
+		}
+		if before == nil { // 只有第一页有
+			unsent["waiting"], unsent["expired"] = page.Waiting, page.Expired
 		}
 		records = append(records, page.Records...)
 		if before = page.NextBefore; before == nil {
 			break
 		}
 	}
-	return c.archive.JSON("mails.json", map[string]any{"mails": records})
+	return c.archive.JSON("mails.json", map[string]any{"mails": records, "unsent": unsent})
 }
 
 // serviceAlerts 是集群里的服务说的事（只有管理员有）。
@@ -631,5 +678,5 @@ func (s *Server) closedNames(ctx context.Context) string {
 
 // gone 判断是不是这一张、这一份已经没有了。
 func gone(err error) bool {
-	return errors.Is(err, chat.ErrNotFound) || errors.Is(err, expenses.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
+	return errors.Is(err, errGone) || errors.Is(err, chat.ErrNotFound) || errors.Is(err, expenses.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
 }

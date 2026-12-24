@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -285,32 +286,61 @@ func (s *Store) delivered(ctx context.Context, messageID int64, sounded bool, pa
 	})
 }
 
-// Query 是要哪些：State 空 = 都要；Before 是上一页最后一件（零值 = 从最新的开始）。
+// Query 是要哪些：State 空 = 都要；Before 是上一页最后一件（零值 = 从头开始）。
 type Query struct {
-	State  State
-	Before Cursor
-	Limit  int
+	State State
+	// UrgentFirst：还没恢复的在前，严重的在最上面，同样轻重的最近有变化的在前（给人看的清单）；不设 = 只照最近有变化的排
+	UrgentFirst bool
+	Before      Cursor
+	Limit       int
 }
 
-// Cursor 是翻到了哪一件：照最近一次变化排，新的在前。
+// Cursor 是翻到了哪一件。
 type Cursor struct {
+	Urgency   int // 见 urgencyOf；不照轻重排时用不到
 	ChangedAt time.Time
 	ID        int64
 }
 
 // CursorOf 是这一件的位置。
-func CursorOf(a Alert) Cursor { return Cursor{ChangedAt: a.ChangedAt, ID: a.ID} }
+func CursorOf(a Alert) Cursor { return Cursor{Urgency: urgencyOf(a), ChangedAt: a.ChangedAt, ID: a.ID} }
 
-// Alerts 是 person 的几件，最近有变化的在前。
+// severities 从轻到重；MaxUrgency 是最急的。
+var severities = []Severity{SeverityInfo, SeverityWarning, SeverityCritical}
+
+// MaxUrgency 是 Cursor.Urgency 最大的值。
+var MaxUrgency = len(severities)
+
+// urgencyOf 是排在多前面：恢复了的是 0，还没恢复的照轻重从 1 起。urgencySQL 是同一条规则。
+func urgencyOf(a Alert) int {
+	if a.State != StateOpen {
+		return 0
+	}
+	return slices.Index(severities, a.Severity) + 1
+}
+
+var urgencySQL = func() string {
+	expression := `CASE WHEN a.state <> '` + string(StateOpen) + `' THEN 0`
+	for i, severity := range severities {
+		expression += fmt.Sprintf(` WHEN a.severity = '%s' THEN %d`, severity, i+1)
+	}
+	return `(` + expression + ` ELSE 0 END)`
+}()
+
+// Alerts 是 person 的几件，照 query 说的排。
 func (s *Store) Alerts(ctx context.Context, person string, query Query) ([]Alert, error) {
 	where, args := []string{`a.person = ?`}, []any{person}
 	if query.State != "" {
 		where, args = append(where, `a.state = ?`), append(args, query.State)
 	}
-	if query.Before.ID != 0 {
-		where, args = append(where, `(a.changed_at, a.id) < (?, ?)`), append(args, millis(query.Before.ChangedAt), query.Before.ID)
+	keys, after := []string{`a.changed_at`, `a.id`}, []any{millis(query.Before.ChangedAt), query.Before.ID}
+	if query.UrgentFirst {
+		keys, after = append([]string{urgencySQL}, keys...), append([]any{query.Before.Urgency}, after...)
 	}
-	return alerts(ctx, s.db, `WHERE `+strings.Join(where, ` AND `)+` ORDER BY a.changed_at DESC, a.id DESC LIMIT ?`, append(args, query.Limit)...)
+	if query.Before.ID != 0 {
+		where, args = append(where, `(`+strings.Join(keys, `, `)+`) < (?`+strings.Repeat(`, ?`, len(keys)-1)+`)`), append(args, after...)
+	}
+	return alerts(ctx, s.db, `WHERE `+strings.Join(where, ` AND `)+` ORDER BY `+strings.Join(keys, ` DESC, `)+` DESC LIMIT ?`, append(args, query.Limit)...)
 }
 
 // Alert 是 person 的一件；没有的、不是他的是 ErrNotFound。

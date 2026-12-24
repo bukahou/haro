@@ -85,7 +85,7 @@ func LogModelError(ctx context.Context, err error) error {
 	if errors.As(err, &safe) {
 		return errors.New(safe.LogSafe())
 	}
-	for _, known := range []error{ErrRequestRejected, ErrModelRefused, ErrModelUnavailable, ErrMonthlyCapReached, ErrStopUnknown} {
+	for _, known := range []error{ErrRequestRejected, ErrModelRefused, ErrModelUnavailable, ErrMonthlyCapReached, ErrAccountClosed, ErrStopUnknown} {
 		if errors.Is(err, known) {
 			return known
 		}

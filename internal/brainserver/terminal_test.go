@@ -110,8 +110,16 @@ func TestPublicEntryAndPerAccountLimit(t *testing.T) {
 	if err != nil {
 		t.Errorf("断开一台后：%v", err)
 	} else {
-		again.CloseNow()
+		defer again.CloseNow()
 	}
+	waitFor(t, func() bool { return online.AccountCount("a1") == 1 })
+	online.DisconnectAccount("a2") // 别的账号的不动
+	online.DisconnectAccount("")
+	if online.AccountCount("a1") != 1 {
+		t.Error("别的账号注销不该断开它")
+	}
+	online.DisconnectAccount("a1")
+	waitFor(t, func() bool { return online.AccountCount("a1") == 0 })
 }
 
 func waitFor(t *testing.T, condition func() bool) {

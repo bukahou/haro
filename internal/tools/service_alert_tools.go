@@ -50,7 +50,7 @@ func ServiceAlertTools(desk ServiceAlertDesk, location *time.Location, logger *s
 				} else {
 					query := servicealerts.Query{Limit: listedServiceAlerts}
 					if in.OpenOnly {
-						query.State = servicealerts.StateOpen
+						query.State, query.UrgentFirst = servicealerts.StateOpen, true // 件数有上限：严重的不能漏
 					}
 					var err error
 					if alerts, err = desk.Alerts(ctx, person, query); err != nil {

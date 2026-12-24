@@ -3,6 +3,7 @@ package appserver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -172,17 +173,21 @@ func (s *Server) silencedServices(ctx context.Context, alerts []servicealerts.Al
 
 // alertCursor 是翻页的位置（ServiceAlertPage.next_before）：「毫秒-编号」。
 func alertCursor(cursor servicealerts.Cursor) string {
-	return strconv.FormatInt(cursor.ChangedAt.UnixMilli(), 10) + "-" + strconv.FormatInt(cursor.ID, 10)
+	return fmt.Sprintf("%d_%d_%d", cursor.Urgency, cursor.ChangedAt.UnixMilli(), cursor.ID)
 }
 
 func parseAlertCursor(text string) (servicealerts.Cursor, bool) {
-	at, id, both := strings.Cut(text, "-")
-	changed, errAt := strconv.ParseInt(at, 10, 64)
-	number, errID := strconv.ParseInt(id, 10, 64)
-	if !both || errAt != nil || errID != nil || number < 1 {
+	parts := strings.Split(text, "_")
+	if len(parts) != 3 {
 		return servicealerts.Cursor{}, false
 	}
-	return servicealerts.Cursor{ChangedAt: time.UnixMilli(changed), ID: number}, true
+	urgency, errUrgency := strconv.Atoi(parts[0])
+	changed, errAt := strconv.ParseInt(parts[1], 10, 64)
+	number, errID := strconv.ParseInt(parts[2], 10, 64)
+	if errors.Join(errUrgency, errAt, errID) != nil || number < 1 || urgency > servicealerts.MaxUrgency {
+		return servicealerts.Cursor{}, false
+	}
+	return servicealerts.Cursor{Urgency: urgency, ChangedAt: time.UnixMilli(changed), ID: number}, true
 }
 
 // ListServiceAlerts 实现 appapi.StrictServerInterface。
@@ -191,7 +196,7 @@ func (s *Server) ListServiceAlerts(ctx context.Context, request appapi.ListServi
 	if denied != nil {
 		return *denied, nil
 	}
-	query := servicealerts.Query{State: servicealerts.State(deref(request.Params.State)), Limit: pageSize + 1} // 多取一件：看还有没有更早的
+	query := servicealerts.Query{State: servicealerts.State(deref(request.Params.State)), UrgentFirst: true, Limit: pageSize + 1} // 多取一件：看还有没有更早的
 	if before := request.Params.Before; before != nil {
 		cursor, ok := parseAlertCursor(*before)
 		if !ok {

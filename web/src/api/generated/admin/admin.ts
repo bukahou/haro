@@ -191,7 +191,7 @@ export const listNotifyingServices = (
       );
     }
   /**
- * 409 的 `detail` 直接显示：已经有一个叫这个名字的（先作废它）、太多了。
+ * 409 的 `detail` 直接显示：已经有一个叫这个名字的（先作废它）、太多了。以前发过、只差大小写的，沿用以前的写法（`service.name` 是定下来的那个）：它还是同一个来源，以前说的事接得上。
  * @summary 给一个服务发令牌（0.40.0）：令牌只在这次的回答里给，之后看不到
  */
 export const createNotifyingService = (
@@ -216,7 +216,7 @@ export const revokeNotifyingService = (
       );
     }
   /**
- * @summary 集群里的服务说的事（0.40.0），最近有变化的在前
+ * @summary 集群里的服务说的事（0.40.0）：还没恢复的在前，严重的在最上面，同样轻重的最近有变化的在前；恢复了的在后，最近有变化的在前
  */
 export const listServiceAlerts = (
     params?: ListServiceAlertsParams,

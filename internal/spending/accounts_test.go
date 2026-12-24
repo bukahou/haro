@@ -3,11 +3,13 @@ package spending
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/money"
 )
 
@@ -30,11 +32,38 @@ func (c fakeCaps) MonthlyCapOf(_ context.Context, account string) (money.Amount,
 // closedAccounts 是停用了、注销了的账号。
 var errClosed = errors.New("账号正在注销")
 
-func (c fakeCaps) ClosedReason(_ context.Context, account string) error {
-	if account == "closing" {
-		return errClosed
+func (c fakeCaps) ClosedReason(_ context.Context, account string) (error, error) {
+	switch account {
+	case "closing":
+		return errClosed, nil
+	case "unreadable":
+		return nil, errors.New("账号库读不出")
 	}
-	return nil
+	return nil, nil
+}
+
+// 停用、注销了的账号后台的整理也停下：记成平常的一行，不说账本坏了；账号真的读不出才是错误。
+func TestClosedAccountIsNotAnOutage(t *testing.T) {
+	ledger, err := OpenLedger(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := NewGuard(ledger, Limits{Currency: "JPY", Monthly: jpy(1000)}, fixedRates{}, quietLogger)
+	guard.UseAccounts(testAccountOf, fakeCaps{})
+	for person, want := range map[string]struct {
+		level  string
+		closed bool
+	}{"acct:closing": {"level=INFO", true}, "acct:unreadable": {"level=ERROR", false}} {
+		var log strings.Builder
+		model := NewBudgetedChatModel(braintest.NewModel(t), guard, slog.New(slog.NewTextHandler(&log, nil)))
+		var failed error
+		for _, err := range model.StreamReply(forPerson(person), brain.ChatRequest{}) {
+			failed = errors.Join(failed, err)
+		}
+		if errors.Is(failed, brain.ErrAccountClosed) != want.closed || failed == nil || !strings.Contains(log.String(), want.level) || want.closed && strings.Contains(log.String(), "账本") {
+			t.Errorf("%s：%v，日志 %s", person, failed, log.String())
+		}
+	}
 }
 
 // 正在注销的账号不再花钱；彻底删掉以后，它花过的钱改记到「注销了的账号」名下：每月总额不变，按它的编号查不到，别人的不动；还没写进账本的那几笔一样。

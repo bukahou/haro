@@ -63,12 +63,33 @@ func TestServiceTokens(t *testing.T) {
 	if list, err := store.ServiceTokens(ctx); err != nil || len(list) != 2 || list[0].ID != again.ID || list[1].RevokedAt.IsZero() {
 		t.Errorf("能用的在前：%+v %v", list, err)
 	}
+	english, _, err := store.CreateServiceToken(ctx, admin.ID, "AtlHyper", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevokeServiceToken(ctx, english.ID); err != nil {
+		t.Fatal(err)
+	}
 	now = now.Add(revokedServiceKept + time.Hour)
 	if err := store.PruneTokens(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if list, err := store.ServiceTokens(ctx); err != nil || len(list) != 1 || list[0].ID != again.ID {
 		t.Errorf("作废很久的清掉，能用的留着：%+v %v", list, err)
+	}
+	// 只差大小写的是同一个来源：沿用以前的写法（它说过的那几件还记在那个名字下面），清单里看不到了也记得
+	if renamed, _, err := store.CreateServiceToken(ctx, admin.ID, "atlhyper", ""); err != nil || renamed.Name != "AtlHyper" {
+		t.Errorf("%+v %v", renamed, err)
+	} else if err := store.RevokeServiceToken(ctx, renamed.ID); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(ServiceNameKept + time.Hour)
+	if err := store.PruneTokens(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM service_tokens`).Scan(&left); err != nil || left != 1 {
+		t.Errorf("最后都清掉：还剩 %d %v", left, err)
 	}
 	for i := range MaxServiceTokens - 1 {
 		if _, _, err := store.CreateServiceToken(ctx, admin.ID, "服务"+strings.Repeat("一", i+1), ""); err != nil {

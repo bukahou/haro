@@ -4,7 +4,7 @@ import { after, beforeEach, mock, test } from "node:test";
 import { openBrowser } from "../testing/browser.ts";
 
 const browser = await openBrowser();
-const { forgetKept, openSink, SinkCancelled } = await import("./downloadSink.ts");
+const { forgetKept, forgetKeptInTime, openSink, SinkCancelled } = await import("./downloadSink.ts");
 mock.timers.enable({ apis: ["setTimeout"] }); // 交出去以后过十分钟才清：不等
 after(() => browser.close());
 
@@ -122,6 +122,29 @@ test("清掉留着的：平常只清放够了的（刚交出去的浏览器还�
   assert.equal(files.size, 2);
   await forgetKept(true);
   assert.deepEqual([...files.keys()], ["别的"]);
+});
+
+test("打开一页时清一次，刚下完的到了时候再清；提前离开就不清了", async () => {
+  await (await open()).finish();
+  mock.timers.reset(); // 下完就把标签页关了：那一次自己不会来清
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  const [kept] = files.values();
+  forgetKeptInTime()();
+  await settled();
+  kept.lastModified = Date.now() - 20 * 60_000;
+  mock.timers.tick(11 * 60_000);
+  await settled();
+  assert.equal(files.size, 1); // 打开的时候还没到，又提前离开了
+  kept.lastModified = Date.now();
+  const leave = forgetKeptInTime();
+  await settled();
+  assert.equal(files.size, 1);
+  kept.lastModified = Date.now() - 20 * 60_000;
+  mock.timers.tick(11 * 60_000);
+  await settled();
+  assert.equal(files.size, 0);
+  leave();
 });
 
 test("两样都没有的旧浏览器：攒成一块一块交出去，内容不差；从头来、不要了都不留", async () => {

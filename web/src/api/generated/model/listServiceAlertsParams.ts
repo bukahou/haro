@@ -28,7 +28,7 @@ export type ListServiceAlertsParams = {
   /** 只要哪种；不带 = 都要 */
   state?: ListServiceAlertsState;
   /**
-   * 往前翻（上一页的 next_before）；不带 = 从最新的开始
+   * 接着往下翻（上一页的 next_before，原样带回）；不带 = 从头开始
    * @maxLength 64
    */
   before?: string;

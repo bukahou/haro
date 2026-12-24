@@ -91,6 +91,8 @@ type Closer struct {
 	Store  *Store
 	Steps  []ClosingStep
 	Logger *slog.Logger
+	// Closed 在账号改成正在注销以后马上叫一次（断开它连着的终端），在那几件之前；nil = 不用
+	Closed func(id string)
 	// Every 是没做完的隔多久再试一次；0 = closingRetry
 	Every time.Duration
 
@@ -116,6 +118,9 @@ func (c *Closer) Close(ctx context.Context, id string) (Account, error) {
 		return Account{}, err
 	}
 	c.Logger.Info("他自己注销了账号", "account", id, "deletion_due", account.DeletionDueAt)
+	if c.Closed != nil {
+		c.Closed(id)
+	}
 	working, cancel := context.WithTimeout(context.WithoutCancel(ctx), closingWait) // 已经注销了：这几件不跟着请求断
 	defer cancel()
 	c.finish(working, account)

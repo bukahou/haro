@@ -41,7 +41,7 @@ type closingParts struct {
 }
 
 // newCloser 建好注销账号的那一处，在后台把没做完的接着做、对方没作废成的授权接着请。
-func newCloser(ctx context.Context, store *accounts.Store, parts closingParts, logger *slog.Logger, shutdown *shutdownSteps) closerWithTerminals {
+func newCloser(ctx context.Context, store *accounts.Store, parts closingParts, logger *slog.Logger, shutdown *shutdownSteps) *accounts.Closer {
 	var steps []accounts.ClosingStep
 	add := func(name string, run func(ctx context.Context, person string) error) {
 		steps = append(steps, accounts.ClosingStep{Name: name, Run: func(ctx context.Context, account accounts.Account) error { return run(ctx, account.OwnerPerson) }})
@@ -68,30 +68,11 @@ func newCloser(ctx context.Context, store *accounts.Store, parts closingParts, l
 		shutdown.background("请对方作废收回的授权", func() { retryWithdrawn(ctx, service.RetryWithdrawn, logger) })
 	}
 	closer := &accounts.Closer{Store: store, Steps: steps, Logger: logger.With("component", "account-closing")}
+	if parts.online != nil {
+		closer.Closed = parts.online.DisconnectAccount
+	}
 	shutdown.background("接着做没注销完的", func() { closer.Run(ctx) })
-	return closerWithTerminals{Closer: closer, store: store, online: parts.online}
-}
-
-// closerWithTerminals 注销以前先看好名下有哪几台终端：注销的同时它们从账号库里删掉，连着的要断开。
-type closerWithTerminals struct {
-	*accounts.Closer
-	store  *accounts.Store
-	online *brainserver.OnlineTerminals
-}
-
-// Close 实现 appserver.AccountCloser。
-func (c closerWithTerminals) Close(ctx context.Context, id string) (accounts.Account, error) {
-	terminals, err := c.store.TerminalsOf(ctx, id)
-	if err != nil {
-		return accounts.Account{}, err
-	}
-	account, err := c.Closer.Close(ctx, id)
-	if err == nil && c.online != nil {
-		for _, terminal := range terminals {
-			c.online.Disconnect(terminal.ID)
-		}
-	}
-	return account, err
+	return closer
 }
 
 // stopImport 停下这个人正在整理的「搬过来」（要重新粘贴）；整理好了、等他点头的草稿留着，照常七天没点头就删。没有时什么都不做。

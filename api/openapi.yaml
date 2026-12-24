@@ -4682,7 +4682,8 @@ paths:
       tags: [admin]
       operationId: createNotifyingService
       summary: 给一个服务发令牌（0.40.0）：令牌只在这次的回答里给，之后看不到
-      description: 409 的 `detail` 直接显示：已经有一个叫这个名字的（先作废它）、太多了。
+      description: |
+        409 的 `detail` 直接显示：已经有一个叫这个名字的（先作废它）、太多了。以前发过、只差大小写的，沿用以前的写法（`service.name` 是定下来的那个）：它还是同一个来源，以前说的事接得上。
       requestBody:
         required: true
         content:
@@ -4729,7 +4730,7 @@ paths:
     get:
       tags: [admin]
       operationId: listServiceAlerts
-      summary: 集群里的服务说的事（0.40.0），最近有变化的在前
+      summary: 集群里的服务说的事（0.40.0）：还没恢复的在前，严重的在最上面，同样轻重的最近有变化的在前；恢复了的在后，最近有变化的在前
       parameters:
         - name: state
           in: query
@@ -4741,7 +4742,7 @@ paths:
         - name: before
           in: query
           required: false
-          description: 往前翻（上一页的 next_before）；不带 = 从最新的开始
+          description: 接着往下翻（上一页的 next_before，原样带回）；不带 = 从头开始
           schema:
             type: string
             maxLength: 64
@@ -6238,7 +6239,7 @@ components:
         next_before:
           type: string
           nullable: true
-          description: 还有更早的：下一页的 before；没有了是 null
+          description: 后面还有：下一页的 before；没有了是 null
     ClientConfig:
       type: object
       required: [server_version, api_version, min_app_version, limits, calendar_alert_options, features]

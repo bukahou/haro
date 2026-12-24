@@ -179,3 +179,10 @@ func TestServiceAlertsAreForTheAdminOnly(t *testing.T) {
 		t.Errorf("登记的：%d", len(shutdown))
 	}
 }
+
+// 作废了的名字的写法，要记到它说过的事都清掉以后。
+func TestServiceNamesOutliveTheirAlerts(t *testing.T) {
+	if accounts.ServiceNameKept <= servicealerts.KeepSilent || accounts.ServiceNameKept <= servicealerts.KeepRecovered {
+		t.Errorf("名字记 %v，说过的事留 %v", accounts.ServiceNameKept, servicealerts.KeepSilent)
+	}
+}

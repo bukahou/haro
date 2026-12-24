@@ -97,7 +97,7 @@ func TestServicesOverHTTP(t *testing.T) {
 	if _, _, err := alerts.Receive(t.Context(), servicealerts.Notice{Source: "监控", EventID: "1", Recovered: true, Severity: servicealerts.SeverityWarning, Title: "第 1 件", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]bool{}
+	seen, last := map[string]bool{}, ""
 	for path := "admin/service-alerts"; ; {
 		status, page := admin("GET", path, "")
 		if status != 200 {
@@ -105,18 +105,21 @@ func TestServicesOverHTTP(t *testing.T) {
 		}
 		for _, item := range page["items"].([]any) {
 			title := item.(map[string]any)["title"].(string)
-			if len(seen) == 0 && title != "第 1 件" {
-				t.Errorf("最近有变化的在前：%s", title)
+			if len(seen) == 0 && title != "第 0 件" {
+				t.Errorf("还没恢复的里严重的在最上面：%s", title)
 			}
 			if seen[title] {
 				t.Errorf("%s 列了两次", title)
 			}
-			seen[title] = true
+			seen[title], last = true, title
 		}
 		if page["next_before"] == nil {
 			break
 		}
 		path = "admin/service-alerts?before=" + page["next_before"].(string)
+	}
+	if last != "第 1 件" {
+		t.Errorf("恢复了的在后：%s", last)
 	}
 	if len(seen) != pageSize+3 {
 		t.Errorf("翻到底一共 %d 件", len(seen))

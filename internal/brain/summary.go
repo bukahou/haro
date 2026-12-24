@@ -150,7 +150,7 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 		}
 		c.mu.Unlock()
 		if err != nil {
-			b.logger.Warn("对话摘要没写成（下次再试；这几轮先照常带着）", "person", c.person, "err", err)
+			b.logger.Log(b.lifetime, UpkeepLogLevel(err), "对话摘要没写成（下次再试；这几轮先照常带着）", "person", c.person, "err", err)
 			return
 		}
 		b.logger.Info("对话摘要已更新", "person", c.person, "turns", len(batch), "chars", utf8.RuneCountInString(summary))

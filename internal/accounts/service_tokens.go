@@ -20,8 +20,10 @@ const (
 	// MaxServiceNameRunes：来源的名字要念出来，太长听不清。MaxServiceTokens：同时能用的最多几个。定值
 	MaxServiceNameRunes = 30
 	MaxServiceTokens    = 10
-	// revokedServiceKept：作废了的在清单里留多久，之后删掉。定值
+	// revokedServiceKept：作废了的在清单里留多久。定值
 	revokedServiceKept = 30 * 24 * time.Hour
+	// ServiceNameKept：作废了多久以后才忘掉这个名字的写法（整行删掉）。要比它说过的事留得久（servicealerts.KeepSilent）：再发给它时沿用以前的写法，才还是同一个来源。定值
+	ServiceNameKept = 120 * 24 * time.Hour
 )
 
 // 发令牌、作废时的错误。
@@ -70,7 +72,8 @@ func serviceName(name string) (string, error) {
 	return name, nil
 }
 
-// CreateServiceToken 给叫 name 的来源发一个令牌（管理员 createdBy 发），返回它和令牌本身。
+// CreateServiceToken 给叫 name 的来源发一个令牌（管理员 createdBy 发），返回它和令牌本身。以前发过、只差大小写的，沿用以前的写法：来源按名字认，
+// 换了写法就成了两个，原来没恢复的那几件再也等不到恢复。
 func (s *Store) CreateServiceToken(ctx context.Context, createdBy, name, language string) (ServiceToken, string, error) {
 	name, err := serviceName(name)
 	if err != nil {
@@ -101,6 +104,13 @@ func (s *Store) CreateServiceToken(ctx context.Context, createdBy, name, languag
 	case active >= MaxServiceTokens:
 		return ServiceToken{}, "", ErrTooManyServices
 	}
+	var spelled string // 以前发过、只差大小写的
+	switch err := tx.QueryRowContext(ctx, `SELECT name FROM service_tokens WHERE lower(name) = lower(?) ORDER BY created_at DESC, id LIMIT 1`, name).Scan(&spelled); {
+	case err == nil:
+		name, token.Name = spelled, spelled
+	case !errors.Is(err, sql.ErrNoRows):
+		return ServiceToken{}, "", fmt.Errorf("读服务的令牌: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO service_tokens (id, token_hash, name, language, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		id, hashToken(secret), name, language, createdBy, token.CreatedAt.Unix()); err != nil {
 		return ServiceToken{}, "", fmt.Errorf("存服务的令牌: %w", err)
@@ -108,9 +118,10 @@ func (s *Store) CreateServiceToken(ctx context.Context, createdBy, name, languag
 	return token, secret, tx.Commit()
 }
 
-// ServiceTokens 是全部令牌：能用的在前，新的在前。
+// ServiceTokens 是能用的、作废了还没多久的令牌：能用的在前，新的在前。
 func (s *Store) ServiceTokens(ctx context.Context) ([]ServiceToken, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+serviceTokenColumns+` FROM service_tokens ORDER BY revoked_at IS NOT NULL, revoked_at DESC, created_at DESC, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+serviceTokenColumns+` FROM service_tokens WHERE revoked_at IS NULL OR revoked_at >= ?
+		ORDER BY revoked_at IS NOT NULL, revoked_at DESC, created_at DESC, id`, s.now().Add(-revokedServiceKept).Unix())
 	if err != nil {
 		return nil, fmt.Errorf("读服务的令牌: %w", err)
 	}
@@ -159,6 +170,6 @@ func (s *Store) ServiceAllowed(ctx context.Context, name string) (bool, error) {
 
 // pruneServiceTokens 删掉作废很久的。
 func (s *Store) pruneServiceTokens(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM service_tokens WHERE revoked_at < ?`, s.now().Add(-revokedServiceKept).Unix())
+	_, err := s.db.ExecContext(ctx, `DELETE FROM service_tokens WHERE revoked_at < ?`, s.now().Add(-ServiceNameKept).Unix())
 	return err
 }

@@ -27,7 +27,7 @@ import type { ServiceAlert } from './serviceAlert';
 export interface ServiceAlertPage {
   items: ServiceAlert[];
   /**
-     * 还有更早的：下一页的 before；没有了是 null
+     * 后面还有：下一页的 before；没有了是 null
      * @nullable
      */
   next_before: string | null;
