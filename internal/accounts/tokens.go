@@ -137,10 +137,10 @@ func (s *Store) Revoke(ctx context.Context, refreshToken string) error {
 	return s.revokeFamily(ctx, family)
 }
 
-// PruneTokens 删掉早就过期的令牌（库不无限长大）。
+// PruneTokens 删掉早就过期的登录令牌、作废很久的服务令牌（库不无限长大）。
 func (s *Store) PruneTokens(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM tokens WHERE expires_at < ?`, s.now().Add(-RefreshTokenTTL).Unix())
-	return err
+	return errors.Join(err, s.pruneServiceTokens(ctx))
 }
 
 func (s *Store) revokeFamily(ctx context.Context, family string) error {
