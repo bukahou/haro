@@ -154,6 +154,8 @@ type TaskStore interface {
 	// 一次查询读出来，是同一时刻的快照：同一个任务不会既算在查、又算查完。
 	Board(ctx context.Context, person string) ([]Task, error)
 	MarkReported(ctx context.Context, ids ...int64) error
+	// Rechecks 是后来把 id 这个再查一次的全部（再查的又再查的也算），按派出顺序。
+	Rechecks(ctx context.Context, id int64) ([]Task, error)
 	// Untold 是所有人已经结束、还没去告诉的任务（按派出顺序）：Finish 的同时记下，MarkTold 清掉。主人取消的不算。
 	Untold(ctx context.Context) ([]Task, error)
 	// MarkTold 记下去告诉过了；aloud = 说出来了（之后不再附在任务板上）。
@@ -370,6 +372,11 @@ func (s *sqliteTaskStore) MarkReported(ctx context.Context, ids ...int64) error 
 		}
 	}
 	return nil
+}
+
+func (s *sqliteTaskStore) Rechecks(ctx context.Context, id int64) ([]Task, error) {
+	return s.query(ctx, `WHERE id IN (WITH RECURSIVE later(id) AS (SELECT id FROM research_tasks WHERE previous_id = ?
+		UNION SELECT t.id FROM research_tasks t JOIN later ON t.previous_id = later.id) SELECT id FROM later) ORDER BY id`, id)
 }
 
 func (s *sqliteTaskStore) Untold(ctx context.Context) ([]Task, error) {

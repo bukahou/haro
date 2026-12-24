@@ -2,6 +2,7 @@ package research
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -89,7 +90,8 @@ const boardUnreadableNote = "后台调查的任务板这一轮没读出来（存
 // Brief 实现 brain.Briefer：任务板。在查的列出来；查完还没告诉的，让模型先回答主人这次说的话，再用一句话告诉他查完了、
 // 问要不要听（他要听再用 research_status 取结论讲；2026-11-26 用户裁定，原来是先念结论）；没完成的，原因短，直接附上。
 // 主人听完这一轮就算告诉了（Delivered）；附上的那一轮被打断，最多再附上一次（brain.BriefingCuts），之后当告诉过了——
-// 结论随时能用 research_status 问。读不出来时记警告，告诉模型这一轮不知道调查的情况。
+// 结论随时能用 research_status 问。再查一次的查完了，只附新的那一个（写明和上次比变了什么），旧的当说过了；还在再查的，旧的先不提；
+// 再查的没查成，旧的照旧。读不出来时记警告，告诉模型这一轮不知道调查的情况。
 func (r *Runner) Brief(person string) brain.Briefing {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -99,7 +101,8 @@ func (r *Runner) Brief(person string) brain.Briefing {
 		return brain.Briefing{Lines: []string{boardUnreadableNote}}
 	}
 	var lines []string
-	var told, givenUp []int64
+	var told, givenUp, replaced []int64
+	fromOutside := false
 	for _, task := range r.withProgress("", board...) {
 		if !task.Status.Finished() {
 			step := task.Status.Label()
@@ -113,6 +116,15 @@ func (r *Runner) Brief(person string) brain.Briefing {
 				task.ID, task.FullQuestion(), step, since(task.CreatedAt)))
 			continue
 		}
+		if task.NextID != 0 {
+			switch answered, pending := r.recheckOf(ctx, task); {
+			case answered:
+				replaced = append(replaced, task.ID)
+				continue
+			case pending:
+				continue
+			}
+		}
 		if r.cuts.Exhausted(task.ID) { // 附上的那几轮都被打断了：当告诉过了，不再附上（结论随时能问）
 			givenUp = append(givenUp, task.ID)
 			continue
@@ -124,11 +136,20 @@ func (r *Runner) Brief(person string) brain.Briefing {
 			if task.Status == StatusPartial {
 				note = "（可能不全：" + task.StopReason + "）"
 			}
-			line = fmt.Sprintf("后台调查 #%d「%s」查完了%s，还没告诉主人。先回答主人这次说的话，最后用一句话告诉他这个调查查完了、"+
-				"问他要不要听结论；他要听再调用 %s（id 填 %d）取结论讲。", task.ID, task.Question, note, StatusTool, task.ID)
+			what := "这个调查查完了"
+			if task.PreviousID != 0 {
+				again, quoted := r.againNote(ctx, task)
+				note, what, fromOutside = note+again, "那个调查重新查完了、和上次比变没变", fromOutside || quoted
+			}
+			line = fmt.Sprintf("后台调查 #%d「%s」查完了%s，还没告诉主人。先回答主人这次说的话，最后用一句话告诉他%s、"+
+				"问他要不要听结论；他要听再调用 %s（id 填 %d）取结论讲。只提这一次。", task.ID, task.Question, note, what, StatusTool, task.ID)
 		default:
-			line = fmt.Sprintf("后台调查 #%d「%s」没完成（%s：%s）。先回答主人这次说的话，再顺便告诉他一声。",
-				task.ID, task.Question, task.Status.Label(), task.StopReason)
+			again := ""
+			if task.PreviousID != 0 {
+				again = fmt.Sprintf("（把 #%d 再查一次的）", task.PreviousID)
+			}
+			line = fmt.Sprintf("后台调查 #%d「%s」%s没完成（%s：%s）。先回答主人这次说的话，再顺便告诉他一声。",
+				task.ID, task.Question, again, task.Status.Label(), task.StopReason)
 		}
 		if r.cuts.Count(task.ID) > 0 {
 			line += brain.CutNote
@@ -140,12 +161,44 @@ func (r *Runner) Brief(person string) brain.Briefing {
 		r.logger.Info("调查结束的通知附上了几次都被打断：当告诉过了", "tasks", givenUp)
 		r.MarkReported(person, givenUp)
 	}
-	briefing := brain.Briefing{Lines: lines}
+	if len(replaced) > 0 {
+		r.MarkReported(person, replaced)
+	}
+	briefing := brain.Briefing{Lines: lines, FromOutside: fromOutside}
 	if len(told) > 0 {
 		briefing.Delivered = func() { r.MarkReported(person, told) }
 		briefing.Interrupted = func() { r.cuts.Add(told) }
 	}
 	return briefing
+}
+
+// recheckOf 是后来再查 task 的那几次怎么样了：answered 有一次查出了结论，pending 还有在查的。读不出来时当没有再查过：宁可多说一次。
+func (r *Runner) recheckOf(ctx context.Context, task Task) (answered, pending bool) {
+	later, err := r.store.Rechecks(ctx, task.ID)
+	if err != nil {
+		r.logger.Warn("读不出后来再查的：旧的照旧告诉主人", "id", task.ID, "err", err)
+		return false, false
+	}
+	for _, next := range later {
+		answered = answered || next.Status == StatusDone || next.Status == StatusPartial
+		pending = pending || !next.Status.Finished()
+	}
+	return answered, pending
+}
+
+// againNote 写明 task 是哪一条的再查、和上次比变了什么；quoted 是里面有没有照资料写的字。
+func (r *Runner) againNote(ctx context.Context, task Task) (note string, quoted bool) {
+	compared := "没比成，不知道变没变"
+	if _, ok := r.previousOf(ctx, task); !ok {
+		compared = "上次没有结论，没得比"
+	} else if task.Compared != nil && len(task.Compared.Changes) == 0 {
+		compared = "要紧的都没变"
+	} else if task.Compared != nil {
+		quoted = true
+		changes, _ := json.Marshal(task.Compared.Changes)
+		compared = "变了的（" + externalContentNote + "）：" + string(changes)
+	}
+	return fmt.Sprintf("（是把 #%d 再查一次的，#%d 不用再提；和上次比：%s）", task.PreviousID, task.PreviousID, compared), quoted
 }
 
 func since(t time.Time) string {

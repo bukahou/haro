@@ -216,6 +216,9 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	}
 	history, summary, outside := s.historyWithInstructions(record.revision, fresh)
 	record.summary, record.guard = summary, NewTurnGuard(outside || s.hasOutsideDescriptions())
+	if record.outsideBriefing {
+		record.guard.noteOutside()
+	}
 	if !record.voiceVerified {
 		history = withoutOwnerOnly(history)
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
@@ -27,17 +28,40 @@ func (s *Server) noteAgain(ctx context.Context, account accounts.Account, task r
 		return
 	}
 	reply.Again = &appapi.AnswerAction{Available: true}
-	if task.Compared != nil {
-		previous, err := s.opts.Research.Task(ctx, account.OwnerPerson, task.PreviousID)
-		if err != nil {
-			s.logger.Warn("读不出上一次的调查：不写和哪次比", "id", task.ID, "err", err)
-			return
-		}
-		compared := &appapi.ResearchComparison{Title: s.texts.say(language, "research.compared", map[string]string{"date": s.opts.Phrases.TimeText(language, previous.CreatedAt, previous.CreatedAt, true)}), Changes: task.Compared.Changes}
-		if len(compared.Changes) == 0 {
-			compared.Changes, compared.Note = []string{}, optional(s.texts.say(language, "research.unchanged", nil))
-		}
-		reply.Comparison = compared
+	if task.PreviousID == 0 || task.Conclusion == "" {
+		return
+	}
+	previous, err := s.opts.Research.Task(ctx, account.OwnerPerson, task.PreviousID)
+	if err != nil {
+		s.logger.Warn("读不出上一次的调查：不写和哪次比", "id", task.ID, "err", err)
+		return
+	}
+	if previous.Conclusion == "" {
+		return
+	}
+	compared := appapi.ResearchComparison{Title: s.comparedWith(language, task, previous), Changes: []string{}}
+	switch {
+	case task.Compared == nil:
+		compared.Note = optional(s.texts.say(language, "research.not_compared", nil))
+	case len(task.Compared.Changes) == 0:
+		compared.Note = optional(s.texts.say(language, "research.unchanged", nil))
+	default:
+		compared.Changes = task.Compared.Changes
+	}
+	reply.Comparison = &compared
+}
+
+// comparedWith 是「和哪一次比」：平常写日期；同一天查的两次写到几点，那一天就是今天的写「今天」。按家里的时区。
+func (s *Server) comparedWith(language string, task, previous research.Task) string {
+	before := previous.CreatedAt.Local()
+	day := func(at time.Time) string { return at.Local().Format(time.DateOnly) }
+	switch day(before) {
+	default:
+		return s.texts.say(language, "research.compared", map[string]string{"date": s.opts.Phrases.TimeText(language, before, before, true)})
+	case day(time.Now()):
+		return s.texts.say(language, "research.compared_today", map[string]string{"time": before.Format("15:04")})
+	case day(task.CreatedAt):
+		return strings.TrimSpace(s.texts.say(language, "research.compared", map[string]string{"date": s.opts.Phrases.TimeText(language, before, before, false) + " "}))
 	}
 }
 

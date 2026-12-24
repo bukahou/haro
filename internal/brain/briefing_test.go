@@ -13,9 +13,30 @@ import (
 	"github.com/bukahou/haro/internal/realtimeproto"
 )
 
-type staticBriefer struct{ lines []string }
+type staticBriefer struct {
+	lines       []string
+	fromOutside bool
+}
 
-func (b staticBriefer) Brief(string) brain.Briefing { return brain.Briefing{Lines: b.lines} }
+func (b staticBriefer) Brief(string) brain.Briefing {
+	return brain.Briefing{Lines: b.lines, FromOutside: b.fromOutside}
+}
+
+// 附的情况里有别人写的字（调查和上次比变了什么）：这一轮算看过别人写的内容，之后改和删先问；平常的情况不算。
+func TestBriefingFromOutsideCounts(t *testing.T) {
+	for fromOutside, want := range map[bool]brain.OutsideSeen{true: brain.OutsideWasSeen, false: brain.OutsideNotSeen} {
+		store := openTestConversations(t)
+		session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: braintest.NewModel(t, braintest.Say("好。"))}), TextOnly: true, Tools: &fakeToolbox{},
+			Conversations: brain.NewConversationBook(store, brain.Options{}, quiet), Briefers: []brain.Briefer{staticBriefer{lines: []string{"便宜了 2,000 日元"}, fromOutside: fromOutside}}},
+			brain.Options{}, quiet)
+		defer session.Close()
+		textInput(t, session, brain.TextInput{Text: "在吗", Person: "主人", Language: "zh"})
+		record, _, err := store.LoadConversation("主人", "")
+		if err != nil || record.History[0].OutsideSeen != want {
+			t.Errorf("%v：%+v %v", fromOutside, record.History, err)
+		}
+	}
+}
 
 // reportBriefer 附上一条要「说完才算告诉了」的情况，记下确认了几次、被打断了几次。
 type reportBriefer struct {
@@ -262,7 +283,7 @@ func TestProfileGoesIntoSystemPromptAfterInstructions(t *testing.T) {
 
 // 只在家里的语音上附的（早上的简报），打字的对话里没有；接在别的情况后面。
 func TestVoiceBriefersOnlyOnVoice(t *testing.T) {
-	parts := brain.Components{Synthesizer: fakeSynthesizer{}, Briefers: []brain.Briefer{staticBriefer{[]string{"每轮都有"}}}, VoiceBriefers: []brain.Briefer{staticBriefer{[]string{"早上的简报"}}}}
+	parts := brain.Components{Synthesizer: fakeSynthesizer{}, Briefers: []brain.Briefer{staticBriefer{lines: []string{"每轮都有"}}}, VoiceBriefers: []brain.Briefer{staticBriefer{lines: []string{"早上的简报"}}}}
 	situation := func(model *braintest.Model) string {
 		for _, message := range model.LastRequest().Messages {
 			if message.Synthetic {

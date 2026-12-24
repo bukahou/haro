@@ -105,7 +105,7 @@ func ResearchTools(desk ResearchDesk, teller ResearchTeller) Builtin {
 				"主人问「查得怎么样了」「上次让你查的那个结果是什么」、或者说要听查完的调查的结论时用。" +
 				"还在查的，progress 是现在查到哪一步：主人问到时照它说。" +
 				"主人接着问查完的调查时也用它取结论和来源，要看细节就用 " + ReadWebPagesTool + " 读来源里的网址。" +
-				"再查一次的，compared_with_previous 是和上次比变了什么（空的 = 要紧的都没变）：先说它。" +
+				"再查一次的，compared_with_previous 是和上次比变了什么（空的 = 要紧的都没变；没有这一项 = 没比成，照实说）：先说它。" +
 				"讲结论先说一两句要点，主人要细节再展开，不要一口气把整段念完。"}),
 			func(ctx context.Context, in researchStatusInput) (research.StatusReport, error) {
 				return desk.Status(ctx, brain.SpeakerFrom(ctx), in.ID)

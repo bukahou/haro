@@ -93,12 +93,24 @@ func researchAnnouncement(phrases brain.Phrases, task research.Task) brain.Annou
 	case research.StatusPartial:
 		key = brain.PhraseResearchPartial
 	}
+	values := map[string]string{}
+	if task.PreviousID != 0 { // 再查一次的：说得出和第一次的分别；变了什么是照网页写的，只说几处
+		switch {
+		case task.Status == research.StatusDone && task.Compared != nil && len(task.Compared.Changes) > 0:
+			key, values["count"] = brain.PhraseResearchAgainChanged, strconv.Itoa(len(task.Compared.Changes))
+		case task.Status == research.StatusDone && task.Compared != nil:
+			key = brain.PhraseResearchAgainSame
+		default:
+			key = map[string]string{brain.PhraseResearchDone: brain.PhraseResearchAgainDone, brain.PhraseResearchPartial: brain.PhraseResearchAgainPartial, brain.PhraseResearchFailed: brain.PhraseResearchAgainFailed}[key]
+		}
+	}
 	question := []rune(task.Question)
 	if len(question) > spokenQuestionRunes {
 		question = append(question[:spokenQuestionRunes:spokenQuestionRunes], '…')
 	}
+	values["question"] = string(question)
 	about := fmt.Sprintf("后台调查 #%d 结束了（%s；结论用 %s 取）", task.ID, task.Status.Label(), research.StatusTool)
 	return brain.Announcement{Reason: realtimeproto.UnpromptedResearch, Person: task.Person, Language: task.Language, FromOutside: task.FromOutside,
-		Text:     phrases.Say(task.Language, key, map[string]string{"question": string(question)}),
+		Text:     phrases.Say(task.Language, key, values),
 		Outreach: outreach.ResearchMessage(task.ID), About: about, Note: about + "：下面这句是 haro 自己说出来的，不是在回答主人。"}
 }

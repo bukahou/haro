@@ -64,6 +64,7 @@ type turnRecord struct {
 	question        string           // 主人的原话（不含每轮附带的情况说明）
 	lookup          *ToolCall        // 主人这句是接着什么问的（TextInput.Lookup）
 	about           *About           // 主人这句带着的是哪一条
+	outsideBriefing bool             // 这一轮附的情况里有别人写的字（Briefing.FromOutside）
 	pictures        []Attachment     // 主人这句带的图片；历史里记编号，不记图片本身
 	files           []FileAttachment // 主人这句带的文件
 	filesWithheld   bool             // 模型服务没收下这句带的文件：之后不再带

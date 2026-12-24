@@ -188,6 +188,7 @@ func (s *Session) briefing(conversation *Conversation, record *turnRecord) strin
 	for _, briefer := range briefers {
 		briefing := briefer.Brief(person)
 		lines = append(lines, briefing.Lines...)
+		record.outsideBriefing = record.outsideBriefing || briefing.FromOutside
 		if briefing.Delivered != nil {
 			record.delivered = append(record.delivered, briefing.Delivered)
 		}

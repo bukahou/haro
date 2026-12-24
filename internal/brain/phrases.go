@@ -228,6 +228,12 @@ const (
 	PhraseResearchDone    = "research_done"
 	PhraseResearchPartial = "research_partial"
 	PhraseResearchFailed  = "research_failed"
+	// 再查一次的查完了：{question}，{count} 和上次比变了几处；没比成的、可能不全的、没查成的
+	PhraseResearchAgainChanged = "research_again_changed"
+	PhraseResearchAgainSame    = "research_again_same"
+	PhraseResearchAgainDone    = "research_again_done"
+	PhraseResearchAgainPartial = "research_again_partial"
+	PhraseResearchAgainFailed  = "research_again_failed"
 	// PhraseExpenseCategory 后面接账目固定分类的键；已删的分类、没分类的也在这里
 	PhraseExpenseCategory = "expense_category."
 
@@ -290,6 +296,7 @@ const (
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverWatchDaily, PhraseOverSearchDaily, PhraseSearchUnusable, PhraseReadUnusable, PhraseHardDoneBefore,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerTooLong, PhraseNoAnswerDone, PhraseThinkingTimeout, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
 	PhraseOutreachMissed, PhraseOutreachAgain, PhraseResearchDone, PhraseResearchPartial, PhraseResearchFailed,
+	PhraseResearchAgainChanged, PhraseResearchAgainSame, PhraseResearchAgainDone, PhraseResearchAgainPartial, PhraseResearchAgainFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,

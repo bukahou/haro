@@ -36,6 +36,25 @@ func TestResearchAgainAndShare(t *testing.T) {
 	if _, same := call("GET", "3"); mustJSON(same["comparison"]) != `{"changes":[],"note":"要紧的都没变","title":"和 12月1日那次比"}` {
 		t.Errorf("没变的 = %s", mustJSON(same["comparison"]))
 	}
+	desk.tasks[0].Compared = nil
+	if _, failed := call("GET", "3"); mustJSON(failed["comparison"]) != `{"changes":[],"note":"这次没比成，不知道变没变：和上次的结论自己对一下。","title":"和 12月1日那次比"}` {
+		t.Errorf("没比成的 = %s", mustJSON(failed["comparison"]))
+	}
+	noon := time.Date(2026, 12, 1, 12, 28, 0, 0, time.Local)
+	desk.tasks[2].CreatedAt, desk.tasks[0].CreatedAt = noon, noon.Add(time.Hour)
+	if _, same := call("GET", "3"); mustJSON(same["comparison"].(map[string]any)["title"]) != `"和 12月1日 12:28 那次比"` {
+		t.Errorf("同一天查的两次写到几点：%s", mustJSON(same["comparison"]))
+	}
+	today := time.Now().Truncate(time.Minute)
+	desk.tasks[2].CreatedAt, desk.tasks[0].CreatedAt = today, today
+	if _, same := call("GET", "3"); mustJSON(same["comparison"].(map[string]any)["title"]) != `"和今天 `+today.Format("15:04")+` 那次比"` {
+		t.Errorf("今天查的写今天几点：%s", mustJSON(same["comparison"]))
+	}
+	desk.tasks[2].Conclusion = ""
+	if _, nothing := call("GET", "3"); nothing["comparison"] != nil {
+		t.Errorf("上次没有结论，没得比：%s", mustJSON(nothing["comparison"]))
+	}
+	desk.tasks[2].Conclusion = "19,800 日元。"
 	if status, again := call("POST", "1/again"); status != 201 || again["task_id"] != float64(9) || again["previous_task_id"] != float64(1) || again["status"] != "queued" {
 		t.Errorf("再查一次：%d %s", status, mustJSON(again))
 	}

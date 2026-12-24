@@ -62,6 +62,77 @@ func TestCheckAgain(t *testing.T) {
 	}
 }
 
+// 再查一次以后只附新的那一个，写明是哪一条的再查、变了什么（别人写的字，这一轮算看过别人写的内容）；旧的当说过了。还在再查的先不提旧的，
+// 再查的没查成时旧的照旧说；没比成的、没变的各有说法。
+func TestBoardTellsOnlyTheRecheck(t *testing.T) {
+	rig := newRig(t, &scriptedModel{}, rigSetup{})
+	store, now := rig.store, t.Context()
+	create := func(previous int64) int64 {
+		t.Helper()
+		task, err := store.Create(now, NewTask{Person: "主人", Question: "耳机多少钱", PreviousID: previous})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task.ID
+	}
+	finish := func(id int64, status Status, compared *Comparison) {
+		t.Helper()
+		conclusion := map[bool]string{true: "19,800 日元。"}[status == StatusDone]
+		if compared != nil {
+			if err := store.SaveComparison(now, id, *compared); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := store.Finish(now, id, status, conclusion, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	board := func(want ...string) brain.Briefing {
+		t.Helper()
+		briefing := rig.runner.Brief("主人")
+		if len(briefing.Lines) != len(want) {
+			t.Fatalf("应有 %d 行：%q", len(want), briefing.Lines)
+		}
+		for i, words := range want {
+			if !strings.Contains(briefing.Lines[i], words) {
+				t.Errorf("第 %d 行没写「%s」：%s", i, words, briefing.Lines[i])
+			}
+		}
+		return briefing
+	}
+	first := create(0)
+	finish(first, StatusDone, nil)
+	board("查完了，还没告诉主人")
+	second := create(first)
+	board("还没查完")
+	finish(second, StatusFailed, nil)
+	board("#1「耳机多少钱」查完了，还没告诉主人", "（把 #1 再查一次的）没完成")
+	third := create(second)
+	finish(third, StatusDone, &Comparison{Changes: []string{"便宜了 2,000 日元"}})
+	if briefing := board("和上次比：上次没有结论"); briefing.FromOutside {
+		t.Errorf("没写变了什么：%+v", briefing)
+	}
+	for _, id := range []int64{first, second} {
+		if old, err := store.Get(now, id); err != nil || !old.Reported {
+			t.Errorf("旧的当说过了：%+v %v", old, err)
+		}
+	}
+	fourth := create(third)
+	finish(fourth, StatusDone, &Comparison{Changes: []string{"便宜了 2,000 日元"}})
+	briefing := board(`便宜了 2,000 日元`)
+	if !briefing.FromOutside || !strings.Contains(briefing.Lines[0], "把 #3 再查一次的") || !strings.Contains(briefing.Lines[0], "只提这一次") || strings.Contains(briefing.Lines[0], "19,800") {
+		t.Errorf("%+v", briefing)
+	}
+	briefing.Delivered()
+	board()
+	finish(create(fourth), StatusDone, &Comparison{Changes: []string{}})
+	if briefing := board("要紧的都没变"); briefing.FromOutside {
+		t.Error("没变的那句里没有别人写的字")
+	}
+	finish(create(5), StatusDone, nil)
+	board("没比成")
+}
+
 // 已经在重新查的不另派一个；同时最多三件，再派的说满了。
 func TestCheckAgainOnce(t *testing.T) {
 	model := &scriptedModel{steady: true}
