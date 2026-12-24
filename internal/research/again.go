@@ -85,7 +85,7 @@ func (r *Runner) followPrevious(ctx context.Context, request *NewTask, active []
 		return ErrAlreadyAgain
 	}
 	request.Question, request.Conditions = previous.Question, previous.Conditions
-	request.FromOutside = request.FromOutside || previous.FromOutside
+	request.FromOutside, request.Private = request.FromOutside || previous.FromOutside, previous.Private
 	return nil
 }
 
@@ -120,7 +120,7 @@ func (r *Runner) compare(ctx context.Context, task Task, conclusion string) *Com
 	data, _ := json.Marshal(map[string]string{"question": task.FullQuestion(), "before": previous.Conclusion, "before_date": brain.DateText(previous.CreatedAt), "now": conclusion, "now_date": brain.DateText(r.now())})
 	input, err := askBriefly[comparedInput](ctx, *r.agents.Comparer, string(data), compareSpec)
 	if err != nil {
-		r.logger.Warn("没和上一次的结论比成：只给这次的结论", "id", task.ID, "err", brain.LogError(ctx, err))
+		r.logger.Warn("没和上一次的结论比成：只给这次的结论", "id", task.ID, "err", brain.LogModelError(ctx, err))
 		return nil
 	}
 	compared := Comparison{Changes: []string{}}
@@ -171,11 +171,12 @@ func (r *Runner) Share(ctx context.Context, person string, id int64) (Shared, er
 		return original, nil
 	}
 	data, _ := json.Marshal(map[string]string{"question": task.FullQuestion(), "conclusion": task.Conclusion})
+	ctx = logContext(ctx, task)
 	input, err := askBriefly[shareInput](brain.WithBillingPerson(ctx, task.Person), *r.agents.Sharer, string(data), shareSpec)
 	title, text = brain.VisibleLine(input.Title), strings.TrimSpace(input.Conclusion)
 	switch {
 	case err != nil:
-		r.logger.Warn("能发给别人的一份没写成：给原来的", "id", task.ID, "err", brain.LogError(ctx, err))
+		r.logger.Warn("能发给别人的一份没写成：给原来的", "id", task.ID, "err", brain.LogModelError(ctx, err))
 		return original, nil
 	case title == "" || text == "" || !sameNumbers(text+" "+title, task.Conclusion+" "+task.FullQuestion()):
 		r.logger.Warn("能发给别人的一份多写了数字、或者是空的：不用，给原来的", "id", task.ID)

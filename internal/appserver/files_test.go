@@ -1,8 +1,10 @@
 package appserver
 
 import (
+	"bytes"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -154,5 +156,33 @@ func TestUnsentFilesAreCleaned(t *testing.T) {
 	}
 	if stored, err := f.images.Documents(); err != nil || len(stored) != 0 {
 		t.Errorf("还在：%v %v（%v）", stored, err, uploaded)
+	}
+}
+
+// 不收的文件：日志里只写哪一种不收，没有文件里的字、没有名字（解析器的报错会把文件里的字带回来）。没有名字、名字里只有看不见的字的，给一个默认的。
+func TestRefusedFilesAreNotQuotedInTheLog(t *testing.T) {
+	const secret = "HIMITSU"
+	var written bytes.Buffer
+	f := newChatFixtureWith(t, &scriptedModel{braintest.NewModel(t)}, nil, func(options *Options) {
+		options.AcceptsFiles, options.Logger = true, slog.New(slog.NewTextHandler(&written, nil))
+	})
+	key := f.member(t, "别人")
+	sample := string(pdfsample.Pages(1, 0))
+	for i, body := range []string{
+		strings.Replace(sample, "xref\n0", "xref\n"+secret, 1),
+		strings.Replace(sample, "%PDF-1.7", "%PDF-"+secret, 1),
+		string(pdfsample.File("<</Type/Catalog/Pages 2 0 R>>", secret+" kensa kekka")),
+	} {
+		if status, answer := f.call(t, "POST", "/api/v1/conversations/voice/files?name="+secret+".pdf", key, body, "Content-Type", "application/octet-stream"); status != 400 {
+			t.Fatalf("第 %d 份：%d %v", i, status, answer)
+		}
+	}
+	if text := written.String(); strings.Contains(text, secret) || strings.Count(text, "没收下一份文件") != 3 {
+		t.Errorf("%s", text)
+	}
+	for name, want := range map[string]string{"": "file.txt", "%E2%80%8B": "file.txt", "a%2F": "file.txt"} {
+		if status, sent := f.call(t, "POST", "/api/v1/conversations/voice/files?name="+name, key, "你好", "Content-Type", "text/plain"); status != 201 || sent["name"] != want {
+			t.Errorf("名字 %q：%d %v", name, status, sent)
+		}
 	}
 }

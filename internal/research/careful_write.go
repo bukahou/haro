@@ -69,7 +69,7 @@ func (q *inquiry) writeCareful(ctx context.Context, findings conclusionDraft, st
 		case ctx.Err() != nil:
 			return conclusionDraft{}, false
 		}
-		q.r.logger.Warn("更强的模型没写成结论：由查资料的模型写", "err", brain.LogError(ctx, err))
+		q.r.logger.Warn("更强的模型没写成结论：由查资料的模型写", "err", brain.LogModelError(ctx, err))
 		stop = joinReasons(stop, "更强的模型没写成结论："+q.r.carefulReason("", err))
 	}
 	return q.concludeWith(ctx, joinReasons(stop, "结论是查资料的模型写的"))

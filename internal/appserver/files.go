@@ -56,7 +56,7 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 		s.writeProblem(w, r, http.StatusNotImplemented, appapi.ErrorCodeNotImplemented, nil)
 		return
 	case why != "":
-		s.logger.Info("没收下一份文件", "bytes", body.read, "err", err)
+		s.logger.Info("没收下一份文件", "bytes", body.read, "err", err) // 错误里只有哪一种、超了多少，没有文件里的字、没有名字
 		problem := s.problem(r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, nil)
 		problem.Detail = &why // 说的是这份文件，App 写在它的名字下面，不加「请求的内容不对」
 		writeProblemJSON(w, problem)

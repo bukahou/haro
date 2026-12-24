@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
 	"time"
 )
 
@@ -37,11 +36,10 @@ var (
 	ErrUnreadable = errors.New("PDF 读不出来")
 )
 
-// answer 是那个进程交回的一行。
+// answer 是那个进程交回的一行；没有页数、也不是加了密码 = 读不出来。为什么读不出来不带回来：解析器的报错里有文件里的字，⛔ 不写进日志。
 type answer struct {
-	Pages     int    `json:"pages,omitempty"`
-	Encrypted bool   `json:"encrypted,omitempty"`
-	Problem   string `json:"problem,omitempty"`
+	Pages     int  `json:"pages,omitempty"`
+	Encrypted bool `json:"encrypted,omitempty"`
 }
 
 // counting 让文件一份一份数：几个同时数会叠加。
@@ -69,21 +67,21 @@ func Count(ctx context.Context, path string) (int, error) {
 	command := exec.CommandContext(limited, program, counterArgument)
 	command.Env = []string{"GOMEMLIMIT=" + counterHeap, "GOMAXPROCS=2", "GOTRACEBACK=none"} // 服务端的凭证都在环境变量里：一样都不给它
 	command.Stdin = file
-	var out, complaint bytes.Buffer
-	command.Stdout, command.Stderr = &out, &limitedBuffer{into: &complaint}
+	var out bytes.Buffer
+	command.Stdout = &out
 	runErr := command.Run()
 	if ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
 	var counted answer
 	if runErr != nil || json.Unmarshal(out.Bytes(), &counted) != nil {
-		return 0, fmt.Errorf("%w：数页数的进程没有交出结果（%v）%s", ErrUnreadable, runErr, firstLine(complaint.String()))
+		return 0, fmt.Errorf("%w：数页数的进程没有交出结果（%v）", ErrUnreadable, runErr)
 	}
 	switch {
 	case counted.Encrypted:
 		return 0, ErrEncrypted
-	case counted.Problem != "" || counted.Pages <= 0:
-		return 0, fmt.Errorf("%w：%s", ErrUnreadable, counted.Problem)
+	case counted.Pages <= 0:
+		return 0, ErrUnreadable
 	}
 	return counted.Pages, nil
 }
@@ -96,32 +94,11 @@ func RunIfCounter() {
 	limitSelf()
 	pages, err := countIn(os.Stdin)
 	counted := answer{Pages: pages}
-	switch {
-	case errors.Is(err, ErrEncrypted):
-		counted = answer{Encrypted: true}
-	case err != nil:
-		counted = answer{Problem: brief(err.Error())}
+	if err != nil {
+		counted = answer{Encrypted: errors.Is(err, ErrEncrypted)}
 	}
 	if json.NewEncoder(os.Stdout).Encode(counted) != nil {
 		os.Exit(1)
 	}
 	os.Exit(0)
 }
-
-// limitedBuffer 只留开头几 KB：崩溃时会打很长的调用栈。
-type limitedBuffer struct{ into *bytes.Buffer }
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := 4<<10 - b.into.Len(); room > 0 {
-		b.into.Write(p[:min(room, len(p))])
-	}
-	return len(p), nil
-}
-
-func firstLine(text string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-	return brief(line)
-}
-
-// brief 是错误写进日志的样子：里面可能带着文件里的字，截短。
-func brief(text string) string { return strings.ToValidUTF8(text[:min(len(text), 200)], "") }

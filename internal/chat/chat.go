@@ -818,13 +818,16 @@ func (s *Service) UploadFile(ctx context.Context, person, thread, name string, b
 	if err != nil {
 		return conversationstore.Attachment{}, "", err
 	}
-	attachment := conversationstore.Attachment{ID: id, Person: person, Thread: thread, Kind: string(document.Kind), Name: fileName(name), Pages: document.Pages,
+	attachment := conversationstore.Attachment{ID: id, Person: person, Thread: thread, Kind: string(document.Kind), Name: cmp.Or(fileName(name), unnamed[document.Kind]), Pages: document.Pages,
 		Runes: document.Runes, Bytes: document.Bytes, CreatedAt: time.Now()}
 	if err := s.store.AddAttachment(ctx, attachment); err != nil {
 		return conversationstore.Attachment{}, "", err
 	}
 	return attachment, document.Preview, nil
 }
+
+// unnamed 是没给名字（或者名字里只有看不见的字）的文件叫什么：和语言无关。
+var unnamed = map[attachments.DocumentKind]string{attachments.DocumentPDF: "file.pdf", attachments.DocumentText: "file.txt"}
 
 // maxFileNameRunes 是文件的名字最多留几个字。定值
 const maxFileNameRunes = 120

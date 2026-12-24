@@ -91,7 +91,6 @@ type Runner struct {
 	cancels  map[int64]context.CancelFunc // 在查的任务 → 取消它
 	live     map[int64]*liveTask          // 排队中、在查的任务：走到哪一步、补的条件
 	sharing  sync.Mutex                   // 写能发给别人的一份时锁着（见 Share）
-	private  map[int64]bool               // 内容不写进日志的任务（派它的那一轮标了 brain.WithPrivateLog）
 	finished func(Task)                   // 任务结束（查完 / 没查完 / 失败）时调用；主人取消的不调用
 	handed   map[int64]bool               // 已经交给 finished 的：一个进程里只交一次
 	reported func(person string, ids []int64)
@@ -171,7 +170,7 @@ func NewRunner(store TaskStore, agents Agents, searcher Searcher, meter Meter, b
 		investigationSpecs: offered(agents.Investigator, searchWebSpec, readPagesSpec, submitConclusionSpec),
 		submitSpecs:        offered(agents.Investigator, submitConclusionSpec),
 		queue:              make(chan int64, queueCapacity), ready: make(chan struct{}), cancels: map[int64]context.CancelFunc{},
-		live: map[int64]*liveTask{}, private: map[int64]bool{}, handed: map[int64]bool{}, phrases: phrases}
+		live: map[int64]*liveTask{}, handed: map[int64]bool{}, phrases: phrases}
 	return r, nil
 }
 
@@ -199,9 +198,6 @@ func (r *Runner) Run(ctx context.Context) {
 	for _, task := range resumed {
 		r.mu.Lock()
 		r.live[task.ID] = newLiveTask(task.Depth)
-		if task.Private {
-			r.private[task.ID] = true
-		}
 		r.mu.Unlock()
 		select {
 		case r.queue <- task.ID:
@@ -263,19 +259,16 @@ func (r *Runner) Start(ctx context.Context, request NewTask) (Task, int, error) 
 		r.logger.Warn("调查队列满了（排队时取消的还占着位置）：这次不派", "capacity", cap(r.queue))
 		return Task{}, 0, errQueueFull
 	}
-	request.Private, request.Language, request.FromOutside = brain.PrivateLogFrom(ctx), brain.LanguageFrom(ctx), request.FromOutside || brain.SeesOutsideContent(ctx)
+	request.Private, request.Language, request.FromOutside = request.Private || brain.PrivateLogFrom(ctx), brain.LanguageFrom(ctx), request.FromOutside || brain.SeesOutsideContent(ctx)
 	task, err := r.store.Create(ctx, request)
 	if err != nil {
 		return Task{}, 0, err
 	}
 	r.mu.Lock()
 	r.live[task.ID] = newLiveTask(task.Depth)
-	if task.Private {
-		r.private[task.ID] = true
-	}
 	r.mu.Unlock()
 	r.queue <- task.ID // 接待以后只有这里往队列里放（creating 锁着），上面看过有位置：不会等
-	r.logger.Info("派出调查", "id", task.ID, "person", task.Person, "question", brain.LogText(ctx, task.Question), "tell_aloud", task.TellAloud, "depth", task.Depth, "ahead", len(active))
+	r.logger.Info("派出调查", "id", task.ID, "person", task.Person, "question", brain.LogText(logContext(ctx, task), task.Question), "tell_aloud", task.TellAloud, "depth", task.Depth, "ahead", len(active))
 	return task, max(len(active)-MaxRunning+1, 0), nil
 }
 
@@ -418,7 +411,6 @@ func (r *Runner) Cancel(ctx context.Context, person string, id int64) (Task, err
 func (r *Runner) runTask(ctx context.Context, id int64) {
 	defer func() {
 		r.mu.Lock()
-		delete(r.private, id)
 		delete(r.live, id)
 		r.mu.Unlock()
 	}()
@@ -446,15 +438,11 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 		r.logger.Info("排队时已经结束的调查：跳过", "id", id, "status", task.Status)
 		return
 	}
-	taskCtx, cancel := context.WithCancel(brain.WithBillingPerson(ctx, task.Person)) // 花费算派出调查的人
+	taskCtx, cancel := context.WithCancel(logContext(brain.WithBillingPerson(ctx, task.Person), task)) // 花费算派出调查的人
 	defer cancel()
 	r.mu.Lock()
 	r.cancels[id] = cancel
-	private := r.private[id]
 	r.mu.Unlock()
-	if private {
-		taskCtx = brain.WithPrivateLog(taskCtx)
-	}
 	defer func() {
 		r.mu.Lock()
 		delete(r.cancels, id)
@@ -507,7 +495,7 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 		r.logger.Info("调查已取消（结果作废）", "id", id)
 		return
 	}
-	r.logger.Info("调查结束", "id", id, "depth", report.depth, "status", status, "reason", report.reason, "rounds", report.rounds,
+	r.logger.Info("调查结束", "id", id, "depth", report.depth, "status", status, "reason", brain.LogText(taskCtx, report.reason), "rounds", report.rounds,
 		"searches", report.searches, "reads", report.reads, "gathered", report.gathered, "tokens", report.tokens,
 		"writer_tokens", report.writerTokens, "review", report.review, "doubts", report.doubts, "recheck_rounds", report.recheckRounds, "review_tokens", report.reviewTokens,
 		"elapsed", time.Since(started).Round(time.Second))
@@ -553,4 +541,12 @@ func (r *Runner) Running(ctx context.Context, person string) (int, error) {
 // ErasePerson 删掉这个人的全部调查任务（彻底删账号时用；软删除 30 天后，那时不会有在查的）。
 func (r *Runner) ErasePerson(ctx context.Context, person string) error {
 	return r.store.ErasePerson(ctx, person)
+}
+
+// logContext 是写这个任务的日志用的 ctx：标了不写内容的（无痕对话、别的账号派的，和它们再查的）照样不写，不管这次是从哪儿叫的。
+func logContext(ctx context.Context, task Task) context.Context {
+	if task.Private {
+		return brain.WithPrivateLog(ctx)
+	}
+	return ctx
 }

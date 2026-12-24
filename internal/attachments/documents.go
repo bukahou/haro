@@ -113,19 +113,9 @@ func (f *Files) Accept(ctx context.Context, id string, body io.Reader) (Document
 		return Document{}, fmt.Errorf("存文件: %w", err)
 	}
 	head = head[:n]
-	document := Document{Kind: DocumentText, Bytes: int(size)}
-	switch {
-	case bytes.Contains(head, []byte("%PDF-")):
-		document.Kind = DocumentPDF
-		if document.Pages, err = pagesOf(ctx, temp.Name()); err != nil {
-			return Document{}, err
-		}
-	case isPacked(head):
-		return Document{}, ErrDocumentKind
-	default:
-		if document, err = keepAsText(temp, size); err != nil {
-			return Document{}, err
-		}
+	document, err := inspect(ctx, temp, head, size)
+	if err != nil {
+		return Document{}, err
 	}
 	if err := errors.Join(temp.Chmod(0o600), temp.Close()); err != nil {
 		return Document{}, fmt.Errorf("存文件: %w", err)
@@ -134,6 +124,23 @@ func (f *Files) Accept(ctx context.Context, id string, body io.Reader) (Document
 		return Document{}, fmt.Errorf("存文件: %w", err)
 	}
 	return document, nil
+}
+
+// inspect 看清 file 是什么、有几页；是文字的换成 UTF-8 写回去。head 是它的开头。
+func inspect(ctx context.Context, file *os.File, head []byte, size int64) (Document, error) {
+	switch at := bytes.Index(head, []byte("%PDF-")); {
+	case at >= 0:
+		pages, err := pagesOf(ctx, file.Name())
+		if errors.Is(err, ErrDocumentUnreadable) && at > 0 { // 只是写到了 PDF 的笔记：整份认得出是文字的当文字收
+			if text, textErr := keepAsText(file, size); textErr == nil || errors.Is(textErr, ErrDocumentTooLong) {
+				return text, textErr
+			}
+		}
+		return Document{Kind: DocumentPDF, Bytes: int(size), Pages: pages}, err
+	case isPacked(head):
+		return Document{}, ErrDocumentKind
+	}
+	return keepAsText(file, size)
 }
 
 // headBytes：在开头多少字节里找是不是 PDF（规范允许前面有点别的）。
