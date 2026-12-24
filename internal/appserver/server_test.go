@@ -494,12 +494,13 @@ func TestCrossOrigin(t *testing.T) {
 	}
 	withWeb := build(web)
 	preflight := send(withWeb, "OPTIONS", "/api/v1/me", web, "Access-Control-Request-Method", "PATCH",
-		"Access-Control-Request-Headers", "authorization,content-type")
-	if preflight.Header.Get("Access-Control-Allow-Origin") != web || !strings.Contains(preflight.Header.Get("Access-Control-Allow-Methods"), "PATCH") {
+		"Access-Control-Request-Headers", "authorization,if-range,range")
+	if preflight.Header.Get("Access-Control-Allow-Origin") != web || !strings.Contains(preflight.Header.Get("Access-Control-Allow-Methods"), "PATCH") ||
+		!strings.Contains(strings.ToLower(preflight.Header.Get("Access-Control-Allow-Headers")), "if-range") {
 		t.Errorf("预检：%d %v", preflight.StatusCode, preflight.Header)
 	}
 	if response := send(withWeb, "GET", "/api/v1/me", web); response.StatusCode != http.StatusUnauthorized ||
-		response.Header.Get("Access-Control-Allow-Origin") != web || !strings.Contains(response.Header.Get("Access-Control-Expose-Headers"), "Content-Disposition") {
+		response.Header.Get("Access-Control-Allow-Origin") != web || !strings.Contains(response.Header.Get("Access-Control-Expose-Headers"), "Content-Disposition, Etag, Content-Range") {
 		t.Errorf("没登录的回答也要带跨域的头：%d %v", response.StatusCode, response.Header)
 	}
 	if response := send(withWeb, "GET", "/api/v1/client-config", "https://evil.example"); response.Header.Get("Access-Control-Allow-Origin") != "" {
