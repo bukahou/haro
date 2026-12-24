@@ -16,6 +16,7 @@ import (
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/connectors"
+	"github.com/bukahou/haro/internal/dataexport"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memoryimport"
 	"github.com/bukahou/haro/internal/outgoingmail"
@@ -176,6 +177,7 @@ func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *te
 	values := map[string]string{
 		"receipt_keep_days":   strconv.Itoa(int(expenses.ReceiptRetention / (24 * time.Hour))),
 		"deletion_grace_days": strconv.Itoa(int(accounts.DeletionGrace / (24 * time.Hour))),
+		"export_keep_hours":   strconv.Itoa(int(dataexport.KeepFor / time.Hour)),
 		"expense_keep_days":   daysText(facts.KeepDeletedExpenses),
 		"removed_keep_days":   daysText(facts.KeepRemoved),
 		"removed_todos":       todos,

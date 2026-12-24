@@ -101,7 +101,8 @@
             "要你点头才做的事，在你确认、取消或者过期以后，具体内容再留 {confirmation_days} 天，之后只留结果。",
             "你可以自己删除的有：对话、haro 记得的事、haro 里的日程、要办的事、盯着的、账目和图片、固定支出、连接器的授权；提醒可以取消。",
             "服务器的运行日志用来查问题，留多久由运营者的服务器决定。在管理员家里对 haro 说的话（包括旁人说的）、管理员打的字和搜索词可能写进日志；别的账号的、无痕对话的内容不写进日志。",
-            "要删除整个账号，请联系管理员。账号先停用，{deletion_grace_days} 天后连同这个账号的全部数据（对话、记忆、日程、要办的事、盯着的、账目、声纹、连接器的授权等）彻底删除；在这之前可以撤销。"
+            "你可以在 App 里导出自己的全部数据：服务器打成一个压缩包，放在运营者的服务器上，只有你登录以后能下载，{export_keep_hours} 小时后删掉。里面没有你删掉的、登记的声纹、外部服务的授权。下载以后的那一份由你自己保管。",
+            "你可以在 App 里注销自己的账号（管理员的除外），也可以请管理员删除。注销以后马上退出全部设备、解绑终端，不再使用你接的外部服务并请对方作废授权（没作废成的会接着试），不再找你，也不再认你的声音。{deletion_grace_days} 天内用原来的方式登录可以撤销；之后连同这个账号的全部数据（对话、图片、文件、记忆、日程、要办的事、盯着的、账目、调查、邮件、声纹、连接器的授权等）彻底删除，找不回来。用 haro 花过的钱只留金额和日期，不再对应到你。服务器升级之前自动留的备份里可能还有，备份最多留 {backup_keep_days} 天。"
           ]
         },
         {
@@ -236,7 +237,8 @@
             "あなたの確認が必要な操作は、確認・取り消し・期限切れのあと、詳しい内容を {confirmation_days} 日間だけ残し、その後は結果だけを残します。",
             "自分で削除できるもの：会話、haro が覚えていること、haro の予定、やること、見張り、家計簿の記録と画像、固定費、コネクタの許可。リマインダーは取り消せます。",
             "サーバーの動作ログは問題を調べるために使い、保存期間は運営者のサーバーによります。管理者の家で haro に話した内容（ほかの人の発話を含む）、管理者が入力した文字、検索語がログに書かれることがあります。ほかのアカウントやシークレットの会話の内容はログに書きません。",
-            "アカウントごと削除したいときは管理者に連絡してください。アカウントはまず停止され、{deletion_grace_days} 日後にそのアカウントのすべてのデータ（会話、記憶、予定、やること、見張り、家計簿、声紋、コネクタの許可など）を完全に削除します。それまでは取り消せます。"
+            "アプリから自分のすべてのデータを書き出せます。サーバーで 1 つの圧縮ファイルにまとめて運営者のサーバーに置き、ログインした本人だけがダウンロードでき、{export_keep_hours} 時間後に削除します。削除したもの、声の登録、外部サービスの認可は入りません。ダウンロードしたファイルはご自身で管理してください。",
+            "アプリから自分のアカウントを退会できます（管理者を除く）。管理者に削除を頼むこともできます。退会すると、すぐにすべての端末からログアウトし、端末の登録を解除し、つないだ外部サービスを使うのをやめて相手に認可の取り消しを頼みます（取り消せなかったものは引き続き試します）。お知らせもやめ、声も認識しなくなります。{deletion_grace_days} 日以内なら、これまでと同じ方法でログインして取り消せます。その後は、このアカウントのすべてのデータ（会話、画像、ファイル、記憶、予定、やること、見張り、家計簿、調査、メール、声の登録、コネクターの認可など）を完全に削除し、元に戻せません。haro の利用にかかった費用は金額と日付だけを残し、あなたとは結び付けません。サーバーの更新前に自動で取るバックアップには残っていることがあり、バックアップの保存は最長 {backup_keep_days} 日です。"
           ]
         },
         {
@@ -371,7 +373,8 @@
             "For actions that need your confirmation, the details are kept for {confirmation_days} days after you confirm or cancel them or they expire; after that only the outcome is kept.",
             "You can delete these yourself: conversations, what haro remembers, haro's calendar events and to-dos, watches, expense records and images, fixed costs, and connector authorizations. Reminders can be cancelled.",
             "The server's logs are used to investigate problems; how long they are kept depends on the operator's server. What is said to haro in the administrator's home (including by other people), what the administrator types, and search terms may appear in the logs. The content of other accounts and of incognito conversations is not written to the logs.",
-            "To delete your whole account, contact the administrator. The account is disabled first, and after {deletion_grace_days} days all of its data (conversations, memories, calendar, to-dos, watches, expenses, voiceprint, connector authorizations and so on) is permanently deleted. Until then, the deletion can be undone."
+            "You can export all of your data in the app. The server packs it into one archive on the operator's server; only you can download it after signing in, and it is deleted after {export_keep_hours} hours. It does not include anything you deleted, your voiceprint, or access to external services. The copy you download is yours to look after.",
+            "You can close your own account in the app (except the admin account), or ask the admin to delete it. When you close it, you are signed out of every device at once, your terminals are unpaired, haro stops using the external services you connected and asks them to revoke access (and keeps trying if that fails), no longer contacts you, and no longer recognizes your voice. You can undo this within {deletion_grace_days} days by signing in the same way as before. After that, all data in the account (conversations, images, files, memory, calendar, to-dos, watches, expenses, research, mails, voiceprint, connector access and so on) is permanently deleted and cannot be recovered. What haro cost to use is kept only as amounts and dates, no longer linked to you. Backups made automatically before server updates may still contain it; backups are kept for at most {backup_keep_days} days."
           ]
         },
         {

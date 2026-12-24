@@ -20,13 +20,13 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.39.0
+ * OpenAPI spec version: 0.40.0
  */
 
 /**
  * 稳定的错误码（App 按它判断，不看文字）。not_implemented = 这个接口契约里有、服务端还没做（HTTP 501；分批上线时出现）；
  * feature_unavailable = 这一块的库打不开，服务端关掉了它，别的照常（HTTP 503；要管理员在服务端还原，重试没有用。现在关掉了哪几块见 Overview.unavailable）；
  * hard_budget_reached = 难题这个月到它自己的上限了；monthly_budget_reached = 这个月的总花费到上限了；hard_unavailable = 难题现在用不了
- * （这三个 0.31.0 加的，HTTP 409；照样显示 `detail`）。以后可能加新的值，不认识的照样显示 `detail`（0.32.0 起写成开放的清单，传的内容没变）
+ * （这三个 0.31.0 加的，HTTP 409；照样显示 `detail`）；account_closing = 这个账号正在注销（0.40.0，HTTP 403）：去 getAccountClosing 那一页，没撤销之前别的接口都不能用。以后可能加新的值，不认识的照样显示 `detail`（0.32.0 起写成开放的清单，传的内容没变）
  */
 export type ErrorCode = string;

@@ -342,6 +342,11 @@ v10（2026-11-22 裁定）：记住的事和以前的对话都能按意思找回
 
 ### 满 30 天真的删（`cmd/haro-server/purge.go`）
 
+- **导出全部数据**（`internal/dataexport`，内容在 `appserver/export_contents.go`）：后台打成一个 zip，放在 `HARO_EXPORTS_DIR`，留 24 小时；一次只做一份，做多久歇多久，边读边写。
+  内容从 App 用的同一套接口方法取（同一个账号、同一套权限）：App 里看不到的（删了的、别人的）不会有。做之前先看盘够不够（做完至少还剩 200 MB），做的时候也看。停机时没做完的，下次启动记成没做成、告诉他。
+- **自己注销账号**（`accounts.Closer`、`cmd/haro-server/closing.go`）：令牌、终端在同一个事务里没了，别的几件（停下在答的、在查的，删掉导出，收回外部服务的授权）一件件做，没做完的记在账号上，起来接着做。
+  状态还是停用（旧版程序照样到期彻底删），多一个 `closed_by_owner`：30 天内登录得进来，只有契约里标了 `x-allowed-while-closing` 的接口能用。期间不花钱（`spending.AccountCaps.ClosedReason`）、声音不认得（`brain.Residents.Forgotten`）。
+  到期和管理员删的走同一处（`accounts.Purger`）；花费改记到 `spending.ClosedAccount` 名下。
 - 删掉、去掉的对话、日程和提醒、记忆、背景留 30 天（和账目同一个配置 `HARO_DELETED_KEEP_DAYS`），之后彻底删，找不回来。启动时清一次、之后每天一次；系统时间看着不对时先等三天（`cleanupHold`）。
   删了几条写进日志，不写内容。到期了、还没清到的也不给恢复、不给撤销。哪些算到期只在 `internal/retention` 判断（`Window`），清、恢复、撤销、写着的期限都问它。
 - **第一次彻底删之前先等三天**（`retention.FirstWait`）：从会彻底删的程序第一次启动算起，头三天每天只把满了期限的数一遍写进日志（每一类几条、最早是哪天删的），什么都不删，
