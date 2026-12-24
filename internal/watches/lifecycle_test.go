@@ -63,6 +63,31 @@ func TestOneMessageADay(t *testing.T) {
 	hurried.told("speak 「价格」变了：从「100円」变成「90円」。", "speak 「价格」变了：从「90円」变成「80円」。")
 }
 
+// 正要说的时候手里的那份是旧的（刚说完、还没存下时读出来的）：以存着的为准，今天说过了就不再说。
+func TestTellingChecksWhatIsStored(t *testing.T) {
+	d := newDesk(t, at(1, 8, 0))
+	d.web.set(shop, "价格 100円")
+	hourly := pageInput("价格")
+	hourly.Every = time.Hour
+	w := d.create("主人", hourly)
+	for i, yen := range []int{90, 80} {
+		d.web.set(shop, fmt.Sprintf("价格 %d円", yen))
+		d.goTo(at(1, 10+2*i, 0))
+	}
+	first := "「价格」变了：从「100円」变成「90円」。"
+	d.told(first)
+	stale := d.get(w)
+	stale.Progress.ToldAt = time.Time{}
+	d.service.tell(stale)
+	d.settled()
+	d.told(first)
+	if p := d.get(w).Progress; p.Unsaid == 0 || p.Value != "80円" {
+		t.Errorf("没说的还记着，明天说：%+v", p)
+	}
+	d.goTo(at(2, 7, 0))
+	d.told(first, "「价格」变了：从「90円」变成「80円」。")
+}
+
 // 一天看一次的不排在安静时段里；每一件错开几分钟；睡过头的只看一次。
 func TestWhenToLook(t *testing.T) {
 	d := newDesk(t, at(1, 23, 30))
