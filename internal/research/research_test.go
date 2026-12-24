@@ -263,6 +263,7 @@ type researchRig struct {
 	searcher *fakeSearcher
 	budget   *fakeBudget
 	finished chan Task
+	early    map[int64]Task // 等别的时先查完的（同时查几件，先后不一定）
 }
 
 func openTestStore(t *testing.T) TaskStore {
@@ -340,6 +341,10 @@ func (rig *researchRig) run(ctx context.Context) <-chan struct{} {
 // waitFinished 等这个任务结束（查完、到上限收工或失败；主人取消的不会送出来）。时限只是防止测试卡死。
 func (rig *researchRig) waitFinished(t *testing.T, id int64) Task {
 	t.Helper()
+	if task, ok := rig.early[id]; ok {
+		delete(rig.early, id)
+		return task
+	}
 	deadline := time.After(5 * time.Second)
 	for {
 		select {
@@ -347,6 +352,10 @@ func (rig *researchRig) waitFinished(t *testing.T, id int64) Task {
 			if task.ID == id {
 				return task
 			}
+			if rig.early == nil {
+				rig.early = map[int64]Task{}
+			}
+			rig.early[task.ID] = task
 		case <-deadline:
 			t.Fatalf("任务 #%d 没结束", id)
 		}
