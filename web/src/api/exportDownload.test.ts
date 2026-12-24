@@ -81,6 +81,14 @@ test("断在半路：从断的地方接着下，存的一个字节不差；令�
   assert.ok(waiting.includes(true));
 });
 
+test("中间的代理没写多大、给到一半就好好地结束：没到服务端说的大小，也接着下", async () => {
+  answers = [(_request, response) => void response.writeHead(200, { "Content-Type": "application/zip", ETag: '"v1"' }).end(whole.subarray(0, 90_000)), give()];
+  const sink = sinkInMemory();
+  assert.equal(await outcome(new ExportDownload(sink, whole.length, () => undefined, quick).run(new AbortController().signal)), "下完了");
+  assert.ok(sink.saved().equals(whole));
+  assert.equal(asked[1].range, `bytes=${90_000}-`);
+});
+
 test("断了以后服务端换了一份：前面存的不算，从头来，不拼成一份坏的", async () => {
   const another = Buffer.from(whole).reverse();
   answers = [give({ upTo: 90_000 }), give({ version: '"v2"', content: another })];

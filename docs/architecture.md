@@ -821,6 +821,14 @@ Next.js（standalone）+ React + next-intl（先只有中文，文字在 `web/me
 - **调查**（`web/src/stores/research.ts`）：对话里的卡片和「调查」那一页看同一份；还在查的按 `refresh_after_seconds` 再取，看不见时停。
   换查法先给看 `change_depth.note` 再确认；换不成的写原因，查到下一步就收起。再查一次在那一页上（接口给了 `again` 才有），派好了去新的那一个；没收到回答的重新读旧的那一个，看它有没有写上新的。
   分享（`web/src/components/me/ShareConclusion.tsx`）：先把 `text` 给他看、能改，`note` 摆在最上面，再交给系统的分享（`navigator.share`），没有的只有复制。
+- **导出全部数据**（`/me/export`，`features.data_export` 开了才有入口）：里面有什么、能不能做、每种状态怎么说都照接口给的；在做的按 `refresh_after_seconds` 再取，做的时候能离开。
+  下载（`web/src/api/exportDownload.ts`、`stores/exportDownload.ts`）带着登录、边下边存，不整份放进内存：能弹选文件的框就直接写进选的那个文件（电脑上的 Chrome、Edge），不能的先写进浏览器给这个网站的私有空间再交给「下载」
+  （Firefox、手机上的 Chrome、新的 Safari；用完就清，登出、注销时全清），两样都没有的旧浏览器才攒在 Blob 里（`web/src/lib/downloadSink.ts`）。断了自己等一等再连，用 `Range` 和 `If-Range` 从断的地方接着，换了一份的从头来；
+  收到的不是压缩包（没有了、网关的页面）照说明写，⛔ 不存。离开那一页接着下，刷新、关掉之前浏览器先问一句。
+- **注销账号**：还没注销时在 `/me/closing`，再输一次名字才点得了。注销以后、正在注销时登录回来看到的是外壳外面的 `/closing`：别的接口都回 403 `account_closing`（`web/src/api/closing.ts`），一收到就整页去那里，⛔ 不当成令牌失效去刷新、退出。
+  在那里撤销，或者退出登录；在别处撤销了的，隔一会儿、回到这个窗口时看得出来。登录没了是因为什么记在 `stores` 的登录里（`SessionEnd`）：同一个浏览器别的标签页写「账号注销了」，别的设备写「登录失效了，可能是……」。
+- **谁能找你、服务说的事**（`/me/admin/services`、`/me/admin/service-alerts`，管理员、`features.services` 开了才有入口）：令牌只在发的那次画出来，离开就没有。对方写的标题、正文只当纯文字画，里面的网址不变成链接，
+  去哪看只有接口核对过的那一个，写着去的是哪个网站。⛔ 没有还没恢复的也不写「一切正常」。
 - 依赖装的时候不运行安装脚本（`web/.npmrc` 的 `ignore-scripts=true`，CI、镜像构建都一样）。
 
 ## App 的接口（`internal/appserver`）

@@ -81,7 +81,7 @@
           "heading": "集群里的服务",
           "paragraphs": [
             "管理员可以给运营者自己服务器集群里的服务（例如监控）发令牌，让它们在出事、恢复时发消息给 haro，由 haro 告诉管理员。只有管理员本人看得到、问得到，别的账号看不到。令牌随时能作废，haro 只存它的摘要。",
-            "消息的内容（标题、说明、网址、时间）保存在运营者的服务器上：恢复了的留 {service_recovered_days} 天，一直没说恢复的，满 {service_silent_days} 天没有新消息就删除。告诉管理员的那一句（哪个服务、标题）跟着对话一起保存，之后的对话会把它一起交给云端模型；说明只在管理员问起来时才交给云端模型。家里的终端会把那一句念出来，管理员可以在设置里改成不出声。"
+            "消息的内容（标题、说明、网址、时间）保存在运营者的服务器上：恢复了的留 {service_recovered_days} 天，一直没说恢复的，满 {service_silent_days} 天没有新消息就删除。告诉管理员的那一句（哪个服务、标题）跟着对话一起保存，之后的对话会把它一起交给云端模型；说明只在管理员问起来时才交给云端模型。严重的那种，家里的终端会把那一句念出来，管理员可以在设置里改成不出声。"
           ]
         },
         {
@@ -225,7 +225,7 @@
           "heading": "クラスター内のサービス",
           "paragraphs": [
             "管理者は、運営者自身のサーバークラスターで動くサービス（監視など）にトークンを発行し、問題の発生や復旧を haro に知らせさせることができます。haro がそれを管理者に伝えます。見たり尋ねたりできるのは管理者本人だけで、ほかのアカウントからは見えません。トークンはいつでも無効にでき、haro はそのハッシュだけを保存します。",
-            "お知らせの内容（タイトル、説明、URL、時刻）は運営者のサーバーに保存します。復旧したものは {service_recovered_days} 日間、復旧の知らせがないものは {service_silent_days} 日間新しい知らせがなければ削除します。管理者に伝えたひと言（サービス名とタイトル）は会話と一緒に保存し、その後の会話でクラウドのモデルにも渡します。説明は、管理者が尋ねたときだけクラウドのモデルに渡します。家の端末はそのひと言を読み上げます。設定で鳴らないようにできます。"
+            "お知らせの内容（タイトル、説明、URL、時刻）は運営者のサーバーに保存します。復旧したものは {service_recovered_days} 日間、復旧の知らせがないものは {service_silent_days} 日間新しい知らせがなければ削除します。管理者に伝えたひと言（サービス名とタイトル）は会話と一緒に保存し、その後の会話でクラウドのモデルにも渡します。説明は、管理者が尋ねたときだけクラウドのモデルに渡します。深刻なものは、家の端末がそのひと言を読み上げます。設定で鳴らないようにできます。"
           ]
         },
         {
@@ -369,7 +369,7 @@
           "heading": "Services in the cluster",
           "paragraphs": [
             "The admin can issue tokens to services running in the operator's own server cluster (monitoring, for example) so that they can tell haro when something breaks or recovers, and haro tells the admin. Only the admin can see or ask about these messages; other accounts cannot. Tokens can be revoked at any time, and haro stores only a hash of each.",
-            "The content of a message (title, details, link, time) is stored on the operator's server: recovered ones for {service_recovered_days} days, and ones never reported as recovered until {service_silent_days} days pass without news. The sentence haro tells the admin (which service, and the title) is stored with the conversation and is sent to the cloud model along with later conversation; the details are sent to the cloud model only when the admin asks about them. Terminals at home read that sentence out; the admin can turn this off in the settings."
+            "The content of a message (title, details, link, time) is stored on the operator's server: recovered ones for {service_recovered_days} days, and ones never reported as recovered until {service_silent_days} days pass without news. The sentence haro tells the admin (which service, and the title) is stored with the conversation and is sent to the cloud model along with later conversation; the details are sent to the cloud model only when the admin asks about them. For serious ones, terminals at home read that sentence out; the admin can turn this off in the settings."
           ]
         },
         {
