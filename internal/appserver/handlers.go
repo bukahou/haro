@@ -20,6 +20,7 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/memoryimport"
 	"github.com/bukahou/haro/internal/money"
+	"github.com/bukahou/haro/internal/outgoingmail"
 	"github.com/bukahou/haro/internal/outreach"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
@@ -176,10 +177,13 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 			ResearchConditionMaxChars: new(research.MaxConditionRunes), ConnectorsMax: new(connectors.MaxPerPerson),
 			TodoTitleMaxChars: todos.MaxTitleRunes, TodoNotesMaxChars: todos.MaxNotesRunes,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
-		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{
+		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{Mail: new(s.opts.Mail != nil),
 			Connectors: s.opts.Connectors != nil || s.closed(appapi.UnavailableFeatureConnectors)}, Todos: s.todoSettings(ctx)}
 	if s.opts.Watches != nil {
 		config.Limits.WatchesMax, config.Limits.WatchMaxDays = new(watches.MaxPerPerson), new(watches.MaxDays)
+	}
+	if s.opts.Mail != nil {
+		config.Limits.MailDailyMax = new(outgoingmail.DailyLimit)
 	}
 	if s.opts.MemoryImports != nil {
 		config.Limits.MemoryImportMaxChars, config.Limits.MemoryImportKeepDays = new(maxMessageRunes), new(int(memoryimport.KeepFor/(24*time.Hour)))

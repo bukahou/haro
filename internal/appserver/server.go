@@ -129,6 +129,7 @@ type Options struct {
 	Briefings        Briefings        // 早晚的简报；nil = 没开（接口回 501，设置里没有这两份）
 	MemoryBook       MemoryBook       // 「haro 记得的」那一页；nil = 没有（那几个接口回 501）
 	KeepRemovedDays  int              // 去掉的记忆、删掉的对话几天内能找回
+	Mail             OutgoingMail     // 替主人发的邮件；nil = 没开
 	MemoryImports    MemoryImports    // 搬过来；nil = 没有（那几个接口回 501，client-config 没有它的上限）
 	Backstory        Backstory        // 背景记录池；nil = 没有（那几个接口回 501）
 	Watches          Watches          // 盯着的；nil = 没开（那几个接口回 501，client-config 没有它的上限）

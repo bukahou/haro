@@ -20,6 +20,7 @@ import (
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/memorybook"
 	"github.com/bukahou/haro/internal/memoryimport"
+	"github.com/bukahou/haro/internal/outgoingmail"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/tools"
@@ -104,6 +105,7 @@ type conversationAgents struct {
 	memoryMerge  *brain.Agent // 合起记忆
 	memoryImport *brain.Agent // 搬过来
 	memoryCheck  *brain.Agent // 比对搬过来的
+	mailCheck    *brain.Agent // 核对替主人写的邮件
 	// overBudget：月度上限到了以后判断主人要不要临时提高（不受额度管、按天限次数）；不能口头提高时为 nil
 	overBudget *brain.Agent
 	// breaker：前台和接手的模型共用的「连不上」熔断；刚恢复时由它告诉模型断过多久（每轮的情况说明）
@@ -208,7 +210,7 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 		values map[string]any
 		into   **brain.Agent
 	}{{agents.Backstory, usedLive, backstory.PromptValues(), &built.backstory}, {agents.MemorySort, usedLive, memorybook.SortPromptValues(), &built.memorySort},
-		{agents.MemoryCombine, usedLive, memorybook.CombinePromptValues(), &built.memoryMerge},
+		{agents.MailCheck, usedForCheck, outgoingmail.ProofPromptValues(), &built.mailCheck}, {agents.MemoryCombine, usedLive, memorybook.CombinePromptValues(), &built.memoryMerge},
 		{agents.MemoryImport, usedForImport, memoryimport.DraftPromptValues(), &built.memoryImport}, {agents.MemoryCompare, usedForImport, memoryimport.ComparePromptValues(), &built.memoryCheck}} {
 		definition := a.catalog[kind.name]
 		model, _, err := a.meteredAs(definition, kind.use)
@@ -442,11 +444,15 @@ const (
 	usedTyped                        // 打字：屏幕上看得到它在想、随时能停，等得久一些
 	usedInBackground                 // 后台调查（见 meteredForResearch）
 	usedForWeb                       // 只为了联网搜一次、读一页（见 modelSearcher）：时限由代理的 timeout 管
+	usedForCheck                     // 核对写好的邮件：主人在等，多等几秒比没核对过好；一共多久由它自己限（outgoingmail）
 	usedForImport                    // 搬过来：一次写几千 token，主人看得到进度、能取消，不用抢那几秒
 )
 
 // importFirstToken 是搬过来时等它开始响应的上限：聊天的 4 秒是怕主人干等，这里慢一点也比没整理成好。定值
 const importFirstToken = 30 * time.Second
+
+// checkFirstToken 是核对邮件时等它开始响应的上限：限流、过载时留得出时间再试一次。定值
+const checkFirstToken = 8 * time.Second
 
 // meteredAs 是 metered、meteredForResearch 和打字用的前台共用的部分。
 func (a agentAssembly) meteredAs(definition agents.Definition, use modelUse) (brain.ChatModel, string, error) {
@@ -501,6 +507,9 @@ func (a agentAssembly) meteredAs(definition agents.Definition, use modelUse) (br
 	}
 	if use == usedForWeb { // 照抄搜到的内容，不用使劲想；每次的开头都不一样，不值得写缓存一小时
 		spec.web, spec.effort, spec.cacheTTL, spec.firstTokenTimeout, spec.requestTimeout = ownWeb, "low", "", 0, 0
+	}
+	if use == usedForCheck {
+		spec.firstTokenTimeout, spec.retries = max(spec.firstTokenTimeout, checkFirstToken), 1
 	}
 	if use == usedForImport {
 		spec.firstTokenTimeout, spec.requestTimeout, spec.retries = importFirstToken, max(s.RequestTimeout, s.CloudLLMRequestTimeout), researchRetries

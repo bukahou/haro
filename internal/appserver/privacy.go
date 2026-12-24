@@ -18,6 +18,7 @@ import (
 	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memoryimport"
+	"github.com/bukahou/haro/internal/outgoingmail"
 	"github.com/bukahou/haro/internal/sqliteschema"
 	"github.com/bukahou/haro/internal/watches"
 )
@@ -64,7 +65,9 @@ type PrivacyFacts struct {
 	KeepRemoved time.Duration
 	// PurgesTodos：删掉的要办的事也留 KeepRemoved 再彻底删；false = 只是收起来
 	PurgesTodos bool
-	Recipients  []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
+	// SendsMail：开着替主人发邮件（接入谷歌邮箱时多申请发信）
+	SendsMail  bool
+	Recipients []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
 }
 
 // PrivacyRecipient 是一个收到数据的外部服务。
@@ -87,6 +90,7 @@ type privacyText struct {
 	ConnectorPreset string            `json:"connector_preset"` // {name}、{scopes}
 	Recipients      map[string]string `json:"recipients"`       // 用途 → 一段说明（{hosts}）
 	RecipientsNone  string            `json:"recipients_none"`
+	MailSending     string            `json:"mail_sending"` // 开着替主人发邮件时，接在各个常用服务后面
 	TodosKept       string            `json:"todos_kept"`   // {removed_todos}：删掉的要办的事只是收起来
 	TodosPurged     string            `json:"todos_purged"` // {removed_todos}：也留几天再彻底删
 	Contact         string            `json:"contact"`      // {email}
@@ -135,7 +139,7 @@ func loadPrivacy(appTexts *texts) (*privacyPolicy, error) {
 			return nil, fmt.Errorf("隐私政策：%s 的节和 %s 不一样", code, appTexts.Default)
 		}
 		for name, value := range map[string]string{"title": text.Title, "updated_label": text.UpdatedLabel, "intro": text.Intro, "connector_preset": text.ConnectorPreset,
-			"recipients_none": text.RecipientsNone, "todos_kept": text.TodosKept, "todos_purged": text.TodosPurged, "contact": text.Contact, "contact_missing": text.ContactMissing} {
+			"recipients_none": text.RecipientsNone, "mail_sending": text.MailSending, "todos_kept": text.TodosKept, "todos_purged": text.TodosPurged, "contact": text.Contact, "contact_missing": text.ContactMissing} {
 			if strings.TrimSpace(value) == "" {
 				return nil, fmt.Errorf("隐私政策：%s 缺 %s", code, name)
 			}
@@ -190,11 +194,15 @@ func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *te
 		}
 		switch section.Key {
 		case privacyConnectors:
+			scopes := connectors.SendingScopes(facts.SendsMail)
 			for _, preset := range connectors.Presets {
 				paragraphs = append(paragraphs, fill(text.ConnectorPreset, map[string]string{
 					"name":   appTexts.say(language, "connector."+preset.Key+".name", nil),
-					"scopes": strings.Join(preset.Scopes, ", "),
+					"scopes": strings.Join(scopes[preset.Key], ", "),
 				}))
+			}
+			if facts.SendsMail {
+				paragraphs = append(paragraphs, fill(text.MailSending, map[string]string{"unsent_days": daysText(outgoingmail.KeepUnsent)}))
 			}
 		case privacyThirdParties:
 			for _, recipient := range facts.Recipients {

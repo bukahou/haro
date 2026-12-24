@@ -16,7 +16,7 @@ import { seqOfAnchor } from "@/components/outreach/target";
 import { MenuButton } from "@/components/shell/MenuButton";
 import { Banner, Button, Spinner, Tag } from "@/components/ui";
 import { useChanges } from "@/stores/changes";
-import { useChat } from "@/stores/chat";
+import { hasWaitingMail, useChat } from "@/stores/chat";
 import { useConversations } from "@/stores/conversations";
 import { canRevise, dailyRetry, revisionOf } from "@/stores/liveTurn";
 import { knownTier } from "@/stores/tiers";
@@ -99,12 +99,12 @@ const lastSeqOf = (turns: Turn[] | undefined) => turns?.at(-1)?.seq ?? 0;
 const hasOutreach = (turns: Turn[], is: (outreach: Outreach) => boolean) => turns.some((turn) => turn.reply.some((block) => !!block.outreach && is(block.outreach)));
 
 // lookForNew 补上别处新说的几轮。前面几轮里要紧的提醒也会变，这时连它们一起重新读：正等着主人应的（过一会儿说第二遍、标成没确认）；
-// 还没人应、又有了新的一轮的（他在家里说话了，多半就应过了）。今天的简报隔得久一点看一次
+// 还没人应、又有了新的一轮的（他在家里说话了，多半就应过了）。等着点发送的邮件也是（在手机上点了、haro 改了）。今天的简报隔得久一点看一次
 async function lookForNew(conversationId: string) {
   const { catchUp, reread } = useChat.getState();
   const held = () => useChat.getState().threads[conversationId]?.turns;
   const before = held() ?? [];
-  const waiting = hasOutreach(before, (outreach) => outreach.answer === "waiting");
+  const waiting = hasOutreach(before, (outreach) => outreach.answer === "waiting") || hasWaitingMail(before);
   if (waiting || (Date.now() - rereadAt >= briefingEveryMillis && hasOutreach(before, (outreach) => !!outreach.target?.briefing_edition))) {
     rereadAt = Date.now();
     return reread(conversationId);

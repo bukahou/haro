@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-// 谷歌邮箱：经它的 MCP 服务（主人接的连接器），只用搜信（search_threads）、读信（get_thread，按会话读）。搜索语句的写法、回答的样子都只在这里。
+// 谷歌邮箱：经它的 MCP 服务（主人接的连接器），看信只用搜信（search_threads）、读信（get_thread，按会话读），发信见 gmail_send.go。搜索语句的写法、回答的样子都只在这里。
 
 // Caller 用这个人接的谷歌邮箱调一个工具，返回服务给的全文（组装时接 connectors.Service.ReadUnattended，把它的错误换成这里的几种）。
 type Caller func(ctx context.Context, person, tool string, arguments map[string]any) (string, error)
@@ -61,6 +61,8 @@ func (c Conditions) gmailQuery(since time.Time) string {
 type gmailMessage struct {
 	ID        string    `json:"id"`
 	Sender    string    `json:"sender"` // 只有地址；显示的名字在 Names 里
+	To        []string  `json:"toRecipients"`
+	Cc        []string  `json:"ccRecipients"`
 	Subject   string    `json:"subject"`
 	Snippet   string    `json:"snippet"`
 	Date      gmailDate `json:"date"`

@@ -175,9 +175,9 @@ func (s *Session) pumpStreamEvents(stream RecognizerStream) {
 			s.mu.Lock()
 			s.awake = e.Awake
 			if !e.Awake {
-				s.speech = nil     // 识别流睡着时丢掉说到一半的那句，不会再有「说完」
-				s.lastSpeaker = "" // 对话窗口结束：下次醒来重新认人
-				clear(s.asked)     // 睡过一次：问过的事要先再说一遍是哪一件，主人才能确认
+				s.speech = nil                    // 识别流睡着时丢掉说到一半的那句，不会再有「说完」
+				s.lastSpeaker, s.unsure = "", nil // 对话窗口结束：下次醒来重新认人
+				clear(s.asked)                    // 睡过一次：问过的事要先再说一遍是哪一件，主人才能确认
 				s.visitor, s.visitorVoice = nil, ""
 				s.startAnnouncementLocked()
 			}
@@ -209,7 +209,7 @@ func (s *Session) pumpStreamEvents(stream RecognizerStream) {
 			if job := s.takeJob(e.ItemID); job != nil {
 				job.text = strings.TrimSpace(e.Transcript)
 				job.speaker, job.speakerChecked = e.Speaker, e.SpeakerChecked
-				job.speakerCheckFailed = e.SpeakerCheckFailed
+				job.speakerCheckFailed, job.speakerSure = e.SpeakerCheckFailed, e.SpeakerSure
 				job.language, job.wake, job.bargeIn = e.Language, e.Wake, e.BargeIn
 				job.audio = time.Duration(e.AudioMs) * time.Millisecond
 				s.logger.Info("阶段耗时", "stage", "brain.recognize", "elapsed", since(job.started))

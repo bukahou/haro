@@ -1,9 +1,9 @@
 "use client";
 
 // 「我的」：概览（后端一次算好：账号、等你处理、找你的和要办的各几件、这个月的花费、终端、记录、调查、管理员的待处理）+ 各页的入口
-// （要办的、盯着的、连接器服务端开了才有）。
+// （要办的、盯着的、连接器、发过的邮件服务端开了才有）。
 // 宽屏时设置和管理员也在侧栏左下角的菜单里；手机上没有那个菜单，所以这里也列着。
-import { BellRing, Eye, FlaskConical, History, Home, Inbox, KeyRound, MonitorSmartphone, Plug, Settings, Sparkles, Users } from "lucide-react";
+import { BellRing, Eye, FlaskConical, History, Home, Inbox, KeyRound, MailCheck, MonitorSmartphone, Plug, Settings, Sparkles, Users } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 
@@ -22,10 +22,12 @@ export default function MePage() {
   const t = useTranslations("me");
   const { data, error, loading } = useApi(loadOverview, { live: true });
   const connectors = useClientConfig((state) => state.config?.features.connectors ?? false);
+  const mails = useClientConfig((state) => state.config?.features.mail ?? false);
   const watching = useClientConfig((state) => state.config?.limits.watches_max !== undefined);
   const to = useTranslations("outreach");
   const tw = useTranslations("watches");
   const tm = useTranslations("memory");
+  const tmail = useTranslations("mails");
   const outreach = outreachCounts(data);
   const unavailable = data?.unavailable ?? []; // 服务端还没升级时没有这一项
   return (
@@ -90,6 +92,7 @@ export default function MePage() {
           <Group>
             <ListRow href="/me/memory" icon={Sparkles} title={t("menu.memory")} sub={data.memory.unseen ? tm("entryUnseen", { count: data.memory.unseen }) : tm("entry")} />
             <ListRow href="/me/changes" icon={History} title={t("menu.changes")} sub={t("overview.changes")} />
+            {mails && <ListRow href="/me/mails" icon={MailCheck} title={t("menu.mails")} sub={tmail("entry")} />}
             <ListRow href="/me/research" icon={FlaskConical} title={t("menu.research")} sub={unavailable.includes("research") ? t("unavailable.row") : t("overview.research", { count: data.research.running })} />
           </Group>
           <SecTitle>{t("aboutHome")}</SecTitle>

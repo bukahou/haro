@@ -294,6 +294,8 @@ type ChatMessage struct {
 	ReceiptAgain bool `json:"receipt_again,omitempty"`
 	// MemoryPage：tool：这次调用出了记忆页的入口（一张卡片）。不交给模型；旧版程序不认得，重写历史时会丢掉
 	MemoryPage bool `json:"memory_page,omitempty"`
+	// Mail：tool：这次调用起草、改了一封邮件（一张卡片）。不交给模型；旧版程序不认得，重写历史时会丢掉
+	Mail *MailRef `json:"mail,omitempty"`
 	// Changed：tool：这次调用改过东西（不是只读的工具，做成了；没等到结果的也算）。办过事的一轮不能当成没办过重新回答
 	Changed bool `json:"changed,omitempty"`
 	// OwnerOnly：这一条只能跟本人说：没认出是本人的那一轮换成一句不说是什么的（withoutOwnerOnly）。旧版程序不认得，重写历史时会丢掉
@@ -343,9 +345,11 @@ type ToolSpec struct {
 	Parameters  json.RawMessage // 参数的 JSON Schema
 	// CheckArguments 核对参数对不对（问主人之前就核对）；nil = 按 Parameters。Parameters 换过写法、比原来的松时（连接器的）才要给
 	CheckArguments       func(arguments map[string]any) error
-	RequiresConfirmation bool           // 会删除或修改数据（MCP destructiveHint）：执行前要用户口头确认
-	ReadOnly             bool           // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
-	Outside              OutsideContent // 结果会不会带回别人写的内容
+	RequiresConfirmation bool // 会删除或修改数据（MCP destructiveHint）：执行前要用户口头确认
+	// ConfirmInApp：要确认时只能由主人自己在 App 的卡片上点，家里口头同意不算（交给外部服务的、提高月上限）
+	ConfirmInApp bool
+	ReadOnly     bool           // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
+	Outside      OutsideContent // 结果会不会带回别人写的内容
 	// MayRequireConfirmation：有时要先问主人（能找回的删除、取消）：要不要问由工具在动手之前判断（AllowRemoval），要问时交回
 	// *ConfirmationNeeded。和 RequiresConfirmation（每次都问，工具不用自己说）只会有一个
 	MayRequireConfirmation bool

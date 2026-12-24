@@ -30,6 +30,7 @@ const (
 	dataLedgerCare    = "ledgercare"    // 记账的提醒说过哪几件（internal/ledgercare）
 	dataVoiceprints   = "voiceprints"   // 别的账号本人的声纹（haro-asr 的声纹目录）
 	dataConnectors    = "connectors"    // 连接器和授权（internal/connectors）
+	dataMail          = "outgoing_mail" // 起草的、发过的邮件（internal/outgoingmail）
 	dataPersona       = "persona"       // 账号上次选的性格（internal/persona 的文件）
 )
 

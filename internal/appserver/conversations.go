@@ -371,6 +371,11 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 				card := s.memoryCard(ctx, w.person)
 				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeMemory, Memory: &card})
 			}
+			if message.Mail != nil && w.blocks.has(blockMail) {
+				if card := s.mailCard(ctx, w.person, *message.Mail); card != nil {
+					blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeMail, Mail: card})
+				}
+			}
 			for _, ref := range message.Changes {
 				if !w.blocks.shows(ref) {
 					continue
@@ -635,6 +640,9 @@ func (s *Server) streamEvents(w http.ResponseWriter, ctx context.Context, events
 			if event.Type == chat.EventCard && event.Card.Kind == brain.CardMemory && !writer.blocks.has(blockMemory) {
 				continue
 			}
+			if event.Type == chat.EventCard && event.Card.Kind == brain.CardMail && !writer.blocks.has(blockMail) {
+				continue
+			}
 			if event.Type == chat.EventSources && !writer.blocks.has(blockSources) {
 				continue
 			}
@@ -705,6 +713,10 @@ func (w eventWriter) event(ctx context.Context, event chat.Event) appapi.ChatEve
 		if event.Card.Kind == brain.CardMemory {
 			card := s.memoryCard(ctx, w.person)
 			out.Type, out.Memory = appapi.ChatEventTypeMemory, &card
+			break
+		}
+		if event.Card.Kind == brain.CardMail {
+			out.Type, out.Mail = appapi.ChatEventTypeMail, s.mailCard(ctx, w.person, event.Card.Mail)
 			break
 		}
 		if event.Card.Kind == brain.CardChange {

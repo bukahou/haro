@@ -45,6 +45,14 @@ type ASRSettings struct {
 	// 唤醒词只有 1 秒多，声纹算不稳（真机：同一人同一位置，整句 0.73、唤醒词 0.25–0.38）：唤醒用低一些的门槛。
 	// 过了就算认出是谁：这次醒着的话（追问、打断、确认）都算他，不再每句比对（短句、打断句的分数天生偏低）
 	WakeSpeakerThreshold float64 `env:"HARO_WAKE_SPEAKER_THRESHOLD" envDefault:"0.2"`
+	// 确认危险的操作（删除、取消……）时要更像：这次醒着期间有一句到过 HARO_SURE_SPEAKER_THRESHOLD，或者唤醒词以外的有一句到过
+	// HARO_SURE_SPEAKER_MARGIN_FLOOR、又比第二像的人高 HARO_SURE_SPEAKER_MARGIN 以上（只登记了一个人时没有第二，只看前一个）；
+	// 不够就请他再说一次、再不够请他在 App 里点。平时说话不看这几个。
+	// 来历：0.5 是一句话认出是谁的门槛（同一个人整句约 0.73）；0.15 没有真机的数，先取同一个人和旁人平常差距（约 0.3）的一半；0.35 也没有真机的数，
+	// 先取唤醒的门槛 0.2 和 0.5 的中间：没登记的人、电视的 0.2 上下不能只靠差距就过。真机再调。MARGIN 设 0 = 不看差距
+	SureSpeakerThreshold float64 `env:"HARO_SURE_SPEAKER_THRESHOLD" envDefault:"0.5"`
+	SureSpeakerMargin    float64 `env:"HARO_SURE_SPEAKER_MARGIN" envDefault:"0.15"`
+	SureSpeakerFloor     float64 `env:"HARO_SURE_SPEAKER_MARGIN_FLOOR" envDefault:"0.35"`
 	// 登记声纹时几句两两比，相似度低于这个值的那一句要重读：都够了才存，原来的声纹不动。0 = 不核对
 	// （来历：真机上同一个人的短句常在 0.5 上下，按 0.6 会把好的也退回；先取 0.4，按真机的分数再调）
 	EnrollmentMinSimilarity float64 `env:"HARO_ENROLLMENT_MIN_SIMILARITY" envDefault:"0.4"`
@@ -69,7 +77,8 @@ func (s ASRSettings) validate() error {
 		return fmt.Errorf("设了 HARO_SPEAKER_MODEL 就要设 HARO_VOICEPRINTS_DIR（登记的声纹放在哪）")
 	}
 	for name, threshold := range map[string]float64{"HARO_KWS_THRESHOLD": s.KWSThreshold, "HARO_SPEAKER_THRESHOLD": s.SpeakerThreshold,
-		"HARO_WAKE_SPEAKER_THRESHOLD": s.WakeSpeakerThreshold, "HARO_ENROLLMENT_MIN_SIMILARITY": s.EnrollmentMinSimilarity} {
+		"HARO_WAKE_SPEAKER_THRESHOLD": s.WakeSpeakerThreshold, "HARO_SURE_SPEAKER_THRESHOLD": s.SureSpeakerThreshold, "HARO_SURE_SPEAKER_MARGIN": s.SureSpeakerMargin,
+		"HARO_SURE_SPEAKER_MARGIN_FLOOR": s.SureSpeakerFloor, "HARO_ENROLLMENT_MIN_SIMILARITY": s.EnrollmentMinSimilarity} {
 		if threshold < 0 || threshold > 1 {
 			return fmt.Errorf("%s 要在 0–1 之间，现在是 %v", name, threshold)
 		}

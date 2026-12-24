@@ -21,7 +21,7 @@
           "paragraphs": [
             "终端的麦克风开着时，声音会传到运营者的服务器，由服务器上的语音识别判断有没有人喊唤醒词。被叫醒以后说的话才转成文字、交给 haro 回答；声音本身不保存。",
             "语音识别和语音合成都在运营者自己的机器上运行，声音不交给外部服务。",
-            "登记声纹时，你按提示读几句话；haro 只保存从录音算出的声纹特征（一组数字），录音本身不保存。登记过声纹以后，haro 在被叫醒时用它认出是谁：认不出的人叫不醒它。声纹只在叫醒时认一次，这次醒着的时候旁人接着说的话，也会算在叫醒它的人名下，存进他的对话。"
+            "登记声纹时，你按提示读几句话；haro 只保存从录音算出的声纹特征（一组数字），录音本身不保存。登记过声纹以后，haro 在被叫醒时用它认出是谁：认不出的人叫不醒它。是谁在叫醒时认定，这次醒着的时候旁人接着说的话，也会算在叫醒它的人名下，存进他的对话。醒着以后的每句话还会和登记的声纹比一比，直到有一句确实像叫醒它的人：确认删除、取消这类操作时才用，比完就丢，不保存。"
           ]
         },
         {
@@ -130,6 +130,7 @@
         "network": "网络服务（{hosts}）：App 和网页的流量经过它转到运营者的服务器，它能看到经过的内容。"
       },
       "recipients_none": "按运营者现在的设置，haro 不把数据交给外部服务。",
+      "mail_sending": "haro 可以替你起草邮件。只有你在 App 或网页里看过收件人、标题、全文，点了发送才会发出去，每次都要点。申请「发信」这一项只为了这个，用它读不了、删不了、改不了你的信。起草的内容由云端模型写；每写好一版（你自己改了标题、正文的也算），再由云端模型核对一遍有没有你没说过的事、没填的空、写错的日期，交给它的是这一版和那条对话里你们说的话。起草、改收件人的时候，haro 会在你的邮箱里查一下以前有没有给那个地址发过信，好标出第一次发的地址。点过发送的邮件（收件人、标题、正文、时间）在 haro 里留一份，你可以查看、删除，删了不影响邮箱里的；起草时的内容也留在那条对话的记录里，跟着那条对话一起删除。没发出去的草稿，过期或者你说不要以后再留 {unsent_days} 天，之后删除。",
       "todos_kept": "删掉的要办的事只是收起来，现在不会彻底删除。",
       "todos_purged": "删掉的要办的事也一样：留 {removed_keep_days} 天，之后彻底删除。",
       "contact": "如需查询、更正或删除你的数据，或对本政策有疑问，请发邮件至 {email}。",
@@ -155,7 +156,7 @@
           "paragraphs": [
             "端末のマイクがオンのとき、音声は運営者のサーバーに送られ、サーバー上の音声認識がウェイクワードで呼ばれたかどうかを判定します。呼ばれた後の発話だけが文字に変換され、haro が応答します。音声そのものは保存しません。",
             "音声認識と音声合成は運営者自身のマシンで動いており、音声を外部サービスに渡すことはありません。",
-            "声紋を登録するときは、案内に従っていくつかの文を読み上げます。haro が保存するのは録音から計算した声紋の特徴（数値の並び）だけで、録音そのものは保存しません。声紋を登録すると、haro は呼ばれたときに誰かを識別し、識別できない人が呼んでも起きません。声紋で確かめるのは呼ばれたときの一度だけなので、起きている間にほかの人が続けて話した内容も、呼んだ人のものとして、その人の会話に保存されます。"
+            "声紋を登録するときは、案内に従っていくつかの文を読み上げます。haro が保存するのは録音から計算した声紋の特徴（数値の並び）だけで、録音そのものは保存しません。声紋を登録すると、haro は呼ばれたときに誰かを識別し、識別できない人が呼んでも起きません。誰なのかは呼ばれたときに決めるので、起きている間にほかの人が続けて話した内容も、呼んだ人のものとして、その人の会話に保存されます。起きている間の発話は、呼んだ人の声だとはっきり分かるまで、登録済みの声紋とも比べます。削除や取り消しなどの確認にだけ使い、比べたあとは保存しません。"
           ]
         },
         {
@@ -264,6 +265,7 @@
         "network": "ネットワークサービス（{hosts}）：アプリとウェブ版の通信はここを経由して運営者のサーバーに届きます。通過する内容を見ることができます。"
       },
       "recipients_none": "運営者の現在の設定では、haro はデータを外部サービスに渡しません。",
+      "mail_sending": "haro はメールの下書きを代わりに書けます。送信されるのは、アプリやウェブ版で宛先・件名・本文を確かめて送信を押したときだけで、毎回押す必要があります。「送信」の許可はこのためだけに使い、この許可でメールを読んだり、削除・変更したりはできません。下書きはクラウドのモデルが書きます。一つの版ができるたびに（件名や本文をあなたが直したときも含みます）、言っていない内容、埋めていない箇所、日付の誤りがないかを、もう一度クラウドのモデルで確かめます。その際に渡すのは、その版と、その会話でのやり取りです。下書きを作るときや宛先を変えるときは、そのアドレスに以前送ったことがあるかをあなたのメールの中で調べ、初めて送るアドレスに印を付けます。送信を押したメール（宛先、件名、本文、日時）は haro にも残り、確認・削除できます。削除してもメールサービス側のメールはそのままです。下書きを作ったときの内容はその会話の記録にも残り、会話と一緒に削除されます。送信しなかった下書きは、期限切れや取りやめのあと {unsent_days} 日間残し、その後削除します。",
       "todos_kept": "削除した「やること」は表示から外れるだけで、今のところ完全には削除されません。",
       "todos_purged": "削除した「やること」も同じく {removed_keep_days} 日後に完全に削除します。",
       "contact": "データの確認・訂正・削除のご依頼や、このポリシーについてのご質問は {email} までメールでご連絡ください。",
@@ -289,7 +291,7 @@
           "paragraphs": [
             "While a terminal's microphone is on, audio is sent to the operator's server, where speech recognition listens for the wake word. Only what you say after waking haro is transcribed and answered. Audio itself is never stored.",
             "Speech recognition and speech synthesis run on the operator's own machines; audio is never sent to outside services.",
-            "To enroll a voiceprint you read a few sentences aloud. haro keeps only the voiceprint features computed from the recording (a list of numbers), not the recording itself. Once enrolled, haro uses it to recognize who is waking it: people it does not recognize cannot wake it. The voiceprint is checked only once, at waking, so what other people say while haro is still awake is treated as said by the person who woke it and is kept in that person's conversation."
+            "To enroll a voiceprint you read a few sentences aloud. haro keeps only the voiceprint features computed from the recording (a list of numbers), not the recording itself. Once enrolled, haro uses it to recognize who is waking it: people it does not recognize cannot wake it. Who is speaking is decided at waking, so what other people say while haro is still awake is treated as said by the person who woke it and is kept in that person's conversation. While haro is awake, each sentence is also compared with the enrolled voiceprints until one clearly matches the person who woke it; this is used only when confirming actions such as deletions, and nothing from the comparison is kept."
           ]
         },
         {
@@ -398,6 +400,7 @@
         "network": "Network service ({hosts}): traffic from the app and the web version passes through it to the operator's server, and it can see what passes through."
       },
       "recipients_none": "With the operator's current settings, haro does not send data to outside services.",
+      "mail_sending": "haro can draft mail for you. It is sent only when you have looked at the recipients, subject and full text in the app or on the web and pressed send, every time. The permission to send is used only for this; it cannot be used to read, delete or change your mail. Drafts are written by the cloud model. Each time a version is ready (including when you change the subject or text yourself), the cloud model checks it once more for things you did not say, blanks left to fill in and wrong dates; it is given that version and what you and haro said in that conversation. When drafting or when recipients change, haro looks in your mailbox to see whether you have sent mail to that address before, so that it can mark first-time addresses. haro keeps a copy of mail you pressed send on (recipients, subject, text, time); you can view and delete it, which does not affect your mailbox. What was written while drafting also stays in the record of that conversation and is deleted together with it. Drafts that were not sent are kept for {unsent_days} days after they expire or you discard them, and are then deleted.",
       "todos_kept": "To-dos you delete are only put away; for now they are not permanently deleted.",
       "todos_purged": "To-dos you delete are likewise permanently deleted after {removed_keep_days} days.",
       "contact": "To access, correct or delete your data, or with any questions about this policy, email {email}.",

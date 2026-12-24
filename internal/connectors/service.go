@@ -38,8 +38,10 @@ type Options struct {
 	Client *http.Client
 	// Reserved 是自带工具的名字：连接器的工具名不能和它们撞
 	Reserved []string
-	Logger   *slog.Logger
-	Now      func() time.Time // 测试用；nil = time.Now
+	// Sending：向常用服务多申请「替主人发」的权限（Preset.Sending）。关着时和以前一样只读：对方的后台还没登记这个权限时，带着它去接入会被拦下来
+	Sending bool
+	Logger  *slog.Logger
+	Now     func() time.Time // 测试用；nil = time.Now
 }
 
 // Service 是连接器的门面：接口（appserver）、大脑（brain.ConnectorTools）、删账号都经它。
@@ -53,6 +55,7 @@ type Service struct {
 	presetClient *http.Client
 	publicClient *http.Client
 	reserved     map[string]bool
+	sendingOn    bool
 	logger       *slog.Logger
 	now          func() time.Time
 	live         *livePool
@@ -81,7 +84,7 @@ func Open(ctx context.Context, opts Options) (*Service, error) {
 	service := &Service{store: store, sealer: sealer, credentials: map[string]Credentials{}, callbackURL: opts.CallbackURL,
 		clientURI: opts.ClientURI, presetClient: opts.Client, publicClient: limitResponses(publicnet.NewClient()), reserved: map[string]bool{},
 		logger: opts.Logger, now: opts.Now, live: newLivePool(), offered: map[string][]offeredTool{}, changes: map[string]int{},
-		notAccepted: map[string]bool{}}
+		notAccepted: map[string]bool{}, sendingOn: opts.Sending}
 	if strings.HasPrefix(opts.ClientMetadataURL, "https://") {
 		service.metadataURL = opts.ClientMetadataURL
 	}
@@ -279,7 +282,7 @@ func (s *Service) findAuthorization(ctx context.Context, connector Connector, pr
 		if err != nil {
 			return authorization{}, err
 		}
-		auth := fromMetadata(metadata, preset.URL, preset.Scopes)
+		auth := fromMetadata(metadata, preset.URL, preset.scopes(s.sendingOn))
 		auth.Params, auth.Registration, auth.ClientID = preset.AuthParams, registrationPreset, s.credentials[preset.Key].ClientID
 		auth.AuthStyle = clientAuthStyle(metadata.TokenEndpointAuthMethodsSupported)
 		return auth, nil

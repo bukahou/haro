@@ -509,7 +509,7 @@ const (
 
 // warnText 是用到提醒比例时说的话。
 func warnText(spent, limit money.Amount) string {
-	return fmt.Sprintf("这个月的费用（大模型和搜索）已经用到约 %s（上限 %s，%.0f%%）。超过上限后暂停回答（主人可以口头临时提高上限）。",
+	return fmt.Sprintf("这个月的费用（大模型和搜索）已经用到约 %s（上限 %s，%.0f%%）。超过上限后暂停回答（主人说要临时提高的话，还要他自己在 App 里点一下，口头同意不算）。",
 		spent, limit, spent.Value()/limit.Value()*100)
 }
 

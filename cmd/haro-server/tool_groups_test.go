@@ -41,7 +41,10 @@ func TestToolGroupsSelectBuiltins(t *testing.T) {
 	if noBooks := offeredToolNames(toolingWith(t, func(s *config.ServerSettings) { s.ExpensesDB = "" })); slices.Contains(noBooks, "add_expense") {
 		t.Errorf("没设记账的库时不该有语音记账：%v", noBooks)
 	}
-	if kit := toolingWith(t, func(s *config.ServerSettings) { s.ToolGroups = []string{config.ToolGroupsNone} }); kit.toolbox != nil {
+	// 起草邮件不归 HARO_TOOLS 管，跟着连接器的开关
+	if kit := toolingWith(t, func(s *config.ServerSettings) {
+		s.ToolGroups, s.ConnectorGmailSend = []string{config.ToolGroupsNone}, false
+	}); kit.toolbox != nil {
 		t.Errorf("none = 一个工具都没有：%v", offeredToolNames(kit))
 	}
 }

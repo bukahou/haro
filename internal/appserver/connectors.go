@@ -29,6 +29,7 @@ const (
 type Connectors interface {
 	List(ctx context.Context, person string) ([]connectors.Connector, error)
 	Presets(ctx context.Context, person string) ([]connectors.PresetState, error)
+	NeedsSendAccess(connector connectors.Connector) bool
 	Add(ctx context.Context, person string, input connectors.AddInput) (connectors.Connector, string, error)
 	Authorize(ctx context.Context, person, id string, client connectors.Client) (string, error)
 	SetTools(ctx context.Context, person, id string, changes map[string]bool) (connectors.Connector, error)
@@ -93,6 +94,9 @@ func (s *Server) connectorOf(ctx context.Context, connector connectors.Connector
 	if connector.Status != connectors.StatusConnected {
 		out.StatusNote = new(s.texts.say(language, "connector.status."+string(connector.Status), nil))
 	}
+	if s.needsSendAccess(connector) {
+		out.SendNote = new(s.texts.say(language, "connector.send_note", nil))
+	}
 	if connector.Unlisted > 0 {
 		out.ToolsNote = new(s.texts.say(language, "connector.tools_unlisted", map[string]string{"count": strconv.Itoa(len(connector.Tools))}))
 	}
@@ -122,6 +126,15 @@ func (s *Server) connectorOf(ctx context.Context, connector connectors.Connector
 	return out
 }
 
+// presetDescription 是一个常用服务能做什么；开了替主人发邮件的，写明能发、点了才发。
+func (s *Server) presetDescription(language string, preset connectors.Preset) string {
+	key := "connector." + preset.Key + ".description"
+	if preset.Sending != nil && s.opts.Mail != nil {
+		key += "_sending"
+	}
+	return s.texts.say(language, key, nil)
+}
+
 // ListConnectors 实现 appapi.StrictServerInterface。
 func (s *Server) ListConnectors(ctx context.Context, _ appapi.ListConnectorsRequestObject) (appapi.ListConnectorsResponseObject, error) {
 	person, denied := s.connectorsFor(ctx)
@@ -144,7 +157,7 @@ func (s *Server) ListConnectors(ctx context.Context, _ appapi.ListConnectorsRequ
 	language := s.languageOf(ctx)
 	for _, preset := range presets {
 		out.Presets = append(out.Presets, appapi.ConnectorPreset{Key: preset.Key, Available: preset.Available, Added: preset.Added,
-			Name: s.texts.say(language, "connector."+preset.Key+".name", nil), Description: s.texts.say(language, "connector."+preset.Key+".description", nil)})
+			Name: s.texts.say(language, "connector."+preset.Key+".name", nil), Description: s.presetDescription(language, preset.Preset)})
 	}
 	return out, nil
 }

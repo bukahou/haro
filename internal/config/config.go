@@ -304,6 +304,9 @@ type ServerSettings struct {
 	// 常用服务「谷歌邮箱」要事先在谷歌登记的 OAuth 客户端（两个都设才能添加；不设 = 列表里显示还没登记）
 	ConnectorGmailClientID     string `env:"HARO_CONNECTOR_GMAIL_CLIENT_ID"`
 	ConnectorGmailClientSecret string `env:"HARO_CONNECTOR_GMAIL_CLIENT_SECRET"`
+	// 替主人发邮件（haro 只起草，主人在 App 里点了才发）：接入谷歌邮箱时多申请「发信」一项权限（gmail.send）。
+	// 要先在谷歌后台的「数据访问」里加上这一项再开：没登记就申请的，谷歌会多出警告页、或者直接拦下来，接入、重新接入都可能不成
+	ConnectorGmailSend bool `env:"HARO_CONNECTOR_GMAIL_SEND" envDefault:"false"`
 
 	// App 的接口（/api/v1/...，契约 api/openapi.yaml）：设了 HARO_APP_PUBLIC_URL 才开。登录经 haro 后端代理 akasha（OIDC，机密客户端），
 	// App 不直接调 akasha。下面的地址、凭证都跟部署有关，没有默认值；凭证只来自环境变量（K8s Secret）
@@ -1003,6 +1006,11 @@ func requireEmail(name, value string) error {
 // ConnectorsEnabled 判断开不开连接器。
 func (s ServerSettings) ConnectorsEnabled() bool { return s.ConnectorKey != "" }
 
+// SendsMail 判断替不替主人发邮件（开着连接器、登记了谷歌的客户端才有用）。
+func (s ServerSettings) SendsMail() bool {
+	return s.ConnectorsEnabled() && s.ConnectorGmailClientID != "" && s.ConnectorGmailSend
+}
+
 // ConnectorKeyBytes 是加密授权的密钥（加载时已校验：base64、正好 ConnectorKeySize 字节）。
 func (s ServerSettings) ConnectorKeyBytes() []byte {
 	key, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(s.ConnectorKey))
@@ -1015,6 +1023,9 @@ const ConnectorKeySize = 32
 // validateConnectors 检查连接器的配置：开了就要有 App 的接口、库文件、够长的密钥；客户端的编号和密钥要成对。
 func (s ServerSettings) validateConnectors() error {
 	gmail := s.ConnectorGmailClientID != "" || s.ConnectorGmailClientSecret != ""
+	if s.ConnectorGmailSend && !s.SendsMail() {
+		return fmt.Errorf("开了 HARO_CONNECTOR_GMAIL_SEND（替主人发邮件）就要设 HARO_CONNECTOR_KEY 和 HARO_CONNECTOR_GMAIL_*：发信走每个人自己接的谷歌邮箱")
+	}
 	if !s.ConnectorsEnabled() { // 库的路径是镜像里定的，没开连接器时用不着；登记了客户端却没开，多半是漏了密钥
 		if gmail {
 			return fmt.Errorf("设了 HARO_CONNECTOR_GMAIL_* 就要设 HARO_CONNECTOR_KEY（加密授权的密钥）：不然连接器没开")

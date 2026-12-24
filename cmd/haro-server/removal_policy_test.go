@@ -117,6 +117,9 @@ var unaskedChanges = map[string]string{
 	tools.AddTodoTool:          "同上",
 	tools.AddExpenseTool:       "同上",
 	tools.AddFixedCostTool:     "同上",
+	tools.DraftMailTool:        "只起草、不发；发要主人自己在 App 里看过再点，工具里没有能发的",
+	tools.ReviseMailTool:       "同上，改成新的一版，旧的一版作废",
+	tools.DiscardMailTool:      "同上；作废的是还没发出去的草稿，发过的它动不了",
 	tools.WatchForTool:         "同上；网址只能是主人给的、搜到的，邮箱只读、内容只跟本人说，花费每天有上限",
 	tools.FileReceiptTool:      "同上；只认主人自己发的图",
 	tools.RestoreMemoryTool:    "找回主人自己删掉的，不带来新的字",
@@ -130,7 +133,7 @@ var unaskedChanges = map[string]string{
 // 每个会改东西的工具都归了类：要先核对的标着，不用问的写了为什么。有一个工具两边都不在就不过。
 func TestEveryChangingToolIsClassified(t *testing.T) {
 	changing := 0
-	for _, spec := range fullTooling(t).toolbox.Specs() {
+	for _, spec := range everySpec(fullTooling(t)) {
 		why, unasked := unaskedChanges[spec.Name]
 		asks := spec.RequiresConfirmation || spec.MayRequireConfirmation
 		switch {

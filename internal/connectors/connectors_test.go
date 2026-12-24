@@ -58,8 +58,10 @@ type fakeService struct {
 	onRefused     func()            // 服务要回 401 之前（带着令牌来的）
 	onRefresh     func()            // 换刷新令牌的请求到了、还没回之前
 	garbled       string            // /garbled 回的正文
-	tools         *mcp.Server       // 服务的工具（测试里可以再加）
-	secretsSeen   []string          // 换令牌时带的客户端密钥
+	grantedScope  string            // 换令牌时写明给了哪些权限；空 = 不写
+	mux           *http.ServeMux
+	tools         *mcp.Server // 服务的工具（测试里可以再加）
+	secretsSeen   []string    // 换令牌时带的客户端密钥
 }
 
 func newFakeService(t *testing.T) *fakeService {
@@ -76,6 +78,7 @@ func newFakeService(t *testing.T) *fakeService {
 	server.AddTool(&mcp.Tool{Name: "delete_mail", InputSchema: map[string]any{"type": "object"}}, reply("删了"))
 	protocol := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
 	mux := http.NewServeMux()
+	f.mux = mux
 	f.server = httptest.NewTLSServer(mux)
 	t.Cleanup(f.server.Close)
 	base := f.server.URL
@@ -170,6 +173,9 @@ func newFakeService(t *testing.T) *fakeService {
 		f.access = "access-" + strconv.Itoa(f.issued)
 		w.Header().Set("Content-Type", "application/json")
 		answer := map[string]any{"access_token": f.access, "token_type": "Bearer", "refresh_token": f.refresh}
+		if f.grantedScope != "" {
+			answer["scope"] = f.grantedScope
+		}
 		if !f.omitExpires {
 			answer["expires_in"] = expires
 		}
@@ -194,7 +200,7 @@ func (f *fakeService) browse(t *testing.T, authorizeURL string) string {
 	}
 	query := parsed.Query()
 	if query.Get("code_challenge_method") != "S256" || query.Get("resource") != f.server.URL+"/mcp" ||
-		query.Get("redirect_uri") != testCallback || query.Get("scope") != "mail.read" {
+		query.Get("redirect_uri") != testCallback || !strings.HasPrefix(query.Get("scope"), "mail.read") {
 		t.Fatalf("授权地址：%s", authorizeURL)
 	}
 	f.mu.Lock()

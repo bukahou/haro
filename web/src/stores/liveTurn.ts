@@ -1,5 +1,7 @@
 // 正在答的一轮：是怎么来的、流回来的几块、出了什么事。数据的走法在 chat.ts。
-import type { AnswerTier, Change, ChatEvent, CitedSource, ConfirmationCard, MemoryCard, ReceiptCard, ResearchCard, SourcesKind, Turn } from "@/api/generated/model";
+import type { AnswerTier, Change, ChatEvent, CitedSource, ConfirmationCard, Mail, MemoryCard, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn } from "@/api/generated/model";
+
+import messages from "../../messages/zh.json";
 
 import { canAskDaily } from "./tiers";
 
@@ -18,6 +20,7 @@ export type LiveBlock =
   | { type: "change"; change: Change }
   | { type: "receipt"; receipt: ReceiptCard }
   | { type: "memory"; memory: MemoryCard }
+  | { type: "mail"; mail: Mail }
   | { type: "sources"; sources: CitedSource[]; kind?: SourcesKind; label?: string };
 
 // 正在想：服务端隔几秒报一次想了多久，at 是收到的时刻，中间从它接着数
@@ -77,6 +80,14 @@ export function dailyRetry(live: LiveTurn | null): number | null {
   return live.request.kind === "regenerate" ? live.request.seq : null;
 }
 
+// supersede 把几块里同一封邮件更早的几版标成作废：haro 刚改出新的一版（mail），不等重新读记录，旧卡片马上不能点发送
+export function supersede<T extends ReplyBlock | LiveBlock>(blocks: T[], mail: Mail): T[] {
+  const older = (block: ReplyBlock | LiveBlock) => block.type === "mail" && !!block.mail && block.mail.mail_id === mail.mail_id && block.mail.version < mail.version && block.mail.state !== "superseded";
+  if (!blocks.some(older)) return blocks;
+  const closed = { state: "superseded", state_label: messages.mails.superseded, state_note: null, expires_at: null, expires_note: null, can_send: false, can_edit: false, can_discard: false, can_retry: false, can_delete: false };
+  return blocks.map((block) => (block.type === "mail" && older(block) ? { ...block, mail: { ...block.mail, ...closed } } : block));
+}
+
 // 一个事件落到这一轮的几块上（不认识的事件跳过：契约说以后会加）
 export function applyEvent(blocks: LiveBlock[], event: ChatEvent): LiveBlock[] {
   switch (event.type) {
@@ -106,6 +117,8 @@ export function applyEvent(blocks: LiveBlock[], event: ChatEvent): LiveBlock[] {
     }
     case "memory":
       return event.memory ? [...blocks, { type: "memory", memory: event.memory }] : blocks;
+    case "mail":
+      return event.mail ? [...supersede(blocks, event.mail), { type: "mail", mail: event.mail }] : blocks;
     case "sources":
       return event.sources?.length ? [...blocks.filter((block) => block.type !== "sources"), { type: "sources", sources: event.sources, kind: event.sources_kind, label: event.sources_label }] : blocks;
     default:

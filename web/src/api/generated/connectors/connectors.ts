@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.37.0
+ * OpenAPI spec version: 0.38.0
  */
 import type {
   ClientMetadataDocument,
@@ -95,7 +95,7 @@ export const authorizeConnector = (
       );
     }
   /**
- * 只改列出来的几个。不是只读的工具开了以后，每次用之前都要主人确认（App 里出确认卡片，语音里要本人的声音和口头确认）。
+ * 只改列出来的几个。不是只读的工具开了以后，每次用之前都要主人自己在 App、网页里点确认卡片（家里语音提出来的也一样，口头说「好」不算；都列在「等你处理」里）。
  * @summary 开关连接器的工具
  */
 export const setConnectorTools = (

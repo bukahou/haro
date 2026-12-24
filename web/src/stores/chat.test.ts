@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import type { ServerResponse } from "node:http";
 import { after, beforeEach, test } from "node:test";
 
-import type { Change, ConfirmationCard, ReplyBlock, Turn } from "@/api/generated/model";
+import type { Change, ConfirmationCard, Mail, ReplyBlock, Turn } from "@/api/generated/model";
 
 import { openBrowser } from "../testing/browser.ts";
+import { mailOf } from "../testing/mail.ts";
 import { outreachOf } from "../testing/outreach.ts";
 
 const browser = await openBrowser();
 const { useSession } = await import("../auth/session.ts");
 const { useChanges } = await import("./changes.ts");
 const { cardKey, mergeTurns, useChat } = await import("./chat.ts");
+const { useMails } = await import("./mails.ts");
 const { useOutreach } = await import("./outreach.ts");
 after(() => browser.close());
 
@@ -24,6 +26,7 @@ let answering = false; // 服务端说有一轮正在答
 let asked: string[] = []; // 读记录的请求带的参数
 let offline = false; // 没网：什么都读不到
 let sent: string[] = []; // 发出去的请求带的参数
+let mail: Mail | null = null; // 单独取的那封邮件
 let overviews = 0; // 概览（「等你处理」有几件）读了几次
 let onMessage: (response: ServerResponse, path: string) => void;
 
@@ -66,6 +69,7 @@ beforeEach(() => {
     }
     if (offline) return cut(response);
     if (pathname.endsWith("/me/overview")) overviews++;
+    if (pathname.startsWith("/api/v1/mails/")) return json(response, mail);
     if (!pathname.endsWith("/turns")) return json(response, []);
     asked.push(search);
     // 一页两轮，不带参数是最新的两轮
@@ -205,7 +209,7 @@ const open = (...held: Turn[]) => {
 
 test("改动的卡片：读记录、收事件流时都有，重复的事件不出两张；答完以后，前面说同一样东西的卡片也换成现在的样子", async () => {
   await open(turnOf(1, "记一条", [changeBlock("c1", "current")]));
-  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory"); // 要办的、盯着的、固定支出的卡片，出处要另外写明才给
+  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail"); // 要办的、盯着的、固定支出的卡片，出处要另外写明才给
   const before = useChanges.getState().touched;
   let duringStream: string[] = [];
   onMessage = (response) => {
@@ -217,7 +221,7 @@ test("改动的卡片：读记录、收事件流时都有，重复的事件不�
   await useChat.getState().send(conversationId, said);
   stop();
   assert.deepEqual(duringStream, ["tool", "change"]);
-  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=thinking"]); // 流里另认「正在想」
+  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail&blocks=thinking"]); // 流里另认「正在想」
   assert.ok(useChanges.getState().touched > before); // 开着的日历、账目那几页据此重新读
   assert.equal(live(), null);
   assert.deepEqual(turns().map((turn) => turn.reply[0].change?.change_id), ["c1", "c2"]);
@@ -240,6 +244,43 @@ test("说了「刚才那段别记」：前面几轮也标上；读到记录以�
   assert.equal(reads.at(-1), false);
 });
 
+test("邮件的卡片：haro 改出新的一版，还没答完旧的一张就不能点了；答完、说不要了以后，前面几轮的跟着换", async () => {
+  const card = (more: object): ReplyBlock => ({ type: "mail", mail: mailOf("m1", more) });
+  const cards = () => turns().flatMap((turn) => turn.reply.flatMap((block) => (block.mail ? [`${block.mail.version} ${block.mail.state} ${block.mail.can_send}`] : [])));
+  await open(turnOf(1, "写封信", [card({})]), turnOf(2, "别的"));
+  assert.equal(useMails.getState().known.m1.mail.version, 1);
+  const kept = turns()[1];
+  let duringStream: string[] = [];
+  const superseded = { state: "superseded", can_send: false };
+  onMessage = (response) => {
+    stored = [turnOf(1, "写封信", [card(superseded)]), turnOf(2, "别的"), turnOf(3, said, [card({ version: 2, ...superseded }), card({ version: 3 })])];
+    stream(response, [{ type: "mail", mail: mailOf("m1", { version: 2 }) }, { type: "mail", mail: mailOf("m1", { version: 3 }) }, { type: "done", status: "completed" }]);
+  };
+  const before = overviews;
+  const stop = useChat.subscribe(() => {
+    const now = live();
+    if (now?.blocks.length === 2 && turns().length === 2) duringStream = [...cards(), ...now.blocks.map((block) => (block.type === "mail" ? `${block.mail.version} ${block.mail.state} ${block.mail.can_send}` : block.type))];
+  });
+  await useChat.getState().send(conversationId, said);
+  stop();
+  assert.deepEqual(duringStream, ["1 superseded false", "2 superseded false", "3 waiting true"]);
+  assert.deepEqual(cards(), duringStream);
+  assert.equal(turns()[1], kept); // 没有这封邮件的几轮不重画
+  await new Promise((resolve) => realSetTimeout(resolve, 20));
+  assert.ok(overviews > before); // 「等你处理」多了一件
+});
+
+test("说「那封不要了」：那一轮里没有卡片，前面还等着点的那张也重新取，不在最近的一页里也取得到", async () => {
+  await open(turnOf(1, "写封信", [{ type: "mail", mail: mailOf("m2") }]), turnOf(2, "别的"));
+  onMessage = (response) => {
+    mail = mailOf("m2", { state: "discarded" });
+    stored = [turnOf(1, "写封信", [{ type: "mail", mail }]), turnOf(2, "别的"), turnOf(3, said)];
+    stream(response, [{ type: "done", status: "completed" }]);
+  };
+  await useChat.getState().send(conversationId, said);
+  assert.equal(useMails.getState().known.m2.mail.state, "discarded");
+});
+
 test("点了确认：那张卡片在往前翻出来的一页里，也重新取", async () => {
   await open(turnOf(1, "删", [cardBlock("open")]), turnOf(2, "别的"), turnOf(3, "别的"));
   await useChat.getState().loadOlder(conversationId);
@@ -251,7 +292,7 @@ test("点了确认：那张卡片在往前翻出来的一页里，也重新取",
   const before = overviews;
   await useChat.getState().decide(conversationId, "act_1", true);
   await new Promise((resolve) => realSetTimeout(resolve, 20));
-  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=thinking"], true]); // 「等你处理」少了一件
+  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail&blocks=thinking"], true]); // 「等你处理」少了一件
   assert.deepEqual(Object.keys(useChat.getState().decided).filter((key) => key.startsWith(conversationId)), [cardKey(conversationId, "act_1")]);
   assert.equal(shownCard()?.state, "confirmed");
   assert.equal(live(), null);
@@ -404,7 +445,7 @@ test("重新回答：服务端收下以后才拿掉原来的，新的慢慢出�
   stored = [newAnswer()];
   stream?.write({ type: "done", status: "completed", turn_changed: true });
   assert.deepEqual(await Promise.all([first, second]), [false, false]);
-  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=thinking"]);
+  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail&blocks=thinking"]);
   assert.deepEqual([live(), replies()], [null, ["新的"]]);
 });
 

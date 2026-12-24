@@ -45,6 +45,8 @@ type authorization struct {
 	AuthStyle     oauth2.AuthStyle  `json:"auth_style,omitempty"`
 	// IssParameter：授权服务器声明了回调会带 iss（RFC 9207）：没带或对不上就不认
 	IssParameter bool `json:"iss_parameter,omitempty"`
+	// Granted 是主人真的同意了的权限；空 = 记这一项以前接的，当时只申请了读
+	Granted []string `json:"granted,omitempty"`
 }
 
 // registration 是客户端怎么来的。

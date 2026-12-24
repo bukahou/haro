@@ -12,7 +12,7 @@ import { addConnector, authorizeConnector, listConnectors, removeConnector, setC
 import type { Connector, ConnectorCallbackResult, ConnectorPreset, ConnectorStatus } from "@/api/generated/model";
 import { fieldProblemsOf, problemMessage } from "@/api/problem";
 import { confirmDialog, showToast } from "@/components/overlay";
-import { Button, Card, Empty, Failure, Field, IconButton, Loading, Note, Page, SecTitle, Tag, Toggle, type TagTone } from "@/components/ui";
+import { Banner, Button, Card, Empty, Failure, Field, IconButton, Loading, Note, Page, SecTitle, Tag, Toggle, type TagTone } from "@/components/ui";
 import { useTimeFormat } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
 import { useClientConfig } from "@/stores/clientConfig";
@@ -93,9 +93,10 @@ function ConnectorCard({ connector, reload }: { connector: Connector; reload: ()
           }
         />
       </div>
-      {connector.status !== "connected" && (
+      {(connector.status !== "connected" || connector.send_note) && (
         <div className="mt-3">
           {connector.status_note && <Note>{connector.status_note}</Note>}
+          {connector.send_note && <Banner>{connector.send_note}</Banner>}
           <div className="mt-2">
             <Button small kind="solid" icon={RefreshCw} disabled={busy} onClick={() => void reconnect()}>
               {t("reconnect")}

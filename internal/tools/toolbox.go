@@ -38,7 +38,9 @@ type Toolbox struct {
 	schemas map[string]*toolschema.Parameters
 	// personal：说明要按人补一段的工具（例如记账工具里这个人自己加的分类），见 Personalize、SpecsFor
 	personal map[string]Personalizer
-	closers  []func() error // 关停时要断开的
+	// offered：只给一部分人的工具（见 OfferOnlyTo）
+	offered map[string]func(person string) bool
+	closers []func() error // 关停时要断开的
 }
 
 // Personalizer 给一个自带工具的说明按人补一段（接在大家共用的说明后面）；返回空串 = 不补。
@@ -55,7 +57,7 @@ type toolCaller interface {
 // NewToolbox 建进程内的工具服务（内置工具），汇总工具清单。起不来、或者工具重名，就失败。ctx 是服务端的运行期。
 func NewToolbox(ctx context.Context, logger *slog.Logger, builtins ...Builtin) (*Toolbox, error) {
 	box := &Toolbox{logger: logger, callers: map[string]toolCaller{}, confirmed: map[string]bool{}, readOnly: map[string]bool{},
-		schemas: map[string]*toolschema.Parameters{}, personal: map[string]Personalizer{}}
+		schemas: map[string]*toolschema.Parameters{}, personal: map[string]Personalizer{}, offered: map[string]func(string) bool{}}
 	builtin, err := startBuiltinServer(ctx, builtins, logger)
 	if err != nil {
 		return nil, err
@@ -137,11 +139,30 @@ func RequiresConfirmation(annotations *mcp.ToolAnnotations) bool {
 	return annotations.DestructiveHint == nil || *annotations.DestructiveHint
 }
 
-// Specs 返回全部工具（大家共用的说明）。
+// Specs 返回大家都有的工具（共用的说明）：只给一部分人的不在里面。
 func (b *Toolbox) Specs() []brain.ToolSpec {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	return slices.DeleteFunc(slices.Clone(b.specs), func(spec brain.ToolSpec) bool { return b.offered[spec.Name] != nil })
+}
+
+// AllSpecs 返回全部工具，只给一部分人的也在里面（查重名、对照文档用）。
+func (b *Toolbox) AllSpecs() []brain.ToolSpec {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
 	return slices.Clone(b.specs)
+}
+
+// OfferOnlyTo 让这个工具只给 to 说行的人（而且这一轮认出是本人）：别人那里没有它，系统提示词里也不介绍。装配时、开始服务之前调用。
+// 执行的一方照样要自己核对。没有这个工具时报错。
+func (b *Toolbox) OfferOnlyTo(tool string, to func(person string) bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, ok := b.callers[tool]; !ok {
+		return fmt.Errorf("没有叫 %s 的工具", tool)
+	}
+	b.offered[tool] = to
+	return nil
 }
 
 // Personalize 让 tool 的说明按人补一段（describe）。没有这个工具时报错。
@@ -158,10 +179,11 @@ func (b *Toolbox) Personalize(tool string, describe Personalizer) error {
 // SpecsFor 实现 brain.PersonalTools：这个人看到的工具，要按人补的说明接上他的那一段（名字、参数、要不要确认都不变）。
 // 补不出来（出错、超时）的照共用的说明给，记日志。
 func (b *Toolbox) SpecsFor(person string) []brain.ToolSpec {
-	specs := b.Specs()
+	specs := b.AllSpecs()
 	b.mu.RLock()
-	personal := maps.Clone(b.personal)
+	personal, offered := maps.Clone(b.personal), maps.Clone(b.offered)
 	b.mu.RUnlock()
+	specs = slices.DeleteFunc(specs, func(spec brain.ToolSpec) bool { to := offered[spec.Name]; return to != nil && !to(person) })
 	for i, spec := range specs {
 		describe := personal[spec.Name]
 		if describe == nil {
@@ -188,10 +210,14 @@ func (b *Toolbox) SpecsFor(person string) []brain.ToolSpec {
 func (b *Toolbox) Call(ctx context.Context, call brain.ToolCall) (string, error) {
 	b.mu.RLock()
 	caller, ok := b.callers[call.Name]
-	schema, confirmed, readOnly := b.schemas[call.Name], b.confirmed[call.Name], b.readOnly[call.Name]
+	schema, confirmed, readOnly, offered := b.schemas[call.Name], b.confirmed[call.Name], b.readOnly[call.Name], b.offered[call.Name]
 	b.mu.RUnlock()
 	if !ok {
 		return "", fmt.Errorf("没有叫 %s 的工具", call.Name)
+	}
+	if offered != nil && (!brain.VoiceVerifiedFrom(ctx) || !offered(brain.SpeakerFrom(ctx))) {
+		b.logger.Info("这个工具不给他用：不做", "tool", call.Name)
+		return "", brain.ErrOwnerOnly
 	}
 	if !readOnly && !brain.VoiceVerifiedFrom(ctx) {
 		b.logger.Info("没认出是本人：不做", "tool", call.Name)

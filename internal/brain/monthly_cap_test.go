@@ -8,6 +8,7 @@ import (
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brain/braintest"
+	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/money"
 )
 
@@ -110,27 +111,81 @@ func TestOverBudgetPromptValuesFollowAllowList(t *testing.T) {
 	}
 }
 
-// 主人要提高：先问（固定的话），下一句同意了（由模型判断，测试直接指定它调用 confirm_action）才提高，念提高后的上限。
-func TestOverBudgetRaiseNeedsConfirmation(t *testing.T) {
+// 主人在家里要提高：告诉他去 App 里点（固定的话），他说「可以」也不提高，再告诉他一遍；在 App 里点了才提高，带着他的确认。
+func TestOverBudgetRaiseIsConfirmedInTheApp(t *testing.T) {
 	model := braintest.NewModel(t, braintest.Reply{Err: capReached{}}, braintest.Reply{Err: capReached{}})
 	judge := braintest.NewModel(t, braintest.Call("raise_monthly_cap", nil),
 		braintest.Call("confirm_action", map[string]any{"action_id": "act_1"}))
 	cap := &fakeCap{}
 	k := newCapTalker(t, model, judge, cap)
-
-	if spoken := braintest.Spoken(k.owner("帮我把额度提高一点")); !strings.Contains(spoken, "500") || cap.count() != 0 {
-		t.Fatalf("应先问要不要提高 500（还没提高）：%q 提高了 %d 次", spoken, cap.count())
-	}
-	if spoken := braintest.Spoken(k.owner("可以")); !strings.Contains(spoken, "3,500") || cap.count() != 1 {
-		t.Fatalf("同意后提高，并念提高后的上限：%q 提高了 %d 次", spoken, cap.count())
-	}
-	if got := cap.confirmations[0]; got.ActionID != "act_1" || got.Tool != brain.RaiseMonthlyCapTool || got.Person != "主人" {
-		t.Errorf("提高时要带上主人的确认（额度那一层据此守门）：%+v", got)
+	for _, said := range []string{"帮我把额度提高一点", "可以"} {
+		if spoken := braintest.Spoken(k.owner(said)); !strings.Contains(spoken, "500") || !strings.Contains(spoken, "App 里点") || cap.count() != 0 {
+			t.Fatalf("%s：应告诉他去 App 里点（没有提高）：%q 提高了 %d 次", said, spoken, cap.count())
+		}
 	}
 	second := judge.Requests()[1]
-	if !slicesContains(second.ToolNames(), "confirm_action") || !strings.Contains(second.Messages[1].Text, "act_1") ||
+	if !slicesContains(second.ToolNames(), "confirm_action") || !strings.Contains(second.Messages[1].Text, "act_1") || !strings.Contains(second.Messages[1].Text, "家里口头同意不算") ||
 		!strings.HasSuffix(second.Messages[1].Text, "\n</situation>") {
-		t.Errorf("第二句的判断要看得到待确认的操作：%+v %v", second.Messages, second.ToolNames())
+		t.Errorf("第二句的判断要看得到等着的操作：%+v %v", second.Messages, second.ToolNames())
+	}
+}
+
+// 上限到了以后提出来的也有卡片能点：家里说的记在历史里（「等你处理」点进去就是它），打字的当场就出、说清在卡片上点；点了就提高。
+func TestOverBudgetRaiseLeavesACard(t *testing.T) {
+	for name, typed := range map[string]bool{"家里": false, "打字": true} {
+		t.Run(name, func(t *testing.T) {
+			store, err := conversationstore.OpenSQLite(t.Context(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			options := brain.Options{MaxHistoryTurn: 6, MonthlyRaise: money.Of(500, "JPY")}
+			book := brain.NewConversationBook(store, options, quiet)
+			if err := book.KeepConfirmationsIn(store); err != nil {
+				t.Fatal(err)
+			}
+			model := braintest.NewModel(t, braintest.Reply{Err: capReached{}}, braintest.Say("提高了。"))
+			cap := &fakeCap{}
+			activity := &activityRecorder{}
+			parts := brain.Components{Front: withTestSteps(brain.Agent{Model: model}), Synthesizer: fakeSynthesizer{}, MonthlyCap: cap, Conversations: book,
+				OverBudget: &brain.Agent{Name: "额度判断", Model: braintest.NewModel(t, braintest.Call("raise_monthly_cap", nil)), Instructions: judgeInstructions}}
+			thread, typedParts := "", parts
+			typedParts.TextOnly, typedParts.Activity = true, activity
+			if typed {
+				thread = "t1"
+				typedParts.Thread = thread
+				session := brain.NewSession(typedParts, options, quiet)
+				t.Cleanup(func() { _ = session.Close() })
+				textInput(t, session, brain.TextInput{Text: "把上限提高一点", Person: "主人", Language: "zh"})
+				record, _, _ := store.LoadConversation("主人", thread)
+				said := record.History[0].Messages[len(record.History[0].Messages)-1].Text
+				if _, cards := activity.snapshot(); len(cards) != 1 || cards[0].Kind != brain.CardConfirmation || cards[0].Tool != "raise_monthly_cap" || !strings.Contains(said, "卡片") || !strings.Contains(said, "500") || strings.Contains(said, "跟我说一声") {
+					t.Errorf("当场出卡片、说清在卡片上点：%q %+v", said, cards)
+				}
+			} else {
+				newTalker(t, parts, options).owner("把上限提高一点")
+			}
+			record, ok, _ := store.LoadConversation("主人", thread)
+			if !ok {
+				t.Fatal("没记进历史")
+			}
+			var carded *brain.Card
+			for _, message := range record.History[0].Messages {
+				if message.Card != nil {
+					carded = message.Card
+				}
+			}
+			if carded == nil || carded.Kind != brain.CardConfirmation || carded.Tool != "raise_monthly_cap" || !actionOpen(t, book, "主人", thread, carded.ActionID) || cap.count() != 0 {
+				t.Fatalf("历史里要有那张确认卡片：%+v %+v", carded, record.History[0].Messages)
+			}
+			typedParts.Thread = thread
+			clicking := brain.NewSession(typedParts, options, quiet)
+			t.Cleanup(func() { _ = clicking.Close() })
+			textInput(t, clicking, brain.TextInput{Person: "主人", Language: "zh", Decision: &brain.Decision{ActionID: carded.ActionID, Confirm: true}})
+			if cap.count() != 1 {
+				t.Errorf("在卡片上点了：提高了 %d 次", cap.count())
+			}
+		})
 	}
 }
 
@@ -146,7 +201,7 @@ func TestOverBudgetRaiseNeedsRegisteredVoice(t *testing.T) {
 	}
 }
 
-// 平时（没到上限）也能口头提高：工具在清单里，照样过确认闸。
+// 平时（没到上限）也能提出来要提高：工具在清单里，照样过确认闸、在 App 里点。
 func TestRaiseToolOfferedNormally(t *testing.T) {
 	model := braintest.NewModel(t, braintest.Say("好的。"))
 	k := newCapTalker(t, model, braintest.NewModel(t), &fakeCap{})

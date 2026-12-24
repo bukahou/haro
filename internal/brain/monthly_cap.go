@@ -12,8 +12,8 @@ import (
 	"github.com/bukahou/haro/internal/realtimeproto"
 )
 
-// 月度费用到了上限时：普通的问题不回答，念固定的话（到上限了、下个月一号恢复、可以口头临时提高）；
-// 主人要临时提高时过确认闸（登记过的声纹 + 有时效的确认），确认后才提高。
+// 月度费用到了上限时：普通的问题不回答，念固定的话（到上限了、下个月一号恢复、可以临时提高）；
+// 主人说要临时提高时过确认闸（登记过的声纹才能提、他自己在 App 的卡片上点了才算、有时效），点了才提高。
 // 听懂「要提高」只能靠模型（不靠词表）：上限到了以后每句话交给代理「额度判断」（internal/agents/builtin/over_budget.md）
 // 用一次很小的调用判断 —— 不带历史，只给「提高上限」和确认的两个工具；模型说的话不念，念给主人的都是固定的话。
 
@@ -30,8 +30,8 @@ type MonthlyCap interface {
 	RaiseMonthlyCap(ctx context.Context, person string) (money.Amount, error)
 }
 
-var raiseMonthlyCapSpec = ToolSpec{Name: RaiseMonthlyCapTool, Parameters: ParametersFor[struct{}](), RequiresConfirmation: true,
-	Description: "主人明确要临时提高这个月的费用上限时调用（每次提高的金额是固定的）。会先问主人确认，主人同意后才提高。"}
+var raiseMonthlyCapSpec = ToolSpec{Name: RaiseMonthlyCapTool, Parameters: ParametersFor[struct{}](), RequiresConfirmation: true, ConfirmInApp: true,
+	Description: "主人明确要临时提高这个月的费用上限时调用（每次提高的金额是固定的）。要主人自己在 App 里点头才提高，家里口头同意不算。"}
 
 // OverBudgetPromptValues 是代理「额度判断」正文里引用的值：工具名只在代码里定义一处。只填它的允许名单里有的工具
 // （allowed 为 nil = 全部）：正文提到没交给它的工具时填值报错、服务端起不来，不会让模型去调用一个没给它的工具。
@@ -94,18 +94,31 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 	if err != nil { // 判断失败（每天的次数用完、连不上……）：照样告诉主人到上限了
 		s.logger.Warn("💴 上限到了：判断要不要提高的那次调用没成", "err", err)
 	}
-	for _, call := range reply.ToolCalls {
-		if !slices.ContainsFunc(tools, func(spec ToolSpec) bool { return spec.Name == call.Name }) { // 执行方自己守门：只做给了它的
-			s.logger.Warn("💴 额度判断调用了没给它的工具：不执行", "tool", call.Name)
-			continue
+	calls := slices.DeleteFunc(slices.Clone(reply.ToolCalls), func(call ToolCall) bool {
+		if slices.ContainsFunc(tools, func(spec ToolSpec) bool { return spec.Name == call.Name }) {
+			return false
 		}
-		switch call.Name {
-		case RaiseMonthlyCapTool:
-			s.holdForConfirmation(ctx, record, call, nil)
-		case confirmActionTool:
-			s.confirmAction(ctx, record, call)
-		case cancelActionTool:
-			s.cancelAction(record, call)
+		s.logger.Warn("💴 额度判断调用了没给它的工具：不执行", "tool", call.Name) // 执行方自己守门：只做给了它的
+		return true
+	})
+	if len(calls) > 0 { // 和平常的一轮一样记下来：要主人点的卡片跟着那次结果，重新打开对话、从「等你处理」点进来都在
+		s.assignToolCallIDs(calls)
+		round := record.beginRound("", calls)
+		for _, call := range calls {
+			calling, result := s.toolStarted(ctx, record, round, call), ""
+			switch call.Name {
+			case RaiseMonthlyCapTool:
+				result = s.holdForConfirmation(calling, record, call, nil)
+			case confirmActionTool:
+				result = s.confirmAction(calling, record, call)
+			case cancelActionTool:
+				result = s.cancelAction(record, call)
+			}
+			record.recordResult(round, call, result)
+			if s.parts.Activity != nil {
+				s.parts.Activity.ToolFinished(call.ID)
+			}
+			s.keepOpenTurn(record)
 		}
 	}
 	s.mu.Lock()
@@ -118,6 +131,9 @@ func (s *Session) answerOverBudget(ctx context.Context, record *turnRecord, capE
 	}
 	if question := s.askOwner(record); question != "" {
 		return s.answerFixed(ctx, record, question)
+	}
+	if s.parts.TextOnly && len(record.proposed) > 0 { // 卡片已经出来了：模型不说话，由固定的话请他点
+		return s.answerFixed(ctx, record, s.opts.Phrases.Say(language, PhraseCapRaiseOnCard, map[string]string{"raise": s.opts.MonthlyRaise.Rounded(), PhraseCurrency: s.opts.MonthlyRaise.Currency}))
 	}
 	var spoken SpokenError
 	if errors.As(capErr, &spoken) {
@@ -140,6 +156,10 @@ func (s *Session) pendingActionNotes() []string {
 		what := action.Tool
 		if action.Tool == RaiseMonthlyCapTool {
 			what = "把这个月的费用上限临时提高 " + s.opts.MonthlyRaise.String()
+		}
+		if action.AppOnly {
+			notes = append(notes, fmt.Sprintf("等主人在 App 里点的操作 %s：%s（家里口头同意不算）", action.ActionID, what))
+			continue
 		}
 		notes = append(notes, fmt.Sprintf("待确认的操作 %s：%s（刚才已经问过主人要不要做）", action.ActionID, what))
 	}

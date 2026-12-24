@@ -7,10 +7,11 @@ import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, ChevronRight, Copy, 
 import { useTranslations } from "next-intl";
 import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
 
-import type { Change, CitedSource, ConfirmationCard, MemoryCard, Outreach, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
+import type { Change, CitedSource, ConfirmationCard, Mail, MemoryCard, Outreach, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnVersion } from "@/api/generated/model";
 import { problemMessage } from "@/api/problem";
 import { ChangeCard } from "@/components/changes/ChangeCard";
 import { ReceiptCardView } from "@/components/expenses/ReceiptCard";
+import { MailCard } from "@/components/mail/MailCard";
 import { OfferedActions } from "@/components/OfferedActions";
 import { OutreachCard } from "@/components/outreach/OutreachCard";
 import { turnAnchor } from "@/components/outreach/target";
@@ -41,6 +42,7 @@ type Shown =
   | { type: "change"; change: Change }
   | { type: "receipt"; receipt: ReceiptCard }
   | { type: "memory"; memory: MemoryCard } // 「haro 记得的」那一页的入口
+  | { type: "mail"; mail: Mail } // 起草、改了一封邮件，等着点发送
   | { type: "outreach"; outreach: Outreach; text: string }; // haro 来找你的：说的话是后面那块文字，画在同一张卡片里
 
 // 记录里的回答 → 要显示的几块：连着的工具合成一组；以后加的、这个版本不认识的块跳过
@@ -74,6 +76,8 @@ function shownOfReply(blocks: ReplyBlock[]): Shown[] {
       shown.push({ type: "receipt", receipt: block.receipt });
     } else if (block.type === "memory" && block.memory) {
       shown.push({ type: "memory", memory: block.memory });
+    } else if (block.type === "mail" && block.mail) {
+      shown.push({ type: "mail", mail: block.mail });
     }
   });
   return shown;
@@ -183,6 +187,8 @@ function ShownBlocks({ shown, conversationId, busy, seq }: { shown: Shown[]; con
                 <ListRow href="/me/memory" icon={Sparkles} title={block.memory.title} sub={block.memory.detail} />
               </Group>
             );
+          case "mail":
+            return <MailCard key={index} mail={block.mail} />;
           case "outreach":
             return <OutreachCard key={block.outreach.outreach_id} outreach={block.outreach} text={block.text} seq={seq} />;
         }
