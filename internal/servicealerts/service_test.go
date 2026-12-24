@@ -181,7 +181,14 @@ func TestSevereIsToldOnceAndAgainWhenRecovered(t *testing.T) {
 		t.Error(got)
 	}
 	h.want("恢复了先稳一稳", h.after(settleFirst-time.Second))
-	h.want("再说一次", h.after(2*time.Second), "监控 说恢复了：接口全挂了。")
+	h.now = h.now.Add(2 * time.Second)
+	if _, err := h.service.round(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(box.told) != 1 || box.told[0].route != "" {
+		t.Errorf("家里出过声的，恢复了照主人定的走法：%+v", box.told)
+	}
+	h.want("再说一次", box.take(), "监控 说恢复了：接口全挂了。")
 	h.want("之后没了", h.after(24*time.Hour-time.Hour))
 	if got := h.send(down, false); got != ResultReopened {
 		t.Error(got)
