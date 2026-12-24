@@ -421,7 +421,10 @@ func (m *AnthropicChatModel) request(request brain.ChatRequest) (params anthropi
 	if m.citable != nil {
 		citable = m.citable(messages)
 	}
-	system, converted, sent := convertMessages(messages, citable)
+	system, converted, sent, err := convertMessages(messages, citable)
+	if err != nil {
+		return params, nil, err
+	}
 	if system != "" {
 		// 断点 ①：工具定义 + 系统提示词。对话窗口滑动（最早一轮掉出去）时它们照样命中缓存
 		params.System = []anthropic.TextBlockParam{{Text: system, CacheControl: m.cacheControl()}}
@@ -462,7 +465,7 @@ func (m *AnthropicChatModel) request(request brain.ChatRequest) (params anthropi
 //   - 配不上对的工具调用 / 结果（Claude 要求每个调用紧跟着它的结果，缺了直接 400）：调用去掉，结果改成普通文字
 //   - citable 里列出的工具结果（键是消息的下标）用 search_result 块交；它们按先后列在 sent 里
 func convertMessages(messages []brain.ChatMessage, citable map[int][]brain.CitableResult) (_ string, _ []anthropic.MessageParam,
-	sent []brain.CitableResult) {
+	sent []brain.CitableResult, _ error) {
 	answered := answeredToolCalls(messages)
 	ids := map[string]string{}
 	toolUseID := func(original string) string {
@@ -547,12 +550,16 @@ func convertMessages(messages []brain.ChatMessage, citable map[int][]brain.Citab
 				blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(image)))
 			}
 			for _, document := range msg.Documents {
-				blocks = append(blocks, documentBlock(document))
+				block, err := documentBlock(document)
+				if err != nil {
+					return "", nil, nil, err
+				}
+				blocks = append(blocks, block)
 			}
 			addUser(blocks...)
 		}
 	}
-	return strings.Join(system, "\n\n"), converted, sent
+	return strings.Join(system, "\n\n"), converted, sent, nil
 }
 
 // emptyToolResult 代替空的工具结果：Claude 不收空的文字块，带着它的请求（和之后每一次带着这段历史的请求）都会被拒。
@@ -592,11 +599,15 @@ func markPreviousTurnForCache(messages []anthropic.MessageParam, breakpoint anth
 }
 
 // documentBlock 是主人发的一份文件：PDF 照原样，文字文件照文字。
-func documentBlock(file brain.File) anthropic.ContentBlockParamUnion {
-	if file.Kind == brain.FilePDF {
-		return anthropic.NewDocumentBlock(anthropic.Base64PDFSourceParam{Data: base64.StdEncoding.EncodeToString(file.Data)})
+func documentBlock(file brain.File) (anthropic.ContentBlockParamUnion, error) {
+	content, err := file.Content()
+	if err != nil {
+		return anthropic.ContentBlockParamUnion{}, fmt.Errorf("读主人发的文件: %w", err)
 	}
-	return anthropic.NewDocumentBlock(anthropic.PlainTextSourceParam{Data: string(file.Data)})
+	if file.Kind == brain.FilePDF {
+		return anthropic.NewDocumentBlock(anthropic.Base64PDFSourceParam{Data: base64.StdEncoding.EncodeToString(content)}), nil
+	}
+	return anthropic.NewDocumentBlock(anthropic.PlainTextSourceParam{Data: string(content)}), nil
 }
 
 // markFilesForCache 在最后一份文件后面打缓存断点：一份几十万 token，刚发的这一轮就写进缓存，下一轮、调完工具的下一步都读得到

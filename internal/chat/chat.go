@@ -88,7 +88,7 @@ type Tiers interface {
 // Documents 收、取 App 里发的文件（attachments.OpenDocuments 实现）；删的时候和图片一起（Images.Remove）。
 type Documents interface {
 	Accept(ctx context.Context, id string, body io.Reader) (attachments.Document, error)
-	Read(id string) ([]byte, error)
+	brain.StoredFiles
 	Open(id string) (*os.File, error)
 }
 
@@ -832,9 +832,12 @@ var unnamed = map[attachments.DocumentKind]string{attachments.DocumentPDF: "file
 // maxFileNameRunes 是文件的名字最多留几个字。定值
 const maxFileNameRunes = 120
 
-// fileName 是给人看的名字：只占一行、不带目录，太长的从中间省掉（留着扩展名）。
+// fileName 是给人看的名字：只占一行、不带目录，太长的从中间省掉（留着扩展名）；没有像样的名字时为空。
 func fileName(name string) string {
 	name = brain.VisibleLine(name[strings.LastIndexAny(name, `/\`)+1:])
+	if strings.Trim(name, ". ") == "" { // 「..」这样的不是名字
+		return ""
+	}
 	if runes := []rune(name); len(runes) > maxFileNameRunes {
 		name = string(runes[:maxFileNameRunes-20]) + "…" + string(runes[len(runes)-19:])
 	}
@@ -877,15 +880,14 @@ func (s *Service) filesIn(ctx context.Context, person, thread string, ids []stri
 		return nil, nil, err
 	}
 	for i, found := range claimed {
-		data, err := s.documents.Read(found.ID)
-		if err != nil {
+		if err := s.documents.Check(found.ID); err != nil {
 			release()
 			if errors.Is(err, fs.ErrNotExist) {
 				err = &AttachmentError{Index: i, File: true, Err: ErrAttachmentGone}
 			}
 			return nil, nil, err
 		}
-		files = append(files, brain.File{Data: data, FileAttachment: brain.FileAttachment{ID: found.ID, Kind: found.Kind, Name: found.Name, Pages: found.Pages, Runes: found.Runes, Bytes: found.Bytes}})
+		files = append(files, brain.FileFrom(s.documents, brain.FileAttachment{ID: found.ID, Kind: found.Kind, Name: found.Name, Pages: found.Pages, Runes: found.Runes, Bytes: found.Bytes}))
 	}
 	return files, release, nil
 }

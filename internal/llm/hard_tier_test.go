@@ -186,7 +186,7 @@ func TestEarlyStopReadsTheCachedFile(t *testing.T) {
 	model := NewAnthropicChatModel(options)
 	carrying := func(file string, after ...brain.ChatMessage) brain.ChatRequest {
 		return brain.ChatRequest{Messages: append([]brain.ChatMessage{{Role: brain.RoleSystem, Text: "你是 haro。"}, {Role: brain.RoleUser, Synthetic: true, Text: "文件",
-			Documents: []brain.File{{FileAttachment: brain.FileAttachment{ID: file, Kind: brain.FilePDF, Pages: 100}, Data: []byte("%PDF")}}}}, after...)}
+			Documents: []brain.File{{FileAttachment: brain.FileAttachment{ID: file, Kind: brain.FilePDF, Pages: 100}, Content: contentOf([]byte("%PDF"))}}}}, after...)}
 	}
 	ask := func(request brain.ChatRequest) *brain.ReplyUsage {
 		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)

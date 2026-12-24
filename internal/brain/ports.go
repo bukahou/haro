@@ -278,7 +278,7 @@ type ChatMessage struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// Files：user：主人在 App 里发的文件。写在他那句原话上（记录），和带给模型的那一条上（filesMessage，不存）；旧版程序不认得，重写历史时会丢掉
 	Files []FileAttachment `json:"files,omitempty"`
-	// Documents：user：这次请求带给模型看的文件（Files 的内容）；fresh = 就是这一句新发的，不是历史里的
+	// Documents：user：这次请求带给模型看的文件（Files，加上内容怎么读）；fresh = 就是这一句新发的，不是历史里的
 	Documents []File `json:"-"`
 	fresh     bool
 	// Lookup：user：这一句是接着某样东西问的，先查了它（TextInput.Lookup）；重新回答时照样先查。不交给模型

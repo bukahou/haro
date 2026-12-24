@@ -169,7 +169,7 @@ func TestPrivateTurnLeavesNothingInTheLog(t *testing.T) {
 				t.Fatalf("%v\n%s", err, written)
 			}
 		}
-		file := brain.File{FileAttachment: brain.FileAttachment{ID: "f1", Kind: brain.FilePDF, Name: secret + ".pdf", Pages: 1, Bytes: 900}, Data: pdfsample.Pages(1, 0)}
+		file := brain.File{FileAttachment: brain.FileAttachment{ID: "f1", Kind: brain.FilePDF, Name: secret + ".pdf", Pages: 1, Bytes: 900}, Content: func() ([]byte, error) { return pdfsample.Pages(1, 0), nil }}
 		say(brain.TextInput{Text: secret + " 病", Files: []brain.File{file}}, braintest.Reply{Err: fmt.Errorf("%w：%s", brain.ErrRequestRejected, secret)}, braintest.Say(secret))
 		say(brain.TextInput{Text: secret, About: &brain.About{Kind: brain.AboutTodo, ID: "7", Label: secret}, Lookup: &brain.ToolCall{Name: "list_todos", Arguments: map[string]any{"id": secret}}},
 			braintest.Call(research.StartTool, map[string]any{"question": secret + " 怎么治", "tell_aloud": false, "depth": "normal"}), braintest.Say("在查了。"))

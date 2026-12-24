@@ -21,6 +21,11 @@ func (s shelf) Read(id string) ([]byte, error) {
 	return nil, fs.ErrNotExist
 }
 
+func (s shelf) Check(id string) error {
+	_, err := s.Read(id)
+	return err
+}
+
 type fileTalk struct {
 	t      *testing.T
 	store  *conversationstore.SQLiteStore
@@ -44,7 +49,7 @@ func newFileTalk(t *testing.T, options brain.Options, replies ...braintest.Reply
 
 func (k *fileTalk) pdf(id string, pages, bytes int) brain.File {
 	k.shelf[id] = []byte("%PDF " + id)
-	return brain.File{FileAttachment: brain.FileAttachment{ID: id, Kind: brain.FilePDF, Name: id + ".pdf", Pages: pages, Bytes: bytes}, Data: k.shelf[id]}
+	return brain.FileFrom(k.shelf, brain.FileAttachment{ID: id, Kind: brain.FilePDF, Name: id + ".pdf", Pages: pages, Bytes: bytes})
 }
 
 func (k *fileTalk) say(options brain.Options, input brain.TextInput) {
@@ -59,7 +64,8 @@ func (k *fileTalk) say(options brain.Options, input brain.TextInput) {
 func documentsIn(request braintest.Request) (ids []string, notes string) {
 	for _, message := range request.Messages {
 		for _, document := range message.Documents {
-			ids = append(ids, document.ID+"="+string(document.Data))
+			content, _ := document.Content()
+			ids = append(ids, document.ID+"="+string(content))
 		}
 		if message.Synthetic && strings.Contains(message.Text, "当时发了文件") {
 			notes += message.Text

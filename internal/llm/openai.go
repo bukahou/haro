@@ -180,9 +180,13 @@ func (m *OpenAIChatModel) StreamReply(ctx context.Context, request brain.ChatReq
 
 // params 组装一次请求。
 func (m *OpenAIChatModel) params(request brain.ChatRequest) (openai.ChatCompletionNewParams, error) {
+	messages, err := toOpenAIMessages(request.Messages, m.toolCallIDs)
+	if err != nil {
+		return openai.ChatCompletionNewParams{}, err
+	}
 	params := openai.ChatCompletionNewParams{
 		Model:         m.model,
-		Messages:      toOpenAIMessages(request.Messages, m.toolCallIDs),
+		Messages:      messages,
 		StreamOptions: openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)},
 	}
 	if m.maxTokens > 0 {
@@ -257,7 +261,7 @@ func toolCallsFromOpenAI(calls []openai.ChatCompletionMessageToolCallUnion) ([]b
 // ——— 消息转换 ———
 
 // toOpenAIMessages 转换消息；历史里的工具调用编号一律按目标服务的格式重写（调用与结果同步改）。
-func toOpenAIMessages(messages []brain.ChatMessage, style ToolCallIDStyle) []openai.ChatCompletionMessageParamUnion {
+func toOpenAIMessages(messages []brain.ChatMessage, style ToolCallIDStyle) ([]openai.ChatCompletionMessageParamUnion, error) {
 	rewritten := map[string]string{}
 	newID := func(original, toolName string) string {
 		if id, ok := rewritten[original]; ok {
@@ -309,10 +313,14 @@ func toOpenAIMessages(messages []brain.ChatMessage, style ToolCallIDStyle) []ope
 		case msg.Role == brain.RoleTool:
 			converted = append(converted, openai.ToolMessage(msg.Text, newID(msg.ToolCallID, msg.ToolName)))
 		default: // 用户（含系统合成的情况说明）
-			converted = append(converted, openai.UserMessage(withDocuments(msg)))
+			text, err := withDocuments(msg)
+			if err != nil {
+				return nil, err
+			}
+			converted = append(converted, openai.UserMessage(text))
 		}
 	}
-	return converted
+	return converted, nil
 }
 
 // toOpenAITools 转换工具定义（参数是 JSON Schema）。
@@ -335,7 +343,7 @@ func toOpenAITools(tools []brain.ToolSpec) ([]openai.ChatCompletionToolUnionPara
 }
 
 // withDocuments 是一条用户消息连同主人发的文件写成的文字。各家兼容接口都没有共同认的 PDF 写法：只写明这个模型看不了，不当成没发。
-func withDocuments(message brain.ChatMessage) string {
+func withDocuments(message brain.ChatMessage) (string, error) {
 	var text strings.Builder
 	text.WriteString(message.Text)
 	for _, document := range message.Documents {
@@ -343,7 +351,11 @@ func withDocuments(message brain.ChatMessage) string {
 			text.WriteString("\n（这份 PDF 你看不了：现在用的模型不认 PDF。照实告诉主人）")
 			continue
 		}
-		text.WriteString("\n<文件>\n" + string(document.Data) + "\n</文件>")
+		content, err := document.Content()
+		if err != nil {
+			return "", fmt.Errorf("读主人发的文件: %w", err)
+		}
+		text.WriteString("\n<文件>\n" + string(content) + "\n</文件>")
 	}
-	return text.String()
+	return text.String(), nil
 }

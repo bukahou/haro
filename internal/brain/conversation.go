@@ -112,7 +112,7 @@ type ConversationBook struct {
 	outreach OutreachTurns // 「haro 找你」的记录（FindOutreachIn）；nil = 只在内存里找
 
 	pictures PictureFiles // 历史里的图从哪取（ShowPicturesFrom）；nil = 不带，只写明有几张
-	files    PictureFiles // 历史里的文件从哪取（ShowFilesFrom）；nil = 不带
+	files    StoredFiles  // 历史里的文件从哪取（ShowFilesFrom）；nil = 不带
 
 	summaryAgent *Agent            // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
 	typedSummary *Agent            // 写打字对话的摘要的代理（SummarizeTypedWith）；nil = 用上面那个

@@ -178,6 +178,15 @@ func (f *Files) Open(id string) (*os.File, error) {
 	return os.Open(path)
 }
 
+// Check 看一个编号的文件在不在、打不打得开；没有了的报 fs.ErrNotExist。
+func (f *Files) Check(id string) error {
+	file, err := f.Open(id)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
 // Read 取回一张图片。
 func (f *Files) Read(id string) ([]byte, error) {
 	path, err := f.path(id)

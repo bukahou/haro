@@ -33,10 +33,21 @@ type FileAttachment struct {
 	Bytes int    `json:"bytes,omitempty"`
 }
 
-// File 是主人这句带的一份文件：FileAttachment 加上内容（PDF，或者 UTF-8 的文字）。
+// File 是主人这句带的一份文件：FileAttachment 加上内容怎么读（PDF，或者 UTF-8 的文字）。要发的时候才读：几句大的排着队等时不占内存。
 type File struct {
 	FileAttachment
-	Data []byte
+	Content func() ([]byte, error)
+}
+
+// StoredFiles 取主人在 App 里发过的文件（attachments.Files 实现）；没有了的，两个都报 fs.ErrNotExist。
+type StoredFiles interface {
+	Read(id string) ([]byte, error)
+	Check(id string) error // 在不在、打不打得开
+}
+
+// FileFrom 是存在 files 里的一份。
+func FileFrom(files StoredFiles, attachment FileAttachment) File {
+	return File{FileAttachment: attachment, Content: func() ([]byte, error) { return files.Read(attachment.ID) }}
 }
 
 // PageTokens 是 PDF 一页大约多少 token：文字最少、最多，图最多。来源：官方文档（每页 1,500–3,000 的文字，另加每页的图；图和平常的图一样算，
@@ -196,7 +207,7 @@ const (
 	filesRejected = "模型服务没有收下它，你看不到里面的内容：照实告诉主人，请他换一份、少几页再发"
 )
 
-// loadFiles 把历史消息里的文件读出来带上（messages 是调用方自己的一份）；文件没了的、读不出来的写明没带上。
+// loadFiles 把历史消息里的文件带上（内容到发的时候才读）（messages 是调用方自己的一份）；文件没了的、读不出来的写明没带上。
 func (b *ConversationBook) loadFiles(messages []ChatMessage) {
 	for i := range messages {
 		if len(messages[i].Files) == 0 || !messages[i].Synthetic { // 主人那句原话上的只是记录
@@ -207,14 +218,13 @@ func (b *ConversationBook) loadFiles(messages []ChatMessage) {
 			if b.files == nil {
 				break
 			}
-			data, err := b.files.Read(file.ID)
-			if err != nil {
+			if err := b.files.Check(file.ID); err != nil {
 				if !errors.Is(err, fs.ErrNotExist) {
 					b.logger.Warn("读历史里的文件出错：这次不带它", "file", file.ID, "err", err)
 				}
 				break
 			}
-			documents = append(documents, File{FileAttachment: file, Data: data})
+			documents = append(documents, FileFrom(b.files, file))
 		}
 		if len(documents) < len(messages[i].Files) {
 			messages[i] = withoutFiles(messages[i], filesGone)
@@ -225,7 +235,7 @@ func (b *ConversationBook) loadFiles(messages []ChatMessage) {
 }
 
 // ShowFilesFrom 让之后的每一轮把历史里的文件也带给模型，从 files 取；不调用时只写明当时发了什么。组装时、开始接待之前调用一次。
-func (b *ConversationBook) ShowFilesFrom(files PictureFiles) { b.files = files }
+func (b *ConversationBook) ShowFilesFrom(files StoredFiles) { b.files = files }
 
 // onlyFilesNote 是主人这句一个字都没写、只发了文件时给模型的附注。
 const onlyFilesNote = "主人这句只发了 %d 份文件，没有写字：看一遍，用两三句话说是什么、最要紧的几点，再问他想知道什么。"

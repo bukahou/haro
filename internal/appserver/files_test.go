@@ -81,7 +81,8 @@ func TestFilesOverHTTP(t *testing.T) {
 	var seen []string
 	for _, message := range model.Requests()[0].Messages {
 		for _, document := range message.Documents {
-			seen = append(seen, document.Name+"/"+document.Kind+"/"+fmt.Sprint(len(document.Data)))
+			content, _ := document.Content()
+			seen = append(seen, document.Name+"/"+document.Kind+"/"+fmt.Sprint(len(content)))
 		}
 	}
 	if want := []string{fmt.Sprintf("合同.pdf/pdf/%d", len(pdf)), "meibo.csv/text/" + fmt.Sprint(len("氏名,金額\n山田 太郎,1200\n"))}; !slices.Equal(seen, want) {
@@ -187,7 +188,7 @@ func TestRefusedFilesAreNotQuotedInTheLog(t *testing.T) {
 	if text := written.String(); strings.Contains(text, secret) || strings.Count(text, "没收下一份文件") != 3 {
 		t.Errorf("%s", text)
 	}
-	for name, want := range map[string]string{"": "file.txt", "%E2%80%8B": "file.txt", "a%2F": "file.txt"} {
+	for name, want := range map[string]string{"": "file.txt", "%E2%80%8B": "file.txt", "a%2F": "file.txt", "..": "file.txt"} {
 		if status, sent := f.call(t, "POST", "/api/v1/conversations/voice/files?name="+name, key, "你好", "Content-Type", "text/plain"); status != 201 || sent["name"] != want {
 			t.Errorf("名字 %q：%d %v", name, status, sent)
 		}
