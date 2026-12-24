@@ -552,6 +552,9 @@ func TestCarriedIntoTheFirstTalk(t *testing.T) {
 	if len(brief.Lines) != 1 {
 		t.Fatalf("附上的：%q", brief.Lines)
 	}
+	if basis := strings.Join(brief.Basis, "\n"); !strings.Contains(basis, "10:00 看牙医") || !strings.Contains(basis, "交电费") || strings.Contains(basis, "主人") {
+		t.Errorf("留在历史里的依据只写是什么事：%q", brief.Basis)
+	}
 	for text, want := range map[string]bool{"10:00 看牙医": true, "降水概率 70%": true, "2 张等你核对": true, "半分钟": true, todos.BriefLabel: true, "交电费": false} {
 		if strings.Contains(brief.Lines[0], text) != want {
 			t.Errorf("有没有「%s」应是 %v：%s", text, want, brief.Lines[0])

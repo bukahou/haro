@@ -19,6 +19,7 @@ import (
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/buildinfo"
 	"github.com/bukahou/haro/internal/conversationstore"
@@ -97,6 +98,9 @@ type Research interface {
 	Cancel(ctx context.Context, person string, id int64) (research.Task, error)
 	AddCondition(ctx context.Context, person string, id int64, condition string) (research.Task, error)
 	ChangeDepth(ctx context.Context, person string, id int64, depth research.Depth) (research.Task, error)
+	Again(ctx context.Context, person string, id int64) (research.Task, error)
+	Share(ctx context.Context, person string, id int64) (research.Shared, error)
+	Search(ctx context.Context, person, query string, limit int) ([]research.Task, error)
 	// CarefulOffered 判断有没有仔细的那种；AllowCareful 判断这个人现在能不能用；Estimate 是大约多久、多少钱（写好的一句）
 	CarefulOffered() bool
 	AllowCareful(ctx context.Context, person string) error
@@ -121,6 +125,8 @@ type Options struct {
 	Registry         TerminalRegistry // 终端的登记和归属；nil = 没有（终端的接口回 501）
 	Chat             Chat             // 打字对话；nil = 没有（对话的接口回 501）
 	Hard             HardTier         // 难题那一档；nil = 没有（只有日常）
+	AcceptsFiles     bool             // 对话里收文件（PDF、txt、md、csv）；日常档的模型看得了 PDF、有地方存时才收
+	FileCosts        FileQuoter       // 发一份文件大约多少钱；nil = 不写
 	Changes          Changes          // 改动记录（每一块开着的）；nil = 一块都没有（改动的接口回 501）
 	QuietHours       *QuietHours      // 服务端默认的安静时段；nil = 没设
 	Outreach         Outreach         // 「haro 找你」的消息；nil = 没有对话库（那几个接口回 501，概览里没有）
@@ -241,6 +247,8 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 	mux.Handle(regeneratePattern, limiter.wrap(server.reviseTurn(brain.Regenerate), server))
 	mux.Handle(continuePattern, limiter.wrap(server.reviseTurn(brain.ContinueAnswer), server))
 	mux.Handle(uploadPattern, limiter.wrap(http.HandlerFunc(server.uploadAttachment), server)) // 请求体是图片：不经生成的代码
+	mux.Handle(fileUploadPattern, limiter.wrap(http.HandlerFunc(server.uploadFile), server))
+	mux.Handle(filePattern, limiter.wrap(http.HandlerFunc(server.getFile), server))
 	mux.Handle(attachmentPattern, limiter.wrap(http.HandlerFunc(server.getAttachment), server))
 	mux.Handle(receiptUploadPattern, limiter.wrap(http.HandlerFunc(server.uploadReceipt), server))
 	mux.Handle(receiptImagePattern, limiter.wrap(http.HandlerFunc(server.getReceiptImage), server))
@@ -265,6 +273,7 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 var largeBodies = func() *http.ServeMux {
 	routes := http.NewServeMux()
 	routes.Handle(uploadPattern, http.NotFoundHandler())
+	routes.Handle(fileUploadPattern, http.NotFoundHandler())
 	routes.Handle(receiptUploadPattern, http.NotFoundHandler())
 	routes.Handle(receiptAddImagePattern, http.NotFoundHandler())
 	routes.Handle(expenseAddImagePattern, http.NotFoundHandler())
@@ -280,6 +289,8 @@ func bodyLimit(r *http.Request) int64 {
 	switch _, pattern := largeBodies.Handler(r); pattern {
 	case uploadPattern, receiptAddImagePattern, expenseAddImagePattern:
 		return attachmentMaxBytes
+	case fileUploadPattern:
+		return attachments.MaxDocumentBytes + 1 // 超过没超过由收的那一处说
 	case receiptUploadPattern:
 		return attachmentMaxBytes*expenses.MaxImages + maxBodyBytes // multipart 的分隔、各部分的头
 	case syncPattern:

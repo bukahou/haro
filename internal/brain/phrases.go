@@ -228,6 +228,12 @@ const (
 	PhraseResearchDone    = "research_done"
 	PhraseResearchPartial = "research_partial"
 	PhraseResearchFailed  = "research_failed"
+	// 再查一次的查完了：{question}，{count} 和上次比变了几处；没比成的、可能不全的、没查成的
+	PhraseResearchAgainChanged = "research_again_changed"
+	PhraseResearchAgainSame    = "research_again_same"
+	PhraseResearchAgainDone    = "research_again_done"
+	PhraseResearchAgainPartial = "research_again_partial"
+	PhraseResearchAgainFailed  = "research_again_failed"
 	// PhraseExpenseCategory 后面接账目固定分类的键；已删的分类、没分类的也在这里
 	PhraseExpenseCategory = "expense_category."
 
@@ -290,6 +296,7 @@ const (
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverWatchDaily, PhraseOverSearchDaily, PhraseSearchUnusable, PhraseReadUnusable, PhraseHardDoneBefore,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerTooLong, PhraseNoAnswerDone, PhraseThinkingTimeout, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
 	PhraseOutreachMissed, PhraseOutreachAgain, PhraseResearchDone, PhraseResearchPartial, PhraseResearchFailed,
+	PhraseResearchAgainChanged, PhraseResearchAgainSame, PhraseResearchAgainDone, PhraseResearchAgainPartial, PhraseResearchAgainFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
 	PhraseCalendarAlertInTwoDays, PhraseCalendarAlertInDays, PhraseSpanDay, PhraseSpanDays, PhraseSpanHour, PhraseSpanHours, PhraseSpanMinute,
@@ -421,6 +428,11 @@ func (p Phrases) Say(language, key string, values map[string]string) string {
 		text = strings.ReplaceAll(text, "{"+name+"}", values[name])
 	}
 	return text
+}
+
+// MoneyText 是一个金额给人看的写法（「37 日元」），四舍五入到整数。
+func (p Phrases) MoneyText(language string, amount money.Amount) string {
+	return p.moneyPlaceholders(language, "{amount:money}", map[string]string{"amount": amount.Rounded(), PhraseCurrency: amount.Currency})
 }
 
 // moneyPlaceholders 把话里的 {名字:money} 换成这种语言写的金额（数值取 values[名字]，币种取 values[PhraseCurrency]），整数部分带千位逗号；

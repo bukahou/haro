@@ -1,21 +1,26 @@
 "use client";
 
-// 输入框：文字（快到上限时写还能写几个字）、要发的几张图片（PictureTray；可以只发图）、接着哪个调查问、只有这一句用哪一档、发送（正在答时是停止）。
+// 输入框：文字（快到上限时写还能写几个字）、要发的几张图片（PictureTray）和几份文件（FileTray）（可以只发这些）、带着哪一条问、只有这一句用哪一档、发送（正在答时是停止）。
 // 没发出去交回来的那一句放回输入框，上面写着原因；选的那一档不给用的，还写着能换成什么再发。
-import { ArrowUp, Camera, FlaskConical, ImageIcon, Square, X } from "lucide-react";
+import { ArrowUp, Camera, ImageIcon, Paperclip, Square } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { imagesIn, PictureInput } from "@/components/PictureInput";
+import { DocumentInput, PictureInput } from "@/components/PictureInput";
 import { charsLeft } from "@/lib/charsLeft";
 import { isPlainEnter } from "@/lib/enterKey";
-import type { AnswerTier } from "@/api/generated/model";
+import type { AnswerTier, TurnAbout } from "@/api/generated/model";
 import type { ReturnedMessage } from "@/stores/chat";
 import { useClientConfig } from "@/stores/clientConfig";
+import { useTakesFiles } from "@/stores/files";
 
-import { PictureTray, usePick, useTray } from "./PictureTray";
+import type { AboutName } from "./about";
+import { AboutNote } from "./AboutTag";
+import { FileTray, useFileTray } from "./FileTray";
+import { PictureTray, useTray } from "./PictureTray";
 import { ReturnedNote } from "./ReturnedNote";
 import { NextTierNote } from "./TierPicker";
+import { usePick } from "./usePick";
 
 // 输入框最高多少；这么多字以后一定到了最高，不用再量（量一次要把整段字排一遍，粘贴几万字时会卡）
 const tallestPixels = 160;
@@ -36,21 +41,25 @@ export function Composer({
   onSend,
   onStop,
   placeholder,
-  following = null,
-  onUnfollow,
+  about = null,
+  aboutName = { state: "unread" },
+  onDropAbout = () => undefined,
+  tier,
   nextTier = null,
   onClearNextTier = () => undefined,
   returned = null,
   onDismissReturned = () => undefined,
   resend = "once",
 }: {
-  tray: string; // 图放在哪一排（usePictures）
+  tray: string; // 图片、文件放在哪一排（usePictures、useFiles）
   busy: boolean;
   onSend: (text: string, change?: TierChange) => void;
   onStop: () => void;
   placeholder: string;
-  following?: string | null; // 接着哪个调查问（它的问题）
-  onUnfollow?: () => void;
+  about?: TurnAbout | null; // 带着哪一条问
+  aboutName?: AboutName; // 它叫什么
+  onDropAbout?: () => void;
+  tier: AnswerTier; // 这条对话用哪一档
   nextTier?: AnswerTier | null; // 只有下一句用哪一档
   onClearNextTier?: () => void;
   returned?: ReturnedMessage | null; // 没发出去、交回来的那一句
@@ -60,6 +69,8 @@ export function Composer({
   const t = useTranslations("chat");
   const [text, setText] = useState("");
   const pictures = useTray(tray);
+  const files = useFileTray(tray);
+  const takesFiles = useTakesFiles();
   const pick = usePick(tray);
   const box = useRef<HTMLTextAreaElement>(null);
   const maxChars = useClientConfig((state) => state.config?.limits.message_max_chars);
@@ -71,9 +82,10 @@ export function Composer({
   const left = useMemo(() => charsLeft(text.trim(), maxChars), [text, maxChars]);
   const tooLong = left !== null && left < 0;
 
+  const carried = about && `${about.kind}/${about.id}`;
   useEffect(() => {
-    if (following !== null) box.current?.focus(); // 点了「接着问」：接着打字就行
-  }, [following]);
+    if (carried !== null) box.current?.focus(); // 点了「问 haro」「接着问」：接着打字就行
+  }, [carried]);
 
   const grow = () => {
     const element = box.current;
@@ -92,8 +104,8 @@ export function Composer({
     grow();
     box.current?.focus();
   }, [returned]);
-  // 可以只发图。在传的不用等，发出去以后接着传；没传成的先重试或者去掉
-  const sendable = !busy && (!!text.trim() || pictures.length > 0) && !tooLong && pictures.every((picture) => picture.trouble === null);
+  // 可以只发图、只发文件。在传的图不用等，发出去以后接着传；文件要等传好，看得到几页、大约多少钱。没传成的先重试或者去掉
+  const sendable = !busy && (!!text.trim() || pictures.length > 0 || files.length > 0) && !tooLong && pictures.every((picture) => picture.trouble === null) && files.every((file) => file.uploaded);
   const submit = (change?: TierChange) => {
     if (!sendable) return;
     onSend(text.trim(), change);
@@ -105,20 +117,18 @@ export function Composer({
     <div className="composer">
       {returned?.message && <ReturnedNote returned={returned} resend={resend} disabled={!sendable} onResend={submit} onDismiss={onDismissReturned} />}
       {nextTier && <NextTierNote tier={nextTier} onClear={onClearNextTier} />}
-      {following !== null && (
-        <div className="following">
-          <FlaskConical size={16} aria-hidden />
-          <span className="ell grow">{t("following", { question: following })}</span>
-          <button type="button" className="icon-btn mut" onClick={onUnfollow} aria-label={t("unfollow")} title={t("unfollow")}>
-            <X size={16} />
-          </button>
-        </div>
-      )}
+      {about && <AboutNote about={about} name={aboutName} onDrop={onDropAbout} />}
+      <FileTray tray={tray} tier={nextTier ?? tier} onEmptied={() => box.current?.focus()} />
       <PictureTray tray={tray} onEmptied={() => box.current?.focus()} />
       <div className="composer-inner">
         <PictureInput onPick={pick} label={t("addImage")} className="round">
           <ImageIcon size={20} />
         </PictureInput>
+        {takesFiles && (
+          <DocumentInput onPick={pick} label={t("addFile")} className="round">
+            <Paperclip size={20} />
+          </DocumentInput>
+        )}
         {!text && (
           <PictureInput shoot onPick={pick} label={t("shoot")} className="round">
             <Camera size={20} />
@@ -135,10 +145,10 @@ export function Composer({
             grow();
           }}
           onPaste={(event) => {
-            const files = imagesIn(event.clipboardData);
-            if (!files.length) return;
+            const pasted = [...event.clipboardData.files];
+            if (!pasted.length) return;
             event.preventDefault();
-            pick(files);
+            pick(pasted);
           }}
           onKeyDown={(event) => {
             if (isPlainEnter(event) && !event.shiftKey) {

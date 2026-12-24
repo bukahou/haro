@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.38.0
+ * OpenAPI spec version: 0.39.0
  */
 import type {
   ConfirmReceiptParams,
@@ -31,6 +31,7 @@ import type {
   ExpenseSettings,
   ExpenseSettingsPatch,
   ExpenseSummary,
+  ExportExpensesParams,
   FixedCost,
   FixedCostInput,
   FixedCostList,
@@ -200,6 +201,21 @@ export const searchExpenses = (
       return apiRequest<Expense[]>(
       {url: `/api/v1/expenses/search`, method: 'GET',
         params
+    },
+      );
+    }
+  /**
+ * UTF-8 带 BOM，Excel、Numbers 直接打开不乱码。列：日期、时间、店、明细、分类、金额、币种、付款方式、备注，表头按 Accept-Language。
+ * 日期、时间是家里的时区。文字格子里会被当成公式的（`=`、`+`、`-`、`@` 开头）前面加了一个 `'`；金额是数字，不加。删了的不导出。
+ * @summary 导出账目（0.39.0）：csv，一笔一行，按月或者全部
+ */
+export const exportExpenses = (
+    params?: ExportExpensesParams,
+ ) => {
+      return apiRequest<Blob>(
+      {url: `/api/v1/expenses/export`, method: 'GET',
+        params,
+        responseType: 'blob'
     },
       );
     }
@@ -519,6 +535,7 @@ export type GetReceiptImageByIdResult = NonNullable<Awaited<ReturnType<typeof ge
 export type RemoveReceiptImageResult = NonNullable<Awaited<ReturnType<typeof removeReceiptImage>>>
 export type ConfirmReceiptResult = NonNullable<Awaited<ReturnType<typeof confirmReceipt>>>
 export type SearchExpensesResult = NonNullable<Awaited<ReturnType<typeof searchExpenses>>>
+export type ExportExpensesResult = NonNullable<Awaited<ReturnType<typeof exportExpenses>>>
 export type ListExpensesResult = NonNullable<Awaited<ReturnType<typeof listExpenses>>>
 export type CreateExpenseResult = NonNullable<Awaited<ReturnType<typeof createExpense>>>
 export type SummarizeExpensesResult = NonNullable<Awaited<ReturnType<typeof summarizeExpenses>>>

@@ -81,15 +81,15 @@ test("只有这一句用难题：这一句带上，下一句不带；没选的�
 });
 
 for (const [code, status] of [["hard_budget_reached", 409], ["monthly_budget_reached", 409], ["hard_unavailable", 409], ["forbidden", 403]] as const) {
-  test(`难题不给用（${code}）：这一句连同接着的调查、选的那一档放回去，不自己换；换成日常再发才带 daily`, async () => {
-    const research = { task_id: 7, question: "哪个好" };
+  test(`难题不给用（${code}）：这一句连同带着的调查、选的那一档放回去，不自己换；换成日常再发才带 daily`, async () => {
+    const about = { kind: "research", id: "7", occurrence_start: null, label: "哪个好" };
     onPost = refuse(code, status);
-    await chat().send(conversationId, said, { research, tier: "hard" });
-    assert.deepEqual([thread().returned, thread().live, thread().following, thread().nextTier], [{ text: said, message: "难题这个月到上限了", code }, null, research, "hard"]);
+    await chat().send(conversationId, said, { about, tier: "hard" });
+    assert.deepEqual([thread().returned, thread().live, thread().about, thread().nextTier], [{ text: said, message: "难题这个月到上限了", code }, null, about, "hard"]);
     assert.equal(bodies.length, 1);
     onPost = (response) => (store(), stream(response, { type: "done", status: "completed" }));
-    await chat().send(conversationId, said, { research, tier: "daily" });
-    assert.deepEqual([bodies[1].tier, bodies[1].research_task_id, thread().returned, thread().live, thread().turns.length], ["daily", 7, null, null, 1]);
+    await chat().send(conversationId, said, { about, tier: "daily" });
+    assert.deepEqual([bodies[1].tier, (bodies[1].about as { id: string }).id, thread().returned, thread().live, thread().turns.length], ["daily", "7", null, null, 1]);
   });
 }
 

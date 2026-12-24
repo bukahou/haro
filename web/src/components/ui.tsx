@@ -171,8 +171,10 @@ export function Button({
   block,
   type = "button",
   icon: Icon,
+  label,
 }: {
   children: React.ReactNode;
+  label?: string; // 念给读屏的：看得见的字单独念说不清是哪一个的时候给
   onClick?: () => void;
   href?: string;
   disabled?: boolean;
@@ -197,7 +199,7 @@ export function Button({
     );
   }
   return (
-    <button type={type} className={className} onClick={onClick} disabled={disabled}>
+    <button type={type} className={className} onClick={onClick} disabled={disabled} aria-label={label}>
       {inner}
     </button>
   );

@@ -75,7 +75,7 @@ func (r *Runner) investigate(ctx context.Context, task Task, live *liveTask, not
 		sources: sourceNotes{}, report: investigationReport{review: reviewNone},
 		messages: []brain.ChatMessage{
 			{Role: brain.RoleSystem, Text: agent.Instructions},
-			{Role: brain.RoleUser, Text: taskMessage(now, task.FullQuestion())},
+			{Role: brain.RoleUser, Text: taskMessage(now, task.FullQuestion()) + r.previousNote(ctx, task)},
 		}}
 	conclude := q.gather
 	if len(notes) > 0 {
@@ -214,9 +214,11 @@ search:
 		case err != nil && expired:
 			continue // 下一圈判成时间上限（中途改成仔细的，时限也跟着变长）
 		case err != nil && report.gathered > 0: // 已经查到资料：不丢掉，和到上限一样用它们写结论
+			q.r.logger.Warn("调查：模型出错，用已经查到的写结论", "id", q.id, "err", brain.LogModelError(ctx, err))
 			stop = "调查模型出错：" + err.Error()
 			break search
 		case err != nil:
+			q.r.logger.Warn("调查：模型出错", "id", q.id, "err", brain.LogModelError(ctx, err))
 			report.status, report.reason = StatusFailed, "模型出错："+err.Error()
 			return conclusionDraft{}, false
 		case !concluded:
@@ -269,6 +271,7 @@ func (q *inquiry) concludeNow(ctx context.Context, stop string) (conclusionDraft
 		if ctx.Err() != nil {
 			return conclusionDraft{}, false
 		}
+		q.r.logger.Warn("调查：写结论时出错", "id", q.id, "err", brain.LogModelError(ctx, err))
 		report.status, report.reason = StatusFailed, stop+"；写结论时出错："+err.Error()
 		return conclusionDraft{}, false
 	}
@@ -314,7 +317,7 @@ func (q *inquiry) step(ctx context.Context, offer []brain.ToolSpec, searchCap in
 	}
 	draft, submitted, err := submittedConclusion(calls)
 	if err != nil {
-		q.r.logger.Warn("submit_conclusion 的参数不对", "err", err)
+		q.r.logger.Warn("submit_conclusion 的参数不对", "err", brain.LogError(ctx, err))
 		q.answerCalls(failureText(err))
 		return conclusionDraft{}, false, nil
 	}
@@ -352,7 +355,7 @@ func (q *inquiry) writeUp(ctx context.Context, stop string) (conclusionDraft, er
 	q.messages = append(q.messages, brain.ChatMessage{Role: brain.RoleAssistant, Text: text, ToolCalls: calls})
 	draft, submitted, decodeErr := submittedConclusion(calls)
 	if decodeErr != nil {
-		q.r.logger.Warn("写结论时给的 submit_conclusion 参数不对", "err", decodeErr)
+		q.r.logger.Warn("写结论时给的 submit_conclusion 参数不对", "err", brain.LogError(ctx, decodeErr))
 	}
 	if submitted && draft.Conclusion != "" {
 		return draft, nil

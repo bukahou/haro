@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,6 +47,8 @@ type Chat interface {
 	Answering(person, thread string) bool
 	Upload(ctx context.Context, person, thread string, data []byte) (conversationstore.Attachment, error)
 	Image(ctx context.Context, person, id string) ([]byte, error)
+	UploadFile(ctx context.Context, person, thread, name string, body io.Reader) (file conversationstore.Attachment, preview string, err error)
+	File(ctx context.Context, person, id string) (*os.File, conversationstore.Attachment, error)
 	Search(ctx context.Context, person, query string) ([]conversationstore.FoundTurn, error)
 	Stop(ctx context.Context, person, thread, turnID string) error
 	Threads(ctx context.Context, person string) ([]conversationstore.Thread, error)
@@ -300,9 +303,9 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 	versions := turn.Versions
 	reply.Versions = &versions
 	var said []string
-	attached := []string{}
+	attached, files := []string{}, []appapi.SentFile{}
 	for _, message := range turn.Messages {
-		if message.Role == brain.RoleUser && !message.Synthetic && (message.Text != "" || len(message.Pictures()) > 0) { // 只发了图的是空字符串
+		if message.Role == brain.RoleUser && !message.Synthetic && (message.Text != "" || len(message.Pictures())+len(message.Files) > 0) { // 只发了图、文件的是空字符串
 			said = append(said, message.Text)
 		}
 	}
@@ -312,11 +315,17 @@ func (w *turnWriter) turn(ctx context.Context, thread string, turn conversations
 		reply.Said = &text
 	}
 	for _, message := range turn.Messages {
+		if message.About != nil {
+			reply.About = turnAbout(message.About)
+		}
 		for _, picture := range message.Pictures() {
 			attached = append(attached, picture.ID)
 		}
+		for _, file := range message.Files {
+			files = append(files, w.server.sentFile(ctx, file))
+		}
 	}
-	reply.Attachments = &attached
+	reply.Attachments, reply.Files = &attached, &files
 	if len(attached) > 0 {
 		reply.Attachment = &attached[0]
 	}
@@ -384,6 +393,9 @@ func (w *turnWriter) replyBlocks(ctx context.Context, thread, via string, messag
 				blocks = append(blocks, appapi.ReplyBlock{Type: appapi.ReplyBlockTypeChange, Change: &change})
 			}
 		}
+	}
+	if w.blocks.has(blockEventGroup) {
+		blocks = s.groupEvents(ctx, blocks)
 	}
 	if len(sources.List) > 0 {
 		list := s.citedSources(language, sources.List)
@@ -500,16 +512,28 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{*invalid}))
 		return
 	}
-	if err != nil || strings.TrimSpace(message.Text) == "" && len(attached) == 0 {
+	files, invalid := filesOf(message)
+	if invalid != nil {
+		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{*invalid}))
+		return
+	}
+	if err != nil || strings.TrimSpace(message.Text) == "" && len(attached)+len(files) == 0 {
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "text"})
 		return
 	}
 	speaker := speakerOf(account)
 	language := languageFrom(r.Context())
-	lookup, denied := s.askedResearch(r.Context(), account.OwnerPerson, message.ResearchTaskId)
-	if denied != nil {
-		_ = denied.write(w)
+	about, lookup, invalid := s.aboutOf(r.Context(), account, message.About)
+	if invalid != nil {
+		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{*invalid}))
 		return
+	}
+	if about == nil {
+		var denied *problemReply
+		if lookup, denied = s.askedResearch(r.Context(), account.OwnerPerson, message.ResearchTaskId); denied != nil {
+			_ = denied.write(w)
+			return
+		}
 	}
 	tier, known := tierOf(message.Tier)
 	if !known {
@@ -517,13 +541,13 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	turn, err := s.opts.Chat.Send(r.Context(), speaker, threadOf(r.PathValue("conversationId")),
-		chat.Message{Text: message.Text, Attachments: attached, Lookup: lookup, Tier: tier}, language)
+		chat.Message{Text: message.Text, Attachments: attached, Files: files, Lookup: lookup, About: about, Tier: tier}, language)
 	var missing *chat.AttachmentError
 	switch {
 	case errors.As(err, &missing):
 		writeProblemJSON(w, s.invalidProblem(s.languageOf(r.Context()), []fieldIssue{attachmentIssue(message, missing)}))
 		return
-	case errors.Is(err, chat.ErrNoImages):
+	case errors.Is(err, chat.ErrNoImages), errors.Is(err, chat.ErrNoFiles):
 		s.writeProblem(w, r, http.StatusBadRequest, appapi.ErrorCodeValidationFailed, map[string]string{"detail": "attachment"})
 		return
 	case errors.Is(err, chat.ErrNotFound):
@@ -563,6 +587,13 @@ func attachmentsOf(message appapi.MessageSend) (attached []string, invalid *fiel
 
 // attachmentIssue 是这一句带的图片里有一张不行：指到请求里的那一项，说明按为什么不行写。
 func attachmentIssue(message appapi.MessageSend, missing *chat.AttachmentError) fieldIssue {
+	if missing.File {
+		issue := fieldIssue{pointer: []string{"files", strconv.Itoa(missing.Index)}, rule: "unknown_file"}
+		if errors.Is(missing, chat.ErrAttachmentGone) {
+			issue.rule = "file_gone"
+		}
+		return issue
+	}
 	issue := fieldIssue{pointer: []string{"attachment"}, rule: "unknown_image"}
 	if len(deref(message.Attachments)) > 0 {
 		issue.pointer = []string{"attachments", strconv.Itoa(missing.Index)}
@@ -653,7 +684,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, ctx context.Context, events
 				}
 				line = ":\n\n" // 注释行：客户端按规范跳过，只是不让中间的代理当成断了
 			} else {
-				data, err := json.Marshal(writer.event(ctx, event))
+				data, err := json.Marshal(writer.grouped(ctx, writer.event(ctx, event)))
 				if err != nil {
 					return
 				}
@@ -684,11 +715,26 @@ type eventWriter struct {
 	server         *Server
 	person, thread string
 	blocks         knownBlocks
+	events         []appapi.Change // 到现在为止连着记的几条日程（见 event_groups.go）；断开了是空的
 }
 
 // streamBlocks 是流里给哪些后来加的：最早的四类改动卡片总是给（0.27.0 起就是这样），别的（要办的卡片、出处）要在地址里写明。
 func streamBlocks(r *http.Request) knownBlocks {
 	return append(knownBlocks{blockChange}, r.URL.Query()["blocks"]...)
+}
+
+// grouped 把连着记的第二条日程起换成合起来的一张（客户端认得时）；别的事件原样返回。
+func (w *eventWriter) grouped(ctx context.Context, out appapi.ChatEvent) appapi.ChatEvent {
+	switch {
+	case !w.blocks.has(blockEventGroup) || out.Type == appapi.ChatEventTypeToolStarted || out.Type == appapi.ChatEventTypeToolFinished || out.Type == appapi.ChatEventTypeThinking:
+	case !newEvent(out.Change):
+		w.events = nil
+	default:
+		if w.events = append(w.events, *out.Change); len(w.events) > 1 {
+			return appapi.ChatEvent{Type: appapi.ChatEventTypeEventGroup, EventGroup: w.server.eventGroup(ctx, slices.Clone(w.events))}
+		}
+	}
+	return out
 }
 
 // event 是给 App 的一个事件。

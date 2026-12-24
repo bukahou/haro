@@ -498,7 +498,7 @@ func (g *Guard) Brief(person string) brain.Briefing {
 		g.logger.Warn("额度提醒：现在算不出用了多少，下一轮再说", "err", err)
 		return brain.Briefing{}
 	}
-	return brain.Briefing{Lines: []string{"额度提醒（找机会用一句话告诉主人，不用展开）：" + warnText(spent, limit)}, Delivered: told}
+	return brain.Briefing{Lines: []string{"额度提醒（找机会用一句话告诉主人，不用展开）：" + warnText(spent, limit)}, Basis: []string{"额度提醒：" + warnText(spent, limit)}, Delivered: told}
 }
 
 // warnMonthLayout 是记「提醒过哪个月」的写法；briefTimeout 是附上提醒时读账本最多等多久（本机的库，平常几毫秒）。

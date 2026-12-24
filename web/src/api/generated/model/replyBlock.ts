@@ -20,11 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.38.0
+ * OpenAPI spec version: 0.39.0
  */
 import type { Change } from './change';
 import type { CitedSource } from './citedSource';
 import type { ConfirmationCard } from './confirmationCard';
+import type { EventGroup } from './eventGroup';
 import type { Mail } from './mail';
 import type { MemoryCard } from './memoryCard';
 import type { Outreach } from './outreach';
@@ -49,6 +50,7 @@ export interface ReplyBlock {
   outreach?: Outreach;
   memory?: MemoryCard;
   mail?: Mail;
+  event_group?: EventGroup;
   /** type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它 */
   placeholder?: boolean;
   /**

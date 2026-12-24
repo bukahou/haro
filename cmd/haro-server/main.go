@@ -32,6 +32,7 @@ import (
 	"github.com/bukahou/haro/internal/endpoint"
 	"github.com/bukahou/haro/internal/llm"
 	"github.com/bukahou/haro/internal/money"
+	"github.com/bukahou/haro/internal/pdfpages"
 	"github.com/bukahou/haro/internal/persona"
 	"github.com/bukahou/haro/internal/pricecatalog"
 	"github.com/bukahou/haro/internal/readiness"
@@ -46,6 +47,7 @@ import (
 )
 
 func main() {
+	pdfpages.RunIfCounter() // 被自己叫起来数 PDF 页数的：数完就退出
 	showVersion := flag.Bool("version", false, "打印版本号后退出")
 	versionJSON := flag.Bool("json", false, "和 -version 一起用：输出一行 JSON（program、version、os、arch、go），给 CI 读")
 	restoreDB := flag.String("restore-db", "", "把这个库文件还原成升级表结构之前的备份后退出（先停下服务端；不带 -from 时列出有哪些备份）")

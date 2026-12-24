@@ -15,6 +15,7 @@ import { draftOf, EventForm, inputOf } from "@/components/calendar/EventForm";
 import { occurrenceHref, useRepeatLabel } from "@/components/calendar/repeat";
 import { useConflictNotice } from "@/components/calendar/useConflictNotice";
 import { useUndoToast } from "@/components/changes/useUndoToast";
+import { AskHaro } from "@/components/chat/AskHaro";
 import { confirmDialog, openDialog, showToast } from "@/components/overlay";
 import { Banner, Button, Failure, KV, KVRow, Loading, Page, Tag } from "@/components/ui";
 import { addDays, allDayKeyOf, dateOfKey, timeOf } from "@/lib/calendarDays";
@@ -122,11 +123,14 @@ function EventView({ event, start, end, reload }: { event: CalendarEvent; start:
       title={event.title}
       back="/calendar"
       actions={
-        event.editable && (
-          <Button small icon={Pencil} disabled={busy} onClick={() => void startEditing()}>
-            {t("common.edit")}
-          </Button>
-        )
+        <>
+          <AskHaro kind="event" id={event.event_id} occurrenceStart={recurring ? start : null} />
+          {event.editable && (
+            <Button small icon={Pencil} disabled={busy} onClick={() => void startEditing()}>
+              {t("common.edit")}
+            </Button>
+          )}
+        </>
       }
     >
       {!event.editable && (

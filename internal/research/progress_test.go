@@ -36,7 +36,7 @@ func TestProgressFollowsTheWork(t *testing.T) {
 	var rig *researchRig
 	note := func() {
 		tasks, err := rig.runner.Tasks(brain.WithLanguage(t.Context(), "zh"), "owner", 1)
-		status, statusErr := rig.runner.Status(brain.WithLanguage(t.Context(), "zh"), "owner", nil)
+		status, statusErr := rig.runner.Status(brain.WithLanguage(t.Context(), "zh"), "owner", nil, false)
 		if err != nil || statusErr != nil || tasks[0].ProgressText != status.Tasks[0].ProgressText || tasks[0].Progress == nil {
 			t.Errorf("两处说的应一样：%+v %+v %v %v", tasks, status, err, statusErr)
 			return

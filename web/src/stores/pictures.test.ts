@@ -11,7 +11,8 @@ const browser = await openBrowser();
 const { useSession } = await import("../auth/session.ts");
 const { useClientConfig } = await import("./clientConfig.ts");
 const { useChat } = await import("./chat.ts");
-const { newConversationTray, usePictures } = await import("./pictures.ts");
+const { usePictures } = await import("./pictures.ts");
+const { newConversationTray } = await import("./uploadTrays.ts");
 after(() => browser.close());
 
 const image = (name: string, bytes = 10) => new File([new Uint8Array(bytes)], name, { type: "image/png" });

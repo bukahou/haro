@@ -15,7 +15,7 @@ import (
 const oldSourcesGolden = "testdata/old-clients-0.29a.json"
 
 // 没写认得出处的客户端：引用了资料的几轮（平常的、换过的、旧版本）、流、搜索，和调查的清单，都和那一版的程序给的一样，只许多出字段；
-// 对话那几样，除了后来不分客户端都给的 tier、tier_label、attachments、remembering，连字段都不多。
+// 对话那几样，除了后来不分客户端都给的 tier、tier_label、attachments、files、about、remembering，连字段都不多。
 func TestOldClientsDoNotSeeSources(t *testing.T) {
 	data, err := os.ReadFile(oldSourcesGolden)
 	if err != nil {
@@ -29,7 +29,7 @@ func TestOldClientsDoNotSeeSources(t *testing.T) {
 	if where := firstDifference(golden, got, ""); where != "" {
 		t.Errorf("旧的客户端看到的变了：%s", where)
 	}
-	dropFields(got, "tier", "tier_label", "attachments", "remembering")
+	dropFields(got, "tier", "tier_label", "attachments", "files", "about", "remembering")
 	for name := range golden {
 		if name != "tasks" && name != "running_task" && mustJSON(golden[name]) != mustJSON(got[name]) {
 			t.Errorf("%s：多了字段：%s", name, mustJSON(got[name]))

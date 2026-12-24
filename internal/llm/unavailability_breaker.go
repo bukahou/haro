@@ -151,7 +151,8 @@ func (b *UnavailabilityBreaker) Brief(string) brain.Briefing {
 	if down >= time.Minute {
 		span = fmt.Sprintf("大约 %.0f 分钟", down.Minutes())
 	}
-	return brain.Briefing{Lines: []string{fmt.Sprintf("刚才连不上云端的大模型（%s），刚刚恢复：这一轮用一句话顺带告诉主人刚才断过。", span)},
+	fact := fmt.Sprintf("刚才连不上云端的大模型（%s），刚刚恢复", span)
+	return brain.Briefing{Lines: []string{fact + "：这一轮用一句话顺带告诉主人刚才断过。"}, Basis: []string{fact},
 		Delivered: func() {
 			b.mu.Lock()
 			defer b.mu.Unlock()

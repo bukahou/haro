@@ -72,7 +72,8 @@ func (t ConversationTurn) estimatedTokens() int {
 		}
 		tokens += EstimateMessageTokens(message)
 	}
-	return tokens
+	most, _ := loadOf(t.files())
+	return tokens + most
 }
 
 // EstimatedContext 估一个人的一条对话带给模型时大约多少 token（历史和摘要，不含系统提示词、工具定义）；没有这条对话、没设对话库为 0。
@@ -93,9 +94,13 @@ func (b *ConversationBook) EstimatedContext(person, thread string) (int, error) 
 	return tokens, nil
 }
 
-// EstimateMessageTokens 估一条消息（文字、图片、工具调用）大约多少 token。
+// EstimateMessageTokens 估一条消息（文字、图片、带上的文件、工具调用）大约多少 token。
 func EstimateMessageTokens(message ChatMessage) int {
 	tokens := messageOverheadTokens + EstimateTokens(message.Text) + estimatedPictureTokens(message)
+	for _, document := range message.Documents {
+		_, most := document.Tokens()
+		tokens += most
+	}
 	for _, call := range message.ToolCalls {
 		arguments, _ := json.Marshal(call.Arguments)
 		tokens += messageOverheadTokens + EstimateTokens(call.Name) + EstimateTokens(string(arguments))

@@ -56,6 +56,8 @@ type ConversationTurn struct {
 	ResultsWithheld bool `json:"results_withheld,omitempty"`
 	// PicturesWithheld：这一轮主人发的图不再带给模型（历史里的图太多了，或者带着它们的请求被拒收过）。编号照样留着
 	PicturesWithheld bool `json:"pictures_withheld,omitempty"`
+	// FilesWithheld：这一轮主人发的文件不再带给模型（见 limitFilesLocked、模型服务没收下）
+	FilesWithheld bool `json:"files_withheld,omitempty"`
 	// OutsideSeen：模型在这一轮里看没看过别人写的内容（见 SawOutsideContent）
 	OutsideSeen OutsideSeen `json:"outside_seen,omitempty"`
 	// Ending：这一轮怎么结束的；空 = 不知道（开始记之前的、旧版写的）
@@ -110,6 +112,7 @@ type ConversationBook struct {
 	outreach OutreachTurns // 「haro 找你」的记录（FindOutreachIn）；nil = 只在内存里找
 
 	pictures PictureFiles // 历史里的图从哪取（ShowPicturesFrom）；nil = 不带，只写明有几张
+	files    StoredFiles  // 历史里的文件从哪取（ShowFilesFrom）；nil = 不带
 
 	summaryAgent *Agent            // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
 	typedSummary *Agent            // 写打字对话的摘要的代理（SummarizeTypedWith）；nil = 用上面那个
@@ -386,17 +389,19 @@ func cloneTurns(turns []ConversationTurn) []ConversationTurn {
 // messages 返回历史消息的副本（不含系统提示词）。每一轮前面加一条时间标记（系统合成）：
 // 模型分得清哪句是什么时候说的（隔天的「明天」、几十分钟前说的「现在几点」）；标记由存下的时间算出，每次都一样，不影响提示词缓存。
 func (c *Conversation) messages() []ChatMessage {
-	_, messages, _ := c.snapshot(nil)
+	_, messages, _ := c.snapshot(nil, nil)
 	return messages
 }
 
 // snapshot 一次取出滚动摘要和窗口里的历史：分两次取的话，后台的摘要恰好在中间写完，那几轮两边都没有。
 // outside 是这些历史里有没有哪一轮看过别人写的内容。revising 是正在换的那一轮（nil = 没有）：重新回答时不带它，
-// 接着写时带到断开的地方（不带系统补的那句说明）。图片只有编号，由 ConversationBook.showPictures 读出来（不在持有锁时读文件）。
-func (c *Conversation) snapshot(revising *revision) (summary string, messages []ChatMessage, outside bool) {
+// 接着写时带到断开的地方（不带系统补的那句说明）。图片、文件只有编号，由 ConversationBook.showPictures、loadFiles 读出来（不在持有锁时读文件）。
+// fresh 是这一句新发的文件：一次带得下多少要算上它。
+func (c *Conversation) snapshot(revising *revision, fresh []FileAttachment) (summary string, messages []ChatMessage, outside bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.limitPicturesLocked()
+	c.limitFilesLocked(fresh, revising)
 	for _, turns := range [][]ConversationTurn{c.unsummarized, c.history} { // 还没压进摘要的，先照常带着
 		for _, turn := range turns {
 			carried := turn.Messages
@@ -405,6 +410,16 @@ func (c *Conversation) snapshot(revising *revision) (summary string, messages []
 					continue
 				}
 				carried = withoutSystemTail(carried)
+			}
+			for _, message := range carried {
+				if len(message.Files) == 0 {
+					continue
+				}
+				if attached := filesMessage(message.Files); turn.FilesWithheld {
+					messages = append(messages, withoutFiles(attached, filesTooMany))
+				} else {
+					messages = append(messages, attached)
+				}
 			}
 			messages = append(messages, ChatMessage{Role: RoleUser, Text: turnTimeLabel(turn.At), Synthetic: true})
 			if turn.ResultsWithheld {
@@ -490,6 +505,7 @@ func (c *Conversation) compactAfterTurn(contextTokens int, contextUnknown bool) 
 
 // compactLocked 在一轮之后把放不下的较早几轮移出窗口（打字的对话见 typed_context.go）。调用方持有 c.mu。
 func (c *Conversation) compactLocked(contextTokens int, contextUnknown, summarizing bool) {
+	contextTokens = c.textContextLocked(contextTokens) // 文件不算：发一份大的就会把前面的对话全压掉
 	if c.typed() {
 		c.makeRoomLocked(contextTokens, contextUnknown, summarizing)
 		return

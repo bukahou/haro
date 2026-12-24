@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
@@ -21,19 +22,13 @@ func (s *Server) researchTaskOf(ctx context.Context, account accounts.Account, t
 	reply := appapi.ResearchTask{TaskId: task.ID, Question: task.Question, Status: appapi.ResearchStatus(task.Status),
 		StatusLabel: s.texts.say(language, "research."+string(task.Status), nil), Conclusion: optional(task.Conclusion),
 		Sources: append([]string{}, task.Sources...), StopReason: optional(task.StopReason), CreatedAt: task.CreatedAt}
-	conditions, sources := append([]string{}, task.Conditions...), make([]appapi.WebSource, 0, len(task.Sources))
-	for i, source := range task.Sources {
-		title := ""
-		if i < len(task.SourceTitles) {
-			title = task.SourceTitles[i]
-		}
-		sources = append(sources, webSource(title, source))
-	}
+	conditions, sources := append([]string{}, task.Conditions...), sourcesOfTask(task)
 	reply.Conditions, reply.SourceList = &conditions, &sources
 	reply.Depth = new(string(task.Depth))
 	if task.Depth == research.DepthCareful {
 		reply.DepthLabel = optional(s.texts.say(language, "research.depth.careful", nil))
 	}
+	s.noteAgain(ctx, account, task, &reply)
 	if task.Status.Finished() || task.Progress == nil {
 		return reply
 	}
@@ -46,6 +41,31 @@ func (s *Server) researchTaskOf(ctx context.Context, account accounts.Account, t
 	reply.Estimate = optional(s.opts.Research.Estimate(language, task.Depth))
 	reply.ChangeDepth = s.depthOption(ctx, account, task)
 	return reply
+}
+
+// sourcesOfTask 是一个调查的来源，带着标题和网站名。
+func sourcesOfTask(task research.Task) []appapi.WebSource {
+	sources := make([]appapi.WebSource, 0, len(task.Sources))
+	for i, source := range task.Sources {
+		title := ""
+		if i < len(task.SourceTitles) {
+			title = task.SourceTitles[i]
+		}
+		sources = append(sources, webSource(title, source))
+	}
+	return sources
+}
+
+// depthRefused 是现在用不了仔细查的那种的回答。
+func (s *Server) depthRefused(ctx context.Context, err error, refused *research.DepthError) problemReply {
+	reply := s.tierProblem(ctx, err)
+	if reply == nil { // 说不清是哪一类的：照用不了说
+		problem := s.fail(ctx, http.StatusConflict, appapi.ErrorCodeHardUnavailable, nil)
+		reply = &problem
+	}
+	said := refused.Said()
+	reply.problem.Detail = &said
+	return *reply
 }
 
 // depthOption 是在排队、在查的调查能换成另一种的那个按钮；不是管理员、没有仔细的那种时为 nil（不显示）。
@@ -91,14 +111,7 @@ func (s *Server) ChangeResearchDepth(ctx context.Context, request appapi.ChangeR
 	case errors.As(err, &late):
 		return s.conflict(ctx, s.texts.say(s.languageOf(ctx), "research.depth."+string(late.Block), nil)), nil
 	case errors.As(err, &refused):
-		reply := s.tierProblem(ctx, err)
-		if reply == nil { // 说不清是哪一类的：照用不了说
-			problem := s.fail(ctx, http.StatusConflict, appapi.ErrorCodeHardUnavailable, nil)
-			reply = &problem
-		}
-		said := refused.Said()
-		reply.problem.Detail = &said
-		return *reply, nil
+		return s.depthRefused(ctx, err, refused), nil
 	case errors.Is(err, brain.ErrInvalidArguments): // 不认得的一种：⛔ 不当成普通的
 		return s.invalid(ctx, fieldIssue{pointer: []string{"depth"}, rule: "invalid"}), nil
 	case err != nil:
@@ -112,7 +125,7 @@ func (s *Server) ChangeResearchDepth(ctx context.Context, request appapi.ChangeR
 }
 
 // ListResearchTasks 实现 appapi.StrictServerInterface。
-func (s *Server) ListResearchTasks(ctx context.Context, _ appapi.ListResearchTasksRequestObject) (appapi.ListResearchTasksResponseObject, error) {
+func (s *Server) ListResearchTasks(ctx context.Context, request appapi.ListResearchTasksRequestObject) (appapi.ListResearchTasksResponseObject, error) {
 	account, denied := s.me(ctx)
 	if denied != nil {
 		return *denied, nil
@@ -120,7 +133,14 @@ func (s *Server) ListResearchTasks(ctx context.Context, _ appapi.ListResearchTas
 	if s.opts.Research == nil {
 		return s.absent(ctx, appapi.UnavailableFeatureResearch), nil
 	}
-	tasks, err := s.opts.Research.Tasks(brain.WithLanguage(ctx, s.languageOf(ctx)), account.OwnerPerson, researchListLimit)
+	ctx = brain.WithLanguage(ctx, s.languageOf(ctx))
+	find := func() ([]research.Task, error) {
+		if query := strings.TrimSpace(deref(request.Params.Q)); query != "" {
+			return s.opts.Research.Search(ctx, account.OwnerPerson, query, researchListLimit)
+		}
+		return s.opts.Research.Tasks(ctx, account.OwnerPerson, researchListLimit)
+	}
+	tasks, err := find()
 	if err != nil {
 		return s.internalError(ctx, "读调查", err), nil
 	}
@@ -229,5 +249,5 @@ func (s *Server) askedResearch(ctx context.Context, person string, id *int64) (*
 		failed := s.internalError(ctx, "读接着问的调查", err)
 		return nil, &failed
 	}
-	return &brain.ToolCall{Name: research.StatusTool, Arguments: map[string]any{"id": *id}}, nil
+	return &brain.ToolCall{Name: research.StatusTool, Arguments: map[string]any{"id": *id, "earlier": true}}, nil
 }

@@ -1,5 +1,5 @@
 // 正在答的一轮：是怎么来的、流回来的几块、出了什么事。数据的走法在 chat.ts。
-import type { AnswerTier, Change, ChatEvent, CitedSource, ConfirmationCard, Mail, MemoryCard, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn } from "@/api/generated/model";
+import type { AnswerTier, Change, ChatEvent, CitedSource, ConfirmationCard, EventGroup, Mail, MemoryCard, ReceiptCard, ReplyBlock, ResearchCard, SourcesKind, Turn, TurnAbout } from "@/api/generated/model";
 
 import messages from "../../messages/zh.json";
 
@@ -18,6 +18,7 @@ export type LiveBlock =
   | { type: "research"; research: ResearchCard }
   | { type: "confirmation"; confirmation: ConfirmationCard }
   | { type: "change"; change: Change }
+  | { type: "event_group"; event_group: EventGroup } // 连着记的几条日程，一张卡片
   | { type: "receipt"; receipt: ReceiptCard }
   | { type: "memory"; memory: MemoryCard }
   | { type: "mail"; mail: Mail }
@@ -33,9 +34,9 @@ export interface ThinkingSpan {
 // 换最后一轮的回答：重新回答（tier：换哪一档来答，不填照原来的），或者接着写到上限停下的
 export type RevisionRequest = { kind: "regenerate" | "continue"; seq: number; tier?: AnswerTier };
 
-// 这一轮是怎么来的：说一句（可以带图，可以接着一个调查问），在确认卡片上点了确认 / 取消，或者换最后一轮的回答
+// 这一轮是怎么来的：说一句（可以带图片、文件，可以带着一条日程、一笔账……问），在确认卡片上点了确认 / 取消，或者换最后一轮的回答
 export type LiveRequest =
-  | { kind: "message"; text: string; pictures: string[]; research: ResearchCard | null; tier: AnswerTier | null } // pictures：带的图，按顺序（usePictures 里的 key）；tier：只有这一句用哪一档，null = 照这条对话的
+  | { kind: "message"; text: string; pictures: string[]; files: string[]; about: TurnAbout | null; tier: AnswerTier | null } // pictures、files：带的图片、文件，按顺序（usePictures、useFiles 里的 key）；tier：只有这一句用哪一档，null = 照这条对话的
   | { kind: "decision"; actionId: string; confirm: boolean }
   | RevisionRequest;
 
@@ -106,8 +107,18 @@ export function applyEvent(blocks: LiveBlock[], event: ChatEvent): LiveBlock[] {
       return event.confirmation ? [...blocks, { type: "confirmation", confirmation: event.confirmation }] : blocks;
     case "change": {
       const change = event.change;
-      if (!change || blocks.some((block) => block.type === "change" && block.change.change_id === change.change_id)) return blocks;
+      const shown = (block: LiveBlock) => (block.type === "change" ? [block.change] : block.type === "event_group" ? block.event_group.items : []).some((known) => known.change_id === change?.change_id);
+      if (!change || blocks.some(shown)) return blocks;
       return [...blocks, { type: "change", change }];
+    }
+    case "event_group": { // 前面单独来过的几条、同一张更早的样子都换成它，留在第一条的位置
+      const group = event.event_group;
+      if (!group) return blocks;
+      const inside = new Set(group.items.map((change) => change.change_id));
+      const replaced = (block: LiveBlock) => (block.type === "change" && inside.has(block.change.change_id)) || (block.type === "event_group" && block.event_group.group_id === group.group_id);
+      const at = blocks.findIndex(replaced);
+      const card: LiveBlock = { type: "event_group", event_group: group };
+      return at < 0 ? [...blocks, card] : [...blocks.slice(0, at), card, ...blocks.slice(at).filter((block) => !replaced(block))];
     }
     case "receipt": { // 同一张又交了一次：换成后来的那份，不摆两张
       const receipt = event.receipt;

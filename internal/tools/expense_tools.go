@@ -226,6 +226,7 @@ type findExpensesInput struct {
 	To       string `json:"to,omitempty" jsonschema:"按时间段查：到什么时候为止（不含；RFC 3339，带时区偏移）"`
 	Category string `json:"category,omitempty" jsonschema:"只看这个分类（键）"`
 	Query    string `json:"query,omitempty" jsonschema:"按内容找：店名、买的东西（不限时间；和 from、to 一起填时只看那段时间里的）"`
+	ID       string `json:"id,omitempty" jsonschema:"知道编号时只看这一笔（别的都不用填）"`
 }
 
 type categoryTotal struct {
@@ -251,6 +252,15 @@ type findExpensesOutput struct {
 // find 查账：from、to 和 query 至少给一样；按时间段时最长 maxExpenseSpan。
 func (d expenseDesk) find(ctx context.Context, in findExpensesInput) (findExpensesOutput, error) {
 	person, query := brain.SpeakerFrom(ctx), strings.TrimSpace(in.Query)
+	if in.ID != "" {
+		one, err := d.book.Expense(ctx, person, in.ID)
+		if errors.Is(err, expenses.ErrNotFound) {
+			return findExpensesOutput{}, brain.NoRetry(errors.New("没有这笔账了（删掉了）：照实告诉主人"))
+		} else if err != nil {
+			return findExpensesOutput{}, err
+		}
+		return d.summary(ctx, person, []expenses.Expense{one}, nil)
+	}
 	var from, to time.Time
 	if in.From != "" || in.To != "" {
 		var errFrom, errTo error

@@ -29,7 +29,7 @@ func crossOrigin(spec *openapi3.T, webURL string, next http.Handler) (http.Handl
 		AllowedOrigins: []string{origin},
 		AllowedMethods: contractMethods(spec),
 		AllowedHeaders: []string{"Authorization", "Content-Type", "Accept-Language"},
-		ExposedHeaders: []string{"Retry-After"},
+		ExposedHeaders: []string{"Retry-After", "Content-Disposition"}, // 后一个：下载的文件叫什么
 		MaxAge:         crossOriginMaxAge,
 	}).Handler(next), nil
 }

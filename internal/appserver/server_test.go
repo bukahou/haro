@@ -24,6 +24,7 @@ import (
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/calendar"
+	"github.com/bukahou/haro/internal/chat"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/money"
@@ -74,6 +75,7 @@ type fixture struct {
 	// conversations、conversationsDB：对话库和它的文件
 	conversations   *conversationstore.SQLiteStore
 	conversationsDB string
+	chat            *chat.Service
 }
 
 func newFixture(t *testing.T) fixture {
@@ -497,7 +499,7 @@ func TestCrossOrigin(t *testing.T) {
 		t.Errorf("预检：%d %v", preflight.StatusCode, preflight.Header)
 	}
 	if response := send(withWeb, "GET", "/api/v1/me", web); response.StatusCode != http.StatusUnauthorized ||
-		response.Header.Get("Access-Control-Allow-Origin") != web {
+		response.Header.Get("Access-Control-Allow-Origin") != web || !strings.Contains(response.Header.Get("Access-Control-Expose-Headers"), "Content-Disposition") {
 		t.Errorf("没登录的回答也要带跨域的头：%d %v", response.StatusCode, response.Header)
 	}
 	if response := send(withWeb, "GET", "/api/v1/client-config", "https://evil.example"); response.Header.Get("Access-Control-Allow-Origin") != "" {

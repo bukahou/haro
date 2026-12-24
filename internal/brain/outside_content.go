@@ -36,7 +36,9 @@ func (t ConversationTurn) SawOutsideContent() bool {
 	if t.OutsideSeen != OutsideUnknown {
 		return t.OutsideSeen == OutsideWasSeen
 	}
-	return slices.ContainsFunc(t.Messages, func(message ChatMessage) bool { return message.Role == RoleTool || len(message.Pictures()) > 0 })
+	return slices.ContainsFunc(t.Messages, func(message ChatMessage) bool {
+		return message.Role == RoleTool || len(message.Pictures()) > 0 || len(message.Files) > 0
+	})
 }
 
 // ToldFromOutside 判断这一轮是不是 haro 自己来说的、说的里面有别人写的字（盯着的网页变了、调查的结论）：主人没有开口，那句又不是 haro 的意思，

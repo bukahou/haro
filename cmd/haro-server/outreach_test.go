@@ -68,6 +68,27 @@ func TestOutreachIsWired(t *testing.T) {
 	}
 }
 
+// 再查一次的查完了，说出来的和第一次的分得清：变了几处、没变、没比成、没查成；变了什么（照网页写的）不说。
+func TestRecheckAnnouncement(t *testing.T) {
+	phrases, err := brain.LoadPhrases("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, task := range map[string]research.Task{
+		"调查「耳机」查完了，想听结论就跟我说。":             {Status: research.StatusDone},
+		"调查「耳机」重新查完了，和上次比有 2 处变了，想听就跟我说。": {Status: research.StatusDone, PreviousID: 1, Compared: &research.Comparison{Changes: []string{"甲", "乙"}}},
+		"调查「耳机」重新查完了，要紧的都没变。":             {Status: research.StatusDone, PreviousID: 1, Compared: &research.Comparison{}},
+		"调查「耳机」重新查完了，想听结论就跟我说。":           {Status: research.StatusDone, PreviousID: 1},
+		"调查「耳机」重新查完了，可能不全，想听结论就跟我说。":      {Status: research.StatusPartial, PreviousID: 1, Compared: &research.Comparison{Changes: []string{"甲"}}},
+		"调查「耳机」重新查的这次没查成，想知道怎么回事就问我。":     {Status: research.StatusFailed, PreviousID: 1},
+	} {
+		task.Question, task.Language = "耳机", "zh"
+		if got := researchAnnouncement(phrases, task); got.Text != want {
+			t.Errorf("%q，应是 %q", got.Text, want)
+		}
+	}
+}
+
 // 查完的那一条在 App 里看过了，就算告诉过了：任务板不再附「查完了，要听吗」；别的没看过的照旧附着。
 func TestSeeingTheResearchMessageCountsAsTold(t *testing.T) {
 	ctx, logger := t.Context(), slog.New(slog.DiscardHandler)

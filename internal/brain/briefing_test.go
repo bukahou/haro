@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -13,9 +15,30 @@ import (
 	"github.com/bukahou/haro/internal/realtimeproto"
 )
 
-type staticBriefer struct{ lines []string }
+type staticBriefer struct {
+	lines       []string
+	fromOutside bool
+}
 
-func (b staticBriefer) Brief(string) brain.Briefing { return brain.Briefing{Lines: b.lines} }
+func (b staticBriefer) Brief(string) brain.Briefing {
+	return brain.Briefing{Lines: b.lines, FromOutside: b.fromOutside}
+}
+
+// 附的情况里有别人写的字（调查和上次比变了什么）：这一轮算看过别人写的内容，之后改和删先问；平常的情况不算。
+func TestBriefingFromOutsideCounts(t *testing.T) {
+	for fromOutside, want := range map[bool]brain.OutsideSeen{true: brain.OutsideWasSeen, false: brain.OutsideNotSeen} {
+		store := openTestConversations(t)
+		session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: braintest.NewModel(t, braintest.Say("好。"))}), TextOnly: true, Tools: &fakeToolbox{},
+			Conversations: brain.NewConversationBook(store, brain.Options{}, quiet), Briefers: []brain.Briefer{staticBriefer{lines: []string{"便宜了 2,000 日元"}, fromOutside: fromOutside}}},
+			brain.Options{}, quiet)
+		defer session.Close()
+		textInput(t, session, brain.TextInput{Text: "在吗", Person: "主人", Language: "zh"})
+		record, _, err := store.LoadConversation("主人", "")
+		if err != nil || record.History[0].OutsideSeen != want {
+			t.Errorf("%v：%+v %v", fromOutside, record.History, err)
+		}
+	}
+}
 
 // reportBriefer 附上一条要「说完才算告诉了」的情况，记下确认了几次、被打断了几次。
 type reportBriefer struct {
@@ -262,7 +285,7 @@ func TestProfileGoesIntoSystemPromptAfterInstructions(t *testing.T) {
 
 // 只在家里的语音上附的（早上的简报），打字的对话里没有；接在别的情况后面。
 func TestVoiceBriefersOnlyOnVoice(t *testing.T) {
-	parts := brain.Components{Synthesizer: fakeSynthesizer{}, Briefers: []brain.Briefer{staticBriefer{[]string{"每轮都有"}}}, VoiceBriefers: []brain.Briefer{staticBriefer{[]string{"早上的简报"}}}}
+	parts := brain.Components{Synthesizer: fakeSynthesizer{}, Briefers: []brain.Briefer{staticBriefer{lines: []string{"每轮都有"}}}, VoiceBriefers: []brain.Briefer{staticBriefer{lines: []string{"早上的简报"}}}}
 	situation := func(model *braintest.Model) string {
 		for _, message := range model.LastRequest().Messages {
 			if message.Synthetic {
@@ -284,5 +307,65 @@ func TestVoiceBriefersOnlyOnVoice(t *testing.T) {
 	textTurn(t, session, "早", "主人")
 	if text := situation(typed); !strings.Contains(text, "每轮都有") || strings.Contains(text, "早上的简报") {
 		t.Errorf("打字：%q", text)
+	}
+}
+
+// tellingBriefer 只在第一轮附上一件要告诉主人的事：Lines 里有怎么说，Basis 只有是什么事。
+type tellingBriefer struct{ told atomic.Bool }
+
+func (b *tellingBriefer) Brief(string) brain.Briefing {
+	if b.told.Load() {
+		return brain.Briefing{Lines: []string{"现在 10 点"}}
+	}
+	return brain.Briefing{Lines: []string{"现在 9 点", "调查 #2 重新查完了，最便宜的换成亚马逊。最后用一句话告诉他。"}, Basis: []string{"调查 #2 重新查完了，最便宜的换成亚马逊"}, FromOutside: true,
+		Delivered: func() { b.told.Store(true) }}
+}
+
+// 照附注告诉过主人的事，依据留在那一轮里：之后几轮看得到（不会说「刚才是我编的」），只留是什么事，不留怎么说、别的情况；
+// 那一轮以前的一个字不差，留下以后也不再变（提示词缓存接得上）；当别人写的内容，不进摘要，主人那句、App 里看到的都没有它。
+func TestToldThingsLeaveTheirBasis(t *testing.T) {
+	store := openTestConversations(t)
+	book := brain.NewConversationBook(store, brain.Options{}, quiet)
+	model := braintest.NewModel(t, braintest.Say("你好。"), braintest.Say("星期四。对了，那个调查重新查完了，最便宜的换成了亚马逊。"), braintest.Say("吃火锅。"), braintest.Say("炸鸡。"))
+	briefer := &tellingBriefer{}
+	briefer.told.Store(true)
+	say := func(text string) {
+		t.Helper()
+		session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: model}), TextOnly: true, Tools: &fakeToolbox{}, Conversations: book, Briefers: []brain.Briefer{briefer}}, brain.Options{}, quiet)
+		defer session.Close()
+		textInput(t, session, brain.TextInput{Text: text, Person: "主人", Language: "zh"})
+	}
+	say("在吗")
+	briefer.told.Store(false)
+	for _, text := range []string{"今天星期几", "圣诞节吃什么", "炸鸡和披萨选一个"} {
+		say(text)
+	}
+	texts := func(request braintest.Request) (list []string) {
+		for _, message := range request.Messages {
+			list = append(list, string(message.Role)+"："+message.Text)
+		}
+		return list
+	}
+	requests := model.Requests()
+	third, fourth := texts(requests[2]), texts(requests[3])
+	kept := slices.IndexFunc(third, func(text string) bool { return strings.Contains(text, "最便宜的换成亚马逊") })
+	if kept < 0 || strings.Contains(third[kept], "用一句话告诉他") || strings.Contains(third[kept], "9 点") || !strings.Contains(third[kept], "系统附注") {
+		t.Fatalf("下一轮看得到依据，只有是什么事：%q", third)
+	}
+	second := texts(requests[1])
+	before := len(second) - 2 // 去掉这一轮的情况和主人那句：以前的历史
+	if !slices.Equal(second[:before], third[:before]) || !slices.Equal(third[:len(third)-2], fourth[:len(third)-2]) {
+		t.Errorf("以前的几轮要一个字不差：\n%q\n%q\n%q", second, third, fourth)
+	}
+	record, _, err := store.LoadConversation("主人", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := record.History[1]
+	if turn.OutsideSeen != brain.OutsideWasSeen || turn.Messages[0].Text != "今天星期几" || !turn.Messages[1].Synthetic || turn.Messages[1].ByOwner() {
+		t.Errorf("存下来的那一轮：%+v", turn)
+	}
+	if other := record.History[2]; len(other.Messages) != 2 {
+		t.Errorf("没有告诉什么的一轮不留：%+v", other)
 	}
 }

@@ -51,6 +51,7 @@ export interface FakeBrowser {
   stored: Map<string, string>; // localStorage：直接改它 = 别的标签页改了
   storageChanged: (key: string) => void; // 别的标签页改完，浏览器报给这个标签页的 storage 事件
   serve: (handler: Handler) => void; // 换一个假服务端的行为
+  leave: () => boolean; // 刷新、关掉这一页：浏览器会不会先问一句（beforeunload）
   close: () => Promise<void>;
 }
 
@@ -67,23 +68,27 @@ export async function openBrowser(): Promise<FakeBrowser> {
 
   const stored = new Map<string, string>();
   const visited: string[] = [];
-  const listeners: ((event: { key: string }) => void)[] = [];
-  const localStorage = {
-    getItem: (key: string) => stored.get(key) ?? null,
-    setItem: (key: string, value: string) => void stored.set(key, value),
-    removeItem: (key: string) => void stored.delete(key),
-  };
+  const events = new EventTarget();
+  const storageOf = (kept: Map<string, string>) => ({
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  });
+  const localStorage = storageOf(stored);
+  const sessionStorage = storageOf(new Map());
   const window = {
     localStorage,
     navigator: {},
     location: { replace: (address: string) => void visited.push(address) },
-    addEventListener: (type: string, listener: (event: { key: string }) => void) => void (type === "storage" && listeners.push(listener)),
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
   };
-  Object.assign(globalThis, { window, localStorage });
+  Object.assign(globalThis, { window, localStorage, sessionStorage });
   return {
     visited,
     stored,
-    storageChanged: (key) => listeners.forEach((listener) => listener({ key })),
+    storageChanged: (key) => void events.dispatchEvent(Object.assign(new Event("storage"), { key })),
+    leave: () => !events.dispatchEvent(new Event("beforeunload", { cancelable: true })),
     serve: (next) => {
       handler = next;
     },

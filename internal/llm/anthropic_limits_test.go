@@ -214,6 +214,6 @@ func TestCheckSettings(t *testing.T) {
 
 // withoutCitations 是没开引用时的消息转换。
 func withoutCitations(messages []brain.ChatMessage) (string, []anthropic.MessageParam) {
-	system, converted, _ := convertMessages(messages, nil)
+	system, converted, _, _ := convertMessages(messages, nil)
 	return system, converted
 }

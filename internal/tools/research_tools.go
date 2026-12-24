@@ -17,7 +17,7 @@ import (
 type ResearchDesk interface {
 	Start(ctx context.Context, task research.NewTask) (research.Task, int, error)
 	ChangeDepth(ctx context.Context, person string, id int64, depth research.Depth) (research.Task, error)
-	Status(ctx context.Context, person string, id *int64) (research.StatusReport, error)
+	Status(ctx context.Context, person string, id *int64, earlier bool) (research.StatusReport, error)
 	AddCondition(ctx context.Context, person string, id int64, condition string) (research.Task, error)
 	Cancel(ctx context.Context, person string, id int64) (research.Task, error)
 	LongestWait(depth research.Depth) time.Duration
@@ -41,7 +41,7 @@ func ResearchTools(desk ResearchDesk, teller ResearchTeller) Builtin {
 			"调用后马上告诉主人已经开始查、查好了再说，然后可以继续聊别的。一次就能搜到答案的问题用 " + WebSearchTool + "，不用它。"
 		start := func(ctx context.Context, in startResearchInput, depth research.Depth) (startResearchOutput, error) {
 			person := brain.SpeakerFrom(ctx)
-			task, ahead, err := desk.Start(ctx, research.NewTask{Person: person, Question: in.Question, Depth: depth, TellAloud: in.TellAloud})
+			task, ahead, err := desk.Start(ctx, research.NewTask{Person: person, Question: in.Question, Depth: depth, TellAloud: in.TellAloud, PreviousID: in.AgainID})
 			if err != nil {
 				return startResearchOutput{}, err
 			}
@@ -105,9 +105,11 @@ func ResearchTools(desk ResearchDesk, teller ResearchTeller) Builtin {
 				"主人问「查得怎么样了」「上次让你查的那个结果是什么」、或者说要听查完的调查的结论时用。" +
 				"还在查的，progress 是现在查到哪一步：主人问到时照它说。" +
 				"主人接着问查完的调查时也用它取结论和来源，要看细节就用 " + ReadWebPagesTool + " 读来源里的网址。" +
+				"再查一次的，compared_with_previous 是和上次比变了什么（空的 = 要紧的都没变；没有这一项 = 没比成，照实说）：先说它。" +
+				"recheck_note 写着这一个是哪天查的、后来重新查过没有：照它说，不要把旧的当成现在的。" +
 				"讲结论先说一两句要点，主人要细节再展开，不要一口气把整段念完。"}),
 			func(ctx context.Context, in researchStatusInput) (research.StatusReport, error) {
-				return desk.Status(ctx, brain.SpeakerFrom(ctx), in.ID)
+				return desk.Status(ctx, brain.SpeakerFrom(ctx), in.ID, in.Earlier)
 			})
 		// 和派调查一样：改得了的只是自己的调查，查的时候只读搜索给的网页。所以看过别人写的内容的那一轮也不问主人
 		AddTool(server, &mcp.Tool{Name: research.ConditionTool, Annotations: Changes,
@@ -168,6 +170,7 @@ func longestWaitNote(longest time.Duration) string {
 
 type startResearchInput struct {
 	Question  string `json:"question" jsonschema:"要调查的问题，用主人说话的语言写完整、具体（包含主人关心的点）；照主人的意思写，不要加主人没说的条件（住在哪、截止日期这类自己推测的不要加）；要写到家附近的，用町名或车站名，不写门牌号、房间号"`
+	AgainID   int64  `json:"again_id,omitempty" jsonschema:"主人要把以前查过的再查一次（「再查一下现在还是不是这样」）时填那个调查的编号（编号看 research_status）：照原来的问题和补过的条件查，旧的留着，查完写明和上次比变了什么；这时 question 照抄原来的。主人要换问题的不填，当新的派"`
 	TellAloud bool   `json:"tell_aloud,omitempty" jsonschema:"主人要求这个查完马上告诉他时（「查完直接跟我说」）填 true：查完终端会说一句查完了，不念结论。没这么要求的不填"`
 }
 
@@ -199,7 +202,8 @@ type startResearchOutput struct {
 }
 
 type researchStatusInput struct {
-	ID *int64 `json:"id,omitempty" jsonschema:"可选：调查的编号；不给就列出最近的几个"`
+	ID      *int64 `json:"id,omitempty" jsonschema:"可选：调查的编号；不给就列出最近的几个"`
+	Earlier bool   `json:"earlier,omitempty" jsonschema:"重新查过的调查，主人明说要以前那次的结论（「上次查的是多少」）时填 true，id 填以前那个；平常不填，给的是最新那次的"`
 }
 
 type addConditionInput struct {

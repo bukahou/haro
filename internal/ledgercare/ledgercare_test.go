@@ -293,6 +293,9 @@ func TestAsksWhenSpokenTo(t *testing.T) {
 	}
 	h.goTo(on(12, 25, 9))
 	briefing := h.care.Brief("主人")
+	if len(briefing.Basis) != 1 || strings.Contains(briefing.Basis[0], "主人") {
+		t.Errorf("留在历史里的依据只写是什么事：%q", briefing.Basis)
+	}
 	if len(briefing.Lines) != 1 || !strings.Contains(briefing.Lines[0], power.ID+" 「电费」（12月25日那次，due_on 2026-12-25）") || !asks() {
 		t.Fatalf("没说完的照样附上：%q", briefing.Lines)
 	}

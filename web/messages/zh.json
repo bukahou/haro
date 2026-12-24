@@ -332,7 +332,7 @@
     "incognitoTitle": "无痕对话",
     "incognitoHint": "这条对话里说的 haro 不会记下来，以后也查不到。对话本身照常保存，可以随时删。",
     "emptyTitle": "问 haro 点什么",
-    "emptyHint": "和语音对话是同一个 haro：同一个性格、同一套工具、同一份记忆。可以发图片，一次能发几张。",
+    "emptyHint": "和语音对话是同一个 haro：同一个性格、同一套工具、同一份记忆。",
     "placeholder": "给 haro 发消息",
     "send": "发送",
     "stop": "停止",
@@ -419,8 +419,6 @@
       "resendOnce": "这一句用「{tier}」再发",
       "resendKeep": "整条对话换成「{tier}」再发"
     },
-    "following": "接着这个调查问：{question}",
-    "unfollow": "不接着它问",
     "charsLeft": "还能写 {count} 字",
     "charsOver": "超了 {count} 字，删短一点才能发",
     "versions": {
@@ -441,13 +439,30 @@
       "unsure": "不知道 haro 收到没有，正在查。原来的回答还在。",
       "unknown": "一直没连上，不知道写了没有。连上以后会显示现在的回答。"
     },
-    "followFailed": "没读到要接着问的那个调查：{message}",
-    "pictures": {
-      "notAllSent": "有图片没传成：重试，或者去掉它再发。"
-    },
     "toLatest": "回到最新的",
     "asideNote": "这是以前的一段",
-    "memory": "haro 记得的"
+    "memory": "haro 记得的",
+    "notAllSent": "有图片或文件没传成：重试，或者去掉它再发。",
+    "addFile": "添加文件（PDF、txt、md、csv）",
+    "sendingFiles": "在传文件……",
+    "about": {
+      "ask": "问 haro",
+      "kinds": {
+        "event": "日程",
+        "expense": "账目",
+        "research": "调查",
+        "todo": "要办的",
+        "other": "一条记录"
+      },
+      "carrying": "带着{what}问：{label}",
+      "carryingUnnamed": "带着这条{what}问",
+      "carryingGone": "这条{what}已经没有了，haro 会照实说",
+      "drop": "不带着它问",
+      "goneThen": "说的时候，这条{what}已经没有了",
+      "open": "看{what}：{label}"
+    },
+    "canSendPictures": "可以发图片，一次能发几张。",
+    "canSendFiles": "可以发图片，也可以发 PDF 和文字文件。"
   },
   "changes": {
     "title": "最近的改动",
@@ -487,7 +502,11 @@
       "recheck": "看看现在怎样"
     },
     "notFound": "没找到刚才那一次，请到「我的 → 最近的改动」里看",
-    "undone": "撤销了"
+    "undone": "撤销了",
+    "group": {
+      "drop": "不要这条",
+      "keep": "找回"
+    }
   },
   "memory": {
     "title": "haro 记得的",
@@ -592,7 +611,25 @@
     "cancelKeep": "让它接着查",
     "follow": "接着问",
     "changeTitle": "{change}？",
-    "keepDepth": "不改"
+    "keepDepth": "不改",
+    "searchPlaceholder": "找以前的调查",
+    "searchNone": "没有找到「{q}」相关的调查",
+    "isAgain": "再查的",
+    "hasNewer": "后来又查过",
+    "again": "再查一次",
+    "newer": "这个后来又查过",
+    "seeNewer": "看最新的",
+    "seePrevious": "看上一次的",
+    "share": {
+      "open": "分享结论",
+      "title": "分享结论",
+      "writing": "在写能发给别人的一份，去掉说到你的地方，第一次要几秒……",
+      "text": "要发出去的字",
+      "hint": "发之前看一眼，可以改。",
+      "send": "分享",
+      "failed": "没分享成，可以先复制再发",
+      "retry": "再试一次"
+    }
   },
   "calendar": {
     "title": "日历",
@@ -1236,6 +1273,15 @@
       "amount": "每月总额，{currency}",
       "missing": "填上多少",
       "hint": "固定支出也算在里面。提醒只放在 App 里，家里不出声。"
+    },
+    "export": {
+      "open": "导出表格",
+      "title": "导出账目表格",
+      "body": "一笔一行的 csv，Excel、Numbers 能直接打开。删了的不在里面。",
+      "month": "只要 {month}",
+      "all": "全部账目",
+      "done": "下载了：{name}",
+      "notTable": "没下载成：收到的不是表格，过一会儿再试"
     }
   },
   "fixedCosts": {
@@ -1376,7 +1422,27 @@
     "someFailed": "没传成的，重试或者去掉才能发",
     "tooLarge": "图片太大了：一张最大 {mb} MB",
     "tooMany": "一句最多 {max} 张图，多出来的没加上",
-    "notImages": "这里只能放图片",
-    "dropHere": "放在这里，发给 haro"
+    "notImages": "这里只能放图片"
+  },
+  "files": {
+    "sending": "在传：传好 {ready} / {count} 份。看得到几页以后才能发；可以先去别的页，别刷新、别关掉",
+    "someFailed": "没传成的，重试或者去掉才能发",
+    "ready": "传好了，点了发送 haro 才看得到",
+    "uploading": "在传：{name}",
+    "queued": "等着传……",
+    "counting": "传完了，在看有几页……",
+    "preview": "开头：{text}",
+    "retry": "重试",
+    "retryNamed": "重新传：{name}",
+    "remove": "去掉：{name}",
+    "cancel": "不传了：{name}",
+    "tooLarge": "文件太大了：一份最大 {mb} MB",
+    "tooMany": "一句最多 {max} 份文件，多出来的没加上",
+    "noFolders": "文件夹传不了，选里面的文件",
+    "dropHere": "放在这里，发给 haro",
+    "sent": "发出的文件（{count} 份）",
+    "fetch": "取回：{name}",
+    "gone": "这份文件已经没有了，取不回来",
+    "notFetched": "没取回来：{why}"
   }
 }

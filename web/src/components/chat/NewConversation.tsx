@@ -1,26 +1,46 @@
 "use client";
 
 // 新对话：先只有输入框（像网页版的 Claude）；发出第一句时才在服务端建这条对话，然后地址换成它的编号。选了哪一档也是那时候才告诉服务端。
-// 地址里带着 research 的，第一句接着那个调查问（从「调查」那一页点「接着问」来的）。
+// 选了文件的先悄悄建好（draftConversations.ts）：点发送之前要看得到几页、大约多少钱，有了对话才传得上去。
+// 地址里带着 about 的（从日程、账、调查、要办的那一页点「问 haro」来的），第一句带着那一条问。
 // 无痕 = haro 不记、以后也查不到（对话本身照常保存）。
 import { MessageCircle, VenetianMask } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import { getResearchTask } from "@/api/generated/memory/memory";
 import type { AnswerTier } from "@/api/generated/model";
 import { problemMessage, problemOf } from "@/api/problem";
 import { MenuButton } from "@/components/shell/MenuButton";
-import { Failure, Toggle } from "@/components/ui";
-import { useApi } from "@/lib/useApi";
+import { Toggle } from "@/components/ui";
 import { useChat, type ReturnedMessage } from "@/stores/chat";
-import { newConversationTray, usePictures } from "@/stores/pictures";
+import { draftKindOf, useDraftConversations, type DraftKind } from "@/stores/draftConversations";
+import { useFiles } from "@/stores/files";
+import { usePictures } from "@/stores/pictures";
+import { newConversationTray } from "@/stores/uploadTrays";
 
+import { aboutInQuery, readAboutName, type AboutName } from "./about";
 import { Composer } from "./Composer";
-import { PictureDrop } from "./PictureDrop";
+import { DropToSend } from "./DropToSend";
+import { useFileTray } from "./FileTray";
 import { EmptyThread } from "./Thread";
 import { TierPicker } from "./TierPicker";
+
+// 选了文件：开好那一条对话，传到里面；换成（不）无痕的，改传到那一种的里面
+function useFilesInDraft(kind: DraftKind) {
+  const draft = useDraftConversations((state) => state.drafts[kind]);
+  const astray = useFileTray(newConversationTray).some((file) => file.trouble === null && file.conversationId !== (draft?.conversation_id ?? ""));
+  useEffect(() => {
+    if (!astray) return;
+    useDraftConversations
+      .getState()
+      .open(kind)
+      .then(
+        ({ conversation_id: id }) => useFiles.getState().aim(newConversationTray, id),
+        (failure: unknown) => useFiles.getState().trays[newConversationTray]?.forEach((key) => useFiles.getState().reject(key, problemMessage(failure))),
+      );
+  }, [astray, kind]);
+}
 
 export function NewConversation() {
   const t = useTranslations("chat");
@@ -30,11 +50,17 @@ export function NewConversation() {
   const [tier, setTier] = useState<AnswerTier>("daily"); // 新对话从日常开始
   const [nextTier, setNextTier] = useState<AnswerTier | null>(null);
   const [returned, setReturned] = useState<ReturnedMessage | null>(null); // 对话没建成，第一句放回输入框
-  const asked = Number(useSearchParams().get("research")) || null;
-  const { data: research, error } = useApi(useCallback(() => (asked ? getResearchTask(asked) : Promise.resolve(null)), [asked]));
+  const query = useSearchParams().toString();
+  const about = useMemo(() => aboutInQuery(new URLSearchParams(query)), [query]);
+  const [read, setRead] = useState<{ about: typeof about; name: AboutName }>({ about: null, name: { state: "reading" } });
+  const aboutName: AboutName = read.about === about ? read.name : { state: "reading" }; // 换了一条：旧的名字不算
+  useEffect(() => {
+    if (about) void readAboutName(about).then((name) => setRead({ about, name }));
+  }, [about]);
+  useFilesInDraft(draftKindOf(incognito));
   return (
     <div className="chat solo">
-      <PictureDrop tray={newConversationTray}>
+      <DropToSend tray={newConversationTray}>
         <div className="thread-head">
           <MenuButton />
           <span className="ico n" style={{ width: 30, height: 30 }}>
@@ -56,7 +82,6 @@ export function NewConversation() {
         </div>
         <div className="msgs">
           <div className="msgs-inner" style={{ flex: 1 }}>
-            {asked && error && <Failure message={t("followFailed", { message: error })} />}
             <EmptyThread incognito={incognito} />
           </div>
         </div>
@@ -64,9 +89,11 @@ export function NewConversation() {
           tray={newConversationTray}
           busy={busy}
           placeholder={t("placeholder")}
-          following={research?.question ?? (asked && !error ? "" : null)}
-          onUnfollow={() => router.replace("/chat/new")}
+          about={about}
+          aboutName={aboutName}
+          onDropAbout={() => router.replace("/chat/new")}
           onStop={() => undefined}
+          tier={tier}
           nextTier={nextTier}
           onClearNextTier={() => setNextTier(null)}
           returned={returned}
@@ -78,18 +105,21 @@ export function NewConversation() {
             const chosen = change?.tier ?? tier;
             setTier(chosen);
             try {
-              const conversation = await useChat.getState().start(incognito, chosen);
-              const following = asked && !error ? { task_id: asked, question: research?.question ?? "" } : null;
-              usePictures.getState().carry(conversation.conversation_id); // 图从这里开始传
-              void useChat.getState().send(conversation.conversation_id, text, { research: following, tier: change ? null : nextTier });
-              router.replace(`/chat/${conversation.conversation_id}`);
+              const draft = await useDraftConversations.getState().claim(draftKindOf(incognito));
+              const { conversation_id: id } = await useChat.getState().start(incognito, chosen, draft);
+              usePictures.getState().carry(id); // 图从这里开始传；文件已经在里面了
+              useFiles.getState().carry(id);
+              useDraftConversations.getState().close(id);
+              const asked = about && { ...about, label: aboutName.state === "read" ? aboutName.label : null };
+              void useChat.getState().send(id, text, { about: asked, tier: change ? null : nextTier });
+              router.replace(`/chat/${id}`);
             } catch (failure) {
               setReturned({ text, message: problemMessage(failure), code: problemOf(failure)?.code ?? null });
               setBusy(false);
             }
           }}
         />
-      </PictureDrop>
+      </DropToSend>
     </div>
   );
 }

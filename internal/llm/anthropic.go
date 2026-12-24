@@ -158,6 +158,7 @@ type AnthropicChatModel struct {
 	cacheTTL           anthropic.CacheControlEphemeralTTL // 缓存断点留多久；空 = API 的默认（5 分钟）
 	citable            brain.CitableResults               // nil = 不开引用（见 anthropic_citations.go）
 	web                WebTool                            // 空 = 不用 Claude 自己的联网工具
+	cached             *cachedPrefixes                    // 刚进过提示词缓存的
 }
 
 // 提示词缓存留多久（AnthropicOptions.CacheTTL 的取值），用在断点 ① ②；一轮里连着调工具的断点 ③ 总是 5 分钟（见 markToolLoopForCache）。
@@ -165,6 +166,14 @@ const (
 	CacheTTL5m = string(anthropic.CacheControlEphemeralTTLTTL5m)
 	CacheTTL1h = string(anthropic.CacheControlEphemeralTTLTTL1h)
 )
+
+// CacheKept 是 CacheTTL 的取值对应多久（空 = 默认的 5 分钟）。
+func CacheKept(ttl string) time.Duration {
+	if ttl == CacheTTL1h {
+		return time.Hour
+	}
+	return 5 * time.Minute
+}
 
 // ValidateClaudeCacheTTL 检查缓存留多久（空 = 默认的 5 分钟）。
 func ValidateClaudeCacheTTL(ttl string) error {
@@ -247,7 +256,7 @@ func NewAnthropicChatModel(options AnthropicOptions) *AnthropicChatModel {
 	return &AnthropicChatModel{api: options.API, model: options.Model, maxTokens: options.MaxTokens,
 		effort: anthropic.OutputConfigEffort(options.Effort), thinking: options.Thinking, maxRetries: options.MaxRetries,
 		firstTokenTimeout: options.FirstTokenTimeout, firstOutputTimeout: options.FirstOutputTimeout, requestTimeout: options.RequestTimeout,
-		cacheTTL: anthropic.CacheControlEphemeralTTL(options.CacheTTL), citable: options.Citable, web: options.Web}
+		cacheTTL: anthropic.CacheControlEphemeralTTL(options.CacheTTL), citable: options.Citable, web: options.Web, cached: &cachedPrefixes{}}
 }
 
 // cacheControl 是这个模型的缓存断点（留多久按 CacheTTL）。
@@ -256,6 +265,9 @@ func (m *AnthropicChatModel) cacheControl() anthropic.CacheControlEphemeralParam
 	breakpoint.TTL = m.cacheTTL
 	return breakpoint
 }
+
+// cacheKept 是缓存留多久。
+func (m *AnthropicChatModel) cacheKept() time.Duration { return CacheKept(string(m.cacheTTL)) }
 
 // thinkingConfig 按 Thinking 组装请求里的 thinking。
 func (m *AnthropicChatModel) thinkingConfig() anthropic.ThinkingConfigParamUnion {
@@ -294,12 +306,18 @@ func (e *RefusalError) Phrase() (string, map[string]string) { return brain.Phras
 // 用着 Claude 自己的联网工具时，一次回答可能分几次请求才说得完（pause_turn）：接着请求，合成一次交出。
 func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.ChatRequest) iter.Seq2[brain.ReplyDelta, error] {
 	return func(yield func(brain.ReplyDelta, error) bool) {
+		release, err := holdDocuments(ctx, request)
+		if err != nil {
+			yield(brain.ReplyDelta{}, err)
+			return
+		}
+		defer release()
 		params, sent, err := m.request(request)
 		if err != nil {
 			yield(brain.ReplyDelta{}, err)
 			return
 		}
-		deadline := newStreamDeadline(ctx, m.requestTimeout, m.firstTokenTimeout, m.firstOutputTimeout)
+		deadline := newStreamDeadline(ctx, longerWith(request, m.requestTimeout), longerWith(request, m.firstTokenTimeout), longerWith(request, m.firstOutputTimeout))
 		defer deadline.close()
 		paused := pausedTurn{}
 		for m.streamOnce(ctx, deadline, request, params, sent, &paused, yield) {
@@ -312,10 +330,11 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 // 这时什么结尾都没交出，之前几次的用量、联网拿到的记在 paused 里。
 func (m *AnthropicChatModel) streamOnce(ctx context.Context, deadline *streamDeadline, request brain.ChatRequest, params anthropic.MessageNewParams,
 	sent []brain.CitableResult, paused *pausedTurn, yield func(brain.ReplyDelta, error) bool) (again bool) {
-	estimator := newUsageEstimator(request, m.maxTokens, m.cacheTTL == anthropic.CacheControlEphemeralTTLTTL1h)
+	estimator := newUsageEstimator(request, m.maxTokens, m.cacheTTL == anthropic.CacheControlEphemeralTTLTTL1h, m.cached)
 	stream := m.api.client.Messages.NewStreaming(estimator.watch(deadline.ctx), params, option.WithMaxRetries(m.maxRetries))
 	defer stream.Close() // 调用方提前 break 时关掉连接，即中止生成
 	var message anthropic.Message
+	defer func() { estimator.answered(partialUsage(message), m.cacheKept()) }()
 	stopped := false // 收到了 message_stop
 	cited := citationReader{sent: sent}
 	for stream.Next() {
@@ -402,12 +421,16 @@ func (m *AnthropicChatModel) request(request brain.ChatRequest) (params anthropi
 	if m.citable != nil {
 		citable = m.citable(messages)
 	}
-	system, converted, sent := convertMessages(messages, citable)
+	system, converted, sent, err := convertMessages(messages, citable)
+	if err != nil {
+		return params, nil, err
+	}
 	if system != "" {
 		// 断点 ①：工具定义 + 系统提示词。对话窗口滑动（最早一轮掉出去）时它们照样命中缓存
 		params.System = []anthropic.TextBlockParam{{Text: system, CacheControl: m.cacheControl()}}
 	}
 	markPreviousTurnForCache(converted, m.cacheControl())                      // 断点 ②
+	markFilesForCache(converted, m.cacheControl())                             // 断点 ④：主人发的文件
 	markToolLoopForCache(converted, anthropic.NewCacheControlEphemeralParam()) // 断点 ③：只给这一轮的下一步读，5 分钟够了
 	params.Messages = converted
 	if len(tools) == 0 {
@@ -442,7 +465,7 @@ func (m *AnthropicChatModel) request(request brain.ChatRequest) (params anthropi
 //   - 配不上对的工具调用 / 结果（Claude 要求每个调用紧跟着它的结果，缺了直接 400）：调用去掉，结果改成普通文字
 //   - citable 里列出的工具结果（键是消息的下标）用 search_result 块交；它们按先后列在 sent 里
 func convertMessages(messages []brain.ChatMessage, citable map[int][]brain.CitableResult) (_ string, _ []anthropic.MessageParam,
-	sent []brain.CitableResult) {
+	sent []brain.CitableResult, _ error) {
 	answered := answeredToolCalls(messages)
 	ids := map[string]string{}
 	toolUseID := func(original string) string {
@@ -526,10 +549,17 @@ func convertMessages(messages []brain.ChatMessage, citable map[int][]brain.Citab
 			for _, image := range msg.Images {
 				blocks = append(blocks, anthropic.NewImageBlockBase64("image/jpeg", base64.StdEncoding.EncodeToString(image)))
 			}
+			for _, document := range msg.Documents {
+				block, err := documentBlock(document)
+				if err != nil {
+					return "", nil, nil, err
+				}
+				blocks = append(blocks, block)
+			}
 			addUser(blocks...)
 		}
 	}
-	return strings.Join(system, "\n\n"), converted, sent
+	return strings.Join(system, "\n\n"), converted, sent, nil
 }
 
 // emptyToolResult 代替空的工具结果：Claude 不收空的文字块，带着它的请求（和之后每一次带着这段历史的请求）都会被拒。
@@ -565,6 +595,35 @@ func markPreviousTurnForCache(messages []anthropic.MessageParam, breakpoint anth
 			}
 		}
 		return
+	}
+}
+
+// documentBlock 是主人发的一份文件：PDF 照原样，文字文件照文字。
+func documentBlock(file brain.File) (anthropic.ContentBlockParamUnion, error) {
+	content, err := file.Content()
+	if err != nil {
+		return anthropic.ContentBlockParamUnion{}, fmt.Errorf("读主人发的文件: %w", err)
+	}
+	if file.Kind == brain.FilePDF {
+		return anthropic.NewDocumentBlock(anthropic.Base64PDFSourceParam{Data: base64.StdEncoding.EncodeToString(content)}), nil
+	}
+	return anthropic.NewDocumentBlock(anthropic.PlainTextSourceParam{Data: string(content)}), nil
+}
+
+// markFilesForCache 在最后一份文件后面打缓存断点：一份几十万 token，刚发的这一轮就写进缓存，下一轮、调完工具的下一步都读得到
+// （brain 把它排在每轮都变的「现在的情况」前面，历史里的一模一样）。没有文件时不打。
+func markFilesForCache(messages []anthropic.MessageParam, breakpoint anthropic.CacheControlEphemeralParam) {
+	for index := len(messages) - 1; index >= 0; index-- {
+		user := messages[index].OfUser
+		if user == nil {
+			continue
+		}
+		for i := len(user.Content) - 1; i >= 0; i-- {
+			if document := user.Content[i].OfDocument; document != nil {
+				document.CacheControl = breakpoint
+				return
+			}
+		}
 	}
 }
 

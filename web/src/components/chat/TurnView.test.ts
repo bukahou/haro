@@ -172,7 +172,7 @@ test("没换成时的说明：写原因、原来的还在，没有「重发」�
   assert.match(note(liveOf("continue", [], { answering: false, turnChanged: true, failure: { kind: "problem", message: "写到一半出错了", code: "generation_failed" } })), /^没有写完 写到一半出错了/);
   for (const kind of ["cut", "unsure"] as const) assert.match(note(liveOf("continue", [], { answering: false, failure: { kind } })), /^连接断了 .*原来的回答还在/);
   assert.equal(note(liveOf("regenerate", [{ type: "text", text: "新" }])), ""); // 还在写：画在那一轮里
-  assert.match(note({ ...liveOf("regenerate", []), ...ended, request: { kind: "message", text: "你好", pictures: [], research: null, tier: null }, failure: { kind: "problem", message: "正在答", code: "conflict" } }), /^你好 这一句没发出去 正在答 重发 知道了$/);
+  assert.match(note({ ...liveOf("regenerate", []), ...ended, request: { kind: "message", text: "你好", pictures: [], files: [], about: null, tier: null }, failure: { kind: "problem", message: "正在答", code: "conflict" } }), /^你好 这一句没发出去 正在答 重发 知道了$/);
 });
 
 // ---------- 哪一档、正在想 ----------
@@ -219,7 +219,7 @@ test("正在想：写服务端给的字和想了多久，旁边能停；读屏�
 test("难题答到一半停了：说明下面给「用日常重新回答」；别的原因、接着写的不给", () => {
   const note = (live: LiveTurn) => buttons(render(createElement(LiveView, { live, conversationId: "c", onResend: () => undefined, onDismiss: () => undefined, onTakeBack: () => undefined })));
   const failed = (code: string | null) => ({ answering: false, storedSeq: 1, failure: { kind: "problem" as const, message: "停了", code } });
-  const message = { kind: "message" as const, text: "你好", pictures: [], research: null, tier: null };
+  const message = { kind: "message" as const, text: "你好", pictures: [], files: [], about: null, tier: null };
   withTiers([["daily", "日常"], ["hard", "难题"]], () => {
     for (const code of ["thinking_timeout", "hard_budget_reached", "hard_unavailable"]) assert.deepEqual(note({ ...liveOf("regenerate", [], failed(code)), request: message }), ["用「日常」重新回答", "知道了"]);
     assert.deepEqual(note({ ...liveOf("regenerate", [], failed("generation_failed")), request: message }), ["知道了"]);
@@ -251,7 +251,7 @@ test("交了的小票：卡片照记录里的画；看不到的写原因；少�
 
 test("不知道收到没有的那一句：能放回输入框，不会一点就没了；查过没有的还能重发", () => {
   const live = (notSent: boolean): LiveTurn => ({
-    request: { kind: "message", text: "看看这张", pictures: [], research: null, tier: null }, blocks: [], thinking: null, turnId: null, answering: false, ending: null,
+    request: { kind: "message", text: "看看这张", pictures: [], files: [], about: null, tier: null }, blocks: [], thinking: null, turnId: null, answering: false, ending: null,
     failure: { kind: "unsure" }, notSent, storedSeq: null, sinceSeq: 0, stopping: false, replaces: "", turnChanged: null,
   });
   const shown = (notSent: boolean) => wordsOf(render(createElement(LiveView, { live: live(notSent), conversationId: "c1", onResend: () => undefined, onDismiss: () => undefined, onTakeBack: () => undefined })));

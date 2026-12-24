@@ -170,6 +170,11 @@ type Briefer interface {
 // Briefing 是一个 Briefer 这一轮附上的情况。
 type Briefing struct {
 	Lines []string
+	// Basis：Lines 里要他告诉主人的那几件是什么事（只写事，不写怎么说）。跟着这一轮留在历史里：附注只有这一轮有，不留的话，之后几轮它找不到
+	// 自己那句话的依据，会当成编的，向主人改口。每轮都附的（时间、任务板上在查的）不用写
+	Basis []string
+	// FromOutside：Lines 里有别人写的字（例如调查里变了什么）：这一轮算看过别人写的内容
+	FromOutside bool
 	// Delivered 在这一轮说完、主人也听完了（播放没被打断）之后调用：这些情况算是告诉主人了（任务板上失败的调查、
 	// 额度提醒，下一轮不再附上）。被打断、出错时不调用，下一轮照样附上。nil = 不用确认（时间、位置这类每轮重新算的）
 	Delivered func()
@@ -274,8 +279,14 @@ type ChatMessage struct {
 	// 后者是全部，旧版重写历史时会丢掉
 	Attachment  string       `json:"attachment,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// Files：user：主人在 App 里发的文件。写在他那句原话上（记录），和带给模型的那一条上（filesMessage，不存）；旧版程序不认得，重写历史时会丢掉
+	Files []FileAttachment `json:"files,omitempty"`
+	// Documents：user：这次请求带给模型看的文件（Files，加上内容怎么读）；fresh = 就是这一句新发的，不是历史里的
+	Documents []File `json:"-"`
+	fresh     bool
 	// Lookup：user：这一句是接着某样东西问的，先查了它（TextInput.Lookup）；重新回答时照样先查。不交给模型
 	Lookup     *ToolCall  `json:"lookup,omitempty"`
+	About      *About     `json:"about,omitempty"`        // user：这一句带着的是哪一条；旧版程序不认得，重写历史时会丢掉
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`   // assistant：这一轮模型要求调用的工具
 	ToolName   string     `json:"tool_name,omitempty"`    // tool：这条是哪个工具的结果
 	ToolCallID string     `json:"tool_call_id,omitempty"` // tool：对应哪一次调用（ToolCall.ID）

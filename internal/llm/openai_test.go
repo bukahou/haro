@@ -101,7 +101,7 @@ func TestToolCallIDStyles(t *testing.T) {
 	if _, err := ParseToolCallIDStyle("qwen"); err == nil {
 		t.Error("不认识的格式应报错")
 	}
-	messages := toOpenAIMessages([]brain.ChatMessage{
+	messages, _ := toOpenAIMessages([]brain.ChatMessage{
 		{Role: brain.RoleAssistant, ToolCalls: []brain.ToolCall{{ID: "x", Name: "save_note"}}},
 		{Role: brain.RoleTool, ToolName: "save_note", ToolCallID: "x"},
 	}, ToolCallIDsMistral)

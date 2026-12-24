@@ -7,8 +7,6 @@ import { useRef } from "react";
 
 import { BlobImage } from "@/components/BlobImage";
 import { openPhotos, type Photo } from "@/components/PhotoViewer";
-import { showToast } from "@/components/overlay";
-import { useClientConfig } from "@/stores/clientConfig";
 import { usePictures, type Picture } from "@/stores/pictures";
 
 import { localLoader, UploadMark } from "./Pictures";
@@ -22,17 +20,6 @@ export function useTray(tray: string): Picture[] {
   return keys.flatMap((key) => known[key] ?? []);
 }
 
-// 选、拍、拖、贴进来的都走这里：放得下的加进去，放不下的说一声
-export function usePick(tray: string) {
-  const t = useTranslations("photos");
-  const limits = useClientConfig((state) => state.config?.limits);
-  return (files: File[]) => {
-    const { tooMany, tooLarge } = usePictures.getState().pick(tray, files);
-    if (tooLarge && limits) showToast(t("tooLarge", { mb: Math.floor(limits.attachment_max_bytes / 1024 / 1024) }));
-    else if (tooMany) showToast(t("tooMany", { max: limits?.message_max_attachments ?? 1 }));
-  };
-}
-
 export function PictureTray({ tray, onEmptied }: { tray: string; onEmptied: () => void }) {
   const t = useTranslations("photos");
   const pictures = useTray(tray);
@@ -41,7 +28,7 @@ export function PictureTray({ tray, onEmptied }: { tray: string; onEmptied: () =
   if (!pictures.length) return null;
   const nth = (index: number) => t("nth", { n: index + 1, count: pictures.length });
   const photos = pictures.map((picture, index): Photo => ({ key: picture.key, alt: nth(index), load: localLoader(picture.file) }));
-  const sent = pictures.filter((picture) => picture.attachmentId).length;
+  const sent = pictures.filter((picture) => picture.done).length;
   const failed = pictures.filter((picture) => picture.trouble !== null).length;
   const waiting = pictures.some((picture) => picture.conversationId === null);
   const progress = waiting ? t("onSend") : sent + failed < pictures.length ? t("sending", { sent, count: pictures.length }) : failed ? t("someFailed") : t("ready");

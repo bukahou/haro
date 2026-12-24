@@ -13,6 +13,7 @@ import (
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
+	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/connectors"
@@ -177,10 +178,17 @@ func (s *Server) GetClientConfig(ctx context.Context, _ appapi.GetClientConfigRe
 			ResearchConditionMaxChars: new(research.MaxConditionRunes), ConnectorsMax: new(connectors.MaxPerPerson),
 			TodoTitleMaxChars: todos.MaxTitleRunes, TodoNotesMaxChars: todos.MaxNotesRunes,
 			DisplayNameMaxChars: s.maxLength("MeUpdate", "display_name"), TerminalNameMaxChars: s.maxLength("TerminalUpdate", "name")},
-		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{Mail: new(s.opts.Mail != nil),
+		CalendarAlertOptions: make([]int, 0, len(calendar.AlertChoices)), Features: appapi.Features{Mail: new(s.opts.Mail != nil), Files: new(s.opts.AcceptsFiles),
 			Connectors: s.opts.Connectors != nil || s.closed(appapi.UnavailableFeatureConnectors)}, Todos: s.todoSettings(ctx)}
 	if s.opts.Watches != nil {
 		config.Limits.WatchesMax, config.Limits.WatchMaxDays = new(watches.MaxPerPerson), new(watches.MaxDays)
+	}
+	if s.opts.Research != nil {
+		config.Limits.ResearchMaxRunning = new(research.MaxRunning)
+	}
+	if s.opts.AcceptsFiles {
+		config.Limits.MessageMaxFiles, config.Limits.FileMaxBytes = new(brain.MaxFiles), new(attachments.MaxDocumentBytes)
+		config.Limits.FileMaxPages, config.Limits.FileMaxTextChars = new(attachments.MaxDocumentPages), new(attachments.MaxTextRunes)
 	}
 	if s.opts.Mail != nil {
 		config.Limits.MailDailyMax = new(outgoingmail.DailyLimit)

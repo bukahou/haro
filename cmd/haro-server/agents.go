@@ -282,6 +282,22 @@ func (a agentAssembly) researchAgents(limits research.Limits) (research.Agents, 
 	}
 	investigator.MaxSteps = rounds
 	built := research.Agents{Investigator: investigator}
+	for _, kind := range []struct {
+		name   string
+		values map[string]any
+		into   **brain.Agent
+	}{{agents.ResearchCompare, research.ComparePromptValues(), &built.Comparer}, {agents.ResearchShare, research.SharePromptValues(), &built.Sharer}} {
+		definition := a.catalog[kind.name]
+		model, _, err := a.metered(definition)
+		if err != nil {
+			return research.Agents{}, err
+		}
+		agent, err := a.agentChecked(definition, spending.NewBudgetedChatModel(model, a.guard, a.logger), kind.values, nil)
+		if err != nil {
+			return research.Agents{}, err
+		}
+		*kind.into = &agent
+	}
 	reviewerModel := "（不审查）"
 	if reviewed {
 		definition := a.catalog[agents.ResearchReview]

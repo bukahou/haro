@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.38.0
+  version: 0.39.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -1129,6 +1129,92 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/v1/conversations/{conversationId}/files:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    post:
+      tags: [conversations]
+      operationId: uploadFile
+      summary: 在这条对话里传一份文件（0.39.0）：PDF、txt、md、csv；请求体就是文件
+      description: |
+        PDF 最多 limits.file_max_pages 页，一份最多 limits.file_max_bytes 字节；文字文件最多 limits.file_max_text_chars 个字，UTF-8、Shift_JIS、EUC-JP 都认得。
+        Word、Excel 不收。是什么文件看内容，不看名字和 Content-Type。不收的回 400，`detail` 直接显示（太多页、加了密码、打不开、认不出编码……）。
+        传好了还没发给模型，不花钱：先给人看 `size_label`、`cost_notes`、`preview`，他点了发送，再把 `file_id` 写进 MessageSend.files。
+        传了以后满一天还没有哪一句用上的，服务端删掉；用上了的跟着对话删。客户端开关 `features.files` 是 false 时回 501。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+        - name: name
+          in: query
+          required: true
+          description: 文件原来的名字（只给人看，也写给模型）
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 400
+      requestBody:
+        required: true
+        content:
+          application/pdf:
+            schema:
+              type: string
+              format: binary
+          text/plain:
+            schema:
+              type: string
+              format: binary
+          text/markdown:
+            schema:
+              type: string
+              format: binary
+          text/csv:
+            schema:
+              type: string
+              format: binary
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: 存好了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadedFile'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/files/{fileId}:
+    parameters:
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+    get:
+      tags: [conversations]
+      operationId: getFile
+      summary: 取回自己发过的一份文件（0.39.0）；文字文件是换成 UTF-8 以后的
+      responses:
+        '200':
+          description: 文件
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            text/plain:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/v1/turns/search:
     get:
       tags: [conversations]
@@ -1817,9 +1903,17 @@ paths:
     get:
       tags: [memory]
       operationId: listResearchTasks
-      summary: 后台调查（新的在前）
+      summary: 后台调查（新的在前）；带 q 是搜（0.39.0）：问题、补的条件、结论里有的都算
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
+        - name: q
+          in: query
+          required: false
+          description: 要找的字（0.39.0）；不写是最近的
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
       responses:
         '200':
           description: 调查
@@ -1894,6 +1988,73 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
+  /api/v1/research/tasks/{taskId}/again:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    post:
+      tags: [memory]
+      operationId: researchAgain
+      summary: 再查一次（0.39.0）：同一个问题、同样的条件另查一个，旧的留着；返回新的那一个
+      description: |
+        能不能查看 `ResearchTask.again`。查完以后新的 `comparison` 写明和上一次比变了什么。
+        还没查完、已经在重新查了、同时查的到上限了（limits.research_max_running）、额度用完了都回 409，`detail` 直接显示；
+        上一次是仔细查的、现在用不了仔细的，回的同 changeResearchDepth。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '201':
+          description: 开始查了
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchTask'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
+  /api/v1/research/tasks/{taskId}/share:
+    parameters:
+      - name: taskId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+    post:
+      tags: [memory]
+      operationId: shareResearch
+      summary: 分享结论（0.39.0）：给一份能发给别人的（标题、结论、出处），不带对话、去掉说到你的地方
+      description: |
+        只是把字写好，交给系统的分享、复制；haro 不发给谁，也不生成网址。第一次要几秒（请模型去掉说到你的地方），之后马上回。
+        没有结论的回 409。发之前给人看一眼 `text`，能改。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 写好的一份
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchShare'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -3000,6 +3161,42 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/v1/expenses/export:
+    get:
+      tags: [expenses]
+      operationId: exportExpenses
+      summary: 导出账目（0.39.0）：csv，一笔一行，按月或者全部
+      description: |
+        UTF-8 带 BOM，Excel、Numbers 直接打开不乱码。列：日期、时间、店、明细、分类、金额、币种、付款方式、备注，表头按 Accept-Language。
+        日期、时间是家里的时区。文字格子里会被当成公式的（`=`、`+`、`-`、`@` 开头）前面加了一个 `'`；金额是数字，不加。删了的不导出。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+        - name: month
+          in: query
+          required: false
+          description: 哪个月（YYYY-MM）；不写是全部
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+      responses:
+        '200':
+          description: 表格
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: 文件名（expenses-2026-12.csv）
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/FeatureUnavailable'
   /api/v1/expenses:
     get:
       tags: [expenses]
@@ -4087,6 +4284,8 @@ components:
         - `receipt`：对话里交的小票（0.32.0）：`ReplyBlock.type` = receipt 的一块（`ReceiptCard`）；流里的 receipt 事件也要写了才给
         - `memory`：记忆页的入口（0.37.0）：`ReplyBlock.type` = memory 的一块（`MemoryCard`）；流里的 memory 事件也要写了才给
         - `mail`：起草的邮件（0.38.0）：`ReplyBlock.type` = mail 的一块（`Mail`）；流里的 mail 事件也要写了才给
+        - `event_group`：连着记了几条日程（一张学校通知、演出海报）合成一张卡片（0.39.0）：`ReplyBlock.type` = event_group 的一块（`EventGroup`），
+          代替那几张 change；要和 `change` 一起写。流里的 event_group 事件也要写了才给。没写的照旧一条一张 change
         - `outreach`：haro 找你的消息（0.33.0）：`ReplyBlock.type` = outreach 的一块（`Outreach`），排在那一轮的文字前面。没写时那一轮只有文字
         - `change`：改动的卡片（`Change`，kind 只有 event / reminder / expense / memory 四种，以后多的种类用新的值）。
           家里说的那几轮（`via` = terminal）里的 research / confirmation 卡片也要写了它才给（0.27.0 起才记）
@@ -5467,6 +5666,21 @@ components:
         message_max_attachments:
           type: integer
           description: 打字一句最多带几张图片（MessageSend.attachments，0.32.0）
+        research_max_running:
+          type: integer
+          description: 同时最多查几件（0.39.0）；没开调查的服务端没有这一项
+        message_max_files:
+          type: integer
+          description: 打字一句最多带几份文件（MessageSend.files，0.39.0）；没开收文件的服务端没有这一项，下面三项也没有
+        file_max_bytes:
+          type: integer
+          description: 上传的一份文件最多多少字节（0.39.0）
+        file_max_pages:
+          type: integer
+          description: 一份 PDF 最多几页（0.39.0）
+        file_max_text_chars:
+          type: integer
+          description: 一份文字文件最多几个字（0.39.0）
         research_condition_max_chars:
           type: integer
           description: 给调查补的一句条件最多几个字（addResearchCondition，0.29.0）
@@ -5775,6 +5989,9 @@ components:
         mail:
           type: boolean
           description: 替你发邮件（0.38.0）；没有这一项、false = 没开，不显示入口
+        files:
+          type: boolean
+          description: 收文件（uploadFile，0.39.0）；没有这一项、false = 没开，不显示入口
     PendingKind:
       type: string
       description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票、watch 盯到期了的（0.35.0）、fixed_cost 固定支出问这次多少、fixed_cost_hint 要不要当固定支出（0.36.0）、mail 等你点发送的邮件（0.38.0）。以后会加新的值：不认识的照样显示
@@ -7367,6 +7584,16 @@ components:
           description: 主人这句带的全部图片，按顺序（attachment_id，0.32.0）；没带图时是空的
           items:
             type: string
+        files:
+          type: array
+          description: 主人这句带的文件，按顺序（0.39.0）；没带时是空的。用 getFile 取
+          items:
+            $ref: '#/components/schemas/SentFile'
+        about:
+          nullable: true
+          description: 主人这句带着的是哪一条（0.39.0）；没带是 null
+          allOf:
+            - $ref: '#/components/schemas/TurnAbout'
         via:
           type: string
           nullable: true
@@ -7533,8 +7760,9 @@ components:
         receipt = 交了一张小票（只给在 `blocks` 里写了 receipt 的，0.32.0）；
         outreach = 这一轮是 haro 来找你的（只给在 `blocks` 里写了 outreach 的，0.33.0），说的话是后面的 text 块；
         memory = 记忆页的入口（只给在 `blocks` 里写了 memory 的，0.37.0）；
-        mail = 起草、改了一封邮件（只给在 `blocks` 里写了 mail 的，0.38.0）
-      enum: [text, tool, research, confirmation, change, sources, receipt, outreach, memory, mail]
+        mail = 起草、改了一封邮件（只给在 `blocks` 里写了 mail 的，0.38.0）；
+        event_group = 连着记了几条日程，合成一张（只给在 `blocks` 里写了 event_group 的，0.39.0）
+      enum: [text, tool, research, confirmation, change, sources, receipt, outreach, memory, mail, event_group]
     ReplyBlock:
       type: object
       required: [type]
@@ -7564,6 +7792,8 @@ components:
           $ref: '#/components/schemas/MemoryCard'
         mail:
           $ref: '#/components/schemas/Mail'
+        event_group:
+          $ref: '#/components/schemas/EventGroup'
         placeholder:
           type: boolean
           description: type = text：true = 这段字不是 haro 说的，是没有回答时系统补的说明。按 `ending_note` 显示的客户端不用再显示它
@@ -7906,6 +8136,121 @@ components:
           description: 现在用不了、没列出来的几块（和 Overview.unavailable 同一个清单）；平常是空的
           items:
             $ref: '#/components/schemas/UnavailableFeature'
+    UploadedFile:
+      type: object
+      description: 刚传好的一份文件（0.39.0）；还没发给模型
+      required: [file_id, name, kind, size_label, pages, preview, cost_notes, history_note]
+      properties:
+        file_id:
+          type: string
+        name:
+          type: string
+        kind:
+          $ref: '#/components/schemas/FileKind'
+        size_label:
+          type: string
+          description: 写好的多大（「12 页」「3,400 字」），直接显示
+        pages:
+          type: integer
+          nullable: true
+          description: PDF 有几页；别的是 null
+        preview:
+          type: string
+          nullable: true
+          description: 文字文件开头的一小段：编码认错了一眼看得出来；PDF 是 null
+        cost_notes:
+          type: array
+          description: |
+            发出去大约多少钱，每一档一句（日常、有难题那一档时还有难题），按配置里的单价算，写明了是大约；显示这一句要用的那一档的。估不出来时是空的
+          items:
+            $ref: '#/components/schemas/FileCostNote'
+        history_note:
+          type: string
+          nullable: true
+          description: |
+            只有发的这一句看得到它时写好的一句（家里说话的那条对话只带小文件），显示在估价旁边；这时 `cost_notes` 里没有「之后每说一句」。之后几句也带着的是 null
+    FileCostNote:
+      type: object
+      required: [tier, label]
+      properties:
+        tier:
+          $ref: '#/components/schemas/AnswerTier'
+        label:
+          type: string
+          description: 写好的（「发出去大约 37–71 日元，之后接着说每句大约 2–4 日元；隔 1 小时以上再说，要再付一次开头那么多」），直接显示
+    FileKind:
+      type: string
+      description: pdf；text 文字文件（txt、md、csv）。以后可能加新的值：不认识的照一般的文件显示
+      x-extensible-enum: [pdf, text]
+    SentFile:
+      type: object
+      description: 发过的一份文件（0.39.0）
+      required: [file_id, name, kind, size_label]
+      properties:
+        file_id:
+          type: string
+        name:
+          type: string
+        kind:
+          $ref: '#/components/schemas/FileKind'
+        size_label:
+          type: string
+    AboutItem:
+      type: object
+      required: [kind, id]
+      properties:
+        kind:
+          type: string
+          description: event 日程、expense 账、research 调查、todo 要办的；不认识的回 400
+          x-extensible-enum: [event, expense, research, todo]
+        id:
+          type: string
+          maxLength: 64
+          description: 它的编号（event_id、expense_id；调查、要办的编号写成字符串）
+        occurrence_start:
+          type: string
+          format: date-time
+          nullable: true
+          description: 重复的日程说的是哪一次（那一次的开始）；别的不用给
+    TurnAbout:
+      type: object
+      description: 主人这一句带着的是哪一条（0.39.0）
+      required: [kind, id, occurrence_start, label]
+      properties:
+        kind:
+          type: string
+          x-extensible-enum: [event, expense, research, todo]
+        id:
+          type: string
+        occurrence_start:
+          type: string
+          format: date-time
+          nullable: true
+        label:
+          type: string
+          nullable: true
+          description: 发的时候它叫什么（日程的标题、店名、要查的问题……），直接显示；那时已经没有了是 null。可能是别人写的字
+    EventGroup:
+      type: object
+      description: |
+        连着记了几条日程，一张卡片列出每一条（0.39.0）。不要哪条就撤销哪条（undoChange，和 Change 一样各撤各的），撤了的 `state` 是 undone，还列在里面。
+        拿不准的 haro 不记，在回答里问
+      required: [group_id, title, note, items]
+      properties:
+        group_id:
+          type: string
+        title:
+          type: string
+          description: 写好的（「记了 4 条日程」），直接显示
+        note:
+          type: string
+          nullable: true
+          description: 写好的（「去掉了 1 条」）；都还在是 null
+        items:
+          type: array
+          description: 每一条，按记的先后
+          items:
+            $ref: '#/components/schemas/Change'
     MessageSend:
       type: object
       required: [text]
@@ -7913,7 +8258,7 @@ components:
         text:
           type: string
           maxLength: 30000
-          description: 主人打的字。带了图片时可以是空字符串（只发图，0.32.0）；没带图时空的、只有空白的回 400
+          description: 主人打的字。带了图片、文件时可以是空字符串（只发图，0.32.0；只发文件，0.39.0）；都没带时空的、只有空白的回 400
         attachment:
           type: string
           nullable: true
@@ -7927,13 +8272,28 @@ components:
           items:
             type: string
             maxLength: 64
+        files:
+          type: array
+          description: |
+            这一句带的文件（0.39.0）：先用 uploadFile 在这条对话里传，这里写拿到的 file_id。最多 limits.message_max_files 份、不能重复。
+            有一份不行整句都不发，回 400，`errors` 的 `pointer` 指到是第几份（例如 `#/files/0`），`detail` 直接显示
+          items:
+            type: string
+            maxLength: 64
         research_task_id:
           type: integer
           format: int64
           nullable: true
           description: |
             这一句是接着哪个调查问的（0.29.0）：haro 先取出它的结论和来源再答（还没查完的，取出查到哪一步），之后也能打开来源里的网址。
-            没有这个调查回 400（`detail` 是 research_task_id）
+            没有这个调查回 400（`detail` 是 research_task_id）。认得 about 的客户端用 about（kind = research）；两个都写时只看 about
+        about:
+          nullable: true
+          description: |
+            这一句带着哪一条（0.39.0）：在一条日程、一笔账、一个调查、一件要办的页面上点「问 haro」。haro 先看它现在的样子再答；
+            已经没有了（删掉了）的照样发，haro 照实说。之后历史里的这一轮带着 Turn.about
+          allOf:
+            - $ref: '#/components/schemas/AboutItem'
         tier:
           description: 只有这一句用哪一档（0.31.0）；不填照这条对话选的
           allOf:
@@ -7951,10 +8311,12 @@ components:
         started → 若干 text / tool_started / tool_finished / research / confirmation / change / receipt / memory / mail（按发生的顺序）→ sources → done 或 failed。
         memory 只给在地址里写了 `blocks=memory` 的（0.37.0）：记忆页的入口。
         mail 只给在地址里写了 `blocks=mail` 的（0.38.0）：起草、改了一封邮件，等你点发送。
+        event_group 只给在地址里写了 `blocks=event_group` 的（0.39.0）：连着记到第二条日程时起，每多一条来一次，里面是到现在为止的全部；
+        前面单独来过的 change（同一个 change_id）、同一个 group_id 的上一张都换成它。
         receipt 只给在地址里写了 `blocks=receipt` 的（0.32.0）：刚交上去，还在读；读好了不再发事件，照 `ReceiptCard` 说的再取。
         sources 只给在地址里写了 `blocks=sources` 的，没有资料可列时没有。
         thinking 只给在地址里写了 `blocks=thinking` 的（0.31.0）：正在想，还没开始写；每隔几秒一次，来了别的事件就是想完了
-      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed, receipt, memory, mail]
+      enum: [started, text, tool_started, tool_finished, research, confirmation, change, thinking, sources, done, failed, receipt, memory, mail, event_group]
     ChatEvent:
       type: object
       required: [type]
@@ -7988,6 +8350,8 @@ components:
           $ref: '#/components/schemas/MemoryCard'
         mail:
           $ref: '#/components/schemas/Mail'
+        event_group:
+          $ref: '#/components/schemas/EventGroup'
         status:
           type: string
           enum: [completed, incomplete, cancelled]
@@ -8967,6 +9331,26 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/AnswerAction'
+        again:
+          description: 「再查一次」这个按钮（0.39.0，researchAgain）；null = 不显示（还没查完）。按了以后查不了的，看 409 的 `detail`
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/AnswerAction'
+        previous_task_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: 这一个是再查的：上一次的是哪个（0.39.0）；不是再查的是 null
+        next_task_id:
+          type: integer
+          format: int64
+          nullable: true
+          description: 后来又查过：最新的是哪个（0.39.0）；没有是 null
+        comparison:
+          description: 和上一次比变了什么（0.39.0），没比成的在 `note` 里写明；不是再查的、还没查完、有一次没有结论的是 null
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/ResearchComparison'
         source_list:
           type: array
           description: 来源，和 `sources` 是同样的几条，多了标题和网站名（0.29.0）
@@ -8987,6 +9371,42 @@ components:
           nullable: true
           allOf:
             - $ref: '#/components/schemas/ResearchDepthOption'
+    ResearchComparison:
+      type: object
+      required: [title, changes, note]
+      properties:
+        title:
+          type: string
+          description: 写好的（「和 12月1日那次比」；同一天查的写到几点「和今天 10:28 那次比」），直接显示
+        changes:
+          type: array
+          description: 变了的，一条一句，最要紧的在前；要紧的都没变、没比成是空的
+          items:
+            type: string
+        note:
+          type: string
+          nullable: true
+          description: 没有变化、没比成时写好的一句（「要紧的都没变」），直接显示；有变化的是 null
+    ResearchShare:
+      type: object
+      required: [title, conclusion, source_list, text, note]
+      properties:
+        title:
+          type: string
+        conclusion:
+          type: string
+          description: 结论（Markdown）
+        source_list:
+          type: array
+          items:
+            $ref: '#/components/schemas/WebSource'
+        text:
+          type: string
+          description: 标题、结论、出处写成的一段文字，能直接复制、分享
+        note:
+          type: string
+          nullable: true
+          description: 要提醒的一句（没能去掉说到你的地方，发之前自己看一眼）；没有是 null
     ResearchDepth:
       type: string
       description: 查得多细（0.31.0）：normal 普通（几分钟、搜几次）；careful 仔细（几分钟到十几分钟、搜二十次左右，更强的模型写结论，花费算在难题里）。以后可能加新的值，不认识的当成 normal

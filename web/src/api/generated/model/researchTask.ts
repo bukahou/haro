@@ -20,9 +20,10 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.38.0
+ * OpenAPI spec version: 0.39.0
  */
 import type { AnswerAction } from './answerAction';
+import type { ResearchComparison } from './researchComparison';
 import type { ResearchDepth } from './researchDepth';
 import type { ResearchDepthOption } from './researchDepthOption';
 import type { ResearchProgress } from './researchProgress';
@@ -55,6 +56,20 @@ export interface ResearchTask {
   cancel?: AnswerAction | null;
   /** 「补一句条件」（0.29.0，addResearchCondition）；null = 不显示（结束了）。在写结论、核对了就补不了，`reason` 写明 */
   add_condition?: AnswerAction | null;
+  /** 「再查一次」这个按钮（0.39.0，researchAgain）；null = 不显示（还没查完）。按了以后查不了的，看 409 的 `detail` */
+  again?: AnswerAction | null;
+  /**
+     * 这一个是再查的：上一次的是哪个（0.39.0）；不是再查的是 null
+     * @nullable
+     */
+  previous_task_id?: number | null;
+  /**
+     * 后来又查过：最新的是哪个（0.39.0）；没有是 null
+     * @nullable
+     */
+  next_task_id?: number | null;
+  /** 和上一次比变了什么（0.39.0），没比成的在 `note` 里写明；不是再查的、还没查完、有一次没有结论的是 null */
+  comparison?: ResearchComparison | null;
   /** 来源，和 `sources` 是同样的几条，多了标题和网站名（0.29.0） */
   source_list?: WebSource[];
   depth?: ResearchDepth;

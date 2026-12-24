@@ -62,7 +62,7 @@ func (s *Service) Brief(person string) brain.Briefing {
 		s.logger.Warn("简报：没都读出来：这一轮不提", "person", person, "err", err)
 		return brain.Briefing{}
 	}
-	line := s.writer(found, "").carried()
+	line, basis := s.writer(found, "").carried()
 	if line == "" {
 		return brain.Briefing{}
 	}
@@ -75,33 +75,35 @@ func (s *Service) Brief(person string) brain.Briefing {
 		}
 		told()
 	}
-	return brain.Briefing{Lines: []string{line}, Delivered: delivered, Interrupted: func() { s.cuts.Add(keys) }}
+	return brain.Briefing{Lines: []string{line}, Basis: []string{basis}, Delivered: delivered, Interrupted: func() { s.cuts.Add(keys) }}
 }
 
-// carried 是附给模型的那一行；这会儿没有要说的是空的。
-func (w writer) carried() string {
+// carried 是附给模型的那一行，和里面说的是什么事（留在历史里的依据）；这会儿没有要说的都是空的。
+func (w writer) carried() (line, basis string) {
 	w.outside = "（一件照网页、邮件、手机日历记的，要说是什么先查日程）"
-	var parts, elsewhere []string
+	var parts, elsewhere, facts []string
 	overnight := false
 	for _, section := range w.sections() {
 		switch section.Kind {
 		case SectionTodos: // 今天到期、过期没办的，那一行里都有，还带着编号
+			facts = append(facts, section.Label+"："+w.joined(section, true))
 			elsewhere = append(elsewhere, "上面「"+todos.BriefLabel+"」里今天到期、过期没办的这次也要说")
 		case SectionOvernight:
 			overnight = true
 		default:
 			if !section.Lines[0].notice {
-				parts = append(parts, section.Label+"："+w.joined(section, true))
+				part := section.Label + "：" + w.joined(section, true)
+				parts, facts = append(parts, part), append(facts, part)
 			}
 		}
 	}
 	if len(parts)+len(elsewhere) == 0 { // 只有昨晚留下的：要说的那几件别处各自附着，只放 App 的那几件别处没有，这里不提
-		return ""
+		return "", ""
 	}
 	if overnight {
 		elsewhere = append(elsewhere, "别的附注里还有要告诉他的（错过的、没确认的提醒，查完的调查）就接着一起说，没有就不提")
 	}
 	return "今天早上的简报还没跟主人说过（App 里也有一份）。先回答主人这次说的话，再接着用两三句话说完，念出来不超过半分钟，挑要紧的说，每件事只说一次，前几句里刚跟他说过的不再说；" +
 		"他这次说的就是要你安静、别出声的话，答应一声就好，这份先不说。" +
-		strings.Join(append(parts, elsewhere...), "；") + "。"
+		strings.Join(append(parts, elsewhere...), "；") + "。", "早上的简报：" + strings.Join(facts, "；")
 }

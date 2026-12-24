@@ -207,7 +207,7 @@ func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Ti
 		if ctx.Err() != nil {
 			return
 		}
-		q.r.logger.Warn("审查没做成：用草稿", "err", err)
+		q.r.logger.Warn("审查没做成：用草稿", "err", brain.LogModelError(ctx, err))
 		report.review = reviewFailed
 		report.reason = joinReasons(report.reason, "没核对过：审查没做成")
 		return
@@ -221,7 +221,7 @@ func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Ti
 	revised, err := q.recheck(ctx, draft, verdict.Doubts)
 	if q.strongWrote && ctx.Err() == nil { // 补没补查到都由写结论的模型改：查不到依据的它删掉
 		if err != nil {
-			q.r.logger.Warn("疑点没补查成：只按现有的资料改", "doubts", len(verdict.Doubts), "err", err)
+			q.r.logger.Warn("疑点没补查成：只按现有的资料改", "doubts", len(verdict.Doubts), "err", brain.LogModelError(ctx, err))
 		}
 		revised, err = q.revise(ctx, verdict.Doubts, revised)
 	}
@@ -229,7 +229,7 @@ func (q *inquiry) settle(ctx context.Context, draft conclusionDraft, now time.Ti
 		if ctx.Err() != nil {
 			return
 		}
-		q.r.logger.Warn("审查发现了疑点，复查没交出新结论：用草稿，记成部分", "doubts", len(verdict.Doubts), "err", err)
+		q.r.logger.Warn("审查发现了疑点，复查没交出新结论：用草稿，记成部分", "doubts", len(verdict.Doubts), "err", brain.LogModelError(ctx, err))
 		report.review, report.status = reviewRecheckFailed, StatusPartial
 		report.reason = joinReasons(report.reason, fmt.Sprintf("审查发现了 %d 处疑点，没能复查", len(verdict.Doubts)))
 		return

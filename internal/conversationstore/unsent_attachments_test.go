@@ -58,7 +58,7 @@ func TestEveryColumnThatNamesPictures(t *testing.T) {
 	for table, list := range map[string]string{
 		"conversations": "person thread persona_id tool_call_count action_count turn_count updated_at",
 		"turns": "person thread part position at seq via terminal_id results_withheld outside_seen ending answered_at cost_micros cost_currency continued tier " +
-			"pictures_withheld",
+			"pictures_withheld files_withheld",
 		"transcript":    "person seq at thread via terminal_id outside_seen ending answered_at cost_micros cost_currency continued remerge tier",
 		"turn_versions": "person seq version at ending outside_seen cost_micros cost_currency tier",
 	} {
@@ -186,7 +186,7 @@ func TestUpgradeMarksPicturesInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Close()
-	raw(downOf(t, "00020_memory_page.sql"), `ALTER TABLE attachments DROP COLUMN used_at`, `DELETE FROM goose_db_version WHERE version_id >= 19`) // 退回 18 的样子
+	raw(downOf(t, "00021_files.sql"), downOf(t, "00020_memory_page.sql"), `ALTER TABLE attachments DROP COLUMN used_at`, `DELETE FROM goose_db_version WHERE version_id >= 19`) // 退回 18 的样子
 	asOldVersion("old-used", "old-unsent", 1)
 	upgrade := func(wantDeleted string) {
 		t.Helper()

@@ -113,26 +113,37 @@ func halved(source image.Image) image.Image {
 	return small
 }
 
-// Files 是存图片的目录（只有自己能读）。
-type Files struct{ dir string }
+// Files 是存图片（或者文件，见 OpenDocuments）的目录（只有自己能读）。
+type Files struct{ dir, suffix string }
 
 // idPattern 是附件编号的写法（随机的十六进制）：拼文件名之前先核对，路径里不会出现别的字。
 var idPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // OpenFiles 打开（没有就建）存图片的目录。
-func OpenFiles(dir string) (*Files, error) {
+func OpenFiles(dir string) (*Files, error) { return openFiles(dir, pictureSuffix) }
+
+// 图片直接在目录里；文件（见 OpenDocuments）在下面另一层。
+const (
+	pictureSuffix, documentSuffix = ".jpg", ".file"
+	documentsDir                  = "files"
+)
+
+func openFiles(dir, suffix string) (*Files, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("建存图片的目录 %s: %w", dir, err)
 	}
-	return &Files{dir: dir}, nil
+	return &Files{dir: dir, suffix: suffix}, nil
 }
 
 func (f *Files) path(id string) (string, error) {
 	if !idPattern.MatchString(id) {
 		return "", fmt.Errorf("附件编号 %q 的写法不对", id)
 	}
-	return filepath.Join(f.dir, id+".jpg"), nil
+	return filepath.Join(f.dir, id+f.suffix), nil
 }
+
+// temporaryPattern 是写到一半时的文件名。
+const temporaryPattern = ".upload-*"
 
 // Write 存一张图片（先写临时文件再改名：写一半不会留下坏文件）。
 func (f *Files) Write(id string, data []byte) error {
@@ -140,7 +151,7 @@ func (f *Files) Write(id string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(f.dir, ".upload-*")
+	temp, err := os.CreateTemp(f.dir, temporaryPattern)
 	if err != nil {
 		return fmt.Errorf("存图片: %w", err)
 	}
@@ -156,6 +167,24 @@ func (f *Files) Write(id string, data []byte) error {
 		return fmt.Errorf("存图片: %w", err)
 	}
 	return os.Rename(temp.Name(), path)
+}
+
+// Open 打开一份（用完要关），给边读边写回去的用。
+func (f *Files) Open(id string) (*os.File, error) {
+	path, err := f.path(id)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(path)
+}
+
+// Check 看一个编号的文件在不在、打不打得开；没有了的报 fs.ErrNotExist。
+func (f *Files) Check(id string) error {
+	file, err := f.Open(id)
+	if err != nil {
+		return err
+	}
+	return file.Close()
 }
 
 // Read 取回一张图片。
@@ -193,7 +222,7 @@ func (f *Files) List() ([]StoredFile, error) {
 			continue
 		}
 		file := StoredFile{Size: info.Size(), WrittenAt: info.ModTime()}
-		if id, ok := strings.CutSuffix(entry.Name(), ".jpg"); ok && idPattern.MatchString(id) {
+		if id, ok := strings.CutSuffix(entry.Name(), f.suffix); ok && idPattern.MatchString(id) {
 			file.ID = id
 		}
 		files = append(files, file)
@@ -201,14 +230,21 @@ func (f *Files) List() ([]StoredFile, error) {
 	return files, nil
 }
 
-// Remove 删一张图片（没有也不算出错）。
+// Remove 删一张图片、一份文件（没有也不算出错）。编号是随机的，两边不会重：存图片的目录删一个编号时，文件那边有的一起删，
+// 彻底删对话、删账号、清没发出去的都不用分是哪一种。
 func (f *Files) Remove(id string) error {
 	path, err := f.path(id)
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	paths := []string{path}
+	if f.suffix == pictureSuffix {
+		paths = append(paths, filepath.Join(f.dir, documentsDir, id+documentSuffix))
+	}
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }

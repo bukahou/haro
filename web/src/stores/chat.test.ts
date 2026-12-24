@@ -209,7 +209,7 @@ const open = (...held: Turn[]) => {
 
 test("改动的卡片：读记录、收事件流时都有，重复的事件不出两张；答完以后，前面说同一样东西的卡片也换成现在的样子", async () => {
   await open(turnOf(1, "记一条", [changeBlock("c1", "current")]));
-  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail"); // 要办的、盯着的、固定支出的卡片，出处要另外写明才给
+  assert.equal(asked[0], "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail&blocks=event_group"); // 要办的、盯着的、固定支出的卡片，出处要另外写明才给
   const before = useChanges.getState().touched;
   let duringStream: string[] = [];
   onMessage = (response) => {
@@ -221,7 +221,7 @@ test("改动的卡片：读记录、收事件流时都有，重复的事件不�
   await useChat.getState().send(conversationId, said);
   stop();
   assert.deepEqual(duringStream, ["tool", "change"]);
-  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail&blocks=thinking"]); // 流里另认「正在想」
+  assert.deepEqual(sent, ["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail&blocks=event_group&blocks=thinking"]); // 流里另认「正在想」
   assert.ok(useChanges.getState().touched > before); // 开着的日历、账目那几页据此重新读
   assert.equal(live(), null);
   assert.deepEqual(turns().map((turn) => turn.reply[0].change?.change_id), ["c1", "c2"]);
@@ -292,7 +292,7 @@ test("点了确认：那张卡片在往前翻出来的一页里，也重新取",
   const before = overviews;
   await useChat.getState().decide(conversationId, "act_1", true);
   await new Promise((resolve) => realSetTimeout(resolve, 20));
-  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail&blocks=thinking"], true]); // 「等你处理」少了一件
+  assert.deepEqual([sent, overviews > before], [["?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail&blocks=event_group&blocks=thinking"], true]); // 「等你处理」少了一件
   assert.deepEqual(Object.keys(useChat.getState().decided).filter((key) => key.startsWith(conversationId)), [cardKey(conversationId, "act_1")]);
   assert.equal(shownCard()?.state, "confirmed");
   assert.equal(live(), null);
@@ -445,7 +445,7 @@ test("重新回答：服务端收下以后才拿掉原来的，新的慢慢出�
   stored = [newAnswer()];
   stream?.write({ type: "done", status: "completed", turn_changed: true });
   assert.deepEqual(await Promise.all([first, second]), [false, false]);
-  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail&blocks=thinking"]);
+  assert.deepEqual([posted, path, sent[0]], [1, `/api/v1/conversations/${conversationId}/turns/1/regenerate`, "?blocks=change&blocks=change_todo&blocks=change_watch&blocks=change_fixed_cost&blocks=sources&blocks=receipt&blocks=outreach&blocks=memory&blocks=mail&blocks=event_group&blocks=thinking"]);
   assert.deepEqual([live(), replies()], [null, ["新的"]]);
 });
 
@@ -611,21 +611,22 @@ test("有一句不知道发没发出去时不给重新回答：点了会把那�
   assert.equal(answerMark(turnOf(1, "x")), "/0");
 });
 
-test("接着一个调查问：带上是哪个调查；没发出去、重发的那句也带着；下一句不带", async () => {
+test("带着一条日程问：写上是哪一条、哪一次，名字不发；没发出去、重发的那句也带着；下一句不带", async () => {
   const bodies: unknown[] = [];
-  const research = { task_id: 7, question: "哪个好" };
-  await open(turnOf(1, "派调查"));
+  const asked = { kind: "event", id: "ev1", occurrence_start: "2026-12-31T01:00:00Z" };
+  const about = { ...asked, label: "例会" };
+  await open(turnOf(1, "在吗"));
   onMessage = busy;
   browser.serve((request, body, response) => {
     if (request.method !== "POST") return json(response, { turns: stored, answering: false, next_before: null, next_after: null });
     bodies.push(JSON.parse(body));
     onMessage(response, "");
   });
-  await useChat.getState().send(conversationId, said, { research });
+  await useChat.getState().send(conversationId, said, { about });
   onMessage = answer;
-  await useChat.getState().send(conversationId, said, { research: useChat.getState().threads[conversationId].following }); // 接着的调查也放回输入框上面
+  await useChat.getState().send(conversationId, said, { about: useChat.getState().threads[conversationId].about }); // 带着的那一条也放回输入框上面
   await useChat.getState().send(conversationId, said);
-  assert.deepEqual(bodies, [{ text: said, research_task_id: 7 }, { text: said, research_task_id: 7 }, { text: said }]);
+  assert.deepEqual(bodies, [{ text: said, about: asked }, { text: said, about: asked }, { text: said }]);
 });
 
 // ---------- 从「找你的」点进来：翻到以前的一轮 ----------

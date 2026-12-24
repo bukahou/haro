@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/brain/braintest"
 	"github.com/bukahou/haro/internal/changes"
+	"github.com/bukahou/haro/internal/pdfpages"
 	"github.com/bukahou/haro/internal/todos"
+	"github.com/bukahou/haro/internal/tools"
 )
 
 // todosFixture 是只开了要办的（和它的改动记录）的 App 接口，时间拨得动，家在东京。
@@ -27,6 +30,7 @@ var tokyo = time.FixedZone("东京", 9*3600)
 
 // 写时间的那几句按进程的时区：测试在哪台机器上跑都是东京。
 func TestMain(m *testing.M) {
+	pdfpages.RunIfCounter() // 数 PDF 页数的进程就是测试的程序自己
 	time.Local = tokyo
 	os.Exit(m.Run())
 }
@@ -582,5 +586,64 @@ func TestMissedRepeatIsTodaysEverywhere(t *testing.T) {
 	}
 	if nags, err := f.todos.UpcomingNags(t.Context(), "主人", now.Add(12*time.Hour), "zh"); err != nil || len(nags) != 0 {
 		t.Errorf("打了勾，手机上还有 %+v %v", nags, err)
+	}
+}
+
+// 在一件要办的页面上问：先替模型查一次那一件，历史里写着带的是哪一条；重新回答时照样带着；办掉、删掉了的照样发、名字是 null；写法不对的回 400。
+func TestAskAboutAnItem(t *testing.T) {
+	kept, err := todos.OpenStore(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = kept.Close() })
+	desk := todos.NewService(kept, todos.Options{Location: tokyo, Logger: quietLogger, Phrases: phrasesOf(t).Say, NagTimes: []time.Duration{9 * time.Hour}})
+	box, err := tools.NewToolbox(t.Context(), quietLogger, tools.TodoTools(desk, nil, quietLogger))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(box.Close)
+	model := braintest.NewModel(t, braintest.Say("二十五号前交。"), braintest.Say("二十五号之前。"), braintest.Say("这一件已经没有了。"))
+	f := newChatFixtureWith(t, &scriptedModel{model}, box, func(options *Options) { options.Todos = desk })
+	key := f.adminKey.AccessToken
+	todo, err := desk.Add(t.Context(), "主人", todos.Input{Title: "交电费", Notes: "便利店交"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := fmt.Sprintf(`{"text":"哪天之前","about":{"kind":"todo","id":"%d"}}`, todo.ID)
+	aboutNow := func() string {
+		_, page := f.call(t, "GET", "/api/v1/conversations/voice/turns", key, "")
+		turns := page["turns"].([]any)
+		return fmt.Sprint(turns[len(turns)-1].(map[string]any)["about"])
+	}
+	if status, _ := f.stream(t, "voice", key, ask); status != 200 {
+		t.Fatal(status)
+	}
+	if last := model.LastRequest().Last(); last.Role != brain.RoleTool || last.ToolName != tools.ListTodosTool || !strings.Contains(last.Text, "便利店交") {
+		t.Errorf("先替模型查一次：%+v", last)
+	}
+	if got, want := aboutNow(), fmt.Sprintf("map[id:%d kind:todo label:交电费 occurrence_start:<nil>]", todo.ID); got != want {
+		t.Errorf("历史里：%s，应是 %s", got, want)
+	}
+	_, page := f.call(t, "GET", "/api/v1/conversations/voice/turns", key, "")
+	seq := page["turns"].([]any)[0].(map[string]any)["seq"].(float64)
+	if status, _ := f.events(t, fmt.Sprintf("/api/v1/conversations/voice/turns/%.0f/regenerate", seq), key, `{}`); status != 200 {
+		t.Fatal(status)
+	}
+	if last := model.LastRequest().Last(); last.Role != brain.RoleTool || !strings.Contains(aboutNow(), "交电费") {
+		t.Errorf("重新回答：%+v %s", last, aboutNow())
+	}
+	if _, err := desk.Delete(t.Context(), "主人", todo.ID); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := f.stream(t, "voice", key, ask); status != 200 {
+		t.Fatal(status)
+	}
+	if last := model.LastRequest().Last(); !strings.Contains(last.Text, "没有这一件了") || !strings.Contains(aboutNow(), "label:<nil>") {
+		t.Errorf("删了以后：%+v %s", last, aboutNow())
+	}
+	for _, bad := range []string{`{"kind":"todo","id":"x"}`, `{"kind":"别的","id":"1"}`, `{"kind":"event","id":""}`} {
+		if status, _ := f.call(t, "POST", "/api/v1/conversations/voice/messages", key, `{"text":"x","about":`+bad+`}`); status != 400 {
+			t.Errorf("%s：%d", bad, status)
+		}
 	}
 }
