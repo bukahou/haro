@@ -8139,7 +8139,7 @@ components:
     UploadedFile:
       type: object
       description: 刚传好的一份文件（0.39.0）；还没发给模型
-      required: [file_id, name, kind, size_label, pages, preview, cost_notes]
+      required: [file_id, name, kind, size_label, pages, preview, cost_notes, history_note]
       properties:
         file_id:
           type: string
@@ -8164,6 +8164,11 @@ components:
             发出去大约多少钱，每一档一句（日常、有难题那一档时还有难题），按配置里的单价算，写明了是大约；显示这一句要用的那一档的。估不出来时是空的
           items:
             $ref: '#/components/schemas/FileCostNote'
+        history_note:
+          type: string
+          nullable: true
+          description: |
+            只有发的这一句看得到它时写好的一句（家里说话的那条对话只带小文件），显示在估价旁边；这时 `cost_notes` 里没有「之后每说一句」。之后几句也带着的是 null
     FileCostNote:
       type: object
       required: [tier, label]
@@ -8172,7 +8177,7 @@ components:
           $ref: '#/components/schemas/AnswerTier'
         label:
           type: string
-          description: 写好的（「发出去大约 37–71 日元，之后在这条对话里每说一句大约 2–4 日元」），直接显示
+          description: 写好的（「发出去大约 37–71 日元，之后接着说每句大约 2–4 日元；隔 1 小时以上再说，要再付一次开头那么多」），直接显示
     FileKind:
       type: string
       description: pdf；text 文字文件（txt、md、csv）。以后可能加新的值：不认识的照一般的文件显示
@@ -9342,7 +9347,7 @@ components:
           nullable: true
           description: 后来又查过：最新的是哪个（0.39.0）；没有是 null
         comparison:
-          description: 和上一次比变了什么（0.39.0）；不是再查的、还没查完、没比成的是 null
+          description: 和上一次比变了什么（0.39.0），没比成的在 `note` 里写明；不是再查的、还没查完、有一次没有结论的是 null
           nullable: true
           allOf:
             - $ref: '#/components/schemas/ResearchComparison'
@@ -9372,16 +9377,16 @@ components:
       properties:
         title:
           type: string
-          description: 写好的（「和 12月1日 那次比」），直接显示
+          description: 写好的（「和 12月1日那次比」；同一天查的写到几点「和今天 10:28 那次比」），直接显示
         changes:
           type: array
-          description: 变了的，一条一句，最要紧的在前；要紧的都没变是空的
+          description: 变了的，一条一句，最要紧的在前；要紧的都没变、没比成是空的
           items:
             type: string
         note:
           type: string
           nullable: true
-          description: 没有变化时写好的一句（「要紧的都没变」）；有变化的是 null
+          description: 没有变化、没比成时写好的一句（「要紧的都没变」），直接显示；有变化的是 null
     ResearchShare:
       type: object
       required: [title, conclusion, source_list, text, note]

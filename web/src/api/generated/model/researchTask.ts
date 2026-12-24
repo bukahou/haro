@@ -68,7 +68,7 @@ export interface ResearchTask {
      * @nullable
      */
   next_task_id?: number | null;
-  /** 和上一次比变了什么（0.39.0）；不是再查的、还没查完、没比成的是 null */
+  /** 和上一次比变了什么（0.39.0），没比成的在 `note` 里写明；不是再查的、还没查完、有一次没有结论的是 null */
   comparison?: ResearchComparison | null;
   /** 来源，和 `sources` 是同样的几条，多了标题和网站名（0.29.0） */
   source_list?: WebSource[];

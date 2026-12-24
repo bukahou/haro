@@ -1,5 +1,5 @@
 -- App 里发的文件（PDF、文字文件）和图片记在同一张表：占住、清没发出去的、跟着对话彻底删都是同一套。
--- 旧版程序当成一张取不到的图：不带给模型、照样跟着删（文件在另一个目录，由新版删）。
+-- 旧版程序当成一张取不到的图：不带给模型。退回旧版期间清掉的，它只删记录，文件（在另一个目录）留在盘上；升回来只在日志里报有几个（reportOrphanImages），不自动删。
 -- +goose Up
 ALTER TABLE attachments ADD COLUMN kind TEXT NOT NULL DEFAULT '';     -- 空 = 图片；pdf、text = 文件
 ALTER TABLE attachments ADD COLUMN name TEXT NOT NULL DEFAULT '';     -- 文件原来的名字

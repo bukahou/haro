@@ -22,11 +22,12 @@ func (s shelf) Read(id string) ([]byte, error) {
 }
 
 type fileTalk struct {
-	t     *testing.T
-	store *conversationstore.SQLiteStore
-	book  *brain.ConversationBook
-	model *braintest.Model
-	shelf shelf
+	t      *testing.T
+	store  *conversationstore.SQLiteStore
+	book   *brain.ConversationBook
+	model  *braintest.Model
+	shelf  shelf
+	thread string
 }
 
 func newFileTalk(t *testing.T, options brain.Options, replies ...braintest.Reply) *fileTalk {
@@ -36,7 +37,7 @@ func newFileTalk(t *testing.T, options brain.Options, replies ...braintest.Reply
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	k := &fileTalk{t: t, store: store, book: brain.NewConversationBook(store, options, quiet), model: braintest.NewModel(t, replies...), shelf: shelf{}}
+	k := &fileTalk{t: t, store: store, book: brain.NewConversationBook(store, options, quiet), model: braintest.NewModel(t, replies...), shelf: shelf{}, thread: "t1"}
 	k.book.ShowFilesFrom(k.shelf)
 	return k
 }
@@ -48,7 +49,7 @@ func (k *fileTalk) pdf(id string, pages, bytes int) brain.File {
 
 func (k *fileTalk) say(options brain.Options, input brain.TextInput) {
 	k.t.Helper()
-	session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: k.model}), Tools: &fakeToolbox{}, Thread: "t1", TextOnly: true, Conversations: k.book}, options, quiet)
+	session := brain.NewSession(brain.Components{Front: withTestSteps(brain.Agent{Model: k.model}), Tools: &fakeToolbox{}, Thread: k.thread, TextOnly: true, Conversations: k.book}, options, quiet)
 	defer session.Close()
 	input.Person, input.Language = "主人", "zh"
 	textInput(k.t, session, input)
@@ -139,6 +140,39 @@ func TestBigFilesPushOutOlderOnes(t *testing.T) {
 	record, _, _ := k.store.LoadConversation("主人", "t1")
 	if len(record.History) != 5 || !record.History[1].FilesWithheld || record.History[2].FilesWithheld {
 		t.Errorf("文件不算进要不要压缩：还剩 %d 轮 %+v", len(record.History), record.History)
+	}
+}
+
+// 一句带着几份、加起来超过平常的上限：第一句收得下，之后几句也照样整份带着，直到主人又发了别的文件。家里说话的那条照旧只带小的。
+func TestFilesSentTogetherStay(t *testing.T) {
+	options := brain.Options{MaxHistoryTurn: 20}
+	k := newFileTalk(t, options, braintest.Say("甲的最便宜。"), braintest.Say("两个月。"), braintest.Say("一样。"), braintest.Say("这是发票。"), braintest.Say("嗯。"))
+	k.say(options, brain.TextInput{Text: "比一比", Files: []brain.File{k.pdf("aaaaaaaa", 40, 9<<20), k.pdf("bbbbbbbb", 40, 9<<20), k.pdf("cccccccc", 40, 9<<20)}})
+	for _, question := range []string{"第二份的押金呢", "第三份呢"} {
+		k.say(options, brain.TextInput{Text: question})
+		if ids, notes := documentsIn(k.model.LastRequest()); len(ids) != 3 || notes != "" {
+			t.Errorf("%s：带了 %v %q", question, ids, notes)
+		}
+	}
+	k.say(options, brain.TextInput{Text: "这是什么", Files: []brain.File{k.pdf("dddddddd", 1, 100)}})
+	if ids, notes := documentsIn(k.model.LastRequest()); len(ids) != 1 || !strings.Contains(notes, "bbbbbbbb.pdf") {
+		t.Errorf("又发了一份：以前那几份带不下了，写明：%v %q", ids, notes)
+	}
+	k.say(options, brain.TextInput{Text: "谢谢"})
+	if ids, _ := documentsIn(k.model.LastRequest()); len(ids) != 1 {
+		t.Errorf("之后还是一样：%v", ids)
+	}
+	home := newFileTalk(t, options, braintest.Say("看了。"), braintest.Say("看了。"), braintest.Say("好。"))
+	home.thread = brain.VoiceThread
+	small, big := home.pdf("eeeeeeee", 6, 1<<20), home.pdf("ffffffff", 7, 1<<20)
+	home.say(options, brain.TextInput{Text: "看看", Files: []brain.File{small}})
+	home.say(options, brain.TextInput{Text: "看看", Files: []brain.File{big}})
+	home.say(options, brain.TextInput{Text: "谢谢"})
+	if ids, _ := documentsIn(home.model.LastRequest()); len(ids) != 0 {
+		t.Errorf("家里的那条不带大的：%v", ids)
+	}
+	if !brain.StaysInVoiceTalk(small.FileAttachment) || brain.StaysInVoiceTalk(big.FileAttachment) {
+		t.Error("发之前就看得出之后带不带得上")
 	}
 }
 

@@ -20,10 +20,12 @@ type fileCosts struct {
 }
 
 func newFileCosts(settings config.ServerSettings, deps services) fileCosts {
-	costs := fileCosts{guard: deps.guard, pricing: deps.pricing, models: map[brain.AnswerTier]spending.QuotedModel{
-		brain.TierDaily: {Model: settings.CloudLLMModel, LongCache: settings.CloudLLMCacheTTL == llm.CacheTTL1h}}}
+	quoted := func(model, cacheTTL string) spending.QuotedModel {
+		return spending.QuotedModel{Model: model, CacheKept: llm.CacheKept(cacheTTL), LongCache: cacheTTL == llm.CacheTTL1h}
+	}
+	costs := fileCosts{guard: deps.guard, pricing: deps.pricing, models: map[brain.AnswerTier]spending.QuotedModel{brain.TierDaily: quoted(settings.CloudLLMModel, settings.CloudLLMCacheTTL)}}
 	if settings.HardLLMModel != "" {
-		costs.models[brain.TierHard] = spending.QuotedModel{Model: settings.HardLLMModel, LongCache: settings.HardLLMCacheTTL == llm.CacheTTL1h}
+		costs.models[brain.TierHard] = quoted(settings.HardLLMModel, settings.HardLLMCacheTTL)
 	}
 	return costs
 }

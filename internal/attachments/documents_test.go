@@ -93,7 +93,7 @@ func TestAccept(t *testing.T) {
 		"空的": {strings.NewReader(""), ErrDocumentEmpty, 0}, "只有空白": {strings.NewReader(" \n "), ErrDocumentEmpty, 0}, "太多页": {bytes.NewReader(pdfsample.Pages(101, 0)), ErrDocumentTooManyPages, 101},
 		"太长": {strings.NewReader(strings.Repeat("字", MaxTextRunes+1)), ErrDocumentTooLong, MaxTextRunes + 1}, "太大": {io.LimitReader(zeros{}, 1<<40), ErrDocumentTooLarge, 0},
 		"太大的文字": {strings.NewReader(strings.Repeat("a", MaxTextBytes+1)), ErrTextTooLarge, 0}, "Word": {strings.NewReader("PK\x03\x04word/document.xml"), ErrDocumentKind, 0},
-		"坏的 PDF": {strings.NewReader("%PDF-1.7\nxx"), ErrDocumentUnreadable, 0},
+		"坏的 PDF":       {strings.NewReader("%PDF-1.7\nxx"), ErrDocumentUnreadable, 0},
 		"前面有几个字的坏 PDF": {strings.NewReader("\n\x00%PDF-1.7\nxx"), ErrDocumentUnreadable, 0}, "写到 PDF 的笔记太长": {strings.NewReader(note + strings.Repeat("字", MaxTextRunes)), ErrDocumentTooLong, MaxTextRunes + len([]rune(note))}, "传到一半断了": {io.MultiReader(strings.NewReader("abc"), iotest.ErrReader(io.ErrUnexpectedEOF)), io.ErrUnexpectedEOF, 0},
 	} {
 		_, err := files.Accept(t.Context(), strings.Repeat("b", 32), test.body)

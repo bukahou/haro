@@ -46,4 +46,9 @@ export interface UploadedFile {
   preview: string | null;
   /** 发出去大约多少钱，每一档一句（日常、有难题那一档时还有难题），按配置里的单价算，写明了是大约；显示这一句要用的那一档的。估不出来时是空的 */
   cost_notes: FileCostNote[];
+  /**
+     * 只有发的这一句看得到它时写好的一句（家里说话的那条对话只带小文件），显示在估价旁边；这时 `cost_notes` 里没有「之后每说一句」。之后几句也带着的是 null
+     * @nullable
+     */
+  history_note: string | null;
 }

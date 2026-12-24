@@ -2,19 +2,23 @@ package spending
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/money"
 )
 
-// FileQuote 是一份文件发出去大约多少钱（默认货币，最少、最多）：First 是带着它的第一句，Later 是之后在这条对话里每说一句。
+// FileQuote 是一份文件发出去大约多少钱（默认货币，最少、最多）：First 是带着它的第一句，Later 是之后在这条对话里每说一句：
+// 便宜是因为从缓存读，隔了 KeptFor 以上再说，缓存没了，又要付一次 First 那么多。
 type FileQuote struct {
 	First, Later [2]money.Amount
+	KeptFor      time.Duration
 }
 
-// QuotedModel 是一档回答用的模型；LongCache = 缓存留一小时（写进缓存贵一些）。
+// QuotedModel 是一档回答用的模型；CacheKept 是缓存留多久，LongCache = 按留得久的那种收写进缓存的钱（贵一些）。
 type QuotedModel struct {
 	Model     string
+	CacheKept time.Duration
 	LongCache bool
 }
 
@@ -28,7 +32,7 @@ func (g *Guard) QuoteFile(pricing Pricing, model QuotedModel, least, most int) (
 		return FileQuote{}, fmt.Errorf("不知道模型 %s 的价格", model.Model)
 	}
 	without := pricing.LLMCost(model.Model, brain.ReplyUsage{PromptTokens: quotedBase, CacheReadTokens: quotedBase}).Micros
-	var quote FileQuote
+	quote := FileQuote{KeptFor: model.CacheKept}
 	for i, tokens := range []int{least, most} {
 		first := brain.ReplyUsage{PromptTokens: quotedBase + tokens, CacheReadTokens: quotedBase, CacheWriteTokens: tokens}
 		if model.LongCache {

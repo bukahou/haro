@@ -54,6 +54,7 @@ export function FileList({ files, tier, onDrop, onRetry, ref }: { files: PickedF
                   <>
                     <div className="b">{uploaded.size_label}</div>
                     {cost && <div>{cost}</div>}
+                    {uploaded.history_note && <div>{uploaded.history_note}</div>}
                     {uploaded.preview && <div className="excerpt mut">{t("preview", { text: uploaded.preview })}</div>}
                   </>
                 )}

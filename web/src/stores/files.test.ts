@@ -38,6 +38,7 @@ let onMessage: (response: ServerResponse, conversation: string) => void;
 const uploaded = (name: string, id = `f${uploads.length}`) => ({
   file_id: id, name, kind: "pdf", size_label: "12 页", pages: 12, preview: null,
   cost_notes: [{ tier: "daily", label: "发出去大约 5 日元" }, { tier: "hard", label: "发出去大约 40 日元" }],
+  history_note: null,
 });
 const accept = (response: ServerResponse) => json(response, uploaded(uploads.at(-1)?.name ?? ""), 201);
 const answer = (response: ServerResponse, conversation: string) => {

@@ -26,6 +26,6 @@ import type { AnswerTier } from './answerTier';
 
 export interface FileCostNote {
   tier: AnswerTier;
-  /** 写好的（「发出去大约 37–71 日元，之后在这条对话里每说一句大约 2–4 日元」），直接显示 */
+  /** 写好的（「发出去大约 37–71 日元，之后接着说每句大约 2–4 日元；隔 1 小时以上再说，要再付一次开头那么多」），直接显示 */
   label: string;
 }

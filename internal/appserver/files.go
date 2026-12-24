@@ -70,7 +70,11 @@ func (s *Server) uploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sent := s.sentFile(r.Context(), fileOf(file))
-	out := appapi.UploadedFile{FileId: sent.FileId, Name: sent.Name, Kind: sent.Kind, SizeLabel: sent.SizeLabel, Preview: optional(preview), CostNotes: s.fileCosts(r.Context(), account, fileOf(file))}
+	once := file.Thread == brain.VoiceThread && !brain.StaysInVoiceTalk(fileOf(file)) // 家里说话的那条只带小的：大的只有发的这一句看得到
+	out := appapi.UploadedFile{FileId: sent.FileId, Name: sent.Name, Kind: sent.Kind, SizeLabel: sent.SizeLabel, Preview: optional(preview), CostNotes: s.fileCosts(r.Context(), account, fileOf(file), once)}
+	if once {
+		out.HistoryNote = optional(s.texts.say(s.languageOf(r.Context()), "file.once_in_voice", nil))
+	}
 	if file.Pages > 0 {
 		out.Pages = &file.Pages
 	}
@@ -131,8 +135,8 @@ func (s *Server) sentFile(ctx context.Context, file brain.FileAttachment) appapi
 	return appapi.SentFile{FileId: file.ID, Name: file.Name, Kind: file.Kind, SizeLabel: size}
 }
 
-// fileCosts 是发出去大约多少钱，每一档一句；估不出来的（汇率、价格不知道）只记日志、不给。
-func (s *Server) fileCosts(ctx context.Context, account accounts.Account, file brain.FileAttachment) []appapi.FileCostNote {
+// fileCosts 是发出去大约多少钱，每一档一句；once = 只有发的这一句带着它。估不出来的（汇率、价格不知道）只记日志、不给。
+func (s *Server) fileCosts(ctx context.Context, account accounts.Account, file brain.FileAttachment, once bool) []appapi.FileCostNote {
 	notes := []appapi.FileCostNote{}
 	if s.opts.FileCosts == nil {
 		return notes
@@ -148,14 +152,15 @@ func (s *Server) fileCosts(ctx context.Context, account accounts.Account, file b
 			s.logger.Warn("估不出发一份文件大约多少钱：不给", "tier", tier, "err", err)
 		}
 		if ok && err == nil {
-			notes = append(notes, appapi.FileCostNote{Tier: appapi.AnswerTier(tier), Label: s.costNote(ctx, quote)})
+			notes = append(notes, appapi.FileCostNote{Tier: appapi.AnswerTier(tier), Label: s.costNote(ctx, quote, once)})
 		}
 	}
 	return notes
 }
 
-// costNote 是一句「发出去大约 37–71 日元，之后每说一句大约 2–4 日元」；第一句都不到一块钱的只写不到一块。
-func (s *Server) costNote(ctx context.Context, quote spending.FileQuote) string {
+// costNote 是一句「发出去大约 37–71 日元，之后接着说每句大约 2–4 日元；隔 1 小时以上再说，要再付一次开头那么多」；
+// 第一句都不到一块钱的只写不到一块，只带这一句的没有「之后」。
+func (s *Server) costNote(ctx context.Context, quote spending.FileQuote, once bool) string {
 	lang := s.languageOf(ctx)
 	one := s.opts.Phrases.MoneyText(lang, money.Of(1, quote.First[1].Currency))
 	between := func(amounts [2]money.Amount) string {
@@ -172,7 +177,15 @@ func (s *Server) costNote(ctx context.Context, quote spending.FileQuote) string 
 	if quote.First[1].Value() < 1 {
 		return s.texts.say(lang, "file.cost_small", map[string]string{"one": one})
 	}
-	return s.texts.say(lang, "file.cost", map[string]string{"first": between(quote.First), "later": between(quote.Later)})
+	if once {
+		return s.texts.say(lang, "file.cost_once", map[string]string{"first": between(quote.First)})
+	}
+	unit, count := "file.gap_minutes", int(quote.KeptFor/time.Minute)
+	if quote.KeptFor >= time.Hour {
+		unit, count = "file.gap_hours", int(quote.KeptFor/time.Hour)
+	}
+	gap := s.texts.say(lang, unit, map[string]string{"count": strconv.Itoa(count)})
+	return s.texts.say(lang, "file.cost", map[string]string{"first": between(quote.First), "later": between(quote.Later), "gap": gap})
 }
 
 // getFile 是取回自己发过的一份文件。

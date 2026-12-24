@@ -73,6 +73,12 @@ func loadOf(files []FileAttachment) (tokens, bytes int) {
 	return tokens, bytes
 }
 
+// StaysInVoiceTalk 判断这么大的一份发在语音那条对话里，之后说的几句还带不带得上：带不上的只有发的那一句看得到。
+func StaysInVoiceTalk(file FileAttachment) bool {
+	tokens, bytes := loadOf([]FileAttachment{file})
+	return tokens <= voiceFiles.tokens && bytes <= voiceFiles.bytes
+}
+
 // files 是这一轮带着的文件（不再带给模型的不算）。
 func (t ConversationTurn) files() (files []FileAttachment) {
 	if t.FilesWithheld {
@@ -85,6 +91,7 @@ func (t ConversationTurn) files() (files []FileAttachment) {
 }
 
 // limitFilesLocked 从最近的往前数，加上这一句新发的 fresh，超过一次请求带得下的，更早的几轮不再带（记在那一轮上，下次还是一样）。
+// 打字的对话里，最近发的那一轮整个带着，几份加起来超过了也带：第一句收得下的，之后几句也收得下。
 // 正在重新回答的那一轮（revising）不算：它的文件就是 fresh。
 // 调用方持有 c.mu。
 func (c *Conversation) limitFilesLocked(fresh []FileAttachment, revising *revision) {
@@ -94,6 +101,7 @@ func (c *Conversation) limitFilesLocked(fresh []FileAttachment, revising *revisi
 	}
 	tokens, bytes := loadOf(fresh)
 	full, dropped := false, 0
+	whole := c.typed() && len(fresh) == 0                                   // 下一个碰到的就是最近发的那一轮
 	for _, turns := range [][]ConversationTurn{c.history, c.unsummarized} { // 新的在前
 		for i := len(turns) - 1; i >= 0; i-- {
 			files := turns[i].files()
@@ -101,12 +109,12 @@ func (c *Conversation) limitFilesLocked(fresh []FileAttachment, revising *revisi
 				continue
 			}
 			moreTokens, moreBytes := loadOf(files)
-			if full = full || tokens+moreTokens > budget.tokens || bytes+moreBytes > budget.bytes; full {
+			if full = full || !whole && (tokens+moreTokens > budget.tokens || bytes+moreBytes > budget.bytes); full {
 				turns[i].FilesWithheld = true
 				dropped += len(files)
 				continue
 			}
-			tokens, bytes = tokens+moreTokens, bytes+moreBytes
+			tokens, bytes, whole = tokens+moreTokens, bytes+moreBytes, false
 		}
 	}
 	if dropped > 0 {

@@ -26,7 +26,7 @@ type yen map[brain.AnswerTier][4]float64
 func (y yen) QuoteFile(tier brain.AnswerTier, _, _ int) (spending.FileQuote, bool, error) {
 	q, ok := y[tier]
 	of := func(value float64) money.Amount { return money.Of(value, "JPY") }
-	return spending.FileQuote{First: [2]money.Amount{of(q[0]), of(q[1])}, Later: [2]money.Amount{of(q[2]), of(q[3])}}, ok, nil
+	return spending.FileQuote{First: [2]money.Amount{of(q[0]), of(q[1])}, Later: [2]money.Amount{of(q[2]), of(q[3])}, KeptFor: time.Hour}, ok, nil
 }
 
 // 传一份 PDF、一份 Shift_JIS 的 csv：写好页数、大约多少钱、开头一小段；说一句带上它们，模型看得到；历史里写着，本人取得回，别人取不到；删了对话取不到。
@@ -53,7 +53,7 @@ func TestFilesOverHTTP(t *testing.T) {
 	pdf := string(pdfsample.Pages(12, 100))
 	contract := upload(conversation, "%E5%90%88%E5%90%8C.pdf", pdf, 201)
 	if contract["name"] != "合同.pdf" || contract["kind"] != "pdf" || contract["pages"] != 12.0 || contract["size_label"] != "12 页" || contract["preview"] != nil ||
-		fmt.Sprint(contract["cost_notes"]) != "[map[label:发出去大约 37–71 日元，之后在这条对话里每说一句大约 2–4 日元 tier:daily]]" {
+		fmt.Sprint(contract["cost_notes"]) != "[map[label:发出去大约 37–71 日元，之后接着说每句大约 2–4 日元；隔 1 小时以上再说，要再付一次开头那么多 tier:daily]]" || contract["history_note"] != nil {
 		t.Errorf("%v", contract)
 	}
 	sjis, _ := japanese.ShiftJIS.NewEncoder().String("氏名,金額\r\n山田 太郎,1200\r\n")
@@ -67,6 +67,12 @@ func TestFilesOverHTTP(t *testing.T) {
 		}
 	}
 	upload("没有的对话", "x.pdf", pdf, 404)
+	for pages, note := range map[int]any{3: nil, 12: "家里说话的这条对话里，只有这一句看得到它。之后还要问，去别的对话里发"} { // 语音那条只带小的
+		at := upload("voice", "a.pdf", string(pdfsample.Pages(pages, 0)), 201)
+		if label := fmt.Sprint(at["cost_notes"]); at["history_note"] != note || strings.Contains(label, "之后") != (note == nil) || !strings.Contains(label, "37–71 日元") {
+			t.Errorf("语音那条里的 %d 页：%v", pages, at)
+		}
+	}
 
 	send := fmt.Sprintf(`{"text":"有没有坑","files":[%q,%q]}`, contract["file_id"], table["file_id"])
 	if status, events := f.stream(t, conversation, key, send); status != 200 || events[len(events)-1]["type"] != "done" {
@@ -135,11 +141,12 @@ func TestFilesOff(t *testing.T) {
 	}
 	s := &Server{texts: texts, opts: Options{Phrases: phrases}}
 	quote, _, _ := yen{brain.TierDaily: {0.1, 0.4, 0, 0.1}}.QuoteFile(brain.TierDaily, 0, 0)
-	if note := s.costNote(t.Context(), quote); note != "发出去大约不到 1 日元" {
+	if note := s.costNote(t.Context(), quote, false); note != "发出去大约不到 1 日元" {
 		t.Error(note)
 	}
 	quote, _, _ = yen{brain.TierDaily: {1.6, 2.4, 0.1, 0.4}}.QuoteFile(brain.TierDaily, 0, 0)
-	if note := s.costNote(t.Context(), quote); note != "发出去大约 2 日元，之后在这条对话里每说一句大约 1 日元以内" {
+	quote.KeptFor = 5 * time.Minute
+	if note := s.costNote(t.Context(), quote, false); note != "发出去大约 2 日元，之后接着说每句大约 1 日元以内；隔 5 分钟以上再说，要再付一次开头那么多" {
 		t.Error(note)
 	}
 }

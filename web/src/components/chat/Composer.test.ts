@@ -20,7 +20,7 @@ const hold = (...files: Partial<PickedFile>[]) => {
   const known = Object.fromEntries(files.map((file, index) => [`k${index}`, { key: `k${index}`, file: new File([], `${index}.pdf`), part: null, done: false, trouble: null, refused: false, uploaded: null, ...file }]));
   Object.assign(useFiles.getInitialState(), { known, trays: { t: Object.keys(known) } });
 };
-const uploaded: UploadedFile = { file_id: "f1", name: "合同.pdf", kind: "pdf", size_label: "12 页", pages: 12, preview: null, cost_notes: [{ tier: "daily", label: "大约 5 日元" }, { tier: "hard", label: "大约 40 日元" }] };
+const uploaded: UploadedFile = { file_id: "f1", name: "合同.pdf", kind: "pdf", size_label: "12 页", pages: 12, preview: null, cost_notes: [{ tier: "daily", label: "大约 5 日元" }, { tier: "hard", label: "大约 40 日元" }], history_note: null };
 const composer = (more: object = {}) => render(createElement(Composer, { tray: "t", busy: false, onSend: () => undefined, onStop: () => undefined, tier: "daily", placeholder: "说点什么", ...more }));
 const canSend = (page: string) => !/<button[^>]*disabled[^>]*aria-label="发送"/.test(page) && page.includes('aria-label="发送"');
 
@@ -45,6 +45,13 @@ test("文件没传好、没传成的时候不能发：几页还没看到；传�
   hold({ uploaded, done: true });
   assert.equal(canSend(composer()), true);
   assert.match(wordsOf(composer()), /合同\.pdf 12 页 大约 5 日元/);
+});
+
+test("只有这一句看得到的（家里说话的那条发了大的），写在大约多少钱下面；之后也带着的不写", () => {
+  hold({ uploaded: { ...uploaded, history_note: "只有这一句看得到它" }, done: true });
+  assert.match(wordsOf(composer()), /大约 5 日元 只有这一句看得到它/);
+  hold({ uploaded, done: true });
+  assert.ok(!wordsOf(composer()).includes("只有这一句"));
 });
 
 test("大约多少钱照这一句要用的那一档写：这条对话的，或者只有下一句换的", () => {
