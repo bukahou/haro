@@ -60,6 +60,8 @@ type Service struct {
 	now          func() time.Time
 	live         *livePool
 	registering  singleflight.Group // 正在动态登记的（按授权服务器）
+	// withdrawing：收回授权、请对方作废的时候写锁；发出去同意的地址、换令牌到存好的时候读锁（见 withdraw.go）
+	withdrawing sync.RWMutex
 
 	mu      sync.Mutex
 	offered map[string][]offeredTool // 人 → 交给大脑的工具（缓存）
@@ -372,17 +374,9 @@ func (s *Service) Remove(ctx context.Context, person, id string) error {
 	return nil
 }
 
-// ErasePerson 删掉这个人的全部连接器（彻底删账号时用）：先逐个请对方作废授权（尽力而为，只写日志），再删掉 haro 存的。
+// ErasePerson 删掉这个人的全部连接器（彻底删账号时用）：先请对方作废授权（注销时收回了的也最后再请一次；尽力而为，只写日志），再删掉 haro 存的。
 func (s *Service) ErasePerson(ctx context.Context, person string) error {
-	connectors, err := s.store.list(ctx, person)
-	if err != nil {
-		return err
-	}
-	for _, connector := range connectors {
-		s.revoke(ctx, connector)
-		s.live.forget(connector.ID)
-	}
-	if _, err := s.revokeWithdrawn(ctx, person); err != nil { // 注销时收回的，最后再请一次
+	if _, err := s.Withdraw(ctx, person); err != nil {
 		return err
 	}
 	if err := s.store.erasePerson(ctx, person); err != nil {

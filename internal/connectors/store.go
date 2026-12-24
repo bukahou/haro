@@ -302,8 +302,8 @@ func (s *store) authorized(ctx context.Context, id string, auth authorization, s
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE connectors SET auth = ?, token = ?, status = ?, connected_at = ?, updated_at = ? WHERE id = ?`,
-		string(data), sealed, status, at.Unix(), at.Unix(), id)
+	_, err = s.db.ExecContext(ctx, `UPDATE connectors SET auth = ?, token = ?, status = ?, connected_at = ?, authorized_at = ?, updated_at = ? WHERE id = ?`,
+		string(data), sealed, status, at.Unix(), at.Unix(), at.Unix(), id)
 	return err
 }
 
@@ -419,7 +419,7 @@ func scanClient(row *sql.Row) (storedClient, bool, error) {
 // replacedClientKept 是换下来的客户端没有连接器用了以后再留多久：正在接入的（授权信息还没存进库）可能刚拿到它。
 const replacedClientKept = time.Hour
 
-// saveOAuthClient 存下刚登记的客户端，之后新接入的都用它；原来那个换下来留着（已经接好的连接器接着用），顺带删掉早就没人用的。
+// saveOAuthClient 存下刚登记的客户端，之后新接入的都用它；原来那个换下来留着（已经接好的连接器接着用，请对方作废收回的授权也要用），顺带删掉早就没人用的。
 func (s *store) saveOAuthClient(ctx context.Context, issuer, redirect string, client storedClient, at time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -438,7 +438,8 @@ func (s *store) saveOAuthClient(ctx context.Context, issuer, redirect string, cl
 			VALUES (?, ?, ?, ?, ?, ?, ?)`, []any{issuer, redirect, client.ClientID, client.Secret, client.AuthStyle, at.Unix(), expires}},
 		{`DELETE FROM replaced_oauth_clients WHERE issuer = ? AND redirect_uri = ? AND client_id = ?`, []any{issuer, redirect, client.ClientID}},
 		{`DELETE FROM replaced_oauth_clients WHERE replaced_at < ? AND client_id NOT IN
-			(SELECT coalesce(json_extract(auth, '$.client_id'), '') FROM connectors UNION SELECT coalesce(json_extract(auth, '$.client_id'), '') FROM oauth_flows)`,
+			(SELECT coalesce(json_extract(auth, '$.client_id'), '') FROM connectors UNION SELECT coalesce(json_extract(auth, '$.client_id'), '') FROM oauth_flows
+			UNION SELECT coalesce(json_extract(auth, '$.client_id'), '') FROM withdrawn_grants)`,
 			[]any{at.Add(-replacedClientKept).Unix()}},
 	} {
 		if _, err := tx.ExecContext(ctx, statement.query, statement.arguments...); err != nil {

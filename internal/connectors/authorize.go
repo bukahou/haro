@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -53,14 +54,24 @@ func (s *Service) oauthConfig(ctx context.Context, connector Connector) (*oauth2
 	return config, nil
 }
 
-// beginFlow 发起一次授权：记下 state 和 PKCE 的 verifier，返回去对方那里同意的地址。
+// revokeBeforeConsent 是主人去同意之前，请对方作废以前收回了的那几份最多等多久。定值
+const revokeBeforeConsent = 5 * time.Second
+
+// beginFlow 发起一次授权：记下 state 和 PKCE 的 verifier，返回去对方那里同意的地址。同一个授权服务器有收回了、还没作废的，先请一次（见 withdraw.go）。
 func (s *Service) beginFlow(ctx context.Context, connector Connector, client Client) (string, error) {
+	revokeCtx, cancel := context.WithTimeout(ctx, revokeBeforeConsent)
+	defer cancel()
+	if _, err := s.revokeWithdrawn(revokeCtx, "", connector.auth.Issuer); err != nil {
+		s.logger.Warn("读收回的授权出错（照样接入）", "connector", connector.ID, "err", err)
+	}
 	config, err := s.oauthConfig(ctx, connector)
 	if err != nil {
 		return "", err
 	}
 	state := string(client) + stateClientSeparator + rand.Text()
 	verifier := oauth2.GenerateVerifier()
+	s.withdrawing.RLock() // 正在请对方作废的等它请完
+	defer s.withdrawing.RUnlock()
 	if err := s.store.insertFlow(ctx, state, flow{connectorID: connector.ID, verifier: s.sealer.seal([]byte(verifier), verifierPurpose(state)),
 		client: client, auth: connector.auth}, s.now().Add(flowLifetime)); err != nil {
 		return "", err
@@ -94,6 +105,9 @@ func (s *Service) FinishAuthorization(ctx context.Context, query url.Values) Out
 	if state == "" {
 		return outcome
 	}
+	s.withdrawing.RLock() // 从取出这次授权到令牌存好，不请对方作废旧的：会把刚同意的一起收回
+	stored := sync.OnceFunc(s.withdrawing.RUnlock)
+	defer stored()
 	taken, ok, err := s.store.takeFlow(ctx, state, s.now())
 	if err != nil || !ok {
 		if err != nil {
@@ -112,12 +126,13 @@ func (s *Service) FinishAuthorization(ctx context.Context, query url.Values) Out
 	if taken.auth.required() {
 		connector.auth = taken.auth
 	}
-	outcome.Result = s.finish(ctx, connector, state, taken, query)
+	outcome.Result = s.finish(ctx, connector, state, taken, query, stored)
 	s.changed(connector.Person, connector.ID)
 	return outcome
 }
 
-func (s *Service) finish(ctx context.Context, connector Connector, state string, taken flow, query url.Values) Result {
+// finish 换令牌、存好（存好了就调 stored），再连上读工具。
+func (s *Service) finish(ctx context.Context, connector Connector, state string, taken flow, query url.Values, stored func()) Result {
 	log := s.logger.With("connector", connector.ID, "person", connector.Person, "service", connector.Title())
 	if code := query.Get("error"); code != "" { // OAuth 的错误码（RFC 6749 §4.1.2.1）
 		log.Warn("对方说没授权", "error", firstRunes(code, 64))
@@ -169,6 +184,7 @@ func (s *Service) finish(ctx context.Context, connector Connector, state string,
 		log.Error("存令牌出错", "err", err)
 		return ResultFailed
 	}
+	stored()
 	s.live.forget(connector.ID) // 存好以后再丢掉手上旧的：这之后都用新的
 	if err := s.refreshTools(ctx, connector); err != nil {
 		log.Warn("授权好了，但连不上服务、读不出工具", "err", err)
