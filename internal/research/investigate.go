@@ -75,7 +75,7 @@ func (r *Runner) investigate(ctx context.Context, task Task, live *liveTask, not
 		sources: sourceNotes{}, report: investigationReport{review: reviewNone},
 		messages: []brain.ChatMessage{
 			{Role: brain.RoleSystem, Text: agent.Instructions},
-			{Role: brain.RoleUser, Text: taskMessage(now, task.FullQuestion())},
+			{Role: brain.RoleUser, Text: taskMessage(now, task.FullQuestion()) + r.previousNote(ctx, task)},
 		}}
 	conclude := q.gather
 	if len(notes) > 0 {

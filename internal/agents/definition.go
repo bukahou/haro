@@ -56,6 +56,8 @@ const (
 	ResearchReview  = "research_review"  // 调查审查：核对调查的结论草稿，交回通过或疑点
 	ResearchCareful = "research_careful" // 仔细调查：仔细的那种查资料、交要点
 	ResearchWriter  = "research_writer"  // 写调查结论：仔细的那种由更强的模型照资料写
+	ResearchCompare = "research_compare" // 和上次比：再查一次的结论和上一次的比，变了什么
+	ResearchShare   = "research_share"   // 分享调查：去掉说到主人的地方，写成能发给别人的一份
 	Title           = "title"            // 起标题：App 里新建的对话第一轮答完后起标题
 	Backstory       = "backstory"        // 背景记录池：把主人的对话压成几条背景
 	MemorySort      = "memory_sort"      // 记忆分组：以前记的补上放在哪一组
@@ -77,7 +79,7 @@ const (
 var known = map[string]Mode{Front: ModePrimary, Strong: ModeHandoff, Hard: ModeHandoff, Vision: ModeSubtask, Summary: ModeSubtask, SummaryTyped: ModeSubtask,
 	OverBudget: ModeSubtask, Research: ModeSubtask, ResearchReview: ModeSubtask, Title: ModeSubtask,
 	Backstory: ModeSubtask, MemorySort: ModeSubtask, MemoryCombine: ModeSubtask, MemoryImport: ModeSubtask, MemoryCompare: ModeSubtask, Receipt: ModeSubtask, ReceiptMatch: ModeSubtask, WebSearch: ModeSubtask, WebRead: ModeSubtask,
-	ResearchCareful: ModeSubtask, ResearchWriter: ModeSubtask, MailCheck: ModeSubtask, Watch: ModeSubtask, WatchTopic: ModeSubtask, WatchMail: ModeSubtask, WatchEnding: ModeSubtask}
+	ResearchCompare: ModeSubtask, ResearchShare: ModeSubtask, ResearchCareful: ModeSubtask, ResearchWriter: ModeSubtask, MailCheck: ModeSubtask, Watch: ModeSubtask, WatchTopic: ModeSubtask, WatchMail: ModeSubtask, WatchEnding: ModeSubtask}
 
 // agentFields 是只有部分代理认的配置项：值为 true 表示这个代理必须写。写在不认的代理上不会生效，起不来比悄悄不生效好。
 // 调查的时限、搜索次数由配置定（HARO_RESEARCH_*），不写在定义里。

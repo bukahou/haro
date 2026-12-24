@@ -20,6 +20,8 @@ type Agents struct {
 	Investigator brain.Agent
 	// Reviewer 核对草稿：只用 submit_review 交回，只请求一次（MaxSteps 是 1），Timeout 是审一次最多多久；nil = 不审查。
 	Reviewer *brain.Agent
+	// Comparer 把再查一次的结论和上一次的比，Sharer 写能发给别人的一份（见 again.go）；nil = 不比、给原来的。
+	Comparer, Sharer *brain.Agent
 }
 
 // 两个代理的工具名。

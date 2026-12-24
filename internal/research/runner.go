@@ -58,15 +58,15 @@ func (l Limits) check() error {
 }
 
 const (
-	// maxPending 是全家最多同时有几个调查（在查的加排队的）。不开放成配置：同时只查一个（R2），排队的要等前面的查完，
-	// 每个最长 LongestWait，排多了主人要等很久；R2 定的是 1 个在查、2 个排队。
-	maxPending = 3
+	// MaxRunning 是全家同时最多查几件（来历：App 第 11 批，最多 3 件）；都在查，不排队，再派的要等有一件查完。花费的上限（每天、每月）不变，每一步之前都查。
+	MaxRunning = 3
+	maxPending = MaxRunning
 	// queueCapacity 是排队的队列能放几个。排队时被取消的任务还占着队列里的位置（Run 取到时才跳过），所以要比 maxPending
 	// 大得多；满了（一个任务查着的时候连着派了又取消几十次）时先不派，不建任务（见 Start）。
 	queueCapacity = 64
 )
 
-// Runner 排队执行调查任务：全家同时只跑 1 个（R2），其余排队。
+// Runner 执行调查任务：全家同时最多 MaxRunning 个。
 type Runner struct {
 	store    TaskStore
 	agents   Agents // 调查、审查的代理（模型已按 research 用途记账）
@@ -90,6 +90,7 @@ type Runner struct {
 	mu       sync.Mutex
 	cancels  map[int64]context.CancelFunc // 在查的任务 → 取消它
 	live     map[int64]*liveTask          // 排队中、在查的任务：走到哪一步、补的条件
+	sharing  sync.Mutex                   // 写能发给别人的一份时锁着（见 Share）
 	private  map[int64]bool               // 内容不写进日志的任务（派它的那一轮标了 brain.WithPrivateLog）
 	finished func(Task)                   // 任务结束（查完 / 没查完 / 失败）时调用；主人取消的不调用
 	handed   map[int64]bool               // 已经交给 finished 的：一个进程里只交一次
@@ -213,14 +214,20 @@ func (r *Runner) Run(ctx context.Context) {
 	}
 	close(r.ready)
 	r.handUntold(ctx) // 上次结束了、没来得及告诉的；这次不接着查的
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case id := <-r.queue:
-			r.runTask(ctx, id)
-		}
+	var working sync.WaitGroup
+	for range MaxRunning {
+		working.Go(func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case id := <-r.queue:
+					r.runTask(ctx, id)
+				}
+			}
+		})
 	}
+	working.Wait()
 }
 
 // Start 派一个调查任务（主对话的 start_research 调用）；立刻返回，任务在后台排队执行。仔细的不给用时不派（*DepthError）。
@@ -245,13 +252,18 @@ func (r *Runner) Start(ctx context.Context, request NewTask) (Task, int, error) 
 		return Task{}, 0, err
 	}
 	if len(active) >= maxPending {
-		return Task{}, 0, fmt.Errorf("现在已经有 %d 个调查在查或排队，等前面的查完再派", len(active))
+		return Task{}, 0, fmt.Errorf("%w：现在已经有 %d 个在查，等有一个查完再派", ErrBusy, len(active))
+	}
+	if request.PreviousID != 0 {
+		if err := r.followPrevious(ctx, &request, active); err != nil {
+			return Task{}, 0, err
+		}
 	}
 	if len(r.queue) == cap(r.queue) { // 先看有没有位置再建任务：放不进队列的任务不建（建了再记失败，主人会听到两次）
 		r.logger.Warn("调查队列满了（排队时取消的还占着位置）：这次不派", "capacity", cap(r.queue))
 		return Task{}, 0, errQueueFull
 	}
-	request.Private, request.Language, request.FromOutside = brain.PrivateLogFrom(ctx), brain.LanguageFrom(ctx), brain.SeesOutsideContent(ctx)
+	request.Private, request.Language, request.FromOutside = brain.PrivateLogFrom(ctx), brain.LanguageFrom(ctx), request.FromOutside || brain.SeesOutsideContent(ctx)
 	task, err := r.store.Create(ctx, request)
 	if err != nil {
 		return Task{}, 0, err
@@ -264,7 +276,7 @@ func (r *Runner) Start(ctx context.Context, request NewTask) (Task, int, error) 
 	r.mu.Unlock()
 	r.queue <- task.ID // 接待以后只有这里往队列里放（creating 锁着），上面看过有位置：不会等
 	r.logger.Info("派出调查", "id", task.ID, "person", task.Person, "question", brain.LogText(ctx, task.Question), "tell_aloud", task.TellAloud, "depth", task.Depth, "ahead", len(active))
-	return task, len(active), nil
+	return task, max(len(active)-MaxRunning+1, 0), nil
 }
 
 // errQueueFull 是排队的队列满了、这次没派（没建任务）。
@@ -473,6 +485,11 @@ func (r *Runner) runTask(ctx context.Context, id int64) {
 	if len(report.sources) > 0 {
 		if err := r.store.SaveSourceTitles(context.WithoutCancel(ctx), id, report.titles); err != nil {
 			r.logger.Warn("来源的标题没存上：只给网址", "id", id, "err", err)
+		}
+	}
+	if compared := r.compare(taskCtx, task, report.conclusion); compared != nil {
+		if err := r.store.SaveComparison(context.WithoutCancel(ctx), id, *compared); err != nil {
+			r.logger.Warn("和上一次比的没存上：只给这次的结论", "id", id, "err", err)
 		}
 	}
 	finished, err := r.store.Finish(context.WithoutCancel(ctx), id, status, report.conclusion, report.sources, report.reason)

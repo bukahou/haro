@@ -74,6 +74,10 @@ type Task struct {
 
 	// Conditions 是主人查到一半补的条件（按补的先后）：和 Question 合起来才是要查的
 	Conditions []string `json:"conditions,omitempty"`
+	// PreviousID 是再查一次时上一次的那个（0 = 不是再查的），NextID 是后来再查它的最新一个（0 = 没有）；Compared 是和上一次比（nil = 没比）
+	PreviousID int64       `json:"previous_id,omitempty"`
+	NextID     int64       `json:"checked_again_as,omitempty"`
+	Compared   *Comparison `json:"compared_with_previous,omitempty"`
 	// SourceTitles 是 Sources 各自的标题（一一对应；没有标题的、开始记之前的为空）
 	SourceTitles []string `json:"-"`
 	// Progress 是在查的查到哪一步（Runner 填；结束了的是 nil），ProgressText 是它写成的一句，交给对话里的模型
@@ -98,7 +102,10 @@ type Task struct {
 type NewTask struct {
 	Person, Question string
 	Depth            Depth // 空 = 普通
-	TellAloud        bool  // 见 Task.TellAloud
+	// PreviousID：再查一次的是哪一个（0 = 新的问题）；这时 Question 可以是空的：问题、补过的条件都照上一次的
+	PreviousID int64
+	Conditions []string
+	TellAloud  bool // 见 Task.TellAloud
 	// 下面几项由 Runner.Start 照派它的那一轮填
 	Private, FromOutside bool
 	Language             string
@@ -128,6 +135,13 @@ type TaskStore interface {
 	SaveNotes(ctx context.Context, id int64, notes []Note) error
 	// Notes 是存下的资料，先拿到的在前。
 	Notes(ctx context.Context, id int64) ([]Note, error)
+	// Search 是某人的任务里问题、条件、结论含着 query 的（不分大小写，新的在前）。
+	Search(ctx context.Context, person, query string, limit int) ([]Task, error)
+	// SaveComparison 存下和上一次比的结果。
+	SaveComparison(ctx context.Context, id int64, compared Comparison) error
+	// SharedText、SaveShared 取、存能发给别人的一份；还没写过的是空的。
+	SharedText(ctx context.Context, id int64) (title, text string, err error)
+	SaveShared(ctx context.Context, id int64, title, text string) error
 	// SaveSourceTitles 存下来源的标题（和 Finish 的 sources 一一对应）；只是给人看的，没存上不影响结论。
 	SaveSourceTitles(ctx context.Context, id int64, titles []string) error
 	// Active 是所有人排队中、在查的任务（按派出顺序）。
@@ -174,18 +188,20 @@ type sqliteTaskStore struct {
 }
 
 const taskColumns = `id, person, question, status, conclusion, sources, stop_reason, created_at, finished_at, reported,
-	conditions, source_titles, depth, private, tell_aloud, language, from_outside`
+	conditions, source_titles, depth, private, tell_aloud, language, from_outside, previous_id, comparison,
+	COALESCE((SELECT MAX(id) FROM research_tasks n WHERE n.previous_id = research_tasks.id), 0)`
 
 func scanTasks(rows *sql.Rows) ([]Task, error) {
 	defer rows.Close()
 	var tasks []Task
 	for rows.Next() {
 		var task Task
-		var status, sources, conditions, titles string
+		var status, sources, conditions, titles, comparison string
 		var created, finished int64
 		var reported, private int
 		if err := rows.Scan(&task.ID, &task.Person, &task.Question, &status, &task.Conclusion, &sources, &task.StopReason,
-			&created, &finished, &reported, &conditions, &titles, &task.Depth, &private, &task.TellAloud, &task.Language, &task.FromOutside); err != nil {
+			&created, &finished, &reported, &conditions, &titles, &task.Depth, &private, &task.TellAloud, &task.Language, &task.FromOutside,
+			&task.PreviousID, &comparison, &task.NextID); err != nil {
 			return nil, err
 		}
 		task.Status, task.StatusText = Status(status), Status(status).Label()
@@ -194,6 +210,11 @@ func scanTasks(rows *sql.Rows) ([]Task, error) {
 		}
 		if err := errors.Join(json.Unmarshal([]byte(conditions), &task.Conditions), json.Unmarshal([]byte(titles), &task.SourceTitles)); err != nil {
 			return nil, fmt.Errorf("解析调查 %d 补的条件、来源的标题: %w", task.ID, err)
+		}
+		if comparison != "" {
+			if err := json.Unmarshal([]byte(comparison), &task.Compared); err != nil {
+				return nil, fmt.Errorf("解析调查 %d 和上次比的: %w", task.ID, err)
+			}
 		}
 		task.CreatedAt = time.Unix(created, 0)
 		if finished > 0 {
@@ -221,9 +242,13 @@ func (s *sqliteTaskStore) Create(ctx context.Context, task NewTask) (Task, error
 	if question == "" {
 		return Task{}, errors.New("要调查的问题不能为空")
 	}
-	result, err := s.db.ExecContext(ctx, `INSERT INTO research_tasks (person, question, status, created_at, depth, private, tell_aloud, language, from_outside)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		task.Person, question, string(StatusQueued), time.Now().Unix(), string(depthOf(task.Depth)), task.Private, task.TellAloud, task.Language, task.FromOutside)
+	conditions, err := json.Marshal(append([]string{}, task.Conditions...))
+	if err != nil {
+		return Task{}, err
+	}
+	result, err := s.db.ExecContext(ctx, `INSERT INTO research_tasks (person, question, status, created_at, depth, private, tell_aloud, language, from_outside, conditions, previous_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		task.Person, question, string(StatusQueued), time.Now().Unix(), string(depthOf(task.Depth)), task.Private, task.TellAloud, task.Language, task.FromOutside, string(conditions), task.PreviousID)
 	if err != nil {
 		return Task{}, err
 	}
@@ -243,6 +268,31 @@ func (s *sqliteTaskStore) Get(ctx context.Context, id int64) (Task, error) {
 		return Task{}, ErrTaskNotFound
 	}
 	return tasks[0], nil
+}
+
+func (s *sqliteTaskStore) Search(ctx context.Context, person, query string, limit int) ([]Task, error) {
+	pattern := sqliteschema.ContainsPattern(query)
+	return s.query(ctx, `WHERE person = ? AND (question LIKE ? ESCAPE '\' OR conclusion LIKE ? ESCAPE '\'
+		OR EXISTS (SELECT 1 FROM json_each(conditions) c WHERE c.value LIKE ? ESCAPE '\')) ORDER BY id DESC LIMIT ?`, person, pattern, pattern, pattern, limit)
+}
+
+func (s *sqliteTaskStore) SaveComparison(ctx context.Context, id int64, compared Comparison) error {
+	data, err := json.Marshal(compared)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE research_tasks SET comparison = ? WHERE id = ?`, string(data), id)
+	return err
+}
+
+func (s *sqliteTaskStore) SharedText(ctx context.Context, id int64) (title, text string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT share_title, share_text FROM research_tasks WHERE id = ?`, id).Scan(&title, &text)
+	return title, text, err
+}
+
+func (s *sqliteTaskStore) SaveShared(ctx context.Context, id int64, title, text string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE research_tasks SET share_title = ?, share_text = ? WHERE id = ?`, title, text, id)
+	return err
 }
 
 func (s *sqliteTaskStore) MarkRunning(ctx context.Context, id int64) (bool, error) {

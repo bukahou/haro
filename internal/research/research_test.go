@@ -44,6 +44,7 @@ type scriptedModel struct {
 	onRequest map[int]func()
 	gate      chan struct{}
 	hang      bool
+	steady    bool // 还没查过就搜一次，搜到了就交结论：几个调查同时问也各答各的
 	entered   chan struct{}
 	requests  int
 	toolsSeen []bool                // 每次请求有没有给搜索工具（到上限后只给交结论的工具）
@@ -85,6 +86,10 @@ func (m *scriptedModel) StreamReply(ctx context.Context, request brain.ChatReque
 		reply, m.replies = m.replies[0], m.replies[1:]
 	case m.hang:
 		block = true
+	case m.steady && request.Messages[len(request.Messages)-1].Role != brain.RoleTool:
+		reply = call("search_web", map[string]any{"query": "查"})
+	case m.steady:
+		reply = submit(scriptedConclusion)
 	case m.repeat != nil:
 		reply = *m.repeat
 	}
@@ -520,32 +525,32 @@ func TestResearchBudgetQueueCancelAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var queued []Task // 排在第一个后面的（同时上限是 maxPending）
+	var queued []Task // 和第一个同时查的（最多 MaxRunning 件）
 	for i := 1; i < maxPending; i++ {
 		task, ahead, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "排队的 " + strconv.Itoa(i), Depth: DepthNormal})
-		if err != nil || ahead != i {
-			t.Fatalf("第 %d 个应排队：%v ahead=%d", i+1, err, ahead)
+		if err != nil || ahead != 0 {
+			t.Fatalf("第 %d 个应马上开查：%v ahead=%d", i+1, err, ahead)
 		}
 		queued = append(queued, task)
 	}
-	if _, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "超出的", Depth: DepthNormal}); err == nil {
+	if _, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "超出的", Depth: DepthNormal}); !errors.Is(err, ErrBusy) {
 		t.Error("超过同时上限应拒绝")
 	}
 	if _, err := rig.runner.Cancel(ctx, "别人", first.ID); err == nil {
 		t.Error("不能取消别人的调查")
 	}
-	waitEntered(t, model.entered) // 第一个在查
+	for range MaxRunning { // 三件同时在查，不用等前面的
+		waitEntered(t, model.entered)
+	}
 	cancelled, err := rig.runner.Cancel(ctx, "主人", first.ID)
 	if err != nil || cancelled.Status != StatusCancelled {
 		t.Fatalf("取消在查的：%+v %v", cancelled, err)
 	}
 
-	// 服务端停掉：第二个在查、后面的在排队，都还没查到什么；重启后接着从头查，不作废
-	waitEntered(t, model.entered) // 第二个在查
+	// 服务端停掉：别的两个在查，都还没查到什么；重启后接着从头查，不作废
 	cancel()
 	<-stopped
-	restarted := newTestRunner(t, rig.store, &scriptedModel{replies: []brain.ReplyDelta{search, submit(scriptedConclusion), search, submit(scriptedConclusion)}},
-		&fakeSearcher{}, rig.budget, rigSetup{})
+	restarted := newTestRunner(t, rig.store, &scriptedModel{steady: true}, &fakeSearcher{}, rig.budget, rigSetup{})
 	restarted.OnFinished(func(task Task) { rig.finished <- task })
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
