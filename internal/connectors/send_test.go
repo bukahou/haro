@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/tools"
 )
 
 const sendScope = "mail.send"
@@ -30,8 +31,10 @@ type outbox struct {
 	asks     int // 每次调用要确认几回
 	answers  []string
 	declined int
-	after    func() error // 收下以后、回答之前
-	gone     bool         // 发完以后连接断掉
+	after    func() error          // 收下以后、回答之前
+	gone     bool                  // 发完以后连接断掉
+	refuse   string                // 收下以后用工具自己的报错回答
+	declare  func(names ...string) // 换成只收这几项参数
 }
 
 func (o *outbox) handle(_ context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -65,6 +68,9 @@ func (o *outbox) handle(_ context.Context, request *mcp.CallToolRequest) (*mcp.C
 			return nil, err
 		}
 	}
+	if o.refuse != "" {
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: o.refuse}}}, nil
+	}
 	return &mcp.CallToolResult{StructuredContent: map[string]any{"id": "m1", "threadId": "t1"}}, nil
 }
 
@@ -74,7 +80,14 @@ func sendingService(t *testing.T, sending bool, granted string) (*Service, *fake
 	fake, box := newFakeService(t), &outbox{choices: []string{"ALLOW_ONCE", "ALLOW_AUDIENCE_ALWAYS", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"}, field: "approval_choice", asks: 1}
 	fake.grantedScope = granted
 	server := mcp.NewServer(&mcp.Implementation{Name: "mail", Version: "1"}, nil)
-	server.AddTool(&mcp.Tool{Name: "send_message", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"to": map[string]any{"type": "array"}, "body": map[string]any{"type": "string"}}}}, box.handle)
+	box.declare = func(names ...string) {
+		properties := map[string]any{}
+		for _, name := range names {
+			properties[name] = map[string]any{}
+		}
+		server.AddTool(&mcp.Tool{Name: "send_message", InputSchema: map[string]any{"type": "object", "properties": properties}}, box.handle)
+	}
+	box.declare("to", "cc", "body")
 	protocol := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
 	fake.mux.HandleFunc("/send/v1", func(w http.ResponseWriter, r *http.Request) {
 		fake.mu.Lock()
@@ -216,6 +229,11 @@ func TestSendFailuresAreToldApart(t *testing.T) {
 		"对方里面出错": {func(_ *fakeService, box *outbox) {
 			box.after = func() error { return &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "oops"} }
 		}, true, 1},
+		"答过「只这一次」以后，对方用工具自己的报错说出错了": {func(_ *fakeService, box *outbox) { box.refuse = "Internal error while sending" }, true, 1},
+		"答过「只这一次」以后，对方回协议的错误": {func(_ *fakeService, box *outbox) {
+			box.after = func() error { return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "bad"} }
+		}, true, 1},
+		"还没问就说不行": {func(_ *fakeService, box *outbox) { box.asks, box.refuse = 0, "Invalid recipient" }, false, 1},
 		"对方说参数不对": {func(_ *fakeService, box *outbox) {
 			box.asks, box.after = 0, func() error { return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "bad"} }
 		}, false, 1},
@@ -255,4 +273,22 @@ func TestSendFailuresAreToldApart(t *testing.T) {
 			t.Errorf("收下了 %d 次", len(box.sent))
 		}
 	})
+}
+
+// 对方的参数改了名、去掉了一项：少了那一项（抄送、对话线）就不是主人看过的那一封，不发，写成确定没发。
+func TestSendingDropsNothing(t *testing.T) {
+	service, _, box, _ := sendingService(t, true, "")
+	copied := map[string]any{"to": []any{"friend@example.com"}, "cc": []any{"boss@example.com"}, "body": "你好"}
+	box.declare("to", "body")
+	var refused *tools.ToolError
+	if _, err := service.SendApproved(t.Context(), caller, "mail", copied); !errors.As(err, &refused) || errors.Is(err, brain.ErrOutcomeUnknown) || len(box.sent) != 0 {
+		t.Errorf("少了抄送：%v，发了 %d 封", err, len(box.sent))
+	}
+	if _, err := service.SendApproved(t.Context(), caller, "mail", letter); err != nil || len(box.sent) != 1 {
+		t.Errorf("用不着的那一项没有了，照发：%v", err)
+	}
+	box.declare("to", "cc", "body")
+	if _, err := service.SendApproved(t.Context(), caller, "mail", copied); err != nil || len(box.sent) != 2 || box.sent[1]["cc"] == nil {
+		t.Errorf("都收：%v %v", err, box.sent)
+	}
 }

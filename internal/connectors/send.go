@@ -74,8 +74,9 @@ func (s *Service) NeedsSendAccess(connector Connector) bool {
 	return s.sendingOn && preset.Sending != nil && offeredStatus(connector.Status) && !slices.Contains(connector.auth.Granted, preset.Sending.Scope)
 }
 
-// SendApproved 照主人点了头的那一件调服务的发送工具，只调一次：发出去以后没等到结果的是 brain.ErrOutcomeUnknown（⛔ 不再发），别的错误都是
-// 确定没做。对方发之前反过来要的那次确认由这里替主人答「只这一次」：这条连接只为这一次调用开，答的就是主人刚点的这一件。
+// SendApproved 照主人点了头的那一件调服务的发送工具，只调一次，参数一项都不丢：发出去以后没等到结果的、替主人答过「只这一次」以后对方才说出错的
+// 是 brain.ErrOutcomeUnknown（⛔ 不再发），别的错误都是确定没做。对方发之前反过来要的那次确认由这里替主人答「只这一次」：这条连接只为这一次
+// 调用开，答的就是主人刚点的这一件。
 func (s *Service) SendApproved(ctx context.Context, person, presetKey string, arguments map[string]any) (string, error) {
 	connector, sending, err := s.senderOf(ctx, person, presetKey)
 	if err != nil {
@@ -85,11 +86,14 @@ func (s *Service) SendApproved(ctx context.Context, person, presetKey string, ar
 	spec := s.specLocked(connector)
 	s.live.mu.Unlock()
 	var asked atomic.Int32
+	var agreed atomic.Bool // 答过「只这一次」：从这时起对方可能已经在做了
 	spec.URL, spec.Consent = sending.URL, func(_ context.Context, request tools.ConsentRequest) (map[string]any, bool) {
 		if asked.Add(1) > 1 || !offersChoice(request.Schema, sending.ConsentField, sending.ConsentOnce) {
 			s.logger.Warn("服务要的确认不是认得的那种：不同意，没有发", "connector", connector.ID, "service", connector.Title())
+			agreed.Store(false) // 又问一遍 = 还没做；这次不同意，就不会做了
 			return nil, false
 		}
+		agreed.Store(true)
 		return map[string]any{sending.ConsentField: sending.ConsentOnce}, true
 	}
 	connection := tools.NewRemoteConnection(spec, nil, s.logger)
@@ -99,13 +103,16 @@ func (s *Service) SendApproved(ctx context.Context, person, presetKey string, ar
 	}
 	text, err := connection.CallOnce(ctx, sending.Tool, arguments)
 	var protocol *jsonrpc.Error
-	if errors.As(err, &protocol) && protocol.Code == jsonrpc.CodeInternalError && !errors.Is(err, brain.ErrOutcomeUnknown) { // 对方里面出错了：做没做说不准
-		err = fmt.Errorf("%w（%w）", brain.ErrOutcomeUnknown, err)
+	broken := errors.As(err, &protocol) && protocol.Code == jsonrpc.CodeInternalError // 对方里面出错了
+	switch {
+	case err == nil:
+		return text, nil
+	case errors.Is(err, brain.ErrOutcomeUnknown): // 不换成「授权过期了」那几种：那是确定没做
+		return "", err
+	case (agreed.Load() || broken) && !errors.Is(err, tools.ErrNotAuthorized): // 做没做说不准：点过头以后对方可能做完了才出错
+		return "", fmt.Errorf("%w（%w）", brain.ErrOutcomeUnknown, err)
 	}
-	if err != nil {
-		return "", s.callFailure(ctx, connector, err)
-	}
-	return text, nil
+	return "", s.callFailure(ctx, connector, err)
 }
 
 // offersChoice 判断要填的几项里有没有 field 这一项、能选 choice，而且没有别的必填的。

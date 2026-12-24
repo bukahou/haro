@@ -124,14 +124,14 @@ func (r *RemoteConnection) Call(ctx context.Context, name string, arguments map[
 	})
 }
 
-// CallOnce 调用一个会改东西的工具，只发一次，连都没连上时也不重试。请求发出去以后没等到对方回答的（断线、等太久、网关出错）一律是
-// brain.ErrOutcomeUnknown；别的错误都是确定没做：没连上，或者对方回答了说不行。
+// CallOnce 调用一个会改东西的工具，只发一次，连都没连上时也不重试；参数一项都不丢（MCPServer.CallWhole）。请求发出去以后没等到对方回答的
+// （断线、等太久、网关出错）一律是 brain.ErrOutcomeUnknown；别的错误都是确定没做：没连上，参数对方不收，或者对方回答了说不行。
 func (r *RemoteConnection) CallOnce(ctx context.Context, name string, arguments map[string]any) (string, error) {
 	server, err := r.Connected(ctx)
 	if err != nil {
 		return "", fmt.Errorf("连不上 %s: %w", r.spec.Name, err)
 	}
-	text, err := server.CallKnown(ctx, name, arguments)
+	text, err := server.CallWhole(ctx, name, arguments)
 	if connectionFailed(ctx, err) {
 		r.drop(server)
 	}

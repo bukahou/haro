@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -242,18 +243,38 @@ func (s *MCPServer) callWithMeta(ctx context.Context, name string, arguments map
 
 // CallKnown 只带上工具清单里声明过的参数再调用：第三方服务改版删了某个可选参数时，不因多传而整个调用失败。
 func (s *MCPServer) CallKnown(ctx context.Context, name string, arguments map[string]any) (string, error) {
-	if tool := s.Tool(name); tool != nil {
-		if known := declaredProperties(tool.InputSchema); known != nil {
-			kept := map[string]any{}
-			for key, value := range arguments {
-				if known[key] {
-					kept[key] = value
-				}
-			}
-			arguments = kept
+	if s.Tool(name) != nil {
+		arguments = maps.Clone(arguments)
+		for _, key := range s.undeclared(name, arguments) {
+			delete(arguments, key)
 		}
 	}
 	return s.Call(ctx, name, arguments)
+}
+
+// CallWhole 要带的参数工具清单里全都声明着才调用；少了哪一项都不调，返回 *ToolError：少一项就不是主人点头的那一件（发信没有了抄送）。
+func (s *MCPServer) CallWhole(ctx context.Context, name string, arguments map[string]any) (string, error) {
+	if missing := s.undeclared(name, arguments); len(missing) > 0 {
+		return "", &ToolError{Tool: name, Text: fmt.Sprintf("服务现在的 %s 不收 %s：没有调用", name, strings.Join(missing, "、"))}
+	}
+	return s.Call(ctx, name, arguments)
+}
+
+// undeclared 是 arguments 里、工具的参数定义没写的几项；没有这个工具时是全部，看不出收什么参数时当成都收。
+func (s *MCPServer) undeclared(name string, arguments map[string]any) []string {
+	known := map[string]bool{}
+	if tool := s.Tool(name); tool != nil {
+		if known = declaredProperties(tool.InputSchema); known == nil {
+			return nil
+		}
+	}
+	var missing []string
+	for _, key := range slices.Sorted(maps.Keys(arguments)) {
+		if !known[key] {
+			missing = append(missing, key)
+		}
+	}
+	return missing
 }
 
 // declaredProperties 读出参数 schema 里的属性名；读不出、参数还可以写在别处（anyOf、$ref……）时返回 nil（不过滤）。
