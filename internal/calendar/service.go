@@ -779,29 +779,37 @@ func (s *Service) Adopt(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failed error
+	adopted := 0
 	for _, reminder := range old {
-		eventID, err := s.eventAwaiting(ctx, reminder)
+		if err := s.adopt(ctx, reminder); err != nil {
+			failed = errors.Join(failed, fmt.Errorf("提醒 #%d: %w", reminder.ID, err))
+			continue
+		}
+		adopted++
+	}
+	if adopted > 0 {
+		s.logger.Info("原来的提醒收编成了日程", "count", adopted)
+	}
+	return failed
+}
+
+func (s *Service) adopt(ctx context.Context, reminder reminders.Reminder) error {
+	eventID, err := s.eventAwaiting(ctx, reminder)
+	if err != nil {
+		return err
+	}
+	if eventID == "" {
+		event, err := s.eventForReminder(reminder.Person, reminder.Text, reminder.StartsAt, reminder.Rule)
 		if err != nil {
 			return err
 		}
-		if eventID == "" {
-			event, err := s.eventForReminder(reminder.Person, reminder.Text, reminder.StartsAt, reminder.Rule)
-			if err != nil {
-				return err
-			}
-			if err := s.store.put(ctx, event); err != nil {
-				return err
-			}
-			eventID = event.ID
-		}
-		if err := s.scheduler.Adopt(ctx, reminder.ID, eventID); err != nil {
+		if err := s.store.put(ctx, event); err != nil {
 			return err
 		}
+		eventID = event.ID
 	}
-	if len(old) > 0 {
-		s.logger.Info("原来的提醒收编成了日程", "count", len(old))
-	}
-	return nil
+	return s.scheduler.Adopt(ctx, reminder.ID, eventID)
 }
 
 // eventAwaiting 是给这条提醒建好了、还没把提醒挂上去的日程（定提醒做到一半断了）；没有返回空。

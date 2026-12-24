@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/catchup"
 	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/memorytopic"
@@ -166,21 +167,22 @@ type Service struct {
 }
 
 // NewService 建好；lifetime 结束时正在整理的停下。上次退出时没整理完的记成没整理成。
-func NewService(lifetime context.Context, options Options) (*Service, error) {
+func NewService(lifetime context.Context, options Options) *Service {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
 	options.RetryDelay = cmp.Or(options.RetryDelay, retryDelay)
 	options.Logger = options.Logger.With("component", "memoryimport")
 	service := &Service{Options: options, lifetime: lifetime, running: map[string]context.CancelFunc{}}
-	unfinished, err := options.Store.FailUnfinishedImports(lifetime, string(ProblemInterrupted))
-	if err != nil {
-		return nil, err
-	}
-	if unfinished > 0 {
-		options.Logger.Warn("上次退出时有搬过来的没整理完：请主人重新粘贴", "imports", unfinished)
-	}
-	return service, nil
+	started := options.Now()
+	catchup.Do(lifetime, options.Logger, "上次没整理完的「搬过来」，记成没整理成", func(ctx context.Context) error {
+		unfinished, err := options.Store.FailUnfinishedImports(ctx, string(ProblemInterrupted), started)
+		if unfinished > 0 {
+			options.Logger.Warn("上次退出时有搬过来的没整理完：请主人重新粘贴", "imports", unfinished)
+		}
+		return err
+	})
+	return service
 }
 
 // Run 定时删掉过期的草稿，随 ctx 结束。

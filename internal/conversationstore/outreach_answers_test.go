@@ -108,7 +108,7 @@ func TestEarlyAnswers(t *testing.T) {
 	if err := store.AcknowledgeEarly(ctx, "主人", "r1", now); err != nil || count() > 1 {
 		t.Errorf("已经有了的记在它上面：%v，记着 %d 条", err, count())
 	}
-	if _, err := store.ErasePerson(ctx, "主人"); err != nil || count() != 0 {
+	if err := store.ErasePerson(ctx, "主人"); err != nil || count() != 0 {
 		t.Errorf("彻底删：%v，还记着 %d 条", err, count())
 	}
 }

@@ -877,15 +877,22 @@ func randomID() (string, error) {
 
 // ErasePerson 删掉这个人的全部账目（删掉了还没到期的也算）、小票（连原图）、自己加的分类、改动记录（彻底删账号时用）。
 func (s *Service) ErasePerson(ctx context.Context, person string) error {
-	images, err := s.store.erasePerson(ctx, person)
+	images, err := s.store.everyImageOf(ctx, person)
 	if err != nil {
 		return err
 	}
-	s.index.RemoveFunc(func(key vectorKey) bool { return key.person == person })
-	for _, id := range images {
+	var failed error
+	for _, id := range images { // 原图在记录前面删：半路停了、有删不掉的，记录都还在，下次接着删
 		if err := s.images.Remove(id); err != nil {
-			s.logger.Warn("删原图出错（记录已删）", "image", id, "err", err)
+			failed = errors.Join(failed, fmt.Errorf("删原图 %s: %w", id, err))
 		}
 	}
+	if failed != nil {
+		return failed
+	}
+	if err := s.store.erasePerson(ctx, person); err != nil {
+		return err
+	}
+	s.index.RemoveFunc(func(key vectorKey) bool { return key.person == person })
 	return nil
 }

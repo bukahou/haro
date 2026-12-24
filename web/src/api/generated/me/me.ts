@@ -20,11 +20,15 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.39.0
+ * OpenAPI spec version: 0.40.0
  */
 import type {
+  AccountCloseConfirm,
+  AccountClosing,
   ClientConfig,
   Country,
+  DataExport,
+  DataExportPage,
   GetOverviewParams,
   Home,
   HomeUpdate,
@@ -74,6 +78,88 @@ export const updateMe = (
       {url: `/api/v1/me`, method: 'PATCH',
       headers: {'Content-Type': 'application/json', },
       data: meUpdate
+    },
+      );
+    }
+  /**
+ * @summary 导出全部数据那一页（0.40.0）：里面有什么、没有什么，最近的那一份做到哪了
+ */
+export const getDataExport = (
+
+ ) => {
+      return apiRequest<DataExportPage>(
+      {url: `/api/v1/me/export`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * @summary 做一份导出（0.40.0）：马上回，在后台做；做好了、没做成都进「haro 找你」。原来做好的那份删掉
+ */
+export const startDataExport = (
+
+ ) => {
+      return apiRequest<DataExport>(
+      {url: `/api/v1/me/export`, method: 'POST'
+    },
+      );
+    }
+  /**
+ * @summary 不要了（0.40.0）：在做的停下，做好的删掉；没有时也回 204
+ */
+export const discardDataExport = (
+
+ ) => {
+      return apiRequest<void>(
+      {url: `/api/v1/me/export`, method: 'DELETE'
+    },
+      );
+    }
+  /**
+ * @summary 下载做好的那一份（0.40.0）：zip，要带令牌（没有不用登录就能打开的链接）；收 Range，断了能接着下
+ */
+export const getDataExportFile = (
+
+ ) => {
+      return apiRequest<Blob>(
+      {url: `/api/v1/me/export/file`, method: 'GET',
+        responseType: 'blob'
+    },
+      );
+    }
+  /**
+ * @summary 注销账号那一页（0.40.0）：还没注销时是会怎样、要输什么确认；正在注销时是哪天彻底删、撤销以后哪些回得来
+ */
+export const getAccountClosing = (
+
+ ) => {
+      return apiRequest<AccountClosing>(
+      {url: `/api/v1/me/closing`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * @summary 注销自己的账号（0.40.0）：全部设备马上退出登录（这一台也是，回答里的是最后一次）、终端解绑、外部服务的授权作废。
+30 天内用原来的方式登录回来能撤销，之后彻底删
+
+ */
+export const closeAccount = (
+    accountCloseConfirm: AccountCloseConfirm,
+ ) => {
+      return apiRequest<AccountClosing>(
+      {url: `/api/v1/me/closing`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: accountCloseConfirm
+    },
+      );
+    }
+  /**
+ * @summary 撤销注销（0.40.0）：账号接着用
+ */
+export const undoAccountClosing = (
+
+ ) => {
+      return apiRequest<AccountClosing>(
+      {url: `/api/v1/me/closing`, method: 'DELETE'
     },
       );
     }
@@ -184,6 +270,13 @@ export const listCountries = (
   export type GetClientConfigResult = NonNullable<Awaited<ReturnType<typeof getClientConfig>>>
 export type GetMeResult = NonNullable<Awaited<ReturnType<typeof getMe>>>
 export type UpdateMeResult = NonNullable<Awaited<ReturnType<typeof updateMe>>>
+export type GetDataExportResult = NonNullable<Awaited<ReturnType<typeof getDataExport>>>
+export type StartDataExportResult = NonNullable<Awaited<ReturnType<typeof startDataExport>>>
+export type DiscardDataExportResult = NonNullable<Awaited<ReturnType<typeof discardDataExport>>>
+export type GetDataExportFileResult = NonNullable<Awaited<ReturnType<typeof getDataExportFile>>>
+export type GetAccountClosingResult = NonNullable<Awaited<ReturnType<typeof getAccountClosing>>>
+export type CloseAccountResult = NonNullable<Awaited<ReturnType<typeof closeAccount>>>
+export type UndoAccountClosingResult = NonNullable<Awaited<ReturnType<typeof undoAccountClosing>>>
 export type GetOverviewResult = NonNullable<Awaited<ReturnType<typeof getOverview>>>
 export type ListPendingResult = NonNullable<Awaited<ReturnType<typeof listPending>>>
 export type GetProfileResult = NonNullable<Awaited<ReturnType<typeof getProfile>>>

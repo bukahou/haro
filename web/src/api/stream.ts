@@ -9,9 +9,10 @@ import { createParser } from "eventsource-parser";
 import { useSession } from "@/auth/session";
 
 import { streamBlocks } from "./blocks";
+import { leaveIfClosing } from "./closing";
 import { apiBaseURL } from "./config";
-import type { AnswerTier, ChatEvent, ConfirmationDecision, MessageSend, Problem, RegenerateTurn } from "./generated/model";
-import { ProblemError } from "./problem";
+import type { AnswerTier, ChatEvent, ConfirmationDecision, MessageSend, RegenerateTurn } from "./generated/model";
+import { explainedProblem, statusProblem, type ProblemError } from "./problem";
 import { interfaceLanguage, refreshTokens } from "./request";
 
 // StreamCutError 是连接断在半路：说的话服务端可能已经收到了（收到过 started 就是收到了），也可能没有。
@@ -38,13 +39,10 @@ async function post(path: string, body: StreamBody, accessToken: string | undefi
 }
 
 async function problemFrom(response: Response): Promise<ProblemError | StreamCutError> {
-  try {
-    return new ProblemError((await response.json()) as Problem);
-  } catch {
-    // 不是 problem 的回应（网关回的页面之类）：没有说明可给，用状态码
-    if (response.status >= 502) return new StreamCutError(`gateway ${response.status}`); // 网关没等到服务端的回答，不等于服务端没收到
-    return new ProblemError({ type: "about:blank", code: "internal", title: response.statusText || String(response.status), status: response.status });
-  }
+  const problem = await explainedProblem(response);
+  if (!problem && response.status >= 502) return new StreamCutError(`gateway ${response.status}`); // 网关没等到服务端的回答，不等于服务端没收到
+  leaveIfClosing(problem);
+  return problem ?? statusProblem(response);
 }
 
 const conversationPath = (conversationId: string) => `/api/v1/conversations/${encodeURIComponent(conversationId)}`;

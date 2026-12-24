@@ -1,0 +1,32 @@
+{{define "head"}}<!DOCTYPE html>
+<html lang="{{.Language}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'">
+<meta name="referrer" content="no-referrer"><title>{{.Title}}</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.7 system-ui,sans-serif;max-width:46rem;margin:0 auto;padding:1.5rem 1rem 4rem}
+h1{font-size:1.4rem;line-height:1.35}h2{font-size:1.05rem;margin-top:2rem}
+.mut{opacity:.65;font-size:.85rem}.turn{margin:1.6rem 0;overflow-wrap:anywhere}
+.text{white-space:pre-wrap}.you{border-left:3px solid currentColor;padding-left:.75rem}
+.card{border:1px solid;border-radius:.5rem;padding:.35rem .75rem;margin:.5rem 0;opacity:.85;white-space:pre-wrap}
+img{max-width:100%;max-height:24rem;display:block;margin:.5rem 0;border-radius:.4rem}
+</style></head><body>{{end}}
+
+{{define "index"}}{{template "head" .}}
+<h1>{{.Title}}</h1><p class="mut">{{.Made}}</p>
+{{range .Sections}}<h2>{{.Title}}</h2><ul>{{range .Items}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{if .Conversations}}<h2>{{.ConversationsTitle}}</h2><ul>{{range .Conversations}}<li><a href="conversations/{{.File}}.html">{{.Title}}</a>{{if .Mark}} <span class="mut">{{.Mark}}</span>{{end}} <span class="mut">{{.When}}</span></li>{{end}}</ul>{{end}}
+</body></html>{{end}}
+
+{{define "conversation"}}{{template "head" .}}
+<p class="mut"><a href="../index.html">{{.Back}}</a></p>
+<h1>{{.Title}}</h1>{{if .Mark}}<p class="mut">{{.Mark}}</p>{{end}}
+{{end}}
+
+{{define "turns"}}{{range .}}<div class="turn"><div class="mut">{{.When}}{{if .Mark}} · {{.Mark}}{{end}}</div>
+{{if or .Said .Files .Images}}<div class="you">{{if .Said}}<div class="text">{{.Said}}</div>{{end}}{{range .Images}}{{if .Path}}<img src="{{.Path}}" alt="">{{else}}<div class="mut">{{.Name}}</div>{{end}}{{end}}{{range .Files}}<div>{{if .Path}}<a href="{{.Path}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</div>{{end}}</div>{{end}}
+{{range .Reply}}{{if .Card}}<div class="card">{{.Text}}</div>{{else}}<div class="text">{{.Text}}</div>{{end}}{{end}}</div>
+{{end}}{{end}}
+
+{{define "foot"}}{{if .}}<p class="mut">{{.}}</p>{{end}}</body></html>
+{{end}}

@@ -137,12 +137,16 @@ type Options struct {
 	KeepRemovedDays  int              // 去掉的记忆、删掉的对话几天内能找回
 	Mail             OutgoingMail     // 替主人发的邮件；nil = 没开
 	MemoryImports    MemoryImports    // 搬过来；nil = 没有（那几个接口回 501，client-config 没有它的上限）
-	Backstory        Backstory        // 背景记录池；nil = 没有（那几个接口回 501）
-	Watches          Watches          // 盯着的；nil = 没开（那几个接口回 501，client-config 没有它的上限）
-	Todos            Todos            // 要办的；nil = 没有（那几个接口回 501，client-config 的 todos 没有）
-	TimeZone         string           // 家里的时区（IANA 的名字；和 Calendar、Todos 用的是同一个）
-	Calendar         Calendar         // 日历；nil = 没有（日历的接口回 501）
-	Expenses         Expenses         // 记账；nil = 没有（记账的接口回 501）
+	Closing          AccountCloser    // 自己注销账号；nil = 没有（POST、DELETE 回 501）
+	Exports          Exports          // 导出全部数据；nil = 没有（那几个接口回 501，开关是 false）
+	Services         Services         // 给集群里的服务发令牌；ServiceAlerts 是它们说的事。一起有，nil = 没开入口（那几个接口回 501，开关是 false）
+	ServiceAlerts    ServiceAlerts
+	Backstory        Backstory // 背景记录池；nil = 没有（那几个接口回 501）
+	Watches          Watches   // 盯着的；nil = 没开（那几个接口回 501，client-config 没有它的上限）
+	Todos            Todos     // 要办的；nil = 没有（那几个接口回 501，client-config 的 todos 没有）
+	TimeZone         string    // 家里的时区（IANA 的名字；和 Calendar、Todos 用的是同一个）
+	Calendar         Calendar  // 日历；nil = 没有（日历的接口回 501）
+	Expenses         Expenses  // 记账；nil = 没有（记账的接口回 501）
 	// FixedCosts 是固定支出、和前几个月比、每月总额（和 Expenses 是同一个，一起有）；FixedCostsChanged 在加了、改了以后调用（今天就到日子的马上记）
 	FixedCosts        FixedCosts
 	FixedCostsChanged func()
@@ -241,6 +245,9 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 		})
 	}
 	gate := newLoginGate(spec, server)
+	if opts.Exports != nil {
+		opts.Exports.UseSource(server)
+	}
 	generated := appapi.HandlerWithOptions(strict, appapi.StdHTTPServerOptions{BaseRouter: http.NewServeMux()})
 	mux.Handle(sendMessagePattern, limiter.wrap(http.HandlerFunc(server.sendMessage), server)) // 回答是流：不经生成的代码
 	mux.Handle(decidePattern, limiter.wrap(http.HandlerFunc(server.decideConfirmation), server))
@@ -248,6 +255,7 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 	mux.Handle(continuePattern, limiter.wrap(server.reviseTurn(brain.ContinueAnswer), server))
 	mux.Handle(uploadPattern, limiter.wrap(http.HandlerFunc(server.uploadAttachment), server)) // 请求体是图片：不经生成的代码
 	mux.Handle(fileUploadPattern, limiter.wrap(http.HandlerFunc(server.uploadFile), server))
+	mux.Handle(exportFilePattern, limiter.wrap(http.HandlerFunc(server.getDataExportFile), server))
 	mux.Handle(filePattern, limiter.wrap(http.HandlerFunc(server.getFile), server))
 	mux.Handle(attachmentPattern, limiter.wrap(http.HandlerFunc(server.getAttachment), server))
 	mux.Handle(receiptUploadPattern, limiter.wrap(http.HandlerFunc(server.uploadReceipt), server))

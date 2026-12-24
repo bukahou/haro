@@ -45,20 +45,39 @@ func (s *Service) tellAt(w Watch) (at time.Time, pending bool) {
 	return next, true
 }
 
-// tell 交给「找主人」的那一处；已经交出去、还没有结果的不重复交。
-func (s *Service) tell(w Watch) {
+// tell 交给「找主人」的那一处；已经交出去、还没有结果的不重复交。listed 是刚才读出来的，可能是告诉过他、还没存下之前的样子：真要说之前照存着的再看一次，
+// 不然同一天会说两遍。
+func (s *Service) tell(listed Watch) {
+	id := listed.ID
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.telling[w.ID] {
+	taken := s.telling[id]
+	s.telling[id] = true
+	s.mu.Unlock()
+	if taken {
 		return
 	}
-	s.telling[w.ID] = true
-	done := func(record func(p *Progress), upTo int64) {
+	release := func() {
 		s.mu.Lock()
-		delete(s.telling, w.ID)
+		delete(s.telling, id)
 		s.mu.Unlock()
-		if err := s.record(w.ID, record, upTo, w.Progress.Unsaid); err != nil {
-			s.logger.Error("盯着的：没记下告诉过他了，会再告诉一次", "id", w.ID, "err", err)
+	}
+	w, err := s.stored(id)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		s.logger.Warn("盯着的：没读出来，过一会儿再告诉他", "id", id, "err", err)
+		release()
+		time.AfterFunc(s.opts.Retry, s.Wake)
+		return
+	}
+	if at, pending := s.tellAt(w); err != nil || !pending || at.After(s.opts.Now()) {
+		release()
+		s.Wake()
+		return
+	}
+	done := func(record func(p *Progress), upTo int64) {
+		err := s.record(id, record, upTo, w.Progress.Unsaid)
+		release() // 存下了才放开
+		if err != nil {
+			s.logger.Error("盯着的：没记下告诉过他了，会再告诉一次", "id", id, "err", err)
 			time.AfterFunc(s.opts.Retry, s.Wake)
 			return
 		}
@@ -145,6 +164,13 @@ const recordTimeout = 10 * time.Second
 type Unsaid struct {
 	Count  int
 	Latest string
+}
+
+// stored 是库里存着的这一件；删了的返回 ErrNotFound。
+func (s *Service) stored(id int64) (Watch, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
+	defer cancel()
+	return watchByID(ctx, s.store.db, id)
 }
 
 // latest 是这一件现在的样子，和还没告诉他的。

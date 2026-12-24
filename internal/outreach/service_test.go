@@ -9,6 +9,8 @@ import (
 	"iter"
 	"log/slog"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -87,6 +89,7 @@ func newHomeAt(t *testing.T, path string, at time.Time) *home {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.settings.OfferTo(outreach.KindService, func(string) bool { return true })
 	h.voice.Store(&swappable{h.hub})
 	h.reach = outreach.NewService(outreach.Options{Voice: h, Settings: h.settings, HasTerminal: func(string) bool { return h.terminal }, Phrases: phrases,
 		Retry: 20 * time.Millisecond, Now: func() time.Time { return time.Unix(h.now.Load(), 0).UTC() }, Logger: silent})
@@ -189,7 +192,8 @@ func (d *terminal) said() string {
 func occasion(kind outreach.Kind, results chan<- brain.AnnouncementOutcome) brain.Announcement {
 	message := map[outreach.Kind]*brain.Outreach{outreach.KindReminder: outreach.ReminderMessage("ev1", 0, noon), outreach.KindTodo: outreach.TodoMessage(noon),
 		outreach.KindResearch: outreach.ResearchMessage(7), outreach.KindBriefing: outreach.BriefingMessage(noon, outreach.EditionMorning),
-		outreach.KindWatch: outreach.WatchMessage(3, 9), outreach.KindLedger: {Kind: string(outreach.KindLedger), Target: brain.OutreachTarget{Screen: outreach.ScreenFixedCosts}}}[kind]
+		outreach.KindWatch: outreach.WatchMessage(3, 9), outreach.KindLedger: {Kind: string(outreach.KindLedger), Target: brain.OutreachTarget{Screen: outreach.ScreenFixedCosts}},
+		outreach.KindService: {ID: "service-1", Kind: string(outreach.KindService), Target: brain.OutreachTarget{Screen: outreach.ScreenServiceAlerts}}}[kind]
 	return brain.Announcement{Person: "主人", Text: "该吃药了。", About: "到点提醒 #1", Note: "到点提醒 #1：说出来的", Outreach: message,
 		Done: func(outcome brain.AnnouncementOutcome) { results <- outcome }}
 }
@@ -242,7 +246,7 @@ func TestEveryWayOfReachingTheOwner(t *testing.T) {
 						}
 						results := make(chan brain.AnnouncementOutcome, 1)
 						asked := occasion(kind, results)
-						if kind == outreach.KindResearch || kind == outreach.KindWatch || kind == outreach.KindLedger { // 没有调度管着的：一直试到告诉成了；这里只等 0 秒
+						if kind == outreach.KindResearch || kind == outreach.KindWatch || kind == outreach.KindLedger || kind == outreach.KindService { // 没有调度管着的：一直试到告诉成了；这里只等 0 秒
 							h.reach.Tell(asked, route, time.Unix(h.now.Load(), 0))
 						} else {
 							h.choose(kind, route)
@@ -535,6 +539,66 @@ func unwrite(t *testing.T, path, statement string, args ...any) {
 	defer db.Close()
 	if _, err := db.Exec(statement, args...); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 集群里的服务说的：只能跟本人说，但是念得出来（念的是短的那句），之后留在历史里的还是只给本人看；说到一半被打断的也一样。
+func TestServiceAlertsAreSpokenYetStayOwnerOnly(t *testing.T) {
+	h := newHome(t, filepath.Join(t.TempDir(), "conversations.db"))
+	device := h.connect(voice{}, false)
+	results := make(chan brain.AnnouncementOutcome, 1)
+	tell := func(id string) {
+		a := occasion(outreach.KindService, results)
+		a.Outreach.ID, a.OwnerOnly, a.FromOutside, a.Text, a.Aloud = id, true, true, "监控 说出事了：接口报错变多（很长的标题）。", "监控 说出事了。"
+		h.reach.Tell(a, "", noon)
+		if outcome := wait(t, results); outcome != brain.AnnouncementSpoken {
+			t.Fatal(outcome)
+		}
+	}
+	tell("service-1")
+	if device.said() != "监控 说出事了。" || device.rung() != 0 {
+		t.Errorf("念了 %q，响了 %d 声", device.said(), device.rung())
+	}
+	device.barged.Store(true)
+	tell("service-2")
+	turns, err := h.store.ThreadTurns(h.t.Context(), "主人", brain.VoiceThread, 0, 50)
+	if err != nil || len(turns) != 2 {
+		t.Fatal(turns, err)
+	}
+	for _, turn := range turns {
+		for _, message := range turn.Messages {
+			if !message.OwnerOnly || message.Synthetic && strings.Contains(message.Text, "接口") {
+				t.Errorf("第 %d 轮：%+v", turn.Seq, message)
+			}
+		}
+		if turn.OutsideSeen != "" && !turn.ToldFromOutside() {
+			t.Errorf("第 %d 轮要算看过别人写的字", turn.Seq)
+		}
+	}
+	if found, err := h.store.UnindexedTurns(t.Context(), "m", 10); err != nil || len(found) != 2 || found[0].Text() != "" {
+		t.Errorf("按意思找不到它：%+v %v", found, err)
+	}
+	if list, _ := h.messages(); !list[0].FromOutside || list[0].Text == "" {
+		t.Errorf("App 里看得到：%+v", list[0])
+	}
+}
+
+// 有的账号才有的一类：别的账号的设置里没有它，也改不了。
+func TestKindOfferedToSomeAccounts(t *testing.T) {
+	h := newHome(t, "")
+	h.settings.OfferTo(outreach.KindService, func(account string) bool { return account == "a1" })
+	has := func(account string) bool {
+		return slices.ContainsFunc(h.settings.ViewOf(account).Kinds, func(kind outreach.KindView) bool { return kind.Kind == outreach.KindService })
+	}
+	if !has("a1") || has("a2") {
+		t.Error(has("a1"), has("a2"))
+	}
+	change := outreach.Change{Routes: map[outreach.Kind]outreach.Route{outreach.KindService: outreach.RouteApp}}
+	if _, err := h.settings.ChangeOf(t.Context(), "a2", change); !errors.Is(err, outreach.ErrUnknownKind) {
+		t.Error(err)
+	}
+	if view, err := h.settings.ChangeOf(t.Context(), "a1", change); err != nil || h.settings.RouteOf("主人", outreach.KindService) != outreach.RouteApp {
+		t.Error(view, err)
 	}
 }
 

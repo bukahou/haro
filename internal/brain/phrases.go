@@ -223,8 +223,14 @@ const (
 	PhraseTodoNagByMidnight    = "todo_nag_by_midnight"
 	PhraseTodoNagTodayAndEarly = "todo_nag_today_and_early"
 	// haro 来找主人的：{time} {text} 那时该说、家里没说成的；调查（{question}）查完了、只查了一部分、没查成（念出来，和写在主对话里是同一句）
-	PhraseOutreachMissed  = "outreach_missed"
-	PhraseOutreachAgain   = "outreach_again" // {text}：要紧的提醒没人应，说第二遍时念的（只念，不记）
+	PhraseOutreachMissed = "outreach_missed"
+	PhraseOutreachAgain  = "outreach_again" // {text}：要紧的提醒没人应，说第二遍时念的（只念，不记）
+	// 他要的数据导出做好了、没做成
+	PhraseExportReady  = "export_ready"
+	PhraseExportFailed = "export_failed"
+	// PhraseService 后面接集群里的服务说的是哪种（internal/servicealerts 的 Words 拼）：{source} {title}，几件并成一句的（_many）{source} {count} {titles}；
+	// 几件之间、说不完的（{titles} {count}）、标题念不出来的；App 里看的现在怎样（{time}；几件的一行 {title} {state}）
+	PhraseService         = "service_"
 	PhraseResearchDone    = "research_done"
 	PhraseResearchPartial = "research_partial"
 	PhraseResearchFailed  = "research_failed"
@@ -295,7 +301,7 @@ const (
 
 var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, PhraseOverWatchDaily, PhraseOverSearchDaily, PhraseSearchUnusable, PhraseReadUnusable, PhraseHardDoneBefore,
 	PhraseLedgerUnavailable, PhraseRefused, PhraseNoAnswer, PhraseNoAnswerTooLong, PhraseNoAnswerDone, PhraseThinkingTimeout, PhraseModelUnavailable, PhraseModelRefused, PhraseAnswerFailed,
-	PhraseOutreachMissed, PhraseOutreachAgain, PhraseResearchDone, PhraseResearchPartial, PhraseResearchFailed,
+	PhraseOutreachMissed, PhraseOutreachAgain, PhraseExportReady, PhraseExportFailed, PhraseResearchDone, PhraseResearchPartial, PhraseResearchFailed,
 	PhraseResearchAgainChanged, PhraseResearchAgainSame, PhraseResearchAgainDone, PhraseResearchAgainPartial, PhraseResearchAgainFailed,
 	PhraseOverMonthlyBudgetRaisable, PhraseConfirmCapRaise,
 	PhraseMonthlyCapRaised, PhraseCalendarAlertAhead, PhraseCalendarAlertStarted, PhraseCalendarAlertToday, PhraseCalendarAlertTomorrow,
@@ -332,6 +338,12 @@ func numberedPhraseKeys() []string {
 		for _, section := range []string{"schedule", "todos", "weather", "overnight", "receipts", "ledger"} { // internal/briefing 的 SectionKind
 			keys = append(keys, PhraseBriefingSection+section+"_"+edition)
 		}
+	}
+	for _, saying := range []string{"problem", "minor", "worse", "again", "recovered", "passed"} { // internal/servicealerts 的 sayings
+		keys = append(keys, PhraseService+saying, PhraseService+saying+"_many")
+	}
+	for _, rest := range []string{"separator", "more", "unreadable", "state_of", "state_open", "state_recovered"} {
+		keys = append(keys, PhraseService+rest)
 	}
 	for _, change := range []string{"value", "entries", "met", "unmet"} { // internal/watches 的 Change
 		keys = append(keys, PhraseWatchTold+change, PhraseWatchLabel+change)

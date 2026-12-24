@@ -3,6 +3,7 @@ package memoryimport
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -116,7 +117,7 @@ func (h *house) open() {
 	h.store, err = notes.OpenSQLite(h.t.Context(), h.path, notes.WithClock(now))
 	h.must(err)
 	h.keeper = memory.NewKeeper(h.store, nil, nil, 100, logger)
-	h.Service, err = NewService(lifetime, Options{Store: h.store, Keeper: h.keeper, Background: background{[]string{"最近在学潜水"}}, Written: func(string) string { return "## 主人\n住在横滨\n" }, Sorter: h.sorter,
+	h.Service = NewService(lifetime, Options{Store: h.store, Keeper: h.keeper, Background: background{[]string{"最近在学潜水"}}, Written: func(string) string { return "## 主人\n住在横滨\n" }, Sorter: h.sorter,
 		OverBudget: func(err error) bool { return errors.Is(err, errBudget) }, Now: now, RetryDelay: time.Millisecond, Logger: logger})
 	h.must(err)
 }
@@ -795,5 +796,32 @@ func TestReplacedNotesForgetWhereTheyWereSaid(t *testing.T) {
 	}
 	if note := at(); note.Content != "住在东京" || note.SaidIn != "t1" || !note.SaidAt.Equal(said) {
 		t.Errorf("撤掉以后出处也回来：%+v", note)
+	}
+}
+
+// 上次没整理完的记不下（盘满了）：照样起得来；之后再收拾时，正在整理的不动。
+func TestStartupSurvivesUnsettledImports(t *testing.T) {
+	h := newHouse(t)
+	if _, err := h.store.StartImport(t.Context(), owner, "cut", 1, h.after()); err != nil {
+		t.Fatal(err)
+	}
+	h.stop()
+	h.must(h.Close())
+	h.must(h.store.Close())
+	raw, err := sql.Open("sqlite", h.path)
+	h.must(err)
+	_, err = raw.Exec(`CREATE TRIGGER full BEFORE UPDATE ON note_imports BEGIN SELECT RAISE(FAIL, '盘满了'); END`)
+	h.must(err)
+	h.open()
+	if !strings.Contains(h.log.String(), "盘满了") {
+		t.Error("要写进日志")
+	}
+	_, err = raw.Exec(`DROP TRIGGER full`)
+	h.must(errors.Join(err, raw.Close()))
+	if failed, err := h.store.FailUnfinishedImports(t.Context(), string(ProblemInterrupted), h.clock.Add(-time.Second)); err != nil || failed != 0 {
+		t.Errorf("启动以后才开始的不动：%d %v", failed, err)
+	}
+	if failed, err := h.store.FailUnfinishedImports(t.Context(), string(ProblemInterrupted), h.clock); err != nil || failed != 1 {
+		t.Errorf("以前的：%d %v", failed, err)
 	}
 }

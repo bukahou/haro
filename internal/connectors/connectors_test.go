@@ -42,6 +42,10 @@ type fakeService struct {
 	refuseRefresh bool
 	bare401       bool // 授权码、刷新令牌不对时只回 401，不写错误码（不照规范的服务）
 	revoked       []string
+	revokeStatus  int // 不是 0 时 /revoke 回它
+	revokeAnswer  string
+	revokesAll    bool              // 照谷歌的文档：作废一份，给过这个应用的全都收回（新的也不能用了）；每同意一次发一份新的刷新令牌
+	onExchange    func()            // 用授权码换令牌的请求到了、还没回之前
 	resources     []string          // 换令牌时带的 resource
 	clientSecret  string            // 动态登记发出去的密钥
 	clients       map[string]string // 现在认的客户端：编号 → 密钥
@@ -156,6 +160,12 @@ func newFakeService(t *testing.T) *fakeService {
 				return
 			}
 			expires = f.firstExpires
+			if f.revokesAll {
+				f.refuseRefresh, f.refresh = false, "refresh-of-"+strconv.Itoa(f.issued+1)
+			}
+			if f.onExchange != nil {
+				f.onExchange()
+			}
 		case "refresh_token":
 			if f.refuseRefresh || r.Form.Get("refresh_token") != f.refresh {
 				fail("invalid_grant")
@@ -182,9 +192,15 @@ func newFakeService(t *testing.T) *fakeService {
 		_ = json.NewEncoder(w).Encode(answer)
 	})
 	mux.HandleFunc("/garbled", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, f.garbled) })
-	mux.HandleFunc("/revoke", func(_ http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/revoke", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		f.mu.Lock()
+		if f.revokeStatus != 0 {
+			w.WriteHeader(f.revokeStatus)
+			_, _ = io.WriteString(w, f.revokeAnswer)
+		} else if f.revokesAll {
+			f.access, f.refuseRefresh = "revoked", true
+		}
 		f.revoked = append(f.revoked, r.Form.Get("token"))
 		f.mu.Unlock()
 	})

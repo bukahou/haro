@@ -44,6 +44,8 @@ func accountProblem(err error) (int, appapi.ErrorCode) {
 		return http.StatusUnauthorized, appapi.ErrorCodeInvalidToken
 	case errors.Is(err, accounts.ErrPendingApproval):
 		return http.StatusUnauthorized, appapi.ErrorCodePendingApproval
+	case errors.Is(err, accounts.ErrClosing):
+		return http.StatusForbidden, appapi.ErrorCodeAccountClosing
 	case errors.Is(err, accounts.ErrDisabled):
 		return http.StatusUnauthorized, appapi.ErrorCodeAccountDisabled
 	case errors.Is(err, accounts.ErrNotFound):

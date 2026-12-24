@@ -66,7 +66,7 @@ function AccountCard({ account, reload }: { account: AccountSummary; reload: () 
       {account.deletion_scheduled_at && (
         <div className="mt-2.5">
           <Banner tone="danger" icon={AlertTriangle}>
-            {account.erasure_note ?? t("admin.accounts.deletionAt", { time: time.dateTime(account.deletion_scheduled_at) })}
+            {account.erasure_note ?? t(account.closed_by_owner ? "admin.accounts.closedAt" : "admin.accounts.deletionAt", { time: time.dateTime(account.deletion_scheduled_at) })}
           </Banner>
         </div>
       )}
@@ -130,7 +130,7 @@ function AccountCard({ account, reload }: { account: AccountSummary; reload: () 
             >
               {t("admin.accounts.disable")}
             </Button>
-          ) : (
+          ) : account.closed_by_owner ? null : ( // 他自己注销的：只有他能撤销
             <Button small disabled={busy} onClick={() => void run(() => enableAccount(id), t("admin.accounts.enabled", { name }))}>
               {account.deletion_scheduled_at ? t("admin.accounts.undoDelete") : t("admin.accounts.enable")}
             </Button>

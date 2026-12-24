@@ -103,6 +103,11 @@ func (s *Service) storeImages(images [][]byte) (storedImages, error) {
 	return s.storePictures(pictures)
 }
 
+// PersonImageIDs 是这个人现在的账目、还没入账的小票记着的图片编号（导出时估大小用）。
+func (s *Service) PersonImageIDs(ctx context.Context, person string) ([]string, error) {
+	return s.store.personImageIDs(ctx, person)
+}
+
 // ImageIDs 是所有人的小票、账目记着的图片编号（核对哪些图片文件没有记录时用）。
 func (s *Service) ImageIDs(ctx context.Context) ([]string, error) { return s.store.imageIDs(ctx) }
 

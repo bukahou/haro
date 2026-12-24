@@ -26,7 +26,7 @@ func (s *Server) ExportExpenses(ctx context.Context, request appapi.ExportExpens
 	if denied != nil {
 		return *denied, nil
 	}
-	filter, name := expenses.Filter{From: time.Unix(0, 0), To: farFuture}, "expenses.csv"
+	filter, name := allExpenses, "expenses.csv"
 	if month := deref(request.Params.Month); month != "" {
 		parsed, err := s.opts.Expenses.ParseMonth(month)
 		if err != nil {
@@ -34,13 +34,26 @@ func (s *Server) ExportExpenses(ctx context.Context, request appapi.ExportExpens
 		}
 		filter, name = s.opts.Expenses.MonthFilter(parsed), "expenses-"+month+".csv"
 	}
+	table, err := s.expenseTable(ctx, person, filter)
+	if err != nil {
+		return s.expensesProblem(ctx, "写账目的表格", err), nil
+	}
+	return appapi.ExportExpenses200TextcsvResponse{Body: bytes.NewReader(table), ContentLength: int64(len(table)),
+		Headers: appapi.ExportExpenses200ResponseHeaders{ContentDisposition: new(`attachment; filename="` + name + `"`)}}, nil
+}
+
+// allExpenses 是全部账目。
+var allExpenses = expenses.Filter{From: time.Unix(0, 0), To: farFuture}
+
+// expenseTable 是 filter 里的账目写成的 csv。
+func (s *Server) expenseTable(ctx context.Context, person string, filter expenses.Filter) ([]byte, error) {
 	list, err := s.opts.Expenses.Expenses(ctx, person, filter)
 	if err != nil {
-		return s.expensesProblem(ctx, "列账目", err), nil
+		return nil, err
 	}
 	namer, err := s.categoryNamer(ctx, person)
 	if err != nil {
-		return s.expensesProblem(ctx, "读分类", err), nil
+		return nil, err
 	}
 	var table bytes.Buffer
 	table.WriteString(byteOrderMark)
@@ -64,8 +77,7 @@ func (s *Server) ExportExpenses(ctx context.Context, request appapi.ExportExpens
 		_ = writer.Write(row)
 	}
 	writer.Flush()
-	return appapi.ExportExpenses200TextcsvResponse{Body: &table, ContentLength: int64(table.Len()),
-		Headers: appapi.ExportExpenses200ResponseHeaders{ContentDisposition: new(`attachment; filename="` + name + `"`)}}, nil
+	return table.Bytes(), nil
 }
 
 // itemsLine 是明细写成的一格：各行的名字，用顿号隔开（通俗名优先）。

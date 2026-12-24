@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/bukahou/haro/internal/memory"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/retention"
+	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
 // 每样东西各有三份：到期的（删了 31 天）、没到期的（删了 29 天）、在用的。清一次只有到期的没了，图片的文件也是；日志写了几条、不写内容；再清一次什么都不删。
@@ -136,4 +138,21 @@ func TestPurgeRemovesOnlyWhatIsDue(t *testing.T) {
 	}
 	// 没开的几处不清，也不出错
 	must(expiredData{kept: kept, logger: logger}.purge(ctx))
+}
+
+// 每个库的备份各清各的；一个库的目录没有了，别的照清。
+func TestExpiredBackupsAreCleared(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	old := now.Add(-sqliteschema.MaxBackupAge - time.Hour)
+	for name, at := range map[string]time.Time{"a.db.before-schema-v1": old, "a.db.before-schema-v2": now, "b.db.before-schema-v1": old} {
+		file := filepath.Join(dir, name)
+		if err := errors.Join(os.WriteFile(file, nil, 0o600), os.Chtimes(file, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneBackups([]databaseFile{{path: filepath.Join(dir, "没有了", "x.db")}, {path: filepath.Join(dir, "a.db")}, {path: filepath.Join(dir, "b.db")}}, now, slog.New(slog.DiscardHandler))
+	left, err := filepath.Glob(filepath.Join(dir, "*"))
+	if want := []string{filepath.Join(dir, "a.db.before-schema-v2")}; err != nil || !slices.Equal(left, want) {
+		t.Errorf("%v %v", left, err)
+	}
 }

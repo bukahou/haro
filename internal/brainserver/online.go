@@ -97,10 +97,21 @@ func (o *OnlineTerminals) Status(terminalID string) (online bool, version string
 
 // Disconnect 断开这台终端正连着的会话（在 App 里移除之后）。
 func (o *OnlineTerminals) Disconnect(terminalID string) {
+	o.disconnect(func(terminal onlineTerminal) bool { return terminal.terminalID == terminalID })
+}
+
+// DisconnectAccount 断开这个账号连着的全部终端（注销账号时：终端已经从账号库里删了）。
+func (o *OnlineTerminals) DisconnectAccount(accountID string) {
+	o.disconnect(func(terminal onlineTerminal) bool {
+		return terminal.terminalID != "" && terminal.accountID == accountID
+	})
+}
+
+func (o *OnlineTerminals) disconnect(chosen func(onlineTerminal) bool) {
 	o.mu.Lock()
 	var disconnects []func()
 	for _, terminal := range o.terminals {
-		if terminal.terminalID == terminalID {
+		if chosen(terminal) {
 			disconnects = append(disconnects, terminal.disconnect)
 		}
 	}

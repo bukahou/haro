@@ -46,6 +46,7 @@ import (
 	"github.com/bukahou/haro/internal/reminders"
 	"github.com/bukahou/haro/internal/research"
 	"github.com/bukahou/haro/internal/retention"
+	"github.com/bukahou/haro/internal/servicealerts"
 	"github.com/bukahou/haro/internal/speech"
 	"github.com/bukahou/haro/internal/spending"
 	"github.com/bukahou/haro/internal/telemetry"
@@ -242,6 +243,7 @@ type tooling struct {
 	sendsMail     bool                     // 给不给起草的工具、App 里发的接口（HARO_CONNECTOR_GMAIL_SEND）
 	expenses      *expenses.Service        // 记账（App 交小票、语音记账）；没设 HARO_EXPENSES_DB 时为 nil
 	ledgerCare    *ledgercare.Service      // 记账替主人操心的那几件事；没开记账、没有账号库时为 nil
+	services      *servicealerts.Service   // 集群里的服务说的事；没开那个入口（HARO_NOTIFY_LISTEN）时为 nil
 	// closed 是库打不开、单独关掉的几块（上面对应的那个字段是 nil）
 	closed []appapi.UnavailableFeature
 	// briefings 是早晚的简报；没有账号库、提醒那组工具关着时为 nil
@@ -421,6 +423,12 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		}
 		builtins = append(builtins, tools.OutreachTools(kit.preferences, ringing, time.Now, logger))
 	}
+	if err := openServiceAlerts(ctx, settings, deps, &kit, logger, shutdown); err != nil {
+		return kit, err
+	}
+	if kit.services != nil {
+		builtins = append(builtins, tools.ServiceAlertTools(kit.services, time.Local, logger))
+	}
 	if err := openMail(ctx, settings, &kit, logger); err != nil {
 		return kit, err
 	}
@@ -445,6 +453,11 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		}
 		if kit.sendsMail {
 			if err := offerMail(box, &kit); err != nil {
+				return kit, err
+			}
+		}
+		if kit.services != nil { // 集群的事只有管理员本人看得到
+			if err := box.OfferOnlyTo(tools.ListServiceAlertsTool, func(person string) bool { return person == deps.accounts.admin.OwnerPerson }); err != nil {
 				return kit, err
 			}
 		}
@@ -509,6 +522,9 @@ func openConnectors(ctx context.Context, settings config.ServerSettings, deps se
 		}
 		if kit.sendsMail { // 只给一部分人的，不在上面那份清单里
 			reserved = append(reserved, tools.MailToolNames...)
+		}
+		if kit.services != nil {
+			reserved = append(reserved, tools.ListServiceAlertsTool)
 		}
 	}
 	public := strings.TrimRight(settings.AppPublicURL, "/")
@@ -594,10 +610,9 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	startBriefings(ctx, kit, &components, shutdown)
 	startLedgerCare(ctx, kit, &components, shutdown)
 	startWatches(ctx, deps.cleanupHold, kit, shutdown)
+	startServiceAlerts(ctx, deps.cleanupHold, kit, shutdown)
 	if deps.conversations != nil { // 等主人确认的操作存进对话库：发版、重启以后还能点
-		if err := components.Conversations.KeepConfirmationsIn(deps.conversations); err != nil {
-			return brain.Components{}, options, brainExtras{}, err
-		}
+		components.Conversations.KeepConfirmationsIn(deps.conversations)
 		shutdown.background("清处理完的确认", func() {
 			heldFor(ctx, deps.cleanupHold, func() { components.Conversations.RunConfirmationCleanup(ctx) })
 		})
@@ -641,12 +656,9 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		kit.mail.ProofreadWith(outgoingmail.AgentProofreader{Agent: *built.mailCheck})
 	}
 	if kit.memory != nil {
-		imports, err := memoryimport.NewService(ctx, memoryimport.Options{Store: kit.memoryImports, Keeper: kit.memory, Background: importBackground(extras.backstory),
+		imports := memoryimport.NewService(ctx, memoryimport.Options{Store: kit.memoryImports, Keeper: kit.memory, Background: importBackground(extras.backstory),
 			Written: kit.household.Profile, Sorter: memoryimport.AgentSorter{Drafter: *built.memoryImport, Comparer: *built.memoryCheck, Logger: logger},
 			OverBudget: func(err error) bool { return errors.Is(err, spending.ErrOverBudget) }, Logger: logger})
-		if err != nil {
-			return brain.Components{}, options, brainExtras{}, err
-		}
 		shutdown.add("搬过来", imports.Close)
 		shutdown.background("清过期的搬过来的草稿", func() { heldFor(ctx, deps.cleanupHold, func() { imports.Run(ctx) }) })
 		extras.memoryImports = imports
@@ -654,6 +666,7 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	if err := startPurge(ctx, settings, deps, kit, components.Conversations, extras.backstory, logger, shutdown); err != nil {
 		return brain.Components{}, options, brainExtras{}, err
 	}
+	startBackupCleanup(ctx, settings, deps.cleanupHold, logger, shutdown)
 	if settings.WakeArbitration > 0 { // 多台终端同时听到唤醒词：只让最合适的那台回答
 		components.WakeArbiter = brain.NewWakeArbiter(settings.WakeArbitration)
 	}
@@ -695,7 +708,10 @@ func serve(ctx context.Context, settings config.ServerSettings, components brain
 	entry entrypoints, logger *slog.Logger) error {
 	newSession := func(terminal brainserver.Terminal) brainserver.Session {
 		parts := components
-		parts.Residents = residentsOf(terminal) // 别的账号的终端只认它的本人
+		parts.Residents = residentsOf(terminal)         // 别的账号的终端只认它的本人
+		if store := deps.accounts.store; store != nil { // 注销了的人：声音不再认得，彻底删的时候才删声纹（撤销了接着认）
+			parts.Residents.Forgotten = func(speaker string) bool { return store.OwnerForgotten(ctx, speaker) }
+		}
 		if terminal.Identity != nil {
 			parts.TerminalID = terminal.Identity.TerminalID
 		}
@@ -730,6 +746,14 @@ func serve(ctx context.Context, settings config.ServerSettings, components brain
 			return err
 		}
 		endpoints, public = append(endpoints, graceful.Endpoint{Listener: publicListener, Handler: publicHandler}), publicListener.Addr().String()
+	}
+	if entry.notify != nil { // 集群内的通知入口：单独一个地址，别的入口上没有它
+		notifyListener, err := net.Listen("tcp", settings.NotifyListen)
+		if err != nil {
+			return err
+		}
+		endpoints = append(endpoints, graceful.Endpoint{Listener: notifyListener, Handler: entry.notify})
+		logger.Info("集群内的通知入口（只给集群里连，⛔ 不接公网的网关、隧道）", "listen", notifyListener.Addr().String())
 	}
 	logger.Info("haro-server 启动", "version", buildinfo.Version, "listen", listener.Addr().String(), "public", public,
 		"model", activeModel(settings), "tts", settings.TTS, "personas", len(options.Personas), "terminal_max_online", settings.TerminalMaxOnline)

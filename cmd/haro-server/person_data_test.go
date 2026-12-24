@@ -2,17 +2,22 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/config"
+	"github.com/bukahou/haro/internal/conversationstore"
 	"github.com/bukahou/haro/internal/realtimeproto"
 )
 
@@ -22,7 +27,7 @@ func TestPersonDataCoverage(t *testing.T) {
 	registered := map[string]string{ // 包 → 登记用的常量
 		"notes": "dataMemory", "reminders": "dataReminders", "calendar": "dataCalendar", "todos": "dataTodos", "research": "dataResearch",
 		"conversationstore": "dataConversations", "expenses": "dataExpenses", "connectors": "dataConnectors",
-		"briefing": "dataBriefings", "watches": "dataWatches", "ledgercare": "dataLedgerCare", "outgoingmail": "dataMail",
+		"briefing": "dataBriefings", "watches": "dataWatches", "ledgercare": "dataLedgerCare", "outgoingmail": "dataMail", "servicealerts": "dataServiceAlerts",
 	}
 	kept := map[string]string{
 		"accounts": "账号库自己：资料、家、终端、令牌随账号删（外键）",
@@ -49,7 +54,7 @@ func TestPersonDataCoverage(t *testing.T) {
 		t.Fatalf("没认出对话库的 person 列：%v", found)
 	}
 	var wiring strings.Builder
-	for _, source := range []string{"assembly.go", "app_api.go", "briefings.go", "watches.go", "ledgercare.go", "mail.go"} {
+	for _, source := range []string{"assembly.go", "app_api.go", "briefings.go", "watches.go", "ledgercare.go", "mail.go", "services.go"} {
 		data, err := os.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)
@@ -126,5 +131,52 @@ func TestVoiceprintEraser(t *testing.T) {
 	}
 	if len(deleted) != 1 || deleted[0] != "account-a1" {
 		t.Errorf("删了：%v", deleted)
+	}
+}
+
+// 彻底删账号时文件在记录前面删：有一个删不掉（或者半路停了），记录都还在、照实报错，下次接着删；都删掉了记录才没。别人的不动。
+func TestFilesAreErasedBeforeTheirRecords(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	store, err := conversationstore.OpenSQLite(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	images, err := attachments.OpenFiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stuck, other = "11111111111111111111111111111111", "22222222222222222222222222222222"
+	for id, person := range map[string]string{stuck: "account:a", other: "account:b"} {
+		if err := errors.Join(images.Write(id, []byte("x")), store.AddAttachment(ctx, conversationstore.Attachment{ID: id, Person: person, CreatedAt: time.Now()})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored, err := images.List()
+	if err != nil || len(stored) != 2 {
+		t.Fatal(stored, err)
+	}
+	path := filepath.Join(dir, stuck+".jpg") // 换成一个删不掉的（不是空的目录）
+	if err := errors.Join(os.Remove(path), os.MkdirAll(filepath.Join(path, "x"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	eraser := conversationEraser{store: store, images: images}
+	if err := eraser.ErasePerson(ctx, "account:a"); err == nil {
+		t.Error("删不掉要报错")
+	}
+	if ids, err := store.EverySentFile(ctx, "account:a"); err != nil || len(ids) != 1 {
+		t.Errorf("记录还在，下次接着删：%v %v", ids, err)
+	}
+	if err := os.RemoveAll(filepath.Join(path, "x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := eraser.ErasePerson(ctx, "account:a"); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := store.AttachmentIDs(ctx); err != nil || !slices.Equal(left, []string{other}) {
+		t.Errorf("只剩别人的：%v %v", left, err)
+	}
+	if _, err := images.Read(other); err != nil {
+		t.Errorf("别人的文件还在：%v", err)
 	}
 }

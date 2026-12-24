@@ -244,6 +244,14 @@ func TestOldBackupsArePruned(t *testing.T) {
 			t.Errorf("应清掉：%s", backup)
 		}
 	}
+	path = filepath.Join(t.TempDir(), "y.db")
+	only := save("schema", 1, 400*day)
+	if err := pruneBackups(path, "schema", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(only); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("过期了的，唯一的一份也清：%v", err)
+	}
 }
 
 // 系统时间比上次写库晚很多天（多半是时间不对）：打开时不清备份；时间正常时照清。
@@ -255,11 +263,13 @@ func TestBackupsAreKeptWhenClockLooksWrong(t *testing.T) {
 	}{"刚写过": {time.Now(), false}, "很多天没写过": {old, true}} {
 		t.Run(name, func(t *testing.T) {
 			path := filled(t)
-			backup := backupPath(path, "schema", 1)
-			if err := os.WriteFile(backup, nil, 0o600); err != nil {
-				t.Fatal(err)
+			backup, newer := backupPath(path, "schema", 1), backupPath(path, "schema", 2)
+			for _, file := range []string{backup, newer} {
+				if err := os.WriteFile(file, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
-			for file, at := range map[string]time.Time{backup: old, path: c.lastWrite} {
+			for file, at := range map[string]time.Time{backup: old, newer: old.Add(time.Hour), path: c.lastWrite} {
 				if err := os.Chtimes(file, at, at); err != nil {
 					t.Fatal(err)
 				}
@@ -270,4 +280,53 @@ func TestBackupsAreKeptWhenClockLooksWrong(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 每天那一次：只清自己存的、满期限的，最近的一份也清。
+func TestExpiredBackupsArePruned(t *testing.T) {
+	now := time.Now()
+	const day = 24 * time.Hour
+	for name, c := range map[string]struct {
+		files map[string]time.Duration // 库名后面的 → 多久以前存的
+		drop  []string
+	}{
+		"唯一的一份":   {files: map[string]time.Duration{".before-schema-v1": 31 * day}, drop: []string{".before-schema-v1"}},
+		"有新的了":    {files: map[string]time.Duration{".before-schema-v1": 31 * day, ".before-schema-v2": 2 * day}, drop: []string{".before-schema-v1"}},
+		"都过期了":    {files: map[string]time.Duration{".before-schema-v1": 60 * day, ".before-calendar-v3": 40 * day, ".before-todos-v1": 50 * day}, drop: []string{".before-schema-v1", ".before-calendar-v3", ".before-todos-v1"}},
+		"差一点":     {files: map[string]time.Duration{".before-schema-v1": MaxBackupAge - time.Minute, ".before-schema-v2": day}},
+		"还原时改过名的": {files: map[string]time.Duration{".before-schema-v1.kept-20261101-120000": 40 * day, ".before-schema-v1": day}, drop: []string{".before-schema-v1.kept-20261101-120000"}},
+		"存到一半的":   {files: map[string]time.Duration{".before-schema-v1.unfinished": 40 * day, ".before-schema-v2.unfinished": day}, drop: []string{".before-schema-v1.unfinished"}},
+		"不认得的": {files: map[string]time.Duration{".before-schema-v2": day, ".before-schema-v1.bak": 90 * day, ".before-搬家": 90 * day, ".before-schema-v1.kept-我的": 90 * day,
+			".replaced-20260101-000000": 90 * day, "-wal": 90 * day, "": 90 * day}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "x.db")
+			for suffix, age := range c.files {
+				if err := errors.Join(os.WriteFile(path+suffix, nil, 0o600), os.Chtimes(path+suffix, now.Add(-age), now.Add(-age))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if removed, err := PruneExpired(path, now); err != nil || removed != len(c.drop) {
+				t.Errorf("清了 %d 份：%v", removed, err)
+			}
+			for suffix := range c.files {
+				if _, err := os.Stat(path + suffix); (err == nil) == slices.Contains(c.drop, suffix) {
+					t.Errorf("%q：%v", suffix, err)
+				}
+			}
+		})
+	}
+}
+
+// 旧的备份清不掉（目录动不了）：库照样打得开。
+func TestOpenSurvivesStuckBackups(t *testing.T) {
+	path := filled(t)
+	old := time.Now().Add(-MaxBackupAge - time.Hour)
+	for _, version := range []int64{1, 2} { // 清不掉：是个有东西的目录
+		stuck := backupPath(path, "schema", version)
+		if err := errors.Join(os.MkdirAll(filepath.Join(stuck, "x"), 0o700), os.Chtimes(stuck, old, old)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	openAt(t, path, testMigrations, Options{}).Close()
 }

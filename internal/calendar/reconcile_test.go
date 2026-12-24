@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -231,5 +232,28 @@ func TestAdoptFinishesHalfDoneReminder(t *testing.T) {
 	}
 	if hung := f.hung(t, event.ID); len(hung) != 1 || hung[0].ID != reminder.ID {
 		t.Errorf("提醒应挂在原来建的那条日程上：%+v", hung)
+	}
+}
+
+// 有一条收编不了：别的照样收编，这一条到点照样响。
+func TestAdoptSkipsTheOneThatFails(t *testing.T) {
+	f := newFixtureAt(t, time.UTC, filepath.Join(t.TempDir(), "notes.db"))
+	for _, text := range []string{"收编不了", "喝水"} {
+		if _, err := f.scheduler.Set(t.Context(), "主人", reminders.Request{Text: text, At: f.now.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.calendar.store.db.Exec(`CREATE TRIGGER full BEFORE INSERT ON events WHEN new.title = '收编不了' BEGIN SELECT RAISE(FAIL, '盘满了'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.calendar.Adopt(t.Context()); err == nil {
+		t.Error("没收编成的要报出来")
+	}
+	occurrences, err := f.calendar.Occurrences(t.Context(), "主人", f.now, f.now.Add(2*time.Hour))
+	if err != nil || len(occurrences) != 1 || occurrences[0].Event.Title != "喝水" {
+		t.Errorf("%+v %v", occurrences, err)
+	}
+	if listing, err := f.scheduler.List(t.Context(), "主人", false); err != nil || len(listing.Active) != 2 {
+		t.Errorf("两条都还会响：%+v %v", listing, err)
 	}
 }

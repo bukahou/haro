@@ -175,10 +175,11 @@ func (s *Service) PlanAt(person string, kind Kind, asked Route, at time.Time) Pl
 	return plan
 }
 
-// routeFor 是这一件现在走哪条路：只能跟本人说的（brain.Announcement.OwnerOnly）家里最多响一声，单独说过「说出来」的也一样。
+// routeFor 是这一件现在走哪条路：只能跟本人说的（brain.Announcement.OwnerOnly）家里最多响一声，单独说过「说出来」的也一样；
+// 例外是 kindRule.saidThoughOwnerOnly 的。
 func (s *Service) routeFor(a brain.Announcement, asked Route) Route {
 	route := s.PlanAt(a.Person, Kind(a.Outreach.Kind), asked, s.opts.Now()).Route
-	if route == RouteSpeak && a.OwnerOnly {
+	if rule, _ := ruleOf(Kind(a.Outreach.Kind)); route == RouteSpeak && a.OwnerOnly && !rule.saidThoughOwnerOnly {
 		return RouteChime
 	}
 	return route

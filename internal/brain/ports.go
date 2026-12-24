@@ -361,6 +361,8 @@ type ToolSpec struct {
 	ConfirmInApp bool
 	ReadOnly     bool           // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
 	Outside      OutsideContent // 结果会不会带回别人写的内容
+	// OwnerOnly：只给本人的工具（Toolbox.OfferOnlyTo）：之后没认出是本人的那几轮里，模型看不到它交回的结果（ChatMessage.OwnerOnly）
+	OwnerOnly bool
 	// MayRequireConfirmation：有时要先问主人（能找回的删除、取消）：要不要问由工具在动手之前判断（AllowRemoval），要问时交回
 	// *ConfirmationNeeded。和 RequiresConfirmation（每次都问，工具不用自己说）只会有一个
 	MayRequireConfirmation bool

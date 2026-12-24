@@ -234,7 +234,7 @@ func TestOutreachValuesMatchTheContract(t *testing.T) {
 	sections := spec.Components.Schemas["BriefingSection"].Value.Properties["kind"].Value
 	for name, c := range map[string][2]string{
 		"answer":  {mustJSON(spec.Components.Schemas["OutreachAnswer"].Value.Extensions["x-extensible-enum"]), mustJSON(outreachAnswers)},
-		"kind":    {mustJSON(spec.Components.Schemas["OutreachKind"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Kinds())},
+		"kind":    {mustJSON(spec.Components.Schemas["OutreachKind"].Value.Extensions["x-extensible-enum"]), mustJSON(append(outreach.Kinds(), outreach.KindExport))}, // 导出总是只放 App，设置里没有
 		"route":   {mustJSON(spec.Components.Schemas["OutreachRoute"].Value.Extensions["x-extensible-enum"]), mustJSON(outreach.Routes)},
 		"section": {mustJSON(sections.Extensions["x-extensible-enum"]), mustJSON(briefing.SectionKinds)},
 		"screen":  {mustJSON(screens.Extensions["x-extensible-enum"]), mustJSON(outreach.Screens)},
@@ -539,7 +539,7 @@ func TestGetBriefing(t *testing.T) {
 	}
 	status, body := get("morning")
 	const want = `{"current":true,"date":"2026-12-23","edition":"morning","empty_note":null,"outreach_id":"briefing-2026-12-23-morning","refresh_after_seconds":null,"sections":[` +
-		`{"kind":"schedule","label":"今天的安排","lines":[{"target":{"briefing_edition":null,"event_id":"ev1","expense_category":null,"expense_month":null,"occurrence_start":"2026-12-23T01:00:00Z","research_task_id":null,"screen":"calendar_event","todo_id":null,"watch_id":null},"text":"10:00 看牙医"}],"more_note":"还有 2 件"},` +
+		`{"kind":"schedule","label":"今天的安排","lines":[{"target":{"briefing_edition":null,"event_id":"ev1","expense_category":null,"expense_month":null,"occurrence_start":"2026-12-23T01:00:00Z","research_task_id":null,"screen":"calendar_event","service_alert_id":null,"todo_id":null,"watch_id":null},"text":"10:00 看牙医"}],"more_note":"还有 2 件"},` +
 		`{"kind":"weather","label":"天气","lines":[{"target":null,"text":"要带伞，降水概率 70%"}],"more_note":null}],"state_note":null,"title":"早上的简报"}`
 	if got := mustJSON(body); status != 200 || got != want {
 		t.Errorf("%d\n%s\n应是\n%s", status, got, want)

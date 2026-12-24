@@ -34,6 +34,7 @@ type Settings struct {
 	mu      sync.RWMutex
 	saved   map[string]accounts.OutreachSettings
 	changed []func()
+	offered map[Kind]func(accountID string) bool // 只有一部分账号有的几类（kindRule.offeredTo）给谁
 }
 
 var _ quiethours.Book = (*Settings)(nil)
@@ -61,6 +62,25 @@ func (s *Settings) OnChange(changed func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.changed = append(s.changed, changed)
+}
+
+// OfferTo 定只有一部分账号有的一类（例如集群里的服务）给哪些账号：别的账号的设置里没有它，也改不了。组装时调用。
+func (s *Settings) OfferTo(kind Kind, to func(accountID string) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.offered == nil {
+		s.offered = map[Kind]func(string) bool{}
+	}
+	s.offered[kind] = to
+}
+
+// offers 判断这个账号有没有这一类。调用方持有 s.mu（读也行）。
+func (s *Settings) offers(accountID string, kind Kind) bool {
+	if rule, _ := ruleOf(kind); !rule.offeredTo {
+		return true
+	}
+	to := s.offered[kind]
+	return to != nil && to(accountID)
 }
 
 func (s *Settings) of(accountID string) accounts.OutreachSettings {
@@ -144,15 +164,20 @@ const (
 )
 
 // ViewOf 是一个账号现在的设置。
-func (s *Settings) ViewOf(accountID string) View { return s.viewOf(s.of(accountID)) }
+func (s *Settings) ViewOf(accountID string) View { return s.viewOf(accountID, s.of(accountID)) }
 
-func (s *Settings) viewOf(settings accounts.OutreachSettings) View {
+func (s *Settings) viewOf(accountID string, settings accounts.OutreachSettings) View {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	hours := s.hours(settings)
 	view := View{Quiet: QuietView{Enabled: hours.Start != hours.End, Start: hours.Start, End: hours.End, IsDefault: settings.Quiet == nil}}
 	if !view.Quiet.Enabled {
 		view.Quiet.Start, view.Quiet.End = s.reopening(settings)
 	}
 	for _, rule := range kindRules {
+		if !s.offers(accountID, rule.kind) {
+			continue
+		}
 		chosen := Route(settings.Routes[string(rule.kind)])
 		kind := KindView{Kind: rule.kind, Route: chosen, Default: rule.fallback, RingsAtNight: rule.ringsAtNight}
 		if !slices.Contains(Routes, chosen) {
@@ -223,7 +248,7 @@ func (s *Settings) ChangeOf(ctx context.Context, accountID string, change Change
 	}
 	s.mu.Lock()
 	settings := cloned(s.saved[accountID])
-	err := s.apply(&settings, change)
+	err := s.apply(accountID, &settings, change)
 	if err == nil {
 		settings, err = s.store.ReplaceOutreachSettings(ctx, accountID, settings) // 在锁里存：两处同时改时后一处接着前一处的
 	}
@@ -247,8 +272,8 @@ func cloned(settings accounts.OutreachSettings) accounts.OutreachSettings {
 	return settings
 }
 
-// apply 把要改的几项写进 settings（cloned 的一份）。
-func (s *Settings) apply(settings *accounts.OutreachSettings, change Change) error {
+// apply 把要改的几项写进 settings（cloned 的一份）。调用方持有 s.mu（读也行）。
+func (s *Settings) apply(accountID string, settings *accounts.OutreachSettings, change Change) error {
 	if quiet := change.Quiet; quiet != nil && quiet.UseDefault {
 		settings.Quiet = nil
 	} else if quiet != nil {
@@ -269,7 +294,7 @@ func (s *Settings) apply(settings *accounts.OutreachSettings, change Change) err
 		settings.Quiet = &next
 	}
 	for kind, route := range change.Routes {
-		if _, known := ruleOf(kind); !known {
+		if _, known := ruleOf(kind); !known || !s.offers(accountID, kind) {
 			return fmt.Errorf("%w：%s", ErrUnknownKind, kind)
 		}
 		if route == "" {
@@ -308,11 +333,14 @@ func (s *Settings) PreviewFor(person string, change Change) (before, after View,
 		return before, after, ErrNoAccounts
 	}
 	settings := cloned(s.of(accountID))
-	before = s.viewOf(settings)
-	if err := s.apply(&settings, change); err != nil {
+	before = s.viewOf(accountID, settings)
+	s.mu.RLock()
+	err = s.apply(accountID, &settings, change)
+	s.mu.RUnlock()
+	if err != nil {
 		return before, after, err
 	}
-	return before, s.viewOf(settings), nil
+	return before, s.viewOf(accountID, settings), nil
 }
 
 // ViewFor 是这个人看到的（对话里问）：他所在账号的设置。owner 是不是账号本人（只有本人能改）。

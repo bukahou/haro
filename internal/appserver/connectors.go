@@ -29,6 +29,7 @@ const (
 type Connectors interface {
 	List(ctx context.Context, person string) ([]connectors.Connector, error)
 	Presets(ctx context.Context, person string) ([]connectors.PresetState, error)
+	Unrevoked(ctx context.Context, person string) ([]connectors.Connector, error)
 	NeedsSendAccess(connector connectors.Connector) bool
 	Add(ctx context.Context, person string, input connectors.AddInput) (connectors.Connector, string, error)
 	Authorize(ctx context.Context, person, id string, client connectors.Client) (string, error)

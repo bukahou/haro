@@ -59,7 +59,7 @@ func buildTestTooling(t *testing.T, adjust func(*config.ServerSettings), logger 
 		LLMProvider: config.LLMCloud, CloudLLMAPI: config.CloudAPIOpenAI, CloudLLMURL: "http://127.0.0.1:9/v1", CloudLLMModel: "base-model",
 		HardLLMModel: "hard-model",
 		ConnectorKey: "MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=", ConnectorsDB: filepath.Join(dir, "connectors.db"), AppPublicURL: "https://api.example.com",
-		ConnectorGmailClientID: "id", ConnectorGmailClientSecret: "secret", ConnectorGmailSend: true}
+		ConnectorGmailClientID: "id", ConnectorGmailClientSecret: "secret", ConnectorGmailSend: true, NotifyListen: "127.0.0.1:0"}
 	if adjust != nil {
 		adjust(&settings)
 	}

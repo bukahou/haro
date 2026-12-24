@@ -26,10 +26,7 @@ func openMail(ctx context.Context, settings config.ServerSettings, kit *tooling,
 	if err := kit.closeIfUnreadable(appapi.UnavailableFeatureConnectors, err, logger); err != nil || store == nil {
 		return err
 	}
-	kit.mail, err = outgoingmail.NewService(ctx, store, outgoingmail.Options{Mailer: gmailSender(kit), AskedTTL: settings.ConfirmationTimeout, Location: time.Local, Logger: logger})
-	if err != nil {
-		return errors.Join(err, store.Close())
-	}
+	kit.mail = outgoingmail.NewService(ctx, store, outgoingmail.Options{Mailer: gmailSender(kit), AskedTTL: settings.ConfirmationTimeout, Location: time.Local, Logger: logger})
 	kit.personData = append(kit.personData, accounts.NamedData{Name: dataMail, Data: kit.mail})
 	if kit.sendsMail = settings.SendsMail(); !kit.sendsMail {
 		return nil

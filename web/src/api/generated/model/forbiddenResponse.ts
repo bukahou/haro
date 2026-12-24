@@ -20,11 +20,14 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.39.0
+ * OpenAPI spec version: 0.40.0
  */
 import type { Problem } from './problem';
 
 /**
- * 没有权限（例如不是管理员）
+ * 现在不能用，`code` 区分：forbidden = 没有权限（例如不是管理员）；account_closing = 这个账号正在注销（0.40.0）。
+ *
+ * 正在注销的账号登录得进来（startLogin、finishLogin、refreshTokens 照常），但是要登录的接口只有 getAccountClosing、undoAccountClosing 能用（契约里标着 `x-allowed-while-closing`），
+ * 别的都回这个 403 account_closing：去注销那一页，⛔ 不当成令牌失效去刷新、退出登录。不用登录的（getClientConfig、getPrivacyPolicy、logout……）不受影响。
  */
 export type ForbiddenResponse = Problem;

@@ -219,3 +219,31 @@ func (p problemReply) VisitSendMailResponse(w http.ResponseWriter) error        
 func (p problemReply) VisitRetryMailResponse(w http.ResponseWriter) error          { return p.write(w) }
 func (p problemReply) VisitDiscardMailResponse(w http.ResponseWriter) error        { return p.write(w) }
 func (p problemReply) VisitDeleteMailResponse(w http.ResponseWriter) error         { return p.write(w) }
+
+func (p problemReply) VisitGetDataExportResponse(w http.ResponseWriter) error { return p.write(w) }
+
+func (p problemReply) VisitStartDataExportResponse(w http.ResponseWriter) error { return p.write(w) }
+
+func (p problemReply) VisitDiscardDataExportResponse(w http.ResponseWriter) error { return p.write(w) }
+
+func (p problemReply) VisitGetAccountClosingResponse(w http.ResponseWriter) error { return p.write(w) }
+
+func (p problemReply) VisitCloseAccountResponse(w http.ResponseWriter) error { return p.write(w) }
+
+func (p problemReply) VisitUndoAccountClosingResponse(w http.ResponseWriter) error { return p.write(w) }
+
+func (p problemReply) VisitListNotifyingServicesResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+
+func (p problemReply) VisitCreateNotifyingServiceResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+
+func (p problemReply) VisitRevokeNotifyingServiceResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+
+func (p problemReply) VisitListServiceAlertsResponse(w http.ResponseWriter) error { return p.write(w) }
+
+func (p problemReply) VisitGetServiceAlertResponse(w http.ResponseWriter) error { return p.write(w) }

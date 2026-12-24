@@ -11,12 +11,16 @@ export interface Tokens {
   refreshToken: string;
 }
 
+export type SessionEnd = "expired" | "closed";
+
 interface SessionState {
   tokens: Tokens | null;
   loginId: string | null; // 每次登录一个新的：别的标签页据此看出是换了一次登录，还是同一次登录刷新了令牌
   signIn: (tokens: Tokens) => void;
   renew: (tokens: Tokens) => void; // 同一次登录换了新令牌
-  signOut: () => void;
+  // 没登录是因为什么：expired 令牌不能用了（很久没用、在别处全部退出了），closed 刚注销了账号；null 是自己登出、还没登录过。登录页照它说明
+  ended: SessionEnd | null;
+  signOut: (ended?: SessionEnd) => void;
 }
 
 export const useSession = create<SessionState>()(
@@ -24,9 +28,10 @@ export const useSession = create<SessionState>()(
     (set) => ({
       tokens: null,
       loginId: null,
-      signIn: (tokens) => set({ tokens, loginId: crypto.randomUUID() }),
+      ended: null,
+      signIn: (tokens) => set({ tokens, loginId: crypto.randomUUID(), ended: null }),
       renew: (tokens) => set({ tokens }),
-      signOut: () => set({ tokens: null, loginId: null }),
+      signOut: (ended) => set({ tokens: null, loginId: null, ended: ended ?? null }),
     }),
     { name: "haro-session", storage: createJSONStorage(() => localStorage) },
   ),

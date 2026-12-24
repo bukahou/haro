@@ -9,6 +9,7 @@ import axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from "
 
 import { rereadSession, useSession, type Login, type Tokens } from "@/auth/session";
 
+import { leaveIfClosing } from "./closing";
 import { apiBaseURL } from "./config";
 
 const requestMillis = 30_000;
@@ -66,7 +67,7 @@ export async function refreshTokens(used: Login): Promise<Tokens | null> {
       return tokens;
     } catch (error) {
       if (error instanceof AxiosError && error.response?.status === 401) {
-        useSession.getState().signOut(); // 刷新令牌也不认了：重新登录
+        useSession.getState().signOut("expired"); // 刷新令牌也不认了：重新登录
       }
       return null;
     }
@@ -85,6 +86,7 @@ async function readProblem(error: unknown): Promise<unknown> {
       // 断在半路的：没有说明可给
     }
   }
+  leaveIfClosing(error);
   return error;
 }
 

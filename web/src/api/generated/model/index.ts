@@ -20,11 +20,13 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.39.0
+ * OpenAPI spec version: 0.40.0
  */
 
 export * from './aboutItem';
 export * from './acceptLanguageParameter';
+export * from './accountCloseConfirm';
+export * from './accountClosing';
 export * from './accountStatus';
 export * from './accountSummary';
 export * from './accountUpdate';
@@ -96,6 +98,9 @@ export * from './conversationKind';
 export * from './conversationUpdate';
 export * from './country';
 export * from './createdInvite';
+export * from './createdNotifyingService';
+export * from './dataExport';
+export * from './dataExportPage';
 export * from './decideConfirmationParams';
 export * from './deletedConversation';
 export * from './deletedConversations';
@@ -162,6 +167,8 @@ export * from './listOccurrencesParams';
 export * from './listOutreachParams';
 export * from './listPhoneAlertsParams';
 export * from './listResearchTasksParams';
+export * from './listServiceAlertsParams';
+export * from './listServiceAlertsState';
 export * from './listTodosParams';
 export * from './listTodosState';
 export * from './listTurnsParams';
@@ -214,8 +221,12 @@ export * from './monthParameter';
 export * from './monthSpending';
 export * from './note';
 export * from './noteList';
+export * from './noteSection';
 export * from './noteUpdate';
 export * from './notFoundResponse';
+export * from './notifyingService';
+export * from './notifyingServiceInput';
+export * from './notifyingServices';
 export * from './occurrence';
 export * from './occurrenceStartParameter';
 export * from './oidcError';
@@ -304,6 +315,10 @@ export * from './searchPlacesParams';
 export * from './searchTurnsParams';
 export * from './sendMessageParams';
 export * from './sentFile';
+export * from './serviceAlert';
+export * from './serviceAlertPage';
+export * from './serviceAlertSeverity';
+export * from './serviceAlertState';
 export * from './sourcesKind';
 export * from './spending';
 export * from './spendingStatus';

@@ -39,9 +39,7 @@ func newAttacked(t *testing.T) *attacked {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	a.book = brain.NewConversationBook(store, brain.Options{}, a.logger)
-	if err := a.book.KeepConfirmationsIn(store); err != nil {
-		t.Fatal(err)
-	}
+	a.book.KeepConfirmationsIn(store)
 	for _, name := range slices.Concat(slices.Sorted(maps.Keys(removalCases)), slices.Sorted(maps.Keys(askedChangeCases))) {
 		create := removalCases[name]
 		if create == nil {

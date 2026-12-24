@@ -11,6 +11,7 @@ package spending
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -103,8 +104,13 @@ type Ledger interface {
 	// RaiseCap 记下一次主人确认的临时提高上限；CapRaised 合计 since 之后提高了多少（按币种分开）。
 	RaiseCap(ctx context.Context, raise CapRaise) error
 	CapRaised(ctx context.Context, since time.Time) (money.Sum, error)
+	// ForgetAccount 把一个账号的花费改记到 ClosedAccount 名下（彻底删账号时）：金额都留着，每天、每月的总额不变，只是说不出是谁花的
+	ForgetAccount(ctx context.Context, account string) error
 	Close() error
 }
+
+// ClosedAccount 是彻底删掉的账号花过的钱记在谁名下（账号编号是十六进制的随机数，不会和它一样）。
+const ClosedAccount = "closed"
 
 // CapRaise 是主人口头确认的一次临时提高上限。
 type CapRaise struct {
@@ -212,6 +218,14 @@ func (l *sqliteLedger) total(ctx context.Context, since time.Time, where string,
 }
 
 // CheckWritable 开一个写事务（拿到写锁）再回滚：磁盘只读、库文件被锁住时会出错，数据不变。
+func (l *sqliteLedger) ForgetAccount(ctx context.Context, account string) error {
+	if account == "" {
+		return errors.New("管理员的花费不能改记到别处")
+	}
+	_, err := l.db.ExecContext(ctx, `UPDATE charges SET account = ? WHERE account = ?`, ClosedAccount, account)
+	return err
+}
+
 func (l *sqliteLedger) CheckWritable(ctx context.Context) error {
 	conn, err := l.db.Conn(ctx)
 	if err != nil {

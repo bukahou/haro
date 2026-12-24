@@ -16,9 +16,11 @@ import (
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/connectors"
+	"github.com/bukahou/haro/internal/dataexport"
 	"github.com/bukahou/haro/internal/expenses"
 	"github.com/bukahou/haro/internal/memoryimport"
 	"github.com/bukahou/haro/internal/outgoingmail"
+	"github.com/bukahou/haro/internal/servicealerts"
 	"github.com/bukahou/haro/internal/sqliteschema"
 	"github.com/bukahou/haro/internal/watches"
 )
@@ -34,6 +36,7 @@ const (
 	privacyConnectors   = "connectors"    // 每个常用服务一段：申请哪些权限
 	privacyThirdParties = "third_parties" // 每个收到数据的外部服务一段
 	privacyContact      = "contact"       // 联系方式
+	privacyServices     = "services"      // 集群里的服务找管理员：开着入口才有这一节
 )
 
 // 收到数据的外部服务的用途（PrivacyRecipient.Kind）：privacy.json 的 recipients 里每种一段说明。
@@ -66,8 +69,10 @@ type PrivacyFacts struct {
 	// PurgesTodos：删掉的要办的事也留 KeepRemoved 再彻底删；false = 只是收起来
 	PurgesTodos bool
 	// SendsMail：开着替主人发邮件（接入谷歌邮箱时多申请发信）
-	SendsMail  bool
-	Recipients []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
+	SendsMail bool
+	// HearsServices：开着集群内的通知入口
+	HearsServices bool
+	Recipients    []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
 }
 
 // PrivacyRecipient 是一个收到数据的外部服务。
@@ -125,7 +130,7 @@ func loadPrivacy(appTexts *texts) (*privacyPolicy, error) {
 		return nil, fmt.Errorf("隐私政策：缺默认语言 %s", appTexts.Default)
 	}
 	keys := sectionKeys(reference.Sections)
-	for _, required := range []string{privacyConnectors, privacyThirdParties, privacyContact} {
+	for _, required := range []string{privacyConnectors, privacyThirdParties, privacyContact, privacyServices} {
 		if !slices.Contains(keys, required) {
 			return nil, fmt.Errorf("隐私政策：缺 %s 这一节", required)
 		}
@@ -176,6 +181,7 @@ func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *te
 	values := map[string]string{
 		"receipt_keep_days":   strconv.Itoa(int(expenses.ReceiptRetention / (24 * time.Hour))),
 		"deletion_grace_days": strconv.Itoa(int(accounts.DeletionGrace / (24 * time.Hour))),
+		"export_keep_hours":   strconv.Itoa(int(dataexport.KeepFor / time.Hour)),
 		"expense_keep_days":   daysText(facts.KeepDeletedExpenses),
 		"removed_keep_days":   daysText(facts.KeepRemoved),
 		"removed_todos":       todos,
@@ -184,10 +190,16 @@ func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *te
 		"confirmation_days":   daysText(brain.KeepConfirmationContent),
 		"watch_stopped_days":  daysText(watches.KeepStopped),
 		"watch_deleted_days":  daysText(watches.KeepDeleted),
+
+		"service_recovered_days": daysText(servicealerts.KeepRecovered),
+		"service_silent_days":    daysText(servicealerts.KeepSilent),
 	}
 	out := appapi.PrivacyPolicy{Language: language, AvailableLanguages: p.languages, UpdatedOn: openapi_types.Date{Time: p.updated},
 		UpdatedLabel: text.UpdatedLabel, Title: text.Title, Intro: text.Intro, Sections: make([]appapi.PrivacySection, 0, len(text.Sections))}
 	for _, section := range text.Sections {
+		if section.Key == privacyServices && !facts.HearsServices {
+			continue
+		}
 		paragraphs := make([]string, 0, len(section.Paragraphs)+len(facts.Recipients)+len(connectors.Presets))
 		for _, paragraph := range section.Paragraphs {
 			paragraphs = append(paragraphs, fill(paragraph, values))

@@ -43,8 +43,9 @@ const (
 	ErrorCodeHardBudgetReached       ErrorCode = "hard_budget_reached"
 	ErrorCodeMonthlyBudgetReached    ErrorCode = "monthly_budget_reached"
 	ErrorCodeHardUnavailable         ErrorCode = "hard_unavailable"
+	ErrorCodeAccountClosing          ErrorCode = "account_closing"
 	ErrorCodeInternal                ErrorCode = "internal"
 )
 
 // ErrorCodes 是全部（顺序和契约一样）：发出去的都要在里面。
-var ErrorCodes = []ErrorCode{ErrorCodeUnauthorized, ErrorCodeTokenExpired, ErrorCodeInvalidToken, ErrorCodeForbidden, ErrorCodeNotFound, ErrorCodeValidationFailed, ErrorCodeConflict, ErrorCodeRateLimited, ErrorCodePendingApproval, ErrorCodeAccountDisabled, ErrorCodePairingCodeInvalid, ErrorCodePairingCodeExpired, ErrorCodePairingAttemptsExceeded, ErrorCodeUpgradeRequired, ErrorCodeNotImplemented, ErrorCodeFeatureUnavailable, ErrorCodeGenerationFailed, ErrorCodeConnectorUnsupported, ErrorCodeConnectorUnreachable, ErrorCodeHardBudgetReached, ErrorCodeMonthlyBudgetReached, ErrorCodeHardUnavailable, ErrorCodeInternal}
+var ErrorCodes = []ErrorCode{ErrorCodeUnauthorized, ErrorCodeTokenExpired, ErrorCodeInvalidToken, ErrorCodeForbidden, ErrorCodeNotFound, ErrorCodeValidationFailed, ErrorCodeConflict, ErrorCodeRateLimited, ErrorCodePendingApproval, ErrorCodeAccountDisabled, ErrorCodePairingCodeInvalid, ErrorCodePairingCodeExpired, ErrorCodePairingAttemptsExceeded, ErrorCodeUpgradeRequired, ErrorCodeNotImplemented, ErrorCodeFeatureUnavailable, ErrorCodeGenerationFailed, ErrorCodeConnectorUnsupported, ErrorCodeConnectorUnreachable, ErrorCodeHardBudgetReached, ErrorCodeMonthlyBudgetReached, ErrorCodeHardUnavailable, ErrorCodeAccountClosing, ErrorCodeInternal}

@@ -1,8 +1,11 @@
 package appserver
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 	"testing"
@@ -45,8 +48,17 @@ func TestReceiptsInConversation(t *testing.T) {
 	f := newChangesFixture(t, false)
 	f.reads(func(*expenses.Draft) {})
 	var ids []string
-	for range 2 {
-		_, _, body := f.raw(t, "POST", "/api/v1/conversations/voice/attachments", "image/png", pngImage(t))
+	images, firstRead := [][]byte{pngImage(t), pngImage(t)}, make(chan struct{})
+	f.receipts.before = func(ctx context.Context, photos []expenses.Photo) { // 两张同时读，一模一样的谁先读完谁入账：让第二张等第一张
+		if imageWidth(t, photos[0].JPEG) == imageWidth(t, images[1]) {
+			select {
+			case <-firstRead:
+			case <-ctx.Done():
+			}
+		}
+	}
+	for _, image := range images {
+		_, _, body := f.raw(t, "POST", "/api/v1/conversations/voice/attachments", "image/png", image)
 		var attachment struct {
 			ID string `json:"attachment_id"`
 		}
@@ -80,6 +92,7 @@ func TestReceiptsInConversation(t *testing.T) {
 	}
 	first := shown[0]["receipt"].(map[string]any)["receipt_id"].(string)
 	f.waitReceipt(t, first)
+	close(firstRead)
 	f.waitReceipt(t, shown[1]["receipt"].(map[string]any)["receipt_id"].(string))
 
 	cards := f.cards(t, "receipt", "?blocks=receipt")
@@ -283,4 +296,13 @@ func TestRefusedPictureSaysWhy(t *testing.T) {
 			}
 		}
 	}
+}
+
+func imageWidth(t *testing.T, data []byte) int {
+	t.Helper()
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Error(err)
+	}
+	return config.Width
 }

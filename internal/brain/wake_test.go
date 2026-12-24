@@ -67,3 +67,18 @@ func (k *talker) owner2(u braintest.Utterance) []realtimeproto.ServerEvent {
 	k.t.Helper()
 	return braintest.Ask(k.t, k.session, k.stream, u)
 }
+
+// 注销了账号的人：声纹还报得出名字，也当成没登记过的声音，不回答、不调模型；别人照常。
+func TestForgottenVoiceIsNotAnswered(t *testing.T) {
+	model := braintest.NewModel(t, braintest.Say("你好。"))
+	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model}, Synthesizer: fakeSynthesizer{}, Residents: brain.Residents{
+		OtherAccount: func(speaker string) bool { return strings.HasPrefix(speaker, "account-") }, Forgotten: func(speaker string) bool { return speaker == "account-gone" }}}, brain.Options{})
+	k.owner2(braintest.Utterance{Text: "在吗", Speaker: "account-gone", SpeakerChecked: true})
+	if asked := len(model.Requests()); asked != 0 {
+		t.Errorf("问了 %d 次模型", asked)
+	}
+	k.owner2(braintest.Utterance{Text: "在吗", Speaker: "account-here", SpeakerChecked: true})
+	if asked := len(model.Requests()); asked != 1 {
+		t.Errorf("别人照常：问了 %d 次模型", asked)
+	}
+}

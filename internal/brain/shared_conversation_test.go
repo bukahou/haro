@@ -237,6 +237,44 @@ func TestTurnsRecordWhereTheyCameFrom(t *testing.T) {
 	}
 }
 
+// ownerOnlyToolbox 有一个只给本人的工具、一个平常的。
+type ownerOnlyToolbox struct{}
+
+func (ownerOnlyToolbox) Specs() []brain.ToolSpec {
+	return []brain.ToolSpec{{Name: "list_alerts", Parameters: []byte(`{}`), ReadOnly: true, OwnerOnly: true}, {Name: "list_events", Parameters: []byte(`{}`), ReadOnly: true}}
+}
+
+func (ownerOnlyToolbox) Call(_ context.Context, call brain.ToolCall) (string, error) {
+	return "结果：" + call.Name, nil
+}
+
+// 只给本人的工具交回的结果：本人之后几轮照样看得到；没认出是本人的那句，调用还在、内容换成一句说明。重启以后（从库里读）也一样。
+func TestResultsOfOwnerOnlyToolsAreHiddenFromOthers(t *testing.T) {
+	store := openTestConversations(t)
+	model := braintest.NewModel(t, braintest.Call("list_alerts", nil), braintest.Call("list_events", nil), braintest.Say("看过了。"), braintest.Say("好。"), braintest.Say("好。"))
+	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model, MaxSteps: 4, RepeatLimit: 3, RepeatWindow: 4}, Tools: ownerOnlyToolbox{}, Synthesizer: oneSecondSynth{}, Conversations: brain.NewConversationBook(store, brain.Options{}, quiet),
+		NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(0, 40) }}, brain.Options{})
+	seen := func(i int) string {
+		var all strings.Builder
+		for _, message := range model.Requests()[i].Messages {
+			all.WriteString(message.Text + "\n")
+		}
+		return all.String()
+	}
+	k.owner("怎么回事")
+	k.owner("接着说")
+	k.owner2(braintest.Utterance{Text: "刚才说的什么", CheckFailed: true})
+	if own := seen(3); !strings.Contains(own, "结果：list_alerts") || !strings.Contains(own, "结果：list_events") {
+		t.Errorf("本人：%s", own)
+	}
+	if other := seen(4); strings.Contains(other, "结果：list_alerts") || !strings.Contains(other, "只给主人本人看") || !strings.Contains(other, "结果：list_events") {
+		t.Errorf("没认出是本人的：%s", other)
+	}
+	if err := braintest.CheckToolPairs(model.Requests()[4].Messages); err != nil {
+		t.Error(err)
+	}
+}
+
 // 只能跟本人说的「找你」：认出是本人的那一轮模型看得到；接着他的对话、声纹却没算出来的那句看不到是什么事。重启以后也一样。
 func TestOwnerOnlyTurnsAreHiddenFromOthers(t *testing.T) {
 	store := openTestConversations(t)

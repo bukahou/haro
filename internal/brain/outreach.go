@@ -100,6 +100,8 @@ func outreachTurn(outreach Outreach, ending TurnEnding, fromOutside bool, note s
 const (
 	ownerOnlyNote = "haro 找过主人一次，是什么事只能跟他本人说。这一句没认出是本人：有人问起来，请本人来问。"
 	ownerOnlySaid = "（有件事要跟主人本人说。）"
+	// ownerOnlyResult 代替只给本人的工具交回的结果
+	ownerOnlyResult = "（查到的只给主人本人看，这一句没认出是本人：没有给你。有人问起来，请本人来问。）"
 )
 
 // withoutOwnerOnly 把历史里只能跟本人说的几条换掉（改的是传进来的这一份）。
@@ -109,6 +111,8 @@ func withoutOwnerOnly(history []ChatMessage) []ChatMessage {
 		case !message.OwnerOnly:
 		case message.Synthetic:
 			history[i] = situationMessage(ownerOnlyNote)
+		case message.Role == RoleTool: // 调用和结果要成对，只换内容
+			history[i] = ChatMessage{Role: RoleTool, ToolName: message.ToolName, ToolCallID: message.ToolCallID, Text: ownerOnlyResult}
 		default:
 			history[i] = ChatMessage{Role: message.Role, Text: ownerOnlySaid}
 		}
@@ -138,6 +142,7 @@ func (c *Conversation) noteOutreachCut(seq int, note string) bool {
 			if turns[i].Seq != seq || len(turns[i].Messages) == 0 || !turns[i].Messages[0].Synthetic || turns[i].Messages[0].Text == message.Text {
 				continue
 			}
+			message.OwnerOnly = turns[i].Messages[0].OwnerOnly
 			turns[i].Messages[0], turns[i].Ending = message, EndingStopped
 			return true
 		}

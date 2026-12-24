@@ -120,7 +120,7 @@ func TestErasedAccountStaysErased(t *testing.T) {
 	if err := h.briefings.ErasePerson(t.Context(), "主人"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.conversations.ErasePerson(t.Context(), "主人"); err != nil {
+	if err := h.conversations.ErasePerson(t.Context(), "主人"); err != nil {
 		t.Fatal(err)
 	}
 	h.goTo(at(24, 7, 0))

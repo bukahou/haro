@@ -3,7 +3,7 @@ import type { OutreachTarget } from "@/api/generated/model";
 import { eventHref } from "@/components/calendar/repeat";
 
 // openingOf 是点开去哪一页；不认识要去的地方、没给编号的是 null（不能点）。日程带上是哪一次。name 是按钮上的字在 messages 里的键
-export function openingOf(target: OutreachTarget | null | undefined): { name: "event" | "todos" | "research" | "briefing" | "receipts" | "watch" | "summary" | "fixedCosts"; href: string } | null {
+export function openingOf(target: OutreachTarget | null | undefined): { name: "event" | "todos" | "research" | "briefing" | "receipts" | "watch" | "summary" | "fixedCosts" | "export" | "services" | "service"; href: string } | null {
   switch (target?.screen) {
     case "calendar_event":
       return target.event_id ? { name: "event", href: eventHref(target.event_id, target.occurrence_start) } : null;
@@ -21,6 +21,10 @@ export function openingOf(target: OutreachTarget | null | undefined): { name: "e
     }
     case "fixed_costs":
       return { name: "fixedCosts", href: "/expenses/fixed" };
+    case "data_export":
+      return { name: "export", href: "/me/export" };
+    case "service_alerts": // 几件并成一条的去清单
+      return target.service_alert_id ? { name: "service", href: `/me/admin/service-alerts/${target.service_alert_id}` } : { name: "services", href: "/me/admin/service-alerts" };
     case "receipts":
       return { name: "receipts", href: "/expenses/new" }; // 等核对的几张列在交小票那一页
   }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -22,6 +23,17 @@ const RaiseMonthlyCapTool = "raise_monthly_cap"
 
 // ErrMonthlyCapReached 表示这个月的费用到了上限（errors.Is 判断：额度那一层交出的错误要能认出它）。
 var ErrMonthlyCapReached = errors.New("这个月的费用到了上限")
+
+// ErrAccountClosed 表示这个账号停用了、在注销，不替他花钱（errors.Is 判断）：不是哪里坏了，后台的整理照平常记一行。
+var ErrAccountClosed = errors.New("这个账号停用了、在注销")
+
+// UpkeepLogLevel 是后台的整理没成时那一行日志的级别：账号停用了、在注销的是平常的一行。
+func UpkeepLogLevel(err error) slog.Level {
+	if errors.Is(err, ErrAccountClosed) {
+		return slog.LevelInfo
+	}
+	return slog.LevelWarn
+}
 
 // MonthlyCap 是月度费用上限：主人口头确认后可以临时提高（额度那一层实现）。
 type MonthlyCap interface {

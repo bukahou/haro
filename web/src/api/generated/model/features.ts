@@ -20,13 +20,17 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.39.0
+ * OpenAPI spec version: 0.40.0
  */
 
 /**
  * 服务端开了哪些可选的功能（没开的功能，App 不显示入口）
  */
 export interface Features {
+  /** 能导出全部数据（0.40.0）；没有或 false 时不显示入口 */
+  data_export?: boolean;
+  /** 集群里的服务能来找管理员（0.40.0）；没有或 false 时不显示「谁能找你」、服务说的事那两页。只有管理员用得了（别人回 403） */
+  services?: boolean;
   /** 连接器（服务端设了加密授权用的密钥才开；开着但库打不开时照样是 true，接口回 503 feature_unavailable） */
   connectors: boolean;
   /** 替你发邮件（0.38.0）；没有这一项、false = 没开，不显示入口 */

@@ -136,6 +136,9 @@ func (b *BudgetedChatModel) StreamReply(ctx context.Context, request brain.ChatR
 	case errors.Is(err, ErrOverBudget):
 		b.logger.Warn("💴 月度额度已用完：不回答", "why", err)
 		return func(yield func(brain.ReplyDelta, error) bool) { yield(brain.ReplyDelta{}, err) }
+	case errors.Is(err, brain.ErrAccountClosed): // 什么都没坏：后台的整理也停下
+		b.logger.Info("这个账号停用了、在注销：不替他调用要花钱的模型", "why", err)
+		return func(yield func(brain.ReplyDelta, error) bool) { yield(brain.ReplyDelta{}, err) }
 	default: // 账本用不了（ErrLedgerUnavailable：读不出、写不进的补写不进去）：拿不到依据就不放行，告诉主人原因（否则账本一坏，花费就没有上限）
 		b.logger.Error("💴 用量账本用不了：这一轮不调用要花钱的模型", "err", err)
 		return func(yield func(brain.ReplyDelta, error) bool) { yield(brain.ReplyDelta{}, err) }

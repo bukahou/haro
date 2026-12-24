@@ -31,6 +31,8 @@ type entrypoints struct {
 	online   *brainserver.OnlineTerminals
 	app      http.Handler
 	accounts *accounts.Store // 账号库（终端的登记、设备凭证）；App 的接口没开时为 nil
+	// notify 是集群内的通知入口；没开时为 nil
+	notify http.Handler
 	// notPaired 是没配对的终端放给人听的那一句；两个入口共用（只合成一次）
 	notPaired *brainserver.SpokenNotice
 }
@@ -145,6 +147,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		}
 		reportOrphanImages(ctx, images, deps.conversations, kit.expenses, slices.Contains(kit.closed, appapi.UnavailableFeatureExpenses), logger)
 	}
+	var talking *chat.Service
 	if deps.conversations != nil { // 打字对话要对话库（线程、完整记录）
 		chatOptions := chat.Options{Store: deps.conversations, Sessions: assembled.textSessions(logger), Tiers: deps.hard, Retention: deps.removed, Logger: logger}
 		if assembled.backstory != nil {
@@ -179,16 +182,25 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		if images != nil {
 			shutdown.background("清没发出去的图片", func() { heldFor(ctx, deps.cleanupHold, func() { conversations.RunUnsentCleanup(ctx) }) })
 		}
-		options.Chat = conversations
+		options.Chat, talking = conversations, conversations
 	}
+	exports, err := openExports(ctx, settings, deps, kit, images, logger, shutdown)
+	if err != nil {
+		return nil, err
+	}
+	options.Closing = newCloser(ctx, store, closingParts{chat: talking, kit: kit, imports: assembled.imports, exports: exports, online: online}, logger, shutdown)
 	personData := kit.personData
+	if exports != nil {
+		options.Exports = exports
+		personData = append(personData, accounts.NamedData{Name: dataExports, Data: exportEraser{exports}})
+	}
 	if remembered, ok := assembled.options.PersonaState.(*persona.FileState); ok {
 		personData = append(personData, accounts.NamedData{Name: dataPersona, Data: remembered})
 	}
 	if deps.conversations != nil {
 		personData = append(personData, accounts.NamedData{Name: dataConversations,
 			Data: conversationEraser{book: assembled.components.Conversations, store: deps.conversations,
-				backstory: assembled.backstory, images: images, logger: logger}})
+				backstory: assembled.backstory, images: images}})
 	}
 	if kit.memory != nil {
 		options.Memory = kit.memory
@@ -219,6 +231,9 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		options.Changes = changes.NewBook(sources...)
 	}
 	options.OutreachSettings = kit.preferences
+	if kit.services != nil {
+		options.Services, options.ServiceAlerts = store, kit.services
+	}
 	if kit.briefings != nil {
 		options.Briefings = kit.briefings
 	}
@@ -240,6 +255,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	personData = append(personData, accounts.NamedData{Name: dataVoiceprints,
 		Data: voiceprintEraser{asrURL: settings.ASRURL, client: deps.httpClient}})
+	personData = append(personData, accounts.NamedData{Name: dataSpending, Data: spendingEraser{ledger: deps.ledger}})
 	purger := accounts.Purger{Store: store, Data: personData, Logger: logger.With("component", "account-purge"),
 		IdleAnonymousAfter: time.Duration(settings.AnonymousIdleDays) * 24 * time.Hour}
 	shutdown.background("彻底删到期的账号", func() { heldFor(ctx, deps.cleanupHold, func() { purger.Run(ctx) }) })

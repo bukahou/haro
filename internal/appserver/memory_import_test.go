@@ -55,10 +55,7 @@ func newImportFixture(t *testing.T) importFixture {
 	sorter := &scriptedSorter{carry: memory.CarryNone}
 	lifetime, stop := context.WithCancel(t.Context())
 	return importFixture{newMemoryFixtureWith(t, func(m *memoryFixture, options *Options) {
-		service, err := memoryimport.NewService(lifetime, memoryimport.Options{Store: m.notes, Keeper: m.keeper, Sorter: sorter, Logger: quietLogger})
-		if err != nil {
-			t.Fatal(err)
-		}
+		service := memoryimport.NewService(lifetime, memoryimport.Options{Store: m.notes, Keeper: m.keeper, Sorter: sorter, Logger: quietLogger})
 		t.Cleanup(func() { stop(); _ = service.Close() })
 		options.MemoryImports, options.Changes = service, changes.NewBook(m.keeper)
 	}), sorter}

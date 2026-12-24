@@ -208,8 +208,8 @@ func (s *Session) pumpStreamEvents(stream RecognizerStream) {
 		case realtimeproto.InputAudioTranscriptionCompleted:
 			if job := s.takeJob(e.ItemID); job != nil {
 				job.text = strings.TrimSpace(e.Transcript)
-				job.speaker, job.speakerChecked = e.Speaker, e.SpeakerChecked
-				job.speakerCheckFailed, job.speakerSure = e.SpeakerCheckFailed, e.SpeakerSure
+				job.speaker, job.speakerChecked = s.parts.Residents.heard(e.Speaker), e.SpeakerChecked
+				job.speakerCheckFailed, job.speakerSure = e.SpeakerCheckFailed, e.SpeakerSure && job.speaker != ""
 				job.language, job.wake, job.bargeIn = e.Language, e.Wake, e.BargeIn
 				job.audio = time.Duration(e.AudioMs) * time.Millisecond
 				s.logger.Info("阶段耗时", "stage", "brain.recognize", "elapsed", since(job.started))

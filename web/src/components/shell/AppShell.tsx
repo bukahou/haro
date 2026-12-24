@@ -12,6 +12,7 @@ import {
   PanelLeft,
   Plus,
   Search,
+  Server,
   Settings,
   Sparkles,
   Users,
@@ -29,6 +30,7 @@ import { ConversationList } from "@/components/chat/ConversationList";
 import { OverlayHost, confirmDialog } from "@/components/overlay";
 import { PhotoHost } from "@/components/PhotoViewer";
 import { Avatar, Badge, Tag } from "@/components/ui";
+import { forgetKeptInTime } from "@/lib/downloadSink";
 import { useRereading } from "@/lib/rereading";
 import { useWide } from "@/lib/useWide";
 import { overdueErasures, useAccount } from "@/stores/account";
@@ -50,6 +52,7 @@ function MeMenu({ onClose, collapsed }: { onClose: () => void; collapsed: boolea
   const t = useTranslations();
   const router = useRouter();
   const overview = useAccount((state) => state.overview);
+  const services = useClientConfig((state) => state.config?.features.services ?? false);
   const admin = overview?.admin;
   const items: { href: string; label: string; icon: LucideIcon; badge?: number }[] = [{ href: "/me/settings", label: t("me.menu.settings"), icon: Settings }];
   const adminItems: { href: string; label: string; icon: LucideIcon; badge?: number }[] = admin
@@ -57,6 +60,7 @@ function MeMenu({ onClose, collapsed }: { onClose: () => void; collapsed: boolea
         { href: "/me/admin/accounts", label: t("me.menu.accounts"), icon: Users, badge: overdueErasures(overview) },
         { href: "/me/admin/terminals", label: t("me.menu.pendingTerminals"), icon: MonitorSmartphone },
         { href: "/me/admin/invites", label: t("me.menu.invites"), icon: KeyRound },
+        ...(services ? [{ href: "/me/admin/services", label: t("me.menu.services"), icon: Server }] : []),
       ]
     : [];
   const link = (item: (typeof items)[number]) => (
@@ -276,6 +280,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refreshAccount, loadConversations]);
+  useEffect(forgetKeptInTime, []); // 上次导出下完、留在浏览器里的那一份
   useRereading(refreshAccount); // 侧栏上「等你处理」「找你的」的数：家里提出的、过了时间的，开着不动时也会变
   return (
     <>

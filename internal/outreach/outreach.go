@@ -29,6 +29,10 @@ const (
 	KindBriefing Kind = "briefing" // 早晚的简报（internal/briefing）
 	KindWatch    Kind = "watch"    // 盯着的有变化、停下来了（internal/watches）
 	KindLedger   Kind = "ledger"   // 记账：花多了、上月小结、小票快到期……（internal/ledgercare）
+	// KindService：集群里的服务说出事了、恢复了（internal/servicealerts）。走哪条路管的是严重的那种，不严重的总是只放 App（交来时就定了 RouteApp）
+	KindService Kind = "service"
+	// KindExport：他要的数据导出做好了、没做成（internal/dataexport）。总是只放 App（交来时就定了 RouteApp），不在 kindRules 里：设置里没有这一类
+	KindExport Kind = "export"
 )
 
 // Route 是走哪条路。
@@ -49,6 +53,10 @@ type kindRule struct {
 	fallback Route // 主人没定过时走哪条路
 	// ringsAtNight：安静时段里照样出声。只有主人自己定的提醒：几点响是他自己选的
 	ringsAtNight bool
+	// saidThoughOwnerOnly：只能跟本人说的（brain.Announcement.OwnerOnly）也念得出来：念的只是大意，要不要念他自己选；之后问起来还是只跟本人说
+	saidThoughOwnerOnly bool
+	// offeredTo：只有一部分账号有（Settings.OfferTo 说哪些），没说过的都没有
+	offeredTo bool
 }
 
 // kindRules 是每一类的规矩，照给主人看的顺序。加一类 = 在这里加一行，契约的 OutreachKind 加一个值，texts.json 写好名字。
@@ -59,6 +67,7 @@ var kindRules = []kindRule{
 	{kind: KindBriefing, fallback: RouteApp},
 	{kind: KindWatch, fallback: RouteChime},
 	{kind: KindLedger, fallback: RouteApp},
+	{kind: KindService, fallback: RouteSpeak, saidThoughOwnerOnly: true, offeredTo: true},
 }
 
 // Kinds 是全部几类，照给主人看的顺序。
@@ -89,11 +98,13 @@ const (
 	ScreenWatch         = "watch"          // 盯着的哪一件
 	// ScreenExpenseSummary 的编号是哪个月，说的只有一个分类时后面接上「/」和分类的键（ExpenseSummaryTarget）
 	ScreenExpenseSummary = "expense_summary"
-	ScreenFixedCosts     = "fixed_costs" // 固定支出那一页
+	ScreenFixedCosts     = "fixed_costs"    // 固定支出那一页
+	ScreenDataExport     = "data_export"    // 导出全部数据那一页
+	ScreenServiceAlerts  = "service_alerts" // 集群里的服务说的事那一页；说的只有一件时带上是哪一件
 )
 
 // Screens 是全部（顺序和契约一样）。
-var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask, ScreenBriefing, ScreenReceipts, ScreenWatch, ScreenExpenseSummary, ScreenFixedCosts}
+var Screens = []string{ScreenCalendarEvent, ScreenTodos, ScreenResearchTask, ScreenBriefing, ScreenReceipts, ScreenWatch, ScreenExpenseSummary, ScreenFixedCosts, ScreenDataExport, ScreenServiceAlerts}
 
 // 编号：同一次找他总是同一个，由「是什么、哪一次」算出来，不另外发号 —— 再说一遍、重启以后再来一次都对得上，主对话里不会多出一轮。
 
@@ -112,6 +123,11 @@ func TodoMessage(at time.Time) *brain.Outreach {
 func ResearchMessage(taskID int64) *brain.Outreach {
 	id := strconv.FormatInt(taskID, 10)
 	return &brain.Outreach{ID: "research-" + id, Kind: string(KindResearch), Target: brain.OutreachTarget{Screen: ScreenResearchTask, ID: id}}
+}
+
+// ExportMessage 是一份数据导出有了结果。
+func ExportMessage(exportID string) *brain.Outreach {
+	return &brain.Outreach{ID: "export-" + exportID, Kind: string(KindExport), Target: brain.OutreachTarget{Screen: ScreenDataExport}}
 }
 
 // ExpenseSummaryTarget 从 ScreenExpenseSummary 的编号里取出是哪个月（YYYY-MM）、哪个分类（空 = 不止一个、总数）。

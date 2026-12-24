@@ -26,21 +26,25 @@ func (s *Store) Approve(ctx context.Context, id string) (Account, error) {
 
 // Disable 停用一个账号（正常 / 等待批准 → 停用）：作废它的全部登录令牌。终端的连接由调用方断开。
 func (s *Store) Disable(ctx context.Context, id string) (Account, error) {
-	return s.updateAccount(ctx, id, `status = ?, disabled_at = ?`, []any{StatusDisabled, s.now().Unix()},
+	return s.updateAccount(ctx, id, `status = ?, disabled_at = ?, `+notClosing, []any{StatusDisabled, s.now().Unix()},
 		`status IN (?, ?) AND role != ?`, []any{StatusActive, StatusPendingApproval, RoleAdmin})
 }
 
-// Enable 恢复一个停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。
+// Enable 恢复一个停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。他自己注销的不行：只有他自己能撤销（ReopenAccount）。
 func (s *Store) Enable(ctx context.Context, id string) (Account, error) {
 	return s.updateAccount(ctx, id, `status = ?, disabled_at = NULL, deletion_due_at = NULL, erasure_failing_since = NULL,
-		erasure_blocked_by = '[]'`, []any{StatusActive},
-		`status = ?`, []any{StatusDisabled})
+		erasure_blocked_by = '[]', `+notClosing, []any{StatusActive}, `status = ? AND NOT `+closedByOwner, []any{StatusDisabled})
 }
 
-// ScheduleDeletion 软删除一个账号：停用、DeletionGrace 以后彻底删（PurgeDue）。已经软删除的不改到期时间。
+// notClosing 清掉自己注销时记下的（SQL）：旧程序恢复过的账号还留着。
+const notClosing = `closed_by_owner = 0, closing_steps = '[]'`
+
+// ScheduleDeletion 软删除一个账号：停用、DeletionGrace 以后彻底删（PurgeDue）。已经软删除的不改到期时间；他自己注销的什么都不改：
+// 照旧到他那个日子彻底删，之前只有他自己能撤销（改成管理员删的，管理员再点恢复就能让它回来，他没有同意过）。
 func (s *Store) ScheduleDeletion(ctx context.Context, id string) (Account, error) {
 	now := s.now()
-	return s.updateAccount(ctx, id, `status = ?, disabled_at = COALESCE(disabled_at, ?), deletion_due_at = COALESCE(deletion_due_at, ?)`,
+	return s.updateAccount(ctx, id, `status = ?, disabled_at = COALESCE(disabled_at, ?), deletion_due_at = COALESCE(deletion_due_at, ?),
+		closed_by_owner = `+closedByOwner+`, closing_steps = CASE WHEN `+closedByOwner+` THEN closing_steps ELSE '[]' END`,
 		[]any{StatusDisabled, now.Unix(), now.Add(DeletionGrace).Unix()}, `role != ?`, []any{RoleAdmin})
 }
 
@@ -165,6 +169,18 @@ func (s *Store) MonthlyCapOf(ctx context.Context, id string) (money.Amount, erro
 	}
 	cap, _ := s.EffectiveMonthlyCap(account)
 	return cap, nil
+}
+
+// ClosedReason 实现 spending.AccountCaps：停用了、正在注销的账号不能再花钱；能用的、库里没有的是 nil。
+func (s *Store) ClosedReason(ctx context.Context, id string) (closed, err error) {
+	account, err := s.ByID(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.usable(account), nil
 }
 
 // IdleAnonymous 是 before 之前就再没连过的匿名账号（终端建的、没有 akasha 账号）：它的终端都没在 before 之后连过

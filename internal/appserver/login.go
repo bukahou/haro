@@ -301,6 +301,7 @@ func (l *login) authenticated(r *http.Request, result oidcrp.Result, target logi
 		return l.callbackError(target, appapi.OidcErrorPendingApproval), nil
 	case errors.Is(err, accounts.ErrDisabled):
 		return l.callbackError(target, appapi.OidcErrorAccountDisabled), nil
+	case errors.Is(err, accounts.ErrClosing): // 正在注销的也登录得进来：先看到注销那一页，能撤销；别的接口都不给用
 	case err != nil:
 		return "", err
 	}

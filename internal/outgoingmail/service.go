@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bukahou/haro/internal/catchup"
 	"github.com/bukahou/haro/internal/fieldissue"
 )
 
@@ -54,7 +55,7 @@ const (
 )
 
 // NewService 建好；上次停的时候发到一半的，记成不知道发出去没有。
-func NewService(ctx context.Context, store *Store, options Options) (*Service, error) {
+func NewService(ctx context.Context, store *Store, options Options) *Service {
 	options.AskedTTL = cmp.Or(options.AskedTTL, AskedTTL)
 	options.Location = cmp.Or(options.Location, time.Local)
 	if options.Now == nil {
@@ -62,14 +63,15 @@ func NewService(ctx context.Context, store *Store, options Options) (*Service, e
 	}
 	options.Logger = options.Logger.With("component", "outgoingmail")
 	s := &Service{Options: options, store: store, sending: map[string]chan struct{}{}}
-	abandoned, err := store.abandonSending(ctx, s.now())
-	if err != nil {
-		return nil, err
-	}
-	if abandoned > 0 {
-		s.Logger.Warn("上次停的时候有邮件发到一半：不知道发出去没有，不自己重发", "mails", abandoned)
-	}
-	return s, nil
+	started := s.now()
+	catchup.Do(ctx, s.Logger, "上次停的时候发到一半的邮件，记成不知道发出去没有", func(ctx context.Context) error { // 没记下的照样不会重发，App 里也写不知道（见 settled）
+		abandoned, err := store.abandonSending(ctx, started, s.now())
+		if abandoned > 0 {
+			s.Logger.Warn("上次停的时候有邮件发到一半：不知道发出去没有，不自己重发", "mails", abandoned)
+		}
+		return err
+	})
+	return s
 }
 
 func (s *Service) now() time.Time { return s.Now().UTC().Truncate(time.Second) }

@@ -79,7 +79,7 @@ export async function openBrowser(): Promise<FakeBrowser> {
   const window = {
     localStorage,
     navigator: {},
-    location: { replace: (address: string) => void visited.push(address) },
+    location: { pathname: "/", replace: (address: string) => void visited.push(address) },
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
   };

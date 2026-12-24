@@ -310,8 +310,10 @@ type ServerSettings struct {
 
 	// App 的接口（/api/v1/...，契约 api/openapi.yaml）：设了 HARO_APP_PUBLIC_URL 才开。登录经 haro 后端代理 akasha（OIDC，机密客户端），
 	// App 不直接调 akasha。下面的地址、凭证都跟部署有关，没有默认值；凭证只来自环境变量（K8s Secret）
-	AppPublicURL   string `env:"HARO_APP_PUBLIC_URL"`  // 公网上 App 连的根地址（例如 https://haro.example.com），登录回调 = 它 + /api/v1/auth/oidc/callback
-	AccountsDB     string `env:"HARO_ACCOUNTS_DB"`     // 账号库（SQLite 文件）
+	AppPublicURL string `env:"HARO_APP_PUBLIC_URL"` // 公网上 App 连的根地址（例如 https://haro.example.com），登录回调 = 它 + /api/v1/auth/oidc/callback
+	AccountsDB   string `env:"HARO_ACCOUNTS_DB"`    // 账号库（SQLite 文件）
+	// ExportsDir 是「导出全部数据」做好的压缩包放在哪（数据盘上单独的一个目录，留 24 小时）；空 = 不开导出
+	ExportsDir     string `env:"HARO_EXPORTS_DIR"`
 	AttachmentsDir string `env:"HARO_ATTACHMENTS_DIR"` // App 里发的图片、小票的原图存在哪（目录）；空 = 不收图片
 	ExpensesDB     string `env:"HARO_EXPENSES_DB"`     // 记账（主人自己的账目、小票）：SQLite 文件路径；空 = 没有记账。要 HARO_ATTACHMENTS_DIR 存小票的原图
 	// 删掉的东西留多少天再彻底删（这期间能找回）：哪一类:几天，几类用逗号隔开。现在只有账目（expense）会彻底删，连原图；别的类别（日程、记忆、要办的……）一直留着，写了也不认
@@ -422,6 +424,9 @@ type ServerSettings struct {
 	TerminalCredentialRequired bool `env:"HARO_TERMINAL_CREDENTIAL_REQUIRED" envDefault:"false"`
 	// 公网的入口（例如 :59131；空 = 不开）：公网的路由只指它。这里语音连接、登记声纹都要设备凭证；登记终端、App 的接口照常
 	PublicListen string `env:"HARO_PUBLIC_LISTEN"`
+	// NotifyListen 是集群内的通知入口单独的监听地址：同一个集群里的服务（例如监控）拿管理员在 App 里发的令牌，把出事了、恢复了交进来，由 haro 去找管理员。
+	// 只给集群里连：⛔ 不接公网的网关、隧道。空 = 不开。要 App 的接口（令牌在那里发）
+	NotifyListen string `env:"HARO_NOTIFY_LISTEN"`
 	// 一个账号同时连着几台终端（管理员不限）；0 = 不限
 	TerminalMaxOnline int `env:"HARO_TERMINAL_MAX_ONLINE" envDefault:"3"`
 	// 新建的匿名账号（终端批准、终端带邀请码登记时建的）的月上限（默认货币），建的时候就定下；0 = 不单独定，用 HARO_MEMBER_MONTHLY_CAP
@@ -753,6 +758,12 @@ func (settings ServerSettings) validateListen() error {
 	}
 	if settings.PublicListen != "" && settings.PublicListen == settings.ServerListen {
 		return fmt.Errorf("HARO_PUBLIC_LISTEN 和 HARO_SERVER_LISTEN 不能是同一个地址（公网的入口要单独一个）")
+	}
+	if settings.NotifyListen != "" && (settings.NotifyListen == settings.ServerListen || settings.NotifyListen == settings.PublicListen) {
+		return fmt.Errorf("HARO_NOTIFY_LISTEN 不能和 HARO_SERVER_LISTEN、HARO_PUBLIC_LISTEN 是同一个地址（集群内的通知入口要单独一个，不能让公网连得到）")
+	}
+	if settings.NotifyListen != "" && !settings.AppAPIEnabled() {
+		return fmt.Errorf("开集群内的通知入口（HARO_NOTIFY_LISTEN）要有 App 的接口（HARO_APP_PUBLIC_URL）：令牌由管理员在那里发")
 	}
 	if settings.PublicListen != "" && settings.AccountsDB == "" {
 		return fmt.Errorf("开公网的入口（HARO_PUBLIC_LISTEN）要有账号库（HARO_ACCOUNTS_DB）：那里只收配对过的终端")

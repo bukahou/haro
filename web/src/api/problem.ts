@@ -15,6 +15,18 @@ export class ProblemError extends Error {
   }
 }
 
+// explainedProblem 从 fetch 的回答里读出 problem；不是 problem 的（网关回的页面之类）是 null，这时用 statusProblem（只有状态码可写）
+export async function explainedProblem(response: Response): Promise<ProblemError | null> {
+  try {
+    return new ProblemError((await response.json()) as Problem);
+  } catch {
+    return null;
+  }
+}
+
+export const statusProblem = (response: Response) =>
+  new ProblemError({ type: "about:blank", code: "internal", title: response.statusText || String(response.status), status: response.status });
+
 export function problemOf(error: unknown): Problem | null {
   if (error instanceof ProblemError) {
     return error.problem;

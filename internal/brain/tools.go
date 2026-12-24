@@ -299,6 +299,9 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 		if spec.Outside == OutsideAlways { // 出错时的说明也可能是对方写的：不等结果
 			record.guard.noteOutside()
 		}
+		if spec.OwnerOnly {
+			record.ownerOnly = append(record.ownerOnly, call.ID)
+		}
 	}
 	person := s.currentConversation().Person()
 	ctx = WithLanguage(WithTranscript(ctx, record.transcript), s.currentLanguage())

@@ -72,7 +72,7 @@ func TestOutreachRecords(t *testing.T) {
 	if store.RewriteTurn("主人", 9, plain) == nil {
 		t.Error("没有的一轮改不了")
 	}
-	if _, err := store.ErasePerson(ctx, "主人"); err != nil {
+	if err := store.ErasePerson(ctx, "主人"); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ = store.OutreachMessages(ctx, "主人", OutreachQuery{Limit: 10}); len(list) != 0 {

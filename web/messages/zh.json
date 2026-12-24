@@ -21,7 +21,11 @@
     "withInvite": "带着邀请码",
     "invite": "{code} · 登录后直接就能用",
     "via": "登录由 haro 的服务端代办，网页不直接碰 akasha",
-    "privacy": "隐私政策"
+    "privacy": "隐私政策",
+    "ended": {
+      "expired": "在这里的登录已经失效：很久没用，或者在别处退出了全部设备、注销了账号。重新登录就看得到是怎么回事。",
+      "closed": "账号注销了，全部设备都退出了登录。到期彻底删除以前，用原来的方式登录可以撤销。"
+    }
   },
   "callback": {
     "working": "正在登录……",
@@ -83,7 +87,10 @@
       "research": "后台调查",
       "connectors": "连接器",
       "watches": "盯着的",
-      "mails": "发过的邮件"
+      "mails": "发过的邮件",
+      "export": "导出全部数据",
+      "closing": "注销账号",
+      "services": "谁能找你"
     },
     "overview": {
       "online": "/ {total} 台在线",
@@ -97,7 +104,10 @@
       "overdueErasures": "有 {count} 个账号到期了没彻底删成",
       "research": "{count} 个在查",
       "home": "问天气、「家附近」按这里算",
-      "connectors": "邮箱这类外部服务：接好了 haro 就能帮你查"
+      "connectors": "邮箱这类外部服务：接好了 haro 就能帮你查",
+      "export": "对话、日程、账目、记忆……打成一个压缩包下载",
+      "closing": "会发生什么、几天内能反悔",
+      "services": "给集群里的服务发令牌，看它们说过的事"
     },
     "unavailable": {
       "notice": "{names}现在用不了：存它的数据库打不开，要在服务端还原。别的功能照常。",
@@ -114,7 +124,8 @@
     "logoutConfirm": {
       "title": "登出？",
       "body": "这台浏览器上的登录会作废，别的设备不受影响。"
-    }
+    },
+    "accountData": "账号和数据"
   },
   "spending": {
     "title": "花费",
@@ -261,7 +272,8 @@
       "disableBody": "马上登出、终端断开；数据都留着，随时可以恢复。",
       "disabled": "停用了",
       "deleteTitle": "删除「{name}」？",
-      "deleted": "删除了：30 天后彻底删掉"
+      "deleted": "删除了：30 天后彻底删掉",
+      "closedAt": "他自己注销的：{time} 连同全部数据彻底删掉；在那之前只有他自己登录回来能撤销。"
     },
     "terminals": {
       "title": "新终端",
@@ -304,6 +316,39 @@
       "revokeTitle": "撤销这个邀请码？",
       "revokeBody": "撤销以后这个码不能再用。",
       "revoked": "撤销了"
+    },
+    "services": {
+      "title": "谁能找你",
+      "list": "发过令牌的服务",
+      "empty": "还没有给哪个服务发过令牌。",
+      "alerts": "它们说过的事",
+      "alertsHint": "出了什么事、恢复了没有",
+      "create": "发一个令牌",
+      "name": "是哪个服务",
+      "nameHint": "家里会念出来，最多 {limit} 个字",
+      "namePlaceholder": "例如：AtlHyper",
+      "token": "「{name}」的令牌",
+      "tokenKept": "我存好了",
+      "revoke": "作废",
+      "revokeNamed": "作废「{name}」的令牌",
+      "revokeTitle": "作废「{name}」的令牌？",
+      "revokeBody": "马上用不了：它再出事、恢复了，haro 都不会知道，没说的也不说了。说过的事还看得到。要接着用得再发一个，填到那个服务里。",
+      "revoked": "「{name}」的令牌作废了"
+    },
+    "serviceAlerts": {
+      "title": "服务说的事",
+      "hint": "集群里的服务说出事了、恢复了，都留在这里。只有你看得到。",
+      "open": "还没恢复",
+      "openEmpty": "没有哪个服务说还没恢复。没消息不等于没事：它自己停了的话，也不会来说。",
+      "recovered": "恢复了",
+      "recoveredEmpty": "现在没有。恢复了的只留一阵。",
+      "older": "再看几件",
+      "detail": "服务说的一件事",
+      "from": "谁说的",
+      "started": "出事",
+      "recoveredAt": "恢复",
+      "theirWords": "上面的标题和说明是「{name}」写的，不是 haro 写的。",
+      "visit": "去 {host} 看"
     }
   },
   "shell": {
@@ -805,7 +850,10 @@
       "receipts": "核对小票",
       "watch": "看这一件",
       "summary": "看统计",
-      "fixedCosts": "看固定支出"
+      "fixedCosts": "看固定支出",
+      "export": "去下载",
+      "services": "看有哪几件",
+      "service": "看这一件"
     },
     "inChat": "在对话里看",
     "older": "更早的",
@@ -1444,5 +1492,51 @@
     "fetch": "取回：{name}",
     "gone": "这份文件已经没有了，取不回来",
     "notFetched": "没取回来：{why}"
+  },
+  "export": {
+    "title": "导出全部数据",
+    "hint": "把 haro 里你自己的数据打成一个压缩包，下载到这台设备上。",
+    "closed": "服务端没有开导出。",
+    "start": "开始导出",
+    "latest": "最近的一份",
+    "again": "再做一份",
+    "againTitle": "再做一份？",
+    "againBody": "会马上删掉现在这一份，重新做一份新的。",
+    "keepIt": "留着现在的",
+    "discard": "不要这一份了",
+    "discardTitle": "不要这一份导出了？",
+    "discardBody": "服务器上的这一份马上删掉。要的话随时能再做。",
+    "discarded": "删掉了",
+    "download": "下载",
+    "downloadAgain": "再下载一次",
+    "downloading": "正在下载",
+    "waiting": "连接断了，等着接上……",
+    "broken": "连接断了，没接上。",
+    "received": "{received} / {total}（{percent}%）",
+    "resume": "接着下",
+    "stop": "不下了",
+    "keepOpen": "可以去看别的页，别刷新、别关掉这个标签页。",
+    "inMemory": "这个浏览器要先整份放在内存里，太大的可能存不成：不行就换 Chrome、Edge 或者 Firefox。",
+    "savedToFile": "存好了，在你刚才选的地方。里面是你的全部数据，自己收好。",
+    "savedToDownloads": "下完了，交给浏览器的「下载」了。里面是你的全部数据，自己收好。",
+    "failed": "没下载成：{reason}",
+    "notZip": "收到的不是压缩包，没有存。再试一次；还不行就看看网络是不是要先登录。",
+    "noRoom": "这台设备上的地方不够了，或者浏览器不让这个网页用这么多。腾一腾，或者换一个浏览器。"
+  },
+  "closing": {
+    "title": "注销账号",
+    "exportFirst": "先导出一份",
+    "exportFirstHint": "注销以后就下载不了了",
+    "typeName": "确定要注销的话，再输一次你的名字：{name}",
+    "close": "注销账号",
+    "closing": "正在注销",
+    "closingHint": "最多要半分钟，别关掉这一页",
+    "signedOut": "这台设备也退出登录了，别的网页、手机马上都用不了。要反悔，用原来的方式登录，会先看到这一页。",
+    "toLogin": "回登录页",
+    "onlyThis": "没撤销之前，haro 的别的页面都打不开。",
+    "undo": "撤销注销",
+    "signOut": "先不撤销，退出登录",
+    "carryOn": "接着用 haro",
+    "notClosing": "账号没有在注销，接着用就行"
   }
 }

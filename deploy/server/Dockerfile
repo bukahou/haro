@@ -82,6 +82,7 @@ ENV LD_LIBRARY_PATH=/opt/haro/lib \
     HARO_EXCHANGE_RATES_CACHE=/data/exchange-rates.json \
     HARO_ACCOUNTS_DB=/data/accounts.db \
     HARO_ATTACHMENTS_DIR=/data/attachments \
+    HARO_EXPORTS_DIR=/data/exports \
     HARO_EXPENSES_DB=/data/expenses.db \
     HARO_CONNECTORS_DB=/data/connectors.db
 

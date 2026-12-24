@@ -263,6 +263,7 @@ type researchRig struct {
 	searcher *fakeSearcher
 	budget   *fakeBudget
 	finished chan Task
+	early    map[int64]Task // 等别的时先查完的（同时查几件，先后不一定）
 }
 
 func openTestStore(t *testing.T) TaskStore {
@@ -340,6 +341,10 @@ func (rig *researchRig) run(ctx context.Context) <-chan struct{} {
 // waitFinished 等这个任务结束（查完、到上限收工或失败；主人取消的不会送出来）。时限只是防止测试卡死。
 func (rig *researchRig) waitFinished(t *testing.T, id int64) Task {
 	t.Helper()
+	if task, ok := rig.early[id]; ok {
+		delete(rig.early, id)
+		return task
+	}
 	deadline := time.After(5 * time.Second)
 	for {
 		select {
@@ -347,6 +352,10 @@ func (rig *researchRig) waitFinished(t *testing.T, id int64) Task {
 			if task.ID == id {
 				return task
 			}
+			if rig.early == nil {
+				rig.early = map[int64]Task{}
+			}
+			rig.early[task.ID] = task
 		case <-deadline:
 			t.Fatalf("任务 #%d 没结束", id)
 		}
@@ -834,7 +843,7 @@ func TestResearchNotifiesWhenFinished(t *testing.T) {
 	rig := newRig(t, model, rigSetup{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	rig.run(ctx)
+	stopped := rig.run(ctx)
 	task, _, _ := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "要查的事", Depth: DepthNormal})
 	if got := rig.waitFinished(t, task.ID); got.Person != "主人" || got.Status != StatusDone {
 		t.Errorf("通知的任务不对：%+v", got)
@@ -854,14 +863,11 @@ func TestResearchNotifiesWhenFinished(t *testing.T) {
 	model.replies = []brain.ReplyDelta{call("search_web", map[string]any{"query": "y"})}
 	model.mu.Unlock()
 	third, _, _ := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "取消之后的", Depth: DepthNormal})
-	// 任务按顺序一个一个查：第二个要是也通知了，会排在第三个前面
-	select {
-	case got := <-rig.finished:
-		if got.ID != third.ID {
-			t.Errorf("取消的不该通知：%+v", got)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("第三个查完没有通知")
+	if got := rig.waitFinished(t, third.ID); got.Status != StatusDone {
+		t.Errorf("取消之后的照常查完：%+v", got)
+	}
+	if others := rig.finishedByNow(cancel, stopped); len(others) != 0 {
+		t.Errorf("取消的不该通知：%v", others)
 	}
 }
 
@@ -1014,6 +1020,12 @@ func (s *faultyStore) Get(ctx context.Context, id int64) (Task, error) {
 	return task, err
 }
 
+func (s *faultyStore) failuresLeft() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failFinish
+}
+
 func (s *faultyStore) Finish(ctx context.Context, id int64, status Status, conclusion string, sources []string, reason string) (bool, error) {
 	s.mu.Lock()
 	if s.failFinish > 0 {
@@ -1045,22 +1057,17 @@ func newFaultyRig(t *testing.T, model brain.ChatModel, store *faultyStore) *rese
 	return rig
 }
 
-// finishedUntil 收下结束的任务，直到 id 这个（含）；返回收到的全部。时限只是防止测试卡死。
-func (rig *researchRig) finishedUntil(t *testing.T, id int64) []Task {
-	t.Helper()
-	var seen []Task
-	deadline := time.After(5 * time.Second)
-	for {
-		select {
-		case task := <-rig.finished:
-			seen = append(seen, task)
-			if task.ID == id {
-				return seen
-			}
-		case <-deadline:
-			t.Fatalf("任务 #%d 没结束（收到 %+v）", id, seen)
-		}
+// finishedByNow 停下执行器，交出还没取走的通知（同时查几件，通知的先后不一定：停下以后没有的，就是真的没通知）。
+func (rig *researchRig) finishedByNow(stop context.CancelFunc, stopped <-chan struct{}) (ids []int64) {
+	stop()
+	<-stopped
+	for id := range rig.early {
+		ids = append(ids, id)
 	}
+	for len(rig.finished) > 0 {
+		ids = append(ids, (<-rig.finished).ID)
+	}
+	return ids
 }
 
 // 查完了，结论却没存上：不报「查完了」，改记成失败（任务板上告诉主人没存上），记上了才通知。
@@ -1077,24 +1084,29 @@ func TestResultNotSavedIsRecordedAsFailure(t *testing.T) {
 func TestResultNotSavedAtAllIsNotNotified(t *testing.T) {
 	model := &scriptedModel{replies: []brain.ReplyDelta{call("search_web", map[string]any{"query": "第一个"}),
 		submit(scriptedConclusion, "https://example.com/a"), call("search_web", map[string]any{"query": "第二个"})}}
-	rig := newFaultyRig(t, model, &faultyStore{failFinish: 2})
+	store := &faultyStore{failFinish: 2}
+	rig := newFaultyRig(t, model, store)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	rig.run(ctx)
+	stopped := rig.run(ctx)
 	first, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "第一个", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); store.failuresLeft() > 0; time.Sleep(time.Millisecond) { // 两次都是第一个碰上的，再派第二个
+		if time.Now().After(deadline) {
+			t.Fatal("第一个一直没去存")
+		}
 	}
 	second, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "第二个", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, task := range rig.finishedUntil(t, second.ID) {
-		if task.ID == first.ID {
-			t.Errorf("结果没存上的不该通知：%+v", task)
-		}
+	rig.waitFinished(t, second.ID)
+	if others := rig.finishedByNow(cancel, stopped); len(others) != 0 {
+		t.Errorf("结果没存上的不该通知：%v", others)
 	}
-	if task, err := rig.store.Get(ctx, first.ID); err != nil || task.Status != StatusRunning {
+	if task, err := rig.store.Get(t.Context(), first.ID); err != nil || task.Status != StatusRunning {
 		t.Errorf("没存上的留在账本里（在查，重启时标成被中断）：%+v %v", task, err)
 	}
 }
@@ -1121,24 +1133,30 @@ func TestTaskCancelledBeforeMarkRunningIsNotInvestigated(t *testing.T) {
 	rig := newFaultyRig(t, model, store)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	cancelled := make(chan struct{})
 	store.afterGet = func(task Task) {
+		defer close(cancelled)
 		if _, err := rig.runner.Cancel(ctx, "主人", task.ID); err != nil {
 			t.Errorf("取消：%v", err)
 		}
 	}
-	rig.run(ctx)
+	stopped := rig.run(ctx)
 	first, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "第一个", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
+	}
+	select { // 取消的是第一个，再派第二个：同时查几件，谁先开查不一定
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("第一个一直没开查")
 	}
 	second, _, err := rig.runner.Start(ctx, NewTask{Person: "主人", Question: "第二个", Depth: DepthNormal})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, task := range rig.finishedUntil(t, second.ID) {
-		if task.ID == first.ID {
-			t.Errorf("取消了的不该通知：%+v", task)
-		}
+	rig.waitFinished(t, second.ID)
+	if others := rig.finishedByNow(cancel, stopped); len(others) != 0 {
+		t.Errorf("取消了的不该通知：%v", others)
 	}
 	model.mu.Lock()
 	questions := slices.Clone(model.questions)
@@ -1146,7 +1164,7 @@ func TestTaskCancelledBeforeMarkRunningIsNotInvestigated(t *testing.T) {
 	if slices.Contains(questions, "第一个") {
 		t.Errorf("开查之前被取消的不该查：模型收到的问题 %v", questions)
 	}
-	if task, err := rig.store.Get(ctx, first.ID); err != nil || task.Status != StatusCancelled {
+	if task, err := rig.store.Get(t.Context(), first.ID); err != nil || task.Status != StatusCancelled {
 		t.Errorf("应保持取消：%+v %v", task, err)
 	}
 }

@@ -142,7 +142,7 @@ func outreachFailure(err error) error {
 }
 
 type setOutreachInput struct {
-	Kind       string `json:"kind,omitempty" jsonschema:"改哪一类：reminder 他自己定的提醒，todo 要办的到期还没办，research 后台调查查完了，briefing 早晚的简报，watch 盯着的有变化"`
+	Kind       string `json:"kind,omitempty" jsonschema:"改哪一类：reminder 他自己定的提醒，todo 要办的到期还没办，research 后台调查查完了，briefing 早晚的简报，watch 盯着的有变化，ledger 记账的提醒，service 集群里的服务说出了严重的事（现在的设置里有这一类才能改）"`
 	Route      string `json:"route,omitempty" jsonschema:"这一类以后怎么告诉他，和 kind 一起填：speak 终端说出来，chime 终端只响一声，app 家里不出声、只放在 App 里，default 回到默认"`
 	QuietHours string `json:"quiet_hours,omitempty" jsonschema:"安静时段：off 不要了，on 重新打开，default 回到默认；只改几点的不用填"`
 	QuietStart string `json:"quiet_start,omitempty" jsonschema:"安静时段从几点开始（24 小时制 HH:MM）"`
@@ -284,7 +284,8 @@ func clockSince(clock string) (time.Duration, error) {
 // 给模型看的几类、几条路的说法（给人看的名字在 App 的接口那边按语言写）。
 var (
 	outreachKindNames = map[outreach.Kind]string{outreach.KindReminder: "自己定的提醒", outreach.KindTodo: "要办的到期没办", outreach.KindResearch: "调查查完了",
-		outreach.KindBriefing: "早晚的简报", outreach.KindWatch: "盯着的有变化", outreach.KindLedger: "记账的提醒（花多了、上月小结、小票快到期）"}
+		outreach.KindBriefing: "早晚的简报", outreach.KindWatch: "盯着的有变化", outreach.KindLedger: "记账的提醒（花多了、上月小结、小票快到期）",
+		outreach.KindService: "集群里的服务说的事（严重的那种；不严重的总是只放 App）"}
 	outreachRoutes = map[outreach.Route]string{outreach.RouteSpeak: "终端说出来", outreach.RouteChime: "终端只响一声", outreach.RouteApp: "家里不出声，只放在 App"}
 	editionNames   = map[outreach.Edition]string{outreach.EditionMorning: "早上的简报", outreach.EditionEvening: "晚上的简报"}
 )

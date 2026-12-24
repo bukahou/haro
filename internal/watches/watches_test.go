@@ -395,17 +395,27 @@ func (d *desk) settled() {
 	}
 }
 
+// working：先看库、再看正在做的、再看一次库 —— 看完、说完的都先存下才放开，三样都闲着才是真的没事了。
 func (d *desk) working() bool {
 	d.t.Helper()
+	if d.due() {
+		return true
+	}
 	d.service.mu.Lock()
 	busy := len(d.service.busy)+len(d.service.telling) > 0
 	d.service.mu.Unlock()
+	return busy || d.due()
+}
+
+// due 判断库里还有没有这会儿该看的、该说的。
+func (d *desk) due() bool {
+	d.t.Helper()
 	list, err := queryWatches(d.t.Context(), d.store.db, live+`1`)
 	if err != nil {
 		d.t.Fatal(err)
 	}
 	now := d.service.opts.Now()
-	return busy || slices.ContainsFunc(list, func(w Watch) bool {
+	return slices.ContainsFunc(list, func(w Watch) bool {
 		at, pending := d.service.tellAt(w)
 		return w.Active() && (!w.Progress.NextCheck.After(now) || !now.Before(w.Until)) || pending && !at.After(now)
 	})

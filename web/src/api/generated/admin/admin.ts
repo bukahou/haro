@@ -20,15 +20,21 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.39.0
+ * OpenAPI spec version: 0.40.0
  */
 import type {
   AccountSummary,
   AccountUpdate,
   CreatedInvite,
+  CreatedNotifyingService,
   Invite,
   InviteInput,
-  PendingTerminal
+  ListServiceAlertsParams,
+  NotifyingServiceInput,
+  NotifyingServices,
+  PendingTerminal,
+  ServiceAlert,
+  ServiceAlertPage
 } from '../model';
 
 import { apiRequest } from '../../request';
@@ -61,7 +67,7 @@ export const updateAccount = (
       );
     }
   /**
- * @summary 删除账号（软删除：马上停用，30 天后连同这个账号的全部数据彻底删掉；到期前 enableAccount 可以撤销）。管理员的账号删不了（409）
+ * @summary 删除账号（软删除：马上停用，30 天后连同这个账号的全部数据彻底删掉；到期前 enableAccount 可以撤销）。他自己注销的（closed_by_owner）照旧：到期时间不变，管理员撤销不了，只有他自己能撤销。管理员的账号删不了（409）
  */
 export const deleteAccount = (
     accountId: string,
@@ -94,7 +100,7 @@ export const disableAccount = (
       );
     }
   /**
- * @summary 恢复停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。不是停用的回 409
+ * @summary 恢复停用了的账号（停用 → 正常）；软删除了、还没到期的也恢复（撤销删除）。不是停用的、他自己注销的（closed_by_owner）回 409
  */
 export const enableAccount = (
     accountId: string,
@@ -172,6 +178,66 @@ export const rejectTerminal = (
     },
       );
     }
+  /**
+ * 要 `Features.services` 是 true（没开的回 501）。令牌本身不在里面。
+ * @summary 谁能找你：集群里哪些服务有令牌、最近一次用是什么时候（0.40.0）
+ */
+export const listNotifyingServices = (
+
+ ) => {
+      return apiRequest<NotifyingServices>(
+      {url: `/api/v1/admin/services`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * 409 的 `detail` 直接显示：已经有一个叫这个名字的（先作废它）、太多了。以前发过、只差大小写的，沿用以前的写法（`service.name` 是定下来的那个）：它还是同一个来源，以前说的事接得上。
+ * @summary 给一个服务发令牌（0.40.0）：令牌只在这次的回答里给，之后看不到
+ */
+export const createNotifyingService = (
+    notifyingServiceInput: NotifyingServiceInput,
+ ) => {
+      return apiRequest<CreatedNotifyingService>(
+      {url: `/api/v1/admin/services`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: notifyingServiceInput
+    },
+      );
+    }
+  /**
+ * @summary 作废一个服务的令牌（0.40.0）：马上用不了，没说的也不说了；它说过的事还看得到
+ */
+export const revokeNotifyingService = (
+    serviceId: string,
+ ) => {
+      return apiRequest<void>(
+      {url: `/api/v1/admin/services/${serviceId}`, method: 'DELETE'
+    },
+      );
+    }
+  /**
+ * @summary 集群里的服务说的事（0.40.0）：还没恢复的在前，严重的在最上面，同样轻重的最近有变化的在前；恢复了的在后，最近有变化的在前
+ */
+export const listServiceAlerts = (
+    params?: ListServiceAlertsParams,
+ ) => {
+      return apiRequest<ServiceAlertPage>(
+      {url: `/api/v1/admin/service-alerts`, method: 'GET',
+        params
+    },
+      );
+    }
+  /**
+ * @summary 集群里的服务说的一件事（0.40.0）
+ */
+export const getServiceAlert = (
+    alertId: number,
+ ) => {
+      return apiRequest<ServiceAlert>(
+      {url: `/api/v1/admin/service-alerts/${alertId}`, method: 'GET'
+    },
+      );
+    }
   export type ListAccountsResult = NonNullable<Awaited<ReturnType<typeof listAccounts>>>
 export type UpdateAccountResult = NonNullable<Awaited<ReturnType<typeof updateAccount>>>
 export type DeleteAccountResult = NonNullable<Awaited<ReturnType<typeof deleteAccount>>>
@@ -184,3 +250,8 @@ export type RevokeInviteResult = NonNullable<Awaited<ReturnType<typeof revokeInv
 export type ListPendingTerminalsResult = NonNullable<Awaited<ReturnType<typeof listPendingTerminals>>>
 export type ApproveTerminalResult = NonNullable<Awaited<ReturnType<typeof approveTerminal>>>
 export type RejectTerminalResult = NonNullable<Awaited<ReturnType<typeof rejectTerminal>>>
+export type ListNotifyingServicesResult = NonNullable<Awaited<ReturnType<typeof listNotifyingServices>>>
+export type CreateNotifyingServiceResult = NonNullable<Awaited<ReturnType<typeof createNotifyingService>>>
+export type RevokeNotifyingServiceResult = NonNullable<Awaited<ReturnType<typeof revokeNotifyingService>>>
+export type ListServiceAlertsResult = NonNullable<Awaited<ReturnType<typeof listServiceAlerts>>>
+export type GetServiceAlertResult = NonNullable<Awaited<ReturnType<typeof getServiceAlert>>>

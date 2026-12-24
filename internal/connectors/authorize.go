@@ -5,9 +5,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -54,14 +54,24 @@ func (s *Service) oauthConfig(ctx context.Context, connector Connector) (*oauth2
 	return config, nil
 }
 
-// beginFlow 发起一次授权：记下 state 和 PKCE 的 verifier，返回去对方那里同意的地址。
+// revokeBeforeConsent 是主人去同意之前，请对方作废以前收回了的那几份最多等多久。定值
+const revokeBeforeConsent = 5 * time.Second
+
+// beginFlow 发起一次授权：记下 state 和 PKCE 的 verifier，返回去对方那里同意的地址。同一个授权服务器有收回了、还没作废的，先请一次（见 withdraw.go）。
 func (s *Service) beginFlow(ctx context.Context, connector Connector, client Client) (string, error) {
+	revokeCtx, cancel := context.WithTimeout(ctx, revokeBeforeConsent)
+	defer cancel()
+	if _, err := s.revokeWithdrawn(revokeCtx, "", connector.auth.Issuer); err != nil {
+		s.logger.Warn("读收回的授权出错（照样接入）", "connector", connector.ID, "err", err)
+	}
 	config, err := s.oauthConfig(ctx, connector)
 	if err != nil {
 		return "", err
 	}
 	state := string(client) + stateClientSeparator + rand.Text()
 	verifier := oauth2.GenerateVerifier()
+	s.withdrawing.RLock() // 正在请对方作废的等它请完
+	defer s.withdrawing.RUnlock()
 	if err := s.store.insertFlow(ctx, state, flow{connectorID: connector.ID, verifier: s.sealer.seal([]byte(verifier), verifierPurpose(state)),
 		client: client, auth: connector.auth}, s.now().Add(flowLifetime)); err != nil {
 		return "", err
@@ -95,6 +105,9 @@ func (s *Service) FinishAuthorization(ctx context.Context, query url.Values) Out
 	if state == "" {
 		return outcome
 	}
+	s.withdrawing.RLock() // 从取出这次授权到令牌存好，不请对方作废旧的：会把刚同意的一起收回
+	stored := sync.OnceFunc(s.withdrawing.RUnlock)
+	defer stored()
 	taken, ok, err := s.store.takeFlow(ctx, state, s.now())
 	if err != nil || !ok {
 		if err != nil {
@@ -113,12 +126,13 @@ func (s *Service) FinishAuthorization(ctx context.Context, query url.Values) Out
 	if taken.auth.required() {
 		connector.auth = taken.auth
 	}
-	outcome.Result = s.finish(ctx, connector, state, taken, query)
+	outcome.Result = s.finish(ctx, connector, state, taken, query, stored)
 	s.changed(connector.Person, connector.ID)
 	return outcome
 }
 
-func (s *Service) finish(ctx context.Context, connector Connector, state string, taken flow, query url.Values) Result {
+// finish 换令牌、存好（存好了就调 stored），再连上读工具。
+func (s *Service) finish(ctx context.Context, connector Connector, state string, taken flow, query url.Values, stored func()) Result {
 	log := s.logger.With("connector", connector.ID, "person", connector.Person, "service", connector.Title())
 	if code := query.Get("error"); code != "" { // OAuth 的错误码（RFC 6749 §4.1.2.1）
 		log.Warn("对方说没授权", "error", firstRunes(code, 64))
@@ -170,6 +184,7 @@ func (s *Service) finish(ctx context.Context, connector Connector, state string,
 		log.Error("存令牌出错", "err", err)
 		return ResultFailed
 	}
+	stored()
 	s.live.forget(connector.ID) // 存好以后再丢掉手上旧的：这之后都用新的
 	if err := s.refreshTools(ctx, connector); err != nil {
 		log.Warn("授权好了，但连不上服务、读不出工具", "err", err)
@@ -200,46 +215,12 @@ func checkIssuer(iss string, auth authorization) error {
 
 // revoke 请对方作废这个连接器的授权（RFC 7009；对方支持时）。尽力而为：不成功只写日志，不挡删除。
 func (s *Service) revoke(ctx context.Context, connector Connector) {
-	if connector.auth.RevocationURL == "" {
-		return
-	}
 	s.live.flush(ctx, connector.ID) // 刚换来、还没存下的也要作废
 	token, err := s.token(ctx, connector.ID)
-	if err != nil || token == nil {
-		return
+	if err == nil {
+		err = s.revokeToken(ctx, connector, token)
 	}
-	value := token.RefreshToken
-	if value == "" {
-		value = token.AccessToken
-	}
-	config, err := s.oauthConfig(ctx, connector)
-	if err != nil {
-		return
-	}
-	form := url.Values{"token": {value}}
-	if connector.auth.AuthStyle != oauth2.AuthStyleInHeader {
-		form.Set("client_id", config.ClientID)
-		if config.ClientSecret != "" {
-			form.Set("client_secret", config.ClientSecret)
-		}
-	}
-	revokeCtx, cancel := context.WithTimeout(ctx, discoveryTimeout)
-	defer cancel()
-	request, err := http.NewRequestWithContext(revokeCtx, http.MethodPost, connector.auth.RevocationURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return
-	}
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if connector.auth.AuthStyle == oauth2.AuthStyleInHeader {
-		request.SetBasicAuth(url.QueryEscape(config.ClientID), url.QueryEscape(config.ClientSecret))
-	}
-	response, err := s.clientFor(connector).Do(request)
 	if err != nil {
 		s.logger.Warn("请对方作废授权没成（haro 这边照样删掉）", "connector", connector.ID, "err", err)
-		return
-	}
-	_ = response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		s.logger.Warn("请对方作废授权没成（haro 这边照样删掉）", "connector", connector.ID, "status", response.StatusCode)
 	}
 }
