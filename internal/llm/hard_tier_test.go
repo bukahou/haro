@@ -176,6 +176,58 @@ func TestInterruptedRequestsAreEstimated(t *testing.T) {
 	}
 }
 
+// 带着文件的对话里早早点了停：上一句已经把文件放进缓存了，按从缓存读估，只有后面的按写缓存估；文件换了、过了缓存留的时间、没有上一句，还是整份按写缓存估。
+func TestEarlyStopReadsTheCachedFile(t *testing.T) {
+	cachedStart := strings.Replace(hardStarted, `"input_tokens":1000`, `"input_tokens":10,"cache_creation_input_tokens":300000`, 1)
+	server := llmtest.NewClaudeServer(t, llmtest.Script{Events: []string{cachedStart, `{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":7}}`, `{"type":"message_stop"}`}},
+		llmtest.Script{Hang: true})
+	options := hardOptions
+	options.API, options.CacheTTL = claudeAPIForTest("test-key", server.URL, server.Client()), CacheTTL1h
+	model := NewAnthropicChatModel(options)
+	carrying := func(file string, after ...brain.ChatMessage) brain.ChatRequest {
+		return brain.ChatRequest{Messages: append([]brain.ChatMessage{{Role: brain.RoleSystem, Text: "你是 haro。"}, {Role: brain.RoleUser, Synthetic: true, Text: "文件",
+			Documents: []brain.File{{FileAttachment: brain.FileAttachment{ID: file, Kind: brain.FilePDF, Pages: 100}, Data: []byte("%PDF")}}}}, after...)}
+	}
+	ask := func(request brain.ChatRequest) *brain.ReplyUsage {
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		var usage *brain.ReplyUsage
+		for delta := range model.StreamReply(ctx, request) {
+			if delta.Usage != nil {
+				usage = delta.Usage
+			}
+		}
+		if usage == nil {
+			t.Fatal("没有报用量")
+		}
+		return usage.Estimated
+	}
+	if estimated := ask(carrying("a", brain.ChatMessage{Role: brain.RoleUser, Text: "看看"})); estimated != nil {
+		t.Fatalf("第一句答完了：%+v", estimated)
+	}
+	const whole = 100 * (brain.MaxPageTextTokens + brain.MaxPageImageTokens)
+	next := []brain.ChatMessage{{Role: brain.RoleUser, Text: "看看"}, {Role: brain.RoleAssistant, Text: "看了"}, {Role: brain.RoleUser, Text: "发错了"}}
+	if got := ask(carrying("a", next...)); got == nil || got.CacheReadTokens < whole || got.CacheWriteTokens > 1000 || got.CacheWriteTokens == 0 || got.PromptTokens != got.CacheReadTokens+got.CacheWriteTokens || got.CacheWriteLongTokens != got.CacheWriteTokens {
+		t.Errorf("文件在缓存里：%+v", got)
+	}
+	if got := ask(carrying("b", next...)); got == nil || got.CacheReadTokens > 100 || got.CacheWriteTokens < whole {
+		t.Errorf("换了一份：%+v", got)
+	}
+	forbidden := carrying("a", next...)
+	forbidden.ForbidToolCalls = true
+	if got := ask(forbidden); got == nil || got.CacheReadTokens != 0 {
+		t.Errorf("不许调用工具时，前面的缓存接不上：%+v", got)
+	}
+	model.cached.mu.Lock()
+	for key := range model.cached.until {
+		model.cached.until[key] = time.Now().Add(-time.Second)
+	}
+	model.cached.mu.Unlock()
+	if got := ask(carrying("a", next...)); got == nil || got.CacheReadTokens != 0 || got.CacheWriteTokens < whole {
+		t.Errorf("过了缓存留的时间：%+v", got)
+	}
+}
+
 // 断过一次以后去试的那一次，一有回音就算通了：它还在写长回答时，别人的话照样答。
 func TestRecoveryDoesNotWaitForALongAnswer(t *testing.T) {
 	breaker, call := NewUnavailabilityBreaker(20*time.Millisecond, quietBreakerLogger), 0

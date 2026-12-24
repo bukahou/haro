@@ -127,7 +127,7 @@ func (m *OpenAIChatModel) StreamReply(ctx context.Context, request brain.ChatReq
 		}
 		deadline := newStreamDeadline(ctx, m.requestTimeout, m.firstTokenTimeout, 0)
 		defer deadline.close()
-		estimator := newUsageEstimator(request, m.maxTokens, false)
+		estimator := newUsageEstimator(request, m.maxTokens, false, nil)
 		stream := m.client.Chat.Completions.NewStreaming(estimator.watch(deadline.ctx), params)
 		defer stream.Close() // 调用方提前 break 时关掉连接，即中止生成
 		var accumulated openai.ChatCompletionAccumulator

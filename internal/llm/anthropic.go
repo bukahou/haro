@@ -158,6 +158,7 @@ type AnthropicChatModel struct {
 	cacheTTL           anthropic.CacheControlEphemeralTTL // 缓存断点留多久；空 = API 的默认（5 分钟）
 	citable            brain.CitableResults               // nil = 不开引用（见 anthropic_citations.go）
 	web                WebTool                            // 空 = 不用 Claude 自己的联网工具
+	cached             *cachedPrefixes                    // 刚进过提示词缓存的
 }
 
 // 提示词缓存留多久（AnthropicOptions.CacheTTL 的取值），用在断点 ① ②；一轮里连着调工具的断点 ③ 总是 5 分钟（见 markToolLoopForCache）。
@@ -165,6 +166,14 @@ const (
 	CacheTTL5m = string(anthropic.CacheControlEphemeralTTLTTL5m)
 	CacheTTL1h = string(anthropic.CacheControlEphemeralTTLTTL1h)
 )
+
+// CacheKept 是 CacheTTL 的取值对应多久（空 = 默认的 5 分钟）。
+func CacheKept(ttl string) time.Duration {
+	if ttl == CacheTTL1h {
+		return time.Hour
+	}
+	return 5 * time.Minute
+}
 
 // ValidateClaudeCacheTTL 检查缓存留多久（空 = 默认的 5 分钟）。
 func ValidateClaudeCacheTTL(ttl string) error {
@@ -247,7 +256,7 @@ func NewAnthropicChatModel(options AnthropicOptions) *AnthropicChatModel {
 	return &AnthropicChatModel{api: options.API, model: options.Model, maxTokens: options.MaxTokens,
 		effort: anthropic.OutputConfigEffort(options.Effort), thinking: options.Thinking, maxRetries: options.MaxRetries,
 		firstTokenTimeout: options.FirstTokenTimeout, firstOutputTimeout: options.FirstOutputTimeout, requestTimeout: options.RequestTimeout,
-		cacheTTL: anthropic.CacheControlEphemeralTTL(options.CacheTTL), citable: options.Citable, web: options.Web}
+		cacheTTL: anthropic.CacheControlEphemeralTTL(options.CacheTTL), citable: options.Citable, web: options.Web, cached: &cachedPrefixes{}}
 }
 
 // cacheControl 是这个模型的缓存断点（留多久按 CacheTTL）。
@@ -256,6 +265,9 @@ func (m *AnthropicChatModel) cacheControl() anthropic.CacheControlEphemeralParam
 	breakpoint.TTL = m.cacheTTL
 	return breakpoint
 }
+
+// cacheKept 是缓存留多久。
+func (m *AnthropicChatModel) cacheKept() time.Duration { return CacheKept(string(m.cacheTTL)) }
 
 // thinkingConfig 按 Thinking 组装请求里的 thinking。
 func (m *AnthropicChatModel) thinkingConfig() anthropic.ThinkingConfigParamUnion {
@@ -318,10 +330,11 @@ func (m *AnthropicChatModel) StreamReply(ctx context.Context, request brain.Chat
 // 这时什么结尾都没交出，之前几次的用量、联网拿到的记在 paused 里。
 func (m *AnthropicChatModel) streamOnce(ctx context.Context, deadline *streamDeadline, request brain.ChatRequest, params anthropic.MessageNewParams,
 	sent []brain.CitableResult, paused *pausedTurn, yield func(brain.ReplyDelta, error) bool) (again bool) {
-	estimator := newUsageEstimator(request, m.maxTokens, m.cacheTTL == anthropic.CacheControlEphemeralTTLTTL1h)
+	estimator := newUsageEstimator(request, m.maxTokens, m.cacheTTL == anthropic.CacheControlEphemeralTTLTTL1h, m.cached)
 	stream := m.api.client.Messages.NewStreaming(estimator.watch(deadline.ctx), params, option.WithMaxRetries(m.maxRetries))
 	defer stream.Close() // 调用方提前 break 时关掉连接，即中止生成
 	var message anthropic.Message
+	defer func() { estimator.answered(partialUsage(message), m.cacheKept()) }()
 	stopped := false // 收到了 message_stop
 	cited := citationReader{sent: sent}
 	for stream.Next() {

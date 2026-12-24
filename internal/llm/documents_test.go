@@ -66,7 +66,7 @@ func TestAnthropicSendsDocuments(t *testing.T) {
 	}
 }
 
-// 带着文件的几次请求加起来太大时排队：前面的答完才轮到；不带文件的不受影响；等着时取消了马上回来。带着文件时等它开始响应也等得久一些。
+// 带着文件的几次请求加起来太大时排队：前面的答完才轮到；不带文件的、只带着小的不受影响；等着时取消了马上回来。带着文件时等它开始响应也等得久一些。
 func TestDocumentsQueue(t *testing.T) {
 	carrying := func(bytes int) brain.ChatRequest {
 		return brain.ChatRequest{Messages: []brain.ChatMessage{{Role: brain.RoleUser, Documents: []brain.File{{Data: make([]byte, bytes)}}}}}
@@ -81,13 +81,15 @@ func TestDocumentsQueue(t *testing.T) {
 	}
 	short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := holdDocuments(short, carrying(1)); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := holdDocuments(short, carrying(documentsUnqueued+1)); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("满了要等：%v", err)
 	}
-	if release, err := holdDocuments(short, brain.ChatRequest{}); err != nil {
-		t.Errorf("不带文件的不排：%v", err)
-	} else {
-		release()
+	for name, request := range map[string]brain.ChatRequest{"不带文件的": {}, "只带着小的": carrying(documentsUnqueued)} {
+		if release, err := holdDocuments(short, request); err != nil {
+			t.Errorf("%s不排：%v", name, err)
+		} else {
+			release()
+		}
 	}
 	releases[0]()
 	release, err := holdDocuments(t.Context(), carrying(10<<20))
