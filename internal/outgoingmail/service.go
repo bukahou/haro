@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -28,7 +29,8 @@ type Options struct {
 // Service 见包的说明。可以并发使用。
 type Service struct {
 	Options
-	store *Store
+	store       *Store
+	proofreader Proofreader // 见 ProofreadWith；nil = 不核对
 
 	mu      sync.Mutex
 	sending map[string]chan struct{} // 正在发的：发完关掉
@@ -39,7 +41,7 @@ type Service struct {
 const (
 	// sendTimeout 是发一封最多等多久：等不到就记成不知道发出去没有。定值
 	sendTimeout = 45 * time.Second
-	// lookupTimeout 是起草时查以前通没通过信，一共最多等多久；查不出来的当成第一次。定值
+	// lookupTimeout 是起草时查以前有没有给他们发过信，一共最多等多久；查不出来的当成第一次。定值
 	lookupTimeout = 8 * time.Second
 	// recordAttempts、recordDelay：发完记不下结果（库一时写不了）时再试几次、隔多久。定值
 	recordAttempts = 5
@@ -115,6 +117,8 @@ type Evidence interface {
 	Mentioned(address string) bool
 	// NewLinks 是一段话里主人没写过的网址
 	NewLinks(text string) []string
+	// Talk 是主人和 haro 在这条对话里说的话，早的在前（太长时只有最近的）
+	Talk() []Line
 }
 
 // Request 是起草一封。
@@ -147,12 +151,15 @@ func (s *Service) Draft(ctx context.Context, person string, request Request) (Ma
 		if err != nil {
 			return Mail{}, err
 		}
+		if original.From != nil {
+			original.From = new(original.From.shown())
+		}
 		reply, content.Subject = &original, replySubject(original.Subject)
 		if len(content.To) == 0 {
 			content.To = original.To
 		}
 	}
-	w, err := s.write(ctx, person, AuthorHaro, content, reply, request.Evidence)
+	w, err := s.write(ctx, person, AuthorHaro, content, reply, request.Evidence, nil)
 	if err != nil {
 		return Mail{}, err
 	}
@@ -228,7 +235,7 @@ func (s *Service) revise(ctx context.Context, person, id string, version int, au
 	if author == AuthorHaro { // 上一版里就有的，不算新找来的
 		evidence = carried{Evidence: evidence, mail: current}
 	}
-	w, err := s.write(ctx, person, author, content, current.Reply, evidence)
+	w, err := s.write(ctx, person, author, content, current.Reply, evidence, &current)
 	if err != nil {
 		return current, err
 	}
@@ -287,8 +294,8 @@ func (c carried) NewLinks(text string) []string {
 	})
 }
 
-// write 核对、整理要存的一版，算好要给主人标出来的。
-func (s *Service) write(ctx context.Context, person string, author Author, content Content, reply *Reply, evidence Evidence) (written, error) {
+// write 核对、整理要存的一版，算好要给主人标出来的；previous 是改的哪一版（nil = 新起草的）。
+func (s *Service) write(ctx context.Context, person string, author Author, content Content, reply *Reply, evidence Evidence, previous *Mail) (written, error) {
 	content, err := normalized(content)
 	if err != nil {
 		return written{}, err
@@ -301,15 +308,20 @@ func (s *Service) write(ctx context.Context, person string, author Author, conte
 	if reply != nil {
 		original = append(slices.Clone(reply.To), reply.Others...)
 	}
-	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
+	for _, address := range content.Recipients() {
+		if evidence != nil && !contains(original, address) && !contains(known, address) && !evidence.Mentioned(address.Address) {
+			return written{}, fieldissue.InBody(ErrUnknownAddress, "unknown_address", nil, address.Address+" 哪里都没出现过：不要猜，问主人地址是什么", "to")
+		}
+	}
 	notes := Notes{}
+	var reviewing sync.WaitGroup
+	reviewing.Go(func() { notes.Review = s.proofread(ctx, person, author, content, reply, evidence, previous) }) // 和查以前发没发过同时做
+	defer reviewing.Wait()
+	looking, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
 	for _, address := range content.Recipients() {
 		note := RecipientNote{Address: address.Address}
 		inOriginal, sentBefore := contains(original, address), contains(known, address)
-		if evidence != nil && !inOriginal && !sentBefore && !evidence.Mentioned(address.Address) {
-			return written{}, fieldissue.InBody(ErrUnknownAddress, "unknown_address", nil, address.Address+" 哪里都没出现过：不要猜，问主人地址是什么", "to")
-		}
 		if like, found := looksLike(address, original, true); found {
 			note.Marks, note.Like = append(note.Marks, MarkLooksLike), like.Address
 		} else if like, found := looksLike(address, known, false); found && !sentBefore {
@@ -318,7 +330,7 @@ func (s *Service) write(ctx context.Context, person string, author Author, conte
 		if reply != nil && !inOriginal {
 			note.Marks = append(note.Marks, MarkNotInOriginal)
 		}
-		if !inOriginal && !sentBefore && !s.corresponded(ctx, person, address) {
+		if !sentBefore && !s.sentTo(looking, person, address) {
 			note.Marks = append(note.Marks, MarkFirstTime)
 		}
 		if evidence != nil && !inOriginal && !sentBefore && !evidence.Wrote(address.Address) {
@@ -338,17 +350,32 @@ func (s *Service) write(ctx context.Context, person string, author Author, conte
 	if evidence != nil {
 		notes.Links = evidence.NewLinks(content.Subject + "\n" + content.Body)
 	}
+	reviewing.Wait()
 	return written{author: author, content: content, notes: notes}, nil
 }
 
-// corresponded 判断收发过的信里有没有这个地址；查不出来的当成没有（多标一次不要紧）。
-func (s *Service) corresponded(ctx context.Context, person string, address Address) bool {
-	before, err := s.Mailer.Corresponded(ctx, person, address.Address)
+// sentTo 判断邮箱里有没有给这个地址发过的信；查不出来的当成没有（多标一次不要紧）。
+func (s *Service) sentTo(ctx context.Context, person string, address Address) bool {
+	before, err := s.Mailer.SentTo(ctx, person, address.Address)
 	if err != nil {
-		s.Logger.Info("没查出来以前通没通过信：当成第一次", "person", person, "err", err)
+		s.Logger.Info("没查出来以前有没有给他发过信：当成第一次", "person", person, "kind", errorKind(err))
 	}
 	return err == nil && before
 }
+
+// errorKind 是错误写进日志的样子：只写种类。对方的原话里可能带着地址、信里的话，日志不是只有主人看得到。
+func errorKind(err error) string {
+	var kinds []string
+	for ; err != nil && len(kinds) < maxErrorKinds; err = errors.Unwrap(err) {
+		if kind := fmt.Sprintf("%T", err); len(kinds) == 0 || kinds[len(kinds)-1] != kind {
+			kinds = append(kinds, kind)
+		}
+	}
+	return strings.Join(kinds, " ← ")
+}
+
+// maxErrorKinds：一个错误最多写几层。定值
+const maxErrorKinds = 5
 
 // normalized 核对、整理一版的内容。
 func normalized(content Content) (Content, error) {
@@ -373,7 +400,7 @@ func normalized(content Content) (Content, error) {
 		}
 		*field.list = kept
 	}
-	content.Subject, content.Body = strings.Join(strings.Fields(content.Subject), " "), strings.TrimSpace(strings.ReplaceAll(content.Body, "\r\n", "\n"))
+	content.Subject, content.Body = strings.Join(strings.Fields(visible(content.Subject)), " "), strings.TrimSpace(visible(content.Body))
 	switch {
 	case len(content.To) == 0:
 		return invalid("required", "要写收件人", nil, "to")
@@ -397,12 +424,12 @@ func (s *Service) Find(ctx context.Context, person, id string, version int) (Mai
 	return s.settled(mail), err
 }
 
-// Carried 是对话里的一张卡片现在该显示哪一版：haro 写的第 version 版；主人后来自己改了字、haro 还没再改过的，是他改完的那一版。
+// Carried 是对话里的一张卡片现在该显示哪一版：haro 写的第 version 版；主人后来自己改了字、又拿出来看过（Retry）、haro 还没再改过的，是最后那一版。
 func (s *Service) Carried(ctx context.Context, person, id string, version int) (Mail, error) {
 	mail, err := s.Find(ctx, person, id, version)
 	for err == nil && mail.Superseded() {
 		var next Mail
-		if next, err = s.Find(ctx, person, id, mail.Version+1); err != nil || next.Author != AuthorOwner {
+		if next, err = s.Find(ctx, person, id, mail.Version+1); err != nil || next.Author != AuthorOwner && digestOf(next.Content, next.Reply) != digestOf(mail.Content, mail.Reply) {
 			break
 		}
 		mail = next
@@ -444,15 +471,26 @@ func (s *Service) Records(ctx context.Context, person, before string, limit int)
 	return s.settledAll(s.store.attempts(ctx, person, before, limit))
 }
 
-// Retry 是「再来一次」：过期了的、确定没发出去的重新等他点，⛔ 不直接发。
+// Expired 是过期了没发的，刚过期的在前，最多 limit 封；放了 KeepUnsent 以后清掉。
+func (s *Service) Expired(ctx context.Context, person string, limit int) ([]Mail, error) {
+	return s.settledAll(s.store.expired(ctx, person, s.now(), limit))
+}
+
+// Retry 是「再拿出来看看」：过期了的、确定没发出去的重新等他点，⛔ 不直接发。出新的一版（内容一样）：先前点过发送、路上耽搁了才到的那一次，
+// 看着的是旧的，不会就这么发出去。再点一次一样。
 func (s *Service) Retry(ctx context.Context, person, id string, version int) (Mail, error) {
 	return s.act(ctx, person, id, func(mail Mail, now time.Time) (bool, error) {
 		return s.store.reopen(ctx, person, id, version, now, now.Add(s.ttl(mail.Origin)))
 	}, func(mail Mail) error {
-		if mail.Version != version {
-			return ErrChanged
+		switch mail.Version {
+		case version:
+			return ErrClosed
+		case version + 1: // 已经拿出来了（断线重试）
+			if before, err := s.Find(ctx, person, id, version); err == nil && mail.State == StateOpen && digestOf(before.Content, before.Reply) == digestOf(mail.Content, mail.Reply) {
+				return nil
+			}
 		}
-		return ErrClosed
+		return ErrChanged
 	})
 }
 
@@ -495,8 +533,15 @@ func (s *Service) Remove(ctx context.Context, person, id string) error {
 }
 
 // Send 是主人在 App 里点了发送：version 是他看着的那一版。等到有结果才返回（ctx 结束了照样发完）；同一版再点一次不会再发，返回那一次的结果。
-// 改过了的 ErrChanged，过期了的 ErrExpired，不要了的 ErrClosed，今天发得太多的 ErrDailyLimit：都没有发。
+// 改过了的 ErrChanged，过期了的 ErrExpired，不要了的 ErrClosed，还留着空的 ErrBlanks，今天发得太多的 ErrDailyLimit：都没有发。
 func (s *Service) Send(ctx context.Context, person, id string, version int) (Mail, error) {
+	seen, err := s.Find(context.WithoutCancel(ctx), person, id, version) // 一版写好了就不再变：先看它留没留着空
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return Mail{}, err
+	}
+	if seen.Waiting() && !seen.CanSend() {
+		return seen, ErrBlanks
+	}
 	done, err := s.start(ctx, person, id, version)
 	if err != nil {
 		return Mail{}, err
@@ -571,10 +616,10 @@ func (s *Service) deliver(person, id string, version int, now time.Time) {
 		log.Info("邮件发出去了")
 	case errors.As(err, &notSent):
 		state, reason = StateFailed, notSent.Reason
-		log.Warn("邮件没发出去", "reason", reason, "err", err)
+		log.Warn("邮件没发出去", "reason", reason, "kind", errorKind(err))
 	default:
 		state = StateUnknown
-		log.Warn("邮件不知道发出去没有：不自己重发", "err", err)
+		log.Warn("邮件不知道发出去没有：不自己重发", "kind", errorKind(err))
 	}
 	for attempt := range recordAttempts {
 		if err = s.store.finish(context.Background(), id, state, reason, sent, s.now()); err == nil {

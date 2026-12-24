@@ -36,7 +36,7 @@ export interface MonthSpending {
      */
   used_ratio: number | null;
   spent: MoneyTotal;
-  /** 这个月的上限（含口头提高的）；null = 不设上限 */
+  /** 这个月的上限（含临时提高的）；null = 不设上限 */
   cap?: Money | null;
   /** 离上限还有多少（估计的也减掉） */
   remaining?: Money | null;
@@ -50,7 +50,7 @@ export interface MonthSpending {
   /** 难题那一档这个月花了多少（0.31.0；已经算在 spent 里）；不是管理员、没有这一档是 null */
   hard?: HardSpending | null;
   status: SpendingStatus;
-  /** 到上限后能不能口头临时提高 */
+  /** 到上限后能不能临时提高：跟 haro 说一声，再在 App、网页里点确认（口头说「好」不算） */
   can_raise: boolean;
   raise_amount?: Money | null;
 }

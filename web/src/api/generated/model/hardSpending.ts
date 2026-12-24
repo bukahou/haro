@@ -27,7 +27,7 @@ import type { MoneyTotal } from './moneyTotal';
 import type { SpendingStatus } from './spendingStatus';
 
 /**
- * 难题那一档每月另有上限：到了只停难题，日常照常；口头提高月上限不提高它
+ * 难题那一档每月另有上限：到了只停难题，日常照常；临时提高月上限不提高它
  */
 export interface HardSpending {
   /** 这一档的名字（按 Accept-Language） */

@@ -168,6 +168,7 @@ export * from './mailList';
 export * from './mailMark';
 export * from './mailRecipient';
 export * from './mailReplyTo';
+export * from './mailSender';
 export * from './mailState';
 export * from './mailVersion';
 export * from './me';

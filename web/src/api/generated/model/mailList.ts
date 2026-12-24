@@ -26,6 +26,8 @@ import type { Mail } from './mail';
 
 export interface MailList {
   waiting: Mail[];
+  /** 过期了没发的：能打开看、能再拿出来（retryMail）、能删 */
+  expired: Mail[];
   records: Mail[];
   /**
      * 还有更早的：下一页的 `before`；没有了是 null

@@ -27,7 +27,10 @@ import type { MailMark } from './mailMark';
 export interface MailRecipient {
   /** 完整的地址，一定要显示出来 */
   address: string;
-  /** @nullable */
+  /**
+     * 显示的名字，可以没有；对方把名字写成另一个地址的不给
+     * @nullable
+     */
   name: string | null;
   /** 要标出来的（第一次发给这个地址、看起来像另一个人……），显眼一点 */
   marks: MailMark[];

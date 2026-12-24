@@ -3,6 +3,7 @@ package appserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -32,9 +33,10 @@ type postbox struct {
 func (p *postbox) Ready(context.Context, string) error { return p.ready }
 func (p *postbox) SentFolder() string                  { return "https://mail.example.com/sent" }
 func (p *postbox) Original(_ context.Context, _, thread, message string) (outgoingmail.Reply, error) {
-	return outgoingmail.Reply{ThreadID: thread, MessageID: message, Subject: "合同", To: []outgoingmail.Address{{Address: "boss@example.com", Name: "田中"}}, URL: "https://mail.example.com/o"}, nil
+	return outgoingmail.Reply{ThreadID: thread, MessageID: message, Subject: "合同", To: []outgoingmail.Address{{Address: "boss@example.com", Name: "田中"}}, URL: "https://mail.example.com/o",
+		From: &outgoingmail.Address{Address: "boss@example.com", Name: "田中"}, At: time.Date(2026, 12, 20, 0, 30, 0, 0, time.UTC)}, nil
 }
-func (p *postbox) Corresponded(context.Context, string, string) (bool, error) { return false, nil }
+func (p *postbox) SentTo(context.Context, string, string) (bool, error) { return false, nil }
 func (p *postbox) Send(_ context.Context, approval outgoingmail.Approval, content outgoingmail.Content, reply *outgoingmail.Reply) (outgoingmail.Sent, error) {
 	if err := approval.Check("主人", content, reply, time.Now()); err != nil {
 		return outgoingmail.Sent{}, &outgoingmail.NotSentError{Reason: outgoingmail.ReasonRefused, Err: err}
@@ -50,8 +52,19 @@ func (p *postbox) Send(_ context.Context, approval outgoingmail.Approval, conten
 
 type mailFixture struct {
 	fixture
-	post *postbox
-	mail *outgoingmail.Service
+	post  *postbox
+	mail  *outgoingmail.Service
+	proof *mailProof
+}
+
+// mailProof 是假的核对：照给的交回。
+type mailProof struct {
+	found outgoingmail.Findings
+	err   error
+}
+
+func (p *mailProof) Proofread(context.Context, outgoingmail.Proof) (outgoingmail.Findings, error) {
+	return p.found, p.err
 }
 
 func (f mailFixture) owner(t *testing.T, method, path, body string, want int) map[string]any {
@@ -65,16 +78,24 @@ func (f mailFixture) owner(t *testing.T, method, path, body string, want int) ma
 
 func newMailFixture(t *testing.T, replies ...braintest.Reply) mailFixture {
 	t.Helper()
+	return newMailFixtureExpiring(t, 0, replies...)
+}
+
+// newMailFixtureExpiring 的草稿 ttl 没点就过期（0 = 平常的十分钟）。
+func newMailFixtureExpiring(t *testing.T, ttl time.Duration, replies ...braintest.Reply) mailFixture {
+	t.Helper()
 	post := &postbox{}
 	store, err := outgoingmail.OpenStore(t.Context(), filepath.Join(t.TempDir(), "mail.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := outgoingmail.NewService(t.Context(), store, outgoingmail.Options{Mailer: post, Logger: quietLogger})
+	service, err := outgoingmail.NewService(t.Context(), store, outgoingmail.Options{Mailer: post, AskedTTL: ttl, Logger: quietLogger})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = service.Close() })
+	proof := &mailProof{}
+	service.ProofreadWith(proof)
 	box, err := tools.NewToolbox(t.Context(), quietLogger, tools.MailTools(service, time.Local, quietLogger))
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +106,7 @@ func newMailFixture(t *testing.T, replies ...braintest.Reply) mailFixture {
 			t.Fatal(err)
 		}
 	}
-	return mailFixture{newChatFixtureWith(t, &scriptedModel{braintest.NewModel(t, replies...)}, box, func(options *Options) { options.Mail = service }), post, service}
+	return mailFixture{newChatFixtureWith(t, &scriptedModel{braintest.NewModel(t, replies...)}, box, func(options *Options) { options.Mail = service }), post, service, proof}
 }
 
 // 从对话里起草到发出去：卡片（要写 blocks=mail 才给）、等你处理、改字、点了发、记录、删；别的账号看不到。
@@ -189,15 +210,19 @@ func TestMailNotices(t *testing.T) {
 		view["reply_to"].(map[string]any)["subject"] != "合同" || view["subject"] != "Re: 合同" || !strings.Contains(marks, "看起来像 boss@example.com，地址不一样") || !strings.Contains(marks, "原信里没有这个人") {
 		t.Errorf("%v\n%v\n%v", view, notices, marks)
 	}
+	if original := view["reply_to"].(map[string]any); fmt.Sprint(original["from"]) != "map[address:boss@example.com name:田中]" || original["sent_at"] != "2026-12-20T00:30:00Z" || original["url"] != "https://mail.example.com/o" {
+		t.Errorf("回的是谁、什么时候写的：%v", original)
+	}
 	f.post.fail = &outgoingmail.NotSentError{Reason: outgoingmail.ReasonReconnect}
-	if failed := f.owner(t, "POST", path+"/send", `{"version":1}`, 200); failed["state"] != "failed" || failed["can_retry"] != true || !strings.Contains(fmt.Sprint(failed["state_note"]), "重新接入") {
+	if failed := f.owner(t, "POST", path+"/send", `{"version":1}`, 200); failed["state"] != "failed" || failed["can_retry"] != true || failed["retry_label"] != "再拿出来看看" || !strings.Contains(fmt.Sprint(failed["state_note"]), "重新接入") {
 		t.Errorf("%v", failed)
 	}
-	if again := f.owner(t, "POST", path+"/retry", `{"version":1}`, 200); again["state"] != "waiting" || again["state_note"] != nil {
+	if again := f.owner(t, "POST", path+"/retry", `{"version":1}`, 200); again["state"] != "waiting" || again["state_note"] != nil || again["version"] != 2.0 || again["retry_label"] != nil {
 		t.Errorf("%v", again)
 	}
+	f.owner(t, "POST", path+"/send", `{"version":1}`, 409) // 先前那一次迟到了
 	f.post.fail = brain.ErrOutcomeUnknown
-	if unknown := f.owner(t, "POST", path+"/send", `{"version":1}`, 200); unknown["state"] != "unknown" || unknown["can_retry"] != false || unknown["mail_url"] != "https://mail.example.com/sent" ||
+	if unknown := f.owner(t, "POST", path+"/send", `{"version":2}`, 200); unknown["state"] != "unknown" || unknown["can_retry"] != false || unknown["mail_url"] != "https://mail.example.com/sent" ||
 		!strings.Contains(fmt.Sprint(unknown["state_note"]), "可能发出去了，也可能没有") {
 		t.Errorf("%v", unknown)
 	}
@@ -208,7 +233,65 @@ func TestMailNotices(t *testing.T) {
 	f.owner(t, "GET", "/api/v1/mails/没有的", "", 404)
 }
 
+// 核对出来的写在卡片上（引用原话、星期几由代码算）；留着空的不能发、写明为什么，能不要、能改；没核对成的写明；过期了的在清单里另有一栏。
+func TestMailProofOnTheCard(t *testing.T) {
+	f := newMailFixture(t)
+	day, written := soon()
+	wrong := day.AddDate(0, 0, 6)
+	f.proof.found = outgoingmail.Findings{Unsaid: []string{"今天会把工作交接好", "尽快回复"}, Blanks: []string{"[电话]"}, Clashes: []outgoingmail.Clash{{One: "三点开始", Other: "两点结束"}},
+		Weekdays: []outgoingmail.WeekdayClaim{{Quote: written + "（错的）", Date: day, Written: wrong.Weekday()}}}
+	mail, err := f.mail.Draft(t.Context(), "主人", outgoingmail.Request{To: []outgoingmail.Address{{Address: "friend@example.com"}}, Subject: "请假", Body: "今天会把工作交接好，尽快回复。" + written + "（错的）三点开始，两点结束。电话 [电话]", Evidence: seesEverything{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/mails/" + mail.ID
+	view := f.owner(t, "GET", path, "", 200)
+	notices := fmt.Sprint(view["notices"])
+	for _, want := range []string{"这几处你没说过，看一眼：「今天会把工作交接好」「尽快回复」", "「" + written + "（错的）」：", "前后对不上：「三点开始」「两点结束」", written + "是星期" + weekdayIn(day) + "，信里写的是星期" + weekdayIn(wrong)} {
+		if !strings.Contains(notices, want) {
+			t.Errorf("没有「%s」：%s", want, notices)
+		}
+	}
+	if view["state"] != "waiting" || view["can_send"] != false || view["can_discard"] != true || view["can_edit"] != true || view["state_note"] != "还有要你填的空：「[电话]」。改好了才能发。" || strings.Contains(notices, "没有核对过") {
+		t.Errorf("%v", view)
+	}
+	if problem := f.owner(t, "POST", path+"/send", `{"version":1}`, 409); !strings.Contains(fmt.Sprint(problem["detail"]), "要你填的空") || len(f.post.sent) != 0 {
+		t.Errorf("%v", problem)
+	}
+	f.proof.err = errors.New("连不上")
+	if edited := f.owner(t, "PATCH", path, `{"version":1,"body":"今天会把工作交接好。"}`, 200); edited["can_send"] != true || !strings.Contains(fmt.Sprint(edited["notices"]), "没有核对过") || !strings.Contains(fmt.Sprint(edited["notices"]), "「今天会把工作交接好」") {
+		t.Errorf("没核对成的照样能发：%v", edited)
+	}
+	if list := f.owner(t, "GET", "/api/v1/mails", "", 200); len(list["waiting"].([]any)) != 1 || len(list["expired"].([]any)) != 0 {
+		t.Errorf("%v", list)
+	}
+	late := newMailFixtureExpiring(t, time.Nanosecond)
+	if _, err := late.mail.Draft(t.Context(), "主人", outgoingmail.Request{To: []outgoingmail.Address{{Address: "friend@example.com"}}, Subject: "过期的", Body: "x", Evidence: seesEverything{}}); err != nil {
+		t.Fatal(err)
+	}
+	list := late.owner(t, "GET", "/api/v1/mails", "", 200)
+	if expired := list["expired"].([]any); len(list["waiting"].([]any)) != 0 || len(expired) != 1 || expired[0].(map[string]any)["retry_label"] != "再拿出来看看" || expired[0].(map[string]any)["can_delete"] != true {
+		t.Errorf("过期了没发的：%v", list)
+	}
+	if older := late.owner(t, "GET", "/api/v1/mails?before=x", "", 200); len(older["expired"].([]any)) != 0 {
+		t.Errorf("只在第一页：%v", older)
+	}
+}
+
+// soon 是二十天以后的那一天；written 是信里的写法。
+func soon() (day time.Time, written string) {
+	day = time.Now().AddDate(0, 0, 20)
+	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+	return day, fmt.Sprintf("%d月%d日", day.Month(), day.Day())
+}
+
+func weekdayIn(day time.Time) string {
+	return []string{"日", "一", "二", "三", "四", "五", "六"}[day.Weekday()]
+}
+
 type seesEverything struct{}
+
+func (seesEverything) Talk() []outgoingmail.Line { return nil }
 
 func (seesEverything) Wrote(string) bool             { return true }
 func (seesEverything) Mentioned(string) bool         { return true }
@@ -248,7 +331,8 @@ func TestMailTexts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := []string{"unknown.note", "origin.asked", "origin.prepared", "written.haro", "written.owner", "conflict.changed", "conflict.expired", "conflict.closed", "conflict.daily_limit"}
+	keys := []string{"unknown.note", "origin.asked", "origin.prepared", "written.haro", "written.owner", "conflict.changed", "conflict.expired", "conflict.closed", "conflict.daily_limit", "conflict.blanks", "blanks",
+		"quote", "retry", "notice.unsaid", "notice.weekday", "notice.clash", "notice.unchecked"}
 	for _, state := range states {
 		keys = append(keys, "state."+state)
 	}

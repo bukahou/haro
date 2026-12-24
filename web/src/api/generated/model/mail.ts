@@ -37,7 +37,7 @@ export interface Mail {
   /** 写好的（「等你点发送」「发出去了」「过期了，没有发」「有新的一版了」），直接显示 */
   state_label: string;
   /**
-     * 为什么没发成、不知道发出去没有时该怎么办，写好的一句；没什么要说的是 null
+     * 写好的一句，直接显示：还等着你点、却不能发的是为什么（正文里留着要你填的空），没发成是为什么，不知道发出去没有时该怎么办；没什么要说的是 null
      * @nullable
      */
   state_note: string | null;
@@ -50,7 +50,7 @@ export interface Mail {
   body: string;
   /** 回的是哪一封；新写的是 null */
   reply_to: MailReplyTo | null;
-  /** 要你看一眼的（写这封时看过别人写的内容、没有发给原来写信的人、正文里的网址你没写过），一条一句，显眼一点 */
+  /** 要你看一眼的，一条一句，显眼一点：正文里你没说过的事、星期几写错了的日期、前后对不上的时间、你没写过的网址，写这封时看过别人写的内容，没有发给原来写信的人，这一版没有核对过 */
   notices: string[];
   /** 这一版谁写的、什么时候（「haro 写的，15:20」「你改的，15:22」），直接显示 */
   written_label: string;
@@ -84,10 +84,16 @@ export interface Mail {
      * @nullable
      */
   mail_url: string | null;
+  /** 能不能点发送。还等着你点（`state` = waiting）也可能是 false：还留着要你填的空，先改掉，为什么写在 `state_note` */
   can_send: boolean;
   /** 能不能改（editMail） */
   can_edit: boolean;
   can_discard: boolean;
   can_retry: boolean;
+  /**
+     * 能再拿出来时按钮上的字（「再拿出来看看」），直接显示；不能时是 null
+     * @nullable
+     */
+  retry_label: string | null;
   can_delete: boolean;
 }

@@ -28,7 +28,7 @@ type post struct {
 	known    map[string]bool
 	original Reply
 	ready    error
-	err      error // Original、Corresponded 的错误
+	err      error // Original、SentTo 的错误
 	before   func() error
 	after    func() error
 	now      func() time.Time
@@ -44,7 +44,7 @@ func (p *post) Original(_ context.Context, _, thread, message string) (Reply, er
 	original.ThreadID, original.MessageID = thread, message
 	return original, nil
 }
-func (p *post) Corresponded(_ context.Context, _, address string) (bool, error) {
+func (p *post) SentTo(_ context.Context, _, address string) (bool, error) {
 	return p.known[address], p.err
 }
 func (p *post) Send(_ context.Context, approval Approval, content Content, reply *Reply) (Sent, error) {
@@ -77,6 +77,7 @@ func (p *post) count() int {
 // said 是照给的话当依据：主人写过的、查到的。
 type said struct{ wrote, found string }
 
+func (s said) Talk() []Line                  { return []Line{{ByOwner: true, Text: s.wrote}} }
 func (s said) Wrote(address string) bool     { return strings.Contains(s.wrote, address) }
 func (s said) Mentioned(address string) bool { return strings.Contains(s.wrote+s.found, address) }
 func (s said) NewLinks(text string) (links []string) {
@@ -271,10 +272,11 @@ func TestWhatTheMailboxSays(t *testing.T) {
 		if _, err := o.Retry(ctx, owner, mail.ID, 9); !errors.Is(err, ErrChanged) {
 			t.Errorf("看着别的一版：%v", err)
 		}
-		if waiting, err := o.Retry(ctx, owner, mail.ID, 1); err != nil || waiting.State != StateOpen || o.post.count() != 0 {
+		waiting, err := o.Retry(ctx, owner, mail.ID, 1)
+		if err != nil || waiting.State != StateOpen || o.post.count() != 0 {
 			t.Errorf("再来一次只是重新等着：%+v %v", waiting, err)
 		}
-		if sent, err := o.Send(ctx, owner, mail.ID, 1); err != nil || sent.State != StateSent || o.post.count() != 1 {
+		if sent, err := o.Send(ctx, owner, mail.ID, waiting.Version); err != nil || sent.State != StateSent || o.post.count() != 1 {
 			t.Errorf("%+v %v", sent, err)
 		}
 	})
@@ -327,22 +329,33 @@ func TestDraftsExpire(t *testing.T) {
 	if _, err := o.Send(ctx, owner, mail.ID, 1); !errors.Is(err, ErrExpired) || o.post.count() != 0 {
 		t.Errorf("过期了点：%v", err)
 	}
-	if again, err := o.Retry(ctx, owner, mail.ID, 1); err != nil || !again.CanSend() || !again.ExpiresAt.Equal(o.clock.Add(AskedTTL)) {
-		t.Errorf("再来一次：%+v %v", again, err)
+	if list, err := o.Expired(ctx, owner, 10); err != nil || len(list) != 1 || list[0].ID != mail.ID || list[0].State != StateExpired {
+		t.Errorf("过期了没发的列得出来：%+v %v", list, err)
 	}
-	if _, err := o.Retry(ctx, owner, mail.ID, 1); !errors.Is(err, ErrClosed) {
+	for range 2 { // 断线重试一样
+		if again, err := o.Retry(ctx, owner, mail.ID, 1); err != nil || !again.CanSend() || again.Version != 2 || again.Content.Body != "你好" || !again.ExpiresAt.Equal(o.clock.Add(AskedTTL)) {
+			t.Errorf("再来一次：%+v %v", again, err)
+		}
+	}
+	if _, err := o.Retry(ctx, owner, mail.ID, 2); !errors.Is(err, ErrClosed) {
 		t.Errorf("还等着的：%v", err)
+	}
+	if list, _ := o.Expired(ctx, owner, 10); len(list) != 0 {
+		t.Errorf("又拿出来的不算过期：%+v", list)
+	}
+	if shown, err := o.Carried(ctx, owner, mail.ID, 1); err != nil || shown.Version != 2 || !shown.CanSend() {
+		t.Errorf("对话里的卡片跟着是拿出来的那一版：%+v %v", shown, err)
 	}
 	for range 2 {
 		if gone, err := o.Discard(ctx, owner, mail.ID); err != nil || gone.State != StateCancelled || gone.CanRetry() {
 			t.Errorf("不要了：%+v %v", gone, err)
 		}
 	}
-	if _, err := o.Send(ctx, owner, mail.ID, 1); !errors.Is(err, ErrClosed) || o.post.count() != 0 {
+	if _, err := o.Send(ctx, owner, mail.ID, 2); !errors.Is(err, ErrClosed) || o.post.count() != 0 {
 		t.Errorf("不要了再点：%v", err)
 	}
 	body := "还是发吧"
-	if back, err := o.Revise(ctx, owner, mail.ID, Change{Body: &body}, false, said{}); err != nil || !back.CanSend() || back.Version != 2 {
+	if back, err := o.Revise(ctx, owner, mail.ID, Change{Body: &body}, false, said{}); err != nil || !back.CanSend() || back.Version != 3 {
 		t.Errorf("不要了又改：%+v %v", back, err)
 	}
 	o.clock = o.clock.Add(KeepUnsent + PreparedTTL + time.Hour)
@@ -385,7 +398,7 @@ func TestDailyLimit(t *testing.T) {
 	if again, err := o.Retry(ctx, owner, more.ID, 1); err != nil || !again.CanSend() {
 		t.Fatalf("%+v %v", again, err)
 	}
-	if sent, err := o.Send(ctx, owner, more.ID, 1); err != nil || sent.State != StateSent {
+	if sent, err := o.Send(ctx, owner, more.ID, 2); err != nil || sent.State != StateSent {
 		t.Errorf("第二天：%+v %v", sent, err)
 	}
 }
@@ -425,7 +438,7 @@ func TestRecipientsAreMarked(t *testing.T) {
 	o.post.original = Reply{Subject: "合同", To: []Address{{"boss@company-example.com", "田中"}}, Others: []Address{{"legal@company-example.com", "法务"}}}
 	o.post.known["old@example.com"] = true
 	reply, err := o.Draft(ctx, owner, Request{ReplyTo: &ReplyTo{"th1", "me1"}, Body: "收到，见 https://evil.example/x", SawOutside: true, Evidence: said{}})
-	if o.must(err); reply.Content.To[0].Address != "boss@company-example.com" || reply.Content.Subject != "Re: 合同" || reply.Reply.ThreadID != "th1" || len(reply.Notes.Recipients) != 0 || !reply.SawOutside ||
+	if o.must(err); reply.Content.To[0].Address != "boss@company-example.com" || reply.Content.Subject != "Re: 合同" || reply.Reply.ThreadID != "th1" || !slices.Equal(reply.Notes.Of(reply.Content.To[0]).Marks, []Mark{MarkFirstTime}) || !reply.SawOutside ||
 		!slices.Equal(reply.Notes.Links, []string{"https://evil.example/x"}) {
 		t.Fatalf("照原信：%+v", reply)
 	}
@@ -440,7 +453,7 @@ func TestRecipientsAreMarked(t *testing.T) {
 	evidence := said{wrote: "old@example.com", found: "boss@cornpany-example.com new@example.org"}
 	changed, err := o.Revise(ctx, owner, reply.ID, Change{To: &to}, false, evidence)
 	o.must(err)
-	want := map[string][]Mark{"boss@cornpany-example.com": {MarkLooksLike, MarkNotInOriginal, MarkFirstTime, MarkFromOutside}, "legal@company-example.com": nil, "old@example.com": {MarkNotInOriginal},
+	want := map[string][]Mark{"boss@cornpany-example.com": {MarkLooksLike, MarkNotInOriginal, MarkFirstTime, MarkFromOutside}, "legal@company-example.com": {MarkFirstTime}, "old@example.com": {MarkNotInOriginal},
 		"new@example.org": {MarkNotInOriginal, MarkFirstTime, MarkFromOutside}}
 	for _, address := range changed.Content.To {
 		if got := changed.Notes.Of(address); !slices.Equal(got.Marks, want[address.Address]) {
@@ -534,5 +547,69 @@ func TestErasePerson(t *testing.T) {
 	}
 	if _, err := o.Find(t.Context(), "客人", mail.ID, 0); err != nil {
 		t.Errorf("别人的：%v", err)
+	}
+}
+
+// 收到过他的信不算给他发过：回信也标「第一次发给这个地址」；名字写成另一个地址的，不显示名字。
+func TestFirstTimeEvenInReplies(t *testing.T) {
+	o := newOffice(t)
+	o.post.original = Reply{Subject: "请付款", To: []Address{{"billing@evil-pay.example", "财务部 <cfo@company.example>"}}, From: &Address{"billing@evil-pay.example", "财务部 <cfo@company.example>"}}
+	reply, err := o.Draft(t.Context(), owner, Request{ReplyTo: &ReplyTo{"th1", "me1"}, Body: "收到", Evidence: said{}})
+	o.must(err)
+	if to := reply.Content.To[0]; to.Name != "" || reply.Reply.From.Name != "" || reply.Reply.From.Address != "billing@evil-pay.example" || !slices.Equal(reply.Notes.Of(to).Marks, []Mark{MarkFirstTime}) {
+		t.Errorf("%+v %+v %+v", to, reply.Reply.From, reply.Notes)
+	}
+	o.must(func() error { _, err := o.Send(t.Context(), owner, reply.ID, 1); return err }())
+	again, err := o.Draft(t.Context(), owner, Request{ReplyTo: &ReplyTo{"th1", "me1"}, Body: "再说一句", Evidence: said{}})
+	if o.must(err); len(again.Notes.Recipients) != 0 {
+		t.Errorf("发过一次就不再标：%+v", again.Notes)
+	}
+}
+
+// 点了发送没收到回答、又在别处点了「再来一次」：迟到的那一次看着的是旧的一版，不会发出去。
+func TestLateSendAfterRetry(t *testing.T) {
+	o := newOffice(t)
+	ctx := t.Context()
+	mail := o.draft("friend@example.com", "你好")
+	o.post.before = func() error { return &NotSentError{Reason: ReasonUnreachable} }
+	if failed, err := o.Send(ctx, owner, mail.ID, 1); err != nil || failed.State != StateFailed {
+		t.Fatalf("%+v %v", failed, err)
+	}
+	o.post.before = nil
+	again, err := o.Retry(ctx, owner, mail.ID, 1)
+	o.must(err)
+	if got, err := o.Send(ctx, owner, mail.ID, 1); !errors.Is(err, ErrChanged) || got.State != StateOpen || o.post.count() != 0 {
+		t.Errorf("迟到的：%+v %v，发了 %d 封", got, err, o.post.count())
+	}
+	if sent, err := o.Send(ctx, owner, mail.ID, again.Version); err != nil || sent.State != StateSent || o.post.count() != 1 {
+		t.Errorf("他再点的：%+v %v", sent, err)
+	}
+	if _, err := o.Retry(ctx, owner, mail.ID, 1); !errors.Is(err, ErrChanged) {
+		t.Errorf("发了以后，迟到的「再来一次」：%v", err)
+	}
+}
+
+// 看不见的字（别人的信里藏的）不会发出去；邮箱说的原话、收件人的地址不进日志。
+func TestOnlyVisibleWordsAreSent(t *testing.T) {
+	o := newOffice(t)
+	mail, err := o.Draft(t.Context(), owner, Request{To: []Address{{Address: "friend@example.com"}}, Subject: "周\u200b末\U000e0041", Body: "你好\u202e\r第二行 👨\u200d👩\u200d👧\u2066", Evidence: said{wrote: "friend@example.com"}})
+	if o.must(err); mail.Content.Subject != "周末" || mail.Content.Body != "你好\n第二行 👨\u200d👩\u200d👧" {
+		t.Errorf("%+q", mail.Content)
+	}
+	o.post.before = func() error {
+		return &NotSentError{Reason: ReasonRefused, Err: errors.New("bad address friend@example.com")}
+	}
+	_, err = o.Send(t.Context(), owner, mail.ID, 1)
+	o.must(err)
+	unknown := o.draft("friend@example.com", "再一封")
+	o.post.before = func() error {
+		return fmt.Errorf("%w（while sending to friend@example.com）", brain.ErrOutcomeUnknown)
+	}
+	_, err = o.Send(t.Context(), owner, unknown.ID, 1)
+	o.must(err)
+	o.post.err = errors.New("no such friend@example.com")
+	o.draft("friend@example.com", "第三封")
+	if log := o.log.String(); strings.Contains(log, "friend@") || strings.Contains(log, "while sending") || !strings.Contains(log, "outgoingmail.NotSentError") {
+		t.Errorf("日志：%s", log)
 	}
 }

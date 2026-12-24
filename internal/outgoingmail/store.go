@@ -99,6 +99,11 @@ func (s *Store) open(ctx context.Context, person string, now time.Time) ([]Mail,
 	return queryMails(ctx, s.db, `m.person = ? AND m.state = 'open' AND m.expires_at > ?`+latest+` ORDER BY m.expires_at, m.id`, person, now.Unix())
 }
 
+// expired 是过期了没发的，刚过期的在前，最多 limit 封。
+func (s *Store) expired(ctx context.Context, person string, now time.Time, limit int) ([]Mail, error) {
+	return queryMails(ctx, s.db, `m.person = ? AND m.state = 'open' AND m.expires_at <= ?`+latest+` ORDER BY m.expires_at DESC, m.id DESC LIMIT ?`, person, now.Unix(), limit)
+}
+
 // attempts 是他点过发送的（发出去了、没发成、不知道发出去没有、正在发），新的在前；before 不为空时接着那一封往前。
 func (s *Store) attempts(ctx context.Context, person, before string, limit int) ([]Mail, error) {
 	where, args := `m.person = ? AND m.sending_at IS NOT NULL AND m.state IN ('sending', 'sent', 'failed', 'unknown')`+latest, []any{person}
@@ -176,10 +181,23 @@ func (s *Store) revise(ctx context.Context, person, id string, base int, w writt
 	return true, tx.Commit()
 }
 
-// reopen 让过期的、确定没发出去的重新等他点；别的不动，返回 false。
+// reopen 让过期的、确定没发出去的重新等他点，算新的一版（内容照抄第 version 版）；别的不动，返回 false。
 func (s *Store) reopen(ctx context.Context, person, id string, version int, now, expires time.Time) (bool, error) {
-	return changedOne(s.db.ExecContext(ctx, `UPDATE mails SET state = 'open', reason = '', proposed_at = ?1, expires_at = ?2, sending_at = NULL, finished_at = NULL
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	reopened, err := changedOne(tx.ExecContext(ctx, `UPDATE mails SET version = version + 1, state = 'open', reason = '', proposed_at = ?1, expires_at = ?2, sending_at = NULL, finished_at = NULL
 		WHERE id = ?3 AND person = ?4 AND version = ?5 AND deleted_at IS NULL AND (state = 'failed' OR state = 'open' AND expires_at <= ?1)`, now.Unix(), expires.Unix(), id, person, version))
+	if err != nil || !reopened {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO mail_versions (mail_id, version, author, content, notes, created_at)
+		SELECT mail_id, version + 1, author, content, notes, created_at FROM mail_versions WHERE mail_id = ? AND version = ?`, id, version); err != nil {
+		return false, fmt.Errorf("存邮件的一版: %w", err)
+	}
+	return true, tx.Commit()
 }
 
 // cancel 是不要了；只有还等着的才行。

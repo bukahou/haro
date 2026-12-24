@@ -22,10 +22,18 @@
  *
  * OpenAPI spec version: 0.38.0
  */
+import type { MailSender } from './mailSender';
 
 export interface MailReplyTo {
   /** 原信的主题 */
   subject: string;
+  /** 原信是谁写的；取不到是 null */
+  from: MailSender | null;
+  /**
+     * 原信是什么时候写的；取不到是 null
+     * @nullable
+     */
+  sent_at: string | null;
   /**
      * 在邮箱里打开原信；没有是 null
      * @nullable

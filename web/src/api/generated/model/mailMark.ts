@@ -24,7 +24,7 @@
  */
 
 export interface MailMark {
-  /** first_time 以前没和它通过信；looks_like 看起来像另一个地址；not_in_original 回信时原信里没有；from_outside 你没写过，是从邮件、网页里找来的 */
+  /** first_time 第一次发给这个地址（收到过对方的信不算，回信也标）；looks_like 看起来像另一个地址；not_in_original 回信时原信里没有；from_outside 你没写过，是从邮件、网页里找来的 */
   kind: string;
   /** 写好的，直接显示 */
   label: string;

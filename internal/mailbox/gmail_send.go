@@ -12,7 +12,7 @@ import (
 	"github.com/bukahou/haro/internal/outgoingmail"
 )
 
-// GmailSender 用主人自己接的谷歌邮箱替他发（outgoingmail.Mailer）：原信、以前通没通过信用读信的两个只读工具查，发用 send_message。
+// GmailSender 用主人自己接的谷歌邮箱替他发（outgoingmail.Mailer）：原信、以前有没有给他发过信用读信的两个只读工具查，发用 send_message。
 // 回答的样子、参数的写法都只在这个包里；几种发不了的原因由组装的一方换成 outgoingmail 的（*outgoingmail.NotSentError）。
 type GmailSender struct {
 	Read    Caller // 同 Gmail.Call
@@ -53,6 +53,12 @@ func (g GmailSender) Original(ctx context.Context, person, threadID, messageID s
 	message := thread.Messages[i]
 	reply := outgoingmail.Reply{MessageID: message.ID, ThreadID: threadID, Subject: message.Subject, To: message.addresses([]string{message.Sender}),
 		Others: message.addresses(append(slices.Clone(message.To), message.Cc...)), URL: gmailLink(message.ViewURL)}
+	if from := message.addresses([]string{message.Sender}); len(from) > 0 {
+		reply.From = &from[0]
+	}
+	if !message.Date.IsZero() {
+		reply.At = message.Date.UTC().Truncate(time.Second)
+	}
 	if message.own() { // 接着自己发过的那封写：还是发给那封的收件人
 		reply.To, reply.Others = message.addresses(message.To), message.addresses(message.Cc)
 	}
@@ -80,10 +86,10 @@ func (m gmailMessage) addresses(list []string) []outgoingmail.Address {
 	return out
 }
 
-// Corresponded 实现 outgoingmail.Mailer：来信、去信里有这个地址的就算；谷歌不给看内容的也算有。
-func (g GmailSender) Corresponded(ctx context.Context, person, address string) (bool, error) {
+// SentTo 实现 outgoingmail.Mailer：只搜发过的信（收件人、抄送、密送里有这个地址）；搜得到、谷歌不给看内容的也算有。
+func (g GmailSender) SentTo(ctx context.Context, person, address string) (bool, error) {
 	quoted := `"` + strings.ReplaceAll(address, `"`, "") + `"`
-	text, err := g.Read(ctx, person, gmailSearch, map[string]any{"query": "{from:" + quoted + " to:" + quoted + "}", "pageSize": 1, "view": "THREAD_VIEW_IDS_ONLY"})
+	text, err := g.Read(ctx, person, gmailSearch, map[string]any{"query": "in:sent {to:" + quoted + " cc:" + quoted + " bcc:" + quoted + "}", "pageSize": 1, "view": "THREAD_VIEW_IDS_ONLY"})
 	if err != nil {
 		return false, err
 	}

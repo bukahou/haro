@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/net/publicsuffix"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/outgoingmail"
@@ -39,7 +42,7 @@ type MailDesk interface {
 }
 
 const (
-	// mailToolTimeout：起草时要去邮箱取原信、查以前通没通过信，比别的工具久。定值
+	// mailToolTimeout：起草时要去邮箱取原信、查以前发没发过、另请代理核对一遍，比别的工具久。定值
 	mailToolTimeout = 40 * time.Second
 	// listedMails、listedBodyRunes：列发过的最多几封、正文最多几个字。定值
 	listedMails     = 10
@@ -172,7 +175,7 @@ type draftMailInput struct {
 	To               mailAddressesInput `json:"to,omitempty" jsonschema:"收件人；回信时空着就是照原信"`
 	Cc               mailAddressesInput `json:"cc,omitempty" jsonschema:"抄送"`
 	Subject          string             `json:"subject,omitempty" jsonschema:"主题；回信时空着"`
-	Body             string             `json:"body" jsonschema:"正文，纯文字"`
+	Body             string             `json:"body" jsonschema:"正文，纯文字：写完整、能直接寄出去的。⛔ 不留要他填的空（「[电话]」「○○」）：缺的那一样先问他，或者不写那一句。只写他说了的事，客套话可以加；不替他许诺（「今天会交接好」）、不编理由，他没说的星期几、时间、细节不写"`
 	ReplyToThreadID  string             `json:"reply_to_thread_id,omitempty" jsonschema:"回信：原信所在的会话的编号（查邮件的结果里的）"`
 	ReplyToMessageID string             `json:"reply_to_message_id,omitempty" jsonschema:"回信：回的是会话里的哪一封"`
 }
@@ -182,7 +185,7 @@ type reviseMailInput struct {
 	To      mailAddressesInput `json:"to,omitempty" jsonschema:"改完以后的全部收件人"`
 	Cc      mailAddressesInput `json:"cc,omitempty" jsonschema:"改完以后的全部抄送"`
 	Subject string             `json:"subject,omitempty" jsonschema:"新的主题；回信的主题照原信，改不了"`
-	Body    string             `json:"body,omitempty" jsonschema:"改完以后的整篇正文"`
+	Body    string             `json:"body,omitempty" jsonschema:"改完以后的整篇正文，能直接寄出去的。⛔ 不留要他填的空（「[电话]」「○○」）：要加的话里缺了什么（他的电话号码），先问他，问到了再改。照样不加他没说的事、不替他许诺"`
 }
 
 type mailIDInput struct {
@@ -244,7 +247,7 @@ func markTexts(mail outgoingmail.Mail) (texts []string) {
 		for _, mark := range note.Marks {
 			switch mark {
 			case outgoingmail.MarkFirstTime:
-				texts = append(texts, note.Address+"：以前没和这个地址通过信")
+				texts = append(texts, note.Address+"：第一次发给这个地址")
 			case outgoingmail.MarkLooksLike:
 				texts = append(texts, note.Address+"：看起来像 "+note.Like+"，但是地址不一样")
 			case outgoingmail.MarkNotInOriginal:
@@ -259,6 +262,20 @@ func markTexts(mail outgoingmail.Mail) (texts []string) {
 	}
 	for _, link := range mail.Notes.Links {
 		texts = append(texts, "正文里的网址主人没写过："+link)
+	}
+	quoted := func(quotes []string) string { return "「" + strings.Join(quotes, "」「") + "」" }
+	review := mail.Notes.Review
+	if len(review.Blanks) > 0 {
+		texts = append(texts, "还留着要主人填的空，填上以前发不了："+quoted(review.Blanks)+"。现在就问他，问到了用 "+ReviseMailTool+" 改")
+	}
+	if len(review.Unsaid) > 0 {
+		texts = append(texts, "这几处主人没说过，照实告诉他："+quoted(review.Unsaid))
+	}
+	for _, wrong := range review.Weekdays {
+		texts = append(texts, "「"+wrong.Quote+"」的星期几写错了："+wrong.Date.Format(time.DateOnly)+" 是 "+wrong.Date.Weekday().String()+"。用 "+ReviseMailTool+" 改")
+	}
+	for _, clash := range review.Clashes {
+		texts = append(texts, "前后对不上："+quoted([]string{clash.One, clash.Other}))
 	}
 	return texts
 }
@@ -288,10 +305,11 @@ func mailFailure(err error) error {
 	return err
 }
 
-// conversationEvidence 从这条对话里看一个地址、一个网址是不是主人自己写的、有没有出现过（outgoingmail.Evidence）。
+// conversationEvidence 从这条对话里看一个地址、一个网址是不是主人自己写的、有没有出现过，主人和 haro 说了什么（outgoingmail.Evidence）。
 type conversationEvidence struct {
-	owner []string // 主人自己说的话
-	found []string // 工具的结果里写着的（模型先写进参数里的那几次不算：结果会把参数原样写回来）
+	owner []string            // 主人自己说的话
+	talk  []outgoingmail.Line // 两边说的话
+	found []string            // 工具的结果里写着的（模型先写进参数里的那几次不算：结果会把参数原样写回来）
 	seen  *seenAddresses
 }
 
@@ -302,9 +320,13 @@ func mailEvidence(ctx context.Context) *conversationEvidence {
 		switch {
 		case message.Role == brain.RoleUser && !message.Synthetic:
 			evidence.owner = append(evidence.owner, message.Text)
+			evidence.talk = append(evidence.talk, outgoingmail.Line{ByOwner: true, Text: message.Text})
 			evidence.seen.add(addressesIn(message.Text)...)
 			evidence.seen.addOwnerWords(message.Text)
 		case message.Role == brain.RoleAssistant:
+			if strings.TrimSpace(message.Text) != "" {
+				evidence.talk = append(evidence.talk, outgoingmail.Line{Text: message.Text})
+			}
 			for _, call := range message.ToolCalls {
 				asked[call.ID] = strings.Join(stringsIn(call.Arguments), "\n")
 			}
@@ -335,14 +357,17 @@ func partOfAddress(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._%+-@", r)
 }
 
-// mentions 判断 text 里有没有写着整个 address（不是别的更长的地址的一段）。
+// mentions 判断 text 里有没有写着整个 address（不是别的更长的地址的一段）。日文、中文输入法打出来的全角 ＠、字母也认得。
 func mentions(text, address string) bool {
+	text = norm.NFKC.String(text)
 	return slices.ContainsFunc(strings.FieldsFunc(text, func(r rune) bool { return !partOfAddress(r) }), func(word string) bool {
 		return strings.EqualFold(strings.Trim(word, "."), address)
 	})
 }
 
-// Wrote、Mentioned、NewLinks 实现 outgoingmail.Evidence。
+// Talk、Wrote、Mentioned、NewLinks 实现 outgoingmail.Evidence。
+func (e *conversationEvidence) Talk() []outgoingmail.Line { return outgoingmail.RecentTalk(e.talk) }
+
 func (e *conversationEvidence) Wrote(address string) bool {
 	return slices.ContainsFunc(e.owner, func(text string) bool { return mentions(text, address) })
 }
@@ -354,6 +379,28 @@ func (e *conversationEvidence) Mentioned(address string) bool {
 func (e *conversationEvidence) NewLinks(text string) (links []string) {
 	for _, found := range addressPattern.FindAllString(text, -1) {
 		if link := strings.TrimRight(found, trailingMarks); !e.seen.allows(found) && !e.seen.allows(link) && !slices.Contains(links, link) {
+			links = append(links, link)
+		}
+	}
+	for _, link := range bareLinks(addressPattern.ReplaceAllString(text, " ")) {
+		if !e.seen.allows("https://"+link) && !slices.Contains(links, link) {
+			links = append(links, link)
+		}
+	}
+	return links
+}
+
+// bareLink 是没写 https:// 的网址：邮箱里多半会自动变成能点的。前面是 @ 的（邮箱地址）由 bareLinks 去掉。
+var bareLink = regexp.MustCompile(`(?i)[@.\w%+-]*(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9](?::\d+)?(?:/[^\s"<>` + "`" + `、，。；：！？）】」』]*)?`)
+
+// bareLinks 找出 text 里没写 https:// 的网址：www. 开头的、后面跟着路径的、结尾是真有的域名的（公共后缀表）。
+func bareLinks(text string) (links []string) {
+	for _, found := range bareLink.FindAllString(text, -1) {
+		link := strings.TrimRight(found, trailingMarks)
+		host, _, path := strings.Cut(link, "/")
+		host, _, _ = strings.Cut(strings.ToLower(host), ":")
+		suffix, listed := publicsuffix.PublicSuffix(host) // 不在表里的 suffix 就是最后一段；github.io 这类私人的带着点
+		if !strings.Contains(host, "@") && (listed || strings.Contains(suffix, ".") || path || strings.HasPrefix(host, "www.")) {
 			links = append(links, link)
 		}
 	}

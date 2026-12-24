@@ -632,6 +632,9 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 		extras.backstory = pool
 		logger.Info("背景记录池：对话闲下来后并入、每天整理，接在主人资料后面", "idle", idle, "max_runes", backstory.MaxRunes)
 	}
+	if kit.sendsMail {
+		kit.mail.ProofreadWith(outgoingmail.AgentProofreader{Agent: *built.mailCheck})
+	}
 	if kit.memory != nil {
 		imports, err := memoryimport.NewService(ctx, memoryimport.Options{Store: kit.memoryImports, Keeper: kit.memory, Background: importBackground(extras.backstory),
 			Written: kit.household.Profile, Sorter: memoryimport.AgentSorter{Drafter: *built.memoryImport, Comparer: *built.memoryCheck, Logger: logger},

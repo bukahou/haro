@@ -1315,7 +1315,8 @@ paths:
       operationId: listMails
       summary: 替你发的邮件：等你点发送的草稿，和发送记录（0.38.0）
       description: |
-        `waiting` 只在第一页给，先作废的在前；`records` 是点过发送的（发出去的、没发成的、不知道发出去没有的），新的在前。
+        `waiting`、`expired` 只在第一页给：`waiting` 先作废的在前；`expired` 是过期了没发的，刚过期的在前，最多 30 封，再放 30 天清掉。
+        `records` 是点过发送的（发出去的、没发成的、不知道发出去没有的），新的在前。
         客户端开关 `features.mail` 是 false 时这一组接口都回 501。
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
@@ -1368,6 +1369,7 @@ paths:
       summary: 直接改字（0.38.0）：出新的一版，旧的作废，重新等你点；返回新的一版
       description: |
         没给的不动。`version` 是你看着的那一版：在别处改过了回 409，重新取一遍再改。已经点了发送的改不了，回 409。
+        改了标题、正文的，存之前核对一遍有没有留着的空、写错的星期几（几秒，最多二十秒左右）。看不见的字（零宽的、改方向的）存的时候去掉。
         过期了的、没发成的、不要了的也能改：改完就是新的一版，重新等你点。
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
@@ -1416,7 +1418,7 @@ paths:
       operationId: sendMail
       summary: 点头发出去（0.38.0）；⛔ 发出去收不回来
       description: |
-        `version` 是你看着的那一版，发的就是它：在别处改过了、过期了、不要了、今天发到上限了都回 409，`detail` 直接显示，什么都没发。
+        `version` 是你看着的那一版，发的就是它：在别处改过了、过期了、不要了、还留着要你填的空、今天发到上限了都回 409，`detail` 直接显示，什么都没发。
         等到有结果才回（最多一分钟左右）；看 `state`：sent 发出去了、failed 没发出去、unknown 不知道发出去没有。
         只发一次：点两下、断线重试、两处同时点，都回那一次的结果，不会再发。没收到回答的，照原样再发一次这个请求就好。
       parameters:
@@ -1446,8 +1448,10 @@ paths:
     post:
       tags: [mails]
       operationId: retryMail
-      summary: 再来一次（0.38.0）：过期了的、没发出去的重新等你点，⛔ 不直接发
-      description: 能不能看 `can_retry`；别的回 409。不知道发出去没有的不能再来一次：先去邮箱看。
+      summary: 再拿出来看看（0.38.0）：过期了的、没发出去的重新等你点，⛔ 不直接发
+      description: |
+        能不能看 `can_retry`，按钮上的字用 `retry_label`；别的回 409。不知道发出去没有的不能再拿出来：先去邮箱看。
+        返回的是新的一版（内容一样，`version` 加一），之后点发送用新的 `version`。没收到回答的照原样再发一次这个请求，回的是同一版。
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
       requestBody:
@@ -1458,7 +1462,7 @@ paths:
               $ref: '#/components/schemas/MailVersion'
       responses:
         '200':
-          description: 重新等着
+          description: 重新等着的新的一版
           content:
             application/json:
               schema:
@@ -3603,7 +3607,7 @@ paths:
       operationId: setConnectorTools
       summary: 开关连接器的工具
       description: |
-        只改列出来的几个。不是只读的工具开了以后，每次用之前都要主人确认（App 里出确认卡片，语音里要本人的声音和口头确认）。
+        只改列出来的几个。不是只读的工具开了以后，每次用之前都要主人自己在 App、网页里点确认卡片（家里语音提出来的也一样，口头说「好」不算；都列在「等你处理」里）。
       parameters:
         - $ref: '#/components/parameters/AcceptLanguage'
       requestBody:
@@ -7065,7 +7069,7 @@ components:
           allOf:
             - $ref: '#/components/schemas/Money'
           nullable: true
-          description: 这个月的上限（含口头提高的）；null = 不设上限
+          description: 这个月的上限（含临时提高的）；null = 不设上限
         remaining:
           allOf:
             - $ref: '#/components/schemas/Money'
@@ -7090,14 +7094,14 @@ components:
           $ref: '#/components/schemas/SpendingStatus'
         can_raise:
           type: boolean
-          description: 到上限后能不能口头临时提高
+          description: 到上限后能不能临时提高：跟 haro 说一声，再在 App、网页里点确认（口头说「好」不算）
         raise_amount:
           allOf:
             - $ref: '#/components/schemas/Money'
           nullable: true
     HardSpending:
       type: object
-      description: 难题那一档每月另有上限：到了只停难题，日常照常；口头提高月上限不提高它
+      description: 难题那一档每月另有上限：到了只停难题，日常照常；临时提高月上限不提高它
       required: [label, spent, cap, remaining, used_ratio, status]
       properties:
         label:
@@ -8298,10 +8302,15 @@ components:
           type: integer
     MailList:
       type: object
-      required: [waiting, records, next_before]
+      required: [waiting, expired, records, next_before]
       properties:
         waiting:
           type: array
+          items:
+            $ref: '#/components/schemas/Mail'
+        expired:
+          type: array
+          description: 过期了没发的：能打开看、能再拿出来（retryMail）、能删
           items:
             $ref: '#/components/schemas/Mail'
         records:
@@ -8316,7 +8325,7 @@ components:
       type: object
       description: 替你发的一封（0.38.0）。haro 只起草，你看过收件人、主题、全文，点了才发
       required: [mail_id, version, state, state_label, state_note, origin_label, to, cc, subject, body, reply_to, notices, written_label, expires_at, expires_note, sent_at,
-        conversation_id, conversation_title, mail_url, can_send, can_edit, can_discard, can_retry, can_delete]
+        conversation_id, conversation_title, mail_url, can_send, can_edit, can_discard, can_retry, retry_label, can_delete]
       properties:
         mail_id:
           type: string
@@ -8331,7 +8340,7 @@ components:
         state_note:
           type: string
           nullable: true
-          description: 为什么没发成、不知道发出去没有时该怎么办，写好的一句；没什么要说的是 null
+          description: 写好的一句，直接显示：还等着你点、却不能发的是为什么（正文里留着要你填的空），没发成是为什么，不知道发出去没有时该怎么办；没什么要说的是 null
         origin_label:
           type: string
           description: 谁提的（「你刚才说的」「后台准备的」），直接显示
@@ -8355,7 +8364,7 @@ components:
             - $ref: '#/components/schemas/MailReplyTo'
         notices:
           type: array
-          description: 要你看一眼的（写这封时看过别人写的内容、没有发给原来写信的人、正文里的网址你没写过），一条一句，显眼一点
+          description: 要你看一眼的，一条一句，显眼一点：正文里你没说过的事、星期几写错了的日期、前后对不上的时间、你没写过的网址，写这封时看过别人写的内容，没有发给原来写信的人，这一版没有核对过
           items:
             type: string
         written_label:
@@ -8389,6 +8398,7 @@ components:
           description: 在邮箱里打开（发出去的那一封；不知道发出去没有的是「已发送」）；没有是 null
         can_send:
           type: boolean
+          description: 能不能点发送。还等着你点（`state` = waiting）也可能是 false：还留着要你填的空，先改掉，为什么写在 `state_note`
         can_edit:
           type: boolean
           description: 能不能改（editMail）
@@ -8396,6 +8406,10 @@ components:
           type: boolean
         can_retry:
           type: boolean
+        retry_label:
+          type: string
+          nullable: true
+          description: 能再拿出来时按钮上的字（「再拿出来看看」），直接显示；不能时是 null
         can_delete:
           type: boolean
     MailState:
@@ -8414,6 +8428,7 @@ components:
         name:
           type: string
           nullable: true
+          description: 显示的名字，可以没有；对方把名字写成另一个地址的不给
         marks:
           type: array
           description: 要标出来的（第一次发给这个地址、看起来像另一个人……），显眼一点
@@ -8425,22 +8440,43 @@ components:
       properties:
         kind:
           type: string
-          description: first_time 以前没和它通过信；looks_like 看起来像另一个地址；not_in_original 回信时原信里没有；from_outside 你没写过，是从邮件、网页里找来的
+          description: first_time 第一次发给这个地址（收到过对方的信不算，回信也标）；looks_like 看起来像另一个地址；not_in_original 回信时原信里没有；from_outside 你没写过，是从邮件、网页里找来的
           x-extensible-enum: [first_time, looks_like, not_in_original, from_outside]
         label:
           type: string
           description: 写好的，直接显示
     MailReplyTo:
       type: object
-      required: [subject, url]
+      required: [subject, from, sent_at, url]
       properties:
         subject:
           type: string
           description: 原信的主题
+        from:
+          nullable: true
+          description: 原信是谁写的；取不到是 null
+          allOf:
+            - $ref: '#/components/schemas/MailSender'
+        sent_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 原信是什么时候写的；取不到是 null
         url:
           type: string
           nullable: true
           description: 在邮箱里打开原信；没有是 null
+    MailSender:
+      type: object
+      required: [address, name]
+      properties:
+        address:
+          type: string
+          description: 完整的地址，一定要显示出来
+        name:
+          type: string
+          nullable: true
+          description: 对方自己起的名字；没有的、写着另一个地址的是 null
     MailAddress:
       type: object
       required: [address]

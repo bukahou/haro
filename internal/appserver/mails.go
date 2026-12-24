@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/bukahou/haro/internal/accounts"
 	"github.com/bukahou/haro/internal/appapi"
@@ -20,6 +22,7 @@ type OutgoingMail interface {
 	Find(ctx context.Context, person, id string, version int) (outgoingmail.Mail, error)
 	Carried(ctx context.Context, person, id string, version int) (outgoingmail.Mail, error)
 	Waiting(ctx context.Context, person string) ([]outgoingmail.Mail, error)
+	Expired(ctx context.Context, person string, limit int) ([]outgoingmail.Mail, error)
 	Records(ctx context.Context, person, before string, limit int) ([]outgoingmail.Mail, error)
 	Edit(ctx context.Context, person, id string, version int, change outgoingmail.Change) (outgoingmail.Mail, error)
 	Send(ctx context.Context, person, id string, version int) (outgoingmail.Mail, error)
@@ -34,6 +37,8 @@ const (
 	screenMail  = "mail"
 	// mailPage 是发送记录一页几封。定值
 	mailPage = 30
+	// expiredMails 是过期了没发的最多列几封（写在契约里）。定值
+	expiredMails = 30
 )
 
 // mailStates 是写进契约的状态（MailState），和存着的几种对应。
@@ -54,19 +59,43 @@ func (s *Server) mailOf(ctx context.Context, mail outgoingmail.Mail) appapi.Mail
 	out := appapi.Mail{MailId: mail.ID, Version: mail.Version, State: state, StateLabel: say("state."+state, nil), OriginLabel: say("origin."+string(mail.Origin), nil),
 		To: s.mailRecipients(ctx, mail, mail.Content.To), Cc: s.mailRecipients(ctx, mail, mail.Content.Cc), Subject: mail.Content.Subject, Body: mail.Content.Body, Notices: []string{},
 		WrittenLabel: say("written."+string(mail.Author), map[string]string{"time": s.deadlineText(ctx, mail.WrittenAt)}),
-		CanSend:      mail.CanSend(), CanEdit: mail.CanChange(), CanDiscard: mail.CanSend(), CanRetry: mail.CanRetry(), CanDelete: mail.Settled() && !mail.Superseded(),
+		CanSend:      mail.CanSend(), CanEdit: mail.CanChange(), CanDiscard: mail.Waiting(), CanRetry: mail.CanRetry(), CanDelete: mail.Settled() && !mail.Superseded(),
 		SentAt: moment(mail.SendingAt), MailUrl: optional(mail.URL)}
 	out.ConversationId, out.ConversationTitle = s.mailConversation(ctx, mail)
 	if mail.Reply != nil {
-		out.ReplyTo = &appapi.MailReplyTo{Subject: mail.Reply.Subject, Url: optional(mail.Reply.URL)}
+		out.ReplyTo = &appapi.MailReplyTo{Subject: mail.Reply.Subject, SentAt: moment(mail.Reply.At), Url: optional(mail.Reply.URL)}
+		if from := mail.Reply.From; from != nil {
+			out.ReplyTo.From = &appapi.MailSender{Address: from.Address, Name: optional(from.Name)}
+		}
 	}
+	if out.CanRetry {
+		out.RetryLabel = optional(say("retry", nil))
+	}
+	review := mail.Notes.Review
 	switch state {
 	case "waiting":
 		out.ExpiresAt, out.ExpiresNote = &mail.ExpiresAt, optional(say("expires", map[string]string{"time": s.deadlineText(ctx, mail.ExpiresAt)}))
+		if len(review.Blanks) > 0 {
+			out.StateNote = optional(say("blanks", map[string]string{"quotes": s.quoted(ctx, review.Blanks...)}))
+		}
 	case "failed":
 		out.StateNote = optional(say("failed."+string(mail.Reason), nil))
 	case "unknown":
 		out.StateNote, out.MailUrl = optional(say("unknown.note", nil)), optional(s.opts.Mail.SentFolder())
+	}
+	if len(review.Unsaid) > 0 {
+		out.Notices = append(out.Notices, say("notice.unsaid", map[string]string{"quotes": s.quoted(ctx, review.Unsaid...)}))
+	}
+	for _, wrong := range review.Weekdays {
+		weekday := func(day time.Weekday) string { return s.opts.Phrases.WeekdayName(s.languageOf(ctx), day) }
+		out.Notices = append(out.Notices, say("notice.weekday", map[string]string{"quote": s.quoted(ctx, wrong.Quote), "date": s.opts.Phrases.TimeText(s.languageOf(ctx), wrong.Date, wrong.Date, true),
+			"weekday": weekday(wrong.Date.Weekday()), "written": weekday(wrong.Written)}))
+	}
+	for _, clash := range review.Clashes {
+		out.Notices = append(out.Notices, say("notice.clash", map[string]string{"quotes": s.quoted(ctx, clash.One, clash.Other)}))
+	}
+	if !review.Done && mail.CanChange() {
+		out.Notices = append(out.Notices, say("notice.unchecked", nil))
 	}
 	if mail.SawOutside {
 		out.Notices = append(out.Notices, say("notice.outside", nil))
@@ -78,6 +107,15 @@ func (s *Server) mailOf(ctx context.Context, mail outgoingmail.Mail) appapi.Mail
 		out.Notices = append(out.Notices, say("notice.link", map[string]string{"link": link}))
 	}
 	return out
+}
+
+// quoted 是信里的几处原话，按语言加上引号。
+func (s *Server) quoted(ctx context.Context, quotes ...string) string {
+	var out strings.Builder
+	for _, quote := range quotes {
+		out.WriteString(s.texts.say(s.languageOf(ctx), "mail.quote", map[string]string{"text": quote}))
+	}
+	return out.String()
 }
 
 func (s *Server) mailRecipients(ctx context.Context, mail outgoingmail.Mail, list []outgoingmail.Address) []appapi.MailRecipient {
@@ -132,6 +170,8 @@ func (s *Server) mailProblem(ctx context.Context, what string, err error) proble
 		return s.conflict(ctx, say("expired", nil))
 	case errors.Is(err, outgoingmail.ErrClosed):
 		return s.conflict(ctx, say("closed", nil))
+	case errors.Is(err, outgoingmail.ErrBlanks):
+		return s.conflict(ctx, say("blanks", nil))
 	case errors.Is(err, outgoingmail.ErrDailyLimit):
 		return s.conflict(ctx, say("daily_limit", map[string]string{"limit": strconv.Itoa(outgoingmail.DailyLimit)}))
 	case errors.Is(err, outgoingmail.ErrInvalid):
@@ -153,7 +193,7 @@ func (s *Server) ListMails(ctx context.Context, request appapi.ListMailsRequestO
 	if err != nil {
 		return s.mailProblem(ctx, "读发送记录", err), nil
 	}
-	out := appapi.MailList{Waiting: []appapi.Mail{}, Records: []appapi.Mail{}}
+	out := appapi.MailList{Waiting: []appapi.Mail{}, Expired: []appapi.Mail{}, Records: []appapi.Mail{}}
 	for _, mail := range records[:min(len(records), mailPage)] {
 		out.Records = append(out.Records, s.mailOf(ctx, mail))
 	}
@@ -167,6 +207,13 @@ func (s *Server) ListMails(ctx context.Context, request appapi.ListMailsRequestO
 		}
 		for _, mail := range waiting {
 			out.Waiting = append(out.Waiting, s.mailOf(ctx, mail))
+		}
+		expired, err := s.opts.Mail.Expired(ctx, person, expiredMails)
+		if err != nil {
+			return s.mailProblem(ctx, "读过期了没发的邮件", err), nil
+		}
+		for _, mail := range expired {
+			out.Expired = append(out.Expired, s.mailOf(ctx, mail))
 		}
 	}
 	return appapi.ListMails200JSONResponse(out), nil

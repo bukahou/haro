@@ -26,7 +26,9 @@ func (d *mailDesk) mail(content outgoingmail.Content) outgoingmail.Mail {
 func (d *mailDesk) Draft(_ context.Context, _ string, request outgoingmail.Request) (outgoingmail.Mail, error) {
 	d.request = request
 	mail := d.mail(outgoingmail.Content{To: request.To, Subject: request.Subject, Body: request.Body})
-	mail.Notes = outgoingmail.Notes{Recipients: []outgoingmail.RecipientNote{{Address: "a@example.com", Marks: []outgoingmail.Mark{outgoingmail.MarkFirstTime}}}}
+	mail.Notes = outgoingmail.Notes{Recipients: []outgoingmail.RecipientNote{{Address: "a@example.com", Marks: []outgoingmail.Mark{outgoingmail.MarkFirstTime}}},
+		Review: outgoingmail.Review{Done: true, Blanks: []string{"[电话]"}, Unsaid: []string{"今天会交接好"}, Weekdays: []outgoingmail.WrongWeekday{{Quote: "1月10日（土）", Date: time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC), Written: time.Saturday}},
+			Clashes: []outgoingmail.Clash{{One: "三点开始", Other: "两点结束"}}}}
 	return mail, d.err
 }
 func (d *mailDesk) Revise(_ context.Context, _, id string, change outgoingmail.Change, _ bool, _ outgoingmail.Evidence) (outgoingmail.Mail, error) {
@@ -84,7 +86,8 @@ func TestMailTools(t *testing.T) {
 	home := brain.CollectCards(at, func(card brain.Card) { cards = append(cards, card) })
 	out, err := callJSONWith[draftedMailOutput](t, home, box, DraftMailTool, draft)
 	if err != nil || desk.request.Thread != "t1" || desk.request.To[0].Address != "a@example.com" || desk.request.Origin != outgoingmail.OriginAsked || len(cards) != 1 || cards[0].Kind != brain.CardMail ||
-		cards[0].Mail != (brain.MailRef{ID: "m1", Version: 1}) || !strings.Contains(out.Note, "等你处理") || !strings.Contains(out.Note, "只能主人自己在 App 里点") || len(out.Notes) != 1 {
+		cards[0].Mail != (brain.MailRef{ID: "m1", Version: 1}) || !strings.Contains(out.Note, "等你处理") || !strings.Contains(out.Note, "只能主人自己在 App 里点") || len(out.Notes) != 5 ||
+		!strings.Contains(out.Notes[1], "「[电话]」") || !strings.Contains(out.Notes[3], "2027-01-10 是 Sunday") {
 		t.Errorf("%+v %v %+v %+v", out, err, cards, desk.request)
 	}
 	for name, arguments := range map[string]map[string]any{"只写了会话": {"body": "x", "reply_to_thread_id": "t"}, "什么都没改": {"mail_id": "m1"}} {
@@ -133,7 +136,34 @@ func TestMailEvidence(t *testing.T) {
 			t.Errorf("%s：%v，应是 %v", address, got, want)
 		}
 	}
+	for address, want := range map[string]bool{"ｗang.Li＠example.com": true, "wang.li＠example.com": true} { // 日文输入法打出来的全角
+		typed := mailEvidence(brain.WithTranscript(t.Context(), []brain.ChatMessage{{Role: brain.RoleUser, Text: "给" + address + "写一封"}}))
+		if typed.Wrote("wang.li@example.com") != want {
+			t.Errorf("%q", address)
+		}
+	}
+	if talk := evidence.Talk(); len(talk) != 2 || !talk[0].ByOwner || talk[1].ByOwner || talk[1].Text != "好的，said@example.com" {
+		t.Errorf("两边说的话：%+v", talk)
+	}
 	if links := evidence.NewLinks("见 https://mine.example/a 和 https://theirs.example/b，还有 https://theirs.example/b。"); !slices.Equal(links, []string{"https://theirs.example/b"}) {
 		t.Errorf("主人没写过的网址：%q", links)
+	}
+}
+
+// 没写 https:// 的网址也标：邮箱里多半会自动变成能点的。邮箱地址、文件名、小数、主人自己写过的不标。
+func TestBareLinksAreMarked(t *testing.T) {
+	evidence := mailEvidence(brain.WithTranscript(t.Context(), []brain.ChatMessage{{Role: brain.RoleUser, Text: "附上我的 mysite.example.com/about 和 www.mine.com"}}))
+	for text, want := range map[string][]string{
+		"请到 www.evil.example 签字":                                {"www.evil.example"},
+		"付款请到evil.example/pay?x=1。":                             {"evil.example/pay?x=1"},
+		"看看 evil.com，还有 Shop.Evil.co.jp:8080/a 和 x.github.io":   {"evil.com", "Shop.Evil.co.jp:8080/a", "x.github.io"},
+		"见 https://theirs.example/b 和 https://theirs.example/b": {"https://theirs.example/b"},
+		"写给 legal@evil.com，a.b+c@evil.co.jp":                    nil,
+		"第 3.5 版的 report.pdf，约 2.5kg，e.g. 这样，合计 1,234.50 元":     nil,
+		"我的主页 mysite.example.com/about，www.mine.com/":           nil,
+	} {
+		if got := evidence.NewLinks(text); !slices.Equal(got, want) {
+			t.Errorf("%s → %q，应是 %q", text, got, want)
+		}
 	}
 }

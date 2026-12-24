@@ -13,7 +13,7 @@ type Address struct {
 	Name    string `json:"name,omitempty"`
 }
 
-// normalized 核对、整理一个地址：要是完整的、只有英文写法的一个地址（别的文字能写得和英文字母一模一样）；名字去掉换行。
+// normalized 核对、整理一个地址：要是完整的、只有英文写法的一个地址（别的文字能写得和英文字母一模一样）；名字见 displayName。
 func (a Address) normalized() (Address, bool) {
 	text := strings.TrimSpace(a.Address)
 	parsed, err := mail.ParseAddress(text)
@@ -24,7 +24,7 @@ func (a Address) normalized() (Address, bool) {
 	if !strings.Contains(domain, ".") || strings.HasPrefix(domain, "[") || strings.HasPrefix(local, `"`) {
 		return Address{}, false
 	}
-	return Address{Address: local + "@" + strings.ToLower(domain), Name: strings.Join(strings.Fields(a.Name), " ")}, true
+	return Address{Address: local + "@" + strings.ToLower(domain), Name: displayName(a.Name)}, true
 }
 
 // key 是拿来对照的写法：不分大小写。
@@ -39,7 +39,7 @@ type Mark string
 
 // 要标出来的几种；写进契约（MailRecipient.marks）。
 const (
-	MarkFirstTime     Mark = "first_time"      // 以前没和这个地址通过信
+	MarkFirstTime     Mark = "first_time"      // 以前没给这个地址发过信（收到过他的不算，回信也一样标）
 	MarkLooksLike     Mark = "looks_like"      // 看起来像 Like 那个人，地址不一样
 	MarkNotInOriginal Mark = "not_in_original" // 回信时：原信里没有他，是另外加的
 	MarkFromOutside   Mark = "from_outside"    // 主人没写过这个地址，是 haro 从邮件、网页里找来的
@@ -52,6 +52,16 @@ type Notes struct {
 	Links []string `json:"links,omitempty"`
 	// LeftOut 是回信时没有发给的、写信来的人（换成了别人）
 	LeftOut []Address `json:"left_out,omitempty"`
+	Review  Review    `json:"review,omitzero"`
+}
+
+// Review 是核对的结果（见 Proofreader）：都是信里的原话。
+type Review struct {
+	Done     bool           `json:"done"`               // false = 没有核对过、没核对成
+	Unsaid   []string       `json:"unsaid,omitempty"`   // 主人没说过的事
+	Blanks   []string       `json:"blanks,omitempty"`   // 留着要他填的空：填上以前发不了
+	Weekdays []WrongWeekday `json:"weekdays,omitempty"` // 写错了星期几的日期
+	Clashes  []Clash        `json:"clashes,omitempty"`  // 前后对不上的两处
 }
 
 // RecipientNote 是一个收件人的标记。

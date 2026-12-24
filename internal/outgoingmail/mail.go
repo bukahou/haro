@@ -99,6 +99,8 @@ type Reply struct {
 	To        []Address `json:"to"`               // 回给谁：写信来的人；原信是主人自己发的，就是那封的收件人
 	Others    []Address `json:"others,omitempty"` // 原信里别的人
 	URL       string    `json:"url,omitempty"`    // 在邮箱里打开原信
+	From      *Address  `json:"from,omitempty"`   // 原信是谁写的
+	At        time.Time `json:"at,omitzero"`      // 原信的时间
 }
 
 // Mail 是一封（现在的那一版，或者以前的一版）。
@@ -133,8 +135,9 @@ func (m Mail) stateAt(now time.Time) State {
 	return m.State
 }
 
-// CanSend、CanChange、CanRetry 判断现在能不能点发送、能不能改（出新的一版）、能不能再来一次。
-func (m Mail) CanSend() bool { return !m.Superseded() && m.State == StateOpen }
+// Waiting 判断是不是还等着主人处理；CanSend、CanChange、CanRetry 判断现在能不能点发送（留着空的要先填）、能不能改（出新的一版）、能不能再来一次。
+func (m Mail) Waiting() bool { return !m.Superseded() && m.State == StateOpen }
+func (m Mail) CanSend() bool { return m.Waiting() && len(m.Notes.Review.Blanks) == 0 }
 func (m Mail) CanChange() bool {
 	switch m.State {
 	case StateOpen, StateExpired, StateFailed, StateCancelled:
@@ -192,14 +195,14 @@ func digestOf(content Content, reply *Reply) string {
 // Sent 是发出去以后邮箱给的。
 type Sent struct{ MessageID, URL string }
 
-// Mailer 是这个人的邮箱：能不能发、原信是谁写的、和谁通过信、真的发出去（组装时接他自己接的谷歌邮箱）。
+// Mailer 是这个人的邮箱：能不能发、原信是谁写的、给谁发过信、真的发出去（组装时接他自己接的谷歌邮箱）。
 type Mailer interface {
 	// Ready 判断现在能不能替他发：不能的返回 *NotSentError（没接、授权过期、没同意发信）。只看这边存着的
 	Ready(ctx context.Context, person string) error
 	// Original 取原信是谁写的、发给谁、什么主题；邮箱不给看的是 ErrOriginalWithheld，没有的是 ErrOriginalNotFound
 	Original(ctx context.Context, person, threadID, messageID string) (Reply, error)
-	// Corresponded 判断和这个地址收发过信没有；查不出来时交回错误
-	Corresponded(ctx context.Context, person, address string) (bool, error)
+	// SentTo 判断给这个地址发过信没有（只收到过他的不算）；查不出来时交回错误
+	SentTo(ctx context.Context, person, address string) (bool, error)
 	// Send 发一封，只发一次、不重试。确定没发出去的返回 *NotSentError；别的错误都当成不知道发出去没有
 	Send(ctx context.Context, approval Approval, content Content, reply *Reply) (Sent, error)
 	// SentFolder 是在邮箱里看「已发送」的网址
@@ -230,6 +233,8 @@ var (
 	ErrClosed = errors.New("这一封已经处理过了")
 	// ErrDailyLimit：今天发得太多了
 	ErrDailyLimit = errors.New("今天发的到上限了")
+	// ErrBlanks：信里还留着要主人填的空
+	ErrBlanks = errors.New("还有要填的空，没有发")
 	// ErrOriginalWithheld：邮箱不把原信给 haro 看，不知道该回给谁；ErrOriginalNotFound：没有这封信
 	ErrOriginalWithheld = errors.New("邮箱没有把原信给 haro 看")
 	ErrOriginalNotFound = errors.New("没有找到要回的那封信")
