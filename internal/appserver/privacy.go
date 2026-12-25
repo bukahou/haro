@@ -178,6 +178,7 @@ func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *te
 		"removed_keep_days":   daysText(facts.KeepRemoved),
 		"import_keep_days":    daysText(memoryimport.KeepFor),
 		"backup_keep_days":    daysText(sqliteschema.MaxBackupAge),
+		"revoke_retry_days":   daysText(connectors.WithdrawnKeep),
 		"confirmation_days":   daysText(brain.KeepConfirmationContent),
 		"watch_stopped_days":  daysText(watches.KeepStopped),
 		"watch_deleted_days":  daysText(watches.KeepDeleted),

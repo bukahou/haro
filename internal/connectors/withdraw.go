@@ -16,12 +16,16 @@ import (
 )
 
 // 收回授权：注销账号时，这个人接的每个服务马上不能再用（haro 这边的令牌拿掉，连接器标成授权过期，撤销注销以后要重新接入），
-// 并请对方作废；主人断开（删掉）一个连接器时也走这里（Remove）。对方没作废成的留着令牌，隔一阵再请一次（RetryWithdrawn），直到成了、或者账号彻底删了。
+// 并请对方作废；主人断开（删掉）一个连接器时也走这里（Remove）。对方没作废成的留着令牌，隔一阵再请一次（RetryWithdrawn），直到成了、满了
+// WithdrawnKeep（DropWithdrawn）、或者账号彻底删了。
 //
 // 有的服务作废一份会把给过这个应用的全都收回（谷歌：Revocation removes all OAuth 2.0 scopes previously granted to a project, invalidating
 // any issued access or refresh tokens for all clients registered under that project）。haro 不知道主人在对方那里用的是哪个账号，所以：
 //   - 同一个授权服务器又有新接上的、正在接的，旧的就先不请（store.superseded），等新的不用了再请；
 //   - 主人去对方那里同意之前（beginFlow）先请一次：这时作废只收回旧的，之后就没有要等的了。
+
+// WithdrawnKeep：收回了的请满这么久，对方还不收（关了门、一直出错）就不再请，删掉存着的令牌。定值，隐私政策写着
+const WithdrawnKeep = 30 * 24 * time.Hour
 
 // withdrawnGrant 是收回了、还没能请对方作废的一份。
 type withdrawnGrant struct {
@@ -89,6 +93,31 @@ func (s *Service) Unrevoked(ctx context.Context, person string) (list []Connecto
 func (s *Service) RetryWithdrawn(ctx context.Context) error {
 	_, err := s.revokeWithdrawn(ctx, "", "")
 	return err
+}
+
+// DropWithdrawn 清掉请满 WithdrawnKeep 的（全部人的）：最后再请一次，成不成都删掉存着的令牌。
+func (s *Service) DropWithdrawn(ctx context.Context) error {
+	grants, err := s.store.withdrawn(ctx, "")
+	if err != nil {
+		return err
+	}
+	for _, grant := range grants {
+		if s.now().Sub(grant.at) < WithdrawnKeep {
+			continue
+		}
+		waits, err := s.revokeOne(ctx, grant)
+		if ctx.Err() != nil { // 正在关：下次再说
+			return ctx.Err()
+		}
+		if err == nil && !waits {
+			continue
+		}
+		if err := s.store.forgetWithdrawn(ctx, grant.id); err != nil {
+			return err
+		}
+		s.logger.Warn("收回的授权请满了期限，对方一直没作废成：不再请，删掉存着的令牌", "connector", grant.connector.ID, "withdrawn", grant.at, "waits", waits, "err", err)
+	}
+	return nil
 }
 
 // revokeWithdrawn 请对方作废 person（空 = 全部人）在 issuer（空 = 全部）收回了的；作废成了就删掉记录。left 是还留着的几个叫什么。
