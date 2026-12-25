@@ -292,6 +292,12 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 	ctx, span := tracer.Start(ctx, "brain.tool")
 	defer span.End()
 	timeout := s.toolTimeout()
+	ctx, private := WithOwnerOnlyMark(ctx)
+	defer func() {
+		if private.Noted() {
+			record.ownerOnly = append(record.ownerOnly, call.ID)
+		}
+	}()
 	if spec, ok := s.specOf(call.Name); ok {
 		if spec.Timeout > 0 {
 			timeout = spec.Timeout
@@ -299,9 +305,7 @@ func (s *Session) runTool(ctx context.Context, record *turnRecord, call ToolCall
 		if spec.Outside == OutsideAlways { // 出错时的说明也可能是对方写的：不等结果
 			record.guard.noteOutside()
 		}
-		if spec.OwnerOnly {
-			record.ownerOnly = append(record.ownerOnly, call.ID)
-		}
+		private.noted = spec.OwnerOnly
 	}
 	person := s.currentConversation().Person()
 	ctx = WithLanguage(WithTranscript(ctx, record.transcript), s.currentLanguage())

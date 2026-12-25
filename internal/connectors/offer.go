@@ -99,7 +99,7 @@ func (s *Service) buildOffered(connectors []Connector) []offeredTool {
 		if !offeredStatus(connector.Status) {
 			continue
 		}
-		_, listed := PresetOf(connector.Preset)
+		preset, listed := PresetOf(connector.Preset)
 		for _, tool := range connector.Tools {
 			if !tool.Enabled || tool.Issue != "" {
 				continue
@@ -111,7 +111,7 @@ func (s *Service) buildOffered(connectors []Connector) []offeredTool {
 			offered = append(offered, offeredTool{connectorID: connector.ID, tool: tool,
 				spec: brain.ToolSpec{Name: tool.model.name, Title: tool.Title, Description: description + fmt.Sprintf(untrustedNote, connector.Title()),
 					Parameters: tool.model.parameters, CheckArguments: tool.model.checkArguments, RequiresConfirmation: tool.NeedsConfirmation(), ConfirmInApp: tool.NeedsConfirmation(), Timeout: callTimeout,
-					ReadOnly: !tool.NeedsConfirmation(), Outside: brain.OutsideAlways,
+					ReadOnly: !tool.NeedsConfirmation(), Outside: brain.OutsideAlways, OwnerOnly: preset.Private,
 					Service: ownerLabel(connector), ServiceTool: tool.Name, OutsideDescription: !listed}})
 		}
 	}
@@ -223,8 +223,7 @@ func (s *Service) perform(ctx context.Context, person string, entry offeredTool,
 	if connector.Status == StatusExpired {
 		return "", &ReauthorizeError{Service: connector.Title()}
 	}
-	connection := s.connectionFor(connector)
-	if err := s.sameTool(ctx, connection, connector, entry); err != nil {
+	if err := s.sameTool(ctx, s.connectionFor(connector), connector, entry); err != nil {
 		return "", s.callFailure(ctx, connector, err)
 	}
 	if len(hosts) > 0 {
@@ -235,7 +234,7 @@ func (s *Service) perform(ctx context.Context, person string, entry offeredTool,
 	if err := s.store.used(ctx, connector.ID, entry.tool.Name, s.now()); err != nil {
 		s.logger.Warn("没记下上次用连接器的时间", "connector", connector.ID, "err", err)
 	}
-	text, err := connection.Call(ctx, entry.tool.Name, arguments, !entry.spec.RequiresConfirmation, nil)
+	text, err := s.callTool(ctx, connector, entry, arguments)
 	if err != nil {
 		return "", s.callFailure(ctx, connector, err)
 	}
@@ -245,6 +244,26 @@ func (s *Service) perform(ctx context.Context, person string, entry offeredTool,
 		}
 	}
 	return text, nil
+}
+
+// callTool 调这个工具。对方要主人本人当场确认才做的（tools.ErrNeedsConsent），不替他答：只读的、服务另有一个不用确认的地址时改问那个
+// （内容会少，少了几个对方写明），别的照实说没做。
+func (s *Service) callTool(ctx context.Context, connector Connector, entry offeredTool, arguments map[string]any) (string, error) {
+	readOnly := !entry.spec.RequiresConfirmation
+	text, err := s.connectionFor(connector).Call(ctx, entry.tool.Name, arguments, readOnly, nil)
+	if !errors.Is(err, tools.ErrNeedsConsent) || !readOnly || connector.address() == connector.URL {
+		return text, err
+	}
+	s.logger.Info("服务要主人本人确认才给看：没有替他答，改用不用确认的地址", "connector", connector.ID, "tool", entry.tool.Name)
+	plain := s.connectionTo(connector, connector.URL)
+	server, err := plain.Connected(ctx)
+	if err != nil {
+		return "", err
+	}
+	if tool := server.Tool(entry.tool.Name); tool == nil || !tools.MarkedReadOnly(tool.Annotations) { // 那边的这个工具会动东西、没有了：不调
+		return "", tools.ErrNeedsConsent
+	}
+	return plain.Call(ctx, entry.tool.Name, arguments, true, nil)
 }
 
 // 主人不在场时用不了的原因（errors.Is 判断）；授权过期的是 *ReauthorizeError。

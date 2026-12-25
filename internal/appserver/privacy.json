@@ -59,7 +59,8 @@
           "heading": "外部服务（连接器）",
           "paragraphs": [
             "你可以在 App 或网页的「连接器」里，用你自己在外部服务上的账号授权 haro 使用那个服务。授权只对你自己的 haro 账号有效，别的账号用不了。",
-            "haro 只在你提出要求，或者你让它盯着邮箱时，才使用这些服务（怎么盯见「盯着的」）。你提出要求时用到的内容（例如邮件）交给云端模型生成回答；回答和对话一起保存，里面说到的事也可能被整理进背景。",
+            "haro 只在你提出要求，或者你让它盯着邮箱时，才使用这些服务（怎么盯见「盯着的」）。你提出要求时用到的内容（例如邮件）交给云端模型生成回答；回答和对话一起保存。照着邮箱里的信说的话不会整理进背景；你自己说到的事照平常的办，照着别的服务说的话也可能整理进去。",
+            "有的服务会要你本人当场确认，才给看某些内容（例如单位的谷歌账号，由单位的管理员决定）。haro 不替你确认：那些内容 haro 看不到，最多知道有几条。",
             "用声音使用这些服务时，只有 haro 凭声纹认出是你本人才行。",
             "授权凭证加密后保存在运营者的服务器上。你随时可以在「连接器」里断开：haro 马上不再使用这份凭证，那个服务支持的话也请它作废，然后删除凭证。对方一时没作废成的，凭证加密留着、只用来每隔一阵再请一次，作废了就删除。你也可以到那个服务自己的账号设置里撤销授权。",
             "你也可以自己填外部服务的地址接入。那时，模型为完成你的请求写的内容会发给那个服务，怎么处理由那个服务自己的政策决定。"
@@ -201,7 +202,8 @@
           "heading": "外部サービスの接続（コネクタ）",
           "paragraphs": [
             "アプリやウェブ版の「コネクタ」で、外部サービスのあなた自身のアカウントを使い、haro にそのサービスの利用を許可できます。許可はあなたの haro アカウントだけで有効で、ほかのアカウントからは使えません。",
-            "haro がこれらのサービスを使うのは、あなたが求めたときと、メールの見張りを頼まれているとき（「見張り」を参照）だけです。求められて取得した内容（メールなど）はクラウドのモデルに渡して応答を作ります。応答は会話と一緒に保存され、その中の内容が背景にまとめられることもあります。",
+            "haro がこれらのサービスを使うのは、あなたが求めたときと、メールの見張りを頼まれているとき（「見張り」を参照）だけです。求められて取得した内容（メールなど）はクラウドのモデルに渡して応答を作ります。応答は会話と一緒に保存されます。メールの内容をもとに話したことは、背景にはまとめません。あなた自身が話したことは通常どおり扱い、ほかのサービスの内容をもとに話したことは背景にまとめられることがあります。",
+            "サービスによっては、一部の内容を見せる前に、あなた本人によるその場での確認を求めることがあります（会社などの Google アカウントでは管理者が決めます）。haro があなたに代わって確認することはありません。その内容は haro には見えず、わかるのは多くても件数だけです。",
             "音声で使う場合は、haro が声紋であなた本人と確認できたときに限ります。",
             "許可の資格情報は暗号化して運営者のサーバーに保存します。「コネクタ」でいつでも切断できます。haro はその資格情報をすぐに使わなくなり、そのサービスが対応していれば無効化を依頼したうえで削除します。すぐに無効化されなかった場合は、資格情報を暗号化したまま残し、時間をおいて再度依頼するためだけに使い、無効化されたら削除します。そのサービスのアカウント設定から許可を取り消すこともできます。",
             "外部サービスのアドレスを自分で入力して接続することもできます。その場合、あなたの依頼を処理するためにモデルが書いた内容がそのサービスに送られ、その扱いはそのサービス自身のポリシーによります。"
@@ -343,7 +345,8 @@
           "heading": "Connected services (connectors)",
           "paragraphs": [
             "Under “Connectors” in the app or on the web, you can authorize haro to use an outside service with your own account on that service. An authorization works only for your own haro account.",
-            "haro uses these services only when you ask, or when you have asked it to watch your mailbox (see “Watching”). What it retrieves when you ask (for example, emails) is sent to the cloud model to produce an answer; the answer is kept with the conversation and things in it may be summarized into the background.",
+            "haro uses these services only when you ask, or when you have asked it to watch your mailbox (see “Watching”). What it retrieves when you ask (for example, emails) is sent to the cloud model to produce an answer; the answer is kept with the conversation. What haro says from the contents of your mail is not summarized into the background; what you say yourself is handled as usual, and what haro says from other services may be summarized into it.",
+            "Some services ask you to confirm in person before showing certain content (for a work or school Google account, its administrator decides this). haro never confirms on your behalf: it cannot see that content and knows at most how many items there are.",
             "By voice, these services can be used only when haro recognizes you by your voiceprint.",
             "Authorization credentials are encrypted and stored on the operator's server. You can disconnect at any time under “Connectors”: haro stops using the credentials at once, asks the service to revoke them where it supports that, and then deletes them. If the service does not revoke them right away, the credentials stay encrypted and are used only to ask again from time to time; once revoked, they are deleted. You can also revoke access in that service's own account settings.",
             "You can also connect a service by entering its address yourself. In that case, what the model writes to carry out your request is sent to that service, which handles it under its own policies."

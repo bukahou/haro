@@ -244,8 +244,52 @@ func (ownerOnlyToolbox) Specs() []brain.ToolSpec {
 	return []brain.ToolSpec{{Name: "list_alerts", Parameters: []byte(`{}`), ReadOnly: true, OwnerOnly: true}, {Name: "list_events", Parameters: []byte(`{}`), ReadOnly: true}}
 }
 
-func (ownerOnlyToolbox) Call(_ context.Context, call brain.ToolCall) (string, error) {
+func (ownerOnlyToolbox) Call(ctx context.Context, call brain.ToolCall) (string, error) {
+	if call.Name == "list_events" && call.Arguments["mail"] == true { // 平常谁都看得到，这一次带着信的内容
+		brain.NoteOwnerOnly(ctx)
+	}
 	return "结果：" + call.Name, nil
+}
+
+// 照着只给本人的结果说的话（边查边说的、最后的回答）：本人之后几轮照样看得到，没认出是本人的那句看不到；没用过这种工具的那一轮照常。
+// 不进家里那条对话的摘要；App 里打字的对话只有本人看得到，摘要照写。按意思找也找不到。
+func TestAnswersFromOwnerOnlyResultsAreHiddenFromOthers(t *testing.T) {
+	store := openTestConversations(t)
+	model := braintest.NewModel(t, braintest.Reply{Chunks: []string{"我看看。"}, ToolCalls: []brain.ToolCall{{ID: "1", Name: "list_events", Arguments: map[string]any{"mail": true}}}},
+		braintest.Reply{Chunks: []string{"房东来过信，再看看日程。"}, ToolCalls: []brain.ToolCall{{ID: "2", Name: "list_events", Arguments: map[string]any{}}}}, braintest.Say("房东说下个月涨到九万。"),
+		braintest.Call("list_events", nil), braintest.Say("明天看牙医。"), braintest.Say("好。"), braintest.Say("好。"))
+	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model, MaxSteps: 4, RepeatLimit: 3, RepeatWindow: 4}, Tools: ownerOnlyToolbox{}, Synthesizer: oneSecondSynth{}, Conversations: brain.NewConversationBook(store, brain.Options{}, quiet),
+		NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(0, 40) }}, brain.Options{})
+	seen := func(i int) string {
+		var all strings.Builder
+		for _, message := range model.Requests()[i].Messages {
+			all.WriteString(message.Text + "\n")
+		}
+		return all.String()
+	}
+	k.owner("有信吗")
+	k.owner("明天呢")
+	k.owner("接着说")
+	k.owner2(braintest.Utterance{Text: "房东说什么", CheckFailed: true})
+	if own := seen(5); !strings.Contains(own, "涨到九万") || !strings.Contains(own, "房东来过信") {
+		t.Errorf("本人：%s", own)
+	}
+	other := seen(6)
+	for _, private := range []string{"涨到九万", "房东来过信"} {
+		if strings.Contains(other, private) {
+			t.Errorf("没认出是本人的看到了「%s」：%s", private, other)
+		}
+	}
+	if !strings.Contains(other, "明天看牙医") || !strings.Contains(other, "有信吗") {
+		t.Errorf("别的照常：%s", other)
+	}
+	if err := braintest.CheckToolPairs(model.Requests()[6].Messages); err != nil {
+		t.Error(err)
+	}
+	turns, err := store.TranscriptTurns(t.Context(), "主人", []int64{1, 2})
+	if err != nil || len(turns) != 2 || strings.Contains(turns[0].Answered, "九万") || turns[0].Said != "有信吗" || turns[1].Answered != "明天看牙医。" {
+		t.Errorf("按意思找到的：%+v %v", turns, err)
+	}
 }
 
 // 只给本人的工具交回的结果：本人之后几轮照样看得到；没认出是本人的那句，调用还在、内容换成一句说明。重启以后（从库里读）也一样。

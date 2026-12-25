@@ -27,26 +27,37 @@ type liveConnection struct {
 	lastUsed   time.Time
 }
 
+// liveKey 是哪个连接器、连到它的哪个地址（见 Preset.FullURL）。
+type liveKey struct{ connector, address string }
+
 type livePool struct {
 	mu     sync.Mutex
-	byID   map[string]*liveConnection
+	byKey  map[liveKey]*liveConnection
 	tokens map[string]*tokenKeeper // 要授权的连接器的令牌：连接闲置断开了也留着（可能有还没存下的）
 }
 
 func newLivePool() *livePool {
-	return &livePool{byID: map[string]*liveConnection{}, tokens: map[string]*tokenKeeper{}}
+	return &livePool{byKey: map[liveKey]*liveConnection{}, tokens: map[string]*tokenKeeper{}}
 }
 
-// get 是这个连接器的连接（还没有就建，不马上连）。
+// connectionFor 是到这个连接器平常用的地址的连接（还没有就建，不马上连）。
 func (s *Service) connectionFor(connector Connector) *tools.RemoteConnection {
+	return s.connectionTo(connector, connector.address())
+}
+
+// connectionTo 同 connectionFor，指定连到哪个地址。
+func (s *Service) connectionTo(connector Connector, address string) *tools.RemoteConnection {
+	key := liveKey{connector: connector.ID, address: address}
 	s.live.mu.Lock()
 	defer s.live.mu.Unlock()
-	if live, ok := s.live.byID[connector.ID]; ok {
+	if live, ok := s.live.byKey[key]; ok {
 		live.lastUsed = s.now()
 		return live.connection
 	}
-	connection := tools.NewRemoteConnection(s.specLocked(connector), nil, s.logger)
-	s.live.byID[connector.ID] = &liveConnection{connection: connection, lastUsed: s.now()}
+	spec := s.specLocked(connector)
+	spec.URL = address
+	connection := tools.NewRemoteConnection(spec, nil, s.logger)
+	s.live.byKey[key] = &liveConnection{connection: connection, lastUsed: s.now()}
 	return connection
 }
 
@@ -98,29 +109,27 @@ func (p *livePool) flush(ctx context.Context, ids ...string) {
 	}
 }
 
-// drop 断开这个连接器的会话。
+// drop 断开这个连接器的会话（到哪个地址的都断）。
 func (p *livePool) drop(id string) {
-	p.mu.Lock()
-	live, ok := p.byID[id]
-	delete(p.byID, id)
-	p.mu.Unlock()
-	if ok {
-		_ = live.connection.Close()
-	}
+	p.closeWhere(func(key liveKey, _ *liveConnection) bool { return key.connector == id })
 }
 
 // closeIdle 断开闲置到 before 之前的会话。
 func (p *livePool) closeIdle(before time.Time) {
+	p.closeWhere(func(_ liveKey, live *liveConnection) bool { return live.lastUsed.Before(before) })
+}
+
+func (p *livePool) closeWhere(which func(key liveKey, live *liveConnection) bool) {
 	p.mu.Lock()
-	var idle []*liveConnection
-	for id, live := range p.byID {
-		if live.lastUsed.Before(before) {
-			idle = append(idle, live)
-			delete(p.byID, id)
+	var closing []*liveConnection
+	for key, live := range p.byKey {
+		if which(key, live) {
+			closing = append(closing, live)
+			delete(p.byKey, key)
 		}
 	}
 	p.mu.Unlock()
-	for _, live := range idle {
+	for _, live := range closing {
 		_ = live.connection.Close()
 	}
 }

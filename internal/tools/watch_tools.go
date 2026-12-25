@@ -232,6 +232,9 @@ func (d watchDesk) view(ctx context.Context, w watches.Watch) watchJSON {
 		view.Hidden = ownerOnlyHidden
 		return view
 	}
+	if w.Kind.OwnerOnly() && (progress.Value != "" || progress.Changed != nil) {
+		brain.NoteOwnerOnly(ctx)
+	}
 	if progress.Value != "" {
 		view.Value, view.ValueAt = words.Value(language, w, progress.Value), progress.ValueAt.In(d.location).Format(time.RFC3339)
 	}

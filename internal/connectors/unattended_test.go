@@ -17,7 +17,7 @@ func TestReadUnattended(t *testing.T) {
 	saved := Presets
 	t.Cleanup(func() { Presets = saved })
 	preset := gmailPreset
-	preset.URL, preset.Issuer = fake.server.URL+"/mcp", fake.server.URL
+	preset.URL, preset.FullURL, preset.Issuer = fake.server.URL+"/mcp", fake.server.URL+"/full", fake.server.URL
 	Presets = []Preset{preset}
 	var called []string
 	for _, name := range append([]string{"send_message", "list_everything"}, preset.DefaultTools...) {

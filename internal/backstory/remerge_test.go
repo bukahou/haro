@@ -216,3 +216,12 @@ func TestDescribeMarksRemergedTurns(t *testing.T) {
 		t.Error(text)
 	}
 }
+
+// 只能跟本人说的（信里写了什么）不交去整理：背景每一轮都带着，没认出是本人的那几轮也带。主人自己说的照交。
+func TestDescribeLeavesOutOwnerOnlyAnswers(t *testing.T) {
+	text := describe(nil, nil, []conversationstore.FoundTurn{{RecordedTurn: conversationstore.RecordedTurn{Seq: 2, Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "房东来信了吗"},
+		{Role: brain.RoleAssistant, Text: "房东说涨到九万", OwnerOnly: true}, {Role: brain.RoleAssistant, Text: "别的照常"}}}}})
+	if strings.Contains(text, "九万") || !strings.Contains(text, "主人：房东来信了吗") || !strings.Contains(text, "haro：别的照常") {
+		t.Error(text)
+	}
+}

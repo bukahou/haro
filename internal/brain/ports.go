@@ -210,6 +210,27 @@ func OnDelivered(ctx context.Context, delivered func()) {
 	}
 }
 
+type ownerOnlyKey struct{}
+
+// OwnerOnlyMark 收着「这次交回的只能跟本人说」（见 NoteOwnerOnly）。
+type OwnerOnlyMark struct{ noted bool }
+
+// Noted 判断工具说过没有。
+func (m *OwnerOnlyMark) Noted() bool { return m.noted }
+
+// WithOwnerOnlyMark 让这一次调用能说明交回的只能跟本人说。
+func WithOwnerOnlyMark(ctx context.Context) (context.Context, *OwnerOnlyMark) {
+	mark := &OwnerOnlyMark{}
+	return context.WithValue(ctx, ownerOnlyKey{}, mark), mark
+}
+
+// NoteOwnerOnly 让工具说明：这次交回的结果里有只能跟本人说的（信的内容）。平常不是、这次才是的用它；每次都是的写在 ToolSpec.OwnerOnly。
+func NoteOwnerOnly(ctx context.Context) {
+	if mark, _ := ctx.Value(ownerOnlyKey{}).(*OwnerOnlyMark); mark != nil {
+		mark.noted = true
+	}
+}
+
 // BriefLines 把只给几行情况、不用确认的函数当作 Briefer（时间、位置这类每轮重新算的）。
 type BriefLines func(person string) []string
 
@@ -361,7 +382,8 @@ type ToolSpec struct {
 	ConfirmInApp bool
 	ReadOnly     bool           // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
 	Outside      OutsideContent // 结果会不会带回别人写的内容
-	// OwnerOnly：只给本人的工具（Toolbox.OfferOnlyTo）：之后没认出是本人的那几轮里，模型看不到它交回的结果（ChatMessage.OwnerOnly）
+	// OwnerOnly：只给本人的工具（Toolbox.OfferOnlyTo、连接器里的邮箱）：之后没认出是本人的那几轮里，模型看不到它交回的结果、haro 照着说的话
+	//（ChatMessage.OwnerOnly）；这些话也不进那条家里人都能搭话的对话的摘要、不进背景记录、按意思找不到
 	OwnerOnly bool
 	// MayRequireConfirmation：有时要先问主人（能找回的删除、取消）：要不要问由工具在动手之前判断（AllowRemoval），要问时交回
 	// *ConfirmationNeeded。和 RequiresConfirmation（每次都问，工具不用自己说）只会有一个

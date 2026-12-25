@@ -125,7 +125,7 @@ type gmailAnswer struct {
 	} `json:"omittedContent"`
 }
 
-// policyOmitted 是符合条件、因为没有本人逐次同意而不给看的有几个。垃圾、可疑的（别的原因）谷歌本来就不让任何程序看，不算。
+// policyOmitted 是符合条件、因为要本人当场确认而不给看的有几个（平常没有：见 connectors.gmailPreset）。垃圾、可疑的（别的原因）谷歌本来就不让任何程序看，不算。
 func (a gmailAnswer) policyOmitted() (count int) {
 	for _, omitted := range a.Omitted.Counts {
 		if omitted.Reason == "DATA_PROTECTION_POLICY" {

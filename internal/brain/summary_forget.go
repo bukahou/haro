@@ -100,7 +100,7 @@ func (b *ConversationBook) withoutForgotten(ctx context.Context, c *Conversation
 	if agent == nil {
 		return summary, nil, nil
 	}
-	rewritten, err = forgetTurns(ctx, *agent, summary, words)
+	rewritten, err = forgetTurns(ctx, *agent, summary, words, c.thread)
 	if err != nil {
 		return summary, nil, err
 	}
@@ -108,9 +108,9 @@ func (b *ConversationBook) withoutForgotten(ctx context.Context, c *Conversation
 }
 
 // forgetTurns 请代理把从 words 这几轮来的从 summary 里去掉。去掉只会变短（把句子接顺，多出十分之一以内的算）：比原来长的不是在去掉，不用。
-func forgetTurns(ctx context.Context, agent Agent, summary string, words []ConversationTurn) (string, error) {
+func forgetTurns(ctx context.Context, agent Agent, summary string, words []ConversationTurn, thread string) (string, error) {
 	given, err := AskTool[forgetInput](ctx, agent.Model, []ChatMessage{{Role: RoleSystem, Text: agent.Instructions},
-		{Role: RoleUser, Text: "摘要：\n" + summary + "\n\n说过别记的几段：\n" + turnsText(words)}}, forgetSpec)
+		{Role: RoleUser, Text: "摘要：\n" + summary + "\n\n说过别记的几段：\n" + turnsText(words, thread)}}, forgetSpec)
 	if err != nil {
 		return "", err
 	}
@@ -121,8 +121,12 @@ func forgetTurns(ctx context.Context, agent Agent, summary string, words []Conve
 	return rewritten, nil
 }
 
-// turnsText 是几轮里主人和助手说的话（不带工具往来），每轮带上时间：交给写摘要、改摘要的代理。
-func turnsText(turns []ConversationTurn) string {
+// ownerOnlyLeftOut 写在家里那条对话的摘要的材料里，代替只能跟本人说的话。
+const ownerOnlyLeftOut = "（说的是只跟主人本人说的内容，例如信里写了什么：这里不写，摘要里也不要提）"
+
+// turnsText 是几轮里主人和助手说的话（不带工具往来），每轮带上时间：交给写摘要、改摘要的代理。家里那条对话（VoiceThread）的摘要，没认出是本人的那几轮
+// 也带着：只能跟本人说的不写进去；App 里打字的那些只有本人看得到，照写。
+func turnsText(turns []ConversationTurn, thread string) string {
 	var text strings.Builder
 	for _, turn := range turns {
 		text.WriteString(turnTimeLabel(turn.At) + "\n")
@@ -130,6 +134,8 @@ func turnsText(turns []ConversationTurn) string {
 			switch {
 			case message.ByOwner():
 				text.WriteString(summaryOwnerLabel + message.OwnerWords() + "\n")
+			case message.Role == RoleAssistant && message.OwnerOnly && thread == VoiceThread:
+				text.WriteString(summaryAssistantLabel + ownerOnlyLeftOut + "\n")
 			case message.Role == RoleAssistant && message.Text != "":
 				text.WriteString(summaryAssistantLabel + message.Text + "\n")
 			}

@@ -21,7 +21,7 @@ func TestUpgradeKeepsConnectors(t *testing.T) {
 	saved := Presets
 	t.Cleanup(func() { Presets = saved })
 	preset := gmailPreset
-	preset.URL, preset.Issuer, preset.DefaultTools = fake.server.URL+"/mcp", fake.server.URL, []string{"search"}
+	preset.URL, preset.FullURL, preset.Issuer, preset.DefaultTools = fake.server.URL+"/mcp", fake.server.URL+"/full", fake.server.URL, []string{"search"}
 	Presets = []Preset{preset}
 	first, err := migrationFiles.ReadFile("migrations/00001_connectors.sql")
 	if err != nil {
@@ -78,8 +78,11 @@ func TestUpgradeKeepsConnectors(t *testing.T) {
 	if specs := service.SpecsFor(caller); len(specs) != 1 || specs[0].Name != "gmail_search" {
 		t.Errorf("开关不变：%+v", specs)
 	}
-	if text, err := service.CallFor(verified(t.Context()), caller, brain.ToolCall{Name: "gmail_search", Arguments: map[string]any{"query": "银行"}}); err != nil || text != "找到 2 封" || fake.refreshes != 1 {
-		t.Errorf("照旧能用：%q %v，刷新了 %d 次", text, err, fake.refreshes)
+	if text, err := service.CallFor(verified(t.Context()), caller, brain.ToolCall{Name: "gmail_search", Arguments: map[string]any{"query": "银行"}}); err != nil || text != "找到 2 封" || fake.refreshes != 1 || fake.fullCalls == 0 {
+		t.Errorf("照旧能用，不用重新接入就用上内容全的地址：%q %v，刷新了 %d 次，那个地址收到 %d 个请求", text, err, fake.refreshes, fake.fullCalls)
+	}
+	if states, err := service.Presets(t.Context(), caller); err != nil || !states[0].Added {
+		t.Errorf("认得出已经加过：%+v %v", states, err)
 	}
 	service.publicClient = fake.server.Client()
 	if _, err := service.CallFor(verified(t.Context()), person, searchCall); err != nil || fake.refreshes != 2 {
@@ -102,6 +105,10 @@ func TestUpgradeKeepsConnectors(t *testing.T) {
 
 	if db, err = sqliteschema.Open(t.Context(), path, before, options); err != nil { // 退回旧版
 		t.Fatalf("旧版打不开：%v", err)
+	}
+	var address string
+	if err := db.QueryRow(`SELECT url FROM connectors WHERE id = 'g1'`).Scan(&address); err != nil || address != preset.URL {
+		t.Errorf("库里存的地址没有动，旧版照用：%q %v", address, err)
 	}
 	run(insertTool, 9, "extra", `{"type":"object"}`, false)
 	// 旧版存登记的写法：新的一家、已经有的一家都写得进

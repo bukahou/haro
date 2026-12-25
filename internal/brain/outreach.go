@@ -99,14 +99,22 @@ func outreachTurn(outreach Outreach, ending TurnEnding, fromOutside bool, note s
 // 没认出是本人的那一轮里，只能跟本人说的那几条换成的话。
 const (
 	ownerOnlyNote = "haro 找过主人一次，是什么事只能跟他本人说。这一句没认出是本人：有人问起来，请本人来问。"
-	ownerOnlySaid = "（有件事要跟主人本人说。）"
+	ownerOnlySaid = "（这一句只跟主人本人说，没有给你。有人问起来，请本人来问。）"
 	// ownerOnlyResult 代替只给本人的工具交回的结果
 	ownerOnlyResult = "（查到的只给主人本人看，这一句没认出是本人：没有给你。有人问起来，请本人来问。）"
 )
 
 // withoutOwnerOnly 把历史里只能跟本人说的几条换掉（改的是传进来的这一份）。
 func withoutOwnerOnly(history []ChatMessage) []ChatMessage {
+	hiding := false // 这一轮里看过只给本人看的：接着查的时候顺口说的也不给
 	for i, message := range history {
+		if message.Role == RoleAssistant && len(message.ToolCalls) > 0 { // 调用和结果要成对，只去掉说的话
+			if hiding && message.Text != "" {
+				history[i] = ChatMessage{Role: RoleAssistant, Text: ownerOnlySaid, ToolCalls: message.ToolCalls}
+			}
+			continue
+		}
+		hiding = message.Role == RoleTool && message.OwnerOnly || hiding && !message.ByOwner() && message.Role != RoleAssistant
 		switch {
 		case !message.OwnerOnly:
 		case message.Synthetic:

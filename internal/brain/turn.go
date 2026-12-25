@@ -286,7 +286,7 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 			turn = append(turn, ChatMessage{Role: RoleUser, Text: frameRecalledNote, Synthetic: true})
 		}
 	}
-	last := ChatMessage{Role: RoleAssistant, Text: answer, StandIn: standIn}
+	last := ChatMessage{Role: RoleAssistant, Text: answer, StandIn: standIn, OwnerOnly: len(r.ownerOnly) > 0} // 说的多半就是只给本人看的那些
 	if ending == turnTruncated {
 		last.SystemTail = len(answerTruncated)
 	}

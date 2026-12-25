@@ -205,12 +205,12 @@ func TestOverlongSummaryIsShortenedNotCut(t *testing.T) {
 	turns := []ConversationTurn{{Messages: []ChatMessage{{Role: RoleUser, Text: "车停在 B2"}, {Role: RoleAssistant, Text: "好的。"}}}}
 	long := strings.Repeat("长", summaryChars*summaryHardFactor+1)
 	model := &sequenceModel{replies: []string{long, "主人的车停在 B2。"}}
-	got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns, summaryChars)
+	got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns, VoiceThread, summaryChars)
 	if err != nil || got != "主人的车停在 B2。" || len(model.asked) != 2 {
 		t.Errorf("应请它压短一次并用压短后的：%q err=%v 请求 %d 次", got, err, len(model.asked))
 	}
 	model = &sequenceModel{replies: []string{long, long}}
-	if got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns, summaryChars); err == nil {
+	if got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns, VoiceThread, summaryChars); err == nil {
 		t.Errorf("压短后还太长不该用：%d 字", len([]rune(got)))
 	}
 }
@@ -453,4 +453,17 @@ func textOfAll(messages []ChatMessage) string {
 		all.WriteString(message.Text + "\n")
 	}
 	return all.String()
+}
+
+// 只能跟本人说的话（信里写了什么）不进家里那条对话的摘要：没认出是本人的那几轮也带着它。App 里打字的对话只有本人看得到，照写；主人自己说的都照写。
+func TestOwnerOnlyAnswersStayOutOfTheHomeSummary(t *testing.T) {
+	turns := []ConversationTurn{{Seq: 1, At: time.Unix(1_790_000_000, 0), Messages: []ChatMessage{{Role: RoleUser, Text: "房东来信了吗"},
+		{Role: RoleTool, Text: "信的原文", OwnerOnly: true}, {Role: RoleAssistant, Text: "房东说涨到九万。", OwnerOnly: true}}}}
+	home, typed := turnsText(turns, VoiceThread), turnsText(turns, "t1")
+	if strings.Contains(home, "九万") || !strings.Contains(home, "房东来信了吗") || !strings.Contains(home, "只跟主人本人说") {
+		t.Errorf("家里那条：%s", home)
+	}
+	if !strings.Contains(typed, "房东说涨到九万") || strings.Contains(typed, "信的原文") || strings.Contains(home, "信的原文") {
+		t.Errorf("打字的：%s", typed)
+	}
 }

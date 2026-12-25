@@ -74,7 +74,7 @@ func (b *ConversationBook) remembered(ctx context.Context, c *Conversation, turn
 func (b *ConversationBook) summarizeRemembered(ctx context.Context, c *Conversation, agent Agent, previous string, turns []ConversationTurn) (summary string, skipped []time.Time, err error) {
 	kept, err := b.remembered(ctx, c, turns)
 	for err == nil && len(kept) > 0 {
-		if summary, err = summarizeTurns(ctx, b.logger, agent, previous, kept, c.summaryLimit()); err != nil {
+		if summary, err = summarizeTurns(ctx, b.logger, agent, previous, kept, c.thread, c.summaryLimit()); err != nil {
 			return "", nil, err
 		}
 		var still []ConversationTurn
@@ -224,8 +224,8 @@ func (b *ConversationBook) recordLeft(ctx context.Context, c *Conversation, left
 }
 
 // summarizeTurns 把旧摘要和掉出窗口的几轮交给代理「摘要」压成新摘要（只看用户与助手的话，不看工具往来；每轮带上时间）。
-// limit 是最多几个字。
-func summarizeTurns(ctx context.Context, logger *slog.Logger, agent Agent, previous string, turns []ConversationTurn, limit int) (string, error) {
+// thread 是哪条对话，limit 是最多几个字。
+func summarizeTurns(ctx context.Context, logger *slog.Logger, agent Agent, previous string, turns []ConversationTurn, thread string, limit int) (string, error) {
 	ctx, err := EnterAgent(ctx, logger, agent.Name, Subtask)
 	if err != nil {
 		return "", err
@@ -235,7 +235,7 @@ func summarizeTurns(ctx context.Context, logger *slog.Logger, agent Agent, previ
 	}
 	messages := []ChatMessage{
 		{Role: RoleSystem, Text: agent.Instructions},
-		{Role: RoleUser, Text: "旧摘要：\n" + previous + "\n\n新的对话：\n" + turnsText(turns)},
+		{Role: RoleUser, Text: "旧摘要：\n" + previous + "\n\n新的对话：\n" + turnsText(turns, thread)},
 	}
 	reply, err := CollectReply(ctx, agent.Model, ChatRequest{Messages: messages})
 	if err != nil { // 包括写到一半到了输出上限：半份摘要不用，留着旧摘要和没压进去的对话，下次再压
