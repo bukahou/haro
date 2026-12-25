@@ -105,6 +105,25 @@ func TestNotIssuedAfterMidnight(t *testing.T) {
 	}
 }
 
+// 零点前开始读、读完过了零点的也不出。
+func TestNotIssuedWhenReadingPassesMidnight(t *testing.T) {
+	h := newDisk(t).start(t, at(23, 19, 0), nil)
+	h.event("主人", "开会", at(24, 15, 0), at(24, 16, 0))
+	read := make(chan struct{})
+	during := func() { h.now.Store(at(24, 0, 0).Unix()); close(read) }
+	h.receipts.during.Store(&during)
+	h.goTo(at(23, 23, 59))
+	select {
+	case <-read:
+	case <-time.After(5 * time.Second):
+		t.Fatal("一直没去读")
+	}
+	h.goTo(at(24, 7, 0))
+	if message := h.waitFor("主人", 1); message.ID != outreach.BriefingMessage(at(24, 0, 0), outreach.EditionMorning).ID {
+		t.Errorf("只该有第二天早上的：%s", message.ID)
+	}
+}
+
 // 账号软删除以后不再出；到期彻底删掉以后，什么都不再写回来（软删除到彻底删隔着三十天，出一份最多几十秒，碰不上）。
 func TestErasedAccountStaysErased(t *testing.T) {
 	d := newDisk(t)
