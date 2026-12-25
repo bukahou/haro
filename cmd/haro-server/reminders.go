@@ -27,7 +27,7 @@ type timekeeping struct {
 // startReminders 打开提醒的存储（和记事本同一个库文件：HARO_NOTES_DB）、日历、要办的（同一个库文件），把原来的提醒收编成日程，
 // 再起调度循环（挂在日程上的提醒下一次到点问日历、到期没办的问要办的：先接上再跑）。到点的交给 reach 告诉他；有终端连上时叫醒调度
 // （等着终端的提醒可以补说了）。
-func startReminders(ctx context.Context, settings config.ServerSettings, removed *retention.Window, notices *brain.NoticeHub, reach *outreach.Service, preferences *outreach.Settings,
+func startReminders(ctx context.Context, settings config.ServerSettings, deps services, notices *brain.NoticeHub, reach *outreach.Service, preferences *outreach.Settings,
 	logger *slog.Logger) (timekeeping, error) {
 	store, err := reminders.OpenSQLite(ctx, settings.NotesDB)
 	if err != nil {
@@ -43,7 +43,7 @@ func startReminders(ctx context.Context, settings config.ServerSettings, removed
 	if err != nil {
 		return timekeeping{}, err
 	}
-	options := calendarOptions(settings, removed, scheduler, phrases.Say, logger)
+	options := calendarOptions(settings, deps.removed, scheduler, phrases.Say, logger)
 	options.Changed = reach.EventChanged // 日程删了、改了时间：它的提醒不用再等他应
 	calendarService := calendar.NewService(events, options)
 	reach.UseReminders(calendarService, scheduler)
@@ -59,7 +59,7 @@ func startReminders(ctx context.Context, settings config.ServerSettings, removed
 	if err != nil {
 		return timekeeping{}, err
 	}
-	todoService := todos.NewService(todoStore, todoOptions(settings, removed, scheduler.Location(), preferences, phrases.Say, logger))
+	todoService := todos.NewService(todoStore, todoOptions(settings, deps.removedTodos, scheduler.Location(), preferences, phrases.Say, logger))
 	scheduler.UseNags(todoService)
 	preferences.OnChange(scheduler.Poke) // 安静时段改了：几点催跟着变，重新看睡多久
 	notices.OnTerminalJoined(scheduler.Poke)
@@ -83,10 +83,7 @@ func startReminders(ctx context.Context, settings config.ServerSettings, removed
 
 // todoOptions 是要办的部件和部署的配置（到期那天几点催、删掉的留多久）；quiet 是每个人的安静时段。
 func todoOptions(settings config.ServerSettings, removed *retention.Window, location *time.Location, quiet quiethours.Book, phrases todos.Phrases, logger *slog.Logger) todos.Options {
-	options := todos.Options{Phrases: phrases, Quiet: quiet, Location: location, Logger: logger}
-	if purgeDeletedTodos {
-		options.Retention = removed
-	}
+	options := todos.Options{Phrases: phrases, Quiet: quiet, Location: location, Logger: logger, Retention: removed}
 	for _, at := range settings.TodoNagTimes {
 		options.NagTimes = append(options.NagTimes, time.Duration(at))
 	}

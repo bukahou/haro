@@ -333,7 +333,7 @@ func TestValidateBrainTable(t *testing.T) {
 		{"删掉的账目留 0 天", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 0} }, "HARO_DELETED_KEEP_DAYS"},
 		{"没写删掉的账目留几天", func(s *ServerSettings) { s.DeletedKeepDays = nil }, "HARO_DELETED_KEEP_DAYS"},
 		{"留几天写了不认得的类别", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 30, "event": 30} }, "HARO_DELETED_KEEP_DAYS"},
-		{"留几天写了要办的：它不会到期彻底删", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 30, "todo": 30} }, "HARO_DELETED_KEEP_DAYS"},
+		{"留几天写了要办的：它跟着账目，不单独写", func(s *ServerSettings) { s.DeletedKeepDays = map[string]int{"expense": 30, "todo": 30} }, "HARO_DELETED_KEEP_DAYS"},
 		{"默认提前多久是负数", func(s *ServerSettings) { s.DefaultAlertLead = -time.Hour }, "HARO_DEFAULT_ALERT_LEAD"},
 		{"全天的默认提醒写成当天", func(s *ServerSettings) { s.DefaultAllDayAlertDays = 0 }, "HARO_DEFAULT_ALL_DAY_ALERT_DAYS"},
 		{"撞车往后看 0 天", func(s *ServerSettings) { s.CalendarConflictDays = 0 }, "HARO_CALENDAR_CONFLICT_DAYS"},

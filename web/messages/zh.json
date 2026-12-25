@@ -797,8 +797,8 @@
     "createUnsure": "连接断了，不知道记上没有。先回清单看一眼，没有再存。",
     "deleted": "删掉了",
     "deleteTitle": "删掉这一件？",
-    "deleteBody": "「{title}」删了可以在「我的 → 最近的改动」里找回。",
-    "deleteBodyRepeating": "「{title}」以后也不再出。删了可以在「我的 → 最近的改动」里找回。",
+    "deleteBody": "「{title}」删了可以在「我的 → 最近的改动」里找回，过了期限就彻底删掉。",
+    "deleteBodyRepeating": "「{title}」以后也不再出。删了可以在「我的 → 最近的改动」里找回，过了期限就彻底删掉。",
     "doneLocked": "办完了的只能改标题和备注。",
     "dueScope": {
       "title": "这一件会重复",

@@ -119,7 +119,9 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	deps.cleanupHold, deps.removed = hold, retention.NewWindow(settings.KeepRemoved(), retention.FirstWait, time.Now)
+	deps.cleanupHold = hold
+	deps.removed = retention.NewWindow(settings.KeepRemoved(), retention.FirstWait, time.Now)
+	deps.removedTodos = retention.NewWindow(settings.KeepRemoved(), retention.FirstWait, time.Now)
 	if deps.accounts, err = openAccounts(ctx, settings, logger, &shutdown); err != nil {
 		return err
 	}

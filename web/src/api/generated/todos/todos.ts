@@ -88,7 +88,7 @@ export const updateTodo = (
       );
     }
   /**
- * @summary 删一件要办的（重复的以后也不再出）；能找回（最近的改动里，kind=todo、action=deleted，用 undoChange）
+ * @summary 删一件要办的（重复的以后也不再出）；能找回（最近的改动里，kind=todo、action=deleted，用 undoChange），满 30 天彻底删
  */
 export const deleteTodo = (
     todoId: number,

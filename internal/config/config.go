@@ -316,7 +316,7 @@ type ServerSettings struct {
 	ExportsDir     string `env:"HARO_EXPORTS_DIR"`
 	AttachmentsDir string `env:"HARO_ATTACHMENTS_DIR"` // App 里发的图片、小票的原图存在哪（目录）；空 = 不收图片
 	ExpensesDB     string `env:"HARO_EXPENSES_DB"`     // 记账（主人自己的账目、小票）：SQLite 文件路径；空 = 没有记账。要 HARO_ATTACHMENTS_DIR 存小票的原图
-	// 删掉的东西留多少天再彻底删（这期间能找回）：哪一类:几天，几类用逗号隔开。现在只有账目（expense）会彻底删，连原图；别的类别（日程、记忆、要办的……）一直留着，写了也不认
+	// 删掉的东西留多少天再彻底删（这期间能找回）：哪一类:几天。只写账目（expense）这一类：对话、日程、要办的、记忆、背景跟着它一样久（KeepRemoved），写了别的类别不认
 	DeletedKeepDays map[string]int `env:"HARO_DELETED_KEEP_DAYS" envDefault:"expense:30"`
 
 	OIDCIssuer       string `env:"HARO_OIDC_ISSUER"`                        // akasha 的 issuer
@@ -672,7 +672,7 @@ func (settings ServerSettings) validateSpending() error {
 func (settings ServerSettings) validateStorage() error {
 	for kind, days := range settings.DeletedKeepDays {
 		if kind != KeptExpenses {
-			return fmt.Errorf("HARO_DELETED_KEEP_DAYS 里的 %q 不认得：现在只有 %s 会到期彻底删", kind, KeptExpenses)
+			return fmt.Errorf("HARO_DELETED_KEEP_DAYS 里的 %q 不认得：只写 %s，别的几类跟着它一样久", kind, KeptExpenses)
 		}
 		if days < 1 {
 			return fmt.Errorf("HARO_DELETED_KEEP_DAYS 里 %s 要至少 1 天，现在是 %d", kind, days)
@@ -748,7 +748,7 @@ func (settings ServerSettings) KeepDeleted(kind string) time.Duration {
 	return time.Duration(settings.DeletedKeepDays[kind]) * 24 * time.Hour
 }
 
-// KeepRemoved 是删掉的对话、日程、记忆、背景记录留多久再彻底删：和账目一样久，一起改。
+// KeepRemoved 是删掉的对话、日程、要办的、记忆、背景记录留多久再彻底删：和账目一样久，一起改。
 func (settings ServerSettings) KeepRemoved() time.Duration { return settings.KeepDeleted(KeptExpenses) }
 
 // validateListen 检查服务端的监听地址。
