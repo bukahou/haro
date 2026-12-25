@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
@@ -29,9 +31,12 @@ type ServerSpec struct {
 	Authorization auth.OAuthHandler
 	// MaxResponseBytes 是连上加读清单、一次调用各最多收多少（解压以后算）；0 = defaultResponseBytes
 	MaxResponseBytes int64
-	// Consent 回答服务在做之前反过来要的确认（MCP elicitation）；nil = 不支持，服务照不支持的办
+	// Consent 回答服务在做之前反过来要的确认（MCP elicitation）；nil = 不声明这项能力，服务要确认时什么都不答，这次调用是 ErrNeedsConsent
 	Consent func(ctx context.Context, asked ConsentRequest) (content map[string]any, agreed bool)
 }
+
+// ErrNeedsConsent：服务要主人本人当场确认才做（MCP elicitation）。没有替他答，什么都没做。
+var ErrNeedsConsent = errors.New("服务要主人本人当场确认才做，haro 不替他答：这次什么都没做")
 
 // ConsentRequest 是服务要的一次确认：给人看的说明、要填的几项（JSON Schema）。都是服务写的。
 type ConsentRequest struct {
@@ -78,7 +83,11 @@ func ConnectMCPServer(ctx context.Context, spec ServerSpec, logger *slog.Logger)
 		httpClient = withHeaders(httpClient, spec.Headers)
 	}
 	// 不开常驻的 SSE 推送流：只用请求-响应，省一条长连接
-	return connectMCPWith(ctx, spec.Name, &mcp.ClientOptions{ElicitationHandler: consentHandler(spec.Consent)}, &mcp.StreamableClientTransport{Endpoint: spec.URL, HTTPClient: httpClient,
+	options := &mcp.ClientOptions{ElicitationHandler: consentHandler(spec.Consent)}
+	if spec.Consent == nil { // 不该问却问了的，也要认得出来是在要确认（见 callWithMeta），不交给 SDK 去答
+		options.MultiRoundTrip = &mcp.MultiRoundTripOptions{Disabled: true}
+	}
+	return connectMCPWith(ctx, spec.Name, options, &mcp.StreamableClientTransport{Endpoint: spec.URL, HTTPClient: httpClient,
 		DisableStandaloneSSE: true, OAuthHandler: spec.Authorization}, cmp.Or(spec.MaxResponseBytes, defaultResponseBytes), logger)
 }
 
@@ -219,7 +228,11 @@ func (s *MCPServer) callWithMeta(ctx context.Context, name string, arguments map
 	ctx, budget := withResponseBudget(ctx, s.responseLimit)
 	defer budget.cancel()
 	result, err := s.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments, Meta: meta})
-	if err != nil {
+	var protocol *jsonrpc.Error
+	switch {
+	case errors.As(err, &protocol) && protocol.Code == mcp.CodeMissingRequiredClientCapabilities, err == nil && result.NeedsInput():
+		return "", ErrNeedsConsent
+	case err != nil:
 		return "", budget.explain(err)
 	}
 	if result.IsError {

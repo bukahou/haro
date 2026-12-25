@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/bukahou/haro/internal/memorybook"
 	"github.com/bukahou/haro/internal/notes"
 	"github.com/bukahou/haro/internal/retention"
+	"github.com/bukahou/haro/internal/todos"
 )
 
 // waitingHouse 是升到会彻底删的程序的一家：库在文件里（重启就是关掉再开），钟能拨。每一类都有一条四十天前、一条三十一天前删的。
@@ -28,6 +30,7 @@ type waitingHouse struct {
 	now     time.Time
 	log     bytes.Buffer
 	expired expiredData
+	tasks   expiredData // 要办的：自己等自己的
 	chat    *chat.Service
 	book    *memorybook.Book
 	close   func()
@@ -55,6 +58,10 @@ func (h *waitingHouse) start() {
 	h.must(err)
 	events, err := calendar.OpenStore(ctx, filepath.Join(h.dir, "notes.db"))
 	h.must(err)
+	taskStore, err := todos.OpenStore(ctx, filepath.Join(h.dir, "notes.db"))
+	h.must(err)
+	keptTasks := retention.NewWindow(30*24*time.Hour, retention.FirstWait, clock)
+	h.tasks = expiredData{kept: keptTasks, todos: todos.NewService(taskStore, todos.Options{Location: time.UTC, Now: clock, Logger: logger, Retention: keptTasks}), logger: logger}
 	background, err := backstory.Open(ctx, conversations, nil, time.Hour, logger)
 	h.must(err)
 	background.KeepRemovedFor(kept)
@@ -63,7 +70,7 @@ func (h *waitingHouse) start() {
 		calendar: calendar.NewService(events, calendar.Options{Location: time.UTC, Now: clock, Logger: logger, Retention: kept}), logger: logger}
 	h.chat = chat.NewService(ctx, chat.Options{Store: conversations, Retention: kept, Logger: logger})
 	h.book = memorybook.NewBook(memorybook.Options{Notes: h.expired.memory, Background: background, Conversations: conversations, Retention: kept, Now: clock, Logger: logger})
-	h.close = func() { _, _, _ = events.Close(), remembered.Close(), conversations.Close() }
+	h.close = func() { _, _, _, _ = taskStore.Close(), events.Close(), remembered.Close(), conversations.Close() }
 	_, err = kept.Count(ctx, h.expired.places()...)
 	h.must(err)
 }
@@ -228,5 +235,82 @@ func TestAClockJumpDoesNotTriggerTheFirstPurge(t *testing.T) {
 	h.restart()
 	if got := h.left(); got != "对话 2 背景 2 记忆 2 日程 2" {
 		t.Errorf("时间跳了就删了：%s", got)
+	}
+}
+
+// 要办的比别的几类晚开始彻底删：升上来以后它自己从头等三天（只数不删，早就删了的照样撤销得了），别的几类照原来的日子清，不跟着重新等。
+func TestTodosWaitTheirOwnThreeDays(t *testing.T) {
+	h := newWaitingHouse(t)
+	ctx, present := t.Context(), h.now
+	var changed []string
+	for _, days := range []int{-40, -31, -29} {
+		h.now = present.AddDate(0, 0, days)
+		task, err := h.tasks.todos.Add(ctx, "主人", todos.Input{Title: fmt.Sprintf("%d 天的机密", -days)})
+		h.must(err)
+		_, err = h.tasks.todos.Delete(ctx, "主人", task.ID)
+		h.must(err)
+		list, err := h.tasks.todos.Changes(ctx, "主人", changes.Query{Limit: 1})
+		h.must(err)
+		changed = append(changed, list[0].ID)
+	}
+	h.now = present
+	for range 3 { // 旧的一版：别的几类等够了，要办的还没有人数过
+		_, err := purgeRound(ctx, []expiredData{h.expired})
+		h.must(err)
+		h.now = h.now.Add(24 * time.Hour)
+	}
+	h.restart() // 升上来
+	rounds := []expiredData{h.expired, h.tasks}
+	h.log.Reset()
+	next, err := purgeRound(ctx, rounds)
+	if h.must(err); next != purgeInterval {
+		t.Errorf("还要等三天的不用提前来：%v", next)
+	}
+	if got := h.left(); got != "对话 0 背景 0 记忆 0 日程 0" {
+		t.Errorf("别的几类该照原来的日子删：%s", got)
+	}
+	if line := h.log.String(); !strings.Contains(line, "todos=3") || !strings.Contains(line, "todos_oldest=2026-11-14") || strings.Contains(line, "机密") || strings.Contains(line, "todos=0") {
+		t.Errorf("只数不删，写几条、不写内容：%s", line)
+	}
+	if _, err := h.tasks.todos.UndoChange(ctx, "主人", changed[0]); err != nil {
+		t.Errorf("等的这几天，早就删了的还撤销得了：%v", err)
+	}
+	began := h.now
+	h.now = began.Add(24 * time.Hour)
+	_, err = purgeRound(ctx, rounds)
+	h.must(err)
+	h.now = began.Add(72*time.Hour - time.Minute)
+	h.restart()
+	rounds = []expiredData{h.expired, h.tasks}
+	if next, err = purgeRound(ctx, rounds); err != nil || next > 24*time.Hour {
+		t.Errorf("%v %v", next, err)
+	}
+	if full, err := h.tasks.todos.Full(ctx, h.tasks.kept.FullBefore()); err != nil || full.Count != 2 {
+		t.Fatalf("不到三天就删了：%+v %v", full, err)
+	}
+	h.now = h.now.Add(24 * time.Hour)
+	h.log.Reset()
+	_, err = purgeRound(ctx, rounds)
+	h.must(err)
+	if full, err := h.tasks.todos.Full(ctx, h.tasks.kept.FullBefore()); err != nil || full.Count != 0 || !strings.Contains(h.log.String(), "todos=2") {
+		t.Errorf("满三天该删了：%+v %v %s", full, err, h.log.String())
+	}
+	if _, err := h.tasks.todos.UndoChange(ctx, "主人", changed[1]); !errors.Is(err, changes.ErrExpired) {
+		t.Errorf("彻底删了的撤销不了：%v", err)
+	}
+	if list, err := h.tasks.todos.Open(ctx, "主人"); err != nil || len(list) != 1 {
+		t.Errorf("撤销回来的那件还在：%+v %v", list, err)
+	}
+}
+
+// 接线：要办的用自己的那一份期限（撤销得了多久也照它），别的几类用原来的；没开要办的没有那一份。
+func TestTodosHaveTheirOwnWindow(t *testing.T) {
+	deps := services{removed: retention.NewWindow(time.Hour, 0, time.Now), removedTodos: retention.NewWindow(time.Hour, 0, time.Now)}
+	rounds := expiredRounds(deps, tooling{todos: &todos.Service{}}, nil, nil, slog.New(slog.DiscardHandler))
+	if len(rounds) != 2 || rounds[0].kept != deps.removed || rounds[0].todos != nil || rounds[1].kept != deps.removedTodos || rounds[1].todos == nil {
+		t.Errorf("%+v", rounds)
+	}
+	if rounds = expiredRounds(deps, tooling{}, nil, nil, slog.New(slog.DiscardHandler)); len(rounds) != 1 {
+		t.Errorf("没开要办的：%d 份", len(rounds))
 	}
 }

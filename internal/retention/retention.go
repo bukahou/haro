@@ -50,6 +50,14 @@ type Place interface {
 	WaitedToPurge(ctx context.Context, now time.Time) (time.Duration, error)
 }
 
+// PlaceFunc 把一个数等了多久的方法当成 Place。
+type PlaceFunc func(ctx context.Context, now time.Time) (time.Duration, error)
+
+// WaitedToPurge 实现 Place。
+func (f PlaceFunc) WaitedToPurge(ctx context.Context, now time.Time) (time.Duration, error) {
+	return f(ctx, now)
+}
+
 // WaitedIn 数到 now 为止等了多久，记进 db（带着 Schema 的）；第一次、等够了以后隔了很久才又数到的是 0。
 func WaitedIn(ctx context.Context, db *sql.DB, now time.Time) (time.Duration, error) {
 	return WaitedFor(ctx, db, "", now)

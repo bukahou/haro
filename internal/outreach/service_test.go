@@ -550,6 +550,7 @@ func TestServiceAlertsAreSpokenYetStayOwnerOnly(t *testing.T) {
 	tell := func(id string) {
 		a := occasion(outreach.KindService, results)
 		a.Outreach.ID, a.OwnerOnly, a.FromOutside, a.Text, a.Aloud = id, true, true, "监控 说出事了：接口报错变多（很长的标题）。", "监控 说出事了。"
+		a.NoContent = id == "service-2"
 		h.reach.Tell(a, "", noon)
 		if outcome := wait(t, results); outcome != brain.AnnouncementSpoken {
 			t.Fatal(outcome)
@@ -567,7 +568,7 @@ func TestServiceAlertsAreSpokenYetStayOwnerOnly(t *testing.T) {
 	}
 	for _, turn := range turns {
 		for _, message := range turn.Messages {
-			if !message.OwnerOnly || message.Synthetic && strings.Contains(message.Text, "接口") {
+			if !message.OwnerOnly || message.OwnerOnlyEnds != (turn.Seq == 2) || message.Synthetic && strings.Contains(message.Text, "接口") {
 				t.Errorf("第 %d 轮：%+v", turn.Seq, message)
 			}
 		}
@@ -609,7 +610,7 @@ func TestOwnerOnlyIsNeverSpoken(t *testing.T) {
 	results := make(chan brain.AnnouncementOutcome, 1)
 	tell := func(asked outreach.Route, id int64) brain.AnnouncementOutcome {
 		a := occasion(outreach.KindWatch, results)
-		a.Outreach, a.OwnerOnly = outreach.WatchMessage(3, id), true
+		a.Outreach, a.OwnerOnly, a.NoContent = outreach.WatchMessage(3, id), true, true
 		h.reach.Tell(a, asked, noon)
 		return wait(t, results)
 	}
@@ -622,6 +623,17 @@ func TestOwnerOnlyIsNeverSpoken(t *testing.T) {
 	h.choose(outreach.KindWatch, outreach.RouteApp)
 	if outcome := tell("", 9); outcome != brain.AnnouncementPosted || device.rung() != 2 {
 		t.Errorf("只放 App：%v，响了 %d 声", outcome, device.rung())
+	}
+	turns, err := h.store.ThreadTurns(t.Context(), "主人", brain.VoiceThread, 0, 50)
+	if err != nil || len(turns) != 3 {
+		t.Fatal(turns, err)
+	}
+	for _, turn := range turns {
+		for _, message := range turn.Messages {
+			if !message.OwnerOnly || !message.OwnerOnlyEnds {
+				t.Errorf("没写内容的照样只给本人看，不往后传：%+v", message)
+			}
+		}
 	}
 	if watch, check, ok := outreach.WatchCheckIn(outreach.WatchMessage(12, 345).ID); !ok || watch != 12 || check != 345 {
 		t.Errorf("从编号取回：%d %d %v", watch, check, ok)

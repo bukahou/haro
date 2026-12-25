@@ -188,7 +188,9 @@ func transcriptTurn(person string, seq int64, at sql.NullInt64, data string, out
 	var said []string
 	for _, message := range messages {
 		switch {
-		case message.OwnerOnly: // 只能跟本人说的（邮箱来信、集群里的服务说的事）：按意思找不到，谁来找都一样
+		case message.KeptForOwner() && message.Role == brain.RoleAssistant && message.Text != "":
+			turn.Answered = "" // 前面顺口说的不当成回答
+		case message.KeptForOwner(): // 只能跟本人说的（邮箱来信、集群里的服务说的事）：按意思找不到，谁来找都一样
 		case message.Role == brain.RoleUser && !message.Synthetic && message.Text != "":
 			said = append(said, message.Text)
 		case message.Role == brain.RoleAssistant && message.Text != "":

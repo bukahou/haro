@@ -144,10 +144,10 @@ func (r *RemoteConnection) CallOnce(ctx context.Context, name string, arguments 
 // ErrNotAuthorized 是授权没过：服务在处理之前就拒绝了（401 / 403），或者没有能用的授权、请求没发出去。什么都没做，重连也没用。
 var ErrNotAuthorized = errors.New("服务没收下授权")
 
-// answered 判断对方是不是正常回应了（只是说这次调用有错）：工具自己报的错、协议层的错误回应、参数不对、授权没过。
+// answered 判断对方是不是正常回应了（只是说这次调用有错）：工具自己报的错、协议层的错误回应、参数不对、授权没过、要主人本人确认。
 func answered(err error) bool {
 	var toolErr *ToolError
-	if errors.As(err, &toolErr) || errors.Is(err, brain.ErrInvalidArguments) || errors.Is(err, ErrNotAuthorized) {
+	if errors.As(err, &toolErr) || errors.Is(err, brain.ErrInvalidArguments) || errors.Is(err, ErrNotAuthorized) || errors.Is(err, ErrNeedsConsent) {
 		return true
 	}
 	var protocolErr *jsonrpc.Error

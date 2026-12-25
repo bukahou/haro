@@ -1,7 +1,6 @@
 package appserver
 
 import (
-	"fmt"
 	"maps"
 	"net/http/httptest"
 	"slices"
@@ -182,11 +181,14 @@ func TestPrivacyMemoryAndRetention(t *testing.T) {
 	draft := daysText(memoryimport.KeepFor)
 	for language, want := range map[string]map[string][]string{
 		"zh": {"conversations": {appTexts.say("zh", "memory.card.title", nil), appTexts.say("zh", "memory.auto.title", nil), "已经记下的照样用", "交给云端模型整理成一条一条", "原文整理完就不留", draft + " 天后删除", "说同一件事的合起来", "不存进对话记录"},
-			"retention": {"30 天内能恢复，之后彻底删除", "背景跟着去掉", "备份最多留 30 天", "删掉的要办的事只是收起来，现在不会彻底删除", "运行日志"}, "voice": {"是谁在叫醒时认定", "比完就丢，不保存"}, privacyThirdParties: {"Example Tunnel", "它能看到经过的内容"}},
+			"retention": {"30 天内能恢复，之后彻底删除", "日程、提醒、要办的事", "背景跟着去掉", "备份最多留 30 天", "运行日志"}, "voice": {"是谁在叫醒时认定", "比完就丢，不保存"}, privacyThirdParties: {"Example Tunnel", "它能看到经过的内容"},
+			privacyConnectors: {"不会整理进背景", "haro 不替你确认", "只用来每隔一阵再请一次，作废了就删除"}},
 		"ja": {"conversations": {appTexts.say("ja", "memory.card.title", nil), appTexts.say("ja", "memory.auto.title", nil), "そのまま使います", "元の文章は整理が終われば残しません", draft + " 日後に削除"},
-			"retention": {"30 日以内なら元に戻せ", "最長 30 日", "今のところ完全には削除されません", "動作ログ"}, "voice": {"誰なのかは呼ばれたときに決める", "比べたあとは保存しません"}, privacyThirdParties: {"Example Tunnel"}},
+			"retention": {"30 日以内なら元に戻せ", "最長 30 日", "リマインダー、「やること」", "動作ログ"}, "voice": {"誰なのかは呼ばれたときに決める", "比べたあとは保存しません"}, privacyThirdParties: {"Example Tunnel"},
+			privacyConnectors: {"背景にはまとめません", "代わって確認することはありません", "無効化されたら削除します"}},
 		"en": {"conversations": {appTexts.say("en", "memory.card.title", nil), appTexts.say("en", "memory.auto.title", nil), "keeps using what it has already noted", "original text is not kept", draft + " days"},
-			"retention": {"within 30 days", "at most 30 days", "for now they are not permanently deleted", "server's logs"}, "voice": {"decided at waking", "nothing from the comparison is kept"}, privacyThirdParties: {"Example Tunnel"}},
+			"retention": {"within 30 days", "at most 30 days", "reminders and to-dos you delete", "server's logs"}, "voice": {"decided at waking", "nothing from the comparison is kept"}, privacyThirdParties: {"Example Tunnel"},
+			privacyConnectors: {"not summarized into the background", "never confirms on your behalf", "once revoked, they are deleted"}},
 	} {
 		sections := map[string]string{}
 		for _, section := range policy.render(language, facts, appTexts).Sections {
@@ -198,12 +200,6 @@ func TestPrivacyMemoryAndRetention(t *testing.T) {
 					t.Errorf("%s 的 %s 没写「%s」：%s", language, section, part, sections[section])
 				}
 			}
-		}
-	}
-	facts.PurgesTodos = true
-	for language, want := range map[string]string{"zh": "删掉的要办的事也一样：留 30 天，之后彻底删除", "ja": "30 日後に完全に削除します", "en": "To-dos you delete are likewise permanently deleted after 30 days"} {
-		if text := fmt.Sprint(policy.render(language, facts, appTexts).Sections); !strings.Contains(text, want) || strings.Contains(text, "只是收起来") {
-			t.Errorf("%s：要办的也彻底删时没写「%s」", language, want)
 		}
 	}
 	for _, section := range policy.render("zh", PrivacyFacts{}, appTexts).Sections {

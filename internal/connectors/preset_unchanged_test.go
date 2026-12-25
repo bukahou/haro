@@ -21,7 +21,7 @@ func TestPresetBehaviourIsFixed(t *testing.T) {
 	saved := Presets
 	t.Cleanup(func() { Presets = saved })
 	preset := gmailPreset
-	preset.URL, preset.Issuer = fake.server.URL+"/mcp", fake.server.URL
+	preset.URL, preset.FullURL, preset.Issuer = fake.server.URL+"/mcp", fake.server.URL+"/full", fake.server.URL
 	Presets = []Preset{preset}
 	long := strings.Repeat("Lists email threads from the authenticated user's mailbox. ", 80)
 	for _, name := range append([]string{"send_message", "list_everything"}, preset.DefaultTools...) {
@@ -73,7 +73,7 @@ func TestPresetBehaviourIsFixed(t *testing.T) {
 			t.Errorf("%s 的参数：%s", spec.Name, spec.Parameters)
 		}
 		if spec.Title != "T "+tool || spec.Service != "谷歌邮箱" || spec.ServiceTool != tool || !spec.ReadOnly || spec.RequiresConfirmation || spec.OutsideDescription ||
-			spec.Timeout != callTimeout || spec.Outside != brain.OutsideAlways {
+			spec.Timeout != callTimeout || spec.Outside != brain.OutsideAlways || !spec.OwnerOnly {
 			t.Errorf("%s：%+v", spec.Name, spec)
 		}
 	}

@@ -9,7 +9,7 @@ import (
 )
 
 // 「刚才那段别记」：那几轮以后不进记忆，已经从里面记下的去掉（能找回）、改了的改回去；对话还在，这条对话里照样接得下去，直到压进对话摘要：
-// 压的时候跳过这几轮（brain.ConversationBook.SkipUnremembered）。
+// 压的时候跳过这几轮（brain.ConversationBook.SkipUnremembered）；早就压进去了的，从旧摘要里去掉（DropFromSummary）。
 
 // Skipped 是做了什么。
 type Skipped struct {
@@ -116,6 +116,9 @@ func (b *Book) skip(ctx context.Context, person, thread string, turns []conversa
 		return Skipped{}, err
 	}
 	b.Notes.DropTurns(person, seqs)
+	if b.DropFromSummary != nil {
+		b.DropFromSummary(person, thread)
+	}
 	forgotten, reverted, err := b.Notes.ForgetSaid(ctx, person, thread, at)
 	if err != nil {
 		return Skipped{}, err

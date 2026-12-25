@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -20,9 +21,13 @@ func TestResidents(t *testing.T) {
 	} {
 		person := check.residents.personFor(check.speaker)
 		if person != check.person || check.residents.verified(check.speaker) != check.verified ||
-			check.residents.reported(check.speaker) != check.reported || check.residents.speakerLine(person) != check.briefing {
+			check.residents.reported(check.speaker) != check.reported || check.residents.speakerLine(person, true) != check.briefing {
 			t.Errorf("%+v 说话的是 %q：算成 %q、确认 %v、告诉终端 %q、说明 %q", check.residents, check.speaker, person,
-				check.residents.verified(check.speaker), check.residents.reported(check.speaker), check.residents.speakerLine(person))
+				check.residents.verified(check.speaker), check.residents.reported(check.speaker), check.residents.speakerLine(person, true))
+		}
+		// 声纹没算出来、接着他的对话的那一句：不说成认出了
+		if unsure := check.residents.speakerLine(person, false); (unsure == "") != (check.briefing == "") || strings.Contains(unsure, "按声纹认出") || check.briefing != "" && !strings.Contains(unsure, "没认出是谁说的") {
+			t.Errorf("没认出的那一句：%q", unsure)
 		}
 	}
 	if account.shared() != "account:a:guest" || (Residents{}).shared() != SharedPerson {
@@ -47,7 +52,7 @@ func TestResidentsOwnerVoice(t *testing.T) {
 // 管理员的终端：别的账号的人登记过的声纹算访客，不算声纹确认；家里人照旧。
 func TestOtherAccountsAreVisitors(t *testing.T) {
 	r := Residents{OtherAccount: func(speaker string) bool { return speaker == "account-b" }}
-	if person := r.personFor("account-b"); person != VisitorPerson || r.verified("account-b") || r.speakerLine(person) != "" ||
+	if person := r.personFor("account-b"); person != VisitorPerson || r.verified("account-b") || r.speakerLine(person, true) != "" ||
 		r.reported("account-b") != VisitorPerson {
 		t.Errorf("别的账号的人：算成 %q、确认 %v、告诉终端 %q", person, r.verified("account-b"), r.reported("account-b"))
 	}

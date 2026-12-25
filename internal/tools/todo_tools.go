@@ -29,6 +29,7 @@ type TodoDesk interface {
 	Reopen(ctx context.Context, person string, id int64) (todos.Todo, error)
 	Delete(ctx context.Context, person string, id int64) (todos.Todo, error)
 	StandingOf(todo todos.Todo) todos.Standing
+	Today() time.Time // 今天，只当日期用
 	Location() *time.Location
 }
 
@@ -70,7 +71,7 @@ func TodoTools(desk TodoDesk, nagClocks []time.Duration, logger *slog.Logger) Bu
 			Description: "记一件要办的：做完要打勾的事（「周五前交电费」「买牛奶」），没说日子也能记。哪天几点有什么事用 " + AddCalendarEventTool +
 				"；到点说一句话用 " + SetReminderTool + "；不用办、只要记住的用记住的工具。" + nagNote + "记好后简短说一声。"},
 			func(ctx context.Context, in addTodoInput) (todoOutput, error) {
-				due, err := deadlineOf(in.Due)
+				due, err := deadlineOf(in.Due, in.Past, desk)
 				if err != nil {
 					return todoOutput{}, err
 				}
@@ -88,7 +89,7 @@ func TodoTools(desk TodoDesk, nagClocks []time.Duration, logger *slog.Logger) Bu
 		AddAskedChangeTool(server, &mcp.Tool{Name: UpdateTodoTool,
 			Description: "改一件要办的，只填要改的。重复的：只填 due 是只挪这一次；以后都改的，due 和 rrule 一起填。"},
 			func(ctx context.Context, in updateTodoInput) ([]brain.ActionItem, error) {
-				patch, err := in.patch(ctx)
+				patch, err := in.patch(ctx, desk)
 				if err != nil {
 					return nil, err
 				}
@@ -99,7 +100,7 @@ func TodoTools(desk TodoDesk, nagClocks []time.Duration, logger *slog.Logger) Bu
 				return append([]brain.ActionItem{changeview.TodoItem(before, in.scope())}, changeview.TodoFields(before, after, desk.Location())...), nil
 			},
 			func(ctx context.Context, in updateTodoInput) (todoOutput, error) {
-				patch, err := in.patch(ctx)
+				patch, err := in.patch(ctx, desk)
 				if err != nil {
 					return todoOutput{}, err
 				}
@@ -237,13 +238,14 @@ type listTodosOutput struct {
 
 // todoJSON 是交给模型的一件要办的。
 type todoJSON struct {
-	ID     int64  `json:"id"`
-	Title  string `json:"title"`
-	Notes  string `json:"notes,omitempty"`
-	Due    string `json:"due,omitempty"` // 只有日期的写日期，有钟点的写当地时间
-	RRule  string `json:"rrule,omitempty"`
-	State  string `json:"state,omitempty"` // overdue 过期、today 今天到期、later 以后、undated 没有期限、done 办完了
-	DoneAt string `json:"done_at,omitempty"`
+	ID         int64  `json:"id"`
+	Title      string `json:"title"`
+	Notes      string `json:"notes,omitempty"`
+	Due        string `json:"due,omitempty"`         // 只有日期的写日期，有钟点的写当地时间
+	DueWeekday string `json:"due_weekday,omitempty"` // 期限那天是星期几：离得远的日子模型自己推会错
+	RRule      string `json:"rrule,omitempty"`
+	State      string `json:"state,omitempty"` // overdue 过期、today 今天到期、later 以后、undated 没有期限、done 办完了
+	DoneAt     string `json:"done_at,omitempty"`
 }
 
 // todoView 是交给模型的一件要办的；字是别人写的，这一轮就算看过。
@@ -256,7 +258,7 @@ func todoView(ctx context.Context, desk TodoDesk, todo todos.Todo) todoJSON {
 
 // todoSnapshot 是一件要办的那时的样子（改动记录里的），不写现在算哪一种。
 func todoSnapshot(todo todos.Todo, location *time.Location) todoJSON {
-	view := todoJSON{ID: todo.ID, Title: todo.Title, Notes: todo.Notes, Due: dueText(todo.Due, location), RRule: todo.Repeat.Rule}
+	view := todoJSON{ID: todo.ID, Title: todo.Title, Notes: todo.Notes, Due: dueText(todo.Due, location), DueWeekday: dueWeekday(todo.Due, location), RRule: todo.Repeat.Rule}
 	if todo.Done() {
 		view.DoneAt = todo.DoneAt.In(location).Format(time.RFC3339)
 	}
@@ -273,19 +275,37 @@ func dueText(due todos.Deadline, location *time.Location) string {
 	return due.At.In(location).Format(time.RFC3339)
 }
 
-// deadlineOf 解析期限：只有日期，或者带时区偏移的时间；空的是没有。
-func deadlineOf(text string) (todos.Deadline, error) {
+func dueWeekday(due todos.Deadline, location *time.Location) string {
+	if due.IsZero() {
+		return ""
+	}
+	return brain.WeekdayName(due.Day(location))
+}
+
+// deadlineOf 解析期限：只有日期，或者带时区偏移的时间；空的是没有。早就过去了的（一个月以前）多半是年份写错了，请模型再看一遍；
+// past = 它说了真是那天。
+func deadlineOf(text string, past bool, desk TodoDesk) (todos.Deadline, error) {
 	if text == "" {
 		return todos.Deadline{}, nil
 	}
+	var due todos.Deadline
 	if day, err := time.Parse(time.DateOnly, text); err == nil {
-		return todos.OnDate(day), nil
+		due = todos.OnDate(day)
+	} else if at, err := time.Parse(time.RFC3339, text); err == nil {
+		due = todos.At(at)
+	} else {
+		return due, brain.InvalidArguments(errors.New("due 要写成日期（YYYY-MM-DD），或者 RFC 3339 的时间、带时区偏移"))
 	}
-	at, err := time.Parse(time.RFC3339, text)
-	if err != nil {
-		return todos.Deadline{}, brain.InvalidArguments(errors.New("due 要写成日期（YYYY-MM-DD），或者 RFC 3339 的时间、带时区偏移"))
+	if day, today := due.Day(desk.Location()), desk.Today(); !past && day.Before(today.AddDate(0, -1, 0)) {
+		return due, brain.InvalidArguments(fmt.Errorf("没有记、没有改：期限写的 %s早就过去了，今天是 %s。年份写错了的话改对再来；主人说的真是那天，past 填 true 再来",
+			datedText(day), datedText(today)))
 	}
-	return todos.At(at), nil
+	return due, nil
+}
+
+// datedText 是写给模型的一个日期，带着星期几。
+func datedText(day time.Time) string {
+	return day.Format(time.DateOnly) + "（" + brain.WeekdayName(day) + "）"
 }
 
 type addTodoInput struct {
@@ -293,6 +313,8 @@ type addTodoInput struct {
 	Notes string `json:"notes,omitempty" jsonschema:"备注（主人说了要记的细节）"`
 	Due   string `json:"due,omitempty" jsonschema:"期限（主人说了才填）：只说了哪天的（「周五前」）只写日期 YYYY-MM-DD；说了几点的写 RFC 3339、带时区偏移，「今晚 12 点前」写今天 23:59，不写明天 0 点"`
 	RRule string `json:"rrule,omitempty" jsonschema:"重复的：RFC 5545 一行（例如 FREQ=WEEKLY;BYDAY=MO；每月最后一天用 BYMONTHDAY=-1），due 填这一次"`
+	// Past：期限真的早就过去了
+	Past bool `json:"past,omitempty" jsonschema:"期限是一个多月以前、主人说的真是那天时才填 true"`
 	// Another：没办的里有同名的，还是要另记一件
 	Another bool `json:"another,omitempty" jsonschema:"没办的里已经有同名的、主人确实要另记一件时才填 true"`
 }
@@ -314,7 +336,7 @@ func (in addTodoInput) checkSameTitle(ctx context.Context, desk TodoDesk) error 
 		noteFromOutside(ctx, todo.FromOutside)
 		due := "没有期限"
 		if !todo.Due.IsZero() {
-			due = "期限 " + dueText(todo.Due, desk.Location())
+			due = "期限 " + dueText(todo.Due, desk.Location()) + "（" + dueWeekday(todo.Due, desk.Location()) + "）"
 		}
 		return brain.InvalidArguments(fmt.Errorf("还没记：没办的里已经有「%s」（编号 %d，%s）。主人说的是那件就用 %s 改它；确实是另一件，another 填 true 再记",
 			title, todo.ID, due, UpdateTodoTool))
@@ -332,6 +354,7 @@ type updateTodoInput struct {
 	Notes *string `json:"notes,omitempty" jsonschema:"整段换掉；空串 = 去掉"`
 	Due   *string `json:"due,omitempty" jsonschema:"写法同记的时候；空串 = 去掉期限"`
 	RRule *string `json:"rrule,omitempty" jsonschema:"空串 = 不再重复"`
+	Past  bool    `json:"past,omitempty" jsonschema:"同记的时候"`
 }
 
 // scope 是重复的这样改动到哪：只给期限的只挪这一次；标题、备注以后也跟着，规则给了的是以后都改。又改字又只挪这一次的说不成一句，不写。
@@ -346,13 +369,13 @@ func (in updateTodoInput) scope() string {
 }
 
 // patch 把参数换成要改的几项；一项都没给时报错。
-func (in updateTodoInput) patch(ctx context.Context) (todos.Patch, error) {
+func (in updateTodoInput) patch(ctx context.Context, desk TodoDesk) (todos.Patch, error) {
 	patch := todos.Patch{Notes: in.Notes, Rule: in.RRule}
 	if in.Title != "" {
 		patch.Title = &in.Title
 	}
 	if in.Due != nil {
-		due, err := deadlineOf(*in.Due)
+		due, err := deadlineOf(*in.Due, in.Past, desk)
 		if err != nil {
 			return patch, err
 		}
@@ -373,7 +396,8 @@ type completeTodosInput struct {
 // tickedTodo 是打了勾、取消了打勾的一件。
 type tickedTodo struct {
 	todoJSON
-	NextDue string `json:"next_due,omitempty"` // 重复的：下一次的期限
+	NextDue        string `json:"next_due,omitempty"` // 重复的：下一次的期限
+	NextDueWeekday string `json:"next_due_weekday,omitempty"`
 }
 
 type completeTodosOutput struct {
@@ -429,7 +453,7 @@ func (in completeTodosInput) tick(ctx context.Context, desk TodoDesk, logger *sl
 		}
 		ticked := tickedTodo{todoJSON: todoView(ctx, desk, done.Todo)}
 		if done.Next != nil {
-			ticked.NextDue = dueText(done.Next.Due, desk.Location())
+			ticked.NextDue, ticked.NextDueWeekday = dueText(done.Next.Due, desk.Location()), dueWeekday(done.Next.Due, desk.Location())
 		}
 		out.Changed = append(out.Changed, ticked)
 	}

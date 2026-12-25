@@ -227,7 +227,7 @@ func (s *sky) ForecastFor(_ context.Context, _ weather.Place, days int) (weather
 // message 是告诉他的一条。
 type message struct {
 	person, id, text, route string
-	ownerOnly               bool
+	ownerOnly, noContent    bool
 }
 
 // messenger 是告诉他的那一处：照真的那样在别的 goroutine 里问最新的话、记下、交回结果。silentFor 里的只收下、不交回结果（装成说到一半就重启了）。
@@ -256,7 +256,7 @@ func (m *messenger) Tell(announcement brain.Announcement, asked outreach.Route, 
 			}
 		}
 		m.mu.Lock()
-		m.posted = append(m.posted, message{announcement.Person, announcement.Outreach.ID, line.Text, string(asked), announcement.OwnerOnly})
+		m.posted = append(m.posted, message{announcement.Person, announcement.Outreach.ID, line.Text, string(asked), announcement.OwnerOnly, announcement.NoContent})
 		m.outside = append(m.outside, line.FromOutside)
 		m.mu.Unlock()
 		if !stuck {
@@ -462,8 +462,8 @@ func TestUnchangedPagesDoNotAskTheModel(t *testing.T) {
 		t.Errorf("只给那一带的几行：%+v", seen.Lines)
 	}
 	d.told("「耳机的价格」变了：从「12,800円」变成「11,800円」。")
-	if !d.messenger.outside[0] {
-		t.Error("网页上的字是别人写的：要标着")
+	if d.messenger.outside[0] {
+		t.Error("只有价格的不算别人写的话（onlyAmount）")
 	}
 	d.next(w)
 	d.next(w)

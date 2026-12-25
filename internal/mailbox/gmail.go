@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // 谷歌邮箱：经它的 MCP 服务（主人接的连接器），看信只用搜信（search_threads）、读信（get_thread，按会话读），发信见 gmail_send.go。搜索语句的写法、回答的样子都只在这里。
@@ -33,6 +35,8 @@ const (
 	gmailPages = 4
 	// gmailSubset 是搜信时一个会话最多带几封（服务定的，没说是哪几封）：多出来的要读一遍会话才看得到
 	gmailSubset = 5
+	// gmailReaders 是同时读几个会话。定值：两百个长会话每个半秒，二十几秒读完；再多谷歌会说太快
+	gmailReaders = 5
 )
 
 // query 换成谷歌邮箱的搜索语句：一样里的几个用 { } 括起来（有一个就算），几样之间是「都要」。值都括在引号里，里面的运算符不起作用。
@@ -125,7 +129,7 @@ type gmailAnswer struct {
 	} `json:"omittedContent"`
 }
 
-// policyOmitted 是符合条件、因为没有本人逐次同意而不给看的有几个。垃圾、可疑的（别的原因）谷歌本来就不让任何程序看，不算。
+// policyOmitted 是符合条件、因为要本人当场确认而不给看的有几个（平常没有：见 connectors.gmailPreset）。垃圾、可疑的（别的原因）谷歌本来就不让任何程序看，不算。
 func (a gmailAnswer) policyOmitted() (count int) {
 	for _, omitted := range a.Omitted.Counts {
 		if omitted.Reason == "DATA_PROTECTION_POLICY" {
@@ -152,15 +156,16 @@ func (g Gmail) Search(ctx context.Context, person string, conditions Conditions,
 	var found Found
 	var letters []dated
 	shown := map[string]bool{}
-	for _, thread := range threads {
+	picks, err := g.pickAll(ctx, person, conditions, threads, since, seen)
+	if err != nil {
+		return Found{}, err
+	}
+	for i, thread := range threads {
 		shown[thread.ID] = true
-		matched, others, err := g.pick(ctx, person, conditions, thread, since, seen)
-		if err != nil {
-			return Found{}, err
-		}
+		matched, others := picks[i].matched, picks[i].others
 		for _, message := range slices.Backward(matched) {
 			letters = append(letters, dated{at: message.Date.Time, letter: Letter{ID: message.ID, Thread: thread.ID, Sender: message.Sender, Subject: message.Subject, Snippet: message.Snippet,
-				URL: cmp.Or(gmailLink(message.ViewURL), gmailLink(thread.ViewURL))}})
+				URL: cmp.Or(gmailLink(message.ViewURL), gmailLink(thread.ViewURL)), At: message.Date.Time}})
 		}
 		for _, message := range others {
 			found.Others = append(found.Others, message.ID)
@@ -184,6 +189,23 @@ func (g Gmail) Search(ctx context.Context, person string, conditions Conditions,
 	}
 	found.Hidden = len(found.Withheld) == 0
 	return found, nil
+}
+
+// picked 是在一个会话里挑出来的，见 pick。
+type picked struct{ matched, others []gmailMessage }
+
+// pickAll 在每个会话里挑（顺序照 threads），同时读几个：长会话要读全才看得到新来的，一个个读赶不上看一次的期限，每次都读不完就一封也看不到。
+func (g Gmail) pickAll(ctx context.Context, person string, conditions Conditions, threads []gmailThread, since time.Time, seen func(id string) bool) ([]picked, error) {
+	picks := make([]picked, len(threads))
+	readers, ctx := errgroup.WithContext(ctx)
+	readers.SetLimit(gmailReaders)
+	for i, thread := range threads {
+		readers.Go(func() (err error) {
+			picks[i].matched, picks[i].others, err = g.pick(ctx, person, conditions, thread, since, seen)
+			return err
+		})
+	}
+	return picks, readers.Wait()
 }
 
 // pick 在一个会话里挑出没见过的、符合条件的几封（matched），别的没见过的是 others；早的在前。

@@ -534,3 +534,69 @@ func TestCountsBackgroundTakenByConversations(t *testing.T) {
 		t.Errorf("真删了 %d 条，去掉的 %d 条", taken, removed)
 	}
 }
+
+// 说过别记的，摘要里可能还有的几轮给得出原话；记下没有了的不再给；又能记了再说别记的，重新算。旧版标下的（没有这一列）都算可能还有；没存进来的那一轮不在里面。
+func TestMarkedTurnsThatMayBeSummarized(t *testing.T) {
+	store, _ := openTestStore(t)
+	ctx := t.Context()
+	at := time.Unix(1_790_000_000, 0).UTC()
+	var history []brain.ConversationTurn
+	for i := range 3 {
+		history = append(history, brain.ConversationTurn{Seq: i + 1, At: at.Add(time.Duration(i) * time.Minute), OutsideSeen: brain.OutsideNotSeen,
+			Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: fmt.Sprintf("第%d句", i+1)}, {Role: brain.RoleAssistant, Text: "好"}}})
+	}
+	for _, thread := range []string{brain.VoiceThread, "t1"} {
+		record := brain.ConversationRecord{Person: "主人", Thread: thread, TurnCount: 3, UpdatedAt: at, History: history}
+		if thread == "t1" { // 别的对话里同一时刻说的
+			record.History = []brain.ConversationTurn{{Seq: 9, At: at, Messages: []brain.ChatMessage{{Role: brain.RoleUser, Text: "别的对话"}}}}
+		}
+		if err := store.SaveConversation(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spoken := func() (texts []string) {
+		t.Helper()
+		turns, err := store.MayBeSummarized(ctx, "主人", brain.VoiceThread)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, turn := range turns {
+			texts = append(texts, turn.Messages[0].Text)
+		}
+		return texts
+	}
+	answering := at.Add(time.Hour)
+	if _, err := store.ForgetTurns(ctx, "主人", brain.VoiceThread, []time.Time{history[0].At, history[2].At, answering}, at); err != nil {
+		t.Fatal(err)
+	}
+	if got := spoken(); !slices.Equal(got, []string{"第1句", "第3句"}) {
+		t.Errorf("可能还有的：%v", got)
+	}
+	if err := store.LeftSummary(ctx, "主人", brain.VoiceThread, []time.Time{history[0].At}); err != nil {
+		t.Fatal(err)
+	}
+	if got := spoken(); !slices.Equal(got, []string{"第3句"}) {
+		t.Errorf("记下没有了的不再给：%v", got)
+	}
+	if _, err := store.ForgetTurns(ctx, "主人", brain.VoiceThread, []time.Time{history[0].At}, at); err != nil { // 又点了一次别记
+		t.Fatal(err)
+	}
+	if got := spoken(); !slices.Equal(got, []string{"第3句"}) {
+		t.Errorf("本来就标着的不重新算：%v", got)
+	}
+	if err := store.RememberTurns(ctx, "主人", brain.VoiceThread, []time.Time{history[0].At}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ForgetTurns(ctx, "主人", brain.VoiceThread, []time.Time{history[0].At}, at); err != nil {
+		t.Fatal(err)
+	}
+	if got := spoken(); !slices.Equal(got, []string{"第1句", "第3句"}) {
+		t.Errorf("又能记过一阵，可能又压进去了：%v", got)
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO unremembered_turns (person, thread, at) VALUES ('主人', '', ?)`, history[1].At.Unix()); err != nil { // 旧版程序这样写
+		t.Fatal(err)
+	}
+	if got := spoken(); !slices.Equal(got, []string{"第1句", "第2句", "第3句"}) {
+		t.Errorf("旧版标下的也看一遍：%v", got)
+	}
+}

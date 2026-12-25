@@ -184,3 +184,34 @@ func TestIdleChatsLeaveMemory(t *testing.T) {
 		t.Errorf("存进去以后才拿掉：内存里 %d 条", c.book.InMemoryForTest())
 	}
 }
+
+// 清空的对话之前先问内存：正在答的、说过话还没存进库的都算说过；没打开过的、打开了一句没说的不算。
+func TestSpokenSeesWhatTheStoreDoesNot(t *testing.T) {
+	c := newTypedChat(t, brain.Options{}, braintest.Reply{Chunks: []string{"一"}, Hang: true}, braintest.Say("二。"))
+	c.thread = "t1"
+	if c.book.Spoken("主人", "t1") {
+		t.Error("没打开过的不算")
+	}
+	c.book.ConversationIn("主人", "t1")
+	if c.book.Spoken("主人", "t1") {
+		t.Error("打开了一句没说的不算")
+	}
+	session := c.session()
+	if err := session.SubmitText(brain.TextInput{Text: "第一句", Person: "主人", Language: "zh"}); err != nil {
+		t.Fatal(err)
+	}
+	for len(c.model.Requests()) < 1 {
+		time.Sleep(time.Millisecond)
+	}
+	if !c.book.Spoken("主人", "t1") {
+		t.Error("正在答的算")
+	}
+	execOn(t, c.path, `CREATE TRIGGER refuse_all BEFORE INSERT ON conversations BEGIN SELECT RAISE(ABORT, '写不进'); END`)
+	_ = session.Close()
+	if turns := c.turns(); len(turns) != 0 {
+		t.Fatalf("这次应没存进去：%d 轮", len(turns))
+	}
+	if !c.book.Spoken("主人", "t1") {
+		t.Error("说过话、没存进库的算")
+	}
+}

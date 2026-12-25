@@ -210,6 +210,27 @@ func OnDelivered(ctx context.Context, delivered func()) {
 	}
 }
 
+type ownerOnlyKey struct{}
+
+// OwnerOnlyMark 收着「这次交回的只能跟本人说」（见 NoteOwnerOnly）。
+type OwnerOnlyMark struct{ noted bool }
+
+// Noted 判断工具说过没有。
+func (m *OwnerOnlyMark) Noted() bool { return m.noted }
+
+// WithOwnerOnlyMark 让这一次调用能说明交回的只能跟本人说。
+func WithOwnerOnlyMark(ctx context.Context) (context.Context, *OwnerOnlyMark) {
+	mark := &OwnerOnlyMark{}
+	return context.WithValue(ctx, ownerOnlyKey{}, mark), mark
+}
+
+// NoteOwnerOnly 让工具说明：这次交回的结果里有只能跟本人说的（信的内容）。平常不是、这次才是的用它；每次都是的写在 ToolSpec.OwnerOnly。
+func NoteOwnerOnly(ctx context.Context) {
+	if mark, _ := ctx.Value(ownerOnlyKey{}).(*OwnerOnlyMark); mark != nil {
+		mark.noted = true
+	}
+}
+
 // BriefLines 把只给几行情况、不用确认的函数当作 Briefer（时间、位置这类每轮重新算的）。
 type BriefLines func(person string) []string
 
@@ -311,6 +332,11 @@ type ChatMessage struct {
 	Changed bool `json:"changed,omitempty"`
 	// OwnerOnly：这一条只能跟本人说：没认出是本人的那一轮换成一句不说是什么的（withoutOwnerOnly）。旧版程序不认得，重写历史时会丢掉
 	OwnerOnly bool `json:"owner_only,omitempty"`
+	// OwnerOnlyCalls：assistant，带着工具调用的：看得到只跟本人说的内容时说的话、写的参数，藏法同 OwnerOnly，调用本身留着（和结果要成对）。
+	// 不标成 OwnerOnly：旧版程序藏的时候会把调用一起拿掉
+	OwnerOnlyCalls bool `json:"owner_only_calls,omitempty"`
+	// OwnerOnlyEnds：OwnerOnly、OwnerOnlyCalls 只管这一条，历史里有它，后面说的话不跟着标（见 privacy）
+	OwnerOnlyEnds bool `json:"owner_only_ends,omitempty"`
 	// StandIn：assistant：这段字不是模型说的，是系统补的说明（停下、出错、没说话的一轮）
 	StandIn bool `json:"stand_in,omitempty"`
 	// SystemTail：assistant：Text 末尾有几个字节是系统补的说明（到了输出上限那句），不是模型写的。接着写时从它前面接
@@ -361,7 +387,8 @@ type ToolSpec struct {
 	ConfirmInApp bool
 	ReadOnly     bool           // 只读：不改任何东西。别的工具只有认出了本人才做（见 ErrOwnerOnly）
 	Outside      OutsideContent // 结果会不会带回别人写的内容
-	// OwnerOnly：只给本人的工具（Toolbox.OfferOnlyTo）：之后没认出是本人的那几轮里，模型看不到它交回的结果（ChatMessage.OwnerOnly）
+	// OwnerOnly：只给本人的工具（Toolbox.OfferOnlyTo、连接器里的邮箱）：之后没认出是本人的那几轮里，模型看不到它交回的结果、haro 照着说的话
+	//（ChatMessage.OwnerOnly）；这些话也不进那条家里人都能搭话的对话的摘要、不进背景记录、按意思找不到
 	OwnerOnly bool
 	// MayRequireConfirmation：有时要先问主人（能找回的删除、取消）：要不要问由工具在动手之前判断（AllowRemoval），要问时交回
 	// *ConfirmationNeeded。和 RequiresConfirmation（每次都问，工具不用自己说）只会有一个

@@ -1,13 +1,16 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -379,5 +382,60 @@ func TestReviseATurnWithAnImage(t *testing.T) {
 		if !errors.Is(missing, ErrNotFound) {
 			t.Errorf("%v", missing)
 		}
+	}
+}
+
+// talkingSession 说一句、出一张卡片，再说一句、用一个工具，来回几次。
+type talkingSession struct {
+	*fakeSession
+	shows brain.ActivityObserver
+}
+
+func (s *talkingSession) SubmitText(brain.TextInput) error {
+	go func() {
+		for i := range 5 {
+			s.events <- realtimeproto.ResponseOutputAudioTranscriptDelta{Delta: fmt.Sprint("说", i)}
+			s.events <- realtimeproto.ResponseOutputAudioTranscriptDelta{Delta: "。"}
+			s.shows.ToolStarted(fmt.Sprint("c", i), "记日程")
+			s.shows.CardShown(brain.Card{Kind: brain.CardChange})
+			s.shows.ToolFinished(fmt.Sprint("c", i))
+		}
+		s.events <- realtimeproto.ResponseDone{Status: realtimeproto.StatusCompleted}
+		s.shows.ToolFinished("晚到的") // 这一轮结束了：不拖住谁
+		close(s.release)
+	}()
+	return nil
+}
+
+// 工具、卡片排在之前说的字后面：不能先看到卡片、后看到前面那句话。
+func TestCardsFollowTheWordsBeforeThem(t *testing.T) {
+	store, err := conversationstore.OpenSQLite(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var last *talkingSession
+	service := NewService(t.Context(), Options{Store: store, Logger: quiet, Sessions: func(_ Speaker, _ conversationstore.Thread, shows brain.ActivityObserver) TextSession {
+		last = &talkingSession{fakeSession: newFakeSession(), shows: shows}
+		return last
+	}})
+	want := "started"
+	for i := range 5 {
+		want += fmt.Sprintf(" 说%d 。 tool_started card tool_finished", i)
+	}
+	want += " done"
+	for range 200 {
+		turn, err := service.Send(t.Context(), Speaker{Owner: "主人", Admin: true}, brain.VoiceThread, Message{Text: "记几条"}, "zh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for event := range turn.Events() {
+			got = append(got, cmp.Or(event.Text, string(event.Type)))
+		}
+		if order := strings.Join(got, " "); order != want {
+			t.Fatalf("先后乱了：\n%s\n应是：\n%s", order, want)
+		}
+		<-last.release
 	}
 }

@@ -19,14 +19,11 @@ import (
 	"github.com/bukahou/haro/internal/todos"
 )
 
-// 删掉、去掉满期限（config.KeepRemoved，30 天）的彻底删：对话（连图片）、日程和提醒、记忆、背景记录，连同改动记录里存着的内容和向量。
+// 删掉、去掉满期限（config.KeepRemoved，30 天）的彻底删：对话（连图片）、日程和提醒、要办的、记忆、背景记录，连同改动记录里存着的内容和向量。
 // 找不回来。启动时清一次，之后每天一次；系统时间看着不对时先等一阵（cleanupHold）。每一样删什么、按什么日子算写在各自的 Purge 里。
-// 升到会彻底删的程序以后头三天只数不删（retention.FirstWait）：每一类满了期限的有几条、最早是哪天删的写进日志。
+// 升到会彻底删的程序以后头三天只数不删（retention.FirstWait）：每一类满了期限的有几条、最早是哪天删的写进日志。要办的后来才开始彻底删，
+// 自己等自己的三天（services.removedTodos），别的几类照原来的日子清。
 // 账目（internal/expenses）、盯着的（internal/watches）各自在清，期限一样。
-
-// purgeDeletedTodos：删掉的要办的事也满期限彻底删。关着时只是收起来、一直留着。要开只改这里：清、撤销的期限、日志、隐私政策都跟着它；
-// 打开以后照样先等 retention.FirstWait 才第一次清。
-const purgeDeletedTodos = false
 
 // purgeInterval：多久清一次。purgedPerRound：一次最多彻底删几条对话，再多的第二天接着（每条一个事务，不长时间占着库）。定值
 const (
@@ -34,7 +31,7 @@ const (
 	purgedPerRound = 200
 )
 
-// expiredData 是要清的几处；没开的是 nil。
+// expiredData 是一起等、一起清的几处；没开的是 nil。
 type expiredData struct {
 	kept          *retention.Window
 	conversations *conversationstore.SQLiteStore
@@ -43,7 +40,7 @@ type expiredData struct {
 	background    *backstory.Service
 	memory        *memory.Keeper
 	calendar      *calendar.Service
-	todos         *todos.Service // purgeDeletedTodos 关着时是 nil
+	todos         *todos.Service
 	logger        *slog.Logger
 }
 
@@ -67,32 +64,26 @@ func (e expiredData) places() (places []retention.Place) {
 // startPurge 在后台清，随 ctx 结束。
 func startPurge(ctx context.Context, settings config.ServerSettings, deps services, kit tooling, book *brain.ConversationBook, background *backstory.Service,
 	logger *slog.Logger, shutdown *shutdownSteps) error {
-	expired := expiredData{kept: deps.removed, conversations: deps.conversations, book: book, background: background, memory: kit.memory, calendar: kit.calendar,
-		logger: logger.With("component", "purge")}
-	if purgeDeletedTodos {
-		expired.todos = kit.todos
-	}
+	rounds := expiredRounds(deps, kit, book, background, logger.With("component", "purge"))
 	if settings.AttachmentsDir != "" {
 		images, err := attachments.OpenFiles(settings.AttachmentsDir)
 		if err != nil {
 			return err
 		}
-		expired.images = images
+		rounds[0].images = images
 	}
-	logger.Info("删掉的对话、日程、记忆满期限彻底删", "keep", settings.KeepRemoved())
-	if _, err := deps.removed.Count(ctx, expired.places()...); err != nil { // 从这一版第一次启动算起。没记成的照旧等着，什么都不删
-		logger.Error("记下彻底删之前等了多久出错", "err", err)
+	logger.Info("删掉的对话、日程、要办的、记忆满期限彻底删", "keep", settings.KeepRemoved())
+	for _, each := range rounds {
+		if _, err := each.kept.Count(ctx, each.places()...); err != nil { // 从这一版第一次启动算起。没记成的照旧等着，什么都不删
+			logger.Error("记下彻底删之前等了多久出错", "err", err)
+		}
 	}
-	shutdown.background("彻底删到期的对话、日程、记忆", func() {
+	shutdown.background("彻底删到期的对话、日程、要办的、记忆", func() {
 		heldFor(ctx, deps.cleanupHold, func() {
 			for {
-				left, err := expired.round(ctx)
+				next, err := purgeRound(ctx, rounds)
 				if err != nil && ctx.Err() == nil {
 					logger.Error("彻底删到期的出错（明天再试）", "err", err)
-				}
-				next := purgeInterval
-				if left > 0 { // 等够了就清，不用再等一天
-					next = min(next, left)
 				}
 				select {
 				case <-ctx.Done():
@@ -103,6 +94,29 @@ func startPurge(ctx context.Context, settings config.ServerSettings, deps servic
 		})
 	})
 	return nil
+}
+
+// expiredRounds 是各自等各自的几份：对话、日程、记忆、背景一份，后来才开始彻底删的要办的一份。
+func expiredRounds(deps services, kit tooling, book *brain.ConversationBook, background *backstory.Service, logger *slog.Logger) []expiredData {
+	rounds := []expiredData{{kept: deps.removed, conversations: deps.conversations, book: book, background: background, memory: kit.memory, calendar: kit.calendar, logger: logger}}
+	if kit.todos != nil {
+		rounds = append(rounds, expiredData{kept: deps.removedTodos, todos: kit.todos, logger: logger})
+	}
+	return rounds
+}
+
+// purgeRound 每一份各做一轮，一份出错不耽误别的；next 是多久以后再来（等够了就清，不用再等一天）。
+func purgeRound(ctx context.Context, rounds []expiredData) (next time.Duration, err error) {
+	next = purgeInterval
+	var failed []error
+	for _, each := range rounds {
+		left, err := each.round(ctx)
+		failed = append(failed, err)
+		if left > 0 {
+			next = min(next, left)
+		}
+	}
+	return next, errors.Join(failed...)
 }
 
 // round 做一轮：还没等够（left 是还要等多久）只数不删，等够了彻底删到期的。
@@ -176,36 +190,40 @@ func (e expiredData) purge(ctx context.Context) error {
 			failed = append(failed, fmt.Errorf("%s: %w", what, err))
 		}
 	}
-	pictures, background, forgotten, events, dropped := 0, int64(0), int64(0), 0, int64(0)
-	var gone purgedConversations
-	var err error
+	attributes := []any{"before", before.Format(time.RFC3339)}
+	removedWithThreads := 0
 	if e.conversations != nil {
-		gone, err = e.purgeConversations(ctx, before)
+		gone, err := e.purgeConversations(ctx, before)
 		note("对话", err)
+		pictures := 0
 		if e.images != nil {
 			pictures, err = e.conversations.RemovePurgedImages(ctx, e.images.Remove)
 			note("对话里的图片", err)
 		}
+		removedWithThreads = gone.removed
+		attributes = append(attributes, "conversations", gone.threads, "turns", gone.turns, "pictures", pictures, "background_with_conversations", gone.background)
 	}
 	if e.background != nil {
-		background, err = e.background.Purge(ctx, before)
+		background, err := e.background.Purge(ctx, before)
 		note("背景记录", err)
+		attributes = append(attributes, "background", background+int64(removedWithThreads))
 	}
 	if e.memory != nil {
-		forgotten, err = e.memory.Purge(ctx, before)
+		forgotten, err := e.memory.Purge(ctx, before)
 		note("记忆", err)
+		attributes = append(attributes, "memories", forgotten)
 	}
 	if e.calendar != nil {
-		events, err = e.calendar.Purge(ctx, before)
+		events, err := e.calendar.Purge(ctx, before)
 		note("日程", err)
+		attributes = append(attributes, "events", events)
 	}
 	if e.todos != nil {
-		dropped, err = e.todos.Purge(ctx, before)
+		dropped, err := e.todos.Purge(ctx, before)
 		note("要办的", err)
+		attributes = append(attributes, "todos", dropped)
 	}
-	e.logger.Info("彻底删掉到期的", "before", before.Format(time.RFC3339), "conversations", gone.threads, "turns", gone.turns, "pictures", pictures,
-		"background_with_conversations", gone.background, "background", background+int64(gone.removed),
-		"memories", forgotten, "events", events, "todos", dropped, "failed", len(failed))
+	e.logger.Info("彻底删掉到期的", append(attributes, "failed", len(failed))...)
 	return errors.Join(failed...)
 }
 

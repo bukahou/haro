@@ -118,6 +118,7 @@ type ConversationBook struct {
 	summaryAgent *Agent            // 写滚动摘要的代理（SummarizeWith）；nil = 不写摘要
 	typedSummary *Agent            // 写打字对话的摘要的代理（SummarizeTypedWith）；nil = 用上面那个
 	unremembered UnrememberedTurns // 主人说别记的几轮（SkipUnremembered）；nil = 没有
+	forgetAgent  *Agent            // 把说过别记的从旧摘要里去掉的代理（ForgetFromSummaryWith）；nil = 不去
 	// summaries 是正在写的摘要；关停（Close）时停下、等它们记完账
 	summaries      sync.WaitGroup
 	lifetime       context.Context
@@ -348,6 +349,9 @@ type Conversation struct {
 	summarizing   bool                       // 后台正在压缩
 	compacted     bool                       // 上下文太长、提前移出了窗口：不等攒够一批就压缩
 	summaryFailed int                        // 摘要连着几次没写成（写成一次就清零）
+	forgetSettled bool                       // 旧摘要里有没有说过别记的，看过了（从库里读出来以后还没看过、又说了别记的是 false）
+	forgetAt      time.Time                  // 还没看过、没去成的，什么时候（再）看；零值 = 有机会就看
+	forgetFailed  int                        // 连着几次没去成
 	openTurns     map[int64]ConversationTurn // 还没收尾的几轮（几个会话可以同时在答同一条对话，按 turnRecord 的编号各记各的）
 	revising      bool                       // 正在换最后一轮的回答（重新回答、接着写）
 }
@@ -557,8 +561,11 @@ func (b *ConversationBook) compactIdle(now time.Time) {
 	}
 	b.mu.Unlock()
 	for _, conversation := range conversations {
-		if conversation.compactIfIdle(now, b.opts.IdleCompactAfter, summarizing) {
+		moved := conversation.compactIfIdle(now, b.opts.IdleCompactAfter, summarizing)
+		if moved {
 			b.save(conversation)
+		}
+		if moved || conversation.forgetDue(now) {
 			b.maybeSummarize(conversation)
 		}
 	}
@@ -777,6 +784,20 @@ func (c *Conversation) confirmation(actionID string) (ConfirmationRecord, bool, 
 // take 取走一次去执行：两处同时确认时只有一处取得到，只执行一次。
 func (c *Conversation) take(actionID string) (bool, error) {
 	return c.confirmations.TakeConfirmation(c.person, c.thread, actionID, time.Now())
+}
+
+// Spoken 判断内存里的这条对话说没说过话（上次没存进库的，库里看不出来）、现在有没有谁在用。内存里没有它时为 false。
+func (b *ConversationBook) Spoken(person, thread string) bool {
+	b.mu.Lock()
+	conversation := b.byKey[conversationKey{person: person, thread: thread}]
+	used := conversation != nil && conversation.users > 0
+	b.mu.Unlock()
+	if conversation == nil || used {
+		return used
+	}
+	conversation.mu.Lock()
+	defer conversation.mu.Unlock()
+	return len(conversation.history)+len(conversation.unsummarized)+len(conversation.openTurns) > 0 || conversation.summary != ""
 }
 
 // ForgetThread 把一条对话从内存里拿掉，之后不会再写盘（到期彻底删的，先忘掉再删存储里的）。

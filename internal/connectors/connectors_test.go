@@ -1,6 +1,7 @@
 package connectors
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -42,7 +43,8 @@ type fakeService struct {
 	refuseRefresh bool
 	bare401       bool // 授权码、刷新令牌不对时只回 401，不写错误码（不照规范的服务）
 	revoked       []string
-	revokeStatus  int // 不是 0 时 /revoke 回它
+	revokeStatus  int    // 不是 0 时 /revoke 回它
+	onRevoke      func() // 请作废的到了、还没回之前
 	revokeAnswer  string
 	revokesAll    bool              // 照谷歌的文档：作废一份，给过这个应用的全都收回（新的也不能用了）；每同意一次发一份新的刷新令牌
 	onExchange    func()            // 用授权码换令牌的请求到了、还没回之前
@@ -65,6 +67,10 @@ type fakeService struct {
 	grantedScope  string            // 换令牌时写明给了哪些权限；空 = 不写
 	mux           *http.ServeMux
 	tools         *mcp.Server // 服务的工具（测试里可以再加）
+	full          *mcp.Server // 内容给得全的那个地址（/full，见 Preset.FullURL）上的工具；nil = 和 tools 一样
+	fullCalls     int         // 那个地址收到几个请求
+	fullBreaks    bool        // 那个地址收到请求就断线
+	fullRefuses   int         // 不是 0 时那个地址一律回它（令牌是对的）
 	secretsSeen   []string    // 换令牌时带的客户端密钥
 }
 
@@ -86,7 +92,8 @@ func newFakeService(t *testing.T) *fakeService {
 	f.server = httptest.NewTLSServer(mux)
 	t.Cleanup(f.server.Close)
 	base := f.server.URL
-	mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	fullProtocol := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return cmp.Or(f.full, server) }, &mcp.StreamableHTTPOptions{Stateless: true})
+	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		ok := !f.refuseAll && f.access != "" && r.Header.Get("Authorization") == "Bearer "+f.access
 		onRefused := f.onRefused
@@ -99,8 +106,23 @@ func newFakeService(t *testing.T) *fakeService {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		if r.URL.Path == "/full" {
+			breaks, refuses := false, 0
+			f.set(func() { f.fullCalls++; breaks, refuses = f.fullBreaks, f.fullRefuses })
+			if breaks {
+				panic(http.ErrAbortHandler)
+			}
+			if refuses != 0 {
+				w.WriteHeader(refuses)
+				return
+			}
+			fullProtocol.ServeHTTP(w, r)
+			return
+		}
 		protocol.ServeHTTP(w, r)
-	}))
+	})
+	mux.Handle("/mcp", guarded)
+	mux.Handle("/full", guarded)
 	mux.Handle("/.well-known/oauth-protected-resource/mcp", auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource: base + "/mcp", AuthorizationServers: []string{base}}))
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
@@ -195,6 +217,9 @@ func newFakeService(t *testing.T) *fakeService {
 	mux.HandleFunc("/revoke", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		f.mu.Lock()
+		if f.onRevoke != nil {
+			f.onRevoke()
+		}
 		if f.revokeStatus != 0 {
 			w.WriteHeader(f.revokeStatus)
 			_, _ = io.WriteString(w, f.revokeAnswer)

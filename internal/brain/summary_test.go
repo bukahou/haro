@@ -205,12 +205,12 @@ func TestOverlongSummaryIsShortenedNotCut(t *testing.T) {
 	turns := []ConversationTurn{{Messages: []ChatMessage{{Role: RoleUser, Text: "车停在 B2"}, {Role: RoleAssistant, Text: "好的。"}}}}
 	long := strings.Repeat("长", summaryChars*summaryHardFactor+1)
 	model := &sequenceModel{replies: []string{long, "主人的车停在 B2。"}}
-	got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns, summaryChars)
+	got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns, VoiceThread, summaryChars)
 	if err != nil || got != "主人的车停在 B2。" || len(model.asked) != 2 {
 		t.Errorf("应请它压短一次并用压短后的：%q err=%v 请求 %d 次", got, err, len(model.asked))
 	}
 	model = &sequenceModel{replies: []string{long, long}}
-	if got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns, summaryChars); err == nil {
+	if got, err := summarizeTurns(context.Background(), logger, Agent{Name: "摘要", Model: model, Instructions: "写摘要。"}, "", turns, VoiceThread, summaryChars); err == nil {
 		t.Errorf("压短后还太长不该用：%d 字", len([]rune(got)))
 	}
 }
@@ -350,6 +350,8 @@ type marks struct {
 	err     error
 	reads   int
 	reading func(read int)
+	said    []ConversationTurn // 说过别记的几轮的原话（MayBeSummarized）
+	left    map[int64]bool     // 记下摘要里没有了的（LeftSummary）
 }
 
 func (m *marks) Unremembered(context.Context, string, string) (map[int64]bool, error) {
@@ -360,6 +362,24 @@ func (m *marks) Unremembered(context.Context, string, string) (map[int64]bool, e
 		m.reading(m.reads)
 	}
 	return maps.Clone(m.at), m.err
+}
+
+func (m *marks) MayBeSummarized(context.Context, string, string) ([]ConversationTurn, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(m.said), func(turn ConversationTurn) bool { return m.left[turn.At.Unix()] }), m.err
+}
+
+func (m *marks) LeftSummary(_ context.Context, _, _ string, at []time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.left == nil {
+		m.left = map[int64]bool{}
+	}
+	for _, moment := range at {
+		m.left[moment.Unix()] = true
+	}
+	return nil
 }
 
 // 主人说过别记的几轮：压之前照常带给模型，压摘要时跳过，之后不再带着；都是别记的不用问模型；读不出来的先不压；写的这一会儿又说了别记的，那份不要。
@@ -433,4 +453,32 @@ func textOfAll(messages []ChatMessage) string {
 		all.WriteString(message.Text + "\n")
 	}
 	return all.String()
+}
+
+// 只能跟本人说的话（信里写了什么）不进家里那条对话的摘要：没认出是本人的那几轮也带着它。App 里打字的对话只有本人看得到，照写；主人自己说的都照写。
+func TestOwnerOnlyAnswersStayOutOfTheHomeSummary(t *testing.T) {
+	turns := []ConversationTurn{{Seq: 1, At: time.Unix(1_790_000_000, 0), Messages: []ChatMessage{{Role: RoleUser, Text: "房东来信了吗"},
+		{Role: RoleTool, Text: "信的原文", OwnerOnly: true}, {Role: RoleAssistant, Text: "是九万的事，再查查日程。", OwnerOnlyCalls: true, ToolCalls: []ToolCall{{Name: "list_events"}}}, {Role: RoleTool, Text: "没有"},
+		{Role: RoleAssistant, Text: "房东说涨到九万。", OwnerOnly: true}}}}
+	home, typed := turnsText(turns, VoiceThread), turnsText(turns, "t1")
+	if strings.Contains(home, "九万") || !strings.Contains(home, "房东来信了吗") || !strings.Contains(home, "只跟主人本人说") {
+		t.Errorf("家里那条：%s", home)
+	}
+	if !strings.Contains(typed, "房东说涨到九万") || !strings.Contains(typed, "是九万的事") || strings.Contains(typed, "信的原文") || strings.Contains(home, "信的原文") {
+		t.Errorf("打字的：%s", typed)
+	}
+}
+
+// 有的模型服务每一轮的调用都从头编号：编号撞上时宁可多藏，不会因为后来那次没事就把前面照着信写的露出来。
+func TestOwnerOnlyCallsWithRepeatedIDs(t *testing.T) {
+	call := func(title string, private bool) []ChatMessage {
+		return []ChatMessage{{Role: RoleAssistant, OwnerOnlyCalls: private, ToolCalls: []ToolCall{{ID: "call_0", Name: "add_todo", Arguments: map[string]any{"title": title}}}},
+			{Role: RoleTool, ToolCallID: "call_0", Text: "记下了：" + title}}
+	}
+	history := withoutOwnerOnly(slices.Concat(call("问涨到九万的事", true), call("买牛奶", false)))
+	for _, message := range history {
+		if strings.Contains(message.Text, "九万") || len(message.ToolCalls) > 0 && strings.Contains(fmt.Sprint(message.ToolCalls[0].Arguments), "九万") {
+			t.Errorf("%+v", message)
+		}
+	}
 }

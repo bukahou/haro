@@ -147,6 +147,7 @@ type services struct {
 	accounts      appAccounts       // App 接口的账号库和管理员（没开时为空）
 	cleanupHold   time.Duration     // 启动后多久才开始按时间清理（系统时间看着不对时不为 0）
 	removed       *retention.Window // 删掉的对话、日程、记忆、背景留多久再彻底删
+	removedTodos  *retention.Window // 删掉的要办的留多久再彻底删：留得一样久，第一次彻底删之前自己等自己的
 }
 
 // connectServices 准备外部服务（语音合成、识别、模型的客户端）和费用的刹车：先有刹车，再接搜索、后台调查。
@@ -303,7 +304,7 @@ func buildTooling(ctx context.Context, settings config.ServerSettings, catalog a
 		kit.briefers = append(kit.briefers, keeper) // 常驻记忆：每轮附在情况说明里
 	}
 	if settings.ToolGroupOn(config.ToolGroupReminders) {
-		kept, err := startReminders(ctx, settings, deps.removed, kit.notices, kit.reach, kit.preferences, logger)
+		kept, err := startReminders(ctx, settings, deps, kit.notices, kit.reach, kit.preferences, logger)
 		if err != nil {
 			return kit, err
 		}
@@ -623,6 +624,10 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	if built.summary != nil { // 滚动摘要：代理「摘要」，按它自己的用途记账
 		components.Conversations.SummarizeWith(*built.summary)
 		components.Conversations.SummarizeTypedWith(*built.summaryTyped)
+		components.Conversations.ForgetFromSummaryWith(*built.summaryForget)
+		if kit.memoryBook != nil {
+			kit.memoryBook.DropFromSummary = components.Conversations.DropFromSummary
+		}
 	}
 	shutdown.background("闲着的打字对话", func() { components.Conversations.RunEviction(ctx) }) // 从内存里拿掉，库里的不动
 	if options.IdleCompactAfter > 0 {                                                    // 语音那条对话闲了一阵，在后台提前压缩：随 ctx（服务端的运行期）结束

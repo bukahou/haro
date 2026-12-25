@@ -656,6 +656,11 @@ func (k *Keeper) Purge(ctx context.Context, before time.Time) (int64, error) {
 	return k.notes.Purge(ctx, before)
 }
 
+// WrittenIn 见 notes.Repository。
+func (k *Keeper) WrittenIn(ctx context.Context, person, thread string) (bool, error) {
+	return k.notes.WrittenIn(ctx, person, thread)
+}
+
 // Full、WaitedToPurge 见 notes.Repository。
 func (k *Keeper) Full(ctx context.Context, before time.Time) (retention.Full, error) {
 	return k.notes.Full(ctx, before)

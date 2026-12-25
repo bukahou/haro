@@ -26,9 +26,9 @@ const (
 const (
 	// maxCalendarSpan：查日程一次最多查多长一段（太长的结果模型也念不完）。定值
 	maxCalendarSpan = 62 * 24 * time.Hour
-	// maxCalendarEntries：一次一共给模型几次。一次约一百来字，再多就超过一次工具结果的上限、后面的日程整段被截掉；重复得很密的
+	// maxCalendarEntries：一次一共给模型几次。一次约一百六十字，再多就超过一次工具结果的上限、后面的日程整段被截掉；重复得很密的
 	// 只列前面的（写在 note 里），别的都给。定值
-	maxCalendarEntries = 120
+	maxCalendarEntries = 100
 )
 
 // Calendar 是日程的工具用到的（calendar.Service 实现）。
@@ -76,31 +76,45 @@ func (in listCalendarInput) oneEvent(ctx context.Context, events Calendar) (cale
 // entryOf 是交给模型的一次；字是别人写的，这一轮就算看过。
 func entryOf(ctx context.Context, occurrence calendar.Occurrence, location *time.Location) calendarEntry {
 	event := occurrence.Event
-	entry := calendarEntry{Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes, Calendar: event.CalendarName}
+	entry := calendarEntry{Title: event.Title, spanJSON: spanOf(occurrence.Start, occurrence.End, event.AllDay, location), AllDay: event.AllDay, Location: event.Location, Notes: event.Notes,
+		Calendar: event.CalendarName}
 	noteFromOutside(ctx, !event.Editable() || event.FromOutside) // 手机日历同步来的，可能是别人发的邀请
 	if event.Editable() {
 		entry.ID, entry.RRule, entry.Alerts, entry.Important = event.ID, event.Rule, minutesOf(event.Alerts), event.Important
 	}
-	if event.AllDay {
-		entry.Start = occurrence.Start.Format(time.DateOnly)
-		if last := occurrence.End.AddDate(0, 0, -1); last.After(occurrence.Start) {
-			entry.End = last.Format(time.DateOnly)
-		}
-		return entry
-	}
-	entry.Start = occurrence.Start.In(location).Format(time.RFC3339)
-	if occurrence.End.After(occurrence.Start) {
-		entry.End = occurrence.End.In(location).Format(time.RFC3339)
-	}
 	return entry
 }
 
+// spanJSON 是交给模型的从什么时候到什么时候，旁边写着是星期几：离得远的日子模型自己推会错。
+type spanJSON struct {
+	Start      string `json:"start"` // 定时的：当地时间；全天的：日期
+	Weekday    string `json:"weekday"`
+	End        string `json:"end,omitempty"`         // 定时的：结束时间；全天连着好几天的：最后一天（含）
+	EndWeekday string `json:"end_weekday,omitempty"` // 和开始不是同一天才写
+}
+
+func spanOf(start, end time.Time, allDay bool, location *time.Location) spanJSON {
+	layout := time.DateOnly
+	if allDay {
+		end = end.AddDate(0, 0, -1)
+	} else {
+		start, end, layout = start.In(location), end.In(location), time.RFC3339
+	}
+	span := spanJSON{Start: start.Format(layout), Weekday: brain.WeekdayName(start)}
+	if end.After(start) {
+		span.End = end.Format(layout)
+		if end.Format(time.DateOnly) != start.Format(time.DateOnly) {
+			span.EndWeekday = brain.WeekdayName(end)
+		}
+	}
+	return span
+}
+
 type calendarEntry struct {
-	ID        string `json:"id,omitempty"`    // haro 自己的才有（能改、能删）；系统日历同步进来的没有
-	RRule     string `json:"rrule,omitempty"` // 重复的才有（haro 自己的）
-	Title     string `json:"title"`
-	Start     string `json:"start"`         // 定时的：当地时间；全天的：日期
-	End       string `json:"end,omitempty"` // 定时的：结束时间；全天连着好几天的：最后一天（含）
+	ID    string `json:"id,omitempty"`    // haro 自己的才有（能改、能删）；系统日历同步进来的没有
+	RRule string `json:"rrule,omitempty"` // 重复的才有（haro 自己的）
+	Title string `json:"title"`
+	spanJSON
 	AllDay    bool   `json:"all_day,omitempty"`
 	Location  string `json:"location,omitempty"`
 	Notes     string `json:"notes,omitempty"`
@@ -413,10 +427,9 @@ func (in updateCalendarEventInput) patch() (calendar.Patch, calendar.Scope, erro
 }
 
 type calendarEventJSON struct {
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	Start        string `json:"start"`         // 定时的：当地时间；全天的：日期
-	End          string `json:"end,omitempty"` // 定时的：结束；全天连着好几天的：最后一天
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	spanJSON
 	AllDay       bool   `json:"all_day,omitempty"`
 	Location     string `json:"location,omitempty"`
 	Notes        string `json:"notes,omitempty"`
@@ -427,29 +440,29 @@ type calendarEventJSON struct {
 
 type calendarEventOutput struct {
 	Event      calendarEventJSON  `json:"event"`
-	NextAlerts []string           `json:"next_alerts,omitempty"` // 接下来各在什么时候提醒（每个提醒的下一次）
+	NextAlerts []alertJSON        `json:"next_alerts,omitempty"` // 接下来各在什么时候提醒（每个提醒的下一次）
 	Conflicts  []calendarConflict `json:"conflicts,omitempty"`   // 时间撞上的安排
 }
 
+type alertJSON struct {
+	At      string `json:"at"`
+	Weekday string `json:"weekday"`
+}
+
 type calendarConflict struct {
-	Title    string `json:"title"`
-	Start    string `json:"start"`
-	End      string `json:"end,omitempty"`
+	Title string `json:"title"`
+	spanJSON
 	Calendar string `json:"calendar,omitempty"` // 从哪个系统日历同步进来的
 }
 
 func savedView(ctx context.Context, saved calendar.Saved, location *time.Location) calendarEventOutput {
 	out := calendarEventOutput{Event: eventView(ctx, saved.Event, location)}
 	for _, at := range saved.NextAlerts {
-		out.NextAlerts = append(out.NextAlerts, at.In(location).Format(time.RFC3339))
+		out.NextAlerts = append(out.NextAlerts, alertJSON{At: at.In(location).Format(time.RFC3339), Weekday: brain.WeekdayName(at.In(location))})
 	}
 	for _, conflict := range saved.Conflicts {
 		noteFromOutside(ctx, conflict.Calendar != "" || conflict.FromOutside) // 手机日历同步来的，标题是别人写的
-		view := calendarConflict{Title: conflict.Title, Start: conflict.Start.In(location).Format(time.RFC3339), Calendar: conflict.Calendar}
-		if conflict.End.After(conflict.Start) {
-			view.End = conflict.End.In(location).Format(time.RFC3339)
-		}
-		out.Conflicts = append(out.Conflicts, view)
+		out.Conflicts = append(out.Conflicts, calendarConflict{Title: conflict.Title, spanJSON: spanOf(conflict.Start, conflict.End, false, location), Calendar: conflict.Calendar})
 	}
 	return out
 }
@@ -457,20 +470,8 @@ func savedView(ctx context.Context, saved calendar.Saved, location *time.Locatio
 // eventView 是交给模型的一条日程；字是别人写的，这一轮就算看过。
 func eventView(ctx context.Context, event calendar.Event, location *time.Location) calendarEventJSON {
 	noteFromOutside(ctx, event.FromOutside)
-	view := calendarEventJSON{ID: event.ID, Title: event.Title, AllDay: event.AllDay, Location: event.Location, Notes: event.Notes, RRule: event.Rule, Important: event.Important}
-	if event.AllDay {
-		view.Start = event.Start.Format(time.DateOnly)
-		if last := event.End.AddDate(0, 0, -1); last.After(event.Start) {
-			view.End = last.Format(time.DateOnly)
-		}
-	} else {
-		view.Start = event.Start.In(location).Format(time.RFC3339)
-		if event.End.After(event.Start) {
-			view.End = event.End.In(location).Format(time.RFC3339)
-		}
-	}
-	view.AlertMinutes = minutesOf(event.Alerts)
-	return view
+	return calendarEventJSON{ID: event.ID, Title: event.Title, spanJSON: spanOf(event.Start, event.End, event.AllDay, location), AllDay: event.AllDay, Location: event.Location, Notes: event.Notes,
+		RRule: event.Rule, AlertMinutes: minutesOf(event.Alerts), Important: event.Important}
 }
 
 type deleteCalendarEventInput struct {

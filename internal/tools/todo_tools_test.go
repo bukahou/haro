@@ -239,3 +239,68 @@ func TestAddTodoSaysWhetherItNags(t *testing.T) {
 }
 
 var jstZone = time.FixedZone("JST", 9*3600)
+
+// 交回的日期旁边写着星期几：离得远的日子模型自己推会错。
+func TestTodoDatesCarryTheWeekday(t *testing.T) {
+	now := time.Date(2026, 12, 25, 10, 0, 0, 0, jstZone)
+	box, _ := newTodoBox(t, func() time.Time { return now })
+	add := func(arguments map[string]any) todoJSON {
+		t.Helper()
+		out, err := callJSONWith[todoOutput](t, ownerTurn(), box, AddTodoTool, arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Todo
+	}
+	far, midnight, someday := add(map[string]any{"title": "寄合同", "due": "2027-01-15"}), add(map[string]any{"title": "交表", "due": "2027-01-14T16:00:00Z"}), add(map[string]any{"title": "买牛奶"})
+	if far.DueWeekday != "星期五" || midnight.DueWeekday != "星期五" || someday.DueWeekday != "" {
+		t.Errorf("%+v %+v %+v", far, midnight, someday)
+	}
+	weekly := add(map[string]any{"title": "倒垃圾", "due": "2026-12-28", "rrule": "FREQ=WEEKLY"})
+	done, err := callJSONWith[completeTodosOutput](t, ownerTurn(), box, CompleteTodosTool, map[string]any{"ids": []int64{weekly.ID}})
+	if err != nil || len(done.Changed) != 1 || done.Changed[0].NextDue != "2027-01-04" || done.Changed[0].NextDueWeekday != "星期一" {
+		t.Errorf("下一次：%+v %v", done, err)
+	}
+	if _, err := callJSONWith[todoOutput](t, ownerTurn(), box, AddTodoTool, map[string]any{"title": "寄合同", "due": "2027-01-22"}); err == nil || !strings.Contains(err.Error(), "2027-01-15（星期五）") {
+		t.Errorf("同名的那件：%v", err)
+	}
+}
+
+// 期限早就过去了的多半是年份写错了（年底说「一月十五号」，写成今年的）：先不记、不改，写明今天是哪天、那天离今天多远；真要记过去的，past 填 true。
+// 刚过去的照常记。
+func TestLongPastDeadlinesAreAskedAgain(t *testing.T) {
+	now := time.Date(2026, 12, 25, 10, 0, 0, 0, jstZone)
+	box, service := newTodoBox(t, func() time.Time { return now })
+	call := func(tool string, arguments map[string]any) (todoJSON, error) {
+		out, err := callJSONWith[todoOutput](t, ownerTurn(), box, tool, arguments)
+		return out.Todo, err
+	}
+	for _, due := range []string{"2026-01-15", "2026-01-15T18:00:00+09:00", "2026-11-24"} {
+		_, err := call(AddTodoTool, map[string]any{"title": "寄合同", "due": due})
+		if err == nil || !strings.Contains(err.Error(), "今天是 2026-12-25（星期五）") || !strings.Contains(err.Error(), "past") {
+			t.Errorf("%s：%v", due, err)
+		}
+	}
+	if open, err := service.Open(t.Context(), "主人"); err != nil || len(open) != 0 {
+		t.Fatalf("没记下：%+v %v", open, err)
+	}
+	recent, err := call(AddTodoTool, map[string]any{"title": "交房租", "due": "2026-11-25"})
+	if err != nil {
+		t.Errorf("一个月以内的照常：%v", err)
+	}
+	if _, err := call(UpdateTodoTool, map[string]any{"id": recent.ID, "due": "2026-01-15"}); err == nil {
+		t.Error("改的时候一样")
+	}
+	if kept, err := service.Get(t.Context(), "主人", recent.ID); err != nil || dueText(kept.Due, jstZone) != "2026-11-25" {
+		t.Errorf("没改：%+v %v", kept, err)
+	}
+	if past, err := call(AddTodoTool, map[string]any{"title": "补报去年的税", "due": "2026-01-15", "past": true}); err != nil || past.Due != "2026-01-15" {
+		t.Errorf("真要记过去的：%+v %v", past, err)
+	}
+	if past, err := call(UpdateTodoTool, map[string]any{"id": recent.ID, "due": "2026-01-15", "past": true}); err != nil || past.Due != "2026-01-15" {
+		t.Errorf("真要改成过去的：%+v %v", past, err)
+	}
+	if _, err := call(UpdateTodoTool, map[string]any{"id": recent.ID, "title": "交一月的房租"}); err != nil {
+		t.Errorf("只改标题，不看期限：%v", err)
+	}
+}

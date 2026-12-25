@@ -46,6 +46,8 @@ type Announcement struct {
 	// OwnerOnly：这件事只能跟本人说：家里最多响一声、不念（internal/outreach；有一类例外，念得出大意），之后没认出是本人的那一轮里模型也看不到它
 	// （ChatMessage.OwnerOnly）
 	OwnerOnly bool
+	// NoContent：OwnerOnly 的这一句里没写是什么（邮箱只说来了几封）：之后接着问的，haro 答的不跟着算只跟本人说的（privacy）
+	NoContent bool
 	// Heard 在终端报播完了、没被打断时调用，在 Done 之前（同一个 goroutine）。可以为 nil
 	Heard func()
 }
@@ -169,10 +171,10 @@ func (s *Session) runAnnouncement(ctx context.Context, announcement Announcement
 	s.mu.Unlock()
 	if spokeAny && !announcement.Again {
 		about := situationMessage(note)
-		about.OwnerOnly = announcement.OwnerOnly
+		about.OwnerOnly, about.OwnerOnlyEnds = announcement.OwnerOnly, announcement.NoContent
 		s.rememberAnnouncement(ConversationTurn{At: time.Now(), Ending: ending, OutsideSeen: outside, Outreach: announcement.Outreach, Messages: []ChatMessage{
 			about,
-			{Role: RoleAssistant, Text: said, StandIn: unheard, OwnerOnly: announcement.OwnerOnly},
+			{Role: RoleAssistant, Text: said, StandIn: unheard, OwnerOnly: announcement.OwnerOnly, OwnerOnlyEnds: announcement.NoContent},
 		}}, announcement.Note, announcement.Aloud != "")
 	}
 

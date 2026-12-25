@@ -56,6 +56,9 @@ func (m *ChatMessage) attach(pictures []Attachment) {
 // OwnerWords 是主人这句写成的一段文字：发了图、文件的前面写明几张、几份（文件的名字是别人起的，不写）。给只看文字的地方用（摘要、背景记录、起标题）。
 func (m ChatMessage) OwnerWords() string { return OwnerWords(m.Text, len(m.Pictures()), len(m.Files)) }
 
+// KeptForOwner 判断这一条里是不是有只能跟本人说的（信里写了什么）：没认出是本人的那几轮、家里那条对话的摘要、背景记录、按意思找都不给。
+func (m ChatMessage) KeptForOwner() bool { return m.OwnerOnly || m.OwnerOnlyCalls }
+
 // ByOwner 判断这一条是主人说的话（系统合成的、空的不算）。
 func (m ChatMessage) ByOwner() bool {
 	return m.Role == RoleUser && !m.Synthetic && m.OwnerWords() != ""

@@ -139,8 +139,10 @@ type Options struct {
 	Conversations Conversations
 	Tidier        Tidier
 	Retention     *retention.Window // 去掉的留多久再彻底删；nil = 一直留着
-	Now           func() time.Time
-	Logger        *slog.Logger
+	// DropFromSummary 在这条对话有几轮说了别记以后调用：早就压进对话摘要的，在后台去掉（brain.ConversationBook 实现）；nil = 没有摘要
+	DropFromSummary func(person, thread string)
+	Now             func() time.Time
+	Logger          *slog.Logger
 }
 
 // Book 见包的说明。

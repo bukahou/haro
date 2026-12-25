@@ -57,6 +57,9 @@ type Store interface {
 	SearchTurns(ctx context.Context, person, query string, limit int) ([]conversationstore.FoundTurn, error)
 	TurnsBySeq(ctx context.Context, person string, seqs []int64) ([]conversationstore.FoundTurn, error)
 	TurnVersions(ctx context.Context, person, thread string, seq int64) ([]conversationstore.TurnVersion, bool, error)
+	EmptyThreads(ctx context.Context, before time.Time) ([]conversationstore.Thread, error)
+	DeleteEmptyThread(ctx context.Context, person, thread string, before time.Time) (deleted bool, err error)
+	RemovePurgedImages(ctx context.Context, removeFile func(id string) error) (removed int, err error)
 }
 
 // Images 存、取、删 App 里发的图片（attachments.Files 实现）。
@@ -78,6 +81,13 @@ type Actions interface {
 	AllOpenConfirmations(person string, now time.Time) ([]brain.ConfirmationRecord, error)
 	// Answering 判断这条对话现在有没有一轮正在答（家里说的也算）
 	Answering(person, thread string) bool
+}
+
+// OpenThreads 是内存里的对话（brain.ConversationBook 实现）：清一句都没说过的对话时先问它。
+type OpenThreads interface {
+	// Spoken 判断内存里的这条对话说没说过话（可能还没存进库）、有没有谁正在用
+	Spoken(person, thread string) bool
+	ForgetThread(person, thread string)
 }
 
 // Tiers 是难题那一档给不给选（spending.HardTier 实现）：不是管理员、没开时返回 *brain.TierError。花没花到上限在答的时候看。
@@ -108,7 +118,11 @@ type Options struct {
 	Retention *retention.Window
 	// ThreadsChanged 在这个人删了、恢复了一条对话以后调用（从它来的背景记录跟着看不到、又回来）；nil = 没人要知道
 	ThreadsChanged func(ctx context.Context, person string) error
-	Logger         *slog.Logger
+	// Open 是内存里的对话；nil = 只看库里的
+	Open OpenThreads
+	// References 是别的库里会写着「在哪条对话里」的几处（起草的邮件、记住的事）：有一处说有，就不当成空的对话清掉
+	References []func(ctx context.Context, person, thread string) (bool, error)
+	Logger     *slog.Logger
 }
 
 // TextSession 是答一句话的打字会话（brain.Session 实现）。
@@ -146,7 +160,12 @@ type Service struct {
 	tiers      Tiers     // nil = 没有难题那一档
 	kept       *retention.Window
 	changed    func(ctx context.Context, person string) error
+	open       OpenThreads // nil = 只看库里的
+	references []func(ctx context.Context, person, thread string) (bool, error)
 	logger     *slog.Logger
+
+	// clearing：清一条空的对话时独占，开始答一句、记下传来的图片时共享：不会一边说第一句、一边把它清掉。锁的顺序：先它，后 mu
+	clearing sync.RWMutex
 
 	mu      sync.Mutex
 	running map[turnKey]*Turn // 正在答的（每条对话最多一句）
@@ -159,7 +178,8 @@ type turnKey struct{ person, thread string }
 // NewService 建打字对话；后台起标题随 lifetime 停。
 func NewService(lifetime context.Context, opts Options) *Service {
 	return &Service{lifetime: lifetime, store: opts.Store, newSession: opts.Sessions, titler: opts.Titler, images: opts.Images, documents: opts.Documents,
-		recall: opts.Recall, actions: opts.Actions, tiers: opts.Tiers, kept: opts.Retention, changed: opts.ThreadsChanged, logger: opts.Logger.With("component", "chat"), running: map[turnKey]*Turn{}}
+		recall: opts.Recall, actions: opts.Actions, tiers: opts.Tiers, kept: opts.Retention, changed: opts.ThreadsChanged,
+		open: opts.Open, references: opts.References, logger: opts.Logger.With("component", "chat"), running: map[turnKey]*Turn{}}
 }
 
 // EventType 是回答的事件。
@@ -213,6 +233,8 @@ type Turn struct {
 	failure  *brain.AnswerFailure // 难题那一档没答成的原因：同上
 	thinking atomic.Int64         // 模型从什么时候起在想（UnixNano）；0 = 没在想
 	wake     chan struct{}        // 刚开始想：叫 pump 马上发一次
+	shown    chan shownEvent      // 用了什么工具、出了什么卡片：交给 pump，排在之前说的字后面发
+	pumped   chan struct{}        // pump 结束了（之后来的 shown 不用发了）
 }
 
 // thinkingEvery 是想着的时候隔多久告诉 App 一次。定值：够 App 对时，公网的反向代理（隔约 100 秒没有数据就断）也不会断
@@ -226,14 +248,34 @@ func (t *Turn) Detach() { t.detach.Do(func() { close(t.detached) }) }
 
 // ToolStarted 实现 brain.ActivityObserver。
 func (t *Turn) ToolStarted(callID, label string) {
-	t.emit(Event{Type: EventToolStarted, CallID: callID, Label: label})
+	t.show(Event{Type: EventToolStarted, CallID: callID, Label: label})
 }
 
 // ToolFinished 实现 brain.ActivityObserver。
-func (t *Turn) ToolFinished(callID string) { t.emit(Event{Type: EventToolFinished, CallID: callID}) }
+func (t *Turn) ToolFinished(callID string) { t.show(Event{Type: EventToolFinished, CallID: callID}) }
 
 // CardShown 实现 brain.ActivityObserver。
-func (t *Turn) CardShown(card brain.Card) { t.emit(Event{Type: EventCard, Card: &card}) }
+func (t *Turn) CardShown(card brain.Card) { t.show(Event{Type: EventCard, Card: &card}) }
+
+// shownEvent 是一个工具、卡片的事件；sent 在它发出去以后关掉。
+type shownEvent struct {
+	event Event
+	sent  chan struct{}
+}
+
+// show 发一个工具、卡片的事件，排在这之前说的字后面；发出去了才返回，之后说的字就排在它后面。
+func (t *Turn) show(event Event) {
+	shown := shownEvent{event: event, sent: make(chan struct{})}
+	select {
+	case t.shown <- shown:
+	case <-t.pumped:
+		return
+	}
+	select {
+	case <-shown.sent:
+	case <-t.pumped:
+	}
+}
 
 // SourcesCited 实现 brain.ActivityObserver。
 func (t *Turn) SourcesCited(sources brain.TurnSources) { t.sources = sources }
@@ -323,7 +365,7 @@ func (s *Service) Send(ctx context.Context, speaker Speaker, thread string, mess
 		return nil, err
 	}
 	input.Pictures, input.Files = pictures, files
-	turn, err := s.start(speaker, found, input, brain.OwnerWords(message.Text, len(message.Attachments), len(message.Files)))
+	turn, err := s.start(ctx, speaker, found, input, brain.OwnerWords(message.Text, len(message.Attachments), len(message.Files)))
 	if err != nil { // 这一句没有收下：图、文件还算没发出去
 		release()
 		releaseFiles()
@@ -339,7 +381,7 @@ func (s *Service) Decide(ctx context.Context, speaker Speaker, thread, actionID 
 		return nil, err
 	}
 	input := brain.TextInput{Person: speaker.Owner, Language: language, Decision: &brain.Decision{ActionID: actionID, Confirm: confirm}}
-	return s.start(speaker, found, input, "")
+	return s.start(ctx, speaker, found, input, "")
 }
 
 // Revise 换掉这条对话最后一轮的回答（重新回答、接着写）：回答的事件和说一句时一样，不加新的一轮。tier 是重新回答时换哪一档答，
@@ -390,7 +432,7 @@ func (s *Service) Revise(ctx context.Context, speaker Speaker, thread string, re
 			}
 		}
 	}
-	return s.start(speaker, found, input, said)
+	return s.start(ctx, speaker, found, input, said)
 }
 
 // RevisionBlocks 是这条对话最后的一轮现在能不能重新回答、接着写（给画面看的；真的点了以后 Revise 再核对一遍）。
@@ -479,43 +521,57 @@ func (s *Service) Answering(person, thread string) bool {
 }
 
 // start 开一个打字会话答这一句（同一条对话同时只答一句）。said 是起标题用的主人原话（点卡片的没有）。
-func (s *Service) start(speaker Speaker, thread conversationstore.Thread, input brain.TextInput, said string) (*Turn, error) {
+func (s *Service) start(ctx context.Context, speaker Speaker, thread conversationstore.Thread, input brain.TextInput, said string) (*Turn, error) {
 	text := said
 	id, err := randomID()
 	if err != nil {
 		return nil, err
 	}
 	key := turnKey{person: speaker.Owner, thread: thread.ID}
-	turn := &Turn{ID: id, said: text, events: make(chan Event, 64), detached: make(chan struct{}), wake: make(chan struct{}, 1)}
-	s.mu.Lock()
-	if s.closing {
-		s.mu.Unlock()
-		return nil, errClosing
+	turn := &Turn{ID: id, said: text, events: make(chan Event, 64), detached: make(chan struct{}), wake: make(chan struct{}, 1), shown: make(chan shownEvent), pumped: make(chan struct{})}
+	if err := s.claimThread(ctx, key, turn); err != nil {
+		return nil, err
 	}
-	if _, busy := s.running[key]; busy {
-		s.mu.Unlock()
-		return nil, ErrBusy
-	}
-	s.running[key] = turn
-	s.work.Add(1)
-	s.mu.Unlock()
 	session := s.newSession(speaker, thread, turn)
 	s.mu.Lock()
 	turn.session = session
 	closing := s.closing // 建会话期间开始关停了：Close 没看到它，自己停
 	s.mu.Unlock()
-	if closing {
+	abandon := func() { // pump 不会跑了
+		close(turn.pumped)
 		s.finish(key, turn)
 		s.work.Done()
+	}
+	if closing {
+		abandon()
 		return nil, errClosing
 	}
 	if err := session.SubmitText(input); err != nil {
-		s.finish(key, turn)
-		s.work.Done()
+		abandon()
 		return nil, fmt.Errorf("交给打字会话: %w", err)
 	}
 	go s.pump(key, turn)
 	return turn, nil
+}
+
+// claimThread 记下这条对话正在答这一句；上一句还在答、正在关停、刚刚被清掉了（一句都没说过的）的不收。
+func (s *Service) claimThread(ctx context.Context, key turnKey, turn *Turn) error {
+	s.clearing.RLock()
+	defer s.clearing.RUnlock()
+	if err := s.CheckThread(ctx, key.person, key.thread); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return errClosing
+	}
+	if _, busy := s.running[key]; busy {
+		return ErrBusy
+	}
+	s.running[key] = turn
+	s.work.Add(1)
+	return nil
 }
 
 // pump 把打字会话的事件转成回答的事件，直到这一轮结束；结束后关掉会话（Close 等这一轮写进历史）。
@@ -523,49 +579,63 @@ func (s *Service) pump(key turnKey, turn *Turn) {
 	defer s.work.Done()
 	defer s.finish(key, turn)
 	defer close(turn.events)
+	defer close(turn.pumped)
 	turn.emit(Event{Type: EventStarted, TurnID: turn.ID})
-	var answer strings.Builder
 	thinking := time.NewTicker(thinkingEvery)
 	defer thinking.Stop()
+	var answer strings.Builder
+	said := turn.session.Events()
 	for {
-		var event realtimeproto.ServerEvent
-		var open bool
 		select {
 		case <-turn.wake:
 			turn.emitThinking()
-			continue
 		case <-thinking.C:
 			turn.emitThinking()
-			continue
-		case event, open = <-turn.session.Events():
-		}
-		if !open {
-			break
-		}
-		switch e := event.(type) {
-		case realtimeproto.ResponseOutputAudioTranscriptDelta:
-			answer.WriteString(e.Delta)
-			turn.emit(Event{Type: EventText, Text: e.Delta})
-		case realtimeproto.ResponseDone:
-			s.mu.Lock()
-			turn.ended = true // 先记下再告诉 App：它收到结束就来读记录，不能还说正在答
-			s.mu.Unlock()
-			if len(turn.sources.List) > 0 {
-				turn.emit(Event{Type: EventSources, Sources: turn.sources})
+		case shown := <-turn.shown:
+			for range len(said) { // 出卡片之前说的字都已经在里面了：先发完，不然卡片会跑到那句话前面
+				if event, open := <-said; open && s.deliver(key, turn, event, &answer) {
+					return
+				}
 			}
-			if e.Status == realtimeproto.StatusFailed {
-				turn.emit(Event{Type: EventFailed, Reason: e.Reason, Failure: turn.failure, Revision: turn.revision})
-			} else {
-				turn.emit(Event{Type: EventDone, Status: e.Status, Reason: e.Reason, Revision: turn.revision})
+			turn.emit(shown.event)
+			close(shown.sent)
+		case event, open := <-said:
+			if !open {
+				s.logger.Error("打字会话的事件流断了", "err", errSessionClosed)
+				turn.emit(Event{Type: EventFailed})
+				return
 			}
-			if e.Status == realtimeproto.StatusCompleted && key.thread != brain.VoiceThread && s.titler != nil && turn.said != "" {
-				s.work.Go(func() { s.titleThread(key, turn.said, answer.String()) })
+			if s.deliver(key, turn, event, &answer) {
+				return
 			}
-			return
 		}
 	}
-	s.logger.Error("打字会话的事件流断了", "err", errSessionClosed)
-	turn.emit(Event{Type: EventFailed})
+}
+
+// deliver 把打字会话的一个事件发给 App，答的字接在 answer 后面；这一轮结束了返回 true。
+func (s *Service) deliver(key turnKey, turn *Turn, event realtimeproto.ServerEvent, answer *strings.Builder) (ended bool) {
+	switch e := event.(type) {
+	case realtimeproto.ResponseOutputAudioTranscriptDelta:
+		answer.WriteString(e.Delta)
+		turn.emit(Event{Type: EventText, Text: e.Delta})
+	case realtimeproto.ResponseDone:
+		s.mu.Lock()
+		turn.ended = true // 先记下再告诉 App：它收到结束就来读记录，不能还说正在答
+		s.mu.Unlock()
+		if len(turn.sources.List) > 0 {
+			turn.emit(Event{Type: EventSources, Sources: turn.sources})
+		}
+		if e.Status == realtimeproto.StatusFailed {
+			turn.emit(Event{Type: EventFailed, Reason: e.Reason, Failure: turn.failure, Revision: turn.revision})
+		} else {
+			turn.emit(Event{Type: EventDone, Status: e.Status, Reason: e.Reason, Revision: turn.revision})
+		}
+		if e.Status == realtimeproto.StatusCompleted && key.thread != brain.VoiceThread && s.titler != nil && turn.said != "" {
+			s.work.Go(func() { s.titleThread(key, turn.said, answer.String()) })
+		}
+		return true
+	}
+	return false
 }
 
 // emit 发一个事件给 App；App 断开后丢掉（不拖住这一轮）。
@@ -810,10 +880,20 @@ func (s *Service) Upload(ctx context.Context, person, thread string, data []byte
 	}
 	attachment := conversationstore.Attachment{ID: id, Person: person, Thread: thread, Width: picture.Width, Height: picture.Height,
 		Bytes: len(picture.JPEG), TakenAt: picture.TakenAt, CreatedAt: time.Now()}
-	if err := s.store.AddAttachment(ctx, attachment); err != nil {
+	if err := s.recordAttachment(ctx, attachment); err != nil {
 		return conversationstore.Attachment{}, err
 	}
 	return attachment, nil
+}
+
+// recordAttachment 记下刚传来的一张图、一份文件；传的这会儿对话没了（删了、清掉了）的不记，文件一起去掉。
+func (s *Service) recordAttachment(ctx context.Context, attachment conversationstore.Attachment) error {
+	s.clearing.RLock()
+	defer s.clearing.RUnlock()
+	if err := s.CheckThread(ctx, attachment.Person, attachment.Thread); err != nil {
+		return errors.Join(err, s.images.Remove(attachment.ID))
+	}
+	return s.store.AddAttachment(ctx, attachment)
 }
 
 // ErrNoFiles 是没开收文件。
@@ -837,7 +917,7 @@ func (s *Service) UploadFile(ctx context.Context, person, thread, name string, b
 	}
 	attachment := conversationstore.Attachment{ID: id, Person: person, Thread: thread, Kind: string(document.Kind), Name: cmp.Or(fileName(name), unnamed[document.Kind]), Pages: document.Pages,
 		Runes: document.Runes, Bytes: document.Bytes, CreatedAt: time.Now()}
-	if err := s.store.AddAttachment(ctx, attachment); err != nil {
+	if err := s.recordAttachment(ctx, attachment); err != nil {
 		return conversationstore.Attachment{}, "", err
 	}
 	return attachment, document.Preview, nil

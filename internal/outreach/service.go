@@ -267,7 +267,7 @@ func (s *Service) settle(a brain.Announcement) (settled brain.Announcement, line
 }
 
 func messageOf(a brain.Announcement, note, text string) brain.OutreachMessage {
-	return brain.OutreachMessage{Outreach: *a.Outreach, Note: a.About + note, Text: text, FromOutside: a.FromOutside, OwnerOnly: a.OwnerOnly}
+	return brain.OutreachMessage{Outreach: *a.Outreach, Note: a.About + note, Text: text, FromOutside: a.FromOutside, OwnerOnly: a.OwnerOnly, NoContent: a.NoContent}
 }
 
 // post 不出声，只放进主对话（几条一起来的照交来的先后）；how 是怎么回事（postNotes 里的一种）。word 换一种写法（nil = 就是那句话）。

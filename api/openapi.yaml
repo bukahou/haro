@@ -767,6 +767,9 @@ paths:
       tags: [conversations]
       operationId: createConversation
       summary: 新建一条对话
+      description: |
+        一句都没说过、什么都没动过的（为了传文件先建好的，后来没发），建了满一天自动清掉，连同没发出去的图片、文件；之后用它回 404：重新建一条就行。
+        选过难题那一档的不清。
       requestBody:
         required: true
         content:
@@ -3109,7 +3112,7 @@ paths:
     delete:
       tags: [todos]
       operationId: deleteTodo
-      summary: 删一件要办的（重复的以后也不再出）；能找回（最近的改动里，kind=todo、action=deleted，用 undoChange）
+      summary: 删一件要办的（重复的以后也不再出）；能找回（最近的改动里，kind=todo、action=deleted，用 undoChange），满 30 天彻底删
       responses:
         '204':
           description: 删了
@@ -4166,7 +4169,7 @@ paths:
     delete:
       tags: [connectors]
       operationId: removeConnector
-      summary: 断开并删掉一个连接器（haro 存的授权一起删；对方支持撤销时一并撤销）
+      summary: 断开并删掉一个连接器（马上不能再用；对方支持时请它作废授权，没作废成的每小时再请，直到作废）
       responses:
         '204':
           description: 已删掉

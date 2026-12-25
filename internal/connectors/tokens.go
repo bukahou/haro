@@ -18,6 +18,9 @@ import (
 // errAuthorizationExpired 是刷新令牌也不行了（过期、被撤销、解不开）：要主人重新接入。
 var errAuthorizationExpired = fmt.Errorf("%w：授权过期了，要重新接入", tools.ErrNotAuthorized)
 
+// errNotPermitted 是令牌认得、就是不让用（403：这个账号、这份授权用不了这个地址）：换令牌没用。
+var errNotPermitted = fmt.Errorf("%w：令牌认得，但是不让用", tools.ErrNotAuthorized)
+
 // errClientGone 是动态登记的客户端用不了了（对方清掉了、过了期限、存着的密钥解不开）：重新接入时重新登记。
 var errClientGone = errors.New("动态登记的客户端用不了了（要重新接入）")
 
@@ -97,7 +100,7 @@ func (k *tokenKeeper) Token() (*oauth2.Token, error) {
 func (k *tokenKeeper) Authorize(_ context.Context, request *http.Request, response *http.Response) error {
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusUnauthorized {
-		return fmt.Errorf("%w：服务回了 HTTP %d", tools.ErrNotAuthorized, response.StatusCode)
+		return fmt.Errorf("%w（HTTP %d）", errNotPermitted, response.StatusCode)
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()

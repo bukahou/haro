@@ -358,19 +358,22 @@ func (s *Service) SetTools(ctx context.Context, person, id string, changes map[s
 	return s.one(ctx, person, id)
 }
 
-// Remove 断开并删掉一个连接器：先请对方作废授权（支持时，尽力而为），再删掉 haro 存的。
+// Remove 断开并删掉一个连接器：马上不能再用、清单里看不到，再请对方作废授权（支持时）。对方没作废成的，加密的令牌和注销时收回的放在一处，
+// 接着请直到作废（RetryWithdrawn）。
 func (s *Service) Remove(ctx context.Context, person, id string) error {
-	connector, err := s.store.connector(ctx, person, id)
+	connector, err := s.takeBackRemoved(ctx, person, id)
 	if err != nil {
-		return err
-	}
-	s.revoke(ctx, connector)
-	s.live.forget(id)
-	if err := s.store.remove(ctx, person, id); err != nil {
 		return err
 	}
 	s.changed(person, id)
 	s.logger.Info("删掉了连接器", "connector", id, "person", person, "service", connector.Title())
+	if connector.auth.required() {
+		revokeCtx, cancel := context.WithTimeout(ctx, discoveryTimeout)
+		defer cancel()
+		if _, err := s.revokeWithdrawn(revokeCtx, person, connector.auth.Issuer); err != nil {
+			s.logger.Warn("读收回的授权出错：过一会儿再请对方作废", "connector", id, "err", err)
+		}
+	}
 	return nil
 }
 

@@ -243,6 +243,35 @@ func TestChangesAskOnlyAfterOutsideContent(t *testing.T) {
 	}
 }
 
+// 只是停下一件盯着的，看过别人写的内容也直接做；没认出本人的不做；停下顺带改别的、重开、删的照样先问。
+func TestStoppingAWatchIsNotAsked(t *testing.T) {
+	kit := fullTooling(t)
+	owner := speaking(t, "主人")
+	id := watchFor(t, owner, kit)
+	outside := brain.WithTurnGuard(owner, brain.NewTurnGuard(true))
+	if _, err := callTool(t, brain.WithTurnGuard(brain.WithSpeaker(t.Context(), "主人"), brain.NewTurnGuard(true)), kit, tools.ChangeWatchTool, map[string]any{"id": id, "action": "stop"}); !errors.Is(err, brain.ErrOwnerOnly) {
+		t.Errorf("没认出本人：%v", err)
+	}
+	for _, arguments := range []map[string]any{{"id": id, "action": "stop", "what": "别的"}, {"id": id, "action": "stop", "tell_now": true}, {"id": id, "action": "delete"}} {
+		var needed *brain.ConfirmationNeeded
+		if _, err := callTool(t, outside, kit, tools.ChangeWatchTool, arguments); !errors.As(err, &needed) || needed.Reason != brain.AskOutsideContent {
+			t.Errorf("%v 应先问：%v", arguments, err)
+		}
+	}
+	stopped, err := callTool(t, outside, kit, tools.ChangeWatchTool, map[string]any{"id": id, "action": "stop"})
+	if err != nil || dig(stopped, "watch", "state") != "paused" {
+		t.Errorf("停下：%v %v", stopped, err)
+	}
+	var needed *brain.ConfirmationNeeded
+	if _, err := callTool(t, outside, kit, tools.ChangeWatchTool, map[string]any{"id": id, "action": "resume"}); !errors.As(err, &needed) {
+		t.Errorf("重开照样先问：%v", err)
+	}
+	needed = nil
+	if _, err := callTool(t, outside, kit, tools.ChangeFixedCostTool, map[string]any{"id": fixedCost(t, owner, kit), "action": "stop"}); !errors.As(err, &needed) {
+		t.Errorf("停下固定支出不在此列，照样先问：%v", err)
+	}
+}
+
 // 撤销只在会让东西没有了的时候才算删除：撤销修改、找回删掉的不用问；把撤销了的删除再做一遍算。
 func TestUndoCountsAsRemovalOnlyWhenItTakesAway(t *testing.T) {
 	kit := fullTooling(t)

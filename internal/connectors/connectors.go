@@ -62,6 +62,14 @@ func (c Connector) Title() string {
 	return c.Name
 }
 
+// address 是平常连它的哪个地址：常用服务有内容给得全的（Preset.FullURL）就用那个，别的是存着的那个。
+func (c Connector) address() string {
+	if preset, ok := PresetOf(c.Preset); ok && preset.FullURL != "" {
+		return preset.FullURL
+	}
+	return c.URL
+}
+
 // Tool 是服务的一个工具。
 type Tool struct {
 	Name                 string

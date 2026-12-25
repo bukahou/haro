@@ -249,13 +249,21 @@ func TestWatchTopicAndMailTools(t *testing.T) {
 	}
 	for verified, ctx := range map[bool]context.Context{true: ownerTurn(), false: brain.WithSpeaker(t.Context(), brain.SpeakerFrom(ownerTurn()))} {
 		guard := brain.NewTurnGuard(false)
-		seen, err := callJSONWith[listWatchesOutput](t, brain.WithTurnGuard(ctx, guard), box, ListWatchesTool, map[string]any{"id": made.Watch.ID})
+		marked, private := brain.WithOwnerOnlyMark(brain.WithTurnGuard(ctx, guard))
+		seen, err := callJSONWith[listWatchesOutput](t, marked, box, ListWatchesTool, map[string]any{"id": made.Watch.ID})
+		if private.Noted() != verified { // 之后没认出是本人的那几轮不该从历史里看到
+			t.Errorf("认出本人 %v：标成只跟本人说 %v", verified, private.Noted())
+		}
 		if watch := seen.Watches[0]; err != nil || (watch.Value != "") != verified || (watch.Hidden == "") != verified || guard.SawOutside() != verified {
 			t.Errorf("认出本人 %v：%+v %v", verified, seen, err)
 		}
 		all, err := callJSONWith[listWatchesOutput](t, brain.WithTurnGuard(ctx, brain.NewTurnGuard(false)), box, ListWatchesTool, nil)
 		if err != nil || len(all.Watches) != 2 {
 			t.Fatalf("%+v %v", all, err)
+		}
+		marked, private = brain.WithOwnerOnlyMark(brain.WithTurnGuard(ctx, brain.NewTurnGuard(false)))
+		if _, err := callJSONWith[listWatchesOutput](t, marked, box, ListWatchesTool, map[string]any{"id": topic.Watch.ID}); err != nil || private.Noted() {
+			t.Errorf("话题的谁都看得到，不标：%v %v", private.Noted(), err)
 		}
 		for _, watch := range all.Watches { // 话题的谁问都行
 			if watch.ID == topic.Watch.ID && watch.Value == "" {

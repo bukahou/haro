@@ -74,13 +74,17 @@ func (s *sky) Known(person string) (weather.Place, bool, bool) {
 	return place, false, err == nil
 }
 
-// pile 是等核对的小票几张；broken 时读不出来。
+// pile 是等核对的小票几张；broken 时读不出来；during 是正在读的时候发生的事（只一次）。
 type pile struct {
 	count  atomic.Int32
 	broken atomic.Bool
+	during atomic.Pointer[func()]
 }
 
 func (p *pile) AwaitingReceipts(context.Context, string) (int, error) {
+	if during := p.during.Swap(nil); during != nil {
+		(*during)()
+	}
 	if p.broken.Load() {
 		return 0, errors.New("database is locked")
 	}

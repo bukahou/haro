@@ -64,10 +64,8 @@ type PrivacyFacts struct {
 	Contact string // 联系邮箱；空 = 没设（正文写请联系管理员）
 	// KeepDeletedExpenses 是删掉的账目留多久再彻底删
 	KeepDeletedExpenses time.Duration
-	// KeepRemoved 是删掉的对话、日程、记忆、背景留多久再彻底删
+	// KeepRemoved 是删掉的对话、日程、要办的、记忆、背景留多久再彻底删
 	KeepRemoved time.Duration
-	// PurgesTodos：删掉的要办的事也留 KeepRemoved 再彻底删；false = 只是收起来
-	PurgesTodos bool
 	// SendsMail：开着替主人发邮件（接入谷歌邮箱时多申请发信）
 	SendsMail bool
 	// HearsServices：开着集群内的通知入口
@@ -96,8 +94,6 @@ type privacyText struct {
 	Recipients      map[string]string `json:"recipients"`       // 用途 → 一段说明（{hosts}）
 	RecipientsNone  string            `json:"recipients_none"`
 	MailSending     string            `json:"mail_sending"` // 开着替主人发邮件时，接在各个常用服务后面
-	TodosKept       string            `json:"todos_kept"`   // {removed_todos}：删掉的要办的事只是收起来
-	TodosPurged     string            `json:"todos_purged"` // {removed_todos}：也留几天再彻底删
 	Contact         string            `json:"contact"`      // {email}
 	ContactMissing  string            `json:"contact_missing"`
 }
@@ -144,7 +140,7 @@ func loadPrivacy(appTexts *texts) (*privacyPolicy, error) {
 			return nil, fmt.Errorf("隐私政策：%s 的节和 %s 不一样", code, appTexts.Default)
 		}
 		for name, value := range map[string]string{"title": text.Title, "updated_label": text.UpdatedLabel, "intro": text.Intro, "connector_preset": text.ConnectorPreset,
-			"recipients_none": text.RecipientsNone, "mail_sending": text.MailSending, "todos_kept": text.TodosKept, "todos_purged": text.TodosPurged, "contact": text.Contact, "contact_missing": text.ContactMissing} {
+			"recipients_none": text.RecipientsNone, "mail_sending": text.MailSending, "contact": text.Contact, "contact_missing": text.ContactMissing} {
 			if strings.TrimSpace(value) == "" {
 				return nil, fmt.Errorf("隐私政策：%s 缺 %s", code, name)
 			}
@@ -174,17 +170,12 @@ func sectionKeys(sections []privacySection) []string {
 // render 是 language 那一份，填好天数、各常用服务的权限、收到数据的外部服务和联系方式。
 func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *texts) appapi.PrivacyPolicy {
 	text := p.Languages[language]
-	todos := text.TodosKept
-	if facts.PurgesTodos {
-		todos = fill(text.TodosPurged, map[string]string{"removed_keep_days": daysText(facts.KeepRemoved)})
-	}
 	values := map[string]string{
 		"receipt_keep_days":   strconv.Itoa(int(expenses.ReceiptRetention / (24 * time.Hour))),
 		"deletion_grace_days": strconv.Itoa(int(accounts.DeletionGrace / (24 * time.Hour))),
 		"export_keep_hours":   strconv.Itoa(int(dataexport.KeepFor / time.Hour)),
 		"expense_keep_days":   daysText(facts.KeepDeletedExpenses),
 		"removed_keep_days":   daysText(facts.KeepRemoved),
-		"removed_todos":       todos,
 		"import_keep_days":    daysText(memoryimport.KeepFor),
 		"backup_keep_days":    daysText(sqliteschema.MaxBackupAge),
 		"confirmation_days":   daysText(brain.KeepConfirmationContent),

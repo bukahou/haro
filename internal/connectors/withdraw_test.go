@@ -1,10 +1,14 @@
 package connectors
 
 import (
+	"bytes"
+	"errors"
 	"net/http"
 	"slices"
 	"testing"
 	"time"
+
+	"golang.org/x/oauth2"
 )
 
 // 注销账号时收回授权：马上不能再用、要重新接入；对方没作废成的照实说、之后接着请，作废成了就不再请；早就不认了的算作废了。别人接的不动。
@@ -160,8 +164,7 @@ func TestReconnectedServiceOutlivesTheOldGrant(t *testing.T) {
 		if err := service.Remove(t.Context(), caller, connector.ID); err != nil {
 			t.Fatal(err)
 		}
-		retry(t, service)
-		if got := fake.revocations()[before:]; !slices.Equal(got, []string{"refresh-of-2", "refresh-of-1"}) || pending(t, service, caller) != 0 {
+		if got := fake.revocations()[before:]; !slices.Equal(got, []string{"refresh-of-1", "refresh-of-2"}) || pending(t, service, caller) != 0 {
 			t.Errorf("断开以后，旧的那份也要作废：%v，还剩 %d", got, pending(t, service, caller))
 		}
 	})
@@ -344,5 +347,73 @@ func TestWithdrawnGrantKeepsItsClient(t *testing.T) {
 	retry(t, service)
 	if pending(t, service, caller) != 0 {
 		t.Error("旧的客户端没了，再也作废不了")
+	}
+}
+
+// 断开（删掉）一个连接器：对方没作废成的接着请，直到作废；清单里马上看不到、马上不能用，令牌只剩加密的那一份。
+func TestRemovedServiceIsRevokedInTheEnd(t *testing.T) {
+	fake, service := googleLike(t)
+	connector := connectFake(t, service, fake)
+	fake.down(true)
+	if err := service.Remove(t.Context(), caller, connector.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := service.List(t.Context(), caller); err != nil || len(list) != 0 {
+		t.Errorf("清单里看不到：%v %v", list, err)
+	}
+	if _, err := service.CallFor(verified(t.Context()), caller, searchCall); err == nil {
+		t.Error("删掉以后还调得动")
+	}
+	if retry(t, service); pending(t, service, caller) != 1 {
+		t.Fatal("对方还没好：记着，下次再请")
+	}
+	grants, err := service.store.withdrawn(t.Context(), caller)
+	if err != nil || bytes.Contains(grants[0].token, []byte("refresh")) {
+		t.Errorf("留着的令牌要是加密的：%v", err)
+	}
+	fake.down(false)
+	before := len(fake.revocations())
+	if retry(t, service); !slices.Equal(fake.revocations()[before:], []string{"refresh-of-1"}) || pending(t, service, caller) != 0 {
+		t.Errorf("好了以后作废：%v，还剩 %d", fake.revocations(), pending(t, service, caller))
+	}
+	if retry(t, service); len(fake.revocations()) != before+1 {
+		t.Error("作废成了就不再请")
+	}
+}
+
+// 删掉的那个，同一家授权服务器还有这个人接着的别的服务：先不请（会把还在用的一起收回），等那个也断开了再请。没接完的、不要授权的没有令牌，什么都不留。
+func TestRemovingOneServiceKeepsItsSibling(t *testing.T) {
+	fake, service := googleLike(t)
+	first := connectFake(t, service, fake)
+	second, err := service.store.connector(t.Context(), caller, first.ID) // 同一家的另一个服务
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.ID, second.URL, second.prefix = "second", second.URL+"/calendar", "calendar"
+	sealed, err := service.sealToken(second.ID, &oauth2.Token{AccessToken: "a", RefreshToken: "refresh-of-sibling"})
+	if err := errors.Join(err, service.store.insert(t.Context(), second), service.store.authorized(t.Context(), second.ID, second.auth, sealed, StatusConnected, time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Remove(t.Context(), caller, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.revocations(); len(got) != 0 || pending(t, service, caller) != 1 {
+		t.Errorf("另一个还在用，不能请：%v", got)
+	}
+	if token, err := service.token(t.Context(), second.ID); err != nil || token == nil {
+		t.Errorf("另一个应照样能用：%v %v", token, err)
+	}
+	if err := service.Remove(t.Context(), caller, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.revocations(); len(got) != 2 || pending(t, service, caller) != 0 {
+		t.Errorf("都断开了，两份都作废：%v", got)
+	}
+	unfinished, _, err := service.Add(t.Context(), caller, AddInput{AnyAddress: true, URL: fake.server.URL + "/mcp", Client: ClientWeb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Remove(t.Context(), caller, unfinished.ID); err != nil || pending(t, service, caller) != 0 || len(fake.revocations()) != 2 {
+		t.Errorf("没同意完就删掉的：%v，还剩 %d", err, pending(t, service, caller))
 	}
 }

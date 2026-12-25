@@ -212,15 +212,3 @@ func checkIssuer(iss string, auth authorization) error {
 	}
 	return nil
 }
-
-// revoke 请对方作废这个连接器的授权（RFC 7009；对方支持时）。尽力而为：不成功只写日志，不挡删除。
-func (s *Service) revoke(ctx context.Context, connector Connector) {
-	s.live.flush(ctx, connector.ID) // 刚换来、还没存下的也要作废
-	token, err := s.token(ctx, connector.ID)
-	if err == nil {
-		err = s.revokeToken(ctx, connector, token)
-	}
-	if err != nil {
-		s.logger.Warn("请对方作废授权没成（haro 这边照样删掉）", "connector", connector.ID, "err", err)
-	}
-}

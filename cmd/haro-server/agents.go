@@ -99,13 +99,15 @@ type conversationAgents struct {
 	summary   *brain.Agent      // 写滚动摘要；没开时为 nil
 	// summaryTyped 写打字对话的摘要（留得更多、写得更长）；没开时为 nil
 	summaryTyped *brain.Agent
-	title        *brain.Agent // App 里的对话起标题
-	backstory    *brain.Agent // 背景记录池
-	memorySort   *brain.Agent // 记忆分组
-	memoryMerge  *brain.Agent // 合起记忆
-	memoryImport *brain.Agent // 搬过来
-	memoryCheck  *brain.Agent // 比对搬过来的
-	mailCheck    *brain.Agent // 核对替主人写的邮件
+	// summaryForget 把主人说过别记的几轮从旧摘要里去掉；没开时为 nil
+	summaryForget *brain.Agent
+	title         *brain.Agent // App 里的对话起标题
+	backstory     *brain.Agent // 背景记录池
+	memorySort    *brain.Agent // 记忆分组
+	memoryMerge   *brain.Agent // 合起记忆
+	memoryImport  *brain.Agent // 搬过来
+	memoryCheck   *brain.Agent // 比对搬过来的
+	mailCheck     *brain.Agent // 核对替主人写的邮件
 	// overBudget：月度上限到了以后判断主人要不要临时提高（不受额度管、按天限次数）；不能口头提高时为 nil
 	overBudget *brain.Agent
 	// breaker：前台和接手的模型共用的「连不上」熔断；刚恢复时由它告诉模型断过多久（每轮的情况说明）
@@ -229,9 +231,10 @@ func (a agentAssembly) build(toolbox brain.Toolbox, expertSearch vision.Search) 
 			name   string
 			values map[string]any
 			into   **brain.Agent
-		}{{agents.Summary, brain.SummaryPromptValues(), &built.summary}, {agents.SummaryTyped, brain.TypedSummaryPromptValues(), &built.summaryTyped}} {
+		}{{agents.Summary, brain.SummaryPromptValues(), &built.summary}, {agents.SummaryTyped, brain.TypedSummaryPromptValues(), &built.summaryTyped},
+			{agents.SummaryForget, brain.SummaryForgetPromptValues(), &built.summaryForget}} {
 			definition := a.catalog[kind.name]
-			if len(definition.Tools) > 0 { // 写摘要不调用工具：写了名单也不会生效，不如起不来
+			if len(definition.Tools) > 0 { // 写摘要不调用工具箱里的：写了名单也不会生效，不如起不来
 				return built, fmt.Errorf("代理 %s（%s）写摘要不用工具，tools 要留空：%v", definition.Name, definition.Source, definition.Tools)
 			}
 			summaryModel, _, err := a.metered(definition)

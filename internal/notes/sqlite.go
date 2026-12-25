@@ -447,6 +447,14 @@ func (s *SQLiteStore) SetTidied(ctx context.Context, person, digest string) erro
 	return err
 }
 
+// WrittenIn 实现 Repository。
+func (s *SQLiteStore) WrittenIn(ctx context.Context, person, thread string) (found bool, err error) {
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM notes WHERE person = ? AND source_thread = ?)`, person, thread).Scan(&found); err != nil {
+		return false, fmt.Errorf("找从一条对话记下的: %w", err)
+	}
+	return found, nil
+}
+
 // People 实现 Repository。
 func (s *SQLiteStore) People(ctx context.Context) ([]string, error) {
 	return sqliteschema.Strings(ctx, s.db, `SELECT DISTINCT person FROM notes WHERE person <> '' ORDER BY person`)

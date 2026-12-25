@@ -37,7 +37,7 @@ func TestReminderToolsSetAndList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.Reminder.NextAt != "2026-11-27T07:10:00+09:00" || created.Reminder.InSeconds == nil || *created.Reminder.InSeconds != 600 {
+	if created.Reminder.NextAt != "2026-11-27T07:10:00+09:00" || created.Reminder.NextWeekday != "星期五" || created.Reminder.InSeconds == nil || *created.Reminder.InSeconds != 600 {
 		t.Errorf("时间按服务端时区写、带还有多少秒：%+v", created.Reminder)
 	}
 	if _, err := callJSONWith[reminderOutput](t, ownerTurn(), box, SetReminderTool,

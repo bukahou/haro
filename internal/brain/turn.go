@@ -86,7 +86,8 @@ type turnRecord struct {
 	capRaisedTo money.Amount
 	// changed：哪几次调用改过东西（按调用编号，见 ChatMessage.Changed）
 	changed map[string]bool
-	// ownerOnly：哪几次调用的结果只能给本人看（按调用编号，见 ToolSpec.OwnerOnly）
+	// private：带给模型的历史里有没有只跟本人说的（读过信以后接着问的）；ownerOnly：这一轮哪几次调用的结果是（按调用编号，见 ToolSpec.OwnerOnly）
+	private   privacy
 	ownerOnly []string
 	// contextTokens：这一轮请求模型时带的上下文——最大的那次请求的输入 token（模型报的；不知道时为 0）
 	contextTokens int
@@ -263,8 +264,9 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 	if len(r.basis) > 0 {
 		turn = append(turn, basisMessage(r.basis))
 	}
+	private := r.private
 	for _, round := range r.rounds {
-		turn = append(turn, ChatMessage{Role: RoleAssistant, Text: round.text, ToolCalls: round.calls, Citations: round.cited})
+		turn = append(turn, ChatMessage{Role: RoleAssistant, Text: round.text, ToolCalls: round.calls, Citations: round.cited, OwnerOnlyCalls: private.seen, OwnerOnlyEnds: private.seen && !private.source})
 		for _, call := range round.calls {
 			result, ok := round.results[call.ID]
 			switch remembered, replaced := round.remembered[call.ID]; {
@@ -280,13 +282,15 @@ func (r *turnRecord) messages(ending turnEnding, answer string, standIn bool) []
 			if card, ok := round.cards[call.ID]; ok {
 				message.Card = &card
 			}
-			turn = append(turn, message)
+			if turn = append(turn, message); message.OwnerOnly { // 从这里往后说的都是看着它说的
+				private = privacy{seen: true, source: true}
+			}
 		}
 		if round.frameShown {
 			turn = append(turn, ChatMessage{Role: RoleUser, Text: frameRecalledNote, Synthetic: true})
 		}
 	}
-	last := ChatMessage{Role: RoleAssistant, Text: answer, StandIn: standIn}
+	last := ChatMessage{Role: RoleAssistant, Text: answer, StandIn: standIn, OwnerOnly: private.seen, OwnerOnlyEnds: private.seen && !private.source}
 	if ending == turnTruncated {
 		last.SystemTail = len(answerTruncated)
 	}

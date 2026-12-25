@@ -242,6 +242,10 @@ func (s *Service) produce(ctx context.Context, key issue, day, due time.Time) {
 		}
 		return
 	}
+	if !s.opts.Now().Before(clockOn(day, key.edition.Expires())) { // 读着读着过了这一份的时候：里面的「今天」「明天」不对了
+		s.logger.Info("简报：读完已经过了时候，不出", "person", key.person, "edition", key.edition)
+		return
+	}
 	written := s.writer(found, found.language())
 	if !worthSaying(written.sections()) {
 		s.logger.Info("简报：没有要说的，不出", "person", key.person, "edition", key.edition)
