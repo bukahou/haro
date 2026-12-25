@@ -276,7 +276,7 @@ func ownerOnlyTalk(t *testing.T, opts brain.Options, replies ...braintest.Reply)
 
 // calls 是说着 text 去调工具。
 func calls(text, tool string, arguments map[string]any) braintest.Reply {
-	return braintest.Reply{Chunks: []string{text}, ToolCalls: []brain.ToolCall{{ID: "x", Name: tool, Arguments: arguments}}}
+	return braintest.Reply{Chunks: []string{text}, ToolCalls: []brain.ToolCall{{Name: tool, Arguments: arguments}}}
 }
 
 var fromMail = map[string]any{"mail": true}

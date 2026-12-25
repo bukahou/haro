@@ -445,11 +445,12 @@ func TestDropWithdrawn(t *testing.T) {
 	first := now.AddDate(0, 0, -2)
 	drop(first.Add(WithdrawnKeep-time.Hour), 2)
 	stopped, cancel := context.WithCancel(t.Context())
-	cancel()
+	fake.set(func() { fake.onRevoke = cancel })
 	now = first.Add(WithdrawnKeep + time.Minute)
 	if err := service.DropWithdrawn(stopped); err == nil || pending(t, service, caller) != 2 {
 		t.Errorf("正在关的不删：%v，还留着 %d 份", err, pending(t, service, caller))
 	}
+	fake.set(func() { fake.onRevoke = nil })
 	asked := len(fake.revocations())
 	drop(now, 1)
 	if len(fake.revocations()) != asked+1 {

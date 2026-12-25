@@ -43,7 +43,8 @@ type fakeService struct {
 	refuseRefresh bool
 	bare401       bool // 授权码、刷新令牌不对时只回 401，不写错误码（不照规范的服务）
 	revoked       []string
-	revokeStatus  int // 不是 0 时 /revoke 回它
+	revokeStatus  int    // 不是 0 时 /revoke 回它
+	onRevoke      func() // 请作废的到了、还没回之前
 	revokeAnswer  string
 	revokesAll    bool              // 照谷歌的文档：作废一份，给过这个应用的全都收回（新的也不能用了）；每同意一次发一份新的刷新令牌
 	onExchange    func()            // 用授权码换令牌的请求到了、还没回之前
@@ -216,6 +217,9 @@ func newFakeService(t *testing.T) *fakeService {
 	mux.HandleFunc("/revoke", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		f.mu.Lock()
+		if f.onRevoke != nil {
+			f.onRevoke()
+		}
 		if f.revokeStatus != 0 {
 			w.WriteHeader(f.revokeStatus)
 			_, _ = io.WriteString(w, f.revokeAnswer)

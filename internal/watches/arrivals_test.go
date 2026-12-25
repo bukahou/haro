@@ -253,7 +253,7 @@ func TestMailWatch(t *testing.T) {
 	d.restart()
 	d.goTo(at(24, 10, 40))
 	told := d.messenger.last()
-	if len(d.messenger.texts()) != 1 || told.text != "「房东说到退租的信」来了 2 封新的信。" || !told.ownerOnly || d.messenger.outside[0] {
+	if len(d.messenger.texts()) != 1 || told.text != "「房东说到退租的信」来了 2 封新的信。" || !told.ownerOnly || !told.noContent || d.messenger.outside[0] {
 		t.Errorf("告诉他的：%+v %v", d.messenger.posted, d.messenger.outside)
 	}
 	if !slices.Equal(d.box.read, []string{"t5"}) {
@@ -449,11 +449,11 @@ func TestWithheldThenShown(t *testing.T) {
 			if said := look(2, 15, mailbox.Found{Letters: []mailbox.Letter{later, same}}); said != 1 {
 				t.Errorf("之后真来的说了 %d 次", said)
 			}
-			if said := look(3, 10, mailbox.Found{Withheld: []string{"t1", "early"}}); said != 0 {
-				t.Errorf("又不给看了，那几个会话当成新来的说了 %d 次：%q", said, d.messenger.texts())
-			}
-			if said := look(3, 15, mailbox.Found{Letters: []mailbox.Letter{letter("m9", "t9", time.Time{}), letter("m4", "t1", time.Time{}), later, same}}); said != 1 {
+			if said := look(3, 10, mailbox.Found{Letters: []mailbox.Letter{letter("m9", "t9", time.Time{}), letter("m4", "t1", time.Time{}), later, same}}); said != 1 {
 				t.Errorf("日期认不出的照说：%d 次", said)
+			}
+			if said := look(3, 15, mailbox.Found{Withheld: []string{"t9", "t1", "early"}}); said != 0 {
+				t.Errorf("又不给看了，那几个会话当成新来的说了 %d 次：%q", said, d.messenger.texts())
 			}
 		})
 	}

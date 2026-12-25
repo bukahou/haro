@@ -458,12 +458,27 @@ func textOfAll(messages []ChatMessage) string {
 // 只能跟本人说的话（信里写了什么）不进家里那条对话的摘要：没认出是本人的那几轮也带着它。App 里打字的对话只有本人看得到，照写；主人自己说的都照写。
 func TestOwnerOnlyAnswersStayOutOfTheHomeSummary(t *testing.T) {
 	turns := []ConversationTurn{{Seq: 1, At: time.Unix(1_790_000_000, 0), Messages: []ChatMessage{{Role: RoleUser, Text: "房东来信了吗"},
-		{Role: RoleTool, Text: "信的原文", OwnerOnly: true}, {Role: RoleAssistant, Text: "房东说涨到九万。", OwnerOnly: true}}}}
+		{Role: RoleTool, Text: "信的原文", OwnerOnly: true}, {Role: RoleAssistant, Text: "是九万的事，再查查日程。", OwnerOnlyCalls: true, ToolCalls: []ToolCall{{Name: "list_events"}}}, {Role: RoleTool, Text: "没有"},
+		{Role: RoleAssistant, Text: "房东说涨到九万。", OwnerOnly: true}}}}
 	home, typed := turnsText(turns, VoiceThread), turnsText(turns, "t1")
 	if strings.Contains(home, "九万") || !strings.Contains(home, "房东来信了吗") || !strings.Contains(home, "只跟主人本人说") {
 		t.Errorf("家里那条：%s", home)
 	}
-	if !strings.Contains(typed, "房东说涨到九万") || strings.Contains(typed, "信的原文") || strings.Contains(home, "信的原文") {
+	if !strings.Contains(typed, "房东说涨到九万") || !strings.Contains(typed, "是九万的事") || strings.Contains(typed, "信的原文") || strings.Contains(home, "信的原文") {
 		t.Errorf("打字的：%s", typed)
+	}
+}
+
+// 有的模型服务每一轮的调用都从头编号：编号撞上时宁可多藏，不会因为后来那次没事就把前面照着信写的露出来。
+func TestOwnerOnlyCallsWithRepeatedIDs(t *testing.T) {
+	call := func(title string, private bool) []ChatMessage {
+		return []ChatMessage{{Role: RoleAssistant, OwnerOnlyCalls: private, ToolCalls: []ToolCall{{ID: "call_0", Name: "add_todo", Arguments: map[string]any{"title": title}}}},
+			{Role: RoleTool, ToolCallID: "call_0", Text: "记下了：" + title}}
+	}
+	history := withoutOwnerOnly(slices.Concat(call("问涨到九万的事", true), call("买牛奶", false)))
+	for _, message := range history {
+		if strings.Contains(message.Text, "九万") || len(message.ToolCalls) > 0 && strings.Contains(fmt.Sprint(message.ToolCalls[0].Arguments), "九万") {
+			t.Errorf("%+v", message)
+		}
 	}
 }

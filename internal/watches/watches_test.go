@@ -227,7 +227,7 @@ func (s *sky) ForecastFor(_ context.Context, _ weather.Place, days int) (weather
 // message 是告诉他的一条。
 type message struct {
 	person, id, text, route string
-	ownerOnly               bool
+	ownerOnly, noContent    bool
 }
 
 // messenger 是告诉他的那一处：照真的那样在别的 goroutine 里问最新的话、记下、交回结果。silentFor 里的只收下、不交回结果（装成说到一半就重启了）。
@@ -256,7 +256,7 @@ func (m *messenger) Tell(announcement brain.Announcement, asked outreach.Route, 
 			}
 		}
 		m.mu.Lock()
-		m.posted = append(m.posted, message{announcement.Person, announcement.Outreach.ID, line.Text, string(asked), announcement.OwnerOnly})
+		m.posted = append(m.posted, message{announcement.Person, announcement.Outreach.ID, line.Text, string(asked), announcement.OwnerOnly, announcement.NoContent})
 		m.outside = append(m.outside, line.FromOutside)
 		m.mu.Unlock()
 		if !stuck {

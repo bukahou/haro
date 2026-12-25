@@ -130,8 +130,8 @@ func withoutOwnerOnly(history []ChatMessage) []ChatMessage {
 		if message.Role == RoleTool && message.OwnerOnly {
 			results[message.ToolCallID] = true
 		}
-		for _, call := range message.ToolCalls {
-			written[call.ID] = message.OwnerOnlyCalls
+		for _, call := range message.ToolCalls { // 有的模型服务每一轮都从头编号：撞上的都算
+			written[call.ID] = written[call.ID] || message.OwnerOnlyCalls
 		}
 	}
 	for i, message := range history {
