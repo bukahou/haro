@@ -96,3 +96,51 @@ func checkpoint(ctx context.Context, store *Store) error {
 	_, err := store.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	return err
 }
+
+// 重复的打过勾，出来的下一次后来删了（自己删的、取消打勾收回去的、撤销打勾收回去的）：满期限彻底删以后，那几次改动照样读得出来 —— 是打勾、取消打勾，下一次是哪件没有了。
+func TestTicksOutliveThePurgedNextTodo(t *testing.T) {
+	for name, remove := range map[string]func(s *Service, done Completion) error{
+		"自己删的": func(s *Service, done Completion) error { _, err := s.Delete(t.Context(), owner, done.Next.ID); return err },
+		"取消打勾": func(s *Service, done Completion) error { _, err := s.Reopen(t.Context(), owner, done.Todo.ID); return err },
+		"撤销打勾": func(s *Service, _ Completion) error {
+			list, err := s.Changes(t.Context(), owner, changes.Query{Limit: 1})
+			if err == nil {
+				_, err = s.UndoChange(t.Context(), owner, list[0].ID)
+			}
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, hand := newTodos(t, time.Date(2026, 12, 7, 10, 0, 0, 0, tokyo))
+			todo := add(t, s, "倒垃圾", OnDate(day(2026, 12, 7)), "FREQ=WEEKLY")
+			done, err := s.Complete(t.Context(), owner, todo.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := remove(s, done); err != nil {
+				t.Fatal(err)
+			}
+			hand.set(time.Date(2027, 1, 10, 10, 0, 0, 0, tokyo))
+			if purged, err := s.Purge(t.Context(), hand.now().AddDate(0, 0, -30)); err != nil || purged != 1 {
+				t.Fatalf("清了 %d 件：%v", purged, err)
+			}
+			list, err := s.Changes(t.Context(), owner, changes.Query{Limit: 20})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ticks := 0
+			for _, change := range list {
+				tick, err := TickOf(change, tokyo)
+				if err != nil || tick.Next != nil {
+					t.Errorf("%s：%+v %v", change.Action, tick, err)
+				}
+				if tick.Done || tick.Reopened {
+					ticks++
+				}
+			}
+			if want := map[string]int{"自己删的": 1, "取消打勾": 2, "撤销打勾": 2}[name]; ticks != want {
+				t.Errorf("认得出 %d 次打勾，应是 %d 次", ticks, want)
+			}
+		})
+	}
+}

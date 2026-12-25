@@ -647,3 +647,30 @@ func TestAskAboutAnItem(t *testing.T) {
 		}
 	}
 }
+
+// 重复的打了勾又取消，跟着出来的下一次满 30 天彻底删以后：「最近的改动」照样列得出来，那几条写成打勾、取消打勾。
+func TestChangesListSurvivesPurgedTodos(t *testing.T) {
+	now := wednesday(10, 0)
+	f := newTodosFixture(t, now)
+	todo := f.add(t, "倒垃圾", `,"due":{"date":"`+now.Format(time.DateOnly)+`"},"rrule":"FREQ=WEEKLY"`)
+	f.owner(t, "POST", pathOf(todo)+"/complete", "")
+	f.owner(t, "POST", pathOf(todo)+"/reopen", "")
+	titles := func() (list []string) {
+		status, page := f.owner(t, "GET", "/api/v1/changes?kind=todo", "")
+		if status != http.StatusOK {
+			t.Fatalf("最近的改动：%d %v", status, page)
+		}
+		for _, change := range page["changes"].([]any) {
+			list = append(list, change.(map[string]any)["title"].(string))
+		}
+		return list
+	}
+	before := titles()
+	f.at = now.AddDate(0, 0, 31)
+	if purged, err := f.todos.Purge(t.Context(), f.at.AddDate(0, 0, -30)); err != nil || purged != 1 {
+		t.Fatalf("清了 %d 件：%v", purged, err)
+	}
+	if after := titles(); !slices.Equal(after, before) {
+		t.Errorf("彻底删以前 %q，以后 %q", before, after)
+	}
+}

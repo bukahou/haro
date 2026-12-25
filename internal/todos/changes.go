@@ -80,7 +80,7 @@ func TodoInChange(change changes.Change, item changes.Item, state json.RawMessag
 }
 
 // Tick 是一次改动里打勾的那一面：Done、Reopened 最多一个为 true（都不是 = 不是打勾的改动）；Next 是跟着出来（取消打勾时：收回去）的
-// 下一次，没有时为 nil。
+// 下一次，没有、已经彻底删掉时为 nil。
 type Tick struct {
 	Done, Reopened bool
 	Next           *Todo
@@ -101,7 +101,7 @@ func TickOf(change changes.Change, location *time.Location) (Tick, error) {
 		return tick, err
 	}
 	tick.Done, tick.Reopened = !before.Done() && after.Done(), before.Done() && !after.Done()
-	if len(change.Items) > 1 && (tick.Done || tick.Reopened) {
+	if len(change.Items) > 1 && !change.Items[1].Cleared && (tick.Done || tick.Reopened) { // 下一次后来删了、满期限彻底删了的：只说打勾
 		item := change.Items[1]
 		state := item.After
 		if tick.Reopened {
