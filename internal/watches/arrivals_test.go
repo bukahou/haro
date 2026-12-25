@@ -424,7 +424,7 @@ func TestWithheldThenShown(t *testing.T) {
 			}
 			d.box.found = mailbox.Found{Withheld: []string{"early"}}
 			d.create("主人", mailInput())
-			look := func(day, hour int, found mailbox.Found) int {
+			look := func(day, hour int, found mailbox.Found) int { // 同一件一天最多告诉一次：各看在不同的日子
 				t.Helper()
 				before := len(d.messenger.texts())
 				d.box.mu.Lock()
@@ -446,14 +446,18 @@ func TestWithheldThenShown(t *testing.T) {
 				t.Errorf("同一封又说了 %d 次：%q", said, d.messenger.texts())
 			}
 			later := letter("m3", "t1", at(2, 11, 0))
-			if said := look(2, 15, mailbox.Found{Letters: []mailbox.Letter{later, same}}); said != 1 {
+			if said := look(3, 10, mailbox.Found{Letters: []mailbox.Letter{later, same}}); said != 1 {
 				t.Errorf("之后真来的说了 %d 次", said)
 			}
-			if said := look(3, 10, mailbox.Found{Letters: []mailbox.Letter{letter("m9", "t9", time.Time{}), letter("m4", "t1", time.Time{}), later, same}}); said != 1 {
+			if said := look(4, 10, mailbox.Found{Letters: []mailbox.Letter{letter("m9", "t9", time.Time{}), letter("m4", "t1", time.Time{}), later, same}}); said != 1 {
 				t.Errorf("日期认不出的照说：%d 次", said)
 			}
-			if said := look(3, 15, mailbox.Found{Withheld: []string{"t9", "t1", "early"}}); said != 0 {
+			if said := look(5, 10, mailbox.Found{Withheld: []string{"t9", "t1", "early"}}); said != 0 {
 				t.Errorf("又不给看了，那几个会话当成新来的说了 %d 次：%q", said, d.messenger.texts())
+			}
+			again := mailbox.Found{Letters: []mailbox.Letter{letter("m11", "t9", at(6, 9, 0)), letter("m10", "t9", at(5, 9, 0))}}
+			if said := look(6, 10, again); said != 1 || d.messenger.last().text != "「房东说到退租的信」来了 1 封新的信。" {
+				t.Errorf("一给看就有新来的，只说新来的那一封：%d 次，%q", said, d.messenger.last().text)
 			}
 		})
 	}
