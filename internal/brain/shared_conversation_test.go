@@ -250,6 +250,9 @@ func (ownerOnlyToolbox) Call(ctx context.Context, call brain.ToolCall) (string, 
 	if call.Name == "list_events" && call.Arguments["mail"] == true { // 平常谁都看得到，这一次带着信的内容
 		brain.NoteOwnerOnly(ctx)
 	}
+	if title, asked := call.Arguments["title"].(string); asked { // 把写进去的再说一遍
+		return "没有叫「" + title + "」的", nil
+	}
 	return "结果：" + call.Name, nil
 }
 
@@ -382,10 +385,10 @@ func TestOwnerOnlyToolsAndNoticesFollowTheSameRule(t *testing.T) {
 	}
 }
 
-// 只给本人的工具交回的结果：本人之后几轮照样看得到；没认出是本人的那句，调用还在、内容换成一句说明。重启以后（从库里读）也一样。
+// 只给本人的工具交回的结果：本人之后几轮照样看得到；没认出是本人的那句，调用还在、内容换成一句说明，之前查的照常看得到。重启以后（从库里读）也一样。
 func TestResultsOfOwnerOnlyToolsAreHiddenFromOthers(t *testing.T) {
 	store := openTestConversations(t)
-	model := braintest.NewModel(t, braintest.Call("list_alerts", nil), braintest.Call("list_events", nil), braintest.Say("看过了。"), braintest.Say("好。"), braintest.Say("好。"))
+	model := braintest.NewModel(t, braintest.Call("list_events", nil), braintest.Call("list_alerts", nil), braintest.Say("看过了。"), braintest.Say("好。"), braintest.Say("好。"))
 	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model, MaxSteps: 4, RepeatLimit: 3, RepeatWindow: 4}, Tools: ownerOnlyToolbox{}, Synthesizer: oneSecondSynth{}, Conversations: brain.NewConversationBook(store, brain.Options{}, quiet),
 		NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(0, 40) }}, brain.Options{})
 	seen := func(i int) string {

@@ -123,7 +123,7 @@ func privacyOf(history []ChatMessage) (found privacy) {
 }
 
 // withoutOwnerOnly 把历史里只能跟本人说的几条换掉（改的是传进来的这一份）：说的话、工具交回的，和看着它写的工具参数（照着信记的一件要办的，
-// 标题就在里面）；改了东西的那几次，交回的会把写进去的再说一遍，也换掉。
+// 标题就在里面）。那几次调用交回的也换掉：常把写进去的再说一遍。
 func withoutOwnerOnly(history []ChatMessage) []ChatMessage {
 	results, written := map[string]bool{}, map[string]bool{} // 按调用的编号：结果只跟本人说的；看着它写的
 	for _, message := range history {
@@ -151,7 +151,7 @@ func withoutOwnerOnly(history []ChatMessage) []ChatMessage {
 			}
 			message.ToolCalls = calls
 			history[i] = message
-		case message.Role == RoleTool && (message.OwnerOnly || message.Changed && written[message.ToolCallID]):
+		case message.Role == RoleTool && (message.OwnerOnly || written[message.ToolCallID]):
 			history[i] = ChatMessage{Role: RoleTool, ToolName: message.ToolName, ToolCallID: message.ToolCallID, Text: ownerOnlyResult}
 		case !message.OwnerOnly:
 		case message.Synthetic:
