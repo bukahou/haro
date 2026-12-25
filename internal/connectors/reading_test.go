@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -98,6 +100,12 @@ func readingService(t *testing.T) (*Service, *fakeService, *mailReader, Connecto
 	preset.URL, preset.FullURL, preset.Issuer = fake.server.URL+"/mcp", fake.server.URL+"/full", fake.server.URL
 	Presets = []Preset{preset}
 	service := openTestService(t, fake, map[string]Credentials{"gmail": {ClientID: "client-1", ClientSecret: "configured"}})
+	return service, fake, reader, attachMail(t, service, fake)
+}
+
+// attachMail 接上谷歌邮箱（主人在对方那里点了同意）。
+func attachMail(t *testing.T, service *Service, fake *fakeService) Connector {
+	t.Helper()
 	connector, authorizeURL, err := service.Add(t.Context(), caller, AddInput{Preset: "gmail", Client: ClientApp})
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +115,7 @@ func readingService(t *testing.T) (*Service, *fakeService, *mailReader, Connecto
 	if outcome := service.FinishAuthorization(t.Context(), url.Values{"code": {"code-1"}, "state": {parsed.Query().Get("state")}}); outcome.Result != ResultConnected {
 		t.Fatalf("%+v", outcome)
 	}
-	return service, fake, reader, connector
+	return connector
 }
 
 func searchMail(service *Service, ctx context.Context) (string, error) {
@@ -173,6 +181,71 @@ func TestReadingThatCannotBeDone(t *testing.T) {
 	var expired *ReauthorizeError
 	if _, err := searchMail(service, verified(t.Context())); !errors.As(err, &expired) {
 		t.Errorf("授权没了照旧说要重新接入：%v", err)
+	}
+}
+
+// 全的那个地址不收这份授权（403：这个账号用不了那个服务）：照旧用原来的地址，读信、盯邮箱、新接入都不受影响。每次都去碰一下没有用，过一阵再试。
+func TestReadingWhenTheFullAddressRefuses(t *testing.T) {
+	service, fake, reader, connector := readingService(t)
+	now := time.Now()
+	service.now = func() time.Time { return now }
+	read := func(step, want string) {
+		t.Helper()
+		text, err := searchMail(service, verified(t.Context()))
+		if calls := reader.taken(); err != nil || calls != want {
+			t.Errorf("%s：%q %v，问了 %q，应是 %q", step, text, err, calls, want)
+		}
+	}
+	fake.set(func() { fake.fullRefuses = http.StatusForbidden })
+	read("会话还连着时才不收", "plain")
+	service.live.drop(connector.ID)
+	read("一连就不收", "plain")
+	if _, err := service.ReadUnattended(t.Context(), caller, "gmail", "get_thread", map[string]any{"threadId": "t1"}); err != nil || reader.taken() != "plain" {
+		t.Errorf("盯邮箱：%v", err)
+	}
+	list, err := service.List(t.Context(), caller)
+	if err != nil || list[0].Status != StatusConnected {
+		t.Errorf("连接器照旧是接好的：%+v %v", list, err)
+	}
+	fake.set(func() { fake.fullCalls = 0 })
+	read("刚被拒过", "plain")
+	if fake.fullCalls != 0 {
+		t.Errorf("还在一次次去碰：%d", fake.fullCalls)
+	}
+	fake.set(func() { fake.fullRefuses = 0 })
+	now = now.Add(idleAfter + time.Minute)
+	service.live.closeIdle(now.Add(-idleAfter))
+	read("过一阵好了", "full")
+
+	// 新接入：读工具清单也退回去
+	if err := service.Remove(t.Context(), caller, connector.ID); err != nil {
+		t.Fatal(err)
+	}
+	fake.set(func() { fake.fullRefuses = http.StatusForbidden })
+	attachMail(t, service, fake)
+	read("在全的地址不收时接入的", "plain")
+}
+
+// 别的失败（地址没了、一时出错、换令牌一时没成）不换地址，照旧照实说；好了以后还是先问全的，不会悄悄改成略掉了几封的。
+func TestOnlyARefusalSwitchesTheAddress(t *testing.T) {
+	service, fake, reader, connector := readingService(t)
+	for _, status := range []int{http.StatusNotFound, http.StatusServiceUnavailable} {
+		fake.set(func() { fake.fullRefuses = status })
+		service.live.drop(connector.ID)
+		if text, err := searchMail(service, verified(t.Context())); err == nil || reader.taken() != "" {
+			t.Errorf("%d：%q %v", status, text, err)
+		}
+	}
+	fake.set(func() {
+		fake.fullRefuses, fake.access, fake.tokenStatus = 0, "restarted", http.StatusServiceUnavailable
+	})
+	service.live.drop(connector.ID)
+	if text, err := searchMail(service, verified(t.Context())); err == nil {
+		t.Errorf("换令牌一时没成：%q", text)
+	}
+	fake.set(func() { fake.tokenStatus = 0 })
+	if text, err := searchMail(service, verified(t.Context())); err != nil || reader.taken() != "full" {
+		t.Errorf("好了以后：%q %v", text, err)
 	}
 }
 

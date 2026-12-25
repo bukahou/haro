@@ -69,6 +69,7 @@ type fakeService struct {
 	full          *mcp.Server // 内容给得全的那个地址（/full，见 Preset.FullURL）上的工具；nil = 和 tools 一样
 	fullCalls     int         // 那个地址收到几个请求
 	fullBreaks    bool        // 那个地址收到请求就断线
+	fullRefuses   int         // 不是 0 时那个地址一律回它（令牌是对的）
 	secretsSeen   []string    // 换令牌时带的客户端密钥
 }
 
@@ -105,10 +106,14 @@ func newFakeService(t *testing.T) *fakeService {
 			return
 		}
 		if r.URL.Path == "/full" {
-			breaks := false
-			f.set(func() { f.fullCalls++; breaks = f.fullBreaks })
+			breaks, refuses := false, 0
+			f.set(func() { f.fullCalls++; breaks, refuses = f.fullBreaks, f.fullRefuses })
 			if breaks {
 				panic(http.ErrAbortHandler)
+			}
+			if refuses != 0 {
+				w.WriteHeader(refuses)
+				return
 			}
 			fullProtocol.ServeHTTP(w, r)
 			return

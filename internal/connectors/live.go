@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -25,6 +26,7 @@ const (
 type liveConnection struct {
 	connection *tools.RemoteConnection
 	lastUsed   time.Time
+	refused    bool // 这个地址不让用（errNotPermitted）：先用原来的，到闲置断开的时候再试
 }
 
 // liveKey 是哪个连接器、连到它的哪个地址（见 Preset.FullURL）。
@@ -40,12 +42,36 @@ func newLivePool() *livePool {
 	return &livePool{byKey: map[liveKey]*liveConnection{}, tokens: map[string]*tokenKeeper{}}
 }
 
-// connectionFor 是到这个连接器平常用的地址的连接（还没有就建，不马上连）。
-func (s *Service) connectionFor(connector Connector) *tools.RemoteConnection {
-	return s.connectionTo(connector, connector.address())
+// connect 连上这个连接器：先连内容给得全的那个地址（Connector.address），它不让用时连原来的。
+// 别的失败（授权过期、换令牌没成、一时连不上）两个地址都一样，不换。返回连着的是哪个地址。
+func (s *Service) connect(ctx context.Context, connector Connector) (server *tools.MCPServer, address string, err error) {
+	if address = connector.address(); address != connector.URL && !s.refusedBefore(connector, address) {
+		if server, err = s.connectionTo(connector, address).Connected(ctx); !errors.Is(err, errNotPermitted) {
+			return server, address, err
+		}
+		s.noteRefused(connector, address, err)
+	}
+	server, err = s.connectionTo(connector, connector.URL).Connected(ctx)
+	return server, connector.URL, err
 }
 
-// connectionTo 同 connectionFor，指定连到哪个地址。
+func (s *Service) refusedBefore(connector Connector, address string) bool {
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
+	live := s.live.byKey[liveKey{connector: connector.ID, address: address}]
+	return live != nil && live.refused
+}
+
+func (s *Service) noteRefused(connector Connector, address string, err error) {
+	s.logger.Warn("内容给得全的那个地址不让用：先用原来的", "connector", connector.ID, "service", connector.Title(), "err", err)
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
+	if live := s.live.byKey[liveKey{connector: connector.ID, address: address}]; live != nil {
+		live.refused = true
+	}
+}
+
+// connectionTo 是到这个连接器的这个地址的连接（还没有就建，不马上连）。
 func (s *Service) connectionTo(connector Connector, address string) *tools.RemoteConnection {
 	key := liveKey{connector: connector.ID, address: address}
 	s.live.mu.Lock()
@@ -158,7 +184,7 @@ func (s *Service) refreshTools(ctx context.Context, connector Connector) error {
 	s.live.drop(connector.ID)
 	connectCtx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
-	server, err := s.connectionFor(connector).Connected(connectCtx)
+	server, _, err := s.connect(connectCtx, connector)
 	if err != nil {
 		if current, readErr := s.store.connector(ctx, "", connector.ID); readErr == nil && current.Status != StatusExpired {
 			_ = s.store.setStatus(ctx, connector.ID, StatusUnreachable, s.now())

@@ -223,7 +223,11 @@ func (s *Service) perform(ctx context.Context, person string, entry offeredTool,
 	if connector.Status == StatusExpired {
 		return "", &ReauthorizeError{Service: connector.Title()}
 	}
-	if err := s.sameTool(ctx, s.connectionFor(connector), connector, entry); err != nil {
+	server, address, err := s.connect(ctx, connector)
+	if err == nil {
+		err = s.sameTool(ctx, server, connector, entry)
+	}
+	if err != nil {
 		return "", s.callFailure(ctx, connector, err)
 	}
 	if len(hosts) > 0 {
@@ -234,7 +238,7 @@ func (s *Service) perform(ctx context.Context, person string, entry offeredTool,
 	if err := s.store.used(ctx, connector.ID, entry.tool.Name, s.now()); err != nil {
 		s.logger.Warn("没记下上次用连接器的时间", "connector", connector.ID, "err", err)
 	}
-	text, err := s.callTool(ctx, connector, entry, arguments)
+	text, err := s.callTool(ctx, connector, address, entry, arguments)
 	if err != nil {
 		return "", s.callFailure(ctx, connector, err)
 	}
@@ -246,22 +250,29 @@ func (s *Service) perform(ctx context.Context, person string, entry offeredTool,
 	return text, nil
 }
 
-// callTool 调这个工具。对方要主人本人当场确认才做的（tools.ErrNeedsConsent），不替他答：只读的、服务另有一个不用确认的地址时改问那个
-// （内容会少，少了几个对方写明），别的照实说没做。
-func (s *Service) callTool(ctx context.Context, connector Connector, entry offeredTool, arguments map[string]any) (string, error) {
+// callTool 在 address（见 connect）调这个工具。对方要主人本人当场确认才做的（tools.ErrNeedsConsent），不替他答：只读的、服务另有一个不用确认的
+// 地址时改问那个（内容会少，少了几个对方写明），别的照实说没做。连着的时候才说不让用的（errNotPermitted）也改问那个：两种都是什么都没做。
+func (s *Service) callTool(ctx context.Context, connector Connector, address string, entry offeredTool, arguments map[string]any) (string, error) {
 	readOnly := !entry.spec.RequiresConfirmation
-	text, err := s.connectionFor(connector).Call(ctx, entry.tool.Name, arguments, readOnly, nil)
-	if !errors.Is(err, tools.ErrNeedsConsent) || !readOnly || connector.address() == connector.URL {
+	text, err := s.connectionTo(connector, address).Call(ctx, entry.tool.Name, arguments, readOnly, nil)
+	switch {
+	case !readOnly || address == connector.URL:
+		return text, err
+	case errors.Is(err, tools.ErrNeedsConsent):
+		s.logger.Info("服务要主人本人确认才给看：没有替他答，改用不用确认的地址", "connector", connector.ID, "tool", entry.tool.Name)
+	case errors.Is(err, errNotPermitted):
+		s.noteRefused(connector, address, err)
+	default:
 		return text, err
 	}
-	s.logger.Info("服务要主人本人确认才给看：没有替他答，改用不用确认的地址", "connector", connector.ID, "tool", entry.tool.Name)
+	refusal := err
 	plain := s.connectionTo(connector, connector.URL)
 	server, err := plain.Connected(ctx)
 	if err != nil {
 		return "", err
 	}
 	if tool := server.Tool(entry.tool.Name); tool == nil || !tools.MarkedReadOnly(tool.Annotations) { // 那边的这个工具会动东西、没有了：不调
-		return "", tools.ErrNeedsConsent
+		return "", refusal
 	}
 	return plain.Call(ctx, entry.tool.Name, arguments, true, nil)
 }
@@ -406,11 +417,7 @@ func addressParts(address *url.URL) []string {
 
 // sameTool 核对服务现在的这个工具和给主人、模型看过的是不是同一个：接入之后服务可能改了它（只读的变成会改东西的、参数改了名）。
 // 变了就不执行，更新存着的清单，请模型按新的说明重来（要确认的重新问主人）。
-func (s *Service) sameTool(ctx context.Context, connection *tools.RemoteConnection, connector Connector, entry offeredTool) error {
-	server, err := connection.Connected(ctx)
-	if err != nil {
-		return err
-	}
+func (s *Service) sameTool(ctx context.Context, server *tools.MCPServer, connector Connector, entry offeredTool) error {
 	current := server.Tool(entry.tool.Name)
 	if current != nil && (Tool{ReadOnly: tools.MarkedReadOnly(current.Annotations)}).NeedsConfirmation() == entry.spec.RequiresConfirmation {
 		if parameters, err := json.Marshal(current.InputSchema); err == nil && sameJSON(parameters, entry.tool.Parameters) {
