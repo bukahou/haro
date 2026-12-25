@@ -54,6 +54,7 @@ type OutreachMessage struct {
 	// FromOutside：见 AnnouncementLine；OwnerOnly：见 Announcement
 	FromOutside bool
 	OwnerOnly   bool
+	NoContent   bool // 见 Announcement.NoContent
 }
 
 // PutOutreach 把一条「找你」放进这个人的主对话；有一轮正在答就等它答完，排在后面（不插在中间：正在答的那一轮不受影响，模型看到的历史只在
@@ -61,7 +62,7 @@ type OutreachMessage struct {
 func (b *ConversationBook) PutOutreach(ctx context.Context, person string, message OutreachMessage) error {
 	conversation := b.enter(person, VoiceThread)
 	defer b.leave(conversation)
-	turn := outreachTurn(message.Outreach, EndingCompleted, message.FromOutside, message.Note, ChatMessage{Role: RoleAssistant, Text: stripEmotionTags(message.Text), OwnerOnly: message.OwnerOnly})
+	turn := outreachTurn(message.Outreach, EndingCompleted, message.FromOutside, message.Note, ChatMessage{Role: RoleAssistant, Text: stripEmotionTags(message.Text), OwnerOnly: message.OwnerOnly, OwnerOnlyEnds: message.NoContent})
 	for {
 		_, placed, err := conversation.placeOutreach(turn, true)
 		if placed {
@@ -92,7 +93,7 @@ func outreachTurn(outreach Outreach, ending TurnEnding, fromOutside bool, note s
 	if fromOutside {
 		turn.OutsideSeen = OutsideWasSeen
 	}
-	turn.Messages[0].OwnerOnly = said.OwnerOnly
+	turn.Messages[0].OwnerOnly, turn.Messages[0].OwnerOnlyEnds = said.OwnerOnly, said.OwnerOnlyEnds
 	return turn
 }
 
@@ -104,23 +105,57 @@ const (
 	ownerOnlyResult = "（查到的只给主人本人看，这一句没认出是本人：没有给你。有人问起来，请本人来问。）"
 )
 
-// withoutOwnerOnly 把历史里只能跟本人说的几条换掉（改的是传进来的这一份）。
-func withoutOwnerOnly(history []ChatMessage) []ChatMessage {
-	hiding := false // 这一轮里看过只给本人看的：接着查的时候顺口说的也不给
-	for i, message := range history {
-		if message.Role == RoleAssistant && len(message.ToolCalls) > 0 { // 调用和结果要成对，只去掉说的话
-			if hiding && message.Text != "" {
-				history[i] = ChatMessage{Role: RoleAssistant, Text: ownerOnlySaid, ToolCalls: message.ToolCalls}
-			}
-			continue
+// privacy 是带给模型的历史里有没有只跟本人说的。有的话，这一轮说的、写进工具参数的都标上：分不清哪一句说的是它（接着问「他还说什么了」，
+// 不用再读信也答得出来）。
+//
+// 什么时候停：source 是有内容原样在（工具交回的、haro 来说的那一条）。它移出窗口以后，紧跟着的几轮还带着看得到它时说的话，照样标，但是标成
+// OwnerOnlyEnds，不再往后传 —— 不然一轮接一轮，读过一次信就再也恢复不了。
+type privacy struct{ seen, source bool }
+
+func privacyOf(history []ChatMessage) (found privacy) {
+	for _, message := range history {
+		if message.KeptForOwner() && !message.OwnerOnlyEnds {
+			found.seen = true
+			found.source = found.source || message.OwnerOnly && (message.Role == RoleTool || message.Synthetic)
 		}
-		hiding = message.Role == RoleTool && message.OwnerOnly || hiding && !message.ByOwner() && message.Role != RoleAssistant
+	}
+	return found
+}
+
+// withoutOwnerOnly 把历史里只能跟本人说的几条换掉（改的是传进来的这一份）：说的话、工具交回的，和看着它写的工具参数（照着信记的一件要办的，
+// 标题就在里面）；改了东西的那几次，交回的会把写进去的再说一遍，也换掉。
+func withoutOwnerOnly(history []ChatMessage) []ChatMessage {
+	results, written := map[string]bool{}, map[string]bool{} // 按调用的编号：结果只跟本人说的；看着它写的
+	for _, message := range history {
+		if message.Role == RoleTool && message.OwnerOnly {
+			results[message.ToolCallID] = true
+		}
+		for _, call := range message.ToolCalls {
+			written[call.ID] = message.OwnerOnlyCalls
+		}
+	}
+	for i, message := range history {
 		switch {
+		case message.Role == RoleAssistant && len(message.ToolCalls) > 0: // 调用和结果要成对，只换说的话和参数
+			calls := slices.Clone(message.ToolCalls)
+			for at, call := range calls {
+				if results[call.ID] || written[call.ID] {
+					calls[at].Arguments = nil
+				}
+			}
+			if message.OwnerOnlyCalls {
+				message = ChatMessage{Role: RoleAssistant}
+				if history[i].Text != "" {
+					message.Text = ownerOnlySaid
+				}
+			}
+			message.ToolCalls = calls
+			history[i] = message
+		case message.Role == RoleTool && (message.OwnerOnly || message.Changed && written[message.ToolCallID]):
+			history[i] = ChatMessage{Role: RoleTool, ToolName: message.ToolName, ToolCallID: message.ToolCallID, Text: ownerOnlyResult}
 		case !message.OwnerOnly:
 		case message.Synthetic:
 			history[i] = situationMessage(ownerOnlyNote)
-		case message.Role == RoleTool: // 调用和结果要成对，只换内容
-			history[i] = ChatMessage{Role: RoleTool, ToolName: message.ToolName, ToolCallID: message.ToolCallID, Text: ownerOnlyResult}
 		default:
 			history[i] = ChatMessage{Role: message.Role, Text: ownerOnlySaid}
 		}
@@ -150,7 +185,7 @@ func (c *Conversation) noteOutreachCut(seq int, note string) bool {
 			if turns[i].Seq != seq || len(turns[i].Messages) == 0 || !turns[i].Messages[0].Synthetic || turns[i].Messages[0].Text == message.Text {
 				continue
 			}
-			message.OwnerOnly = turns[i].Messages[0].OwnerOnly
+			message.OwnerOnly, message.OwnerOnlyEnds = turns[i].Messages[0].OwnerOnly, turns[i].Messages[0].OwnerOnlyEnds
 			turns[i].Messages[0], turns[i].Ending = message, EndingStopped
 			return true
 		}

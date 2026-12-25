@@ -222,7 +222,8 @@ func (s *Session) respond(ctx context.Context, job *transcriptionJob) (done real
 	if !record.voiceVerified {
 		history = withoutOwnerOnly(history)
 	}
-	if len(input.Images) > 0 { // 图片里的字可能是别人写的（截图、海报）
+	record.private = privacyOf(history) // 换掉以后再看：没认出是本人的那句看不到，答的也不用标
+	if len(input.Images) > 0 {          // 图片里的字可能是别人写的（截图、海报）
 		record.guard.noteOutside()
 	}
 	if len(fresh) > 0 {

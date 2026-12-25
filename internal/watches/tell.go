@@ -115,7 +115,7 @@ func (s *Service) tellChange(w Watch, done func(func(*Progress), int64)) {
 	if w.TellNow {
 		asked = outreach.RouteSpeak
 	}
-	s.opts.Reach.Tell(brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: w.Person, Language: w.Language, Outreach: message, OwnerOnly: w.Kind.OwnerOnly(),
+	s.opts.Reach.Tell(brain.Announcement{Reason: realtimeproto.UnpromptedReminder, Person: w.Person, Language: w.Language, Outreach: message, OwnerOnly: w.Kind.OwnerOnly(), NoContent: w.Kind.OwnerOnly(),
 		About: about, Note: about + "：下面这句是 haro 自己说出来的，不是在回答主人。",
 		Latest: func() (brain.AnnouncementLine, error) {
 			latest, unsaid, err := s.latest(w.ID)

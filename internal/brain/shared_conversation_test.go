@@ -3,6 +3,8 @@ package brain_test
 import (
 	"context"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -251,44 +253,132 @@ func (ownerOnlyToolbox) Call(ctx context.Context, call brain.ToolCall) (string, 
 	return "结果：" + call.Name, nil
 }
 
-// 照着只给本人的结果说的话（边查边说的、最后的回答）：本人之后几轮照样看得到，没认出是本人的那句看不到；没用过这种工具的那一轮照常。
-// 不进家里那条对话的摘要；App 里打字的对话只有本人看得到，摘要照写。按意思找也找不到。
-func TestAnswersFromOwnerOnlyResultsAreHiddenFromOthers(t *testing.T) {
-	store := openTestConversations(t)
-	model := braintest.NewModel(t, braintest.Reply{Chunks: []string{"我看看。"}, ToolCalls: []brain.ToolCall{{ID: "1", Name: "list_events", Arguments: map[string]any{"mail": true}}}},
-		braintest.Reply{Chunks: []string{"房东来过信，再看看日程。"}, ToolCalls: []brain.ToolCall{{ID: "2", Name: "list_events", Arguments: map[string]any{}}}}, braintest.Say("房东说下个月涨到九万。"),
-		braintest.Call("list_events", nil), braintest.Say("明天看牙医。"), braintest.Say("好。"), braintest.Say("好。"))
-	k := newTalker(t, brain.Components{Front: brain.Agent{Model: model, MaxSteps: 4, RepeatLimit: 3, RepeatWindow: 4}, Tools: ownerOnlyToolbox{}, Synthesizer: oneSecondSynth{}, Conversations: brain.NewConversationBook(store, brain.Options{}, quiet),
-		NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(0, 40) }}, brain.Options{})
-	seen := func(i int) string {
+// ownerOnlyTalk 是家里那条对话：工具里有只给本人的，seen 是第 i 次请求模型时带的全部字（工具的参数也算）。
+func ownerOnlyTalk(t *testing.T, opts brain.Options, replies ...braintest.Reply) (k *talker, seen func(i int) string, model *braintest.Model, store *conversationstore.SQLiteStore) {
+	t.Helper()
+	store, model = openTestConversations(t), braintest.NewModel(t, replies...)
+	k = newTalker(t, brain.Components{Front: brain.Agent{Model: model, MaxSteps: 4, RepeatLimit: 3, RepeatWindow: 4}, Tools: ownerOnlyToolbox{}, Synthesizer: oneSecondSynth{},
+		Conversations: brain.NewConversationBook(store, opts, quiet), NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(0, 40) }}, opts)
+	return k, func(i int) string {
 		var all strings.Builder
 		for _, message := range model.Requests()[i].Messages {
 			all.WriteString(message.Text + "\n")
+			for _, call := range message.ToolCalls {
+				fmt.Fprintln(&all, call.Name, call.Arguments)
+			}
 		}
 		return all.String()
-	}
+	}, model, store
+}
+
+// calls 是说着 text 去调工具。
+func calls(text, tool string, arguments map[string]any) braintest.Reply {
+	return braintest.Reply{Chunks: []string{text}, ToolCalls: []brain.ToolCall{{ID: "x", Name: tool, Arguments: arguments}}}
+}
+
+var fromMail = map[string]any{"mail": true}
+
+// 看过只给本人的（信），这一轮边查边说的、之后照着历史接着答的、照着它写进工具参数的，没认出是本人的那句都看不到；本人照样看得到，带给模型的一个字不变（缓存接得上）。
+// 分不清哪一句说的是信，所以还带着它的那几轮都算（「明天看牙医」也看不到）。按意思找也找不到。
+func TestAnswersFromOwnerOnlyResultsAreHiddenFromOthers(t *testing.T) {
+	k, seen, model, store := ownerOnlyTalk(t, brain.Options{}, calls("我看看。", "list_events", fromMail), calls("房东来过信，再看看日程。", "list_events", map[string]any{"title": "跟房东谈涨租"}),
+		braintest.Say("房东说下个月涨到九万。"), braintest.Say("他要你一月十五号之前答复。"), calls("", "list_events", nil), braintest.Say("明天看牙医。"), braintest.Say("好。"), braintest.Say("好。"))
 	k.owner("有信吗")
+	k.owner("他还说什么了") // 不用再读信也答得出来
 	k.owner("明天呢")
 	k.owner("接着说")
-	k.owner2(braintest.Utterance{Text: "房东说什么", CheckFailed: true})
-	if own := seen(5); !strings.Contains(own, "涨到九万") || !strings.Contains(own, "房东来过信") {
-		t.Errorf("本人：%s", own)
-	}
-	other := seen(6)
-	for _, private := range []string{"涨到九万", "房东来过信"} {
-		if strings.Contains(other, private) {
-			t.Errorf("没认出是本人的看到了「%s」：%s", private, other)
+	k.owner2(braintest.Utterance{Text: "刚才在聊什么", CheckFailed: true})
+	private := []string{"涨到九万", "房东来过信", "一月十五号", "涨租", "明天看牙医"}
+	own, other := seen(6), seen(7)
+	for _, text := range private {
+		if !strings.Contains(own, text) || strings.Contains(other, text) {
+			t.Errorf("「%s」：本人看得到 %v，没认出是本人的看得到 %v", text, strings.Contains(own, text), strings.Contains(other, text))
 		}
 	}
-	if !strings.Contains(other, "明天看牙医") || !strings.Contains(other, "有信吗") {
-		t.Errorf("别的照常：%s", other)
+	if strings.Contains(other, "按声纹认出") || !strings.Contains(other, "没认出是谁说的") || !strings.Contains(own, "按声纹认出") {
+		t.Errorf("情况说明要和藏起来的对得上：%s", other)
 	}
-	if err := braintest.CheckToolPairs(model.Requests()[6].Messages); err != nil {
+	for _, said := range []string{"有信吗", "他还说什么了", "明天呢", "我看看。", "只跟主人本人说"} {
+		if !strings.Contains(other, said) {
+			t.Errorf("他自己说的、看信之前说的照常：少了「%s」：%s", said, other)
+		}
+	}
+	if err := braintest.CheckToolPairs(model.Requests()[7].Messages); err != nil {
 		t.Error(err)
 	}
-	turns, err := store.TranscriptTurns(t.Context(), "主人", []int64{1, 2})
-	if err != nil || len(turns) != 2 || strings.Contains(turns[0].Answered, "九万") || turns[0].Said != "有信吗" || turns[1].Answered != "明天看牙医。" {
-		t.Errorf("按意思找到的：%+v %v", turns, err)
+	for i := 3; i <= 6; i++ { // 前面带过的，后面一字不差
+		before, after := model.Requests()[i-1].Messages, model.Requests()[i].Messages
+		for at, message := range before {
+			if strings.HasPrefix(message.Text, "<situation>") { // 从这里起是那一轮自己的：情况说明每轮都变
+				break
+			}
+			if at > 0 && !reflect.DeepEqual([]any{message.Role, message.Text, message.ToolCalls}, []any{after[at].Role, after[at].Text, after[at].ToolCalls}) {
+				t.Errorf("第 %d 次请求的第 %d 条变了：%+v → %+v", i, at, message, after[at])
+			}
+		}
+	}
+	turns, err := store.TranscriptTurns(t.Context(), "主人", []int64{1, 2, 3, 5})
+	if err != nil || len(turns) != 4 || turns[0].Said != "有信吗" || turns[0].Answered+turns[1].Answered+turns[2].Answered != "" || turns[3].Answered != "好。" {
+		t.Errorf("按意思找到的（没认出是本人的那句答的照常找得到）：%+v %v", turns, err)
+	}
+}
+
+// 信移出窗口以后恢复正常：紧跟着的几轮照着以前的回答还说得出来，也算；再往后就不算了，不会一直传下去。
+func TestOwnerOnlyEndsWhenTheContentLeaves(t *testing.T) {
+	replies := []braintest.Reply{calls("", "list_events", fromMail), braintest.Say("第1句。")}
+	for i := 2; i <= 9; i++ {
+		replies = append(replies, braintest.Say(fmt.Sprintf("第%d句。", i)))
+	}
+	k, _, _, store := ownerOnlyTalk(t, brain.Options{MaxHistoryTurn: 2}, replies...)
+	for i := range 9 {
+		k.owner(fmt.Sprintf("问%d", i+1))
+	}
+	turns, err := store.TranscriptTurns(t.Context(), "主人", []int64{1, 2, 3, 4, 5, 6, 7, 8, 9})
+	if err != nil || len(turns) != 9 {
+		t.Fatalf("%+v %v", turns, err)
+	}
+	var hidden []int
+	for i, turn := range turns {
+		if turn.Answered == "" {
+			hidden = append(hidden, i+1)
+		}
+	}
+	// 第 1 轮读的；2、3 轮还带着它；4、5 轮还带着看得到它时说的话；第 6 轮起什么都没有了
+	if !slices.Equal(hidden, []int{1, 2, 3, 4, 5}) {
+		t.Errorf("只跟本人说的是第 %v 轮", hidden)
+	}
+}
+
+// 每次都只给本人的工具（集群里的服务说的事、起草邮件）走同一套：它的参数、结果、之后说的话。haro 来说的：里面有内容的，接着问的也算；只说来了几封信的不算。
+func TestOwnerOnlyToolsAndNoticesFollowTheSameRule(t *testing.T) {
+	k, seen, _, _ := ownerOnlyTalk(t, brain.Options{}, calls("", "list_alerts", map[string]any{"body": "数据库挂了的那封"}), braintest.Say("数据库挂了。"), braintest.Say("还没好。"), braintest.Say("好。"))
+	k.owner("怎么回事")
+	k.owner("好了吗")
+	k.owner2(braintest.Utterance{Text: "刚才说什么", CheckFailed: true})
+	if other := seen(3); strings.Contains(other, "数据库") || strings.Contains(other, "还没好") {
+		t.Errorf("没认出是本人的：%s", other)
+	}
+	for name, c := range map[string]struct {
+		empty  bool
+		hidden bool
+	}{"里面有内容": {hidden: true}, "只说来了几封": {empty: true}} {
+		store := openTestConversations(t)
+		book := brain.NewConversationBook(store, brain.Options{}, quiet)
+		if err := book.PutOutreach(t.Context(), "主人", brain.OutreachMessage{Outreach: brain.Outreach{ID: "x-1", Kind: "x"}, Note: "附注", Text: "有件事。", OwnerOnly: true, NoContent: c.empty}); err != nil {
+			t.Fatal(err)
+		}
+		model := braintest.NewModel(t, braintest.Say("接着答的。"), braintest.Say("好。"))
+		k := newTalker(t, brain.Components{Front: brain.Agent{Model: model}, Synthesizer: oneSecondSynth{}, Conversations: book,
+			NewSegmenter: func() brain.TextSegmenter { return speech.NewSentenceSegmenter(0, 40) }}, brain.Options{})
+		k.owner("是什么")
+		k.owner2(braintest.Utterance{Text: "刚才说什么", CheckFailed: true})
+		var all strings.Builder
+		for _, message := range model.Requests()[1].Messages {
+			all.WriteString(message.Text + "\n")
+		}
+		if strings.Contains(all.String(), "有件事。") || strings.Contains(all.String(), "接着答的") == c.hidden {
+			t.Errorf("%s：%s", name, all.String())
+		}
 	}
 }
 

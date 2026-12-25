@@ -69,15 +69,24 @@ func (r Residents) verified(speaker string) bool {
 	return speaker != "" && !r.visitor(speaker) && (!r.separate() || speaker == r.ownerVoice())
 }
 
-// speakerLine 是告诉模型现在谁在说话的那一行；访客、全家共用时没有。
-func (r Residents) speakerLine(person string) string {
+// speakerLine 是告诉模型现在谁在说话的那一行；访客、全家共用时没有。verified 为 false：声纹没算出来，只是接着他的对话（speakerFor），不能说成认出了。
+func (r Residents) speakerLine(person string, verified bool) string {
 	switch {
 	case person == "" || person == SharedPerson || person == VisitorPerson || (r.separate() && person == r.Guest):
 		return ""
+	case !verified:
+		return "这一句没认出是谁说的（声纹没算出来），接的是" + r.ownerLabel(person) + "的对话：不一定是他本人，别叫他的名字。只跟主人本人说的内容没有给你，有人问起来，请本人来问。"
 	case r.separate():
 		return "现在说话的是这台终端的主人（按声纹认出）。"
 	}
 	return "现在说话的是：" + person + "（按声纹认出）。"
+}
+
+func (r Residents) ownerLabel(person string) string {
+	if r.separate() {
+		return "这台终端的主人"
+	}
+	return "「" + person + "」"
 }
 
 // reported 是告诉终端这句是谁说的：分账号时别人的名字换成访客；没认出（空）照旧是空。

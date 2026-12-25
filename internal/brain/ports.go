@@ -332,6 +332,11 @@ type ChatMessage struct {
 	Changed bool `json:"changed,omitempty"`
 	// OwnerOnly：这一条只能跟本人说：没认出是本人的那一轮换成一句不说是什么的（withoutOwnerOnly）。旧版程序不认得，重写历史时会丢掉
 	OwnerOnly bool `json:"owner_only,omitempty"`
+	// OwnerOnlyCalls：assistant，带着工具调用的：看得到只跟本人说的内容时说的话、写的参数，藏法同 OwnerOnly，调用本身留着（和结果要成对）。
+	// 不标成 OwnerOnly：旧版程序藏的时候会把调用一起拿掉
+	OwnerOnlyCalls bool `json:"owner_only_calls,omitempty"`
+	// OwnerOnlyEnds：OwnerOnly、OwnerOnlyCalls 只管这一条，历史里有它，后面说的话不跟着标（见 privacy）
+	OwnerOnlyEnds bool `json:"owner_only_ends,omitempty"`
 	// StandIn：assistant：这段字不是模型说的，是系统补的说明（停下、出错、没说话的一轮）
 	StandIn bool `json:"stand_in,omitempty"`
 	// SystemTail：assistant：Text 末尾有几个字节是系统补的说明（到了输出上限那句），不是模型写的。接着写时从它前面接

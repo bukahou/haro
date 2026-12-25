@@ -168,7 +168,7 @@ const conversationUnreadableNote = "存对话的地方这一轮读不出来：�
 func (s *Session) briefing(conversation *Conversation, record *turnRecord) string {
 	person := conversation.Person()
 	var lines []string
-	if line := s.parts.Residents.speakerLine(person); line != "" {
+	if line := s.parts.Residents.speakerLine(person, record.voiceVerified); line != "" {
 		lines = append(lines, line)
 	}
 	if last := conversation.lastTurnAt(); !last.IsZero() && record.revision == nil { // 换回答时最近一轮就是它自己，另有附注写明； 历史不按轮数截、会跨好几天：一眼看出是接着聊还是隔了很久

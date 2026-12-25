@@ -124,7 +124,7 @@ func forgetTurns(ctx context.Context, agent Agent, summary string, words []Conve
 }
 
 // ownerOnlyLeftOut 写在家里那条对话的摘要的材料里，代替只能跟本人说的话。
-const ownerOnlyLeftOut = "（说的是只跟主人本人说的内容，例如信里写了什么：这里不写，摘要里也不要提）"
+const ownerOnlyLeftOut = "（这一句可能带着只跟主人本人说的内容，例如信里写了什么：这里不写，摘要里也不要提）"
 
 // turnsText 是几轮里主人和助手说的话（不带工具往来），每轮带上时间：交给写摘要、改摘要的代理。家里那条对话（VoiceThread）的摘要，没认出是本人的那几轮
 // 也带着：只能跟本人说的不写进去；App 里打字的那些只有本人看得到，照写。
@@ -136,7 +136,7 @@ func turnsText(turns []ConversationTurn, thread string) string {
 			switch {
 			case message.ByOwner():
 				text.WriteString(summaryOwnerLabel + message.OwnerWords() + "\n")
-			case message.Role == RoleAssistant && message.OwnerOnly && thread == VoiceThread:
+			case message.Role == RoleAssistant && message.Text != "" && message.KeptForOwner() && thread == VoiceThread:
 				text.WriteString(summaryAssistantLabel + ownerOnlyLeftOut + "\n")
 			case message.Role == RoleAssistant && message.Text != "":
 				text.WriteString(summaryAssistantLabel + message.Text + "\n")

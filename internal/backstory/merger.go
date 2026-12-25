@@ -115,7 +115,7 @@ func describe(kept, current []Entry, turns []conversationstore.FoundTurn) string
 			switch {
 			case message.ByOwner():
 				text.WriteString("主人：" + shortened(message.OwnerWords()) + "\n")
-			case message.OwnerOnly: // 只能跟本人说的（信里写了什么）：背景每一轮都带着，没认出是本人的那几轮也带
+			case message.KeptForOwner(): // 只能跟本人说的（信里写了什么）：背景每一轮都带着，没认出是本人的那几轮也带
 			case message.Role == brain.RoleAssistant && message.Text != "":
 				text.WriteString("haro：" + shortened(message.Text) + "\n")
 			}
