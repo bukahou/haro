@@ -262,8 +262,9 @@ type restoreReminderInput struct {
 type reminderJSON struct {
 	ID          int64  `json:"id"`
 	Text        string `json:"text"`
-	NextAt      string `json:"next_at,omitempty"`    // 下一次到点；不会再到点时不写
-	InSeconds   *int64 `json:"in_seconds,omitempty"` // 离下一次到点还有多少秒（在用的才有）
+	NextAt      string `json:"next_at,omitempty"`      // 下一次到点；不会再到点时不写
+	NextWeekday string `json:"next_weekday,omitempty"` // 那天是星期几：离得远的日子模型自己推会错
+	InSeconds   *int64 `json:"in_seconds,omitempty"`   // 离下一次到点还有多少秒（在用的才有）
 	RRule       string `json:"rrule,omitempty"`
 	Important   bool   `json:"important,omitempty"`
 	EventID     string `json:"event_id,omitempty"` // 是一条日程带的提醒时：那条日程的编号
@@ -293,7 +294,8 @@ func reminderView(ctx context.Context, reminder reminders.Reminder, desk Reminde
 		view.EventID = reminder.EventID
 	}
 	if !reminder.NextAt.IsZero() {
-		view.NextAt = reminder.NextAt.In(location).Format(time.RFC3339)
+		next := reminder.NextAt.In(location)
+		view.NextAt, view.NextWeekday = next.Format(time.RFC3339), brain.WeekdayName(next)
 		if reminder.Active() {
 			in := int64(reminder.NextAt.Sub(desk.Now()).Seconds())
 			view.InSeconds = &in

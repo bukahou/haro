@@ -140,7 +140,7 @@ func TestAddCalendarEventAlerts(t *testing.T) {
 		"全天的":    {map[string]any{"title": "交房租", "date": "2026-12-03"}, []int{240}, []string{"2026-12-02T20:00:00+09:00"}},
 	} {
 		out, err := callJSONWith[calendarEventOutput](t, brain.WithLanguage(ownerTurn(), "ja"), box, AddCalendarEventTool, c.arguments)
-		if err != nil || !slices.Equal(out.Event.AlertMinutes, c.minutes) || !slices.Equal(out.NextAlerts, c.next) {
+		if err != nil || !slices.Equal(out.Event.AlertMinutes, c.minutes) || !slices.Equal(alertTimes(out.NextAlerts), c.next) {
 			t.Errorf("%s：%+v %v", name, out, err)
 		}
 	}
@@ -179,7 +179,7 @@ func TestUpdateCalendarEvent(t *testing.T) {
 	add(map[string]any{"title": "接孩子", "start": "2026-12-04T17:30:00+09:00"})
 	moved, err := update(map[string]any{"id": dentist.ID, "start": "2026-12-04T17:00:00+09:00", "location": ""})
 	if err != nil || moved.Event.ID != dentist.ID || moved.Event.End != "2026-12-04T18:00:00+09:00" || moved.Event.Location != "" || moved.Event.Notes != "空腹" ||
-		!slices.Equal(moved.NextAlerts, []string{"2026-12-04T16:00:00+09:00"}) {
+		!slices.Equal(moved.NextAlerts, []alertJSON{{At: "2026-12-04T16:00:00+09:00", Weekday: "星期五"}}) {
 		t.Errorf("挪到 4 号五点、去掉地点：%+v %v", moved, err)
 	}
 	if len(moved.Conflicts) != 1 || moved.Conflicts[0].Title != "接孩子" || moved.Conflicts[0].Start != "2026-12-04T17:30:00+09:00" {
@@ -275,7 +275,7 @@ func TestDenseReminderLeavesRoomForOthers(t *testing.T) {
 	if err != nil || len([]rune(text)) > 20000 {
 		t.Fatalf("%d 字，%v", len([]rune(text)), err)
 	}
-	if !strings.Contains(text, "看牙医") || !strings.Contains(text, "「喝水」只列到 2026-12-03 19:00") {
+	if !strings.Contains(text, "看牙医") || !strings.Contains(text, "「喝水」只列到 2026-12-03 09:00") {
 		t.Errorf("看得到看牙医、说清喝水只列到哪天：%s", text[len(text)-900:])
 	}
 	day, err := callJSONWith[listCalendarOutput](t, ownerTurn(), box, ListCalendarTool, map[string]any{"from": "2026-12-28T00:00:00+09:00", "to": "2026-12-29T00:00:00+09:00"})
@@ -323,5 +323,41 @@ func TestOneOccurrence(t *testing.T) {
 		if gone := err != nil && strings.Contains(err.Error(), "那一次没有了"); gone != (c.want == "") || c.want != "" && !strings.Contains(out, c.want) {
 			t.Errorf("%s：%s %v", name, out, err)
 		}
+	}
+}
+
+func alertTimes(alerts []alertJSON) (times []string) {
+	for _, alert := range alerts {
+		times = append(times, alert.At)
+	}
+	return times
+}
+
+// 交回的日期旁边写着星期几：记的、查的、连着好几天的、撞上的都有；按当地时间算是哪天。
+func TestCalendarDatesCarryTheWeekday(t *testing.T) {
+	box := newCalendarBoxAt(t, time.Date(2026, 12, 25, 10, 0, 0, 0, jstZone))
+	add := func(arguments map[string]any) calendarEventOutput {
+		t.Helper()
+		out, err := callJSONWith[calendarEventOutput](t, ownerTurn(), box, AddCalendarEventTool, arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	trip := add(map[string]any{"title": "旅行", "date": "2027-01-15", "end_date": "2027-01-17"}).Event
+	if trip.Weekday != "星期五" || trip.EndWeekday != "星期日" {
+		t.Errorf("连着好几天的：%+v", trip)
+	}
+	early := add(map[string]any{"title": "接机", "start": "2027-01-18T16:00:00Z", "end": "2027-01-18T17:00:00Z"}).Event // 当地是 19 日凌晨一点
+	if early.Weekday != "星期二" || early.EndWeekday != "" {
+		t.Errorf("按当地时间，同一天结束的不重复写：%+v", early)
+	}
+	clash := add(map[string]any{"title": "开会", "start": "2027-01-19T01:30:00+09:00", "end": "2027-01-19T02:30:00+09:00"})
+	if len(clash.Conflicts) != 1 || clash.Conflicts[0].Weekday != "星期二" {
+		t.Errorf("撞上的：%+v", clash.Conflicts)
+	}
+	listed, err := callJSONWith[listCalendarOutput](t, ownerTurn(), box, ListCalendarTool, map[string]any{"from": "2027-01-15T00:00:00+09:00", "to": "2027-01-20T00:00:00+09:00"})
+	if err != nil || len(listed.Entries) != 3 || listed.Entries[0].Weekday != "星期五" || listed.Entries[0].EndWeekday != "星期日" || listed.Entries[1].Weekday != "星期二" {
+		t.Errorf("查的：%+v %v", listed, err)
 	}
 }
