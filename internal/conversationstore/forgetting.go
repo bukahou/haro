@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/retention"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
@@ -85,6 +86,32 @@ func (s *SQLiteStore) Unremembered(ctx context.Context, person, thread string) (
 		marked[at] = true
 	}
 	return marked, rows.Err()
+}
+
+// MayBeSummarized 实现 brain.UnrememberedTurns：说过别记、还没确认摘要里没有了的几轮，连同原话，早的在前。正在答的那一轮还没有记录，不在里面。
+func (s *SQLiteStore) MayBeSummarized(ctx context.Context, person, thread string) ([]brain.ConversationTurn, error) {
+	found, err := s.foundTurns(ctx, foundTurnsQuery+` WHERE t.person = ? AND t.thread = ? AND EXISTS (SELECT 1 FROM unremembered_turns u
+		WHERE u.person = t.person AND u.thread = t.thread AND u.at = t.at AND u.left_summary = 0) ORDER BY t.seq`, person, thread)
+	if err != nil {
+		return nil, err
+	}
+	turns := make([]brain.ConversationTurn, 0, len(found))
+	for _, turn := range found {
+		turns = append(turns, brain.ConversationTurn{Seq: int(turn.Seq), At: turn.At, Messages: turn.Messages, OutsideSeen: turn.OutsideSeen})
+	}
+	return turns, nil
+}
+
+// LeftSummary 实现 brain.UnrememberedTurns：这条对话里这几个时间说的那几轮，摘要里已经没有了。
+func (s *SQLiteStore) LeftSummary(ctx context.Context, person, thread string, at []time.Time) error {
+	list, err := json.Marshal(unixSeconds(at))
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE unremembered_turns SET left_summary = 1 WHERE person = ? AND thread = ? AND at IN (SELECT value FROM json_each(?))`, person, thread, string(list)); err != nil {
+		return fmt.Errorf("记下摘要里没有了的几轮: %w", err)
+	}
+	return nil
 }
 
 // ForgetTurns 记下这条对话里这几个时间说的那几轮别记：不再并进背景记录、不按意思找，按它们算的向量删掉；从它们来的背景（主人没改过的）去掉（能找回）。

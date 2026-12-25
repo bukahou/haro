@@ -350,6 +350,8 @@ type marks struct {
 	err     error
 	reads   int
 	reading func(read int)
+	said    []ConversationTurn // 说过别记的几轮的原话（MayBeSummarized）
+	left    map[int64]bool     // 记下摘要里没有了的（LeftSummary）
 }
 
 func (m *marks) Unremembered(context.Context, string, string) (map[int64]bool, error) {
@@ -360,6 +362,24 @@ func (m *marks) Unremembered(context.Context, string, string) (map[int64]bool, e
 		m.reading(m.reads)
 	}
 	return maps.Clone(m.at), m.err
+}
+
+func (m *marks) MayBeSummarized(context.Context, string, string) ([]ConversationTurn, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(m.said), func(turn ConversationTurn) bool { return m.left[turn.At.Unix()] }), m.err
+}
+
+func (m *marks) LeftSummary(_ context.Context, _, _ string, at []time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.left == nil {
+		m.left = map[int64]bool{}
+	}
+	for _, moment := range at {
+		m.left[moment.Unix()] = true
+	}
+	return nil
 }
 
 // 主人说过别记的几轮：压之前照常带给模型，压摘要时跳过，之后不再带着；都是别记的不用问模型；读不出来的先不压；写的这一会儿又说了别记的，那份不要。

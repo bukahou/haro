@@ -341,8 +341,16 @@ func TestSkipTurns(t *testing.T) {
 	now := at[2].Add(time.Minute)
 	d.remember(memory.Input{Content: "这一句记的", SaidIn: brain.VoiceThread, SaidAt: now})
 	d.background(conversationstore.BackstoryItem{ID: "b1", Text: "第三轮的背景", Sources: []conversationstore.TurnKey{{Seq: 3}}}, conversationstore.BackstoryItem{ID: "b2", Text: "第一轮的背景", Sources: []conversationstore.TurnKey{{Seq: 1}}})
+	var dropped []string
+	d.DropFromSummary = func(person, thread string) { // 这时已经标下了
+		marks, err := d.SkippedTurns(ctx, person, thread)
+		dropped = append(dropped, fmt.Sprintf("%s %q %d %v", person, thread, len(marks), err))
+	}
 	skipped, err := d.SkipRecent(ctx, owner, brain.VoiceThread, 2, now)
 	d.must(err)
+	if want := []string{fmt.Sprintf("%s %q 3 <nil>", owner, brain.VoiceThread)}; !slices.Equal(dropped, want) {
+		t.Errorf("标下以后请它从旧摘要里去掉：%q", dropped)
+	}
 	texts := textsOf(skipped.Removed)
 	slices.Sort(texts)
 	if !slices.Equal(skipped.Seqs, []int64{2, 3}) || !slices.Equal(texts, []string{"第2轮记的", "第3轮记的", "第三轮的背景", "这一句记的"}) {

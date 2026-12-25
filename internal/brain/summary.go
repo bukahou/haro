@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -48,10 +49,13 @@ func (b *ConversationBook) SummarizeTypedWith(agent Agent) {
 // UnrememberedTurns 说得出一条对话里主人说过别记的是哪几轮：按说话的时间（Unix 秒；conversationstore.SQLiteStore 实现）。
 type UnrememberedTurns interface {
 	Unremembered(ctx context.Context, person, thread string) (map[int64]bool, error)
+	// MayBeSummarized 是说过别记、这条对话的摘要里可能还有的几轮（原话都在，早的在前）；LeftSummary 记下这几轮（按说话的时间）摘要里已经没有了
+	MayBeSummarized(ctx context.Context, person, thread string) ([]ConversationTurn, error)
+	LeftSummary(ctx context.Context, person, thread string, at []time.Time) error
 }
 
 // SkipUnremembered 让压摘要时跳过主人说过别记的几轮（语音那条对话一直接着，压进去等于一直记得）。组装时、开始接待之前调用一次。
-// 还没压缩的时候它们照常带给模型，接着聊得上。
+// 还没压缩的时候它们照常带给模型，接着聊得上。早就压进去了的见 summary_forget.go。
 func (b *ConversationBook) SkipUnremembered(turns UnrememberedTurns) { b.unremembered = turns }
 
 // remembered 是 turns 里能压进摘要的，去掉主人说过别记的。
@@ -66,24 +70,23 @@ func (b *ConversationBook) remembered(ctx context.Context, c *Conversation, turn
 	return slices.DeleteFunc(slices.Clone(turns), func(turn ConversationTurn) bool { return !turn.At.IsZero() && marked[turn.At.Unix()] }), nil
 }
 
-// summarizeRemembered 把 turns 里能记的压进 previous。写的这一会儿主人又说了别记的，那份不要，重新写；都是别记的，摘要不变。
-func (b *ConversationBook) summarizeRemembered(ctx context.Context, c *Conversation, agent Agent, previous string, turns []ConversationTurn) (string, error) {
+// summarizeRemembered 把 turns 里能记的压进 previous，skipped 是跳过了的几轮说话的时间。写的这一会儿主人又说了别记的，那份不要，重新写；都是别记的，摘要不变。
+func (b *ConversationBook) summarizeRemembered(ctx context.Context, c *Conversation, agent Agent, previous string, turns []ConversationTurn) (summary string, skipped []time.Time, err error) {
 	kept, err := b.remembered(ctx, c, turns)
 	for err == nil && len(kept) > 0 {
-		var summary string
 		if summary, err = summarizeTurns(ctx, b.logger, agent, previous, kept, c.summaryLimit()); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		var still []ConversationTurn
 		if still, err = b.remembered(ctx, c, kept); err == nil && len(still) == len(kept) {
 			if summary == "" {
-				return "", errEmptySummary
+				return "", nil, errEmptySummary
 			}
-			return summary, nil
+			return summary, skippedIn(turns, kept), nil
 		}
 		kept = still
 	}
-	return previous, err
+	return previous, skippedIn(turns, kept), err
 }
 
 var errEmptySummary = errors.New("摘要是空的")
@@ -104,19 +107,25 @@ func (b *ConversationBook) summarizer() *Agent {
 	return b.summaryAgent
 }
 
-// maybeSummarize 在掉出窗口的对话攒够一批、且这份对话没有正在压缩时，在后台压一次（不写盘的对话不压）。
+// maybeSummarize 在掉出窗口的对话攒够一批、且这份对话没有正在压缩时，在后台压一次（不写盘的对话不压）；旧摘要里可能有说过别记的，一起去掉
+// （没攒够一批也做，见 summary_forget.go）。
 func (b *ConversationBook) maybeSummarize(c *Conversation) {
 	agent := b.summarizerOf(c)
 	if agent == nil || c.detached {
 		return
 	}
 	c.mu.Lock()
-	if c.summarizing || len(c.unsummarized) == 0 || (len(c.unsummarized) < summaryBatch && !c.compacted) {
+	forgetting, enough := c.forgetDueLocked(time.Now()), len(c.unsummarized) >= summaryBatch || len(c.unsummarized) > 0 && c.compacted
+	if c.summarizing || !enough && !forgetting {
 		c.mu.Unlock()
 		return
 	}
-	c.summarizing, c.compacted = true, false
-	previous, batch := c.summary, append([]ConversationTurn(nil), c.unsummarized...)
+	c.summarizing, c.forgetSettled = true, true // 写的这一会儿又说了别记的，会改回来
+	previous := c.summary
+	var batch []ConversationTurn
+	if enough {
+		c.compacted, batch = false, slices.Clone(c.unsummarized)
+	}
 	c.mu.Unlock()
 
 	b.mu.Lock() // 和 Close 排开：它开始等之后不再有新的
@@ -137,25 +146,81 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 			ctx, cancel = context.WithTimeout(b.lifetime, agent.Timeout)
 		}
 		defer cancel()
-		summary, err := b.summarizeRemembered(WithBillingPerson(ctx, c.person), c, *agent, previous, batch) // 花费算这条对话的人
+		ctx = WithBillingPerson(ctx, c.person) // 花费算这条对话的人
+		summary, left := previous, []time.Time(nil)
+		if forgetting {
+			var err error
+			if summary, left, err = b.withoutForgotten(ctx, c, previous); err != nil {
+				b.logger.Log(b.lifetime, UpkeepLogLevel(err), "说过别记的还没能从对话摘要里去掉（过一阵再试）", "person", c.person, "err", err)
+				b.forgetLater(c)
+			}
+		}
+		forgot := summary != previous
+		var err error
+		if len(batch) > 0 {
+			var added string
+			var skipped []time.Time
+			if added, skipped, err = b.summarizeRemembered(ctx, c, *agent, summary, batch); err == nil {
+				summary, left = added, append(left, skipped...)
+			}
+		}
 		c.mu.Lock()
 		c.summarizing = false
-		if err != nil {
+		c.summary = summary
+		switch {
+		case err != nil:
 			c.summaryFailed++
-		} else {
-			c.summary, c.summaryFailed = summary, 0
+		case len(batch) > 0:
+			c.summaryFailed = 0
 			// 按编号去掉压进去的：压缩期间又掉出来的留到下一批；攒得太多时最早的几轮已经被丢掉（trimLocked），按位置去会去错
 			last := batch[len(batch)-1].Seq
 			c.unsummarized = slices.DeleteFunc(c.unsummarized, func(turn ConversationTurn) bool { return turn.Seq <= last })
 		}
+		again := len(batch) == 0 || !c.forgetSettled && c.forgetAt.IsZero() // 只看有没有说过别记的那会儿攒够了一批；写的这一会儿又说了别记的
 		c.mu.Unlock()
 		if err != nil {
 			b.logger.Log(b.lifetime, UpkeepLogLevel(err), "对话摘要没写成（下次再试；这几轮先照常带着）", "person", c.person, "err", err)
-			return
 		}
-		b.logger.Info("对话摘要已更新", "person", c.person, "turns", len(batch), "chars", utf8.RuneCountInString(summary))
-		b.save(c)
+		if err == nil && len(batch) > 0 || forgot {
+			b.logger.Info("对话摘要已更新", "person", c.person, "turns", len(batch), "forgot", forgot, "chars", utf8.RuneCountInString(summary))
+			b.save(c)
+		}
+		b.recordLeft(ctx, c, left)
+		if again {
+			b.maybeSummarize(c)
+		}
 	}()
+}
+
+// forgetLater：旧摘要里说过别记的没去成，隔一阵再试；这一会儿又说了别记的（要马上再来）不改。
+func (b *ConversationBook) forgetLater(c *Conversation) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.forgetSettled {
+		c.forgetSettled, c.forgetAt = false, time.Now().Add(min(forgetAgain<<min(c.forgetFailed, 5), forgetAgainAtMost))
+		c.forgetFailed++
+	}
+}
+
+// recordLeft 记下这几轮摘要里已经没有了；摘要没存进库的不记（重启以后还是旧的那份），下次再看。
+func (b *ConversationBook) recordLeft(ctx context.Context, c *Conversation, left []time.Time) {
+	if len(left) == 0 || b.unremembered == nil {
+		return
+	}
+	var err error
+	if c.saveFailed.Load() {
+		err = errors.New("摘要还没存进库")
+	} else {
+		err = b.unremembered.LeftSummary(context.WithoutCancel(ctx), c.person, c.thread, left)
+	}
+	if err != nil {
+		b.logger.Warn("说过别记的几轮已经不在对话摘要里，没记下（过一阵再看一遍）", "person", c.person, "err", err)
+		b.forgetLater(c)
+		return
+	}
+	c.mu.Lock()
+	c.forgetFailed = 0
+	c.mu.Unlock()
 }
 
 // summarizeTurns 把旧摘要和掉出窗口的几轮交给代理「摘要」压成新摘要（只看用户与助手的话，不看工具往来；每轮带上时间）。
@@ -165,24 +230,12 @@ func summarizeTurns(ctx context.Context, logger *slog.Logger, agent Agent, previ
 	if err != nil {
 		return "", err
 	}
-	var transcript strings.Builder
-	for _, turn := range turns {
-		transcript.WriteString(turnTimeLabel(turn.At) + "\n")
-		for _, message := range turn.Messages {
-			switch {
-			case message.ByOwner():
-				transcript.WriteString(summaryOwnerLabel + message.OwnerWords() + "\n")
-			case message.Role == RoleAssistant && message.Text != "":
-				transcript.WriteString(summaryAssistantLabel + message.Text + "\n")
-			}
-		}
-	}
 	if previous == "" {
 		previous = "（还没有）"
 	}
 	messages := []ChatMessage{
 		{Role: RoleSystem, Text: agent.Instructions},
-		{Role: RoleUser, Text: "旧摘要：\n" + previous + "\n\n新的对话：\n" + transcript.String()},
+		{Role: RoleUser, Text: "旧摘要：\n" + previous + "\n\n新的对话：\n" + turnsText(turns)},
 	}
 	reply, err := CollectReply(ctx, agent.Model, ChatRequest{Messages: messages})
 	if err != nil { // 包括写到一半到了输出上限：半份摘要不用，留着旧摘要和没压进去的对话，下次再压

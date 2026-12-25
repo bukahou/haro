@@ -624,6 +624,10 @@ func assembleBrain(ctx context.Context, settings config.ServerSettings, catalog 
 	if built.summary != nil { // 滚动摘要：代理「摘要」，按它自己的用途记账
 		components.Conversations.SummarizeWith(*built.summary)
 		components.Conversations.SummarizeTypedWith(*built.summaryTyped)
+		components.Conversations.ForgetFromSummaryWith(*built.summaryForget)
+		if kit.memoryBook != nil {
+			kit.memoryBook.DropFromSummary = components.Conversations.DropFromSummary
+		}
 	}
 	shutdown.background("闲着的打字对话", func() { components.Conversations.RunEviction(ctx) }) // 从内存里拿掉，库里的不动
 	if options.IdleCompactAfter > 0 {                                                    // 语音那条对话闲了一阵，在后台提前压缩：随 ctx（服务端的运行期）结束
