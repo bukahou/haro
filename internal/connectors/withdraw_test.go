@@ -2,7 +2,6 @@ package connectors
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -416,51 +415,5 @@ func TestRemovingOneServiceKeepsItsSibling(t *testing.T) {
 	}
 	if err := service.Remove(t.Context(), caller, unfinished.ID); err != nil || pending(t, service, caller) != 0 || len(fake.revocations()) != 2 {
 		t.Errorf("没同意完就删掉的：%v，还剩 %d", err, pending(t, service, caller))
-	}
-}
-
-// 对方一直不收的（自己填地址接的、关了门的服务）：请满 30 天，最后再请一次，不成也删掉存着的令牌，注销那一页不再列着；没满的接着请；正在关、没请完的不删。
-func TestDropWithdrawn(t *testing.T) {
-	fake, service := googleLike(t)
-	now := time.Now()
-	service.now = func() time.Time { return now }
-	fake.down(true)
-	for range 2 { // 前后隔一天断开的两份
-		connector := connectFake(t, service, fake)
-		if err := service.Remove(t.Context(), caller, connector.ID); err != nil {
-			t.Fatal(err)
-		}
-		now = now.AddDate(0, 0, 1)
-	}
-	drop := func(at time.Time, want int) {
-		t.Helper()
-		now = at
-		if err := service.DropWithdrawn(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if left := pending(t, service, caller); left != want {
-			t.Errorf("还留着 %d 份，应是 %d 份", left, want)
-		}
-	}
-	first := now.AddDate(0, 0, -2)
-	drop(first.Add(WithdrawnKeep-time.Hour), 2)
-	stopped, cancel := context.WithCancel(t.Context())
-	fake.set(func() { fake.onRevoke = cancel })
-	now = first.Add(WithdrawnKeep + time.Minute)
-	if err := service.DropWithdrawn(stopped); err == nil || pending(t, service, caller) != 2 {
-		t.Errorf("正在关的不删：%v，还留着 %d 份", err, pending(t, service, caller))
-	}
-	fake.set(func() { fake.onRevoke = nil })
-	asked := len(fake.revocations())
-	drop(now, 1)
-	if len(fake.revocations()) != asked+1 {
-		t.Error("删之前最后再请一次")
-	}
-	if list, err := service.Unrevoked(t.Context(), caller); err != nil || len(list) != 1 {
-		t.Errorf("没满的还列着：%v %v", list, err)
-	}
-	drop(first.Add(WithdrawnKeep+48*time.Hour), 0)
-	if list, err := service.Unrevoked(t.Context(), caller); err != nil || len(list) != 0 {
-		t.Errorf("不请了就不列：%v %v", list, err)
 	}
 }

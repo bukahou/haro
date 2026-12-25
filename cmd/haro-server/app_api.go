@@ -193,7 +193,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	if err != nil {
 		return nil, err
 	}
-	options.Closing = newCloser(ctx, store, closingParts{chat: talking, kit: kit, imports: assembled.imports, exports: exports, online: online}, deps.cleanupHold, logger, shutdown)
+	options.Closing = newCloser(ctx, store, closingParts{chat: talking, kit: kit, imports: assembled.imports, exports: exports, online: online}, logger, shutdown)
 	personData := kit.personData
 	if exports != nil {
 		options.Exports = exports

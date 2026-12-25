@@ -41,8 +41,7 @@ type closingParts struct {
 }
 
 // newCloser 建好注销账号的那一处，在后台把没做完的接着做、对方没作废成的授权接着请。
-// hold 是多久以后才开始按时间清理（cleanupHold）。
-func newCloser(ctx context.Context, store *accounts.Store, parts closingParts, hold time.Duration, logger *slog.Logger, shutdown *shutdownSteps) *accounts.Closer {
+func newCloser(ctx context.Context, store *accounts.Store, parts closingParts, logger *slog.Logger, shutdown *shutdownSteps) *accounts.Closer {
 	var steps []accounts.ClosingStep
 	add := func(name string, run func(ctx context.Context, person string) error) {
 		steps = append(steps, accounts.ClosingStep{Name: name, Run: func(ctx context.Context, account accounts.Account) error { return run(ctx, account.OwnerPerson) }})
@@ -66,10 +65,7 @@ func newCloser(ctx context.Context, store *accounts.Store, parts closingParts, h
 			_, err := service.Withdraw(ctx, person)
 			return err
 		})
-		shutdown.background("请对方作废收回的授权", func() { repeatWithdrawn(ctx, withdrawnRetry, service.RetryWithdrawn, logger) })
-		shutdown.background("清掉一直没作废成的授权", func() {
-			heldFor(ctx, hold, func() { repeatWithdrawn(ctx, purgeInterval, service.DropWithdrawn, logger) })
-		})
+		shutdown.background("请对方作废收回的授权", func() { retryWithdrawn(ctx, service.RetryWithdrawn, logger) })
 	}
 	closer := &accounts.Closer{Store: store, Steps: steps, Logger: logger.With("component", "account-closing")}
 	if parts.online != nil {
@@ -94,15 +90,15 @@ func stopImport(ctx context.Context, imports *memoryimport.Service, person strin
 // withdrawnRetry：对方没作废成的授权隔多久再请一次。定值
 const withdrawnRetry = time.Hour
 
-func repeatWithdrawn(ctx context.Context, every time.Duration, run func(context.Context) error, logger *slog.Logger) {
+func retryWithdrawn(ctx context.Context, retry func(context.Context) error, logger *slog.Logger) {
 	for {
-		if err := run(ctx); err != nil && ctx.Err() == nil {
-			logger.Error("处理收回的授权出错（过一会儿再试）", "err", err)
+		if err := retry(ctx); err != nil && ctx.Err() == nil {
+			logger.Error("读收回的授权出错（过一会儿再试）", "err", err)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(every):
+		case <-time.After(withdrawnRetry):
 		}
 	}
 }

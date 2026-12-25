@@ -70,7 +70,7 @@ export const addConnector = (
       );
     }
   /**
- * @summary 断开并删掉一个连接器（马上不能再用；对方支持时请它作废授权，没作废成的每小时再请，直到作废，最多请 30 天）
+ * @summary 断开并删掉一个连接器（马上不能再用；对方支持时请它作废授权，没作废成的每小时再请，直到作废）
  */
 export const removeConnector = (
     connectorId: string,
