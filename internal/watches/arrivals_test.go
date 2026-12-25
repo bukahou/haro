@@ -410,6 +410,55 @@ func TestMailWithheld(t *testing.T) {
 	}
 }
 
+// 先前没给看内容、告诉过「来了 1 封」的会话，后来给看了（升级换了地址、管理员改了规矩）：同一封不再说一遍，之后真来的照说；又不给看了，也不再当成新来的。
+// 升级前存下的分不清哪些是会话，按见过的都算，结果一样。
+func TestWithheldThenShown(t *testing.T) {
+	for name, old := range map[string]bool{"新存下的": false, "升级前存下的": true} {
+		t.Run(name, func(t *testing.T) {
+			letter := func(id, thread string, at time.Time) mailbox.Letter {
+				return mailbox.Letter{ID: id, Thread: thread, Sender: "landlord@example.com", Subject: id, At: at}
+			}
+			d := newDesk(t, at(1, 10, 0))
+			d.judge.letters = func(request LettersRequest) PickedLetters {
+				return PickedLetters{Wanted: numbers(len(request.Letters))}
+			}
+			d.box.found = mailbox.Found{Withheld: []string{"early"}}
+			d.create("主人", mailInput())
+			look := func(day, hour int, found mailbox.Found) int {
+				t.Helper()
+				before := len(d.messenger.texts())
+				d.box.mu.Lock()
+				d.box.found = found
+				d.box.mu.Unlock()
+				d.goTo(at(day, hour, 0))
+				return len(d.messenger.texts()) - before
+			}
+			if said := look(1, 14, mailbox.Found{Withheld: []string{"t1", "early"}}); said != 1 {
+				t.Fatalf("来了一封看不到的：说了 %d 次", said)
+			}
+			if old {
+				if _, err := d.store.db.Exec(`UPDATE watches SET memo = json_remove(memo, '$.withheld')`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			same := letter("m2", "t1", at(1, 13, 0))
+			if said := look(2, 10, mailbox.Found{Letters: []mailbox.Letter{same, letter("early", "early", at(1, 9, 0))}}); said != 0 {
+				t.Errorf("同一封又说了 %d 次：%q", said, d.messenger.texts())
+			}
+			later := letter("m3", "t1", at(2, 11, 0))
+			if said := look(2, 15, mailbox.Found{Letters: []mailbox.Letter{later, same}}); said != 1 {
+				t.Errorf("之后真来的说了 %d 次", said)
+			}
+			if said := look(3, 10, mailbox.Found{Withheld: []string{"t1", "early"}}); said != 0 {
+				t.Errorf("又不给看了，那几个会话当成新来的说了 %d 次：%q", said, d.messenger.texts())
+			}
+			if said := look(3, 15, mailbox.Found{Letters: []mailbox.Letter{letter("m9", "t9", time.Time{}), letter("m4", "t1", time.Time{}), later, same}}); said != 1 {
+				t.Errorf("日期认不出的照说：%d 次", said)
+			}
+		})
+	}
+}
+
 // 话题、来信交给模型的：别人写的换行不能多出一条来；写着的要求只在资料里；它只有交回编号的那一个工具。
 func TestWhatTheModelSeesOfArrivals(t *testing.T) {
 	var request brain.ChatRequest

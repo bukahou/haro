@@ -32,8 +32,10 @@ const (
 
 // mailMemo 是下次拿来比的。
 type mailMemo struct {
-	Known   []string `json:"known,omitempty"` // 见过的信、不给看内容的会话（编号的摘要）
+	Known   []string `json:"known,omitempty"` // 见过的信、说过的会话（编号的摘要）
 	Checked int64    `json:"checked"`         // 看到了什么时候的（Unix 秒）
+	// Withheld 是 Known 里，没给看内容、只说过「有几封」的会话：后来给看了，那时就有的几封不再说一遍。nil = 以前的程序存的，分不出来，按 Known 的都算
+	Withheld []string `json:"withheld"`
 }
 
 // mailReading 是看到的一封（Progress.Value、Check.Value 的写法）；Withheld 不为 0 时是有几封新的、邮箱不给看内容。
@@ -86,9 +88,23 @@ func (e mailEye) look(ctx context.Context, w Watch) (reading, error) {
 	if found.Hidden {
 		return reading{}, &UnwatchableError{Problem: ProblemWithheld, Err: errors.New("有符合条件的，邮箱没给看，也没给编号")}
 	}
-	letters := found.Letters
 	withheld := slices.DeleteFunc(slices.Clone(found.Withheld), seen)
-	learn := func(id string) { memo.Known = append(memo.Known, digestOf(id)) }
+	learn := func(id string) {
+		if mark := digestOf(id); !known[mark] {
+			known[mark] = true
+			memo.Known = append(memo.Known, mark)
+		}
+	}
+	learnLetter := func(letter mailbox.Letter) { // 会话也记：以后又不给看内容了，不当成新来的
+		learn(letter.ID)
+		learn(letter.Thread)
+	}
+	letters := memo.untold(found)
+	for _, letter := range found.Letters {
+		if !slices.Contains(letters, letter) {
+			learnLetter(letter)
+		}
+	}
 	for _, id := range found.Others {
 		learn(id)
 	}
@@ -101,7 +117,7 @@ func (e mailEye) look(ctx context.Context, w Watch) (reading, error) {
 			out.value = mailReading{Withheld: len(withheld)}.String()
 		}
 		for _, letter := range letters {
-			learn(letter.ID)
+			learnLetter(letter)
 		}
 		for _, id := range withheld {
 			learn(id)
@@ -131,7 +147,7 @@ func (e mailEye) look(ctx context.Context, w Watch) (reading, error) {
 			note = about
 		}
 		for _, letter := range some {
-			learn(letter.ID)
+			learnLetter(letter)
 		}
 	}
 	for _, id := range withheld {
@@ -151,6 +167,37 @@ func (e mailEye) look(ctx context.Context, w Watch) (reading, error) {
 		return e.done(reading{value: w.Progress.Value}, memo, now)
 	}
 	return e.done(arrived(shown, func(r reading) reading { return r }, note, w.Progress.Value, false), memo, now)
+}
+
+// untold 是 found 里要看的几封，去掉没给看内容时已经说过的：会话在 Withheld 里、日期不晚于上次看的。只挡给看以后的头一次，挡完就把会话从
+// Withheld 里去掉：日期是寄信的那边写的，会写错，不一直靠它。顺带记下这次没给看的会话。
+func (m *mailMemo) untold(found mailbox.Found) []mailbox.Letter {
+	told := map[string]bool{}
+	for _, mark := range m.Withheld {
+		told[mark] = true
+	}
+	if m.Withheld == nil {
+		for _, mark := range m.Known {
+			told[mark] = true
+		}
+	}
+	checked := time.Unix(m.Checked, 0)
+	letters := slices.DeleteFunc(slices.Clone(found.Letters), func(letter mailbox.Letter) bool {
+		return told[digestOf(letter.Thread)] && !letter.At.IsZero() && !letter.At.After(checked)
+	})
+	still := []string{}
+	for _, mark := range m.Withheld {
+		if !slices.ContainsFunc(found.Letters, func(letter mailbox.Letter) bool { return digestOf(letter.Thread) == mark }) {
+			still = append(still, mark)
+		}
+	}
+	for _, id := range found.Withheld {
+		if mark := digestOf(id); !slices.Contains(still, mark) {
+			still = append(still, mark)
+		}
+	}
+	m.Withheld = lastOf(still, maxMailKnown)
+	return letters
 }
 
 func (e mailEye) done(out reading, memo mailMemo, checked time.Time) (reading, error) {
