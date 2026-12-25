@@ -100,8 +100,14 @@ func checkpoint(ctx context.Context, store *Store) error {
 // 重复的打过勾，出来的下一次后来删了（自己删的、取消打勾收回去的、撤销打勾收回去的）：满期限彻底删以后，那几次改动照样读得出来 —— 是打勾、取消打勾，下一次是哪件没有了。
 func TestTicksOutliveThePurgedNextTodo(t *testing.T) {
 	for name, remove := range map[string]func(s *Service, done Completion) error{
-		"自己删的": func(s *Service, done Completion) error { _, err := s.Delete(t.Context(), owner, done.Next.ID); return err },
-		"取消打勾": func(s *Service, done Completion) error { _, err := s.Reopen(t.Context(), owner, done.Todo.ID); return err },
+		"自己删的": func(s *Service, done Completion) error {
+			_, err := s.Delete(t.Context(), owner, done.Next.ID)
+			return err
+		},
+		"取消打勾": func(s *Service, done Completion) error {
+			_, err := s.Reopen(t.Context(), owner, done.Todo.ID)
+			return err
+		},
 		"撤销打勾": func(s *Service, _ Completion) error {
 			list, err := s.Changes(t.Context(), owner, changes.Query{Limit: 1})
 			if err == nil {

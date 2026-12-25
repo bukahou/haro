@@ -109,18 +109,52 @@ func (b *ConversationBook) withoutForgotten(ctx context.Context, c *Conversation
 	return rewritten, left, nil
 }
 
-// forgetTurns 请代理把从 words 这几轮来的从 summary 里去掉。去掉只会变短（把句子接顺，多出十分之一以内的算）：比原来长的不是在去掉，不用。
+// forgetTurns 请代理把从 words 这几轮来的从 summary 里去掉；交回来的核对过才用（checkForgotten），旧摘要没有留底。
 func forgetTurns(ctx context.Context, agent Agent, summary string, words []ConversationTurn, thread string) (string, error) {
+	said := turnsText(words, thread)
 	given, err := AskTool[forgetInput](ctx, agent.Model, []ChatMessage{{Role: RoleSystem, Text: agent.Instructions},
-		{Role: RoleUser, Text: "摘要：\n" + summary + "\n\n说过别记的几段：\n" + turnsText(words, thread)}}, forgetSpec)
+		{Role: RoleUser, Text: "摘要：\n" + summary + "\n\n说过别记的几段：\n" + said}}, forgetSpec)
 	if err != nil {
 		return "", err
 	}
 	rewritten := strings.TrimSpace(given.Summary)
-	if before, after := utf8.RuneCountInString(summary), utf8.RuneCountInString(rewritten); after > before+before/10 {
-		return "", fmt.Errorf("去掉以后反而长了（%d 字变成 %d 字）：不用", before, after)
+	if err := checkForgotten(summary, rewritten, said); err != nil {
+		return "", err
 	}
 	return rewritten, nil
+}
+
+// checkForgotten 核对交回来的真的是「去掉了那几轮、别的照抄」：没抄全、只写一句「其余不变」、换了说法重写的都不用。只看字数和字的先后，不看意思：
+//   - 去掉只会变短：长出原来十分之一以上的不是；
+//   - 摘要是压缩过的，从那几轮（said 是原话）来的不会比原话还多：少掉的超过原话的字数加原来十分之一的，是把别的也丢了；
+//   - 剩下的字要按原来的先后都在旧摘要里，接顺句子添的不超过四分之一。
+func checkForgotten(summary, rewritten, said string) error {
+	old, kept := []rune(summary), []rune(rewritten)
+	slack := len(old) / 10
+	switch spoken := utf8.RuneCountInString(said); {
+	case len(kept) > len(old)+slack:
+		return fmt.Errorf("去掉以后反而长了（%d 字变成 %d 字）：不用", len(old), len(kept))
+	case len(old)-len(kept) > spoken+slack:
+		return fmt.Errorf("去掉得太多（%d 字变成 %d 字，那几轮一共 %d 字）：不用", len(old), len(kept), spoken)
+	}
+	if copied := commonRunes(old, kept); len(kept)-copied > len(kept)/4 {
+		return fmt.Errorf("不是照抄旧摘要（%d 字里只有 %d 字是原来的）：不用", len(kept), copied)
+	}
+	return nil
+}
+
+// commonRunes 是两段字按先后最多有几个字一样（最长公共子序列）。摘要最多三千字，几毫秒。
+func commonRunes(a, b []rune) int {
+	previous, current := make([]int, len(b)+1), make([]int, len(b)+1)
+	for _, left := range a {
+		for i, right := range b {
+			if current[i+1] = max(previous[i+1], current[i]); left == right {
+				current[i+1] = previous[i] + 1
+			}
+		}
+		previous, current = current, previous
+	}
+	return previous[len(b)]
 }
 
 // ownerOnlyLeftOut 写在家里那条对话的摘要的材料里，代替只能跟本人说的话。

@@ -299,3 +299,40 @@ func (hangingModel) StreamReply(ctx context.Context, _ ChatRequest) iter.Seq2[Re
 		yield(ReplyDelta{}, ctx.Err())
 	}
 }
+
+// 模型没把整份摘要抄回来（空的、「其余不变」、只剩一小段、换了说法重写一遍）：不用，旧摘要留着、记号留着，过一阵再试。真的去掉了那几轮说的才收。
+func TestForgettingKeepsTheRestOfTheSummary(t *testing.T) {
+	long := strings.Repeat("主人对花生过敏，住在三楼，周三健身。", 30)
+	for name, c := range map[string]struct {
+		summary, answer string
+		taken           bool
+	}{
+		"空的":        {long + "主人在考虑辞职。", "", false},
+		"其余不变":      {long + "主人在考虑辞职。", "（去掉了那一件，其余不变）", false},
+		"短摘要也写其余不变": {"主人在考虑辞职。主人家的猫叫豆豆，车停在 B2。", "（去掉了那一件，其余不变）", false},
+		"只剩一小段":     {long + "主人在考虑辞职。", strings.Repeat("主人对花生过敏，住在三楼，周三健身。", 5), false},
+		"换了说法重写":    {"主人在考虑辞职。主人家的猫叫豆豆，车停在 B2。", "家里养着一只名为豆子的宠物，汽车位于地下二层。", false},
+		"去掉了":       {long + "主人在考虑辞职。", long, true},
+		"去掉以后接顺":    {"主人在考虑辞职，还说猫叫豆豆，车停在 B2。", "主人说猫叫豆豆，车停在 B2。", true},
+		"摘要里只有它":    {"主人在考虑辞职。", "", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newForgetful(t)
+			record := f.store.records["主人\x00"]
+			record.Summary = c.summary
+			f.store.records["主人\x00"] = record
+			f.restart()
+			f.forgetter.answer = func(string) string { return c.answer }
+			quitting := f.turn(1, "我在考虑辞职")
+			f.mark(quitting)
+			f.drop()
+			want := c.summary
+			if c.taken {
+				want = c.answer
+			}
+			if got := f.summary(); got != want || f.left(quitting) != c.taken || f.store.records["主人\x00"].Summary != want {
+				t.Errorf("摘要 %d 字，应是 %d 字；记成去掉了 %v", len([]rune(got)), len([]rune(want)), f.left(quitting))
+			}
+		})
+	}
+}
