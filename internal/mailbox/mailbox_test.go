@@ -1,13 +1,17 @@
 package mailbox
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bukahou/haro/internal/fieldissue"
@@ -190,7 +194,7 @@ func TestGmail(t *testing.T) {
 		return string(data), nil
 	}}
 	found, err := box.Search(t.Context(), "主人", Conditions{From: []string{"a@example.com"}}, time.Now(), unseen)
-	if err != nil || len(found.Letters) != 1 || found.Letters[0] != (Letter{ID: "m1", Thread: "t1", Sender: "a@example.com", Subject: "二", Snippet: "开头", URL: "https://mail.google.com/mail/#all/t1"}) ||
+	if err != nil || len(found.Letters) != 1 || found.Letters[0] != (Letter{ID: "m1", Thread: "t1", Sender: "a@example.com", Subject: "二", Snippet: "开头", URL: "https://mail.google.com/mail/#all/t1", At: time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)}) ||
 		!slices.Equal(found.Withheld, []string{"t9"}) || found.Hidden || len(calls) != 3 {
 		t.Errorf("%+v %v %q", found, err, calls)
 	}
@@ -215,4 +219,59 @@ func TestGmail(t *testing.T) {
 	if found, err := empty.Search(t.Context(), "主人", Conditions{}, time.Now(), unseen); err != nil || len(found.Letters) != 0 || found.Hidden {
 		t.Errorf("没有符合的：%+v %v", found, err)
 	}
+}
+
+// 长会话要一个个读全才看得到新来的：条件写得宽、两百个长会话的，也要赶在看一次的期限（一分钟）里读完，读出来的和一个个读一样。
+func TestManyLongThreadsInTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const threads, answered = gmailPage * gmailPages, 500 * time.Millisecond
+		var reading, most atomic.Int32
+		box := Gmail{Call: func(ctx context.Context, _, tool string, arguments map[string]any) (string, error) {
+			defer reading.Add(-1)
+			if now := reading.Add(1); now > most.Load() {
+				most.Store(now)
+			}
+			select {
+			case <-time.After(answered):
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+			view := func(thread, from, to int) map[string]any {
+				var list []any
+				for i := from; i < to; i++ {
+					list = append(list, map[string]any{"id": fmt.Sprintf("m%d-%d", thread, i), "sender": "a@example.com", "date": time.Date(2026, 12, 24, 0, thread, i, 0, time.UTC).Format(time.RFC3339)})
+				}
+				return map[string]any{"id": strconv.Itoa(thread), "messageCount": gmailSubset + 1, "messages": list}
+			}
+			var answer any
+			if tool == gmailRead {
+				thread, _ := strconv.Atoi(arguments["threadId"].(string))
+				answer = view(thread, 0, gmailSubset+1)
+			} else {
+				page, _ := strconv.Atoi(fmt.Sprint(cmp.Or(arguments["pageToken"], any("0"))))
+				var list []any
+				for i := range gmailPage {
+					list = append(list, view(page*gmailPage+i, 0, gmailSubset))
+				}
+				answer = map[string]any{"threads": list, "nextPageToken": map[bool]string{true: strconv.Itoa(page + 1)}[page+1 < gmailPages]}
+			}
+			data, err := json.Marshal(answer)
+			return string(data), err
+		}}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		start := time.Now()
+		found, err := box.Search(ctx, "主人", Conditions{From: []string{"a@example.com"}}, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC), func(id string) bool { return !strings.HasSuffix(id, "-5") })
+		if err != nil || len(found.Letters) != threads {
+			t.Fatalf("%d 封 %v，用了 %v", len(found.Letters), err, time.Since(start))
+		}
+		for i, letter := range found.Letters {
+			if want := fmt.Sprintf("m%d-5", threads-1-i); letter.ID != want {
+				t.Fatalf("第 %d 封是 %s，应是 %s：新的在前", i, letter.ID, want)
+			}
+		}
+		if took := time.Since(start); took > 30*time.Second || most.Load() > gmailReaders {
+			t.Errorf("用了 %v，最多同时 %d 个请求", took, most.Load())
+		}
+	})
 }

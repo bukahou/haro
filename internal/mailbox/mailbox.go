@@ -92,8 +92,9 @@ type Letter struct {
 	Thread  string // 在哪个会话里
 	Sender  string
 	Subject string
-	Snippet string // 开头一小段
-	URL     string // 在邮箱里打开它；没有的为空
+	Snippet string    // 开头一小段
+	URL     string    // 在邮箱里打开它；没有的为空
+	At      time.Time // 信上写的日期（寄信的那边写的，会写错）；认不出的是零值
 }
 
 // Found 是搜到的、没见过的：新的在前。
@@ -112,7 +113,7 @@ type Found struct {
 type Mailbox interface {
 	// Ready 判断这个人的邮箱现在看不看得了：看不了的返回下面几种原因。只看这边存着的，不去连邮箱
 	Ready(ctx context.Context, person string) error
-	// Search 找 since 以来、没见过的信；seen 按编号判断见没见过（Letter.ID、Found.Others）
+	// Search 找 since 以来、没见过的信；seen 按编号判断见没见过（Letter.ID、Found.Others），会同时调
 	Search(ctx context.Context, person string, conditions Conditions, since time.Time, seen func(id string) bool) (Found, error)
 	// Body 是一封信的正文，最多 limit 个字
 	Body(ctx context.Context, person string, letter Letter, limit int) (string, error)
