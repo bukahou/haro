@@ -12,7 +12,7 @@
 #   make version      打印这次构建的版本号
 #
 # 发版：合并到 main 后由 GitHub Actions 自动完成（.github/workflows/release.yml）——终端各平台程序进 GitHub Release，
-#   服务端镜像推 Docker Hub，再改部署仓库里的镜像标签。本机不推送镜像。
+#   服务端、网页镜像推 GHCR，再改部署仓库里的镜像标签。本机不推送镜像。
 #
 # 常驻（systemd 用户服务，跟着桌面会话启停；单元文件在 deploy/systemd/）
 #   make install-terminal-service  装上并启用终端（以后登录桌面就自动启动）。服务端跑在集群里时只装这个
