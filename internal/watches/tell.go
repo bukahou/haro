@@ -127,7 +127,7 @@ func (s *Service) tellChange(w Watch, done func(func(*Progress), int64)) {
 			}
 			said = latest
 			return brain.AnnouncementLine{Text: s.words.Change(latest.Language, latest, unsaid), Language: latest.Language,
-				FromOutside: latest.Kind.Outside() && !latest.Kind.OwnerOnly() || latest.FromOutside}, nil
+				FromOutside: latest.tellsOutside(unsaid) || latest.FromOutside}, nil
 		},
 		Done: func(outcome brain.AnnouncementOutcome) {
 			if outcome == brain.AnnouncementMoot { // 又变回去了、删了：不用说
@@ -141,6 +141,14 @@ func (s *Service) tellChange(w Watch, done func(func(*Progress), int64)) {
 			s.logger.Info("盯着的有变化，告诉他了", "id", w.ID, "check", said.Progress.Unsaid)
 			done(told, said.Progress.Unsaid)
 		}}, asked, s.opts.Now().Add(reminders.CatchUpWindow))
+}
+
+// tellsOutside 判断告诉他的那句里有没有别人写的字：邮箱的只说来了几封；网页、话题的带着看到的值，每一个都只是一个数时不算（onlyAmount）。
+func (w Watch) tellsOutside(unsaid Unsaid) bool {
+	if !w.Kind.Outside() || w.Kind.OwnerOnly() {
+		return false
+	}
+	return !onlyAmount(w.Progress.Value) || w.news() == ChangeValue && !onlyAmount(w.Progress.Baseline) || unsaid.Latest != "" && !onlyAmount(unsaid.Latest)
 }
 
 // tellStopped 告诉他停下来了，只放 App。

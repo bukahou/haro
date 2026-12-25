@@ -462,8 +462,8 @@ func TestUnchangedPagesDoNotAskTheModel(t *testing.T) {
 		t.Errorf("只给那一带的几行：%+v", seen.Lines)
 	}
 	d.told("「耳机的价格」变了：从「12,800円」变成「11,800円」。")
-	if !d.messenger.outside[0] {
-		t.Error("网页上的字是别人写的：要标着")
+	if d.messenger.outside[0] {
+		t.Error("只有价格的不算别人写的话（onlyAmount）")
 	}
 	d.next(w)
 	d.next(w)
