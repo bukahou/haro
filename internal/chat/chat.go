@@ -233,6 +233,8 @@ type Turn struct {
 	failure  *brain.AnswerFailure // 难题那一档没答成的原因：同上
 	thinking atomic.Int64         // 模型从什么时候起在想（UnixNano）；0 = 没在想
 	wake     chan struct{}        // 刚开始想：叫 pump 马上发一次
+	shown    chan shownEvent      // 用了什么工具、出了什么卡片：交给 pump，排在之前说的字后面发
+	pumped   chan struct{}        // pump 结束了（之后来的 shown 不用发了）
 }
 
 // thinkingEvery 是想着的时候隔多久告诉 App 一次。定值：够 App 对时，公网的反向代理（隔约 100 秒没有数据就断）也不会断
@@ -246,14 +248,34 @@ func (t *Turn) Detach() { t.detach.Do(func() { close(t.detached) }) }
 
 // ToolStarted 实现 brain.ActivityObserver。
 func (t *Turn) ToolStarted(callID, label string) {
-	t.emit(Event{Type: EventToolStarted, CallID: callID, Label: label})
+	t.show(Event{Type: EventToolStarted, CallID: callID, Label: label})
 }
 
 // ToolFinished 实现 brain.ActivityObserver。
-func (t *Turn) ToolFinished(callID string) { t.emit(Event{Type: EventToolFinished, CallID: callID}) }
+func (t *Turn) ToolFinished(callID string) { t.show(Event{Type: EventToolFinished, CallID: callID}) }
 
 // CardShown 实现 brain.ActivityObserver。
-func (t *Turn) CardShown(card brain.Card) { t.emit(Event{Type: EventCard, Card: &card}) }
+func (t *Turn) CardShown(card brain.Card) { t.show(Event{Type: EventCard, Card: &card}) }
+
+// shownEvent 是一个工具、卡片的事件；sent 在它发出去以后关掉。
+type shownEvent struct {
+	event Event
+	sent  chan struct{}
+}
+
+// show 发一个工具、卡片的事件，排在这之前说的字后面；发出去了才返回，之后说的字就排在它后面。
+func (t *Turn) show(event Event) {
+	shown := shownEvent{event: event, sent: make(chan struct{})}
+	select {
+	case t.shown <- shown:
+	case <-t.pumped:
+		return
+	}
+	select {
+	case <-shown.sent:
+	case <-t.pumped:
+	}
+}
 
 // SourcesCited 实现 brain.ActivityObserver。
 func (t *Turn) SourcesCited(sources brain.TurnSources) { t.sources = sources }
@@ -506,7 +528,7 @@ func (s *Service) start(ctx context.Context, speaker Speaker, thread conversatio
 		return nil, err
 	}
 	key := turnKey{person: speaker.Owner, thread: thread.ID}
-	turn := &Turn{ID: id, said: text, events: make(chan Event, 64), detached: make(chan struct{}), wake: make(chan struct{}, 1)}
+	turn := &Turn{ID: id, said: text, events: make(chan Event, 64), detached: make(chan struct{}), wake: make(chan struct{}, 1), shown: make(chan shownEvent), pumped: make(chan struct{})}
 	if err := s.claimThread(ctx, key, turn); err != nil {
 		return nil, err
 	}
@@ -515,14 +537,17 @@ func (s *Service) start(ctx context.Context, speaker Speaker, thread conversatio
 	turn.session = session
 	closing := s.closing // 建会话期间开始关停了：Close 没看到它，自己停
 	s.mu.Unlock()
-	if closing {
+	abandon := func() { // pump 不会跑了
+		close(turn.pumped)
 		s.finish(key, turn)
 		s.work.Done()
+	}
+	if closing {
+		abandon()
 		return nil, errClosing
 	}
 	if err := session.SubmitText(input); err != nil {
-		s.finish(key, turn)
-		s.work.Done()
+		abandon()
 		return nil, fmt.Errorf("交给打字会话: %w", err)
 	}
 	go s.pump(key, turn)
@@ -554,49 +579,63 @@ func (s *Service) pump(key turnKey, turn *Turn) {
 	defer s.work.Done()
 	defer s.finish(key, turn)
 	defer close(turn.events)
+	defer close(turn.pumped)
 	turn.emit(Event{Type: EventStarted, TurnID: turn.ID})
-	var answer strings.Builder
 	thinking := time.NewTicker(thinkingEvery)
 	defer thinking.Stop()
+	var answer strings.Builder
+	said := turn.session.Events()
 	for {
-		var event realtimeproto.ServerEvent
-		var open bool
 		select {
 		case <-turn.wake:
 			turn.emitThinking()
-			continue
 		case <-thinking.C:
 			turn.emitThinking()
-			continue
-		case event, open = <-turn.session.Events():
-		}
-		if !open {
-			break
-		}
-		switch e := event.(type) {
-		case realtimeproto.ResponseOutputAudioTranscriptDelta:
-			answer.WriteString(e.Delta)
-			turn.emit(Event{Type: EventText, Text: e.Delta})
-		case realtimeproto.ResponseDone:
-			s.mu.Lock()
-			turn.ended = true // 先记下再告诉 App：它收到结束就来读记录，不能还说正在答
-			s.mu.Unlock()
-			if len(turn.sources.List) > 0 {
-				turn.emit(Event{Type: EventSources, Sources: turn.sources})
+		case shown := <-turn.shown:
+			for range len(said) { // 出卡片之前说的字都已经在里面了：先发完，不然卡片会跑到那句话前面
+				if event, open := <-said; open && s.deliver(key, turn, event, &answer) {
+					return
+				}
 			}
-			if e.Status == realtimeproto.StatusFailed {
-				turn.emit(Event{Type: EventFailed, Reason: e.Reason, Failure: turn.failure, Revision: turn.revision})
-			} else {
-				turn.emit(Event{Type: EventDone, Status: e.Status, Reason: e.Reason, Revision: turn.revision})
+			turn.emit(shown.event)
+			close(shown.sent)
+		case event, open := <-said:
+			if !open {
+				s.logger.Error("打字会话的事件流断了", "err", errSessionClosed)
+				turn.emit(Event{Type: EventFailed})
+				return
 			}
-			if e.Status == realtimeproto.StatusCompleted && key.thread != brain.VoiceThread && s.titler != nil && turn.said != "" {
-				s.work.Go(func() { s.titleThread(key, turn.said, answer.String()) })
+			if s.deliver(key, turn, event, &answer) {
+				return
 			}
-			return
 		}
 	}
-	s.logger.Error("打字会话的事件流断了", "err", errSessionClosed)
-	turn.emit(Event{Type: EventFailed})
+}
+
+// deliver 把打字会话的一个事件发给 App，答的字接在 answer 后面；这一轮结束了返回 true。
+func (s *Service) deliver(key turnKey, turn *Turn, event realtimeproto.ServerEvent, answer *strings.Builder) (ended bool) {
+	switch e := event.(type) {
+	case realtimeproto.ResponseOutputAudioTranscriptDelta:
+		answer.WriteString(e.Delta)
+		turn.emit(Event{Type: EventText, Text: e.Delta})
+	case realtimeproto.ResponseDone:
+		s.mu.Lock()
+		turn.ended = true // 先记下再告诉 App：它收到结束就来读记录，不能还说正在答
+		s.mu.Unlock()
+		if len(turn.sources.List) > 0 {
+			turn.emit(Event{Type: EventSources, Sources: turn.sources})
+		}
+		if e.Status == realtimeproto.StatusFailed {
+			turn.emit(Event{Type: EventFailed, Reason: e.Reason, Failure: turn.failure, Revision: turn.revision})
+		} else {
+			turn.emit(Event{Type: EventDone, Status: e.Status, Reason: e.Reason, Revision: turn.revision})
+		}
+		if e.Status == realtimeproto.StatusCompleted && key.thread != brain.VoiceThread && s.titler != nil && turn.said != "" {
+			s.work.Go(func() { s.titleThread(key, turn.said, answer.String()) })
+		}
+		return true
+	}
+	return false
 }
 
 // emit 发一个事件给 App；App 断开后丢掉（不拖住这一轮）。

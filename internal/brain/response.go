@@ -359,6 +359,24 @@ type sentence struct {
 	text    string
 	round   int
 	emotion Emotion // 这句用的语气（情绪标记管到下一个标记为止）
+	// sent 不为 nil 时这不是一句话：前面的都发出去了，关掉它
+	sent chan struct{}
+}
+
+// allSent 等交进 sentences 的都发出去。
+func allSent(ctx context.Context, sentences chan<- sentence) error {
+	sent := make(chan struct{})
+	select {
+	case sentences <- sentence{sent: sent}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-sent:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // speakAnswer 并行执行「模型流式生成 → 切句」与「逐句合成 → 发给终端」，返回这一轮说的全部文字。
@@ -379,6 +397,10 @@ func (s *Session) speakAnswer(ctx context.Context, history []ChatMessage, input 
 	group.Go(func() error {
 		index := 0
 		for next := range sentences {
+			if next.sent != nil {
+				close(next.sent)
+				continue
+			}
 			if !hasSpokenText(next.text) && !s.parts.TextOnly { // 只剩标点：不念（打字的照样发）
 				continue
 			}
@@ -608,6 +630,11 @@ func (s *Session) generateSentences(ctx context.Context, history []ChatMessage, 
 		// 调用工具前说的话（「我查一下」）先说出去：工具执行时主人就能听到，也不和之后的回答拼成一句
 		if err := flushText(); err != nil {
 			return usage, err
+		}
+		if s.parts.TextOnly { // 打字的：等前面的话真的发出去再用工具，不然 App 先看到卡片、后看到这句话。家里的不等（要念完）
+			if err := allSent(ctx, sentences); err != nil {
+				return usage, err
+			}
 		}
 		toolRoundIndex := record.beginRound(draft.text.String(), calls)
 		record.rounds[toolRoundIndex].cited, record.draft = draft.citations.orNil(), nil
