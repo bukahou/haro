@@ -271,3 +271,31 @@ func TestForgettingWithoutAnythingToDo(t *testing.T) {
 		t.Error("没有代理：留着记号")
 	}
 }
+
+// 去掉的那一步等太久：到它自己的时限就算没成，压缩照样有自己的时间，不受它拖累。
+func TestForgettingHasItsOwnTimeLimit(t *testing.T) {
+	f := newForgetful(t)
+	f.book.SummarizeWith(Agent{Name: "摘要", Model: f.summarizer, Instructions: "写摘要。", Timeout: 5 * time.Second})
+	f.book.ForgetFromSummaryWith(Agent{Name: "从摘要里去掉", Model: hangingModel{}, Instructions: "去掉。", Timeout: 50 * time.Millisecond})
+	quitting := f.turn(1, "我在考虑辞职")
+	f.mark(quitting)
+	conversation := f.book.Conversation("主人")
+	conversation.mu.Lock()
+	conversation.unsummarized = []ConversationTurn{f.turn(2, "二"), f.turn(3, "三"), f.turn(4, "四")}
+	conversation.mu.Unlock()
+	started := time.Now()
+	f.drop()
+	if took := time.Since(started); took > 3*time.Second || f.summary() != "新的摘要。" || f.left(quitting) {
+		t.Errorf("用了 %v，摘要 %q，记成去掉了 %v", took, f.summary(), f.left(quitting))
+	}
+}
+
+// hangingModel 一直不回话，直到不等了。
+type hangingModel struct{}
+
+func (hangingModel) StreamReply(ctx context.Context, _ ChatRequest) iter.Seq2[ReplyDelta, error] {
+	return func(yield func(ReplyDelta, error) bool) {
+		<-ctx.Done()
+		yield(ReplyDelta{}, ctx.Err())
+	}
+}

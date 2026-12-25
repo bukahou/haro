@@ -141,12 +141,7 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 	go func() {
 		defer b.summaries.Done()
 		defer b.leave(c)
-		ctx, cancel := context.WithCancel(b.lifetime)
-		if agent.Timeout > 0 { // 一次压缩最多等多久（定义里的 timeout）
-			ctx, cancel = context.WithTimeout(b.lifetime, agent.Timeout)
-		}
-		defer cancel()
-		ctx = WithBillingPerson(ctx, c.person) // 花费算这条对话的人
+		ctx := WithBillingPerson(b.lifetime, c.person) // 花费算这条对话的人
 		summary, left := previous, []time.Time(nil)
 		if forgetting {
 			var err error
@@ -160,9 +155,11 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 		if len(batch) > 0 {
 			var added string
 			var skipped []time.Time
-			if added, skipped, err = b.summarizeRemembered(ctx, c, *agent, summary, batch); err == nil {
+			limited, cancel := within(ctx, agent.Timeout)
+			if added, skipped, err = b.summarizeRemembered(limited, c, *agent, summary, batch); err == nil {
 				summary, left = added, append(left, skipped...)
 			}
+			cancel()
 		}
 		c.mu.Lock()
 		c.summarizing = false
@@ -190,6 +187,14 @@ func (b *ConversationBook) maybeSummarize(c *Conversation) {
 			b.maybeSummarize(c)
 		}
 	}()
+}
+
+// within 是最多等 limit 的 ctx（代理定义里的 timeout：一次压缩、一次去掉各算各的）；0 = 不限。
+func within(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	if limit <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, limit)
 }
 
 // forgetLater：旧摘要里说过别记的没去成，隔一阵再试；这一会儿又说了别记的（要马上再来）不改。

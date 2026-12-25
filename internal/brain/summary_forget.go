@@ -100,6 +100,8 @@ func (b *ConversationBook) withoutForgotten(ctx context.Context, c *Conversation
 	if agent == nil {
 		return summary, nil, nil
 	}
+	ctx, cancel := within(ctx, agent.Timeout)
+	defer cancel()
 	rewritten, err = forgetTurns(ctx, *agent, summary, words, c.thread)
 	if err != nil {
 		return summary, nil, err
