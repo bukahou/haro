@@ -16,7 +16,7 @@ import (
 )
 
 // 收回授权：注销账号时，这个人接的每个服务马上不能再用（haro 这边的令牌拿掉，连接器标成授权过期，撤销注销以后要重新接入），
-// 并请对方作废。对方没作废成的留着令牌，隔一阵再请一次（RetryWithdrawn），直到成了、或者账号彻底删了。
+// 并请对方作废；主人断开（删掉）一个连接器时也走这里（Remove）。对方没作废成的留着令牌，隔一阵再请一次（RetryWithdrawn），直到成了、或者账号彻底删了。
 //
 // 有的服务作废一份会把给过这个应用的全都收回（谷歌：Revocation removes all OAuth 2.0 scopes previously granted to a project, invalidating
 // any issued access or refresh tokens for all clients registered under that project）。haro 不知道主人在对方那里用的是哪个账号，所以：
@@ -49,13 +49,29 @@ func (s *Service) takeBack(ctx context.Context, person string) error {
 		return err
 	}
 	for _, connector := range connectors {
-		s.live.flush(ctx, connector.ID) // 刚换来、还没存下的也要作废
-		s.live.forget(connector.ID)
-		if err := s.store.withdraw(ctx, connector, s.now()); err != nil {
+		if err := s.withdrawOne(ctx, connector, false); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// takeBackRemoved 收回 person 的一个连接器的令牌，连接器删掉；没有这个的 ErrNotFound。
+func (s *Service) takeBackRemoved(ctx context.Context, person, id string) (Connector, error) {
+	s.withdrawing.Lock() // 同 takeBack
+	defer s.withdrawing.Unlock()
+	connector, err := s.store.connector(ctx, person, id)
+	if err != nil {
+		return Connector{}, err
+	}
+	return connector, s.withdrawOne(ctx, connector, true)
+}
+
+// withdrawOne 收回一个（remove = 连接器删掉）。调用方拿着 withdrawing 的写锁。
+func (s *Service) withdrawOne(ctx context.Context, connector Connector, remove bool) error {
+	s.live.flush(ctx, connector.ID) // 刚换来、还没存下的也要作废
+	s.live.forget(connector.ID)
+	return s.store.withdraw(ctx, connector, s.now(), remove)
 }
 
 // Unrevoked 是 person 收回了、对方还没作废的几个（只有编号、是哪种服务、叫什么）；同一个连接器收回过几次的只算一个。
@@ -171,8 +187,8 @@ func (s *Service) revokeToken(ctx context.Context, connector Connector, token *o
 
 // --- 存储
 
-// withdraw 把一个连接器的令牌挪到收回的那一处，连接器标成授权过期；在授权的半路停下。没有令牌的只标。
-func (s *store) withdraw(ctx context.Context, connector Connector, at time.Time) error {
+// withdraw 把一个连接器的令牌挪到收回的那一处，连接器标成授权过期、在授权的半路停下；remove = 连接器删掉（工具、在授权的半路跟着没）。没有令牌的没有要挪的。
+func (s *store) withdraw(ctx context.Context, connector Connector, at time.Time, remove bool) error {
 	auth, err := json.Marshal(connector.auth)
 	if err != nil {
 		return err
@@ -182,16 +198,20 @@ func (s *store) withdraw(ctx context.Context, connector Connector, at time.Time)
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, step := range []struct {
+	type step struct {
 		statement string
 		arguments []any
-	}{
-		{`INSERT INTO withdrawn_grants (connector_id, person, preset, name, auth, token, withdrawn_at)
-			SELECT id, person, preset, ?, ?, token, ? FROM connectors WHERE id = ? AND token IS NOT NULL`,
-			[]any{connector.Name, string(auth), at.UnixMilli(), connector.ID}},
-		{`UPDATE connectors SET token = NULL, status = ?, updated_at = ? WHERE id = ?`, []any{StatusExpired, at.Unix(), connector.ID}},
-		{`DELETE FROM oauth_flows WHERE connector_id = ?`, []any{connector.ID}},
-	} {
+	}
+	steps := []step{{`INSERT INTO withdrawn_grants (connector_id, person, preset, name, auth, token, withdrawn_at)
+		SELECT id, person, preset, ?, ?, token, ? FROM connectors WHERE id = ? AND token IS NOT NULL`,
+		[]any{connector.Name, string(auth), at.UnixMilli(), connector.ID}}}
+	if remove {
+		steps = append(steps, step{`DELETE FROM connectors WHERE id = ?`, []any{connector.ID}})
+	} else {
+		steps = append(steps, step{`UPDATE connectors SET token = NULL, status = ?, updated_at = ? WHERE id = ?`, []any{StatusExpired, at.Unix(), connector.ID}},
+			step{`DELETE FROM oauth_flows WHERE connector_id = ?`, []any{connector.ID}})
+	}
+	for _, step := range steps {
 		if _, err := tx.ExecContext(ctx, step.statement, step.arguments...); err != nil {
 			return fmt.Errorf("收回授权: %w", err)
 		}

@@ -1414,7 +1414,7 @@
     "reconnect": "重新接入",
     "remove": "断开",
     "removeTitle": "断开「{name}」？",
-    "removeConfirm": "haro 存的授权会删掉（对方支持时一并作废），之后要用得重新接入。",
+    "removeConfirm": "haro 马上不再用这份授权，也请对方作废；之后要用得重新接入。",
     "removed": "断开了",
     "toolsHint": "开着的工具 haro 才会用。不是只读的工具，每次用之前都要你确认。",
     "readOnly": "只读",
