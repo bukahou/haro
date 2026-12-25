@@ -106,6 +106,8 @@ type Repository interface {
 	MarkSeen(ctx context.Context, person string, ids []int64) error
 	// SaidIn 返回现在的内容是在 thread 这条对话里、这几个时间说的那几轮记下、改成的（没删掉的）。
 	SaidIn(ctx context.Context, person, thread string, at []time.Time) ([]Note, error)
+	// WrittenIn 判断有没有哪一条（忘掉了、还找得回来的也算）是在 thread 这条对话里记下、改成的。
+	WrittenIn(ctx context.Context, person, thread string) (bool, error)
 	// BeforeSaid 是 note（SaidIn 找到的）在那几轮之前的样子：那几轮里才记的 ok 为 false。
 	BeforeSaid(ctx context.Context, note Note, thread string, at []time.Time) (earlier Note, ok bool, err error)
 	// Tidied 是这个人每次都带着的几条，上次看能不能合起来时的摘要（没看过为空）；SetTidied 记下这次的。

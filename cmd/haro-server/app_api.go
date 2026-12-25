@@ -157,13 +157,17 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 			options.Hard = newHardTierView(deps, settings.HardLLMModel, assembled.components)
 		}
 		if assembled.components.Conversations != nil { // 确认卡片还能不能点：看对话簿里那次操作还在不在等确认
-			chatOptions.Actions = assembled.components.Conversations
+			chatOptions.Actions, chatOptions.Open = assembled.components.Conversations, assembled.components.Conversations
+		}
+		if kit.mail != nil {
+			chatOptions.References = append(chatOptions.References, kit.mail.WrittenIn)
 		}
 		if assembled.title != nil {
 			chatOptions.Titler = chat.AgentTitler{Agent: *assembled.title}
 		}
 		if kit.memory != nil {
 			chatOptions.Recall = memoryRecall{keeper: kit.memory}
+			chatOptions.References = append(chatOptions.References, kit.memory.WrittenIn)
 		}
 		if images != nil {
 			chatOptions.Images = images
@@ -182,6 +186,7 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 		if images != nil {
 			shutdown.background("清没发出去的图片", func() { heldFor(ctx, deps.cleanupHold, func() { conversations.RunUnsentCleanup(ctx) }) })
 		}
+		startEmptyThreadCleanup(ctx, deps, conversations, logger, shutdown)
 		options.Chat, talking = conversations, conversations
 	}
 	exports, err := openExports(ctx, settings, deps, kit, images, logger, shutdown)

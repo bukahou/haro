@@ -779,6 +779,20 @@ func (c *Conversation) take(actionID string) (bool, error) {
 	return c.confirmations.TakeConfirmation(c.person, c.thread, actionID, time.Now())
 }
 
+// Spoken 判断内存里的这条对话说没说过话（上次没存进库的，库里看不出来）、现在有没有谁在用。内存里没有它时为 false。
+func (b *ConversationBook) Spoken(person, thread string) bool {
+	b.mu.Lock()
+	conversation := b.byKey[conversationKey{person: person, thread: thread}]
+	used := conversation != nil && conversation.users > 0
+	b.mu.Unlock()
+	if conversation == nil || used {
+		return used
+	}
+	conversation.mu.Lock()
+	defer conversation.mu.Unlock()
+	return len(conversation.history)+len(conversation.unsummarized)+len(conversation.openTurns) > 0 || conversation.summary != ""
+}
+
 // ForgetThread 把一条对话从内存里拿掉，之后不会再写盘（到期彻底删的，先忘掉再删存储里的）。
 func (b *ConversationBook) ForgetThread(person, thread string) {
 	b.mu.Lock()

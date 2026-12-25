@@ -426,6 +426,11 @@ func (s *Service) Find(ctx context.Context, person, id string, version int) (Mai
 	return s.settled(mail), err
 }
 
+// WrittenIn 判断有没有哪一封（过期了、发过了的也算）是在 thread 这条对话里起草的。
+func (s *Service) WrittenIn(ctx context.Context, person, thread string) (bool, error) {
+	return s.store.writtenIn(ctx, person, thread)
+}
+
 // Carried 是对话里的一张卡片现在该显示哪一版：haro 写的第 version 版；主人后来自己改了字、又拿出来看过（Retry）、haro 还没再改过的，是最后那一版。
 func (s *Service) Carried(ctx context.Context, person, id string, version int) (Mail, error) {
 	mail, err := s.Find(ctx, person, id, version)

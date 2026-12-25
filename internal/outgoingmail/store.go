@@ -94,6 +94,13 @@ func find(ctx context.Context, db sqliteschema.Querier, person, id string, versi
 	return list[0], nil
 }
 
+func (s *Store) writtenIn(ctx context.Context, person, thread string) (found bool, err error) {
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM mails WHERE person = ? AND thread = ?)`, person, thread).Scan(&found); err != nil {
+		return false, fmt.Errorf("找一条对话里起草的邮件: %w", err)
+	}
+	return found, nil
+}
+
 // open 是还在等他点的，先作废的在前。
 func (s *Store) open(ctx context.Context, person string, now time.Time) ([]Mail, error) {
 	return queryMails(ctx, s.db, `m.person = ? AND m.state = 'open' AND m.expires_at > ?`+latest+` ORDER BY m.expires_at, m.id`, person, now.Unix())
