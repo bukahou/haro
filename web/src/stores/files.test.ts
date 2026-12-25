@@ -32,6 +32,7 @@ let created: Record<string, unknown>[] = []; // 建了几条对话
 let bodies: Record<string, unknown>[] = []; // 说的几句
 let uploads: { conversation: string; name: string | null }[] = [];
 let stored: Record<string, Turn[]> = {};
+const cleared = new Set<string>(); // 服务端已经没有的对话（一句都没说过、满一天清掉了的）
 let onUpload: (response: ServerResponse, request: IncomingMessage) => void;
 let onMessage: (response: ServerResponse, conversation: string) => void;
 
@@ -53,6 +54,7 @@ const conversationOf = (id: string, more: Partial<Conversation> = {}): Conversat
 beforeEach(() => {
   conversationId = crypto.randomUUID();
   [created, bodies, uploads, stored, onUpload, onMessage] = [[], [], [], {}, accept, answer];
+  cleared.clear();
   useFiles.setState({ known: {}, trays: {} });
   usePictures.setState({ known: {}, trays: {} });
   useDraftConversations.setState({ drafts: {} });
@@ -64,6 +66,7 @@ beforeEach(() => {
     const conversation = decodeURIComponent(pathname.split("/")[4] ?? "");
     if (request.method === "PATCH") return json(response, conversationOf(conversation, JSON.parse(body)));
     if (request.method !== "POST" && !pathname.endsWith("/turns")) return json(response, []);
+    if (cleared.has(conversation)) return problem(response, 404, "not_found", "找不到这项内容。");
     if (request.method !== "POST") return json(response, { turns: stored[conversation] ?? [], answering: false, next_before: null, next_after: null });
     if (pathname.endsWith("/files")) {
       uploads.push({ conversation, name: searchParams.get("name") });
@@ -259,6 +262,15 @@ test("先建好的那一条别处已经说过话了（复制出来的标签页�
   files().carry(conversation.conversation_id);
   await useChat.getState().send(conversation.conversation_id, "看看"); // 等传好了才说
   assert.deepEqual([conversation.conversation_id, bodies], ["c2", [{ text: "看看", files: ["f2"] }]]);
+});
+
+test("先建好的那一条放了一天、服务端清掉了：不接着用，另建一条，文件重新传", async () => {
+  await pickInNew("usual", file("1"));
+  cleared.add("c1");
+  const conversation = await useChat.getState().start(false, "daily", await drafts().claim("usual"));
+  files().carry(conversation.conversation_id);
+  await useChat.getState().send(conversation.conversation_id, "看看");
+  assert.deepEqual([conversation.conversation_id, uploads.map((upload) => upload.conversation), bodies], ["c2", ["c1", "c2"], [{ text: "看看", files: ["f2"] }]]);
 });
 
 test("改传别处：服务端说不收的那一份不再问一遍，断了的重新传", async () => {

@@ -302,3 +302,15 @@ func TestTodosWaitTheirOwnThreeDays(t *testing.T) {
 		t.Errorf("撤销回来的那件还在：%+v %v", list, err)
 	}
 }
+
+// 接线：要办的用自己的那一份期限（撤销得了多久也照它），别的几类用原来的；没开要办的没有那一份。
+func TestTodosHaveTheirOwnWindow(t *testing.T) {
+	deps := services{removed: retention.NewWindow(time.Hour, 0, time.Now), removedTodos: retention.NewWindow(time.Hour, 0, time.Now)}
+	rounds := expiredRounds(deps, tooling{todos: &todos.Service{}}, nil, nil, slog.New(slog.DiscardHandler))
+	if len(rounds) != 2 || rounds[0].kept != deps.removed || rounds[0].todos != nil || rounds[1].kept != deps.removedTodos || rounds[1].todos == nil {
+		t.Errorf("%+v", rounds)
+	}
+	if rounds = expiredRounds(deps, tooling{}, nil, nil, slog.New(slog.DiscardHandler)); len(rounds) != 1 {
+		t.Errorf("没开要办的：%d 份", len(rounds))
+	}
+}

@@ -64,18 +64,13 @@ func (e expiredData) places() (places []retention.Place) {
 // startPurge 在后台清，随 ctx 结束。
 func startPurge(ctx context.Context, settings config.ServerSettings, deps services, kit tooling, book *brain.ConversationBook, background *backstory.Service,
 	logger *slog.Logger, shutdown *shutdownSteps) error {
-	expired := expiredData{kept: deps.removed, conversations: deps.conversations, book: book, background: background, memory: kit.memory, calendar: kit.calendar,
-		logger: logger.With("component", "purge")}
+	rounds := expiredRounds(deps, kit, book, background, logger.With("component", "purge"))
 	if settings.AttachmentsDir != "" {
 		images, err := attachments.OpenFiles(settings.AttachmentsDir)
 		if err != nil {
 			return err
 		}
-		expired.images = images
-	}
-	rounds := []expiredData{expired}
-	if kit.todos != nil {
-		rounds = append(rounds, expiredData{kept: deps.removedTodos, todos: kit.todos, logger: expired.logger})
+		rounds[0].images = images
 	}
 	logger.Info("删掉的对话、日程、要办的、记忆满期限彻底删", "keep", settings.KeepRemoved())
 	for _, each := range rounds {
@@ -99,6 +94,15 @@ func startPurge(ctx context.Context, settings config.ServerSettings, deps servic
 		})
 	})
 	return nil
+}
+
+// expiredRounds 是各自等各自的几份：对话、日程、记忆、背景一份，后来才开始彻底删的要办的一份。
+func expiredRounds(deps services, kit tooling, book *brain.ConversationBook, background *backstory.Service, logger *slog.Logger) []expiredData {
+	rounds := []expiredData{{kept: deps.removed, conversations: deps.conversations, book: book, background: background, memory: kit.memory, calendar: kit.calendar, logger: logger}}
+	if kit.todos != nil {
+		rounds = append(rounds, expiredData{kept: deps.removedTodos, todos: kit.todos, logger: logger})
+	}
+	return rounds
 }
 
 // purgeRound 每一份各做一轮，一份出错不耽误别的；next 是多久以后再来（等够了就清，不用再等一天）。
