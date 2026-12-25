@@ -73,9 +73,7 @@ func FixedCostTools(book FixedCostBook, cash ExpenseMoney, location *time.Locati
 		AddChangeOrRemovalTool(server, bringsOutsideContent(brain.OutsideSometimes, &mcp.Tool{Name: ChangeFixedCostTool,
 			Description: "改、停、重开、删一条固定支出：只管以后的，记过的账不动。「房租涨到 85000」改 amount；「电费不用自动记了，到时候问我」填 varies。退订了、不用付了用 stop；明说删掉才用 delete（能找回）。" +
 				"主人说刚记的一笔就是某条固定支出的这一次时，用 same_as 加上 expense_id：不会记两遍，自动记过的那笔跟着拿掉；他说了是哪一次的填 due_on。"}),
-			func(in changeFixedCostInput) bool {
-				return in.Action == fixedActionDelete || in.Action == fixedActionSameAs
-			},
+			changeFixedCostInput.askRule,
 			desk.describe, desk.change)
 		AddAskedChangeTool(server, &mcp.Tool{Name: RecordFixedCostTool, // 「这次没有」没有改动记录、撤不了：看过别人写的内容以后先问
 			Description: "每次金额不一样的固定支出，主人说了这次多少时用它记（「电费 8123」），不要用 " + AddExpenseTool + " 另记一笔。id 在情况说明、" + ListFixedCostsTool + " 里。" +
@@ -247,6 +245,14 @@ type changeFixedCostInput struct {
 	Category      string `json:"category,omitempty" jsonschema:"分类的键"`
 	PaymentMethod string `json:"payment_method,omitempty"`
 	Note          string `json:"note,omitempty"`
+}
+
+// askRule：删、和已经记的那一笔对上（自动记的那笔跟着拿掉）照删的规矩；改、停、重开照改的。
+func (in changeFixedCostInput) askRule() askRule {
+	if in.Action == fixedActionDelete || in.Action == fixedActionSameAs {
+		return askAsRemoval
+	}
+	return askAsChange
 }
 
 func (d fixedCostDesk) patch(ctx context.Context, in changeFixedCostInput) (expenses.FixedPatch, error) {
