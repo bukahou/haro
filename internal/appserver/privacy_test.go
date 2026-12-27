@@ -149,9 +149,9 @@ func TestPrivacyCalendarSubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 	for language, want := range map[string][]string{
-		"zh": {"默认关着", "知道这个地址的人", "标题、时间、地点", "看不到备注、要办的事", "旧的马上失效", "关掉"},
-		"ja": {"初期設定はオフ", "この URL を知っている人", "タイトル・日時・場所", "メモ、やること", "すぐに無効", "オフにする"},
-		"en": {"off until you turn it on", "anyone who knows the address", "titles, times and places", "cannot see notes, to-dos", "stops working immediately", "turn it off"},
+		"zh": {"默认关着", "知道这个地址的人", "标题、时间、地点和每条最后改动的时间", "看不到备注、要办的事", "旧的马上失效", "关掉"},
+		"ja": {"初期設定はオフ", "この URL を知っている人", "タイトル・日時・場所と、それぞれを最後に変更した日時", "メモ、やること", "すぐに無効", "オフにする"},
+		"en": {"off until you turn it on", "anyone who knows the address", "titles, times and places of", "when each was last changed", "cannot see notes, to-dos", "stops working immediately", "turn it off"},
 	} {
 		written := func(facts PrivacyFacts) []string {
 			for _, section := range policy.render(language, facts, appTexts).Sections {
