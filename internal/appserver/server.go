@@ -146,7 +146,10 @@ type Options struct {
 	Todos            Todos     // 要办的；nil = 没有（那几个接口回 501，client-config 的 todos 没有）
 	TimeZone         string    // 家里的时区（IANA 的名字；和 Calendar、Todos 用的是同一个）
 	Calendar         Calendar  // 日历；nil = 没有（日历的接口回 501）
-	Expenses         Expenses  // 记账；nil = 没有（记账的接口回 501）
+	// CalendarFeeds 是日历的订阅地址；nil = 没开（那几个接口回 501，开关是 false，地址都是 404）。开着时 Calendar、PublicURL 也要有
+	CalendarFeeds CalendarFeeds
+	PublicURL     string   // App 接口的公网根地址（拼订阅地址用）
+	Expenses      Expenses // 记账；nil = 没有（记账的接口回 501）
 	// FixedCosts 是固定支出、和前几个月比、每月总额（和 Expenses 是同一个，一起有）；FixedCostsChanged 在加了、改了以后调用（今天就到日子的马上记）
 	FixedCosts        FixedCosts
 	FixedCostsChanged func()
@@ -265,6 +268,7 @@ func NewHandler(ctx context.Context, opts Options) (http.Handler, error) {
 	mux.Handle(receiptImageByIDPattern, limiter.wrap(http.HandlerFunc(server.getReceiptImageByID), server))
 	mux.Handle(expenseAddImagePattern, limiter.wrap(http.HandlerFunc(server.addExpenseImage), server))
 	mux.Handle(expenseImageByIDPattern, limiter.wrap(http.HandlerFunc(server.getExpenseImageByID), server))
+	mux.Handle(feedPrefix, limiter.wrapAt("feed", feedPerMinute, http.HandlerFunc(server.calendarFeed), server))          // 不登录、地址就是钥匙：不经生成的代码
 	mux.Handle("GET "+ConnectorCallbackPath, limiter.wrap(http.HandlerFunc(server.finishConnectorAuthorization), server)) // 浏览器跳转
 	// 同步日历的请求体大、条数多：遇到第一处不对就停（每一处都攒着的话，几十万条能吃掉上 GB 内存）
 	mux.Handle(syncPattern, limiter.wrap(gate.wrap(validator(false)(generated)), server))

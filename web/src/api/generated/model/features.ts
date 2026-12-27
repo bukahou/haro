@@ -37,4 +37,6 @@ export interface Features {
   mail?: boolean;
   /** 收文件（uploadFile，0.39.0）；没有这一项、false = 没开，不显示入口 */
   files?: boolean;
+  /** 日历订阅（getCalendarSubscription，0.41.0）；没有这一项、false = 没开，不显示入口 */
+  calendar_subscription?: boolean;
 }

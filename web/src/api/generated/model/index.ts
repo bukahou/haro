@@ -50,6 +50,7 @@ export * from './briefingUpdate';
 export * from './calendarDefaults';
 export * from './calendarEvent';
 export * from './calendarSource';
+export * from './calendarSubscription';
 export * from './calendarSync';
 export * from './calendarSyncRequest';
 export * from './calendarSyncResult';

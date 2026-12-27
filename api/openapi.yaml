@@ -2590,6 +2590,119 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/v1/calendar/subscription:
+    get:
+      tags: [calendar]
+      operationId: getCalendarSubscription
+      summary: 日历订阅：开没开、地址（0.41.0）
+      description: |
+        一个网址，加进 iPhone 自带的日历、谷歌日历里，haro 记的日程和提醒就显示在那边（只读，自己更新）。默认关着，本人打开了才有。
+        服务端没有这个功能（ClientConfig.features.calendar_subscription 不是 true）时回 501 not_implemented。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 现在的样子
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarSubscription'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [calendar]
+      operationId: openCalendarSubscription
+      summary: 打开订阅；已经开着的回原来的地址（双击、网络重发不会换）（0.41.0）
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 开着，带着地址
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarSubscription'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      tags: [calendar]
+      operationId: closeCalendarSubscription
+      summary: 关掉订阅：地址马上失效，再打开是新的地址；本来就没开的也回 204（0.41.0）
+      responses:
+        '204':
+          description: 关掉了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/calendar/subscription/renew:
+    post:
+      tags: [calendar]
+      operationId: renewCalendarSubscription
+      summary: 换一个新的地址：旧的马上失效，`last_read_at` 清空（0.41.0）
+      description: |
+        加过旧地址的日历都要重新加。每调一次换一次：点一下只发一次，没收到回答时先重新取（getCalendarSubscription）看现在是哪个地址。
+        还没打开的回 409（`code` 是 conflict）。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 新的地址
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarSubscription'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/calendar/feed/{file}:
+    parameters:
+      - name: file
+        in: path
+        required: true
+        description: 令牌（43 个字）加 `.ics`。知道它就读得到，不要写进日志
+        schema:
+          type: string
+    get:
+      tags: [calendar]
+      operationId: getCalendarFeed
+      summary: 订阅的内容：一份 iCalendar，给日历 App 来取的（0.41.0）
+      description: |
+        App 不调它：地址在 CalendarSubscription 里，整个交给系统的日历去订阅。也收 HEAD。
+
+        - 有什么：haro 自己记的日程和提醒，标题、时间、地点；重复的写成规则。没有备注、提醒的时间、要办的、从系统日历同步进来的；结束超过一年的不放。
+        - `ETag` 没变时回 304。里面写着建议一小时来取一次；来不来、多久一次由订阅的那边定，没有证据说 iPhone 照着做。
+        - 地址不对、换掉了、关掉了、账号停用了、正在注销的，回一样的 404，分不出是哪一种；撤销注销以后照旧能用。
+        - 限流单独算：每个来源每分钟 30 次。
+      security: []
+      responses:
+        '200':
+          description: 日历
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            text/calendar:
+              schema:
+                type: string
+        '304':
+          description: 没变
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          description: 来得太勤（带 Retry-After）
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/calendar/holidays:
     get:
       tags: [calendar]
@@ -6778,6 +6891,9 @@ components:
         files:
           type: boolean
           description: 收文件（uploadFile，0.39.0）；没有这一项、false = 没开，不显示入口
+        calendar_subscription:
+          type: boolean
+          description: 日历订阅（getCalendarSubscription，0.41.0）；没有这一项、false = 没开，不显示入口
     PendingKind:
       type: string
       description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票、watch 盯到期了的（0.35.0）、fixed_cost 固定支出问这次多少、fixed_cost_hint 要不要当固定支出（0.36.0）、mail 等你点发送的邮件（0.38.0）。以后会加新的值：不认识的照样显示
@@ -10782,6 +10898,37 @@ components:
             几件合在一起的、kind = event 的是空的，点通知就进那一页；前一天晚上先说的「明天 8 点前」只有 complete（再挪就过了期限）
           items:
             $ref: '#/components/schemas/TodoAlertAction'
+    CalendarSubscription:
+      type: object
+      description: 日历订阅现在的样子（0.41.0）
+      required: [enabled, https_url, webcal_url, opened_at, last_read_at, note]
+      properties:
+        enabled:
+          type: boolean
+          description: 开没开。没开时下面四项都是 null
+        https_url:
+          type: string
+          nullable: true
+          description: |
+            订阅地址，https 开头：谷歌日历、电脑上的日历填这个。知道它的人都看得到内容：要点一下才显示、才复制，不写进日志、不拿去统计。
+            开着却是 null = 服务端换过密钥，原来的地址照样能用、只是再也显示不出来，要看得见就换一个新的（renewCalendarSubscription）
+        webcal_url:
+          type: string
+          nullable: true
+          description: 同一个地址，webcal 开头：在 iPhone 上打开它，系统的日历会问要不要订阅。https_url 是 null 时它也是 null
+        opened_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 现在这个地址是什么时候开的（换过新的就是换的时候）
+        last_read_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 上次被哪个日历读取是什么时候（最多差一分钟）；没读过、刚换了新地址的是 null
+        note:
+          type: string
+          description: 写好的说明：里面有什么、没有什么，刚改的不会马上出现，知道地址的人都看得到。按 Accept-Language，直接显示
     CalendarSync:
       type: object
       required: [calendar_id, name, synced_at]

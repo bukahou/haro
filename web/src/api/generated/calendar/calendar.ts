@@ -24,6 +24,7 @@
  */
 import type {
   CalendarEvent,
+  CalendarSubscription,
   CalendarSync,
   CalendarSyncRequest,
   CalendarSyncResult,
@@ -52,6 +53,71 @@ export const listOccurrences = (
       return apiRequest<Occurrence[]>(
       {url: `/api/v1/calendar/occurrences`, method: 'GET',
         params
+    },
+      );
+    }
+  /**
+ * 一个网址，加进 iPhone 自带的日历、谷歌日历里，haro 记的日程和提醒就显示在那边（只读，自己更新）。默认关着，本人打开了才有。
+ * 服务端没有这个功能（ClientConfig.features.calendar_subscription 不是 true）时回 501 not_implemented。
+ * @summary 日历订阅：开没开、地址（0.41.0）
+ */
+export const getCalendarSubscription = (
+
+ ) => {
+      return apiRequest<CalendarSubscription>(
+      {url: `/api/v1/calendar/subscription`, method: 'GET'
+    },
+      );
+    }
+  /**
+ * @summary 打开订阅；已经开着的回原来的地址（双击、网络重发不会换）（0.41.0）
+ */
+export const openCalendarSubscription = (
+
+ ) => {
+      return apiRequest<CalendarSubscription>(
+      {url: `/api/v1/calendar/subscription`, method: 'PUT'
+    },
+      );
+    }
+  /**
+ * @summary 关掉订阅：地址马上失效，再打开是新的地址；本来就没开的也回 204（0.41.0）
+ */
+export const closeCalendarSubscription = (
+
+ ) => {
+      return apiRequest<void>(
+      {url: `/api/v1/calendar/subscription`, method: 'DELETE'
+    },
+      );
+    }
+  /**
+ * 加过旧地址的日历都要重新加。每调一次换一次：点一下只发一次，没收到回答时先重新取（getCalendarSubscription）看现在是哪个地址。
+ * 还没打开的回 409（`code` 是 conflict）。
+ * @summary 换一个新的地址：旧的马上失效，`last_read_at` 清空（0.41.0）
+ */
+export const renewCalendarSubscription = (
+
+ ) => {
+      return apiRequest<CalendarSubscription>(
+      {url: `/api/v1/calendar/subscription/renew`, method: 'POST'
+    },
+      );
+    }
+  /**
+ * App 不调它：地址在 CalendarSubscription 里，整个交给系统的日历去订阅。也收 HEAD。
+ *
+ * - 有什么：haro 自己记的日程和提醒，标题、时间、地点；重复的写成规则。没有备注、提醒的时间、要办的、从系统日历同步进来的；结束超过一年的不放。
+ * - `ETag` 没变时回 304。里面写着建议一小时来取一次；来不来、多久一次由订阅的那边定，没有证据说 iPhone 照着做。
+ * - 地址不对、换掉了、关掉了、账号停用了、正在注销的，回一样的 404，分不出是哪一种；撤销注销以后照旧能用。
+ * - 限流单独算：每个来源每分钟 30 次。
+ * @summary 订阅的内容：一份 iCalendar，给日历 App 来取的（0.41.0）
+ */
+export const getCalendarFeed = (
+    file: string,
+ ) => {
+      return apiRequest<string>(
+      {url: `/api/v1/calendar/feed/${file}`, method: 'GET'
     },
       );
     }
@@ -178,6 +244,11 @@ export const unsyncCalendar = (
       );
     }
   export type ListOccurrencesResult = NonNullable<Awaited<ReturnType<typeof listOccurrences>>>
+export type GetCalendarSubscriptionResult = NonNullable<Awaited<ReturnType<typeof getCalendarSubscription>>>
+export type OpenCalendarSubscriptionResult = NonNullable<Awaited<ReturnType<typeof openCalendarSubscription>>>
+export type CloseCalendarSubscriptionResult = NonNullable<Awaited<ReturnType<typeof closeCalendarSubscription>>>
+export type RenewCalendarSubscriptionResult = NonNullable<Awaited<ReturnType<typeof renewCalendarSubscription>>>
+export type GetCalendarFeedResult = NonNullable<Awaited<ReturnType<typeof getCalendarFeed>>>
 export type ListHolidaysResult = NonNullable<Awaited<ReturnType<typeof listHolidays>>>
 export type CreateEventResult = NonNullable<Awaited<ReturnType<typeof createEvent>>>
 export type GetEventResult = NonNullable<Awaited<ReturnType<typeof getEvent>>>

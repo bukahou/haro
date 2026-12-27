@@ -14,6 +14,7 @@ import (
 	"github.com/bukahou/haro/internal/backstory"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/brainserver"
+	"github.com/bukahou/haro/internal/calendar"
 	"github.com/bukahou/haro/internal/changes"
 	"github.com/bukahou/haro/internal/chat"
 	"github.com/bukahou/haro/internal/config"
@@ -225,6 +226,13 @@ func buildAppAPI(ctx context.Context, settings config.ServerSettings, deps servi
 	}
 	if kit.calendar != nil {
 		options.Calendar = kit.calendar
+	}
+	if settings.OffersCalendarSubscription() {
+		feeds, err := calendar.NewFeeds(kit.calendar, settings.ConnectorKeyBytes())
+		if err != nil {
+			return nil, err
+		}
+		options.CalendarFeeds, options.PublicURL = feeds, settings.AppPublicURL
 	}
 	if kit.todos != nil {
 		options.Todos = kit.todos

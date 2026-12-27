@@ -149,6 +149,18 @@ func (p problemReply) VisitUpdateTodoResponse(w http.ResponseWriter) error   { r
 func (p problemReply) VisitDeleteTodoResponse(w http.ResponseWriter) error   { return p.write(w) }
 func (p problemReply) VisitCompleteTodoResponse(w http.ResponseWriter) error { return p.write(w) }
 func (p problemReply) VisitReopenTodoResponse(w http.ResponseWriter) error   { return p.write(w) }
+func (p problemReply) VisitGetCalendarSubscriptionResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitOpenCalendarSubscriptionResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitRenewCalendarSubscriptionResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
+func (p problemReply) VisitCloseCalendarSubscriptionResponse(w http.ResponseWriter) error {
+	return p.write(w)
+}
 func (p problemReply) VisitPostponeTodoResponse(w http.ResponseWriter) error { return p.write(w) }
 func (p problemReply) VisitCancelResearchTaskResponse(w http.ResponseWriter) error {
 	return p.write(w)

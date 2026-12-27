@@ -33,10 +33,11 @@ var builtinPrivacy []byte
 
 // 这几节在固定的段落后面按实际设置补上段落（privacy.json 每种语言都要有）。
 const (
-	privacyConnectors   = "connectors"    // 每个常用服务一段：申请哪些权限
-	privacyThirdParties = "third_parties" // 每个收到数据的外部服务一段
-	privacyContact      = "contact"       // 联系方式
-	privacyServices     = "services"      // 集群里的服务找管理员：开着入口才有这一节
+	privacyCalendar     = "calendar_expenses" // 开着日历订阅时多一段：知道地址的人看得到什么
+	privacyConnectors   = "connectors"        // 每个常用服务一段：申请哪些权限
+	privacyThirdParties = "third_parties"     // 每个收到数据的外部服务一段
+	privacyContact      = "contact"           // 联系方式
+	privacyServices     = "services"          // 集群里的服务找管理员：开着入口才有这一节
 )
 
 // 收到数据的外部服务的用途（PrivacyRecipient.Kind）：privacy.json 的 recipients 里每种一段说明。
@@ -70,7 +71,9 @@ type PrivacyFacts struct {
 	SendsMail bool
 	// HearsServices：开着集群内的通知入口
 	HearsServices bool
-	Recipients    []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
+	// OffersCalendarSubscription：能打开日历订阅的地址
+	OffersCalendarSubscription bool
+	Recipients                 []PrivacyRecipient // 开着的、会收到数据的外部服务（按这个顺序列）
 }
 
 // PrivacyRecipient 是一个收到数据的外部服务。
@@ -93,9 +96,11 @@ type privacyText struct {
 	ConnectorPreset string            `json:"connector_preset"` // {name}、{scopes}
 	Recipients      map[string]string `json:"recipients"`       // 用途 → 一段说明（{hosts}）
 	RecipientsNone  string            `json:"recipients_none"`
-	MailSending     string            `json:"mail_sending"` // 开着替主人发邮件时，接在各个常用服务后面
-	Contact         string            `json:"contact"`      // {email}
-	ContactMissing  string            `json:"contact_missing"`
+	// CalendarSubscription 是开着日历订阅时，接在日历那一节后面的一段
+	CalendarSubscription string `json:"calendar_subscription"`
+	MailSending          string `json:"mail_sending"` // 开着替主人发邮件时，接在各个常用服务后面
+	Contact              string `json:"contact"`      // {email}
+	ContactMissing       string `json:"contact_missing"`
 }
 
 type privacyPolicy struct {
@@ -126,7 +131,7 @@ func loadPrivacy(appTexts *texts) (*privacyPolicy, error) {
 		return nil, fmt.Errorf("隐私政策：缺默认语言 %s", appTexts.Default)
 	}
 	keys := sectionKeys(reference.Sections)
-	for _, required := range []string{privacyConnectors, privacyThirdParties, privacyContact, privacyServices} {
+	for _, required := range []string{privacyCalendar, privacyConnectors, privacyThirdParties, privacyContact, privacyServices} {
 		if !slices.Contains(keys, required) {
 			return nil, fmt.Errorf("隐私政策：缺 %s 这一节", required)
 		}
@@ -140,7 +145,7 @@ func loadPrivacy(appTexts *texts) (*privacyPolicy, error) {
 			return nil, fmt.Errorf("隐私政策：%s 的节和 %s 不一样", code, appTexts.Default)
 		}
 		for name, value := range map[string]string{"title": text.Title, "updated_label": text.UpdatedLabel, "intro": text.Intro, "connector_preset": text.ConnectorPreset,
-			"recipients_none": text.RecipientsNone, "mail_sending": text.MailSending, "contact": text.Contact, "contact_missing": text.ContactMissing} {
+			"recipients_none": text.RecipientsNone, "mail_sending": text.MailSending, "calendar_subscription": text.CalendarSubscription, "contact": text.Contact, "contact_missing": text.ContactMissing} {
 			if strings.TrimSpace(value) == "" {
 				return nil, fmt.Errorf("隐私政策：%s 缺 %s", code, name)
 			}
@@ -196,6 +201,10 @@ func (p *privacyPolicy) render(language string, facts PrivacyFacts, appTexts *te
 			paragraphs = append(paragraphs, fill(paragraph, values))
 		}
 		switch section.Key {
+		case privacyCalendar:
+			if facts.OffersCalendarSubscription {
+				paragraphs = append(paragraphs, text.CalendarSubscription)
+			}
 		case privacyConnectors:
 			scopes := connectors.SendingScopes(facts.SendsMail)
 			for _, preset := range connectors.Presets {

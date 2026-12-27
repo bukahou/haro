@@ -885,7 +885,7 @@ func (s *Service) expired(event Event) bool {
 	return event.DeletedAt != nil && s.kept.Expired(*event.DeletedAt)
 }
 
-// ErasePerson 删掉这个人的全部日程和同步记录（彻底删账号时用；终端那边的提醒由提醒的调度自己删）。
+// ErasePerson 删掉这个人的全部日程、同步记录和订阅地址（彻底删账号时用；终端那边的提醒由提醒的调度自己删）。
 func (s *Service) ErasePerson(ctx context.Context, person string) error {
 	return s.store.ErasePerson(ctx, person)
 }

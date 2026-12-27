@@ -37,3 +37,5 @@ output-options:
     - getExpenseImageById
     # 连接器授权完回来的地址：浏览器跳转（不是 JSON），手写挂载
     - finishConnectorAuthorization
+    # 日历订阅的内容：不登录、地址就是钥匙，手写挂载，请求不经过会把地址写进日志的地方
+    - getCalendarFeed

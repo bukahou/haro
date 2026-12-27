@@ -61,6 +61,23 @@ func TestPrivacyFacts(t *testing.T) {
 	}) {
 		t.Error("别家的不写留 30 天")
 	}
+	// 日历订阅：密钥、App 的接口、日历三样都有才写（和真的给不给开是同一个判断）
+	subscribed := config.ServerSettings{ConnectorKey: "k", AppPublicURL: "https://haro.example.com"}
+	for name, c := range map[string]struct {
+		adjust func(*config.ServerSettings)
+		want   bool
+	}{
+		"都有":        {func(*config.ServerSettings) {}, true},
+		"没设密钥":      {func(s *config.ServerSettings) { s.ConnectorKey = "" }, false},
+		"没开 App 接口": {func(s *config.ServerSettings) { s.AppPublicURL = "" }, false},
+		"没开日历":      {func(s *config.ServerSettings) { s.ToolGroups = []string{config.ToolGroupMemory} }, false},
+	} {
+		settings := subscribed
+		c.adjust(&settings)
+		if got := privacyFacts(settings).OffersCalendarSubscription; got != c.want {
+			t.Errorf("日历订阅，%s：%v", name, got)
+		}
+	}
 	local := config.ServerSettings{OIDCIssuer: "https://id.example.com", LLMProvider: config.LLMLocal, ToolGroups: []string{config.ToolGroupMemory}}
 	if facts := privacyFacts(local); len(facts.Recipients) != 1 || facts.Recipients[0].Kind != appserver.RecipientLogin {
 		t.Errorf("本地模型、没有搜索和天气时只有登录：%+v", facts.Recipients)

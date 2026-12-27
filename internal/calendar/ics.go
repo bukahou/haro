@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/bukahou/haro/internal/recurrence"
 )
 
 // 日程写成一份 iCalendar（RFC 5545），苹果、谷歌的日历都导得进。重复的按家里的时区写（换成 UTC 的话「每周一」会差一天），时区的规则也写在里面。
@@ -28,12 +30,17 @@ const (
 	icsLineBytes = 75
 	// icsZoneYears：时区的规则往后写几年
 	icsZoneYears = 10
+	// icsRefresh 是订阅里写的「多久来取一次」：只是建议，来不来取由订阅的那边定
+	icsRefresh = "PT1H"
 )
 
 // icsWriter 一行一行写；出错以后不再写。
 type icsWriter struct {
 	into io.Writer
 	err  error
+	// subscribed：订阅用的，知道地址的人都看得到。只写标题、时间、地点；不写提醒（App 已经在响，不响两遍）、备注、哪个系统日历。
+	// 不是订阅的（导出数据）全写
+	subscribed bool
 }
 
 func (w *icsWriter) line(text string) {
@@ -64,11 +71,29 @@ func icsText(value string) string {
 
 // WriteICS 把 events 写成一份 iCalendar；location 是家里的时区。
 func WriteICS(into io.Writer, events []Event, location *time.Location, now time.Time) error {
-	w := &icsWriter{into: into}
+	return (&icsWriter{into: into}).calendar(events, location, now)
+}
+
+// WriteSubscriptionICS 同 WriteICS，写成订阅用的（见 icsWriter.subscribed）。events 没变时每次写的一样（时区换偏移的那几天除外）。
+func WriteSubscriptionICS(into io.Writer, events []Event, location *time.Location, now time.Time) error {
+	return (&icsWriter{into: into, subscribed: true}).calendar(events, location, now)
+}
+
+func (w *icsWriter) calendar(events []Event, location *time.Location, now time.Time) error {
 	w.line("BEGIN:VCALENDAR")
 	w.line("VERSION:2.0")
-	w.line("PRODID:-//haro//export//ZH")
+	if w.subscribed {
+		w.line("PRODID:-//haro//subscription//ZH")
+	} else {
+		w.line("PRODID:-//haro//export//ZH")
+	}
 	w.line("CALSCALE:GREGORIAN")
+	if w.subscribed { // 名字、多久来取一次：正式的写法（RFC 7986）和苹果、微软认的旧写法各写一遍
+		w.line("NAME:haro")
+		w.line("X-WR-CALNAME:haro")
+		w.line("REFRESH-INTERVAL;VALUE=DURATION:" + icsRefresh)
+		w.line("X-PUBLISHED-TTL:" + icsRefresh)
+	}
 	first := now
 	for _, event := range events {
 		if !event.AllDay && event.Start.Before(first) {
@@ -128,7 +153,11 @@ func (w *icsWriter) event(event Event, location *time.Location, now time.Time) {
 	}
 	w.line("BEGIN:VEVENT")
 	w.line("UID:" + event.ID + "@haro")
-	w.line("DTSTAMP:" + now.UTC().Format(icsUTC))
+	stamp := now
+	if w.subscribed { // 没改过的每次一样：来取的那边才看得出没变
+		stamp = event.UpdatedAt
+	}
+	w.line("DTSTAMP:" + stamp.UTC().Format(icsUTC))
 	if !event.CreatedAt.IsZero() {
 		w.line("CREATED:" + event.CreatedAt.UTC().Format(icsUTC))
 	}
@@ -137,13 +166,24 @@ func (w *icsWriter) event(event Event, location *time.Location, now time.Time) {
 		w.line(at("DTEND", event.End))
 	}
 	if event.Rule != "" {
-		w.line("RRULE:" + strings.Join(strings.Fields(strings.TrimPrefix(event.Rule, "RRULE:")), ""))
+		rule := strings.Join(strings.Fields(strings.TrimPrefix(event.Rule, "RRULE:")), "")
+		if w.subscribed {
+			rule = icsUntil(rule, event.AllDay, location)
+		}
+		w.line("RRULE:" + rule)
 	}
 	for _, excluded := range event.Exdates {
 		w.line(at("EXDATE", excluded))
 	}
 	w.text("SUMMARY", event.Title)
 	w.text("LOCATION", event.Location)
+	if w.subscribed {
+		if event.Origin == OriginReminder { // 提醒不占着时间
+			w.line("TRANSP:TRANSPARENT")
+		}
+		w.line("END:VEVENT")
+		return
+	}
 	w.text("DESCRIPTION", event.Notes)
 	w.text("CATEGORIES", event.CalendarName)
 	leads := slices.Clone(event.Alerts)
@@ -156,4 +196,26 @@ func (w *icsWriter) event(event Event, location *time.Location, now time.Time) {
 		w.line("END:VALARM")
 	}
 	w.line("END:VEVENT")
+}
+
+// icsUntil 把规则里的截止写成和开始同一种：有钟点的写 UTC 的时刻，全天的写日期（RFC 5545 要求一样，不一样的有的日历整条不认、少最后一次）。
+func icsUntil(rule string, allDay bool, location *time.Location) string {
+	if allDay {
+		location = time.UTC
+	}
+	option, err := recurrence.ParseOption(rule, location)
+	if err != nil || option.Until.IsZero() {
+		return rule
+	}
+	until := "UNTIL=" + option.Until.UTC().Format(icsUTC)
+	if allDay {
+		until = "UNTIL=" + option.Until.UTC().Format(icsDate)
+	}
+	parts := strings.Split(rule, ";")
+	for i, part := range parts {
+		if name, _, _ := strings.Cut(part, "="); strings.EqualFold(name, "UNTIL") {
+			parts[i] = until
+		}
+	}
+	return strings.Join(parts, ";")
 }
