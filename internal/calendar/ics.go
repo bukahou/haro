@@ -58,8 +58,8 @@ func (s *Service) writtenByHaro(ctx context.Context, person, externalID string) 
 type icsWriter struct {
 	into io.Writer
 	err  error
-	// subscribed：订阅用的，知道地址的人都看得到。只写标题、时间、地点；不写提醒（App 已经在响，不响两遍）、备注、哪个系统日历。
-	// 不是订阅的（导出数据）全写
+	// subscribed：订阅用的，知道地址的人都看得到。只写标题、时间、地点（和标准要求的 DTSTAMP）；不写提醒（App 已经在响，不响两遍）、备注、
+	// 哪个系统日历、什么时候记的。不是订阅的（导出数据）全写
 	subscribed bool
 }
 
@@ -83,9 +83,15 @@ func (w *icsWriter) text(name, value string) {
 	}
 }
 
-// icsText 转义一段字。
+// icsText 转义一段字。标准不许的控制字符去掉（制表符可以留）：标题里夹了一个（从 Word 贴进来的换行就是），有的日历会整份不收。
 func icsText(value string) string {
 	value = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(value)
+	value = strings.Map(func(char rune) rune {
+		if (char < 0x20 && char != '\n' && char != '\t') || char == 0x7f {
+			return -1
+		}
+		return char
+	}, value)
 	return strings.NewReplacer(`\`, `\\`, ";", `\;`, ",", `\,`, "\n", `\n`).Replace(value)
 }
 
@@ -178,7 +184,7 @@ func (w *icsWriter) event(event Event, location *time.Location, now time.Time) {
 		stamp = event.UpdatedAt
 	}
 	w.line("DTSTAMP:" + stamp.UTC().Format(icsUTC))
-	if !event.CreatedAt.IsZero() {
+	if !event.CreatedAt.IsZero() && !w.subscribed {
 		w.line("CREATED:" + event.CreatedAt.UTC().Format(icsUTC))
 	}
 	w.line(at("DTSTART", event.Start))
@@ -187,10 +193,7 @@ func (w *icsWriter) event(event Event, location *time.Location, now time.Time) {
 	}
 	if event.Rule != "" {
 		rule := strings.Join(strings.Fields(strings.TrimPrefix(event.Rule, "RRULE:")), "")
-		if w.subscribed {
-			rule = icsUntil(rule, event.AllDay, location)
-		}
-		w.line("RRULE:" + rule)
+		w.line("RRULE:" + icsUntil(rule, event.AllDay, location))
 	}
 	for _, excluded := range event.Exdates {
 		w.line(at("EXDATE", excluded))

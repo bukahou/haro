@@ -200,7 +200,7 @@ func TestFeedContents(t *testing.T) {
 	if !slices.Equal(titles, want) {
 		t.Errorf("放了 %q，应是 %q", titles, want)
 	}
-	for _, hidden := range []string{"医保卡", "DESCRIPTION", "VALARM", "CATEGORIES", "公司", "别人", "删了的", "主人"} {
+	for _, hidden := range []string{"医保卡", "DESCRIPTION", "VALARM", "CATEGORIES", "CREATED", "公司", "别人", "删了的", "主人"} {
 		if strings.Contains(text, hidden) {
 			t.Errorf("不该有 %q", hidden)
 		}
@@ -218,7 +218,7 @@ func TestFeedContents(t *testing.T) {
 		t.Errorf("一条都没有也是一份完整的日历：%s", empty)
 	}
 	if exported := new(strings.Builder); WriteICS(exported, must[[]Event](t)(f.calendar.All(ctx, "主人")), time.UTC, f.now) != nil ||
-		!strings.Contains(exported.String(), "DESCRIPTION:带上医保卡") || !strings.Contains(exported.String(), "BEGIN:VALARM") || !strings.Contains(exported.String(), "CATEGORIES:公司日历") ||
+		!strings.Contains(exported.String(), "DESCRIPTION:带上医保卡") || !strings.Contains(exported.String(), "CREATED:") || !strings.Contains(exported.String(), "BEGIN:VALARM") || !strings.Contains(exported.String(), "CATEGORIES:公司日历") ||
 		strings.Contains(exported.String(), "X-WR-CALNAME") || strings.Contains(exported.String(), "TRANSP") {
 		t.Error("导出数据照旧：备注、提醒、同步进来的都在")
 	}
