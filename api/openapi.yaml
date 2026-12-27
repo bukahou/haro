@@ -3622,6 +3622,14 @@ paths:
       summary: 一个月的汇总：合计（换成默认货币 + 按币种分开 + 换算提示）、按分类、按店（各自按合计从大到小）、上个月的合计
       parameters:
         - $ref: '#/components/parameters/Month'
+        - name: category_limit
+          in: query
+          description: |
+            按分类的那一块最多打算列几类（0.41.0），没列的几类一共多少在回答的 `other_categories` 里。
+            `categories` 不受它影响，照旧全给。不带 = 不算「其余几类」（`other_categories` 是 null）
+          schema:
+            type: integer
+            minimum: 1
       responses:
         '200':
           description: 汇总
@@ -5671,8 +5679,29 @@ components:
             - $ref: '#/components/schemas/MoneyTotal'
         categories:
           type: array
+          description: 全部分类，按换算后的合计从大到小（带了 category_limit 也全给）
           items:
             $ref: '#/components/schemas/ExpenseGroup'
+        other_categories:
+          type: object
+          nullable: true
+          description: |
+            「其余几类」那一行（0.41.0）：带了 category_limit、排在后面没列的有两类以上才有。
+
+            App 照这个列：是 null 时 `categories` 全部列出来；不是 null 时只列前 `categories.length - other_categories.count` 类，
+            最后加一行「其余 `count` 类」，金额是这里的 `total`。只有一类没列时直接把那一类列出来，所以这时是 null，列出来的比 category_limit 多一类。
+
+            合计由服务端先把这几类的原币加起来再换算，App 不要自己把各类的金额相加。
+            有外币时每一行、「一共」各自四舍五入到默认货币的最小单位，几行加起来和 `total` 可能差一两个最小单位（例如 1 日元），是正常的
+          required: [count, total]
+          properties:
+            count:
+              type: integer
+              description: 没列的有几类（最少 2）
+            total:
+              description: 这几类一共多少
+              allOf:
+                - $ref: '#/components/schemas/MoneyTotal'
         merchants:
           type: array
           items:

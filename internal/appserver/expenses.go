@@ -545,6 +545,21 @@ func (s *Server) SummarizeExpenses(ctx context.Context, request appapi.Summarize
 		}
 		reply.Categories = append(reply.Categories, item)
 	}
+	// 只剩一类没列时把它列出来就行，不用「其余 1 类」
+	if limit := request.Params.CategoryLimit; limit != nil && len(summary.Categories)-*limit > 1 {
+		rest := money.Sum{} // 按原币加起来再换算：各类换算、四舍五入以后的数加起来会差
+		for _, category := range summary.Categories[*limit:] {
+			rest.AddSum(category.Sum)
+		}
+		others, _, err := total(rest)
+		if err != nil {
+			return s.expensesProblem(ctx, "换算账目", err), nil
+		}
+		reply.OtherCategories = &struct {
+			Count int               `json:"count"`
+			Total appapi.MoneyTotal `json:"total"`
+		}{Count: len(summary.Categories) - *limit, Total: others}
+	}
 	for _, merchant := range summary.Merchants {
 		item, err := group(merchant.Key, nil, merchant.Sum, merchant.Count)
 		if err != nil {

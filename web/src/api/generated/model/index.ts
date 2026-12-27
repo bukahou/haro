@@ -125,6 +125,7 @@ export * from './expenseItemInput';
 export * from './expenseSettings';
 export * from './expenseSettingsPatch';
 export * from './expenseSummary';
+export * from './expenseSummaryOtherCategories';
 export * from './exportExpensesParams';
 export * from './features';
 export * from './featureUnavailableResponse';

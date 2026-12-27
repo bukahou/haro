@@ -30,4 +30,10 @@ export type SummarizeExpensesParams = {
    * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
    */
   month?: MonthParameter;
+  /**
+   * 按分类的那一块最多打算列几类（0.41.0），没列的几类一共多少在回答的 `other_categories` 里。
+   * `categories` 不受它影响，照旧全给。不带 = 不算「其余几类」（`other_categories` 是 null）
+   * @minimum 1
+   */
+  category_limit?: number;
 };
