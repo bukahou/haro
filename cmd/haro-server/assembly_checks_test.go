@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/bukahou/haro/internal/config"
-	"github.com/bukahou/haro/internal/connectors"
 	"github.com/bukahou/haro/internal/research"
+	"github.com/bukahou/haro/internal/sealing"
 	"github.com/bukahou/haro/internal/speech"
 )
 
@@ -117,10 +117,10 @@ func TestVoiceEmotionsMustBeKnown(t *testing.T) {
 	}
 }
 
-// 配置里校验的密钥长度和连接器要的一致。
+// 配置里校验的密钥长度和加密要的一致。
 func TestConnectorKeySizeMatches(t *testing.T) {
-	if config.ConnectorKeySize != connectors.KeySize {
-		t.Errorf("配置校验 %d 字节，连接器要 %d", config.ConnectorKeySize, connectors.KeySize)
+	if config.ConnectorKeySize != sealing.KeySize {
+		t.Errorf("配置校验 %d 字节，加密要 %d", config.ConnectorKeySize, sealing.KeySize)
 	}
 }
 

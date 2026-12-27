@@ -622,11 +622,15 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 	for _, edition := range outreach.Editions() {
 		editions = append(editions, string(edition))
 	}
+	var alertActions []string
+	for _, action := range todos.NagActions {
+		alertActions = append(alertActions, string(action))
+	}
 	states := []string{string(changes.StateCurrent), string(changes.StateChanged), string(changes.StateDeleted), string(changes.StateUndone), appapi.ChangeStateUnknown}
 	for name, sent := range map[string][]string{"ChangeKind": kinds, "ChangeAction": actions, "ChangeState": states, "TurnEnding": endings, "ConfirmationState": confirmations,
-		"BriefingEdition": editions,
-		"ChangeScope":     {calendar.ScopeThis, calendar.ScopeFuture, calendar.ScopeAll},
-		"TodoStanding":    standings, "PhoneAlertKind": phoneAlertKinds, "PendingKind": pendingKinds,
+		"BriefingEdition": editions, "TodoAlertAction": alertActions,
+		"ChangeScope":  {calendar.ScopeThis, calendar.ScopeFuture, calendar.ScopeAll},
+		"TodoStanding": standings, "PhoneAlertKind": phoneAlertKinds, "PendingKind": pendingKinds,
 		"PendingScreen": {screenConversation, screenTerminalApprovals, screenAccounts, screenReceipt, screenWatch, screenFixedCost, screenFixedCosts, screenMail}} {
 		schema := spec.Components.Schemas[name].Value
 		listed, _ := json.Marshal(schema.Extensions["x-extensible-enum"])
@@ -640,7 +644,7 @@ func TestOpenEnumsMatchTheContract(t *testing.T) {
 			keys = append(keys, "change.title."+kind+"."+action)
 		}
 	}
-	keys = append(keys, "change.title.todo.done", "change.title.todo.reopened")
+	keys = append(keys, "change.title.todo.done", "change.title.todo.reopened", "change.title.todo.postponed")
 	for _, standing := range standings {
 		keys = append(keys, "todo.group."+standing)
 	}

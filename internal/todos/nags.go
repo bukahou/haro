@@ -220,7 +220,23 @@ func (s *Service) NagLine(ctx context.Context, nag reminders.Nag) (brain.Announc
 type UpcomingNag struct {
 	At   time.Time
 	Text string
+	// Todos 是这一句算进去的全部（没念出来的也在内），念的先后
+	Todos []int64
+	// Occurrence 是说的那一件的哪一次（见 Todo.Occurrence）、Actions 是能直接对它做的：几件合在一起的都没有
+	Occurrence string
+	Actions    []NagAction
 }
+
+// NagAction 是一次催的通知上能直接做的事。
+type NagAction string
+
+const (
+	NagComplete NagAction = "complete" // 打勾（CompleteOccurrence）
+	NagPostpone NagAction = "postpone" // 挪到明天（Postpone）
+)
+
+// NagActions 是全部。
+var NagActions = []NagAction{NagComplete, NagPostpone}
 
 // UpcomingNags 是 person 从现在（不含）到 until（含）的几次催，时间先后；照现在的情况算（之后办完了、改了的要重新问），话用 language 写。
 // 手机上的通知从这里取，和终端那边是同样的几个时刻、同样的话；挪到之后的那次已经催过的（unspokenNags）不给。
@@ -250,11 +266,37 @@ func (s *Service) UpcomingNags(ctx context.Context, person string, until time.Ti
 				}
 			}
 			if list := s.nagsAt(open, quiet, nag.at, nag.at); !list.empty() {
-				nags = append(nags, UpcomingNag{At: nag.at, Text: s.nagLine(language, list, quiet, nag.at).Text})
+				upcoming := UpcomingNag{At: nag.at, Text: s.nagLine(language, list, quiet, nag.at).Text}
+				for _, todo := range slices.Concat(list.today, list.early) {
+					upcoming.Todos = append(upcoming.Todos, todo.ID)
+				}
+				if len(upcoming.Todos) == 1 {
+					upcoming.Occurrence, upcoming.Actions = s.offered(open, list, nag.at)
+				}
+				nags = append(nags, upcoming)
 			}
 		}
 	}
 	return nags, nil
+}
+
+// offered 是只说一件（list 里只有它）的那次催说的是哪一次、能直接对它做什么。今天到期的能打勾、能挪到明天（一天好几次的不能挪：会盖掉中间那次）；
+// 前一天先说的只能打勾，再挪就过了期限。
+// 前一天先说的要是还没轮到（上一次过期没办，明天一早又轮到了），打勾打的是上一次：不给。
+func (s *Service) offered(open []Todo, list nagList, at time.Time) (occurrence string, actions []NagAction) {
+	if len(list.today) > 0 {
+		told := list.today[0]
+		if s.skipsOne(told, at) {
+			return told.Occurrence(), []NagAction{NagComplete}
+		}
+		return told.Occurrence(), []NagAction{NagComplete, NagPostpone}
+	}
+	told := list.early[0]
+	stored := open[slices.IndexFunc(open, func(todo Todo) bool { return todo.ID == told.ID })]
+	if s.asOf(stored, at).Occurrence() != told.Occurrence() {
+		return told.Occurrence(), nil
+	}
+	return told.Occurrence(), []NagAction{NagComplete}
 }
 
 // NagClocks 是安静时段是 quiet 的那家平常到期那天几点催（从 0 点起多久，按 Location）：落在安静时段的已经挪好了。

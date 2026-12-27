@@ -301,17 +301,27 @@ type Completion struct {
 
 // Complete 打勾。重复的办完的是现在的那一次（又轮到了的，是今天那次），按规则出它以后的下一次，两条是一次改动。已经办完的 ErrDone。
 func (s *Service) Complete(ctx context.Context, person string, id int64) (Completion, error) {
+	return s.CompleteOccurrence(ctx, person, id, "")
+}
+
+// CompleteOccurrence 同 Complete，occurrence 是要办完的是哪一次（见 Todo.Occurrence；空 = 现在的那次）：已经轮到了新的一次的 ErrOtherOccurrence，
+// 昨晚的通知今早才点，不会把今天的打上勾。id 已经在别处办完了的，办的是那一次现在在的那一件：交回来的编号和 id 不一样。
+func (s *Service) CompleteOccurrence(ctx context.Context, person string, id int64, occurrence string) (Completion, error) {
 	var out Completion
 	err := s.change(ctx, person, changes.ActionUpdated, func(tx *sql.Tx, recorder *changes.Recorder) error {
-		todo, err := watched(ctx, tx, recorder, person, id)
+		todo, err := watchedOccurrence(ctx, tx, recorder, person, id, occurrence)
 		if err != nil {
 			return err
 		}
+		id := todo.ID
 		if todo.Done() {
 			return ErrDone
 		}
 		now := s.moment()
 		todo = s.Current(todo)
+		if err := todo.checkOccurrence(occurrence); err != nil {
+			return err
+		}
 		todo.DoneAt, todo.UpdatedAt = now, now
 		if err := updateTodo(ctx, tx, todo); err != nil {
 			return err

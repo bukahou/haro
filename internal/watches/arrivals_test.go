@@ -362,6 +362,9 @@ func TestMailNeedsOwner(t *testing.T) {
 	if got.StateAt(d.service.Now()) != StateBlocked || got.Progress.Failures != 0 {
 		t.Errorf("授权过期：%+v", got.Progress)
 	}
+	if active, err := d.service.CountActive(t.Context(), "主人"); active != 0 || err != nil {
+		t.Errorf("被挡住、停了的不算在盯：%d %v", active, err)
+	}
 	if told := d.messenger.last(); len(d.messenger.texts()) != 1 || told.route != string(outreach.RouteApp) || !strings.Contains(told.text, "重新接入") {
 		t.Errorf("停了告诉一次，只放 App：%+v", d.messenger.posted)
 	}

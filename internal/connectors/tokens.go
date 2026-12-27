@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/oauth2"
 
+	"github.com/bukahou/haro/internal/sealing"
 	"github.com/bukahou/haro/internal/tools"
 )
 
@@ -29,7 +30,7 @@ func (s *Service) sealToken(connectorID string, token *oauth2.Token) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	return s.sealer.seal(data, tokenPurpose(connectorID)), nil
+	return s.sealer.Seal(data, tokenPurpose(connectorID)), nil
 }
 
 // token 是库里存着的令牌；还没授权时为 nil。
@@ -44,7 +45,7 @@ func (s *Service) storedToken(ctx context.Context, connectorID string) (*oauth2.
 	if err != nil || sealed == nil {
 		return nil, sealed, err
 	}
-	data, err := s.sealer.open(sealed, tokenPurpose(connectorID))
+	data, err := s.sealer.Open(sealed, tokenPurpose(connectorID))
 	if err != nil {
 		return nil, sealed, err
 	}
@@ -133,7 +134,7 @@ func (k *tokenKeeper) ready(ctx context.Context) error {
 	token, sealed, err := k.service.storedToken(ctx, k.connector.ID)
 	k.stored = sealed
 	switch {
-	case errors.Is(err, errUnsealable):
+	case errors.Is(err, sealing.ErrUnsealable):
 		return k.end(ctx, "存着的授权解不开")
 	case err != nil:
 		return err

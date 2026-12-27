@@ -38,6 +38,7 @@ type Calendar interface {
 	Update(ctx context.Context, person, id string, input calendar.Input, scope calendar.Scope) (calendar.Event, error)
 	Delete(ctx context.Context, person, id string, scope calendar.Scope) error
 	Occurrences(ctx context.Context, person string, from, to time.Time) ([]calendar.Occurrence, error)
+	Listing(ctx context.Context, person string, from, to time.Time) ([]calendar.Listed, error)
 	All(ctx context.Context, person string) ([]calendar.Event, error)
 	Location() *time.Location
 	DefaultAlertLeads() (timed, allDay time.Duration)
@@ -108,16 +109,29 @@ func (s *Server) ListOccurrences(ctx context.Context, request appapi.ListOccurre
 		return s.invalid(ctx, fieldIssue{parameter: "to", rule: "max_span",
 			values: map[string]string{"other": "from", "limit": strconv.Itoa(int(maxOccurrenceSpan.Hours() / 24))}}), nil
 	}
-	occurrences, err := s.opts.Calendar.Occurrences(ctx, account.OwnerPerson, from, to)
+	occurrences, err := s.opts.Calendar.Listing(ctx, account.OwnerPerson, from, to)
 	if err != nil {
 		return s.calendarProblem(ctx, "读日程", err), nil
 	}
 	out := appapi.ListOccurrences200JSONResponse{}
 	for _, occurrence := range occurrences {
 		out = append(out, appapi.Occurrence{Event: eventOf(occurrence.Event), Start: occurrence.Start, End: occurrence.End,
-			Recurring: occurrence.Event.Rule != "", TruncationNote: s.truncationNote(ctx, occurrence)})
+			Recurring: occurrence.Event.Rule != "", TruncationNote: s.truncationNote(ctx, occurrence.Occurrence), ConflictsNote: s.clashNote(ctx, occurrence.Clash)})
 	}
 	return out, nil
+}
+
+// clashNote 是「和「某某」撞了」；没撞时为 nil。
+func (s *Server) clashNote(ctx context.Context, clash calendar.Clash) *string {
+	key := "calendar.clash"
+	switch {
+	case clash.Count == 0:
+		return nil
+	case clash.Count > 1:
+		key = "calendar.clash_more"
+	}
+	note := s.texts.say(s.languageOf(ctx), key, map[string]string{"title": clash.Title, "count": strconv.Itoa(clash.Count)})
+	return &note
 }
 
 // truncationNote 是「某某次数太多，只列到哪天」：只有后面的没给的那条日程、列出来的最后一次上有。
@@ -271,7 +285,7 @@ func (s *Server) ListPhoneAlerts(ctx context.Context, request appapi.ListPhoneAl
 	for _, alert := range alerts {
 		event := alert.Occurrence.Event
 		shown := appapi.PhoneAlert{Kind: phoneAlertEvent, EventId: event.ID, Title: event.Title, OccurrenceStart: alert.Occurrence.Start,
-			At: alert.At, LeadSeconds: int(alert.Lead.Seconds()), Important: event.Important}
+			At: alert.At, LeadSeconds: int(alert.Lead.Seconds()), Important: event.Important, TodoIds: []int64{}, TodoActions: []appapi.TodoAlertAction{}}
 		if event.AlertTerminal { // 家里也会说这一次：同一个编号，在手机上点了「知道了」家里就不说了
 			shown.OutreachId = &outreach.ReminderMessage(event.ID, alert.Lead, alert.At).ID
 		}

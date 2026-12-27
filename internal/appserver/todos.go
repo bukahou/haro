@@ -28,7 +28,8 @@ type Todos interface {
 	Done(ctx context.Context, person string, after todos.DonePosition, limit int) ([]todos.Todo, error)
 	DoneCount(ctx context.Context, person string) (int, error)
 	Edit(ctx context.Context, person string, id int64, patch todos.Patch) (todos.Todo, error)
-	Complete(ctx context.Context, person string, id int64) (todos.Completion, error)
+	CompleteOccurrence(ctx context.Context, person string, id int64, occurrence string) (todos.Completion, error)
+	Postpone(ctx context.Context, person string, id int64, occurrence string) (todos.Todo, error)
 	Reopen(ctx context.Context, person string, id int64) (todos.Todo, error)
 	CheckReopen(ctx context.Context, todo todos.Todo) error
 	Delete(ctx context.Context, person string, id int64) (todos.Todo, error)
@@ -169,7 +170,8 @@ func deadlineOf(due appapi.TodoDue) (todos.Deadline, *fieldIssue) {
 var todoConflicts = []struct {
 	err  error
 	text string
-}{{todos.ErrFull, "todo.full"}, {todos.ErrDone, "todo.done_already"}, {todos.ErrNotDone, "todo.not_done"}, {todos.ErrNextMoved, "todo.next_moved"}}
+}{{todos.ErrFull, "todo.full"}, {todos.ErrDone, "todo.done_already"}, {todos.ErrNotDone, "todo.not_done"}, {todos.ErrNextMoved, "todo.next_moved"},
+	{todos.ErrNotDue, "todo.not_due"}, {todos.ErrOtherOccurrence, "todo.other_occurrence"}}
 
 // todoProblem 是要办的错误对应的回答（按错误的类型分）；认不出的是 500。
 func (s *Server) todoProblem(ctx context.Context, what string, err error) problemReply {
@@ -402,7 +404,7 @@ func (s *Server) CompleteTodo(ctx context.Context, request appapi.CompleteTodoRe
 	if problem != nil {
 		return *problem, nil
 	}
-	done, err := s.opts.Todos.Complete(ctx, person, request.TodoId)
+	done, err := s.opts.Todos.CompleteOccurrence(ctx, person, request.TodoId, deref(request.Params.TodoOccurrence))
 	if err != nil {
 		return s.todoProblem(ctx, "打勾", err), nil
 	}
@@ -422,6 +424,17 @@ func (s *Server) CompleteTodo(ctx context.Context, request appapi.CompleteTodoRe
 		out.Message = writer.say("todo.completed_last", nil)
 	}
 	return appapi.CompleteTodo200JSONResponse(out), nil
+}
+
+// PostponeTodo 实现 appapi.StrictServerInterface。
+func (s *Server) PostponeTodo(ctx context.Context, request appapi.PostponeTodoRequestObject) (appapi.PostponeTodoResponseObject, error) {
+	todo, problem := s.oneTodo(ctx, "挪到明天", func(person string) (todos.Todo, error) {
+		return s.opts.Todos.Postpone(ctx, person, request.TodoId, deref(request.Params.TodoOccurrence))
+	})
+	if problem != nil {
+		return *problem, nil
+	}
+	return appapi.PostponeTodo200JSONResponse(todo), nil
 }
 
 // ReopenTodo 实现 appapi.StrictServerInterface。
@@ -483,9 +496,12 @@ func (s *Server) todoAlerts(ctx context.Context, person string, until time.Time)
 	}
 	alerts := make([]appapi.PhoneAlert, 0, len(nags))
 	for _, nag := range nags {
-		text := nag.Text
+		text, actions := nag.Text, make([]appapi.TodoAlertAction, 0, len(nag.Actions))
+		for _, action := range nag.Actions {
+			actions = append(actions, string(action))
+		}
 		alerts = append(alerts, appapi.PhoneAlert{Kind: phoneAlertTodo, Title: s.texts.say(language, "todo.alert_title", nil), Body: &text, At: nag.At,
-			OccurrenceStart: nag.At})
+			OccurrenceStart: nag.At, TodoIds: nag.Todos, TodoOccurrence: optional(nag.Occurrence), TodoActions: actions})
 	}
 	return alerts, nil
 }

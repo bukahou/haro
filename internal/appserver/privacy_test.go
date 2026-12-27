@@ -141,6 +141,38 @@ func TestPrivacyServices(t *testing.T) {
 	}
 }
 
+// 日历订阅：开着这个功能才写，写明默认关着、知道地址的人看得到什么、看不到什么、能换能关。
+func TestPrivacyCalendarSubscription(t *testing.T) {
+	policy := privacyOf(t)
+	appTexts, err := loadTexts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for language, want := range map[string][]string{
+		"zh": {"默认关着", "知道这个地址的人", "标题、时间、地点和每条最后改动的时间", "看不到备注、要办的事", "旧的马上失效", "关掉"},
+		"ja": {"初期設定はオフ", "この URL を知っている人", "タイトル・日時・場所と、それぞれを最後に変更した日時", "メモ、やること", "すぐに無効", "オフにする"},
+		"en": {"off until you turn it on", "anyone who knows the address", "titles, times and places of", "when each was last changed", "cannot see notes, to-dos", "stops working immediately", "turn it off"},
+	} {
+		written := func(facts PrivacyFacts) []string {
+			for _, section := range policy.render(language, facts, appTexts).Sections {
+				if section.Key == privacyCalendar {
+					return section.Paragraphs
+				}
+			}
+			return nil
+		}
+		off, on := written(PrivacyFacts{}), written(PrivacyFacts{OffersCalendarSubscription: true})
+		if len(off) == 0 || len(on) != len(off)+1 || !slices.Equal(on[:len(off)], off) {
+			t.Fatalf("%s：没开时 %d 段，开着 %d 段", language, len(off), len(on))
+		}
+		for _, part := range want {
+			if !strings.Contains(on[len(off)], part) {
+				t.Errorf("%s 没写「%s」：%s", language, part, on[len(off)])
+			}
+		}
+	}
+}
+
 // 盯着的：谁会看到服务器的地址、什么交给模型、什么时候自己去看邮箱、留多久都写明了，天数照代码里的；连接器那一节不再说「只在你提出要求时」。
 func TestPrivacyWatches(t *testing.T) {
 	policy := privacyOf(t)

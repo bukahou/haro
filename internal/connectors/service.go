@@ -22,12 +22,13 @@ import (
 
 	"github.com/bukahou/haro/internal/fieldissue"
 	"github.com/bukahou/haro/internal/publicnet"
+	"github.com/bukahou/haro/internal/sealing"
 )
 
 // Options 是连接器要的设置（凭证只来自配置）。
 type Options struct {
 	DB  string // 库文件；空 = 只在内存里（测试）
-	Key []byte // 加密授权的密钥（KeySize 字节）
+	Key []byte // 加密授权的密钥（sealing.KeySize 字节）
 	// CallbackURL 是授权完回来的地址（公网上 App 接口的回调）；ClientMetadataURL 是 haro 公开的客户端身份
 	// （Client ID Metadata Document）的地址：不是 https 时不用这种方式
 	CallbackURL       string
@@ -47,7 +48,7 @@ type Options struct {
 // Service 是连接器的门面：接口（appserver）、大脑（brain.ConnectorTools）、删账号都经它。
 type Service struct {
 	store        *store
-	sealer       *sealer
+	sealer       *sealing.Sealer
 	credentials  map[string]Credentials
 	callbackURL  string
 	metadataURL  string // 空 = 不用 Client ID Metadata Document
@@ -72,7 +73,7 @@ type Service struct {
 
 // Open 打开连接器的库、接好加密。ctx 是服务端的运行期：闲置的会话在后台断开，随它结束。
 func Open(ctx context.Context, opts Options) (*Service, error) {
-	sealer, err := newSealer(opts.Key)
+	sealer, err := sealing.NewSealer(opts.Key)
 	if err != nil {
 		return nil, err
 	}

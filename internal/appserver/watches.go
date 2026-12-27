@@ -26,6 +26,7 @@ import (
 type Watches interface {
 	Create(ctx context.Context, person string, input watches.Input) (watches.Watch, error)
 	List(ctx context.Context, person string) ([]watches.Watch, error)
+	CountActive(ctx context.Context, person string) (int, error)
 	Get(ctx context.Context, person string, id int64) (watches.Watch, error)
 	Checks(ctx context.Context, person string, id, before int64, changedOnly bool, limit int) ([]watches.Check, error)
 	Edit(ctx context.Context, person string, id int64, patch watches.Patch) (watches.Watch, error)

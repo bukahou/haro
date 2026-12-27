@@ -412,15 +412,11 @@ func (c *contents) calendar() error {
 	if err != nil {
 		return err
 	}
-	location := c.s.opts.Calendar.Location()
-	if named, err := time.LoadLocation(c.s.opts.TimeZone); err == nil && c.s.opts.TimeZone != "" { // 本机的时区没有名字
-		location = named
-	}
 	into, err := c.archive.Create("calendar.ics")
 	if err != nil {
 		return err
 	}
-	if err := calendar.WriteICS(into, events, location, time.Now()); err != nil {
+	if err := calendar.WriteICS(into, events, c.s.namedZone(), time.Now()); err != nil {
 		return err
 	}
 	list := make([]appapi.CalendarEvent, 0, len(events))

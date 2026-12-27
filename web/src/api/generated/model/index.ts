@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.40.0
+ * OpenAPI spec version: 0.41.0
  */
 
 export * from './aboutItem';
@@ -50,6 +50,7 @@ export * from './briefingUpdate';
 export * from './calendarDefaults';
 export * from './calendarEvent';
 export * from './calendarSource';
+export * from './calendarSubscription';
 export * from './calendarSync';
 export * from './calendarSyncRequest';
 export * from './calendarSyncResult';
@@ -69,6 +70,7 @@ export * from './chatEventType';
 export * from './citedSource';
 export * from './clientConfig';
 export * from './clientMetadataDocument';
+export * from './completeTodoParams';
 export * from './confirmationCard';
 export * from './confirmationDecision';
 export * from './confirmationDecisionDecision';
@@ -125,6 +127,7 @@ export * from './expenseItemInput';
 export * from './expenseSettings';
 export * from './expenseSettingsPatch';
 export * from './expenseSummary';
+export * from './expenseSummaryOtherCategories';
 export * from './exportExpensesParams';
 export * from './features';
 export * from './featureUnavailableResponse';
@@ -258,6 +261,7 @@ export * from './overviewPending';
 export * from './overviewResearch';
 export * from './overviewTerminals';
 export * from './overviewTodos';
+export * from './overviewWatches';
 export * from './pairRequest';
 export * from './pairResult';
 export * from './pairResultMerged';
@@ -271,6 +275,7 @@ export * from './pendingUnavailable';
 export * from './phoneAlert';
 export * from './phoneAlertKind';
 export * from './place';
+export * from './postponeTodoParams';
 export * from './privacyPolicy';
 export * from './privacySection';
 export * from './problem';
@@ -335,10 +340,12 @@ export * from './terminalNetwork';
 export * from './terminalUpdate';
 export * from './textPassage';
 export * from './todo';
+export * from './todoAlertAction';
 export * from './todoCompletion';
 export * from './todoDue';
 export * from './todoGroup';
 export * from './todoInput';
+export * from './todoOccurrenceParameter';
 export * from './todoPage';
 export * from './todoPatch';
 export * from './todoSettings';

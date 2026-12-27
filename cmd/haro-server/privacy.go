@@ -13,7 +13,7 @@ import (
 // 每一项开不开的条件和组装那一处用的是同一个判断（UsesCloudLLM、connectWebSearch、weatherHome、exchangeRates、OwnWebSearch）。
 func privacyFacts(settings config.ServerSettings) appserver.PrivacyFacts {
 	facts := appserver.PrivacyFacts{Contact: settings.PrivacyContact, KeepDeletedExpenses: settings.KeepDeleted(config.KeptExpenses), KeepRemoved: settings.KeepRemoved(), SendsMail: settings.SendsMail(),
-		HearsServices: settings.NotifyListen != ""}
+		HearsServices: settings.NotifyListen != "", OffersCalendarSubscription: settings.OffersCalendarSubscription()}
 	add := func(kind string, addresses ...string) {
 		var hosts []string
 		for _, address := range addresses {

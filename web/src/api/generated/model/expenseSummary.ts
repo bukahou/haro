@@ -20,11 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.40.0
+ * OpenAPI spec version: 0.41.0
  */
 import type { ExpenseBudget } from './expenseBudget';
 import type { ExpenseComparison } from './expenseComparison';
 import type { ExpenseGroup } from './expenseGroup';
+import type { ExpenseSummaryOtherCategories } from './expenseSummaryOtherCategories';
 import type { MoneyTotal } from './moneyTotal';
 
 export interface ExpenseSummary {
@@ -35,7 +36,19 @@ export interface ExpenseSummary {
   total: MoneyTotal;
   /** 上个月的合计（比较用） */
   previous: MoneyTotal;
+  /** 全部分类，按换算后的合计从大到小（带了 category_limit 也全给） */
   categories: ExpenseGroup[];
+  /**
+     * 「其余几类」那一行（0.41.0）：带了 category_limit、排在后面没列的有两类以上才有。
+     *
+     * App 照这个列：是 null 时 `categories` 全部列出来；不是 null 时只列前 `categories.length - other_categories.count` 类，
+     * 最后加一行「其余 `count` 类」，金额是这里的 `total`。只有一类没列时直接把那一类列出来，所以这时是 null，列出来的比 category_limit 多一类。
+     *
+     * 合计由服务端先把这几类的原币加起来再换算，App 不要自己把各类的金额相加。
+     * 有外币时每一行、「一共」各自四舍五入到默认货币的最小单位，几行加起来和 `total` 可能差一两个最小单位（例如 1 日元），是正常的
+     * @nullable
+     */
+  other_categories: ExpenseSummaryOtherCategories;
   merchants: ExpenseGroup[];
   /** 这个月已经记了的里面，固定支出一共多少（0.36.0）；还没到日子的不在里面。一个月固定要付多少看 FixedCostList.monthly_note */
   fixed_costs: MoneyTotal;

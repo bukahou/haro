@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.40.0
+ * OpenAPI spec version: 0.41.0
  */
 import type { MonthParameter } from './monthParameter';
 
@@ -30,4 +30,10 @@ export type SummarizeExpensesParams = {
    * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
    */
   month?: MonthParameter;
+  /**
+   * 按分类的那一块最多打算列几类（0.41.0），没列的几类一共多少在回答的 `other_categories` 里。
+   * `categories` 不受它影响，照旧全给。不带 = 不算「其余几类」（`other_categories` 是 null）
+   * @minimum 1
+   */
+  category_limit?: number;
 };

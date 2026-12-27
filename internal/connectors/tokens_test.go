@@ -21,6 +21,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/sealing"
 )
 
 var searchCall = brain.ToolCall{Name: "mcp_search", Arguments: map[string]any{"query": "银行"}}
@@ -348,7 +349,7 @@ func TestNewSealingKeyOnlyNeedsReauthorization(t *testing.T) {
 	fake := newFakeService(t)
 	path := filepath.Join(t.TempDir(), "connectors.db")
 	open := func(ctx context.Context) *Service {
-		key := make([]byte, KeySize)
+		key := make([]byte, sealing.KeySize)
 		_, _ = rand.Read(key)
 		service, err := Open(ctx, Options{DB: path, Key: key, CallbackURL: testCallback, Client: fake.server.Client(), Logger: quiet})
 		if err != nil {

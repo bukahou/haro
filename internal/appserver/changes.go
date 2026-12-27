@@ -175,6 +175,9 @@ func (w *changeWriter) write(ctx context.Context, change changes.Change) (appapi
 	if change.Kind == changes.KindMemory {
 		title = w.memoryTitle(change)
 	}
+	if todos.PostponedInChange(change) {
+		title = w.say("change.title.todo.postponed", nil)
+	}
 	out.Title = cmp.Or(title, out.Title)
 	for _, field := range w.server.opts.Phrases.ConfirmationItems(w.language, fields) {
 		out.Fields = append(out.Fields, appapi.ChangeField{Label: field.Label, Before: optional(field.Before), After: optional(field.After)})

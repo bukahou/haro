@@ -356,6 +356,11 @@ func (s *Service) change(ctx context.Context, person string, action changes.Acti
 	return err
 }
 
+// CountActive 是 person 正盯着的有几件（和 Watch.Active 同一个口径）。
+func (s *Service) CountActive(ctx context.Context, person string) (int, error) {
+	return activeWatches(ctx, s.store.db, person)
+}
+
 // List 是 person 的全部：还在盯的在前，新建的在前。
 func (s *Service) List(ctx context.Context, person string) ([]Watch, error) {
 	list, err := queryWatches(ctx, s.store.db, live+`w.person = ? ORDER BY w.id DESC`, person)

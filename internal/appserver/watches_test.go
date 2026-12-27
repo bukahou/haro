@@ -104,6 +104,21 @@ func TestWatches(t *testing.T) {
 		t.Helper()
 		return f.call(t, method, "/api/v1/"+path, owner, body, "Accept-Language", "zh")
 	}
+	counted := func(when string, want float64) { // 首页的数和清单里还在盯的一样多
+		t.Helper()
+		_, overview := call("GET", "me/overview", "")
+		_, all := call("GET", "watches", "")
+		active := 0.0
+		for _, watch := range asList(all["watches"]) {
+			if watch.(map[string]any)["can_pause"] == true {
+				active++
+			}
+		}
+		if got, _ := overview["watches"].(map[string]any); got == nil || got["active"] != want || active != want {
+			t.Errorf("%s：首页 %v，清单里在盯的 %v，应是 %v", when, overview["watches"], active, want)
+		}
+	}
+	counted("一件都没有", 0)
 	pointers := func(body map[string]any) string {
 		var out []string
 		for _, issue := range asList(body["errors"]) {
@@ -191,9 +206,11 @@ func TestWatches(t *testing.T) {
 		body["every_label"] != "每 6 小时" || body["next_check_at"] != nil || body["until_label"] != "盯到2027年1月7日" {
 		t.Errorf("停、改：%d %v", status, body)
 	}
+	counted("停了一件", 1)
 	if status, body := call("PATCH", path, `{"paused":false}`); status != 200 || body["state"] != "watching" {
 		t.Errorf("重开：%d %v", status, body)
 	}
+	counted("重开了", 2)
 	if status, _ := call("PATCH", path, `{}`); status != 400 {
 		t.Errorf("什么都没写：%d", status)
 	}
@@ -236,6 +253,9 @@ func TestWatches(t *testing.T) {
 	}
 	if _, body := f.call(t, "GET", "/api/v1/watches", guest, ""); len(asList(body["watches"])) != 0 {
 		t.Errorf("别的账号看到了：%v", body)
+	}
+	if _, overview := f.call(t, "GET", "/api/v1/me/overview", guest, ""); mustJSON(overview["watches"]) != `{"active":0}` {
+		t.Errorf("别的账号的首页：%v", overview["watches"])
 	}
 	for _, request := range [][2]string{{"GET", path}, {"PATCH", path}, {"DELETE", path}, {"GET", path + "/checks"}} {
 		body := ""
@@ -317,6 +337,9 @@ func TestWatchesThatEnd(t *testing.T) {
 	now.Add(int64(25 * time.Hour / time.Second))
 	service.Wake()
 	done := until(stock, "done")
+	if overview := call("GET", "me/overview", ""); mustJSON(overview["watches"]) != `{"active":2}` {
+		t.Errorf("等到了的不再算：%v", overview["watches"])
+	}
 	if done["state_label"] != "等到了" || done["state_note"] != "等到了，已经告诉过你。要接着盯就重开" || done["can_resume"] != true || done["can_pause"] != false || done["next_check_at"] != nil {
 		t.Errorf("等到了：%v", done)
 	}

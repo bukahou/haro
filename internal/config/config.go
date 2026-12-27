@@ -299,6 +299,7 @@ type ServerSettings struct {
 
 	// 连接器（internal/connectors）：每个账号在 App、网页上自己接的外部服务（MCP），授权按人加密存。
 	// 设了 HARO_CONNECTOR_KEY 才开，要开着 App 的接口（对方授权完回到它的公网地址）。凭证都没有默认值，只来自环境变量（K8s Secret）
+	// 日历订阅的地址（每个人自己打开才有）也用这把密钥加密，没设也就没有订阅
 	ConnectorKey string `env:"HARO_CONNECTOR_KEY"` // 加密授权的密钥：32 字节随机数的 base64（例如 openssl rand -base64 32）
 	ConnectorsDB string `env:"HARO_CONNECTORS_DB"` // 连接器的库（SQLite 文件；镜像里定好了）；开了连接器就必须设
 	// 常用服务「谷歌邮箱」要事先在谷歌登记的 OAuth 客户端（两个都设才能添加；不设 = 列表里显示还没登记）
@@ -1022,13 +1023,18 @@ func (s ServerSettings) SendsMail() bool {
 	return s.ConnectorsEnabled() && s.ConnectorGmailClientID != "" && s.ConnectorGmailSend
 }
 
+// OffersCalendarSubscription 判断给不给开日历订阅的地址：要有日历、App 的接口和加密用的密钥（设了密钥就一定开着 App 的接口，加载时查过）。
+func (s ServerSettings) OffersCalendarSubscription() bool {
+	return s.ConnectorsEnabled() && s.AppAPIEnabled() && s.ToolGroupOn(ToolGroupReminders)
+}
+
 // ConnectorKeyBytes 是加密授权的密钥（加载时已校验：base64、正好 ConnectorKeySize 字节）。
 func (s ServerSettings) ConnectorKeyBytes() []byte {
 	key, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(s.ConnectorKey))
 	return key
 }
 
-// ConnectorKeySize 是加密授权的密钥长度（AES-256；和 connectors.KeySize 一致，cmd/haro-server 的测试守着）。
+// ConnectorKeySize 是加密授权的密钥长度（AES-256；和 sealing.KeySize 一致，cmd/haro-server 的测试守着）。
 const ConnectorKeySize = 32
 
 // validateConnectors 检查连接器的配置：开了就要有 App 的接口、库文件、够长的密钥；客户端的编号和密钥要成对。

@@ -247,7 +247,7 @@ func TestMissedRepeatIsNaggedWhenItComesRound(t *testing.T) {
 		if said[when] != text {
 			t.Errorf("%v 说的是 %q，应是 %q", when.In(tokyo), said[when], text)
 		}
-		if !slices.Contains(nags, UpcomingNag{At: when, Text: text}) {
+		if !slices.ContainsFunc(nags, func(nag UpcomingNag) bool { return nag.At.Equal(when) && nag.Text == text }) {
 			t.Errorf("手机上没有 %v 的 %q：%+v", when.In(tokyo), text, nags)
 		}
 	}

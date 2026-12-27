@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/sealing"
 )
 
 const caller = "account:a1"
@@ -29,7 +30,7 @@ func connectTo(t *testing.T, server *mcp.Server, wrap func(http.Handler) http.Ha
 	}
 	web := httptest.NewTLSServer(handler)
 	t.Cleanup(web.Close)
-	key := make([]byte, KeySize)
+	key := make([]byte, sealing.KeySize)
 	_, _ = rand.Read(key)
 	service, err := Open(t.Context(), Options{Key: key, CallbackURL: testCallback, Client: web.Client(), Logger: quiet})
 	if err != nil {

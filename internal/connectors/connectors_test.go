@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/sealing"
 )
 
 const testCallback = "https://haro.example/api/v1/connectors/oauth/callback"
@@ -252,7 +254,7 @@ func (f *fakeService) browse(t *testing.T, authorizeURL string) string {
 
 func openTestService(t *testing.T, fake *fakeService, credentials map[string]Credentials) *Service {
 	t.Helper()
-	key := make([]byte, KeySize)
+	key := make([]byte, sealing.KeySize)
 	_, _ = rand.Read(key)
 	service, err := Open(t.Context(), Options{Key: key, CallbackURL: testCallback, Credentials: credentials, Client: fake.server.Client(),
 		Reserved: []string{"get_weather"}, Logger: quiet})
@@ -460,27 +462,25 @@ func TestAddValidation(t *testing.T) {
 	}
 }
 
-// 加密的东西绑在用途上：换了用途、换了密钥都解不开。
-func TestSealer(t *testing.T) {
-	key := make([]byte, KeySize)
-	_, _ = rand.Read(key)
-	sealer, err := newSealer(key)
+// 库里早就存着的令牌照样读得出来：这一段密文是加密还写在这个包里的时候存的（密钥是 0–31 这 32 个字节），升级以后不用重新接入。
+func TestTokenStoredEarlierStillReads(t *testing.T) {
+	const stored = "97c215dc703a804870c105f8493290a627602c53e6ac5ac587f48e40d2b8bdcf8dab2c39086ae6dc7ca386ee7ad30b0d21dee304710e91b9866c1d8403d979a13f034cd62272224ec365cfc2362389f9552f2e8cb85dcaa2d0f58b57f410fd3fad3a18287382f1576d480bd67272278ea08af32d38e8677f4ba4c15acc2b72bd7257aaa28ea8827e073f0c4a40"
+	material := make([]byte, sealing.KeySize)
+	for i := range material {
+		material[i] = byte(i)
+	}
+	service, err := Open(t.Context(), Options{Key: material, CallbackURL: testCallback, Logger: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed := sealer.seal([]byte("refresh-1"), "token:a")
-	if plain, err := sealer.open(sealed, "token:a"); err != nil || string(plain) != "refresh-1" {
-		t.Errorf("解开：%q %v", plain, err)
+	defer service.Close()
+	sealed, _ := hex.DecodeString(stored)
+	if _, err := service.store.db.Exec(`INSERT INTO connectors (id, person, preset, name, prefix, url, status, auth, token, connected_at, created_at, updated_at)
+		VALUES ('g1', 'account:a1', '', 'Mail', 'mail', 'https://mail.example.com/mcp', 'connected', '{}', ?, 1, 1, 1)`, sealed); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := sealer.open(sealed, "token:b"); err == nil {
-		t.Error("换了用途不该解得开")
-	}
-	other, _ := newSealer(make([]byte, KeySize))
-	if _, err := other.open(sealed, "token:a"); err == nil {
-		t.Error("换了密钥不该解得开")
-	}
-	if _, err := newSealer([]byte("short")); err == nil {
-		t.Error("密钥太短")
+	if token, err := service.token(t.Context(), "g1"); err != nil || token.AccessToken != "old-access" || token.RefreshToken != "old-refresh" {
+		t.Errorf("%+v %v", token, err)
 	}
 }
 

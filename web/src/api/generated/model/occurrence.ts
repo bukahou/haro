@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.40.0
+ * OpenAPI spec version: 0.41.0
  */
 import type { CalendarEvent } from './calendarEvent';
 
@@ -35,4 +35,12 @@ export interface Occurrence {
      * （例如「喝水」次数太多，只列到 12月19日），按 Accept-Language 的语言。日历上要显示出来：后面那几天没有它，不是没安排
      */
   truncation_note?: string;
+  /**
+     * 这一次和别的日程时间撞了（0.41.0）：写好的一句，直接显示（「和「牙医」撞了」「和「牙医」等 2 件撞了」），按 Accept-Language 的语言；没撞的是 null。
+     * 按这一次算：重复的日程只有真撞上的那几次有。名字是时间最早的那件，件数是一共撞了几件（一条日程撞上两次算一件）。
+     * 全天的、提醒（origin = reminder）、同一条重复日程里单独改过的几次不算；前一个结束正好接着后一个开始的不算；系统日历同步进来的算。
+     * 撞的那件可能在 from、to 外面（这一次从那边开始的）。只有 listOccurrences 给，改动记录里的（ChangeItem.occurrence）总是 null
+     * @nullable
+     */
+  conflicts_note?: string | null;
 }

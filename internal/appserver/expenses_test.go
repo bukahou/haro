@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,7 @@ import (
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/expenses"
+	"github.com/bukahou/haro/internal/money"
 )
 
 // scriptedParser 交回测试指定的结果（unreadable 为 true 时报看不清；next 不为空时交回它）。
@@ -52,7 +54,7 @@ func (p *scriptedParser) Parse(ctx context.Context, photos []expenses.Photo, _ [
 		Items: []expenses.DraftItem{{Name: "白菜", Amount: "198"}}, Uncertain: []string{"payment_method", "不是字段名"}}, nil
 }
 
-func newExpensesFixture(t *testing.T) (fixture, *scriptedParser) {
+func newExpensesFixture(t *testing.T, adjust ...func(*Options)) (fixture, *scriptedParser) {
 	t.Helper()
 	ctx := t.Context()
 	store, err := accounts.Open(ctx, "")
@@ -73,8 +75,12 @@ func newExpensesFixture(t *testing.T) (fixture, *scriptedParser) {
 	}
 	parser := &scriptedParser{}
 	service := expenses.NewService(ctx, expenses.Options{Store: books, Images: images, Parser: parser, Location: time.UTC, Logger: quietLogger})
-	handler, err := NewHandler(ctx, Options{Accounts: store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
-		ProfileMaxChars: 10000, Expenses: service, Logger: quietLogger})
+	options := Options{Accounts: store, Spending: fakeSpending{}, DefaultCurrency: "JPY", MinAppVersion: "1.0.0",
+		ProfileMaxChars: 10000, Expenses: service, Logger: quietLogger}
+	for _, change := range adjust {
+		change(&options)
+	}
+	handler, err := NewHandler(ctx, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +268,89 @@ func TestExpensesOverHTTP(t *testing.T) {
 	if limit := contract.Paths.Find("/api/v1/receipts").Post.RequestBody.Value.Content["multipart/form-data"].Schema.Value.
 		Properties[receiptImagesPart].Value.MaxItems; limit == nil || *limit != uint64(expenses.MaxImages) {
 		t.Errorf("契约里一笔最多几张图要和 expenses.MaxImages 一致：%v", limit)
+	}
+}
+
+// yenPer 是一个单位换多少日元；没列的币种没有汇率。
+type yenPer map[string]float64
+
+func (rates yenPer) Convert(sum money.Sum, to string) (money.Total, error) {
+	total := money.Total{Amount: money.Amount{Currency: to}, RateDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)}
+	for _, code := range sum.Currencies() {
+		rate, ok := rates[code]
+		if !ok {
+			return money.Total{}, money.ErrNoRate
+		}
+		total.Amount.Micros += int64(math.Round(float64(sum[code]) * rate))
+		if code != to {
+			total.Converted = append(total.Converted, code)
+		}
+	}
+	return total, nil
+}
+
+// 只列前几类时，没列的一共多少由服务端给：先按原币加起来再换算（一类一类换算、四舍五入以后加起来会少），换不了的币种照样写明；
+// 只剩一类没列时没有这一行；不带 category_limit 时除了这一栏是 null，别的一样。
+func TestSummaryAddsUpTheOtherCategories(t *testing.T) {
+	f, _ := newExpensesFixture(t, func(options *Options) { options.Rates = yenPer{"JPY": 1, "USD": 1.5} })
+	key := f.adminKey.AccessToken
+	summary := func(query string) map[string]any {
+		t.Helper()
+		status, body := f.call(t, "GET", "/api/v1/expenses/summary?month=2026-11"+query, key, "", "Accept-Language", "zh")
+		if status != 200 {
+			t.Fatalf("%s：%d %v", query, status, body)
+		}
+		return body
+	}
+	add := func(category, currency, total string) {
+		t.Helper()
+		if status, body := f.call(t, "POST", "/api/v1/expenses", key, fmt.Sprintf(`{"merchant":"店","spent_at":"2026-11-12T03:00:00Z","currency":%q,"total":%q,"category":%q}`,
+			currency, total, category)); status != 201 {
+			t.Fatalf("记一笔：%d %v", status, body)
+		}
+	}
+	if empty := summary("&category_limit=1"); empty["other_categories"] != nil || len(asList(empty["categories"])) != 0 {
+		t.Errorf("一笔都没有：%v", empty)
+	}
+	add("groceries", "JPY", "1000")
+	add("dining", "JPY", "500")
+	add("transport", "USD", "0.30") // 换算后是 0.45 日元，三类各自四舍五入都是 0
+	add("medical", "USD", "0.30")
+	add("daily", "USD", "0.30")
+
+	plain := summary("")
+	if plain["other_categories"] != nil || len(asList(plain["categories"])) != 5 {
+		t.Fatalf("不带的和以前一样：%v", plain)
+	}
+	limited := summary("&category_limit=2")
+	other, _ := limited["other_categories"].(map[string]any)
+	if other == nil || other["count"] != 3.0 || mustJSON(other["total"].(map[string]any)["total"]) != `{"amount":"1","currency":"JPY"}` ||
+		mustJSON(other["total"].(map[string]any)["by_currency"]) != `[{"amount":"0.90","currency":"USD"}]` || other["total"].(map[string]any)["conversion_note"] == nil {
+		t.Errorf("其余三类：%v", mustJSON(other))
+	}
+	delete(limited, "other_categories")
+	delete(plain, "other_categories")
+	if mustJSON(limited) != mustJSON(plain) {
+		t.Errorf("别的都不变（分类照旧全给）：\n%s\n%s", mustJSON(limited), mustJSON(plain))
+	}
+	if three := summary("&category_limit=3")["other_categories"]; mustJSON(three) == "null" || three.(map[string]any)["count"] != 2.0 {
+		t.Errorf("还剩两类：%v", three)
+	}
+	for _, limit := range []string{"4", "5", "100", "9223372036854775807"} { // 剩一类就把它列出来，没有「其余 1 类」
+		if got := summary("&category_limit=" + limit)["other_categories"]; got != nil {
+			t.Errorf("只剩一类或者都列得下（%s）：%v", limit, got)
+		}
+	}
+	add("education", "CNY", "3") // 没有汇率：不算进合计，写明
+	if other, _ := summary("&category_limit=4")["other_categories"].(map[string]any); other == nil || other["count"] != 2.0 ||
+		!strings.Contains(mustJSON(other["total"]), "CNY") || other["total"].(map[string]any)["total"].(map[string]any)["amount"] != "0" ||
+		!strings.Contains(fmt.Sprint(other["total"].(map[string]any)["conversion_note"]), "CNY") {
+		t.Errorf("里面有换不了的：%s", mustJSON(other))
+	}
+	for _, limit := range []string{"0", "-1", "x"} {
+		if status, body := f.call(t, "GET", "/api/v1/expenses/summary?month=2026-11&category_limit="+limit, key, ""); status != 400 || problemErrors(body)["category_limit"] == "" {
+			t.Errorf("category_limit=%s：%d %v", limit, status, body)
+		}
 	}
 }
 

@@ -20,9 +20,10 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.40.0
+ * OpenAPI spec version: 0.41.0
  */
 import type { PhoneAlertKind } from './phoneAlertKind';
+import type { TodoAlertAction } from './todoAlertAction';
 
 export interface PhoneAlert {
   kind: PhoneAlertKind;
@@ -48,4 +49,19 @@ export interface PhoneAlert {
      * @nullable
      */
   outreach_id: string | null;
+  /** 这一条说的是哪几件要办的（0.41.0）：算进去的全部，正文里没念出来的也在内。kind = event 的是空的 */
+  todo_ids: number[];
+  /**
+     * 说的是那一件的哪一次（0.41.0）：不透明的字符串，在通知上点了按钮时原样交给 completeTodo、postponeTodo 的同名参数，⛔ 不要拆开看、不要自己拼。
+     * 只有一件时才有；几件合在一起的、kind = event 的是 null
+     * @nullable
+     */
+  todo_occurrence: string | null;
+  /**
+     * 这条通知上能放哪些按钮（0.41.0），照给的放、照给的顺序：complete = 办完了（completeTodo），postpone = 明天再说（postponeTodo），
+     * 都是对 `todo_ids` 里唯一的那一件。不一定有 postpone，也可能一个都没有。以后可能加新的值，不认识的不放。
+     * - 只有 complete 的：前一天晚上先说的「明天 8 点前」（再挪就过了期限）；一天好几次的（挪到明天会盖掉中间那次）
+     * - 空的：几件合在一起的、kind = event 的，点通知就进那一页
+     */
+  todo_actions: TodoAlertAction[];
 }

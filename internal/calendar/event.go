@@ -117,6 +117,20 @@ func startsRule(text string, start time.Time, location *time.Location) bool {
 
 // between 是和 [from, to) 有交集的每一次（开始的先后）；最多展开 maxListed 次，展开不完的标在最后一次上。
 func (x expander) between(from, to time.Time) []Occurrence {
+	starts, more := x.starts(from, to, maxListed)
+	if len(starts) == 0 {
+		return nil
+	}
+	out := make([]Occurrence, 0, len(starts))
+	for _, start := range starts {
+		out = append(out, Occurrence{Event: x.event, Start: start, End: start.Add(x.duration)})
+	}
+	out[len(out)-1].RestOmitted = more
+	return out
+}
+
+// starts 是和 [from, to) 有交集的每一次的开始（先后，UTC），最多 limit 次；more：后面还有没给的。
+func (x expander) starts(from, to time.Time, limit int) (starts []time.Time, more bool) {
 	if x.event.AllDay { // 全天的只有日期（存成那一天的 0 点 UTC）：拿查的这段时间在当地的日期去比
 		from, to = floating(from, x.local), floating(to, x.local)
 	}
@@ -126,23 +140,20 @@ func (x expander) between(from, to time.Time) []Occurrence {
 	}
 	if x.set == nil {
 		if within(x.event.Start, x.event.End) && !excluded(x.event, x.event.Start) {
-			return []Occurrence{{Event: x.event, Start: x.event.Start, End: x.event.End}}
+			return []time.Time{x.event.Start}, false
 		}
-		return nil
+		return nil, false
 	}
-	var out []Occurrence
 	for _, start := range x.set.Between(from.Add(-x.duration), to, true) {
-		end := start.Add(x.duration)
-		if !within(start, end) {
+		if !within(start, start.Add(x.duration)) {
 			continue
 		}
-		if len(out) >= maxListed {
-			out[len(out)-1].RestOmitted = true
-			break
+		if len(starts) >= limit {
+			return starts, true
 		}
-		out = append(out, Occurrence{Event: x.event, Start: start.UTC(), End: end.UTC()})
+		starts = append(starts, start.UTC())
 	}
-	return out
+	return starts, false
 }
 
 // after 是 t 之后（不含）开始的下一次；没有了返回 false。

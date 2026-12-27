@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.40.0
+  version: 0.41.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -2590,6 +2590,120 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/v1/calendar/subscription:
+    get:
+      tags: [calendar]
+      operationId: getCalendarSubscription
+      summary: 日历订阅：开没开、地址（0.41.0）
+      description: |
+        一个网址，加进 iPhone 自带的日历、谷歌日历里，haro 记的日程和提醒就显示在那边（只读，自己更新）。默认关着，本人打开了才有。
+        服务端没有这个功能（ClientConfig.features.calendar_subscription 不是 true）时回 501 not_implemented。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 现在的样子
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarSubscription'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [calendar]
+      operationId: openCalendarSubscription
+      summary: 打开订阅；已经开着的回原来的地址（双击、网络重发不会换）（0.41.0）
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 开着，带着地址
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarSubscription'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      tags: [calendar]
+      operationId: closeCalendarSubscription
+      summary: 关掉订阅：地址马上失效，再打开是新的地址；本来就没开的也回 204（0.41.0）
+      responses:
+        '204':
+          description: 关掉了
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/calendar/subscription/renew:
+    post:
+      tags: [calendar]
+      operationId: renewCalendarSubscription
+      summary: 换一个新的地址：旧的马上失效，`last_read_at` 清空（0.41.0）
+      description: |
+        加过旧地址的日历都要重新加。每调一次换一次：点一下只发一次，没收到回答时先重新取（getCalendarSubscription）看现在是哪个地址。
+        还没打开的回 409（`code` 是 conflict）。
+      parameters:
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 新的地址
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarSubscription'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/calendar/feed/{file}:
+    parameters:
+      - name: file
+        in: path
+        required: true
+        description: 令牌（43 个字）加 `.ics`。知道它就读得到，不要写进日志
+        schema:
+          type: string
+    get:
+      tags: [calendar]
+      operationId: getCalendarFeed
+      summary: 订阅的内容：一份 iCalendar，给日历 App 来取的（0.41.0）
+      description: |
+        App 不调它：地址在 CalendarSubscription 里，整个交给系统的日历去订阅。也收 HEAD。
+
+        - 有什么：haro 自己记的日程和提醒，标题、时间、地点，和每条最后改动的时间（DTSTAMP，标准要求的）；重复的写成规则。
+          没有备注、提醒的时间、要办的、从系统日历同步进来的；结束超过一年的不放。
+        - `ETag` 没变时回 304。里面写着建议一小时来取一次；来不来、多久一次由订阅的那边定，没有证据说 iPhone 照着做。
+        - 地址不对、换掉了、关掉了、账号停用了、正在注销的，回一样的 404，分不出是哪一种；撤销注销以后照旧能用。
+        - 限流单独算：每个来源每分钟 30 次。
+      security: []
+      responses:
+        '200':
+          description: 日历
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            text/calendar:
+              schema:
+                type: string
+        '304':
+          description: 没变
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          description: 来得太勤（带 Retry-After）
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/calendar/holidays:
     get:
       tags: [calendar]
@@ -2806,6 +2920,9 @@ paths:
       tags: [calendar]
       operationId: syncCalendar
       summary: 交来一个系统日历在同步范围内的全部日程（重复的展开成每一次）；原来有、这次没交来的删掉
+      description: |
+        把 haro 的日历订阅加进手机以后，那个日历也会出现在系统的日历清单里：选同步哪几个时不要列它。真的交来了，是他自己在 haro 里记的那几件跳过、不算进结果里
+        （按 `external_id` 里带着的 iCalendar UID 认，0.41.0），以前这样同步进来的那几份照「这次没交来的」删掉。
       requestBody:
         required: true
         content:
@@ -3132,7 +3249,10 @@ paths:
       description: |
         和 reopenTodo 是两个接口：双击、网络重发不会「打了勾又取消」。只成功一次：重复点、两处同时点时，先到的打上勾（重复的也只出一次下一次），
         后到的回 409（`code` 是 conflict，`detail` 写明已经办完了）。收到 409、或者没收到回答时，重新取这一件（getTodo）或者列表看它现在怎样，不要直接再点。
+        从手机通知上点的带上 `todo_occurrence`（0.41.0）：每天重复的，昨晚的通知今早才点，那一件已经是今天的了，不带就会把今天的打上勾。
+        带了的，回来的 `todo.todo_id` 可能和路径里的不一样，以回来的为准：通知是提前排好的，路径里那一件要是在别处办完了，办的是它说的那一次现在在的那一件。
       parameters:
+        - $ref: '#/components/parameters/TodoOccurrence'
         - $ref: '#/components/parameters/AcceptLanguage'
       responses:
         '200':
@@ -3141,6 +3261,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TodoCompletion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/todos/{todoId}/postpone:
+    parameters:
+      - $ref: '#/components/parameters/TodoId'
+    post:
+      tags: [todos]
+      operationId: postponeTodo
+      summary: 明天再说：期限挪到明天，明天接着催（0.41.0）
+      description: |
+        「明天」按家里的时区（ClientConfig.todos.time_zone）；有钟点的钟点不变。重复的只挪这一次，以后的照原来的规则。记进最近的改动，能撤销。
+
+        只对今天到期的、过期没办的有效。没到期的、没有期限的、办完了的回 409（`code` 是 conflict，`detail` 写明是哪一种，按 Accept-Language）：
+        旧通知点晚了，那一件可能已经改到下周；双击、重发也因此只挪一天，不会连挪两天。删了的、没有的回 404。
+        收到 409、或者没收到回答时，重新取这一件（getTodo）看它现在怎样，不要直接再点。
+        带了 `todo_occurrence` 的，回来的 `todo_id` 可能和路径里的不一样，以回来的为准（同 completeTodo）。
+      parameters:
+        - $ref: '#/components/parameters/TodoOccurrence'
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 挪好了，现在的样子（`due_label` 是「明天」）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Todo'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3622,6 +3776,14 @@ paths:
       summary: 一个月的汇总：合计（换成默认货币 + 按币种分开 + 换算提示）、按分类、按店（各自按合计从大到小）、上个月的合计
       parameters:
         - $ref: '#/components/parameters/Month'
+        - name: category_limit
+          in: query
+          description: |
+            按分类的那一块最多打算列几类（0.41.0），没列的几类一共多少在回答的 `other_categories` 里。
+            `categories` 不受它影响，照旧全给。不带 = 不算「其余几类」（`other_categories` 是 null）
+          schema:
+            type: integer
+            minimum: 1
       responses:
         '200':
           description: 汇总
@@ -4974,6 +5136,17 @@ components:
       schema:
         type: string
         maxLength: 64
+    TodoOccurrence:
+      name: todo_occurrence
+      in: query
+      description: |
+        说的是哪一次（0.41.0）：把 PhoneAlert.todo_occurrence 原样交回来，路径里照用那条通知的 todo_ids。那一次已经过去了（重复的轮到了新的一次）、
+        已经办完了的回 409，什么都不动；路径里那一件在别处办完了、又出了后来几次的，动的是说的那一次。
+        不带 = 不核对，动的是现在的这一次（在 App 里看着列表点的不用带）
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
     Month:
       name: month
       in: query
@@ -5655,7 +5828,7 @@ components:
           description: 占这个月合计的比例（都换成默认货币以后；没算进合计的币种不算）
     ExpenseSummary:
       type: object
-      required: [month, count, total, previous, categories, merchants, fixed_costs, comparison, budget]
+      required: [month, count, total, previous, categories, other_categories, merchants, fixed_costs, comparison, budget]
       properties:
         month:
           type: string
@@ -5671,8 +5844,29 @@ components:
             - $ref: '#/components/schemas/MoneyTotal'
         categories:
           type: array
+          description: 全部分类，按换算后的合计从大到小（带了 category_limit 也全给）
           items:
             $ref: '#/components/schemas/ExpenseGroup'
+        other_categories:
+          type: object
+          nullable: true
+          description: |
+            「其余几类」那一行（0.41.0）：带了 category_limit、排在后面没列的有两类以上才有。
+
+            App 照这个列：是 null 时 `categories` 全部列出来；不是 null 时只列前 `categories.length - other_categories.count` 类，
+            最后加一行「其余 `count` 类」，金额是这里的 `total`。只有一类没列时直接把那一类列出来，所以这时是 null，列出来的比 category_limit 多一类。
+
+            合计由服务端先把这几类的原币加起来再换算，App 不要自己把各类的金额相加。
+            有外币时每一行、「一共」各自四舍五入到默认货币的最小单位，几行加起来和 `total` 可能差一两个最小单位（例如 1 日元），是正常的
+          required: [count, total]
+          properties:
+            count:
+              type: integer
+              description: 没列的有几类（最少 2）
+            total:
+              description: 这几类一共多少
+              allOf:
+                - $ref: '#/components/schemas/MoneyTotal'
         merchants:
           type: array
           items:
@@ -6704,6 +6898,9 @@ components:
         files:
           type: boolean
           description: 收文件（uploadFile，0.39.0）；没有这一项、false = 没开，不显示入口
+        calendar_subscription:
+          type: boolean
+          description: 日历订阅（getCalendarSubscription，0.41.0）；没有这一项、false = 没开，不显示入口
     PendingKind:
       type: string
       description: 哪一类：confirmation 要确认的操作、terminal 等着批的新终端、account 等着同意的新账号、receipt 小票、watch 盯到期了的（0.35.0）、fixed_cost 固定支出问这次多少、fixed_cost_hint 要不要当固定支出（0.36.0）、mail 等你点发送的邮件（0.38.0）。以后会加新的值：不认识的照样显示
@@ -6982,6 +7179,17 @@ components:
             overdue:
               type: integer
               description: 过期没办的几件
+        watches:
+          type: object
+          nullable: true
+          description: 首页「盯着的」那一块（0.41.0）；服务端没开盯着时没有。一件都没盯是 active = 0，不是没有这一块
+          required: [active]
+          properties:
+            active:
+              type: integer
+              description: |
+                正盯着的有几件：停了的、到期的、看不了而停下的、等到了的不算；今天的钱用完、等第二天接着看的也算
+                （就是 listWatches 里 `can_pause` 是 true 的那些）
     WatchKind:
       type: string
       description: |
@@ -10432,6 +10640,14 @@ components:
           description: |
             只有重复得很密、这段时间里没有全给的日程才有，写在给出来的最后一次上：给人看的一句话，说清列到哪天
             （例如「喝水」次数太多，只列到 12月19日），按 Accept-Language 的语言。日历上要显示出来：后面那几天没有它，不是没安排
+        conflicts_note:
+          type: string
+          nullable: true
+          description: |
+            这一次和别的日程时间撞了（0.41.0）：写好的一句，直接显示（「和「牙医」撞了」「和「牙医」等 2 件撞了」），按 Accept-Language 的语言；没撞的是 null。
+            按这一次算：重复的日程只有真撞上的那几次有。名字是时间最早的那件，件数是一共撞了几件（一条日程撞上两次算一件）。
+            全天的、提醒（origin = reminder）、同一条重复日程里单独改过的几次不算；前一个结束正好接着后一个开始的不算；系统日历同步进来的算。
+            撞的那件可能在 from、to 外面（这一次从那边开始的）。只有 listOccurrences 给，改动记录里的（ChangeItem.occurrence）总是 null
     TodoStanding:
       type: string
       description: |
@@ -10630,9 +10846,13 @@ components:
       type: string
       description: event = 日程、提醒；todo = 要办的催（写了 include=todo 才给）。以后可能加新的值，同样要写明才给
       x-extensible-enum: [event, todo]
+    TodoAlertAction:
+      type: string
+      description: 要办的通知上的一个按钮（0.41.0）。以后会加，不认识的不放
+      x-extensible-enum: [complete, postpone]
     PhoneAlert:
       type: object
-      required: [kind, event_id, title, body, occurrence_start, at, lead_seconds, important, outreach_id]
+      required: [kind, event_id, title, body, occurrence_start, at, lead_seconds, important, outreach_id, todo_ids, todo_occurrence, todo_actions]
       properties:
         kind:
           $ref: '#/components/schemas/PhoneAlertKind'
@@ -10665,6 +10885,58 @@ components:
           description: |
             家里说这一次提醒时用的同一个编号（0.33.0）：在通知上点了「知道了」就拿它调 acknowledgeOutreach，家里不再说。
             家里不会说的是 null（只在手机响的日程、kind = todo 的）
+        todo_ids:
+          type: array
+          description: 这一条说的是哪几件要办的（0.41.0）：算进去的全部，正文里没念出来的也在内。kind = event 的是空的
+          items:
+            type: integer
+            format: int64
+        todo_occurrence:
+          type: string
+          nullable: true
+          description: |
+            说的是那一件的哪一次（0.41.0）：不透明的字符串，在通知上点了按钮时原样交给 completeTodo、postponeTodo 的同名参数，⛔ 不要拆开看、不要自己拼。
+            只有一件时才有；几件合在一起的、kind = event 的是 null
+        todo_actions:
+          type: array
+          description: |
+            这条通知上能放哪些按钮（0.41.0），照给的放、照给的顺序：complete = 办完了（completeTodo），postpone = 明天再说（postponeTodo），
+            都是对 `todo_ids` 里唯一的那一件。不一定有 postpone，也可能一个都没有。以后可能加新的值，不认识的不放。
+            - 只有 complete 的：前一天晚上先说的「明天 8 点前」（再挪就过了期限）；一天好几次的（挪到明天会盖掉中间那次）
+            - 空的：几件合在一起的、kind = event 的，点通知就进那一页
+          items:
+            $ref: '#/components/schemas/TodoAlertAction'
+    CalendarSubscription:
+      type: object
+      description: 日历订阅现在的样子（0.41.0）
+      required: [enabled, https_url, webcal_url, opened_at, last_read_at, note]
+      properties:
+        enabled:
+          type: boolean
+          description: 开没开。没开时下面四项都是 null
+        https_url:
+          type: string
+          nullable: true
+          description: |
+            订阅地址，https 开头：谷歌日历、电脑上的日历填这个。知道它的人都看得到内容：要点一下才显示、才复制，不写进日志、不拿去统计。
+            开着却是 null = 服务端换过密钥，原来的地址照样能用、只是再也显示不出来，要看得见就换一个新的（renewCalendarSubscription）
+        webcal_url:
+          type: string
+          nullable: true
+          description: 同一个地址，webcal 开头：在 iPhone 上打开它，系统的日历会问要不要订阅。https_url 是 null 时它也是 null
+        opened_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 现在这个地址是什么时候开的（换过新的就是换的时候）
+        last_read_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 上次被哪个日历读取是什么时候（最多差一分钟）；没读过、刚换了新地址的是 null
+        note:
+          type: string
+          description: 写好的说明：里面有什么、没有什么，刚改的不会马上出现，知道地址的人都看得到。按 Accept-Language，直接显示
     CalendarSync:
       type: object
       required: [calendar_id, name, synced_at]

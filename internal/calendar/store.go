@@ -111,6 +111,12 @@ func (s *Store) live(ctx context.Context, person string, from, to time.Time) ([]
 		person, to.Unix(), from.Unix(), to.Unix())
 }
 
+// ownSince 是这个人 haro 自己记的（没删的）里，一次的在 since 以后才结束的、重复的全部。先后固定：内容没变时每次一样。
+func (s *Store) ownSince(ctx context.Context, person string, since time.Time) ([]Event, error) {
+	return s.query(ctx, `SELECT `+eventColumns+` FROM events WHERE person = ? AND deleted_at IS NULL AND source = ? AND (rrule IS NOT NULL OR ends_at >= ?)
+		ORDER BY starts_at, id`, person, SourceHaro, since.Unix())
+}
+
 // armed 是所有人在用的、设了要在终端响的 haro 日程（启动核对用）。
 func (s *Store) armed(ctx context.Context) ([]Event, error) {
 	return s.query(ctx, `SELECT `+eventColumns+` FROM events WHERE deleted_at IS NULL AND source = ? AND alert_terminal = 1 AND alerts != '[]'`,
@@ -317,8 +323,8 @@ func forgetConflicts(ctx context.Context, tx *sql.Tx, gone []string) error {
 	return nil
 }
 
-// ErasePerson 删掉这个人的全部日程、同步记录和改动记录（彻底删账号时用；终端那边的提醒由提醒的调度自己删）。
+// ErasePerson 删掉这个人的全部日程、同步记录、订阅地址和改动记录（彻底删账号时用；终端那边的提醒由提醒的调度自己删）。
 func (s *Store) ErasePerson(ctx context.Context, person string) error {
-	return sqliteschema.ErasePerson(ctx, s.db, person, append([]string{`DELETE FROM calendar_syncs WHERE person = ?`,
+	return sqliteschema.ErasePerson(ctx, s.db, person, append([]string{`DELETE FROM calendar_feeds WHERE person = ?`, `DELETE FROM calendar_syncs WHERE person = ?`,
 		`DELETE FROM events WHERE person = ?`}, changes.EraseStatements...)...)
 }
