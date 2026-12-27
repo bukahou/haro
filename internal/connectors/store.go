@@ -18,7 +18,7 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-// store 是连接器的库（SQLite）。秘密都是加密后才交给它（见 sealer），它不知道密钥。
+// store 是连接器的库（SQLite）。秘密都是加密后才交给它（internal/sealing），它不知道密钥。
 type store struct{ db *sql.DB }
 
 func openStore(ctx context.Context, path string) (*store, error) {

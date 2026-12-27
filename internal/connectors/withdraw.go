@@ -126,7 +126,7 @@ func (s *Service) revokeOne(ctx context.Context, grant withdrawnGrant) (waits bo
 }
 
 func (s *Service) revokeSealed(ctx context.Context, grant withdrawnGrant) error {
-	data, err := s.sealer.open(grant.token, tokenPurpose(grant.connector.ID))
+	data, err := s.sealer.Open(grant.token, tokenPurpose(grant.connector.ID))
 	if err != nil {
 		return err
 	}

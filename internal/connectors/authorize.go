@@ -44,7 +44,7 @@ func (s *Service) oauthConfig(ctx context.Context, connector Connector) (*oauth2
 			return nil, errClientGone
 		}
 		if stored.Secret != nil {
-			secret, err := s.sealer.open(stored.Secret, clientSecretPurpose(auth.Issuer))
+			secret, err := s.sealer.Open(stored.Secret, clientSecretPurpose(auth.Issuer))
 			if err != nil {
 				return nil, errClientGone
 			}
@@ -72,7 +72,7 @@ func (s *Service) beginFlow(ctx context.Context, connector Connector, client Cli
 	verifier := oauth2.GenerateVerifier()
 	s.withdrawing.RLock() // 正在请对方作废的等它请完
 	defer s.withdrawing.RUnlock()
-	if err := s.store.insertFlow(ctx, state, flow{connectorID: connector.ID, verifier: s.sealer.seal([]byte(verifier), verifierPurpose(state)),
+	if err := s.store.insertFlow(ctx, state, flow{connectorID: connector.ID, verifier: s.sealer.Seal([]byte(verifier), verifierPurpose(state)),
 		client: client, auth: connector.auth}, s.now().Add(flowLifetime)); err != nil {
 		return "", err
 	}
@@ -148,7 +148,7 @@ func (s *Service) finish(ctx context.Context, connector Connector, state string,
 		log.Warn("授权回调的 iss 不对：不认", "err", err)
 		return ResultFailed
 	}
-	verifier, err := s.sealer.open(taken.verifier, verifierPurpose(state))
+	verifier, err := s.sealer.Open(taken.verifier, verifierPurpose(state))
 	if err != nil {
 		log.Error("PKCE 的 verifier 解不开", "err", err)
 		return ResultFailed

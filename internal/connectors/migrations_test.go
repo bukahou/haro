@@ -12,6 +12,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/bukahou/haro/internal/brain"
+	"github.com/bukahou/haro/internal/sealing"
 	"github.com/bukahou/haro/internal/sqliteschema"
 )
 
@@ -34,9 +35,9 @@ func TestUpgradeKeepsConnectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := make([]byte, KeySize)
+	key := make([]byte, sealing.KeySize)
 	_, _ = rand.Read(key)
-	sealer, _ := newSealer(key)
+	sealer, _ := sealing.NewSealer(key)
 	auth, _ := json.Marshal(authorization{Issuer: fake.server.URL, AuthURL: fake.server.URL + "/authorize", TokenURL: fake.server.URL + "/token", Resource: preset.URL,
 		Scopes: preset.Scopes, Registration: registrationPreset, ClientID: "client-1", AuthStyle: oauth2.AuthStyleInParams})
 	token, _ := json.Marshal(oauth2.Token{AccessToken: "old", RefreshToken: "refresh-1", Expiry: time.Now().Add(-time.Minute)})
@@ -49,23 +50,23 @@ func TestUpgradeKeepsConnectors(t *testing.T) {
 	const insertTool = `INSERT INTO connector_tools (connector_id, position, name, title, description, read_only, requires_confirmation, parameters, enabled)
 		VALUES ('g1', ?, ?, '', '说明', 1, 0, ?, ?)`
 	run(`INSERT INTO connectors (id, person, preset, name, prefix, url, status, auth, token, connected_at, created_at, updated_at)
-		VALUES ('g1', ?, 'gmail', 'Gmail', 'gmail', ?, 'connected', ?, ?, 1, 1, 1)`, caller, preset.URL, string(auth), sealer.seal(token, tokenPurpose("g1")))
+		VALUES ('g1', ?, 'gmail', 'Gmail', 'gmail', ?, 'connected', ?, ?, 1, 1, 1)`, caller, preset.URL, string(auth), sealer.Seal(token, tokenPurpose("g1")))
 	run(insertTool, 0, "search", `{"properties":{"query":{"type":"string"}},"type":"object"}`, true)
 	run(insertTool, 1, "get_thread", `{"type":"object"}`, false)
 	// 动态登记过客户端的服务（自己填地址的）
 	const person = "丁"
-	secret := sealer.seal([]byte("configured"), clientSecretPurpose(fake.server.URL))
+	secret := sealer.Seal([]byte("configured"), clientSecretPurpose(fake.server.URL))
 	run(`INSERT INTO oauth_clients (issuer, redirect_uri, client_id, client_secret, auth_style, created_at) VALUES (?, ?, 'client-1', ?, ?, 1)`,
 		fake.server.URL, testCallback, secret, oauth2.AuthStyleInParams)
 	dynamic, _ := json.Marshal(authorization{Issuer: fake.server.URL, AuthURL: fake.server.URL + "/authorize", TokenURL: fake.server.URL + "/token",
 		Resource: preset.URL, Registration: registrationDynamic, ClientID: "client-1", AuthStyle: oauth2.AuthStyleInParams})
 	run(`INSERT INTO connectors (id, person, preset, name, prefix, url, status, auth, token, connected_at, created_at, updated_at)
-		VALUES ('d1', ?, '', 'Mail', 'mcp', ?, 'connected', ?, ?, 1, 1, 1)`, person, preset.URL, string(dynamic), sealer.seal(token, tokenPurpose("d1")))
+		VALUES ('d1', ?, '', 'Mail', 'mcp', ?, 'connected', ?, ?, 1, 1, 1)`, person, preset.URL, string(dynamic), sealer.Seal(token, tokenPurpose("d1")))
 	run(`INSERT INTO connector_tools (connector_id, position, name, title, description, read_only, requires_confirmation, parameters, enabled)
 		VALUES ('d1', 0, 'search', '', '说明', 1, 0, '{"properties":{"query":{"type":"string"}},"type":"object"}', 1)`)
 	verifier := oauth2.GenerateVerifier()
 	run(`INSERT INTO oauth_flows (state, connector_id, verifier, client, expires_at) VALUES ('web.old', 'g1', ?, 'web', ?)`,
-		sealer.seal([]byte(verifier), verifierPurpose("web.old")), time.Now().Add(time.Minute).Unix())
+		sealer.Seal([]byte(verifier), verifierPurpose("web.old")), time.Now().Add(time.Minute).Unix())
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}

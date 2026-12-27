@@ -200,7 +200,7 @@ func (s *Service) dynamicClient(ctx context.Context, client *http.Client, metada
 	}
 	stored = storedClient{ClientID: registered.ClientID, AuthStyle: styleOf(registered.TokenEndpointAuthMethod)}
 	if registered.ClientSecret != "" {
-		stored.Secret = s.sealer.seal([]byte(registered.ClientSecret), clientSecretPurpose(metadata.Issuer))
+		stored.Secret = s.sealer.Seal([]byte(registered.ClientSecret), clientSecretPurpose(metadata.Issuer))
 		stored.ExpiresAt = registered.ClientSecretExpiresAt
 	}
 	if err := s.store.saveOAuthClient(ctx, metadata.Issuer, s.callbackURL, stored, s.now()); err != nil {

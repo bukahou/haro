@@ -1028,7 +1028,7 @@ func (s ServerSettings) ConnectorKeyBytes() []byte {
 	return key
 }
 
-// ConnectorKeySize 是加密授权的密钥长度（AES-256；和 connectors.KeySize 一致，cmd/haro-server 的测试守着）。
+// ConnectorKeySize 是加密授权的密钥长度（AES-256；和 sealing.KeySize 一致，cmd/haro-server 的测试守着）。
 const ConnectorKeySize = 32
 
 // validateConnectors 检查连接器的配置：开了就要有 App 的接口、库文件、够长的密钥；客户端的编号和密钥要成对。
