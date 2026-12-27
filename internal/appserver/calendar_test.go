@@ -233,3 +233,62 @@ func TestImportantOverHTTP(t *testing.T) {
 		t.Errorf("改成不要紧：%v", changed)
 	}
 }
+
+// newCalendarFixture 是开着日历的接口服务（conflicts 是找撞车的范围）。
+func newCalendarFixture(t *testing.T, conflicts calendar.ConflictLimits) fixture {
+	t.Helper()
+	events, err := calendar.OpenStore(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = events.Close() })
+	service := calendar.NewService(events, calendar.Options{Location: time.UTC, Conflicts: conflicts, Logger: quietLogger})
+	return newChatFixtureWith(t, echoModel{}, nil, func(options *Options) { options.Calendar = service })
+}
+
+// 列日程时每一次写明和什么撞了，按语言写；没撞的、全天的是 null，关掉找撞车的部署都是 null。
+func TestOccurrencesSayWhatTheyClashWith(t *testing.T) {
+	from := time.Date(2027, 1, 12, 0, 0, 0, 0, time.UTC)
+	const window = "/api/v1/calendar/occurrences?from=2027-01-12T00:00:00Z&to=2027-01-15T00:00:00Z"
+	add := func(f fixture, title string, start time.Time, more string) {
+		t.Helper()
+		if status, body := f.call(t, "POST", "/api/v1/calendar/events", f.adminKey.AccessToken, fmt.Sprintf(`{"title":%q,"start":%q,"end":%q,"alerts":[],"alert_terminal":false,"alert_phone":false%s}`,
+			title, start.Format(time.RFC3339), start.Add(time.Hour).Format(time.RFC3339), more)); status != 201 {
+			t.Fatalf("建 %s：%d %v", title, status, body)
+		}
+	}
+	notes := func(f fixture, language string) string {
+		t.Helper()
+		var out []string
+		for _, occurrence := range f.list(t, window, language) {
+			note, given := occurrence["conflicts_note"]
+			if !given {
+				t.Errorf("没撞的也要写明是 null：%v", occurrence)
+			}
+			out = append(out, fmt.Sprintf("%v：%v", occurrence["event"].(map[string]any)["title"], note))
+		}
+		return strings.Join(out, "|")
+	}
+	fill := func(f fixture) {
+		add(f, "开会", from.Add(10*time.Hour), `,"all_day":false,"rrule":"FREQ=DAILY;COUNT=3"`)
+		add(f, "牙医", from.Add(34*time.Hour+30*time.Minute), `,"all_day":false`)
+		add(f, "取快递", from.Add(35*time.Hour), `,"all_day":false`)
+		add(f, "放假", from.Add(24*time.Hour), `,"all_day":true`)
+	}
+	f := newCalendarFixture(t, calendar.ConflictLimits{Days: 60, Listed: 3})
+	fill(f)
+	for language, want := range map[string]string{
+		"zh": "开会：<nil>|放假：<nil>|开会：和「牙医」撞了|牙医：和「开会」等 2 件撞了|取快递：和「牙医」撞了|开会：<nil>",
+		"ja": "开会：<nil>|放假：<nil>|开会：「牙医」と重なっています|牙医：「开会」など2件と重なっています|取快递：「牙医」と重なっています|开会：<nil>",
+		"en": "开会：<nil>|放假：<nil>|开会：Overlaps with “牙医”|牙医：Overlaps with 2 events, starting with “开会”|取快递：Overlaps with “牙医”|开会：<nil>",
+	} {
+		if got := notes(f, language); got != want {
+			t.Errorf("%s：\n%s\n应为\n%s", language, got, want)
+		}
+	}
+	off := newCalendarFixture(t, calendar.ConflictLimits{})
+	fill(off)
+	if got := notes(off, "zh"); strings.Contains(got, "撞") || strings.Count(got, "<nil>") != 6 {
+		t.Errorf("关掉找撞车的：%s", got)
+	}
+}
