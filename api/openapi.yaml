@@ -2919,6 +2919,9 @@ paths:
       tags: [calendar]
       operationId: syncCalendar
       summary: 交来一个系统日历在同步范围内的全部日程（重复的展开成每一次）；原来有、这次没交来的删掉
+      description: |
+        把 haro 的日历订阅加进手机以后，那个日历也会出现在系统的日历清单里：选同步哪几个时不要列它。真的交来了，是他自己在 haro 里记的那几件跳过、不算进结果里
+        （按 `external_id` 里带着的 iCalendar UID 认，0.41.0），以前这样同步进来的那几份照「这次没交来的」删掉。
       requestBody:
         required: true
         content:

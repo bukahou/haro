@@ -2,8 +2,10 @@ package calendar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -32,7 +34,25 @@ const (
 	icsZoneYears = 10
 	// icsRefresh 是订阅里写的「多久来取一次」：只是建议，来不来取由订阅的那边定
 	icsRefresh = "PT1H"
+	// icsUIDSuffix 接在日程的编号后面，合起来是写出去的 UID
+	icsUIDSuffix = "@haro"
 )
+
+// writtenUID 认得出写出去的 UID：别的日历交回来时，编号前后可能还有它自己加的字。
+var writtenUID = regexp.MustCompile(`([0-9a-f]{32})` + icsUIDSuffix)
+
+// writtenByHaro 判断系统日历交来的一条是不是 person 自己在 haro 里的（删了的也算）：他把订阅、导出的文件加进了手机的日历，又同步回来了。
+func (s *Service) writtenByHaro(ctx context.Context, person, externalID string) (bool, error) {
+	found := writtenUID.FindStringSubmatch(externalID)
+	if found == nil {
+		return false, nil
+	}
+	event, err := s.store.get(ctx, found[1])
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && event.Person == person, err
+}
 
 // icsWriter 一行一行写；出错以后不再写。
 type icsWriter struct {
@@ -152,7 +172,7 @@ func (w *icsWriter) event(event Event, location *time.Location, now time.Time) {
 		return name + ";TZID=" + location.String() + ":" + moment.In(location).Format(icsLocalTime)
 	}
 	w.line("BEGIN:VEVENT")
-	w.line("UID:" + event.ID + "@haro")
+	w.line("UID:" + event.ID + icsUIDSuffix)
 	stamp := now
 	if w.subscribed { // 没改过的每次一样：来取的那边才看得出没变
 		stamp = event.UpdatedAt

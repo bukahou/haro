@@ -686,12 +686,18 @@ type SyncedEvent struct {
 type SyncResult struct{ Added, Updated, Removed int }
 
 // Sync 收下一个系统日历在同步范围内的全部日程：按系统的编号增、改；这个日历原来有、这次没交来的删掉（只读，不在终端响）。
+// haro 自己写出去、又跟着手机的日历回来的跳过，当成没交来：不然每件两份，还和自己撞。
 func (s *Service) Sync(ctx context.Context, person, calendar, name string, events []SyncedEvent) (SyncResult, error) {
 	var result SyncResult
 	now := s.now().UTC().Truncate(time.Second)
 	seen := map[string]bool{}
 	for _, synced := range events {
 		if synced.ExternalID == "" || seen[synced.ExternalID] {
+			continue
+		}
+		if own, err := s.writtenByHaro(ctx, person, synced.ExternalID); err != nil {
+			return result, err
+		} else if own {
 			continue
 		}
 		seen[synced.ExternalID] = true
