@@ -23,6 +23,7 @@
  * OpenAPI spec version: 0.41.0
  */
 import type { PhoneAlertKind } from './phoneAlertKind';
+import type { TodoAlertAction } from './todoAlertAction';
 
 export interface PhoneAlert {
   kind: PhoneAlertKind;
@@ -48,4 +49,18 @@ export interface PhoneAlert {
      * @nullable
      */
   outreach_id: string | null;
+  /** 这一条说的是哪几件要办的（0.41.0）：算进去的全部，正文里没念出来的也在内。kind = event 的是空的 */
+  todo_ids: number[];
+  /**
+     * 说的是那一件的哪一次（0.41.0）：不透明的字符串，在通知上点了按钮时原样交给 completeTodo、postponeTodo 的同名参数，⛔ 不要拆开看、不要自己拼。
+     * 只有一件时才有；几件合在一起的、kind = event 的是 null
+     * @nullable
+     */
+  todo_occurrence: string | null;
+  /**
+     * 这条通知上能放哪些按钮（0.41.0），照给的放、照给的顺序：complete = 办完了（completeTodo），postpone = 明天再说（postponeTodo），
+     * 都是对 `todo_ids` 里唯一的那一件。以后可能加新的值，不认识的不放。
+     * 几件合在一起的、kind = event 的是空的，点通知就进那一页；前一天晚上先说的「明天 8 点前」只有 complete（再挪就过了期限）
+     */
+  todo_actions: TodoAlertAction[];
 }

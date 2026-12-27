@@ -3132,7 +3132,9 @@ paths:
       description: |
         和 reopenTodo 是两个接口：双击、网络重发不会「打了勾又取消」。只成功一次：重复点、两处同时点时，先到的打上勾（重复的也只出一次下一次），
         后到的回 409（`code` 是 conflict，`detail` 写明已经办完了）。收到 409、或者没收到回答时，重新取这一件（getTodo）或者列表看它现在怎样，不要直接再点。
+        从手机通知上点的带上 `todo_occurrence`（0.41.0）：每天重复的，昨晚的通知今早才点，那一件已经是今天的了，不带就会把今天的打上勾。
       parameters:
+        - $ref: '#/components/parameters/TodoOccurrence'
         - $ref: '#/components/parameters/AcceptLanguage'
       responses:
         '200':
@@ -3141,6 +3143,39 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TodoCompletion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/todos/{todoId}/postpone:
+    parameters:
+      - $ref: '#/components/parameters/TodoId'
+    post:
+      tags: [todos]
+      operationId: postponeTodo
+      summary: 明天再说：期限挪到明天，明天接着催（0.41.0）
+      description: |
+        「明天」按家里的时区（ClientConfig.todos.time_zone）；有钟点的钟点不变。重复的只挪这一次，以后的照原来的规则。记进最近的改动，能撤销。
+
+        只对今天到期的、过期没办的有效。没到期的、没有期限的、办完了的回 409（`code` 是 conflict，`detail` 写明是哪一种，按 Accept-Language）：
+        旧通知点晚了，那一件可能已经改到下周；双击、重发也因此只挪一天，不会连挪两天。删了的、没有的回 404。
+        收到 409、或者没收到回答时，重新取这一件（getTodo）看它现在怎样，不要直接再点。
+      parameters:
+        - $ref: '#/components/parameters/TodoOccurrence'
+        - $ref: '#/components/parameters/AcceptLanguage'
+      responses:
+        '200':
+          description: 挪好了，现在的样子（`due_label` 是「明天」）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Todo'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4982,6 +5017,16 @@ components:
       schema:
         type: string
         maxLength: 64
+    TodoOccurrence:
+      name: todo_occurrence
+      in: query
+      description: |
+        说的是哪一次（0.41.0）：把 PhoneAlert.todo_occurrence 原样交回来。和那一件现在的这次对不上（重复的已经轮到了新的一次）回 409、什么都不动。
+        不带 = 不核对，动的是现在的这一次（在 App 里看着列表点的不用带）
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
     Month:
       name: month
       in: query
@@ -5663,7 +5708,7 @@ components:
           description: 占这个月合计的比例（都换成默认货币以后；没算进合计的币种不算）
     ExpenseSummary:
       type: object
-      required: [month, count, total, previous, categories, merchants, fixed_costs, comparison, budget]
+      required: [month, count, total, previous, categories, other_categories, merchants, fixed_costs, comparison, budget]
       properties:
         month:
           type: string
@@ -10678,9 +10723,13 @@ components:
       type: string
       description: event = 日程、提醒；todo = 要办的催（写了 include=todo 才给）。以后可能加新的值，同样要写明才给
       x-extensible-enum: [event, todo]
+    TodoAlertAction:
+      type: string
+      description: 要办的通知上的一个按钮（0.41.0）。以后会加，不认识的不放
+      x-extensible-enum: [complete, postpone]
     PhoneAlert:
       type: object
-      required: [kind, event_id, title, body, occurrence_start, at, lead_seconds, important, outreach_id]
+      required: [kind, event_id, title, body, occurrence_start, at, lead_seconds, important, outreach_id, todo_ids, todo_occurrence, todo_actions]
       properties:
         kind:
           $ref: '#/components/schemas/PhoneAlertKind'
@@ -10713,6 +10762,26 @@ components:
           description: |
             家里说这一次提醒时用的同一个编号（0.33.0）：在通知上点了「知道了」就拿它调 acknowledgeOutreach，家里不再说。
             家里不会说的是 null（只在手机响的日程、kind = todo 的）
+        todo_ids:
+          type: array
+          description: 这一条说的是哪几件要办的（0.41.0）：算进去的全部，正文里没念出来的也在内。kind = event 的是空的
+          items:
+            type: integer
+            format: int64
+        todo_occurrence:
+          type: string
+          nullable: true
+          description: |
+            说的是那一件的哪一次（0.41.0）：不透明的字符串，在通知上点了按钮时原样交给 completeTodo、postponeTodo 的同名参数，⛔ 不要拆开看、不要自己拼。
+            只有一件时才有；几件合在一起的、kind = event 的是 null
+        todo_actions:
+          type: array
+          description: |
+            这条通知上能放哪些按钮（0.41.0），照给的放、照给的顺序：complete = 办完了（completeTodo），postpone = 明天再说（postponeTodo），
+            都是对 `todo_ids` 里唯一的那一件。以后可能加新的值，不认识的不放。
+            几件合在一起的、kind = event 的是空的，点通知就进那一页；前一天晚上先说的「明天 8 点前」只有 complete（再挪就过了期限）
+          items:
+            $ref: '#/components/schemas/TodoAlertAction'
     CalendarSync:
       type: object
       required: [calendar_id, name, synced_at]

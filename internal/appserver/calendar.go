@@ -285,7 +285,7 @@ func (s *Server) ListPhoneAlerts(ctx context.Context, request appapi.ListPhoneAl
 	for _, alert := range alerts {
 		event := alert.Occurrence.Event
 		shown := appapi.PhoneAlert{Kind: phoneAlertEvent, EventId: event.ID, Title: event.Title, OccurrenceStart: alert.Occurrence.Start,
-			At: alert.At, LeadSeconds: int(alert.Lead.Seconds()), Important: event.Important}
+			At: alert.At, LeadSeconds: int(alert.Lead.Seconds()), Important: event.Important, TodoIds: []int64{}, TodoActions: []appapi.TodoAlertAction{}}
 		if event.AlertTerminal { // 家里也会说这一次：同一个编号，在手机上点了「知道了」家里就不说了
 			shown.OutreachId = &outreach.ReminderMessage(event.ID, alert.Lead, alert.At).ID
 		}

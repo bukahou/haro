@@ -48,7 +48,7 @@ export interface ExpenseSummary {
      * 有外币时每一行、「一共」各自四舍五入到默认货币的最小单位，几行加起来和 `total` 可能差一两个最小单位（例如 1 日元），是正常的
      * @nullable
      */
-  other_categories?: ExpenseSummaryOtherCategories;
+  other_categories: ExpenseSummaryOtherCategories;
   merchants: ExpenseGroup[];
   /** 这个月已经记了的里面，固定支出一共多少（0.36.0）；还没到日子的不在里面。一个月固定要付多少看 FixedCostList.monthly_note */
   fixed_costs: MoneyTotal;

@@ -1,8 +1,10 @@
 package appserver
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -518,6 +520,10 @@ func TestPhoneAlertsIncludeTodosWhenAsked(t *testing.T) {
 		var lines []string
 		for _, alert := range f.list(t, "/api/v1/calendar/alerts?until="+tomorrow.AddDate(0, 0, 1).UTC().Format(time.RFC3339)+query, "en") {
 			lines = append(lines, fmt.Sprint(alert["kind"], " ", alert["title"], " ", alert["body"]))
+			about := mustJSON([]any{alert["todo_ids"], alert["todo_actions"], alert["todo_occurrence"]})
+			if want := map[any]string{"event": `[[],[],null]`, "todo": fmt.Sprintf(`[[%d],["complete","postpone"],"once"]`, kept.ID)}[alert["kind"]]; about != want {
+				t.Errorf("%v 说的是哪几件、能放哪些按钮：%s，应是 %s", alert["kind"], about, want)
+			}
 		}
 		return lines
 	}
@@ -672,5 +678,121 @@ func TestChangesListSurvivesPurgedTodos(t *testing.T) {
 	}
 	if after := titles(); !slices.Equal(after, before) {
 		t.Errorf("彻底删以前 %q，以后 %q", before, after)
+	}
+}
+
+// nagged 是手机的提醒清单里要办的那几条（写明了 include=todo 要来的）。清单按进程的时间拦 until，直接问写清单的那一处。
+func (f *todosFixture) nagged(t *testing.T, until time.Time) []map[string]any {
+	t.Helper()
+	server := &Server{opts: Options{Todos: f.todos, Phrases: phrasesOf(t)}, texts: textsOf(t)}
+	alerts, err := server.todoAlerts(t.Context(), "主人", until)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, alert := range alerts {
+		var plain map[string]any
+		if err := json.Unmarshal([]byte(mustJSON(alert)), &plain); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, plain)
+	}
+	return out
+}
+
+// 每天重复的，昨晚的通知今早才点「办完了」：那一次已经过去，这一件是今天的了，不能把今天的打上勾。通知上写明说的是哪一次，照着交回来，
+// 对不上的回 409、什么都不动；不带的照旧打现在的那次。
+func TestOldNotificationDoesNotTickTheNewOccurrence(t *testing.T) {
+	evening := wednesday(19, 0)
+	f := newTodosFixture(t, evening)
+	todo := f.add(t, "吃药", `,"due":{"date":"`+evening.Format(time.DateOnly)+`"},"rrule":"FREQ=DAILY"`)
+	alerts := f.nagged(t, evening.Add(2*time.Hour))
+	if len(alerts) != 1 {
+		t.Fatalf("今晚的通知：%v", alerts)
+	}
+	last := "?todo_occurrence=" + url.QueryEscape(fmt.Sprint(alerts[0]["todo_occurrence"]))
+	f.at = evening.Add(12 * time.Hour) // 第二天早上七点
+	status, body := f.owner(t, "POST", pathOf(todo)+"/complete"+last, "")
+	_, now := f.owner(t, "GET", pathOf(todo), "")
+	if status != http.StatusConflict || body["code"] != "conflict" || now["standing"] != "today" || now["done_at"] != nil {
+		t.Errorf("昨晚的通知把今天的打上勾了：%d %v；现在 %v %v", status, body, now["standing"], now["done_at"])
+	}
+	if status, body := f.owner(t, "POST", pathOf(todo)+"/complete", ""); status != 200 || body["message"] != "办完了，下一次是明天" {
+		t.Errorf("不带的照旧打现在的这次：%d %v", status, body)
+	}
+}
+
+// 明天再说：期限挪到明天，回答里写着明天；再点、没到期的 409 写明原因，删了的、别人的 404，说的不是这一次的 409；最近的改动里标题写明是挪到明天、
+// 能撤销，主人自己改期限的标题照旧。
+func TestPostponeOverHTTP(t *testing.T) {
+	now := wednesday(19, 0)
+	f := newTodosFixture(t, now)
+	due := `,"due":{"date":"` + now.Format(time.DateOnly) + `"}`
+	todo := f.add(t, "交电费", due+`,"rrule":"FREQ=DAILY"`)
+	alerts := f.nagged(t, now.Add(2*time.Hour))
+	if len(alerts) != 1 || mustJSON(alerts[0]["todo_ids"]) != fmt.Sprintf("[%v]", todo["todo_id"]) || mustJSON(alerts[0]["todo_actions"]) != `["complete","postpone"]` {
+		t.Fatalf("今晚的通知：%v", alerts)
+	}
+	from := "?todo_occurrence=" + url.QueryEscape(alerts[0]["todo_occurrence"].(string))
+	status, moved := f.owner(t, "POST", pathOf(todo)+"/postpone"+from, "", "Accept-Language", "zh")
+	if status != 200 || moved["due_label"] != "明天" || moved["standing"] != "later" || moved["repeat_label"] != "每天" || moved["can_toggle"] != true {
+		t.Errorf("挪：%d %v", status, moved)
+	}
+	card := func(language string) map[string]any {
+		t.Helper()
+		_, page := f.owner(t, "GET", "/api/v1/changes?kind=todo", "", "Accept-Language", language)
+		return page["changes"].([]any)[0].(map[string]any)
+	}
+	date := func(days int) string {
+		day := now.AddDate(0, 0, days)
+		return fmt.Sprintf("%d月%d日", day.Month(), day.Day())
+	}
+	for language, title := range map[string]string{"zh": "挪到明天", "ja": "明日に延ばしました", "en": "Moved to tomorrow"} {
+		if change := card(language); change["title"] != title || change["action"] != "updated" || change["undo"].(map[string]any)["available"] != true ||
+			(language == "zh" && fieldsOf(change) != "期限 "+date(0)+" → "+date(1)) {
+			t.Errorf("%s 的卡片：%v %s", language, change["title"], fieldsOf(change))
+		}
+	}
+	for language, detail := range map[string]string{"zh": "这一件现在没有到期，没有挪", "ja": "まだ期限になっていないため、延ばしていません", "en": "This is not due yet, so it was not moved"} {
+		if status, body := f.owner(t, "POST", pathOf(todo)+"/postpone"+from, "", "Accept-Language", language); status != 409 || body["code"] != "conflict" || body["detail"] != detail {
+			t.Errorf("再点一次（%s）：%d %v", language, status, body)
+		}
+	}
+	if status, undone := f.owner(t, "POST", "/api/v1/changes/"+card("zh")["change_id"].(string)+"/undo", ""); status != 200 || undone["title"] != "挪到明天" || undone["state"] != "undone" {
+		t.Errorf("撤销：%d %v", status, undone)
+	}
+	if _, back := f.owner(t, "GET", pathOf(todo), "", "Accept-Language", "zh"); back["due_label"] != "今天" {
+		t.Errorf("撤销以后：%v", back["due_label"])
+	}
+	f.at = now.Add(12 * time.Hour)
+	if status, body := f.owner(t, "POST", pathOf(todo)+"/postpone"+from, "", "Accept-Language", "zh"); status != 409 || body["detail"] != "这说的是以前的那一次，现在已经轮到新的一次了，没有动" {
+		t.Errorf("昨晚的通知今早才点：%d %v", status, body)
+	}
+	if status, body := f.owner(t, "POST", pathOf(todo)+"/postpone", ""); status != 200 || body["due_label"] != "明天" {
+		t.Errorf("不带的挪现在这次：%d %v", status, body)
+	}
+
+	other := f.add(t, "交表", due)
+	f.owner(t, "PATCH", pathOf(other), `{"due":{"date":"`+now.AddDate(0, 0, 1).Format(time.DateOnly)+`"}}`)
+	if title := card("zh")["title"]; title != "改了要办的" {
+		t.Errorf("自己改期限的标题照旧：%v", title)
+	}
+	f.owner(t, "POST", pathOf(other)+"/complete", "")
+	if status, body := f.owner(t, "POST", pathOf(other)+"/postpone", "", "Accept-Language", "zh"); status != 409 || body["detail"] != "这一件已经办完了" {
+		t.Errorf("办完了的：%d %v", status, body)
+	}
+	if status, _ := f.call(t, "POST", pathOf(todo)+"/postpone", f.guest, ""); status != 404 {
+		t.Errorf("别人的：%d", status)
+	}
+	f.owner(t, "DELETE", pathOf(other), "")
+	if status, body := f.owner(t, "POST", pathOf(other)+"/postpone", ""); status != 404 || body["code"] != "not_found" {
+		t.Errorf("删了的：%d %v", status, body)
+	}
+	if status, body := f.owner(t, "POST", pathOf(todo)+"/postpone?todo_occurrence=", ""); status != 400 || problemErrors(body)["todo_occurrence"] == "" {
+		t.Errorf("空的：%d %v", status, body)
+	}
+	off := newFixture(t)
+	if status, _ := off.call(t, "POST", "/api/v1/todos/1/postpone", off.adminKey.AccessToken, ""); status != http.StatusNotImplemented {
+		t.Errorf("没开的：%d", status)
 	}
 }
