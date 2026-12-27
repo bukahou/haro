@@ -59,6 +59,9 @@ func TestClosedFeaturesSayTheyAreUnavailable(t *testing.T) {
 			t.Errorf("概览应写明 %s 用不了：%d %v", feature, status, overview)
 		}
 	}
+	if overview["watches"] != nil {
+		t.Errorf("没开盯着的，首页没有这一块：%v", overview["watches"])
+	}
 	if _, overview := open.call(t, "GET", "/api/v1/me/overview", f.adminKey.AccessToken, ""); overview["unavailable"] == nil || len(overview["unavailable"].([]any)) != 0 {
 		t.Errorf("平常是空的清单：%v", overview["unavailable"])
 	}

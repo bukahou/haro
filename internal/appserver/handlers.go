@@ -408,6 +408,15 @@ func (s *Server) GetOverview(ctx context.Context, request appapi.GetOverviewRequ
 			Today   int `json:"today"`
 		}{Open: open, Today: today, Overdue: overdue}
 	}
+	if s.opts.Watches != nil {
+		active, err := s.opts.Watches.CountActive(ctx, account.OwnerPerson)
+		if err != nil {
+			return s.internalError(ctx, "数盯着的", err), nil
+		}
+		overview.Watches = &struct {
+			Active int `json:"active"`
+		}{Active: active}
+	}
 	return appapi.GetOverview200JSONResponse(overview), nil
 }
 

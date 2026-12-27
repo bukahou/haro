@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.40.0
+  version: 0.41.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -6982,6 +6982,17 @@ components:
             overdue:
               type: integer
               description: 过期没办的几件
+        watches:
+          type: object
+          nullable: true
+          description: 首页「盯着的」那一块（0.41.0）；服务端没开盯着时没有。一件都没盯是 active = 0，不是没有这一块
+          required: [active]
+          properties:
+            active:
+              type: integer
+              description: |
+                正盯着的有几件：停了的、到期的、看不了而停下的、等到了的不算；今天的钱用完、等第二天接着看的也算
+                （就是 listWatches 里 `can_pause` 是 true 的那些）
     WatchKind:
       type: string
       description: |

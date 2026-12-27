@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.40.0
+ * OpenAPI spec version: 0.41.0
  */
 import type { MonthSpending } from './monthSpending';
 import type { OverviewAccount } from './overviewAccount';
@@ -33,6 +33,7 @@ import type { OverviewPending } from './overviewPending';
 import type { OverviewResearch } from './overviewResearch';
 import type { OverviewTerminals } from './overviewTerminals';
 import type { OverviewTodos } from './overviewTodos';
+import type { OverviewWatches } from './overviewWatches';
 import type { UnavailableFeature } from './unavailableFeature';
 
 export interface Overview {
@@ -74,4 +75,9 @@ export interface Overview {
      * @nullable
      */
   todos?: OverviewTodos;
+  /**
+     * 首页「盯着的」那一块（0.41.0）；服务端没开盯着时没有。一件都没盯是 active = 0，不是没有这一块
+     * @nullable
+     */
+  watches?: OverviewWatches;
 }

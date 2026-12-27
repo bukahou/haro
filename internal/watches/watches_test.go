@@ -686,6 +686,9 @@ func TestDailyBudget(t *testing.T) {
 	if got := d.get(still); got.StateAt(d.service.Now()) != StateWatching || got.Progress.Problem != "" {
 		t.Errorf("没变的照样看：%+v", got.Progress)
 	}
+	if active, err := d.service.CountActive(t.Context(), "主人"); active != 2 || err != nil {
+		t.Errorf("钱用完、等第二天的也算在盯：%d %v", active, err)
+	}
 	d.told()
 	reads := d.web.count()
 	d.goTo(at(1, 23, 50))
