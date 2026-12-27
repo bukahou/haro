@@ -280,11 +280,16 @@ func (s *Service) UpcomingNags(ctx context.Context, person string, until time.Ti
 	return nags, nil
 }
 
-// offered 是只说一件（list 里只有它）的那次催说的是哪一次、能直接对它做什么。今天到期的能打勾、能挪到明天；前一天先说的只能打勾，再挪就过了期限。
+// offered 是只说一件（list 里只有它）的那次催说的是哪一次、能直接对它做什么。今天到期的能打勾、能挪到明天（一天好几次的不能挪：会盖掉中间那次）；
+// 前一天先说的只能打勾，再挪就过了期限。
 // 前一天先说的要是还没轮到（上一次过期没办，明天一早又轮到了），打勾打的是上一次：不给。
 func (s *Service) offered(open []Todo, list nagList, at time.Time) (occurrence string, actions []NagAction) {
 	if len(list.today) > 0 {
-		return list.today[0].Occurrence(), []NagAction{NagComplete, NagPostpone}
+		told := list.today[0]
+		if s.skipsOne(told, at) {
+			return told.Occurrence(), []NagAction{NagComplete}
+		}
+		return told.Occurrence(), []NagAction{NagComplete, NagPostpone}
 	}
 	told := list.early[0]
 	stored := open[slices.IndexFunc(open, func(todo Todo) bool { return todo.ID == told.ID })]

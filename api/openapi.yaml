@@ -3246,6 +3246,7 @@ paths:
         和 reopenTodo 是两个接口：双击、网络重发不会「打了勾又取消」。只成功一次：重复点、两处同时点时，先到的打上勾（重复的也只出一次下一次），
         后到的回 409（`code` 是 conflict，`detail` 写明已经办完了）。收到 409、或者没收到回答时，重新取这一件（getTodo）或者列表看它现在怎样，不要直接再点。
         从手机通知上点的带上 `todo_occurrence`（0.41.0）：每天重复的，昨晚的通知今早才点，那一件已经是今天的了，不带就会把今天的打上勾。
+        带了的，回来的 `todo.todo_id` 可能和路径里的不一样，以回来的为准：通知是提前排好的，路径里那一件要是在别处办完了，办的是它说的那一次现在在的那一件。
       parameters:
         - $ref: '#/components/parameters/TodoOccurrence'
         - $ref: '#/components/parameters/AcceptLanguage'
@@ -3277,6 +3278,7 @@ paths:
         只对今天到期的、过期没办的有效。没到期的、没有期限的、办完了的回 409（`code` 是 conflict，`detail` 写明是哪一种，按 Accept-Language）：
         旧通知点晚了，那一件可能已经改到下周；双击、重发也因此只挪一天，不会连挪两天。删了的、没有的回 404。
         收到 409、或者没收到回答时，重新取这一件（getTodo）看它现在怎样，不要直接再点。
+        带了 `todo_occurrence` 的，回来的 `todo_id` 可能和路径里的不一样，以回来的为准（同 completeTodo）。
       parameters:
         - $ref: '#/components/parameters/TodoOccurrence'
         - $ref: '#/components/parameters/AcceptLanguage'
@@ -5134,7 +5136,8 @@ components:
       name: todo_occurrence
       in: query
       description: |
-        说的是哪一次（0.41.0）：把 PhoneAlert.todo_occurrence 原样交回来。和那一件现在的这次对不上（重复的已经轮到了新的一次）回 409、什么都不动。
+        说的是哪一次（0.41.0）：把 PhoneAlert.todo_occurrence 原样交回来，路径里照用那条通知的 todo_ids。那一次已经过去了（重复的轮到了新的一次）、
+        已经办完了的回 409，什么都不动；路径里那一件在别处办完了、又出了后来几次的，动的是说的那一次。
         不带 = 不核对，动的是现在的这一次（在 App 里看着列表点的不用带）
       schema:
         type: string
@@ -10894,8 +10897,9 @@ components:
           type: array
           description: |
             这条通知上能放哪些按钮（0.41.0），照给的放、照给的顺序：complete = 办完了（completeTodo），postpone = 明天再说（postponeTodo），
-            都是对 `todo_ids` 里唯一的那一件。以后可能加新的值，不认识的不放。
-            几件合在一起的、kind = event 的是空的，点通知就进那一页；前一天晚上先说的「明天 8 点前」只有 complete（再挪就过了期限）
+            都是对 `todo_ids` 里唯一的那一件。不一定有 postpone，也可能一个都没有。以后可能加新的值，不认识的不放。
+            - 只有 complete 的：前一天晚上先说的「明天 8 点前」（再挪就过了期限）；一天好几次的（挪到明天会盖掉中间那次）
+            - 空的：几件合在一起的、kind = event 的，点通知就进那一页
           items:
             $ref: '#/components/schemas/TodoAlertAction'
     CalendarSubscription:

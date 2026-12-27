@@ -796,3 +796,28 @@ func TestPostponeOverHTTP(t *testing.T) {
 		t.Errorf("没开的：%d", status)
 	}
 }
+
+// 手机上排着明早的通知，今天那次在网页上办完了：明早照通知点，动的是跟着出来的那一件，回来的编号是那一件的；不带是哪一次的照旧说办完了。
+func TestNotificationAfterTheTodoWasDoneElsewhere(t *testing.T) {
+	now := wednesday(10, 0)
+	for _, action := range []string{"complete", "postpone"} {
+		f := newTodosFixture(t, now)
+		todo := f.add(t, "吃药", `,"due":{"date":"`+now.Format(time.DateOnly)+`"},"rrule":"FREQ=DAILY"`)
+		alerts := f.nagged(t, now.Add(24*time.Hour))
+		tomorrow := alerts[len(alerts)-1]
+		_, done := f.owner(t, "POST", pathOf(todo)+"/complete", "")
+		next := done["next"].(map[string]any)["todo_id"]
+		f.at = now.Add(23 * time.Hour)
+		if status, body := f.owner(t, "POST", pathOf(todo)+"/"+action, "", "Accept-Language", "zh"); status != 409 || body["detail"] != "这一件已经办完了" {
+			t.Errorf("%s 不带是哪一次：%d %v", action, status, body)
+		}
+		status, body := f.owner(t, "POST", pathOf(todo)+"/"+action+"?todo_occurrence="+url.QueryEscape(tomorrow["todo_occurrence"].(string)), "")
+		moved := body
+		if action == "complete" {
+			moved, _ = body["todo"].(map[string]any)
+		}
+		if status != 200 || tomorrow["todo_ids"].([]any)[0] != todo["todo_id"] || next == todo["todo_id"] || moved["todo_id"] != next {
+			t.Errorf("%s：%d %v，应是 %v 那一件", action, status, body, next)
+		}
+	}
+}

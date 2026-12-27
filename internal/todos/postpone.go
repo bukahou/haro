@@ -32,21 +32,58 @@ func (t Todo) Occurrence() string {
 	return fmt.Sprintf("t%d", t.Repeat.Slot.Unix())
 }
 
+// covers 判断 occurrence 说的是不是这一件：它自己的那一次；或者期限正好挪到了规则里的后一次上，两次重成一件，说的是哪一次都算。
+func (t Todo) covers(occurrence string) bool {
+	if occurrence == t.Occurrence() {
+		return true
+	}
+	merged := t
+	merged.Repeat.Slot = t.Due.At
+	return t.Repeats() && t.Due.DateOnly == t.Repeat.DateOnly && occurrence == merged.Occurrence()
+}
+
 // checkOccurrence 核对要动的是不是现在的这一次；occurrence 为空 = 不核对。t 是现在的样子（见 Service.Current）。
 func (t Todo) checkOccurrence(occurrence string) error {
-	if occurrence != "" && occurrence != t.Occurrence() {
+	if occurrence != "" && !t.covers(occurrence) {
 		return ErrOtherOccurrence
 	}
 	return nil
 }
 
-// Postpone 把今天到期、过期没办的一件的期限挪到明天，有钟点的钟点不变；重复的只挪这一次，规则不动。occurrence 见 Complete。
+// watchedOccurrence 同 watched，取的是 occurrence 说的那一次现在在的那一件（空 = 就是 id 这一件）。手机的通知是提前排好的，排的时候以后的几次都还在
+// id 上；id 在别处办完了，后来的就在跟着出来的那一件上：顺着往后找到说的那一次，或者还没办的那一件。
+func watchedOccurrence(ctx context.Context, tx *sql.Tx, recorder *changes.Recorder, person string, id int64, occurrence string) (Todo, error) {
+	todo, err := getTodo(ctx, tx, person, id)
+	if err != nil {
+		return Todo{}, err
+	}
+	var merged int64 // 办完的里期限正好挪到了那一次上的：挪过去以后才办完的，那一次就没有另出，办完的就是它
+	for occurrence != "" && todo.Done() && todo.Occurrence() != occurrence {
+		if todo.covers(occurrence) {
+			merged = todo.ID
+		}
+		next, err := nextOf(ctx, tx, todo.ID)
+		if errors.Is(err, ErrNotFound) { // 后来的删了、到头了
+			break
+		}
+		if err != nil {
+			return Todo{}, err
+		}
+		todo = next
+	}
+	if merged != 0 && !todo.covers(occurrence) {
+		todo.ID = merged
+	}
+	return watched(ctx, tx, recorder, person, todo.ID)
+}
+
+// Postpone 把今天到期、过期没办的一件的期限挪到明天，有钟点的钟点不变；重复的只挪这一次，规则不动。occurrence 见 CompleteOccurrence。
 // 办完了的 ErrDone，没到期、没有期限的 ErrNotDue，不是现在这一次的 ErrOtherOccurrence。
 func (s *Service) Postpone(ctx context.Context, person string, id int64, occurrence string) (Todo, error) {
 	var postponed Todo
 	about := changes.About{Person: person, Actor: person, Kind: changes.KindTodo, Action: changes.ActionUpdated, Extra: postponedNote{Postponed: true}}
 	_, err := s.log.Do(ctx, func(tx *sql.Tx, recorder *changes.Recorder) (changes.About, error) {
-		stored, err := watched(ctx, tx, recorder, person, id)
+		stored, err := watchedOccurrence(ctx, tx, recorder, person, id, occurrence)
 		if err != nil {
 			return about, err
 		}
@@ -61,12 +98,7 @@ func (s *Service) Postpone(ctx context.Context, person string, id int64, occurre
 		if standing := postponed.StandingAt(now, s.location); standing != StandingToday && standing != StandingOverdue {
 			return about, ErrNotDue
 		}
-		tomorrow := s.today(now).AddDate(0, 0, 1)
-		if postponed.Due.DateOnly {
-			postponed.Due = OnDate(tomorrow)
-		} else {
-			postponed.Due = At(s.sameClock(tomorrow, postponed.Due.At))
-		}
+		postponed.Due = s.tomorrowFor(postponed.Due, now)
 		postponed.UpdatedAt = now.UTC().Truncate(time.Second)
 		return about, updateTodo(ctx, tx, postponed)
 	})
@@ -74,6 +106,24 @@ func (s *Service) Postpone(ctx context.Context, person string, id int64, occurre
 		return Todo{}, err
 	}
 	return s.Current(postponed), nil
+}
+
+// tomorrowFor 是 due 挪到 now 的明天。
+func (s *Service) tomorrowFor(due Deadline, now time.Time) Deadline {
+	tomorrow := s.today(now).AddDate(0, 0, 1)
+	if due.DateOnly {
+		return OnDate(tomorrow)
+	}
+	return At(s.sameClock(tomorrow, due.At))
+}
+
+// skipsOne 判断 now 时把这一件挪到明天，会不会越过规则里的下一次（一天好几次的）：越过的那次就盖掉了，不会再催。
+func (s *Service) skipsOne(todo Todo, now time.Time) bool {
+	if !todo.Repeats() {
+		return false
+	}
+	next, ok, err := todo.Repeat.after(now, s.location)
+	return err != nil || (ok && s.tomorrowFor(todo.Due, now).comesAfter(next.deadline(), s.location))
 }
 
 // sameClock 是 day（那天 00:00 UTC）那天、和 at 在家里同一个钟点的时刻。那天没有这个钟点的（换夏令时跳过去了），往后顺：两点半没有了就是三点半，

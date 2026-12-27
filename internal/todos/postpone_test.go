@@ -3,6 +3,7 @@ package todos
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -269,4 +270,291 @@ func upcomingOf(t *testing.T, s *Service, hand *clock, at time.Time) UpcomingNag
 		t.Fatalf("%v 那次：%+v %v", at, nags, err)
 	}
 	return nags[0]
+}
+
+// nagsUntil 是到 until 为止的几次催（手机提前排好的那份）。
+func nagsUntil(t *testing.T, s *Service, until time.Time) []UpcomingNag {
+	t.Helper()
+	nags, err := s.UpcomingNags(t.Context(), owner, until, "zh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return nags
+}
+
+// 手机的通知是提前排好的：排的时候以后几天的都在同一件上，之后那一件在别处办完了，另出了一件。照通知点的，要落到它说的那一次现在在的那一件上，
+// 中间隔了几次都一样；它说的那次真的办完了才说办完了，还没轮到、已经过去的不动。不带是哪一次的照旧。
+func TestNotificationFollowsAnOccurrenceDoneElsewhere(t *testing.T) {
+	arranged := func(t *testing.T, doneDays int) (s *Service, hand *clock, id int64, on map[int]string) {
+		t.Helper()
+		s, hand = newTodos(t, at(tokyo, 2026, 12, 7, 10, 0))
+		id = add(t, s, "吃药", OnDate(day(2026, 12, 7)), "FREQ=DAILY").ID
+		on = map[int]string{}
+		for _, nag := range nagsUntil(t, s, at(tokyo, 2026, 12, 12, 10, 0)) {
+			if nag.Todos[0] != id {
+				t.Fatalf("对照：排的时候都是同一件：%+v", nag)
+			}
+			on[nag.At.In(tokyo).Day()] = nag.Occurrence
+		}
+		current := id
+		for i := range doneDays { // 每天中午在别处办完
+			hand.set(at(tokyo, 2026, 12, 7+i, 12, 0))
+			done, err := s.Complete(t.Context(), owner, current)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current = done.Next.ID
+		}
+		hand.set(at(tokyo, 2026, 12, 7+doneDays, 9, 0))
+		return s, hand, id, on
+	}
+	for _, days := range []int{1, 2, 4} {
+		today := 7 + days
+		s, _, id, on := arranged(t, days)
+		done, err := s.CompleteOccurrence(t.Context(), owner, id, on[today])
+		if err != nil || done.Todo.ID == id || !done.Todo.Due.Equal(OnDate(day(2026, 12, today))) || !done.Next.Due.Equal(OnDate(day(2026, 12, today+1))) {
+			t.Errorf("前面 %d 天在别处办完，打勾：%+v %v", days, done, err)
+			continue
+		}
+		if _, err := s.UndoChange(t.Context(), owner, latest(t, s).ID); err != nil {
+			t.Errorf("撤销：%v", err)
+		}
+		if open, err := s.Open(t.Context(), owner); err != nil || len(open) != 1 || !open[0].Due.Equal(OnDate(day(2026, 12, today))) {
+			t.Errorf("撤销以后：%+v %v", open, err)
+		}
+		if moved, err := s.Postpone(t.Context(), owner, id, on[today]); err != nil || moved.ID == id || !moved.Due.Equal(OnDate(day(2026, 12, today+1))) {
+			t.Errorf("前面 %d 天在别处办完，明天再说：%+v %v", days, moved, err)
+		}
+	}
+
+	s, _, id, on := arranged(t, 2) // 7、8 号办完了，现在是 9 号早上
+	before := latest(t, s).ID
+	for name, c := range map[string]struct {
+		occurrence string
+		want       error
+	}{"7 号那次办完了": {on[7], ErrDone}, "8 号那次也办完了": {on[8], ErrDone}, "10 号的还没轮到": {on[10], ErrOtherOccurrence}, "认不得的": {"d1", ErrOtherOccurrence}, "不带的照旧": {"", ErrDone}} {
+		if _, err := s.CompleteOccurrence(t.Context(), owner, id, c.occurrence); !errors.Is(err, c.want) {
+			t.Errorf("%s，打勾：%v，应是 %v", name, err, c.want)
+		}
+		if _, err := s.Postpone(t.Context(), owner, id, c.occurrence); !errors.Is(err, c.want) {
+			t.Errorf("%s，明天再说：%v，应是 %v", name, err, c.want)
+		}
+	}
+	if _, err := s.CompleteOccurrence(t.Context(), "客人", id, on[9]); !errors.Is(err, ErrNotFound) {
+		t.Errorf("别人的：%v", err)
+	}
+	if latest(t, s).ID != before {
+		t.Error("没做成的也留了改动记录")
+	}
+	open, err := s.Open(t.Context(), owner)
+	if err != nil || len(open) != 1 {
+		t.Fatal(open, err)
+	}
+	if _, err := s.Delete(t.Context(), owner, open[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteOccurrence(t.Context(), owner, id, on[9]); !errors.Is(err, ErrDone) { // 后来的删了：没有可打的，照旧
+		t.Errorf("跟着出来的删了：%v", err)
+	}
+}
+
+// 今晚挪到明天，正好和明天那次重上，是同一件：明早的通知（挪之前就排好的）按明天那次点，按今天这次点，都是它。没重上的、已经轮到再后面一次的不算。
+func TestPostponedOntoTheNextOccurrenceIsBoth(t *testing.T) {
+	for name, due := range map[string]Deadline{"只有日期": OnDate(day(2026, 12, 7)), "有钟点": At(at(tokyo, 2026, 12, 7, 15, 0))} {
+		t.Run(name, func(t *testing.T) {
+			arranged := func() (s *Service, hand *clock, id int64, tonight, morning string) {
+				s, hand = newTodos(t, at(tokyo, 2026, 12, 7, 10, 0))
+				id = add(t, s, "吃药", due, "FREQ=DAILY").ID
+				nags := nagsUntil(t, s, at(tokyo, 2026, 12, 8, 10, 0))
+				hand.set(nags[0].At)
+				if _, err := s.Postpone(t.Context(), owner, id, nags[0].Occurrence); err != nil {
+					t.Fatal(err)
+				}
+				hand.set(nags[1].At)
+				return s, hand, id, nags[0].Occurrence, nags[1].Occurrence
+			}
+			for _, pick := range []func(tonight, morning string) string{func(tonight, _ string) string { return tonight }, func(_, morning string) string { return morning }} {
+				s, _, id, tonight, morning := arranged()
+				if done, err := s.CompleteOccurrence(t.Context(), owner, id, pick(tonight, morning)); err != nil || s.DaysLeft(*done.Next) != 1 {
+					t.Errorf("打勾：%+v %v", done, err)
+				}
+				if _, err := s.CompleteOccurrence(t.Context(), owner, id, pick(tonight, morning)); !errors.Is(err, ErrDone) {
+					t.Errorf("再点一次，说的就是办完的这件：%v", err)
+				}
+				s, _, id, tonight, morning = arranged()
+				if moved, err := s.Postpone(t.Context(), owner, id, pick(tonight, morning)); err != nil || s.DaysLeft(moved) != 1 {
+					t.Errorf("再挪一天：%+v %v", moved.Due, err)
+				}
+			}
+			s, hand, id, tonight, morning := arranged()
+			hand.set(at(tokyo, 2026, 12, 9, 9, 0))
+			for _, old := range []string{tonight, morning} {
+				if _, err := s.CompleteOccurrence(t.Context(), owner, id, old); !errors.Is(err, ErrOtherOccurrence) {
+					t.Errorf("又过了一天，已经是 9 号那次：%v", err)
+				}
+			}
+		})
+	}
+	// 每周一的挪到周二：没有和下周一重上，按下周一的点不算
+	s, hand := newTodos(t, at(tokyo, 2026, 12, 7, 10, 0))
+	id := add(t, s, "倒垃圾", OnDate(day(2026, 12, 7)), "FREQ=WEEKLY").ID
+	nags := nagsUntil(t, s, at(tokyo, 2026, 12, 14, 10, 0))
+	hand.set(nags[0].At)
+	if _, err := s.Postpone(t.Context(), owner, id, nags[0].Occurrence); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteOccurrence(t.Context(), owner, id, nags[1].Occurrence); !errors.Is(err, ErrOtherOccurrence) {
+		t.Errorf("下周一的：%v", err)
+	}
+
+	// 今晚挪到了明天，当晚又办完了：8 号那次另出了一件，8 号的通知说的是它，不是办完的那件
+	s, hand = newTodos(t, at(tokyo, 2026, 12, 7, 10, 0))
+	id = add(t, s, "吃药", OnDate(day(2026, 12, 7)), "FREQ=DAILY").ID
+	nags = nagsUntil(t, s, at(tokyo, 2026, 12, 8, 10, 0))
+	hand.set(nags[0].At)
+	if _, err := s.Postpone(t.Context(), owner, id, nags[0].Occurrence); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteOccurrence(t.Context(), owner, id, nags[0].Occurrence); err != nil {
+		t.Fatal(err)
+	}
+	hand.set(nags[1].At)
+	if done, err := s.CompleteOccurrence(t.Context(), owner, id, nags[1].Occurrence); err != nil || done.Todo.ID == id || !done.Next.Due.Equal(OnDate(day(2026, 12, 9))) {
+		t.Errorf("挪了当晚又办完，明早的通知：%+v %v", done, err)
+	}
+	if _, err := s.CompleteOccurrence(t.Context(), owner, id, nags[0].Occurrence); !errors.Is(err, ErrDone) {
+		t.Errorf("昨晚那次早就办完了：%v", err)
+	}
+
+	// 两样一起：7 号的在别处办完了，8 号的在别处挪到了 9 号；9 号早上照 7 号排好的通知点
+	s, hand = newTodos(t, at(tokyo, 2026, 12, 7, 10, 0))
+	id = add(t, s, "吃药", OnDate(day(2026, 12, 7)), "FREQ=DAILY").ID
+	nags = nagsUntil(t, s, at(tokyo, 2026, 12, 9, 10, 0))
+	done, err := s.Complete(t.Context(), owner, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hand.set(at(tokyo, 2026, 12, 8, 12, 0))
+	if _, err := s.Postpone(t.Context(), owner, done.Next.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	last := nags[len(nags)-1]
+	hand.set(last.At)
+	if done, err := s.CompleteOccurrence(t.Context(), owner, id, last.Occurrence); err != nil || done.Todo.ID == id || !done.Next.Due.Equal(OnDate(day(2026, 12, 10))) {
+		t.Errorf("办完、挪过都有：%+v %v", done, err)
+	}
+}
+
+// 规则里中间还有一次的（一天好几次），挪到明天会把那次盖掉：不给「明天再说」，只给打勾；每天、每周一次的照给，挪过一次、和明天重上了的也照给。
+func TestSeveralTimesADayIsNotPostponedFromTheNotification(t *testing.T) {
+	const twice = ";BYMINUTE=0;BYSECOND=0"
+	eight := At(at(tokyo, 2026, 12, 7, 8, 0))
+	for name, c := range map[string]struct {
+		due      Deadline
+		rule     string
+		postpone bool
+	}{
+		"一天两次":      {eight, "FREQ=DAILY;BYHOUR=8,20" + twice, false},
+		"第一次催时还没到点": {At(at(tokyo, 2026, 12, 7, 10, 0)), "FREQ=DAILY;BYHOUR=10,18" + twice, false},
+		"每 6 小时":    {eight, "FREQ=HOURLY;INTERVAL=6", false},
+		"每 36 小时":   {eight, "FREQ=HOURLY;INTERVAL=36", true}, // 下一次在明天晚上，挪到明天早上盖不掉它
+		"每天一次":      {eight, "FREQ=DAILY", true},
+		"每天，只有日期":   {OnDate(day(2026, 12, 7)), "FREQ=DAILY", true},
+		"每周两天，挨着的":  {eight, "FREQ=WEEKLY;BYDAY=MO,TU", true},
+		"不重复的":      {eight, "", true},
+		"最后一次":      {eight, "FREQ=DAILY;COUNT=1", true},
+	} {
+		s, _ := newTodos(t, at(tokyo, 2026, 12, 7, 5, 0))
+		id := add(t, s, "吃药", c.due, c.rule).ID
+		want := []NagAction{NagComplete}
+		if c.postpone {
+			want = NagActions
+		}
+		for _, nag := range nagsUntil(t, s, at(tokyo, 2026, 12, 7, 21, 0)) { // 早上九点、晚上八点两次
+			if !slices.Equal(nag.Todos, []int64{id}) || nag.Occurrence == "" || !slices.Equal(nag.Actions, want) {
+				t.Errorf("%s，%s 那次：%v，应是 %v", name, nag.At.In(tokyo).Format("15:04"), nag.Actions, want)
+			}
+		}
+	}
+	s, hand := newTodos(t, at(tokyo, 2026, 12, 7, 21, 0))
+	id := add(t, s, "吃药", OnDate(day(2026, 12, 7)), "FREQ=DAILY").ID
+	if _, err := s.Postpone(t.Context(), owner, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	hand.set(at(tokyo, 2026, 12, 8, 6, 0))
+	if nags := nagsUntil(t, s, at(tokyo, 2026, 12, 8, 10, 0)); len(nags) != 1 || !slices.Equal(nags[0].Actions, NagActions) {
+		t.Errorf("昨天挪过来的，还能再挪：%+v", nags)
+	}
+}
+
+// 随便在别处办完、挪、取消打勾，手机一直没重新取：照最早排好的通知点，那天的还没办就一定点得成、动的是那一件；那天的已经办完了就什么都不动；
+// 那天的已经挪到了明天，点「办完了」办完的是挪过去的那件，再点「明天再说」不动。
+func TestNotificationsArrangedEarlyStillWork(t *testing.T) {
+	random := rand.New(rand.NewPCG(39, 2))
+	acted, refused := 0, 0
+	for round := range 300 {
+		s, hand := newTodos(t, at(tokyo, 2026, 12, 7, 5, 0))
+		due := OnDate(day(2026, 12, 7))
+		if round%2 == 1 {
+			due = At(at(tokyo, 2026, 12, 7, 15, 0))
+		}
+		id := add(t, s, "吃药", due, "FREQ=DAILY").ID
+		nags := nagsUntil(t, s, at(tokyo, 2026, 12, 13, 21, 0))
+		nag := nags[random.IntN(len(nags))]
+		for hours := 1; ; hours += 1 + random.IntN(20) {
+			when := at(tokyo, 2026, 12, 7, 5, 0).Add(time.Duration(hours) * time.Hour)
+			if !when.Before(nag.At) {
+				break
+			}
+			hand.set(when)
+			open, err := s.Open(t.Context(), owner)
+			if err != nil || len(open) != 1 {
+				t.Fatalf("应总是只有一件没办：%+v %v", open, err)
+			}
+			switch random.IntN(4) {
+			case 0:
+				_, err = s.Complete(t.Context(), owner, open[0].ID)
+			case 1:
+				if _, err = s.Postpone(t.Context(), owner, open[0].ID, ""); errors.Is(err, ErrNotDue) {
+					err = nil
+				}
+			case 2:
+				if open[0].Previous != 0 {
+					if _, err = s.Reopen(t.Context(), owner, open[0].Previous); errors.Is(err, ErrNextMoved) {
+						err = nil
+					}
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		hand.set(nag.At)
+		before, err := s.Open(t.Context(), owner)
+		if err != nil || len(before) != 1 {
+			t.Fatal(before, err)
+		}
+		var got Todo
+		postpone := random.IntN(2) == 0
+		if postpone {
+			got, err = s.Postpone(t.Context(), owner, id, nag.Occurrence)
+		} else {
+			var done Completion
+			done, err = s.CompleteOccurrence(t.Context(), owner, id, nag.Occurrence)
+			got = done.Todo
+		}
+		movedAlready := s.StandingOf(before[0]) == StandingLater && before[0].Occurrence() == nag.Occurrence && !postpone
+		if s.StandingOf(before[0]) == StandingToday || movedAlready {
+			if acted++; err != nil || got.ID != before[0].ID {
+				t.Errorf("第 %d 轮：那天的还没办，点不成、动错了：%v，动的是 %d，应是 %d", round, err, got.ID, before[0].ID)
+			}
+			continue
+		}
+		if refused++; !errors.Is(err, ErrDone) && !errors.Is(err, ErrOtherOccurrence) && !errors.Is(err, ErrNotDue) {
+			t.Errorf("第 %d 轮：那天的已经没有了（剩下的期限是 %v），还动了 %+v %v", round, before[0].Due.At, got, err)
+		}
+	}
+	if acted < 50 || refused < 50 {
+		t.Fatalf("对照：点得成 %d 轮、不该动 %d 轮，太少了", acted, refused)
+	}
 }

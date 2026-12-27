@@ -104,6 +104,7 @@ export const deleteTodo = (
  * 和 reopenTodo 是两个接口：双击、网络重发不会「打了勾又取消」。只成功一次：重复点、两处同时点时，先到的打上勾（重复的也只出一次下一次），
  * 后到的回 409（`code` 是 conflict，`detail` 写明已经办完了）。收到 409、或者没收到回答时，重新取这一件（getTodo）或者列表看它现在怎样，不要直接再点。
  * 从手机通知上点的带上 `todo_occurrence`（0.41.0）：每天重复的，昨晚的通知今早才点，那一件已经是今天的了，不带就会把今天的打上勾。
+ * 带了的，回来的 `todo.todo_id` 可能和路径里的不一样，以回来的为准：通知是提前排好的，路径里那一件要是在别处办完了，办的是它说的那一次现在在的那一件。
  * @summary 打勾：办完了。重复的按规则出下一次，一起交回来
  */
 export const completeTodo = (
@@ -122,6 +123,7 @@ export const completeTodo = (
  * 只对今天到期的、过期没办的有效。没到期的、没有期限的、办完了的回 409（`code` 是 conflict，`detail` 写明是哪一种，按 Accept-Language）：
  * 旧通知点晚了，那一件可能已经改到下周；双击、重发也因此只挪一天，不会连挪两天。删了的、没有的回 404。
  * 收到 409、或者没收到回答时，重新取这一件（getTodo）看它现在怎样，不要直接再点。
+ * 带了 `todo_occurrence` 的，回来的 `todo_id` 可能和路径里的不一样，以回来的为准（同 completeTodo）。
  * @summary 明天再说：期限挪到明天，明天接着催（0.41.0）
  */
 export const postponeTodo = (

@@ -59,8 +59,9 @@ export interface PhoneAlert {
   todo_occurrence: string | null;
   /**
      * 这条通知上能放哪些按钮（0.41.0），照给的放、照给的顺序：complete = 办完了（completeTodo），postpone = 明天再说（postponeTodo），
-     * 都是对 `todo_ids` 里唯一的那一件。以后可能加新的值，不认识的不放。
-     * 几件合在一起的、kind = event 的是空的，点通知就进那一页；前一天晚上先说的「明天 8 点前」只有 complete（再挪就过了期限）
+     * 都是对 `todo_ids` 里唯一的那一件。不一定有 postpone，也可能一个都没有。以后可能加新的值，不认识的不放。
+     * - 只有 complete 的：前一天晚上先说的「明天 8 点前」（再挪就过了期限）；一天好几次的（挪到明天会盖掉中间那次）
+     * - 空的：几件合在一起的、kind = event 的，点通知就进那一页
      */
   todo_actions: TodoAlertAction[];
 }

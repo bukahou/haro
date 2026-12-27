@@ -26,7 +26,8 @@ import type { TodoOccurrenceParameter } from './todoOccurrenceParameter';
 
 export type CompleteTodoParams = {
   /**
-   * 说的是哪一次（0.41.0）：把 PhoneAlert.todo_occurrence 原样交回来。和那一件现在的这次对不上（重复的已经轮到了新的一次）回 409、什么都不动。
+   * 说的是哪一次（0.41.0）：把 PhoneAlert.todo_occurrence 原样交回来，路径里照用那条通知的 todo_ids。那一次已经过去了（重复的轮到了新的一次）、
+   * 已经办完了的回 409，什么都不动；路径里那一件在别处办完了、又出了后来几次的，动的是说的那一次。
    * 不带 = 不核对，动的是现在的这一次（在 App 里看着列表点的不用带）
    * @minLength 1
    * @maxLength 64
