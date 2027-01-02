@@ -5890,7 +5890,7 @@ components:
       description: |
         和前几个月（最多三个）同一段日子比（0.36.0）。前几个月按中间的那个数算（中位数），不是平均：哪个月有一笔特别大的，不会把「平常」带高。
         固定支出两边都不算进来：付款的日子前后差一两天，会看成多花了一大笔。
-      required: [months, through, note, total, categories]
+      required: [months, through, note, short_note, total, categories]
       properties:
         months:
           type: integer
@@ -5902,6 +5902,11 @@ components:
         note:
           type: string
           description: 写好的一句（「固定支出以外，这个月到 23 号花了 48,200 日元，前三个月同期一般是 39,000 日元」）
+        short_note:
+          type: string
+          description: |
+            短的一句（0.42.0），写在大标题旁边：「比平时这时候少 8,300 日元」「比平时这时候多 8,300 日元」「和平时差不多」（相差在平时的 10% 以内）；过完的月份是「比平时少 8,300 日元」。
+            比的是 `total` 的 `spent` 和 `usual`。有没算进来的币种时写在 `note` 里，这里不写；一笔都算不进来的没得比，这里写是哪几种币种
         total:
           $ref: '#/components/schemas/ExpenseComparedRow'
         categories:

@@ -423,7 +423,7 @@ func TestBudgetAndComparisonOverHTTP(t *testing.T) {
 	}
 	comparison, _ := this["comparison"].(map[string]any)
 	if comparison == nil || comparison["months"] != float64(3) || comparison["through"] != now.Format(time.DateOnly) || comparison["total"].(map[string]any)["usual"].(map[string]any)["amount"] != "30000" ||
-		!strings.Contains(fmt.Sprint(comparison["note"]), "一般是 30,000 日元") {
+		!strings.Contains(fmt.Sprint(comparison["note"]), "一般是 30,000 日元") || comparison["short_note"] != "比平时这时候多 60,000 日元" {
 		t.Errorf("和前三个月比：%v", this["comparison"])
 	}
 	if rows := comparison["categories"].([]any); len(rows) != 1 || rows[0].(map[string]any)["category"].(map[string]any)["key"] != "dining" ||
@@ -433,6 +433,13 @@ func TestBudgetAndComparisonOverHTTP(t *testing.T) {
 	before := month(first.AddDate(0, 0, -1))
 	if before["budget"] != nil || before["comparison"] == nil || before["comparison"].(map[string]any)["through"] != first.AddDate(0, 0, -1).Format(time.DateOnly) {
 		t.Errorf("以前的月：没有总额，比到月底：%v %v", before["budget"], before["comparison"])
+	}
+	if short := before["comparison"].(map[string]any)["short_note"]; short != "和平时差不多" {
+		t.Errorf("上个月和平时一样：%v", short)
+	}
+	spend(first.AddDate(0, 0, -1), "12000")
+	if short := month(first.AddDate(0, 0, -1))["comparison"].(map[string]any)["short_note"]; short != "比平时多 12,000 日元" {
+		t.Errorf("过完的月份不说「这时候」：%v", short)
 	}
 	if status, body := f.owner(t, "PATCH", path, `{"clear_monthly_total":true}`); status != 200 || body["monthly_total"] != nil {
 		t.Errorf("去掉：%d %v", status, body)

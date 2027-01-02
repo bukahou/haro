@@ -115,6 +115,27 @@ func (w Words) OverCategory(language string, found expenses.Comparison, row expe
 func (w Words) ComparedTotal(language string, found expenses.Comparison) string {
 	return strings.Join(append([]string{w.compared(language, brain.PhraseLedgerComparedTotal, found, found.Total, "")}, w.missing(language, found.Missing)...), "\n")
 }
+
+// ComparedShort 是比平时多了、少了多少的一句短的；有没算进来的币种，写在长的那句里（ComparedTotal）。一笔都没算进来的没得比，写是哪几种币种。
+func (w Words) ComparedShort(language string, found expenses.Comparison) string {
+	if found.Total.Spent.Micros == 0 && found.Total.Usual.Micros == 0 && len(found.Missing) > 0 {
+		return strings.Join(w.missing(language, found.Missing), "")
+	}
+	leaning, apart := found.Total.Leaning()
+	key := brain.PhraseLedgerAboutUsual
+	switch {
+	case leaning == expenses.LessThanUsual && found.Ended:
+		key = brain.PhraseLedgerLessUsual
+	case leaning == expenses.LessThanUsual:
+		key = brain.PhraseLedgerLessByNow
+	case leaning == expenses.MoreThanUsual && found.Ended:
+		key = brain.PhraseLedgerMoreUsual
+	case leaning == expenses.MoreThanUsual:
+		key = brain.PhraseLedgerMoreByNow
+	}
+	return w.say(language, key, map[string]string{"difference": w.Money(language, apart)})
+}
+
 func (w Words) ComparedCategory(language string, found expenses.Comparison, row expenses.Compared, what string) string {
 	return w.compared(language, brain.PhraseLedgerCompared, found, row, what)
 }

@@ -452,7 +452,7 @@ func (s *Server) comparison(ctx context.Context, person, currency string, summar
 		return appapi.ExpenseComparedRow{Spent: moneyOf(compared.Spent), Usual: moneyOf(compared.Usual), Over: compared.Over, Note: note, Biggest: biggest}
 	}
 	note := words.ComparedTotal(language, *found)
-	out := &appapi.ExpenseComparison{Months: found.Months, Through: openapi_types.Date{Time: found.Through}, Note: note, Total: row(found.Total, note), Categories: []appapi.ExpenseComparedRow{}}
+	out := &appapi.ExpenseComparison{Months: found.Months, Through: openapi_types.Date{Time: found.Through}, Note: note, ShortNote: words.ComparedShort(language, *found), Total: row(found.Total, note), Categories: []appapi.ExpenseComparedRow{}}
 	for _, compared := range found.Categories {
 		name := s.opts.Phrases.Say(language, brain.PhraseLedgerUncategorized, nil)
 		var category *appapi.ExpenseCategory

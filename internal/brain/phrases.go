@@ -251,6 +251,11 @@ const (
 	PhraseLedgerCompared      = "ledger_compared"
 	PhraseLedgerComparedTotal = "ledger_compared_total"
 	PhraseLedgerMissing       = "ledger_missing"
+	PhraseLedgerAboutUsual    = "ledger_about_usual"
+	PhraseLedgerLessByNow     = "ledger_less_by_now"          // {difference}：这个月的，比平时到这一天
+	PhraseLedgerMoreByNow     = "ledger_more_by_now"          // {difference}
+	PhraseLedgerLessUsual     = "ledger_less_than_usual"      // {difference}：过完的月份，比平时一整个月
+	PhraseLedgerMoreUsual     = "ledger_more_than_usual"      // {difference}
 	PhraseLedgerBiggestFew    = "ledger_biggest_few"          // {items}
 	PhraseLedgerItemOn        = "ledger_item_on"              // {day} {amount}：不写店名的
 	PhraseLedgerUnrecorded    = "ledger_unrecorded"           // {items}
@@ -321,7 +326,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseBriefingAt, PhraseBriefingUntil, PhraseBriefingDueToday, PhraseBriefingDueTodayBy, PhraseBriefingOverdue, PhraseBriefingDueTomorrow, PhraseBriefingOutside,
 	PhraseBriefingUmbrella, PhraseBriefingUmbrellaAmount, PhraseBriefingDegrees, PhraseBriefingHighLow, PhraseBriefingHigh, PhraseBriefingLow, PhraseBriefingWeatherUnknown,
 	PhraseWatchNoneMet, PhraseWatchFact, PhraseWatchDay, PhraseWatchHome, PhraseWatchAny, PhraseWatchAll, PhraseWatchWeather, PhraseWatchTellNow, PhraseWatchTellDaily,
-	PhraseLedgerUncategorized, PhraseLedgerOver, PhraseLedgerOverTotal, PhraseLedgerCompared, PhraseLedgerComparedTotal, PhraseLedgerMissing, PhraseLedgerBudgetNear, PhraseLedgerBudgetUsed, PhraseLedgerBudgetNote, PhraseLedgerBudgetOver, PhraseLedgerMonth, PhraseLedgerStatement, PhraseLedgerMore, PhraseLedgerLess, PhraseLedgerSame,
+	PhraseLedgerUncategorized, PhraseLedgerOver, PhraseLedgerOverTotal, PhraseLedgerCompared, PhraseLedgerComparedTotal, PhraseLedgerMissing, PhraseLedgerAboutUsual, PhraseLedgerLessByNow, PhraseLedgerMoreByNow, PhraseLedgerLessUsual, PhraseLedgerMoreUsual, PhraseLedgerBudgetNear, PhraseLedgerBudgetUsed, PhraseLedgerBudgetNote, PhraseLedgerBudgetOver, PhraseLedgerMonth, PhraseLedgerStatement, PhraseLedgerMore, PhraseLedgerLess, PhraseLedgerSame,
 	PhraseLedgerItem, PhraseLedgerTop, PhraseLedgerBiggest, PhraseLedgerFixed, PhraseLedgerReady, PhraseLedgerReceipts, PhraseLedgerHabit, PhraseLedgerHabitUnnamed, PhraseLedgerHabits, PhraseLedgerHabitsUnnamed, PhraseLedgerHabitDays, PhraseFixedVaries, PhraseFixedNextRecords, PhraseFixedNextAsks, PhraseFixedAsking, PhraseFixedTwoMonths, PhraseFixedThreeMonths, PhraseFixedHalfYear, PhraseFixedTwoWeeks, PhraseFixedMonthEnd,
 	PhraseFixedOn, PhraseFixedNone, PhraseWatchOnce, PhraseWatchOngoing, PhraseWatchOn, PhraseWatchOff, PhraseWatchEveryHour, PhraseWatchEveryHours, PhraseWatchEveryDay, PhraseWatchStopped + "expired", PhraseWatchStopped + "unreadable",
 	PhraseWatchStopped + "blocked", PhraseWatchToldPassed, PhraseWatchToldDone, PhraseWatchToldNews, PhraseWatchToldMail, PhraseWatchTopic, PhraseWatchMail, PhraseWatchMailFrom, PhraseWatchMailSubject, PhraseWatchMailWords,

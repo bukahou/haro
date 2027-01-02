@@ -35,6 +35,11 @@ export interface ExpenseComparison {
   through: string;
   /** 写好的一句（「固定支出以外，这个月到 23 号花了 48,200 日元，前三个月同期一般是 39,000 日元」） */
   note: string;
+  /**
+     * 短的一句（0.42.0），写在大标题旁边：「比平时这时候少 8,300 日元」「比平时这时候多 8,300 日元」「和平时差不多」（相差在平时的 10% 以内）；过完的月份是「比平时少 8,300 日元」。
+     * 比的是 `total` 的 `spent` 和 `usual`。有没算进来的币种时写在 `note` 里，这里不写；一笔都算不进来的没得比，这里写是哪几种币种
+     */
+  short_note: string;
   total: ExpenseComparedRow;
   /** 每个分类，多出来最多的在前；两边都没有的不列 */
   categories: ExpenseComparedRow[];

@@ -137,6 +137,43 @@ func TestOverspending(t *testing.T) {
 	}
 }
 
+// 比平时多还是少：相差 10% 以内（含）是差不多；平时一点没花的，这次花了就是多了那么多。
+func TestLeaning(t *testing.T) {
+	for _, c := range []struct {
+		spent, usual float64
+		leaning      Leaning
+		apart        float64
+	}{
+		{30_700, 39_000, LessThanUsual, 8_300}, {47_300, 39_000, MoreThanUsual, 8_300}, {39_000, 39_000, AboutUsual, 0},
+		{35_100, 39_000, AboutUsual, 3_900}, {42_900, 39_000, AboutUsual, 3_900}, // 正好 10%
+		{35_099, 39_000, LessThanUsual, 3_901}, {42_901, 39_000, MoreThanUsual, 3_901},
+		{0, 0, AboutUsual, 0}, {500, 0, MoreThanUsual, 500}, {0, 500, LessThanUsual, 500},
+		{-900, -1_000, AboutUsual, 100}, {-500, -1_000, MoreThanUsual, 500}, {-500, 0, LessThanUsual, 500},
+	} {
+		leaning, apart := Compared{Spent: money.Of(c.spent, "JPY"), Usual: money.Of(c.usual, "JPY")}.Leaning()
+		if leaning != c.leaning || apart != money.Of(c.apart, "JPY") {
+			t.Errorf("花了 %v，平时 %v：%v，差 %v", c.spent, c.usual, leaning, apart)
+		}
+	}
+}
+
+// 看的那个月过完了没有，按家里的日子：月底那天还没过完，下个月 1 号零点起才是过完的。
+func TestComparedMonthEnded(t *testing.T) {
+	l := newCashbook(t, on(2026, 12, 31, 23))
+	for _, month := range []time.Month{9, 10, 11, 12} {
+		l.eats(2026, month, "1000", 1, 9, 20)
+	}
+	if got := l.compare(date(2026, 12, 31)); got == nil || got.Ended {
+		t.Errorf("月底那天：%+v", got)
+	}
+	if got := l.compare(date(2026, 11, 30)); got == nil || !got.Ended {
+		t.Errorf("上个月：%+v", got)
+	}
+	if l.now = on(2027, 1, 1, 0); !l.compare(date(2026, 12, 31)).Ended {
+		t.Error("一月一号零点：十二月过完了")
+	}
+}
+
 // 每月总额：定了才有；固定支出也算；换算不了的写明；去掉就没有了。
 func TestMonthlyTotal(t *testing.T) {
 	l := newCashbook(t, on(2026, 12, 24, 9))
