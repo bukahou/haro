@@ -27,7 +27,7 @@ import type { Money } from './money';
 /**
  * 定这个账号的月上限（monthly_cap），或者去掉单独定的（clear_monthly_cap 写 true）；要写一个，两个都写回 400
  */
-export interface AccountUpdate {
+export type AccountUpdate = {
   /**
      * 月上限（币种必须是服务端的默认货币，大于 0；可选的档位在 client-config 的 monthly_cap_options）；
      * null 和 clear_monthly_cap 写 true 一样
@@ -35,4 +35,4 @@ export interface AccountUpdate {
   monthly_cap?: Money | null;
   /** true = 不单独定，用默认的（ClientConfig.default_monthly_cap；0.32.0） */
   clear_monthly_cap?: boolean;
-}
+} & ({ monthly_cap: Money | null; } | { clear_monthly_cap: boolean; });
