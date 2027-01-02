@@ -362,10 +362,10 @@ func TestMonthlyFixed(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := l.MonthlyFixed(t.Context(), "主人", "JPY", money.SameCurrencyOnly{})
-	if err != nil || got.Counted != 6 || got.Varying != 1 || !slices.Equal(got.Missing, []string{"USD"}) {
+	if err != nil || got.Counted != 6 || got.Varying != 1 || !slices.Equal(got.Total.Missing, []string{"USD"}) {
 		t.Fatalf("合计：%+v %v", got, err)
 	}
-	if yen := got.Total.Value(); yen < 80000+1000+3000+700+4340 || yen > 80000+1000+3000+700+4355 { // 每周的一个月 4.35 次上下
+	if yen := got.Total.Amount.Value(); yen < 80000+1000+3000+700+4340 || yen > 80000+1000+3000+700+4355 { // 每周的一个月 4.35 次上下
 		t.Errorf("合计 %v 日元", yen)
 	}
 }

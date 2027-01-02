@@ -264,6 +264,8 @@ const (
 	PhraseLedgerMonthly       = "ledger_monthly"              // {total}
 	PhraseLedgerMonthlyVaries = "ledger_monthly_varying"      // {total} {count}
 	PhraseLedgerOnlyVarying   = "ledger_monthly_only_varying" // {count}
+	PhraseLedgerMonthlyRest   = "ledger_monthly_rest"         // {count}：合计旁边写的
+	PhraseLedgerMonthlyVary   = "ledger_monthly_vary"         // {count}：没有合计时
 	PhraseLedgerBudgetNear    = "ledger_budget_near"
 	PhraseLedgerBudgetUsed    = "ledger_budget_used"
 	PhraseLedgerBudgetNote    = "ledger_budget_note"
@@ -319,7 +321,7 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
 	PhraseRepeatMonthDays, PhraseRepeatMonthDay, PhraseRepeatMonthLast, PhraseLedgerBiggestFew, PhraseLedgerItemOn, PhraseLedgerUnrecorded, PhraseLedgerMissedDays, PhraseLedgerMissedMore,
-	PhraseLedgerMonthly, PhraseLedgerMonthlyVaries, PhraseLedgerOnlyVarying, PhraseFixedNextSaid,
+	PhraseLedgerMonthly, PhraseLedgerMonthlyVaries, PhraseLedgerOnlyVarying, PhraseLedgerMonthlyRest, PhraseLedgerMonthlyVary, PhraseFixedNextSaid,
 	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
 	PhraseImportant, PhraseNotImportant, PhraseReachRoute + "speak", PhraseReachRoute + "chime", PhraseReachRoute + "app", PhraseQuietNone, PhraseBriefingOff,
 	PhraseBriefingHeading, PhraseBriefingRow, PhraseBriefingSeparator, PhraseBriefingMore, PhraseBriefingAloud, PhraseBriefingAloudRow, PhraseBriefingAllDay,

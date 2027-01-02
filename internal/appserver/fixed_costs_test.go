@@ -452,6 +452,54 @@ func TestBudgetAndComparisonOverHTTP(t *testing.T) {
 	}
 }
 
+// 一个月一共多少单独给：和 monthly_note 是同一个数，没算进去的写在旁边那句里；说不出来的是 null，不是 0。
+func TestMonthlyTotalOfFixedCosts(t *testing.T) {
+	f, _ := newExpensesFixture(t, func(options *Options) {
+		service := options.Expenses.(*expenses.Service)
+		options.FixedCosts, options.Rates = service, yenPer{"JPY": 1, "USD": 150}
+	})
+	key := f.adminKey.AccessToken
+	const path = "/api/v1/fixed-costs"
+	add := func(name, currency, amount string) string {
+		t.Helper()
+		body := fmt.Sprintf(`{"name":%q,"rrule":"FREQ=MONTHLY;BYMONTHDAY=1","start":"2099-01-01","currency":%q}`, name, currency)
+		if amount != "" {
+			body = fmt.Sprintf(`{"name":%q,"rrule":"FREQ=MONTHLY;BYMONTHDAY=1","start":"2099-01-01","amount":{"amount":%q,"currency":%q}}`, name, amount, currency)
+		}
+		status, added := f.call(t, "POST", path, key, body)
+		if status != 201 {
+			t.Fatalf("%s：%d %v", name, status, added)
+		}
+		return path + "/" + fmt.Sprint(added["fixed_cost_id"])
+	}
+	expect := func(what, total, byCurrency, note, rest string) {
+		t.Helper()
+		_, list := f.call(t, "GET", path, key, "", "Accept-Language", "zh")
+		got := [4]string{"null", "null", fmt.Sprint(list["monthly_note"]), fmt.Sprint(list["monthly_rest_note"])}
+		if monthly, ok := list["monthly_total"].(map[string]any); ok {
+			got[0], got[1] = mustJSON(monthly["total"]), mustJSON(monthly["by_currency"])
+		}
+		if want := [4]string{total, byCurrency, note, rest}; got != want {
+			t.Errorf("%s：\n%q\n应是\n%q", what, got, want)
+		}
+	}
+	expect("一条都没有", "null", "null", "<nil>", "<nil>")
+	power := add("电费", "JPY", "")
+	expect("全是每次不一样的", "null", "null", "有 1 项，每次不一样，到日子才知道多少", "1 项每次不一样")
+	cloud := add("云", "EUR", "20")
+	expect("算得出的全没有汇率", "null", "null", "一个月大约 0 日元，另有 1 项每次不一样\nEUR 没有汇率，没算进来。", "1 项每次不一样\nEUR 没有汇率，没算进来。")
+	add("房租", "JPY", "80000")
+	add("会员", "USD", "10")
+	expect("都有", `{"amount":"81500","currency":"JPY"}`, `[{"amount":"20.00","currency":"EUR"},{"amount":"80000","currency":"JPY"},{"amount":"10.00","currency":"USD"}]`,
+		"一个月大约 81,500 日元，另有 1 项每次不一样\nEUR 没有汇率，没算进来。", "另有 1 项每次不一样\nEUR 没有汇率，没算进来。")
+	for _, gone := range []string{power, cloud} {
+		if status, _ := f.call(t, "PATCH", gone, key, `{"paused":true}`); status != 200 {
+			t.Fatalf("停：%d", status)
+		}
+	}
+	expect("停了的不算", `{"amount":"81500","currency":"JPY"}`, `[{"amount":"80000","currency":"JPY"},{"amount":"10.00","currency":"USD"}]`, "一个月大约 81,500 日元", "<nil>")
+}
+
 // 没有记账的：501；库打不开的：503。
 func TestFixedCostsWithoutLedger(t *testing.T) {
 	bare, closed := newChatFixture(t), newChangesFixture(t, true)

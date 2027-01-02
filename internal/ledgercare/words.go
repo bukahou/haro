@@ -34,7 +34,7 @@ func (w Words) DayOf(language string, at time.Time) string {
 
 // MonthlyFixed 是固定支出一个月合计大约多少，另有几项每次不一样；一条都没有的为空。
 func (w Words) MonthlyFixed(language string, monthly expenses.MonthlyFixed) string {
-	key, values := brain.PhraseLedgerMonthly, map[string]string{"total": w.Money(language, monthly.Total), "count": strconv.Itoa(monthly.Varying)}
+	key, values := brain.PhraseLedgerMonthly, map[string]string{"total": w.Money(language, monthly.Total.Amount), "count": strconv.Itoa(monthly.Varying)}
 	switch {
 	case monthly.Counted+monthly.Varying == 0:
 		return ""
@@ -43,7 +43,20 @@ func (w Words) MonthlyFixed(language string, monthly expenses.MonthlyFixed) stri
 	case monthly.Varying > 0:
 		key = brain.PhraseLedgerMonthlyVaries
 	}
-	return strings.Join(append([]string{w.say(language, key, values)}, w.missing(language, monthly.Missing)...), "\n")
+	return strings.Join(append([]string{w.say(language, key, values)}, w.missing(language, monthly.Total.Missing)...), "\n")
+}
+
+// MonthlyRest 是合计另外显示时，合计里没有的：几项每次不一样，哪几种币种没算进来；都算进来了的为空。
+func (w Words) MonthlyRest(language string, monthly expenses.MonthlyFixed) string {
+	var lines []string
+	if monthly.Varying > 0 {
+		key := brain.PhraseLedgerMonthlyRest
+		if !monthly.Known() { // 没有合计可以「另有」
+			key = brain.PhraseLedgerMonthlyVary
+		}
+		lines = append(lines, w.say(language, key, map[string]string{"count": strconv.Itoa(monthly.Varying)}))
+	}
+	return strings.Join(append(lines, w.missing(language, monthly.Total.Missing)...), "\n")
 }
 
 // missedDays：没记上的一条固定支出最多写几天，再多的只写一共几次。定值

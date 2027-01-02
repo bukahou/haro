@@ -226,7 +226,7 @@ func (d fixedCostDesk) list(ctx context.Context, _ struct{}) (listFixedCostsOutp
 	}
 	monthly, err := d.fixed.MonthlyFixed(ctx, person, d.currency(ctx, person, ""), d.cash.Rates)
 	if err == nil && monthly.Counted+monthly.Varying > 0 {
-		out.Monthly = &monthlyFixed{Total: monthly.Total.String(), Varying: monthly.Varying, NotCounted: monthly.Missing}
+		out.Monthly = &monthlyFixed{Total: monthly.Total.Amount.String(), Varying: monthly.Varying, NotCounted: monthly.Total.Missing}
 	}
 	return out, err
 }

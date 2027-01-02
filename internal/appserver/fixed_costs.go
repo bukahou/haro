@@ -206,7 +206,11 @@ func (s *Server) ListFixedCosts(ctx context.Context, _ appapi.ListFixedCostsRequ
 	if err != nil {
 		return s.fixedCostProblem(ctx, "算固定支出一个月多少", err), nil
 	}
-	out := appapi.FixedCostList{FixedCosts: []appapi.FixedCost{}, Hints: []appapi.FixedCostHint{}, MonthlyNote: optional(writer.words.MonthlyFixed(writer.language, monthly))}
+	out := appapi.FixedCostList{FixedCosts: []appapi.FixedCost{}, Hints: []appapi.FixedCostHint{}, MonthlyNote: optional(writer.words.MonthlyFixed(writer.language, monthly)),
+		MonthlyRestNote: optional(writer.words.MonthlyRest(writer.language, monthly))}
+	if monthly.Known() {
+		out.MonthlyTotal = new(s.convertedTotal(ctx, monthly.Sum, monthly.Total))
+	}
 	for _, f := range list {
 		out.FixedCosts = append(out.FixedCosts, writer.fixedCost(f))
 	}
