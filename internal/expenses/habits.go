@@ -96,7 +96,7 @@ func (s *Service) FindHabits(ctx context.Context, person string) ([]Habit, error
 // monthly 看最近 habitTimes 次是不是各隔差不多一个月、现在还在继续；中间多买过几次的（同一家咖啡店、同样的价钱）不算。
 func (s *Service) monthly(expenses []Expense) (days []time.Time, ok bool) {
 	for _, expense := range expenses {
-		if day := dayOf(expense.SpentAt.In(s.location)); len(days) == 0 || !days[len(days)-1].Equal(day) {
+		if day := s.SpentOn(expense); len(days) == 0 || !days[len(days)-1].Equal(day) {
 			days = append(days, day)
 		}
 	}

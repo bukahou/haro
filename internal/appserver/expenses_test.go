@@ -22,6 +22,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 
 	"github.com/bukahou/haro/internal/accounts"
+	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
 	"github.com/bukahou/haro/internal/expenses"
@@ -287,6 +288,94 @@ func (rates yenPer) Convert(sum money.Sum, to string) (money.Total, error) {
 		}
 	}
 	return total, nil
+}
+
+// 每天一共多少：一天按家里的时区算（不看服务端、手机的），和每笔账的 spent_on 对得上；当天几种币种先按原币加起来再换算，换不了的写明；只有有账的几天，新的在前。
+func TestDailyTotals(t *testing.T) {
+	home := time.FixedZone("家里", 5*3600+45*60)
+	f, _ := newExpensesFixture(t, func(options *Options) {
+		books, err := expenses.OpenStore(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = books.Close() })
+		options.Rates, options.Expenses = yenPer{"JPY": 1, "USD": 1.5}, expenses.NewService(t.Context(), expenses.Options{Store: books, Location: home, Logger: quietLogger})
+	})
+	key := f.adminKey.AccessToken
+	get := func(path string) map[string]any {
+		t.Helper()
+		status, body := f.call(t, "GET", "/api/v1/expenses"+path, key, "", "Accept-Language", "zh")
+		if status != 200 {
+			t.Fatalf("%s：%d %v", path, status, body)
+		}
+		return body
+	}
+	if days := get("/summary?month=2026-11")["days"]; mustJSON(days) != "[]" {
+		t.Errorf("一笔都没有：%v", days)
+	}
+	for _, one := range []struct{ spentAt, currency, total, day string }{
+		{"2026-10-31T18:14:00Z", "JPY", "1", "2026-10-31"}, // 家里 23:59
+		{"2026-10-31T18:16:00Z", "JPY", "20", "2026-11-01"},
+		{"2026-11-12T03:00:00Z", "JPY", "1000", "2026-11-12"},
+		{"2026-11-12T04:00:00Z", "USD", "0.30", "2026-11-12"}, // 换算后是 0.45 日元，两笔各自四舍五入都是 0
+		{"2026-11-12T05:00:00Z", "USD", "0.30", "2026-11-12"},
+		{"2026-11-12T06:00:00Z", "CNY", "3", "2026-11-12"}, // 没有汇率
+		{"2026-11-12T18:14:00Z", "JPY", "5", "2026-11-12"}, // 半夜前后两笔
+		{"2026-11-12T18:16:00Z", "JPY", "7", "2026-11-13"},
+		{"2026-11-30T18:14:00Z", "JPY", "300", "2026-11-30"},
+		{"2026-11-30T18:16:00Z", "JPY", "4000", "2026-12-01"},
+	} {
+		status, added := f.call(t, "POST", "/api/v1/expenses", key, fmt.Sprintf(`{"merchant":"店","spent_at":%q,"currency":%q,"total":%q}`, one.spentAt, one.currency, one.total))
+		if status != 201 || added["spent_on"] != one.day {
+			t.Errorf("%s：%d，算在 %v，应是 %s", one.spentAt, status, added["spent_on"], one.day)
+		}
+		if got := get("/" + fmt.Sprint(added["expense_id"])); got["spent_on"] != one.day {
+			t.Errorf("%s 单独取：%v", one.spentAt, got["spent_on"])
+		}
+	}
+	summary := get("/summary?month=2026-11")
+	var lines []string
+	byDay := map[string]money.Sum{}
+	for _, day := range asList(summary["days"]) {
+		day := day.(map[string]any)
+		total := day["total"].(map[string]any)
+		lines = append(lines, fmt.Sprint(day["date"], " ", total["total"].(map[string]any)["amount"]))
+		sum := money.Sum{}
+		for _, one := range asList(total["by_currency"]) {
+			amount, err := money.ParseAmount(one.(map[string]any)["amount"].(string), one.(map[string]any)["currency"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum.Add(amount)
+		}
+		byDay[fmt.Sprint(day["date"])] = sum
+		if noted := strings.Contains(fmt.Sprint(total["conversion_note"]), "CNY"); noted != (day["date"] == "2026-11-12") {
+			t.Errorf("%v 有没有写明 CNY 没算：%v", day["date"], total["conversion_note"])
+		}
+	}
+	if want := []string{"2026-11-30 300", "2026-11-13 7", "2026-11-12 1006", "2026-11-01 20"}; !slices.Equal(lines, want) {
+		t.Errorf("每天：%q，应是 %q", lines, want)
+	}
+	// 清单里的按 spent_on 加起来，和每天的一样（换算前）
+	_, _, answer := f.raw(t, "GET", "/api/v1/expenses?month=2026-11", "", nil)
+	var list []appapi.Expense
+	if err := json.Unmarshal(answer, &list); err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]money.Sum{}
+	for _, one := range list {
+		amount, err := money.ParseAmount(one.Total.Amount, one.Total.Currency)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if listed[one.SpentOn.String()] == nil {
+			listed[one.SpentOn.String()] = money.Sum{}
+		}
+		listed[one.SpentOn.String()].Add(amount)
+	}
+	if fmt.Sprint(listed) != fmt.Sprint(byDay) {
+		t.Errorf("清单：%v\n每天：%v", listed, byDay)
+	}
 }
 
 // 只列前几类时，没列的一共多少由服务端给：先按原币加起来再换算（一类一类换算、四舍五入以后加起来会少），换不了的币种照样写明；

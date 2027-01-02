@@ -30,6 +30,8 @@ export interface Expense {
   expense_id: string;
   merchant: string;
   spent_at: string;
+  /** 算在哪一天（0.42.0）：`spent_at` 按家里的时区是哪天。按天分组用这个，和 ExpenseSummary.days 的 `date` 对得上；手机在别的时区时，用 `spent_at` 自己换会差一天 */
+  spent_on: string;
   total: Money;
   subtotal?: Money | null;
   tax?: Money | null;

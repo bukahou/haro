@@ -74,7 +74,7 @@ func (s *Service) billings(ctx context.Context, receipt Receipt) ([]Billing, err
 			if err != nil {
 				return nil, err
 			}
-			mine = append(mine, BillSlot{Day: day, Recorded: &recorded[i], away: min(daysBetween(paper.on, day), daysBetween(paper.on, s.dayOf(recorded[i])))})
+			mine = append(mine, BillSlot{Day: day, Recorded: &recorded[i], away: min(daysBetween(paper.on, day), daysBetween(paper.on, s.SpentOn(recorded[i])))})
 		}
 		if billing := paper.of(f, mine); len(billing.Slots) > 0 {
 			found = append(found, billing)

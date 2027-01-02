@@ -796,6 +796,12 @@ type Group struct {
 	Count int
 }
 
+// DaySum 是一天一共多少（按币种分开）。
+type DaySum struct {
+	Day time.Time // 家里的日子（00:00 UTC，同 SpentOn）
+	Sum money.Sum
+}
+
 // Summary 是一个月的汇总：按币种分开的合计、按分类、按店（各自按合计排）；上个月的合计（比较用）。
 type Summary struct {
 	Month      string // YYYY-MM
@@ -806,6 +812,7 @@ type Summary struct {
 	Merchants  []Group
 	Previous   money.Sum
 	Fixed      money.Sum // 里面固定支出的
+	Days       []DaySum  // 有账的那几天，新的在前
 	Biggest    *Expense  // 最大的一笔（换成默认货币比）；一笔都没有时为 nil
 }
 
@@ -822,7 +829,7 @@ func (s *Service) Summarize(ctx context.Context, person string, month time.Time,
 		return Summary{}, err
 	}
 	summary := Summary{Month: from.In(s.location).Format(MonthLayout), From: from, To: to, Count: len(current), Sum: money.Sum{}, Previous: money.Sum{}, Fixed: money.Sum{}}
-	categories, merchants := map[string]*Group{}, map[string]*Group{}
+	categories, merchants, days := map[string]*Group{}, map[string]*Group{}, map[time.Time]money.Sum{}
 	size := func(sum money.Sum) int64 {
 		total, err := converter.Convert(sum, currency)
 		if err != nil {
@@ -836,6 +843,11 @@ func (s *Service) Summarize(ctx context.Context, person string, month time.Time,
 		if expense.FixedCostID != "" {
 			summary.Fixed.Add(expense.Total)
 		}
+		day := s.SpentOn(expense)
+		if days[day] == nil {
+			days[day] = money.Sum{}
+		}
+		days[day].Add(expense.Total)
 		if worth := size(money.Sum{expense.Total.Currency: expense.Total.Micros}); worth > most {
 			most, summary.Biggest = worth, &current[i]
 		}
@@ -864,6 +876,10 @@ func (s *Service) Summarize(ctx context.Context, person string, month time.Time,
 		return out
 	}
 	summary.Categories, summary.Merchants = sorted(categories), sorted(merchants)
+	for day, sum := range days {
+		summary.Days = append(summary.Days, DaySum{Day: day, Sum: sum})
+	}
+	slices.SortFunc(summary.Days, func(a, b DaySum) int { return b.Day.Compare(a.Day) })
 	return summary, nil
 }
 

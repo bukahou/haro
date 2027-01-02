@@ -119,6 +119,7 @@ export * from './expenseCategoryInput';
 export * from './expenseComparedItem';
 export * from './expenseComparedRow';
 export * from './expenseComparison';
+export * from './expenseDay';
 export * from './expenseDraft';
 export * from './expenseGroup';
 export * from './expenseInput';

@@ -109,7 +109,7 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 	recorded := map[int]map[int]bool{} // 哪几个月的哪几天记过账：一天没有、没怎么记的，不当成花得少
 	for i := range list {
 		expense := &list[i]
-		day := dayOf(expense.SpentAt.In(s.location))
+		day := s.SpentOn(*expense)
 		month := (first.Year()-day.Year())*12 + int(first.Month()) - int(day.Month())
 		if expense.FixedCostID != "" {
 			continue
