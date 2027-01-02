@@ -253,6 +253,12 @@ func (f FixedCost) upcoming(today time.Time) (time.Time, error) {
 	return next, nil
 }
 
+// SuggestedStart 是 rule 建议的第一次：今天或以后第一个落在规则里的日子。拿它去新建，不会说「第一次的日子不是规则里的一次」。
+func (s *Service) SuggestedStart(rule string) (time.Time, error) {
+	today := s.today()
+	return FixedCost{Rule: rule, Start: today}.upcoming(today)
+}
+
 // CreateFixed 加一条。从今天起记，以前的不补。已经有一样的在记了的不加（AlreadyFixed）：不然每次都记两遍。
 func (s *Service) CreateFixed(ctx context.Context, person string, input FixedInput) (FixedCost, error) {
 	s.changing.Lock()

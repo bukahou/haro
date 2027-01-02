@@ -26,4 +26,9 @@
 export type FixedCostListRepeatsItem = {
   rrule: string;
   label: string;
+  /**
+     * 选了这一种时，第一天先填哪天（0.42.0）：今天或以后第一个落在规则里的日子（「每月最后一天」的是这个月月底，别的是今天）。
+     * 原样写进 createFixedCost 的 `start`，不会因为「第一次的日子不是规则里的一次」被退回
+     */
+  suggested_start: string;
 };

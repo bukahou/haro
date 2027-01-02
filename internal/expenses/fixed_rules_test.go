@@ -1,9 +1,13 @@
 package expenses
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/bukahou/haro/internal/fieldissue"
 )
 
 // 同一个意思的规则存成同一种写法：模型写「每月 27 号」和表单选「每月」、从 27 号起是一回事。真的不一样的照原样。
@@ -84,5 +88,30 @@ func TestFixedCostIsNotAddedTwice(t *testing.T) {
 	}
 	if named, err := l.SameNamed(t.Context(), rent); err != nil || len(named) != 4 {
 		t.Errorf("同名的另外几条：%d %v", len(named), err)
+	}
+}
+
+// 每一种多久一次，拿建议的第一天去新建都建得成，而且是能用的最早的一天；哪天都一样：月初、月底、2 月底、闰年、年底。
+func TestSuggestedStartIsAccepted(t *testing.T) {
+	offRule := func(err error) bool {
+		issue, ok := errors.AsType[*fieldissue.Issue](err)
+		return ok && issue.Rule == "fixed_start"
+	}
+	for _, today := range []time.Time{on(2027, 1, 1, 9), on(2027, 1, 15, 0), on(2027, 1, 31, 23), on(2027, 2, 28, 9), on(2028, 2, 28, 9), on(2028, 2, 29, 9), on(2027, 4, 30, 9), on(2027, 12, 31, 23)} {
+		l := newCashbook(t, today)
+		for i, rule := range FixedRules {
+			start, err := l.SuggestedStart(rule)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f := l.add(fmt.Sprintf("第 %d 样", i), "100", rule, start); !f.Next.Equal(start) || start.Before(l.today()) {
+				t.Errorf("%s 的 %s：建议 %s，下一次是 %s", dayText(l.today()), rule, dayText(start), dayText(f.Next))
+			}
+			for day := l.today(); day.Before(start); day = day.AddDate(0, 0, 1) { // 再早的都不在规则里
+				if _, err := l.CreateFixed(t.Context(), "主人", FixedInput{Name: "早几天", Amount: "100", Currency: "JPY", Rule: rule, Start: day, Source: SourceApp}); !offRule(err) {
+					t.Errorf("%s 的 %s：%s 也行（%v），建议的是 %s", dayText(l.today()), rule, dayText(day), err, dayText(start))
+				}
+			}
+		}
 	}
 }

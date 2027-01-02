@@ -122,6 +122,19 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 			t.Errorf("别人的 %s：%d", try[0], status)
 		}
 	}
+	// 每一种多久一次，拿建议的第一天原样去新建都建得成
+	_, options := f.call(t, "GET", path, f.guest, "")
+	for i, repeat := range options["repeats"].([]any) {
+		repeat := repeat.(map[string]any)
+		body := fmt.Sprintf(`{"name":"第 %d 样","rrule":%q,"start":%q}`, i, repeat["rrule"], repeat["suggested_start"])
+		status, added := f.call(t, "POST", path, f.guest, body)
+		if status != 201 || added["next"] != repeat["suggested_start"] || fmt.Sprint(repeat["suggested_start"]) < localDay(0) {
+			t.Errorf("%v：%d %v", repeat, status, added)
+		}
+		if status, _ := f.call(t, "DELETE", path+"/"+fmt.Sprint(added["fixed_cost_id"]), f.guest, ""); status != 204 {
+			t.Errorf("删掉试的那条：%d", status)
+		}
+	}
 	if _, theirs := f.call(t, "GET", path, f.guest, ""); len(theirs["fixed_costs"].([]any)) != 0 || len(theirs["repeats"].([]any)) == 0 {
 		t.Errorf("别人的清单：%v", theirs)
 	}

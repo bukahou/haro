@@ -25,8 +25,10 @@ export const draftOfFixedCost = (one: FixedCost): FixedCostDraft => ({
   category: one.category?.key ?? "", payment: one.payment_method ?? "", note: one.note ?? "",
 });
 
+type RepeatOption = Pick<FixedCostList["repeats"][number], "rrule" | "label">;
+
 // repeatChoices 是能选的多久一次；current 是在改的那一条现在的，不在能选的里面时排在最前
-export function repeatChoices(repeats: FixedCostList["repeats"], current?: FixedCost): FixedCostList["repeats"] {
+export function repeatChoices(repeats: RepeatOption[], current?: FixedCost): RepeatOption[] {
   return current && !repeats.some((choice) => choice.rrule === current.rrule) ? [{ rrule: current.rrule, label: current.repeat_label }, ...repeats] : repeats;
 }
 

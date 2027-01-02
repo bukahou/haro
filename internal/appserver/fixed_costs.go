@@ -26,6 +26,7 @@ import (
 // FixedCosts 是固定支出和比花费的几样（expenses.Service 实现）。
 type FixedCosts interface {
 	CreateFixed(ctx context.Context, person string, input expenses.FixedInput) (expenses.FixedCost, error)
+	SuggestedStart(rule string) (time.Time, error)
 	FixedCosts(ctx context.Context, person string) ([]expenses.FixedCost, error)
 	FixedCost(ctx context.Context, person, id string) (expenses.FixedCost, error)
 	AmendFixed(ctx context.Context, person, id string, patch expenses.FixedPatch) (expenses.FixedCost, error)
@@ -213,10 +214,15 @@ func (s *Server) ListFixedCosts(ctx context.Context, _ appapi.ListFixedCostsRequ
 		out.Hints = append(out.Hints, writer.hint(habit))
 	}
 	for _, rule := range expenses.FixedRules {
+		start, err := s.opts.FixedCosts.SuggestedStart(rule)
+		if err != nil {
+			return s.fixedCostProblem(ctx, "算建议的第一天", err), nil
+		}
 		out.Repeats = append(out.Repeats, struct {
-			Label string `json:"label"`
-			Rrule string `json:"rrule"`
-		}{s.opts.Phrases.ValueText(writer.language, changeview.FixedRepeat(rule)), rule})
+			Label          string             `json:"label"`
+			Rrule          string             `json:"rrule"`
+			SuggestedStart openapi_types.Date `json:"suggested_start"`
+		}{s.opts.Phrases.ValueText(writer.language, changeview.FixedRepeat(rule)), rule, openapi_types.Date{Time: start}})
 	}
 	return appapi.ListFixedCosts200JSONResponse(out), nil
 }
