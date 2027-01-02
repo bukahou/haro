@@ -18,7 +18,7 @@ require (
 	github.com/k2-fsa/sherpa-onnx-go/v2 v2.0.4
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/oapi-codegen/nethttp-middleware v1.3.1
-	github.com/oapi-codegen/runtime v1.10.0
+	github.com/oapi-codegen/runtime v1.11.0
 	github.com/openai/openai-go/v3 v3.111.0
 	github.com/pdfcpu/pdfcpu v0.16.4
 	github.com/pion/mediadevices v0.10.1
