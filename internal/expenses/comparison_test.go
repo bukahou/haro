@@ -149,6 +149,7 @@ func TestLeaning(t *testing.T) {
 		{35_099, 39_000, LessThanUsual, 3_901}, {42_901, 39_000, MoreThanUsual, 3_901},
 		{0, 0, AboutUsual, 0}, {500, 0, MoreThanUsual, 500}, {0, 500, LessThanUsual, 500},
 		{-900, -1_000, AboutUsual, 100}, {-500, -1_000, MoreThanUsual, 500}, {-500, 0, LessThanUsual, 500},
+		{46_962.6, 15_635.4, MoreThanUsual, 31_328}, {0.4, 0.1, AboutUsual, 0}, // 换算出来带零头的：写着 46963、15635；写着 0、0
 	} {
 		leaning, apart := Compared{Spent: money.Of(c.spent, "JPY"), Usual: money.Of(c.usual, "JPY")}.Leaning()
 		if leaning != c.leaning || apart != money.Of(c.apart, "JPY") {

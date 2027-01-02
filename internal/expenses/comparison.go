@@ -30,7 +30,7 @@ const (
 	overLasting    = 5   // 连着几天都这样才说：刚好赶上一次大采购的，过几天就回到平常
 	biggestListed  = 3   // 说清是哪几笔时最多列几笔
 	fullFromDay    = 3   // 第一笔账在几号以前（含）的那个月算完整的月
-	aboutSame      = 10  // 相差不到平时的百分之几（含）算「差不多」：主人定的
+	aboutSame      = 10  // 相差不到平时的百分之几（含）算「差不多」
 	recordedShare  = 0.5 // 那一整个月记过账的天数，至少是这个月到现在的几成才算（固定支出自己记的不算）：再少的多半是没怎么记，拿来比什么都是花多了
 )
 
@@ -59,9 +59,10 @@ const (
 	MoreThanUsual
 )
 
-// Leaning 是比平时多还是少，差多少（不是负数）。平时是 0 的，花了的都算多出来的。
+// Leaning 是比平时多还是少，差多少（不是负数），按显示出来的两个数算。平时是 0 的，花了的都算多出来的。
 func (c Compared) Leaning() (Leaning, money.Amount) {
-	leaning, apart, usual := MoreThanUsual, c.Spent.Micros-c.Usual.Micros, c.Usual.Micros
+	leaning, usual := MoreThanUsual, c.Usual.AsShown().Micros
+	apart := c.Spent.AsShown().Micros - usual
 	if apart < 0 {
 		leaning, apart = LessThanUsual, -apart
 	}

@@ -200,6 +200,28 @@ func TestNextShownOnTheCard(t *testing.T) {
 	}
 }
 
+// 停了几个月的，停之前那个样子的下一次从今天往后算；到日子还没记时，和它自己的 Next 一样，不提前跳到下个月。
+func TestNextShownOnTheCardLongAfter(t *testing.T) {
+	l := newCashbook(t, on(2026, 12, 1, 9))
+	f := l.add("房租", "80000", "FREQ=MONTHLY", date(2026, 12, 20))
+	created := l.latest(changes.KindFixedCost)
+	yes := true
+	l.amend(f.ID, FixedPatch{Paused: &yes})
+	stopped := l.latest(changes.KindFixedCost)
+	l.goTo(on(2027, 3, 5, 9))
+	if got := l.nextShown(stopped, stopped.Items[0].Before); !got.Equal(date(2027, 3, 20)) {
+		t.Errorf("停了三个月，停之前：%s", dayText(got))
+	}
+	l.undo(stopped)
+	if got := l.fixed(f.ID).Next; !got.Equal(date(2027, 3, 20)) {
+		t.Errorf("对照：真的撤销以后是 %s", dayText(got))
+	}
+	l.now = on(2027, 3, 21, 9) // 过了日子，还没跑到自动记
+	if got, next := l.nextShown(created, created.Items[0].After), l.fixed(f.ID).Next; !got.Equal(next) || !next.Equal(date(2027, 3, 20)) {
+		t.Errorf("过了日子还没记：卡片 %s，它自己 %s", dayText(got), dayText(next))
+	}
+}
+
 func (f FixedCost) nextAfter(t *testing.T, day time.Time) time.Time {
 	t.Helper()
 	rule, err := f.rule()

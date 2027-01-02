@@ -49,6 +49,15 @@ func (a Amount) Rounded() string {
 	return strconv.FormatFloat(a.Value(), 'f', scale, 64)
 }
 
+// AsShown 是显示出来的那个数（同 Rounded）：算出来的差要和旁边写着的两个数对得上的地方，先变成它再加减。
+func (a Amount) AsShown() Amount {
+	value, err := strconv.ParseFloat(a.Rounded(), 64)
+	if err != nil {
+		return a
+	}
+	return Of(value, a.Currency)
+}
+
 // Grouped 给十进制写法的整数部分加上千位逗号（"10379239.50" → "10,379,239.50"）；不是数字的原样返回。
 func Grouped(decimal string) string {
 	whole, fraction, _ := strings.Cut(strings.TrimPrefix(decimal, "-"), ".")
