@@ -324,6 +324,7 @@ func (d *desk) start() {
 	if err != nil {
 		d.t.Fatal(err)
 	}
+	phrases.Now = func() time.Time { return time.Unix(d.now.Load(), 0) }
 	d.store = store
 	d.service = NewService(store, Options{Reader: d.web, Judge: d.judge, Home: weather.FixedHome{Place: weather.Place{Name: "家"}}, Forecaster: d.sky, Reach: d.messenger,
 		Searcher: d.search, Mailbox: d.box, CredentialsRequired: !d.homeOpen.Load(),

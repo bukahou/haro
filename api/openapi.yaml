@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.41.0
+  version: 0.42.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -5725,7 +5725,7 @@ components:
           nullable: true
     Expense:
       type: object
-      required: [expense_id, merchant, spent_at, total, items, has_image, images, fixed_cost_id, fixed_cost_note, created_at, updated_at]
+      required: [expense_id, merchant, spent_at, spent_on, total, items, has_image, images, fixed_cost_id, fixed_cost_note, created_at, updated_at]
       properties:
         expense_id:
           type: string
@@ -5734,6 +5734,11 @@ components:
         spent_at:
           type: string
           format: date-time
+        spent_on:
+          type: string
+          format: date
+          description: |
+            算在哪一天（0.42.0）：`spent_at` 按家里的时区是哪天。按天分组用这个，和 ExpenseSummary.days 的 `date` 对得上；手机在别的时区时，用 `spent_at` 自己换会差一天
         total:
           $ref: '#/components/schemas/Money'
         subtotal:
@@ -5826,9 +5831,20 @@ components:
           minimum: 0
           maximum: 1
           description: 占这个月合计的比例（都换成默认货币以后；没算进合计的币种不算）
+    ExpenseDay:
+      type: object
+      description: 一天一共花了多少（0.42.0）
+      required: [date, total]
+      properties:
+        date:
+          type: string
+          format: date
+          description: 家里的日子
+        total:
+          $ref: '#/components/schemas/MoneyTotal'
     ExpenseSummary:
       type: object
-      required: [month, count, total, previous, categories, other_categories, merchants, fixed_costs, comparison, budget]
+      required: [month, count, total, previous, days, categories, other_categories, merchants, fixed_costs, comparison, budget]
       properties:
         month:
           type: string
@@ -5842,6 +5858,15 @@ components:
           description: 上个月的合计（比较用）
           allOf:
             - $ref: '#/components/schemas/MoneyTotal'
+        days:
+          type: array
+          description: |
+            每天一共多少（0.42.0）：只列有账的那几天，新的在前；固定支出也算。和账目按 Expense.spent_on 对上。
+
+            是整个月的：清单按分类、按字筛过以后，别拿它当每天的标题（它算了没列出来的）。
+            每天由服务端先把原币加起来再换算，App 不要自己加。有外币时每天、「一共」各自四舍五入到默认货币的最小单位，加起来和 `total` 可能差一两个最小单位（例如 1 日元），是正常的
+          items:
+            $ref: '#/components/schemas/ExpenseDay'
         categories:
           type: array
           description: 全部分类，按换算后的合计从大到小（带了 category_limit 也全给）
@@ -5890,7 +5915,7 @@ components:
       description: |
         和前几个月（最多三个）同一段日子比（0.36.0）。前几个月按中间的那个数算（中位数），不是平均：哪个月有一笔特别大的，不会把「平常」带高。
         固定支出两边都不算进来：付款的日子前后差一两天，会看成多花了一大笔。
-      required: [months, through, note, total, categories]
+      required: [months, through, note, short_note, total, categories]
       properties:
         months:
           type: integer
@@ -5902,6 +5927,11 @@ components:
         note:
           type: string
           description: 写好的一句（「固定支出以外，这个月到 23 号花了 48,200 日元，前三个月同期一般是 39,000 日元」）
+        short_note:
+          type: string
+          description: |
+            短的一句（0.42.0），写在大标题旁边：「比平时这时候少 8,300 日元」「比平时这时候多 8,300 日元」「和平时差不多」（相差在平时的 10% 以内）；过完的月份是「比平时少 8,300 日元」。
+            比的是 `total` 的 `spent` 和 `usual`。有没算进来的币种时写在 `note` 里，这里不写；这个月或者平时有一边全是没有汇率的币种时没得比，这里写是哪几种：「USD 没有汇率，没算进来。」
         total:
           $ref: '#/components/schemas/ExpenseComparedRow'
         categories:
@@ -5994,7 +6024,7 @@ components:
       x-extensible-enum: [active, paused, ended]
     FixedCostList:
       type: object
-      required: [fixed_costs, hints, repeats, monthly_note]
+      required: [fixed_costs, hints, repeats, monthly_note, monthly_total, monthly_rest_note]
       properties:
         fixed_costs:
           type: array
@@ -6008,17 +6038,35 @@ components:
           type: string
           nullable: true
           description: 写好的一句：一个月合计大约多少（「一个月大约 92,000 日元，另有 2 项每次不一样」）。每年、每周的摊到每个月，外币换成默认货币（没有汇率的写明没算进来），停了的不算；一条在记的都没有时为 null
+        monthly_total:
+          nullable: true
+          description: |
+            `monthly_note` 里的那个合计，单独给（0.42.0）：标题写「一个月大约」、旁边用大字写它时用，没算进去的写在 `monthly_rest_note`。
+            是 null 时说不出来（一条在记的都没有、全是每次不一样的、全都没有汇率），别写成 0：会看成不用付钱
+          allOf:
+            - $ref: '#/components/schemas/MoneyTotal'
+        monthly_rest_note:
+          type: string
+          nullable: true
+          description: |
+            `monthly_total` 里没有的，写好的（0.42.0）：「另有 2 项每次不一样」；没有合计时是「2 项每次不一样」。没有汇率、没算进来的币种也写在这里，另起一行。没有要写的为 null
         repeats:
           type: array
           description: 新建、改的时候能选的多久一次（写进 `rrule`），名字都写好了；现在的不在里面的（对 haro 说的）照 `repeat_label` 显示
           items:
             type: object
-            required: [rrule, label]
+            required: [rrule, label, suggested_start]
             properties:
               rrule:
                 type: string
               label:
                 type: string
+              suggested_start:
+                type: string
+                format: date
+                description: |
+                  选了这一种时，第一天先填哪天（0.42.0）：今天或以后第一个落在规则里的日子（「每月最后一天」的是这个月月底，别的是今天）；从那天起会因为有的月份没有那一天而跳过的（29–31 号的「每月」、2 月 29 日的「每年」），是下个月 1 号。
+                  原样写进 createFixedCost 的 `start`，不会因为「第一次的日子不是规则里的一次」被退回
     FixedCost:
       type: object
       description: 一条固定支出（0.36.0）。字都写好了，直接显示
@@ -7288,7 +7336,7 @@ components:
       type: object
       description: 盯着的一件（0.35.0）。字都写好了，直接显示；网页上的、搜到的、信里的字是别人写的
       required: [watch_id, kind, what, url, site, topic, weather, mail, target_label, state, state_label, state_note, fix_screen, value, value_at, change_label, changed_at,
-        every_hours, every_label, until, until_label, once, tell_now, tell_label, next_check_at, last_problem, can_pause, can_resume, created_at, updated_at]
+        every_hours, every_label, until, until_label, once, tell_now, tell_label, next_check_at, last_problem, can_pause, can_resume, can_let_go, created_at, updated_at]
       properties:
         watch_id:
           type: integer
@@ -7386,6 +7434,11 @@ components:
           type: boolean
         can_resume:
           type: boolean
+        can_let_go:
+          type: boolean
+          description: |
+            还在等你说接不接着盯（0.42.0）：true 时给「继续盯」「不盯了」两个按钮，做法同「等你处理」里的那一条（见 listPending 的 watch），和那里列的一定是同样的几件。
+            到期停下的、没说过不盯了、没满 7 天的才是 true；那几天已经过完的天气是 false。别的时候看 `can_pause`、`can_resume`
         created_at:
           type: string
           format: date-time
@@ -8987,6 +9040,13 @@ components:
         fixed_cost_id:
           type: string
           description: kind = fixed_cost（0.36.0）：哪一条固定支出，点进去用 getFixedCost（可能已经删了，回 404）
+        fixed_cost_next:
+          type: string
+          format: date
+          nullable: true
+          description: |
+            kind = fixed_cost（0.42.0）：下一次是哪天，和 `FixedCost.next` 一样；停了的、到头了的、已经删掉的是 null，别的 kind 也是 null。
+            `before` 里的是改回那个样子的话，下一次是哪天
     ChangeField:
       type: object
       required: [label, before, after]

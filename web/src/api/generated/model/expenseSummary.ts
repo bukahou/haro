@@ -20,10 +20,11 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.41.0
+ * OpenAPI spec version: 0.42.0
  */
 import type { ExpenseBudget } from './expenseBudget';
 import type { ExpenseComparison } from './expenseComparison';
+import type { ExpenseDay } from './expenseDay';
 import type { ExpenseGroup } from './expenseGroup';
 import type { ExpenseSummaryOtherCategories } from './expenseSummaryOtherCategories';
 import type { MoneyTotal } from './moneyTotal';
@@ -36,6 +37,13 @@ export interface ExpenseSummary {
   total: MoneyTotal;
   /** 上个月的合计（比较用） */
   previous: MoneyTotal;
+  /**
+     * 每天一共多少（0.42.0）：只列有账的那几天，新的在前；固定支出也算。和账目按 Expense.spent_on 对上。
+     *
+     * 是整个月的：清单按分类、按字筛过以后，别拿它当每天的标题（它算了没列出来的）。
+     * 每天由服务端先把原币加起来再换算，App 不要自己加。有外币时每天、「一共」各自四舍五入到默认货币的最小单位，加起来和 `total` 可能差一两个最小单位（例如 1 日元），是正常的
+     */
+  days: ExpenseDay[];
   /** 全部分类，按换算后的合计从大到小（带了 category_limit 也全给） */
   categories: ExpenseGroup[];
   /**

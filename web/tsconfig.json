@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "types": ["node"],
     "lib": ["dom", "dom.iterable", "dom.asynciterable", "esnext"],
     "allowJs": false,
     "skipLibCheck": true,

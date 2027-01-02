@@ -53,7 +53,7 @@ func TestAnthropicThinkingBlocksAreReplayed(t *testing.T) {
 	want := `[{"content":[{"text":"东京天气","type":"text"}],"role":"user"},` +
 		`{"content":[{"signature":"sig-1","thinking":"","type":"thinking"},{"data":"enc-1","type":"redacted_thinking"},` +
 		`{"text":"我搜一下。","type":"text"},{"id":"call_0","input":{"query":"东京 天气"},"name":"search_web","type":"tool_use"}],"role":"assistant"},` +
-		`{"content":[{"content":[{"text":"晴","type":"text"}],"is_error":false,"tool_use_id":"call_0","type":"tool_result"}],"role":"user"}]`
+		`{"content":[{"content":[{"text":"晴","type":"text"}],"tool_use_id":"call_0","type":"tool_result"}],"role":"user"}]`
 	if wire != want {
 		t.Errorf("思考块应原样、按原来的顺序带回：\n得到 %s\n应为 %s", wire, want)
 	}

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, beforeEach, test } from "node:test";
+import { after, beforeEach, mock, test } from "node:test";
 
 import type { Mail } from "@/api/generated/model";
 
@@ -12,6 +12,10 @@ const { render, wordsOf } = await import("../../testing/render.ts");
 const { useMails } = await import("../../stores/mails.ts");
 const { MailCard } = await import("./MailCard.tsx");
 after(() => browser.close());
+
+// 写日子时，今天的只写时刻、今年的不写年份：把「现在」定在原信的第二天
+mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-21T06:20:00Z") });
+after(() => mock.timers.reset());
 
 // 服务端渲染取的是 store 最初的样子（zustand 的 getInitialState）：把要的几项写进去
 const setStore = (state: object) => Object.assign(useMails.getInitialState(), { known: {}, acting: {}, troubles: {}, drafts: {}, ...state });

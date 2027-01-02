@@ -17,7 +17,9 @@ func TestResearchAgainAndShare(t *testing.T) {
 		{ID: 3, Question: "耳机多少钱", Status: research.StatusDone, Conclusion: "现在 17,800 日元。", PreviousID: 1, Compared: &research.Comparison{Changes: []string{"便宜了 2,000 日元"}}, CreatedAt: done.AddDate(0, 0, 9)},
 		{ID: 2, Question: "在查的", Status: research.StatusRunning, CreatedAt: done},
 		{ID: 1, Question: "耳机多少钱", Status: research.StatusDone, Conclusion: "19,800 日元。", Sources: []string{"https://a.example/1"}, NextID: 3, CreatedAt: done}})
-	f := newChatFixtureWith(t, &scriptedModel{braintest.NewModel(t)}, nil, func(options *Options) { options.Research = desk })
+	f := newChatFixtureWith(t, &scriptedModel{braintest.NewModel(t)}, nil, func(options *Options) {
+		options.Research, options.Phrases = desk, phrasesAt(t, func() time.Time { return done })
+	})
 	call := func(method, path string) (int, map[string]any) {
 		t.Helper()
 		return f.call(t, method, "/api/v1/research/tasks/"+path, f.adminKey.AccessToken, "")

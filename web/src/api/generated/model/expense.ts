@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.41.0
+ * OpenAPI spec version: 0.42.0
  */
 import type { ExpenseCategory } from './expenseCategory';
 import type { ExpenseItem } from './expenseItem';
@@ -30,6 +30,8 @@ export interface Expense {
   expense_id: string;
   merchant: string;
   spent_at: string;
+  /** 算在哪一天（0.42.0）：`spent_at` 按家里的时区是哪天。按天分组用这个，和 ExpenseSummary.days 的 `date` 对得上；手机在别的时区时，用 `spent_at` 自己换会差一天 */
+  spent_on: string;
   total: Money;
   subtotal?: Money | null;
   tax?: Money | null;

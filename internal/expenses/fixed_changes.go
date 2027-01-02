@@ -67,6 +67,22 @@ func FixedInChange(change changes.Change, item changes.Item, state json.RawMessa
 	return stored.onto(FixedCost{ID: item.ID, Person: change.Person, UpdatedAt: change.At})
 }
 
+// NextInChange 是改动记录里的一个样子 shown（FixedInChange 交回的）下一次是哪天；停了、到头了、现在已经删掉了的是零值。
+// 记到哪了不在改动记录里，要看现在的这一条：和现在一样的就是它的下一次，不一样的（改之前的）照撤销成那个样子时那样算（见 fixedSubject.Write）。
+func (s *Service) NextInChange(ctx context.Context, shown FixedCost) (time.Time, error) {
+	now, err := s.FixedCost(ctx, shown.Person, shown.ID)
+	switch {
+	case errors.Is(err, ErrNotFound) || err == nil && shown.Paused:
+		return time.Time{}, nil
+	case err != nil:
+		return time.Time{}, err
+	case !now.Paused && now.Rule == shown.Rule && now.Start.Equal(shown.Start):
+		return now.Next, nil
+	}
+	shown.Last, shown.Next = now.Last, now.Next
+	return shown.upcoming(s.today())
+}
+
 // fixedSubject 是固定支出这一种东西（changes.Subject）。
 type fixedSubject struct{ service *Service }
 

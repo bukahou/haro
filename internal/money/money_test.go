@@ -30,6 +30,9 @@ func TestAmountRounding(t *testing.T) {
 		if got := c.amount.Rounded(); got != c.want {
 			t.Errorf("%+v：%q，应是 %q", c.amount, got, c.want)
 		}
+		if got := c.amount.AsShown().Decimal(); got != c.want { // 没有剩下的零头
+			t.Errorf("%+v 显示出来的数：%q，应是 %q", c.amount, got, c.want)
+		}
 	}
 	if Of(0.000_001, "USD").Micros != 1 {
 		t.Error("百万分之一美元应是 1 micro")

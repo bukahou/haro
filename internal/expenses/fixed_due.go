@@ -161,13 +161,15 @@ func (s *Service) adoptRecorded(ctx context.Context, tx *sql.Tx, f FixedCost, da
 	if len(near) == 0 {
 		return false, nil
 	}
-	closest := slices.MinFunc(near, func(a, b Expense) int { return cmp.Compare(daysBetween(s.dayOf(a), day), daysBetween(s.dayOf(b), day)) })
+	closest := slices.MinFunc(near, func(a, b Expense) int {
+		return cmp.Compare(daysBetween(s.SpentOn(a), day), daysBetween(s.SpentOn(b), day))
+	})
 	s.logger.Info("固定支出：主人自己记过这一次了", "id", f.ID, "day", dayText(day), "expense", closest.ID)
 	return true, linkFixed(ctx, tx, closest.ID, f.ID, day)
 }
 
-// dayOf 是这笔账算在家里的哪一天。
-func (s *Service) dayOf(expense Expense) time.Time { return dayOf(expense.SpentAt.In(s.location)) }
+// SpentOn 是这笔账算在家里的哪一天（00:00 UTC 的日子）。
+func (s *Service) SpentOn(expense Expense) time.Time { return dayOf(expense.SpentAt.In(s.location)) }
 
 // startOf 是 day 那天 00:00（家里的时区）。
 func (s *Service) startOf(day time.Time) time.Time {
@@ -295,7 +297,7 @@ func (s *Service) SettleWith(ctx context.Context, person, id, expenseID string, 
 	if expense.FixedCostID == f.ID {
 		return f, nil
 	}
-	spent := s.dayOf(expense)
+	spent := s.SpentOn(expense)
 	fits := func(day time.Time) bool {
 		if !dueOn.IsZero() {
 			return day.Equal(dueOn)
@@ -377,7 +379,7 @@ func (s *Service) MaybeFixed(ctx context.Context, person string, expense Expense
 	if err != nil {
 		return Likely{}, false, err
 	}
-	spent := s.dayOf(expense)
+	spent := s.SpentOn(expense)
 	for _, f := range list {
 		if f.Paused || !sameName(f.Name, expense.Merchant) && (f.Amount == nil || *f.Amount != expense.Total) {
 			continue

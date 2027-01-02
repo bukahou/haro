@@ -26,6 +26,7 @@ import (
 // FixedCosts 是固定支出和比花费的几样（expenses.Service 实现）。
 type FixedCosts interface {
 	CreateFixed(ctx context.Context, person string, input expenses.FixedInput) (expenses.FixedCost, error)
+	SuggestedStart(rule string) (time.Time, error)
 	FixedCosts(ctx context.Context, person string) ([]expenses.FixedCost, error)
 	FixedCost(ctx context.Context, person, id string) (expenses.FixedCost, error)
 	AmendFixed(ctx context.Context, person, id string, patch expenses.FixedPatch) (expenses.FixedCost, error)
@@ -34,6 +35,7 @@ type FixedCosts interface {
 	SkipFixed(ctx context.Context, person, id string, dueOn time.Time) (expenses.Answered, error)
 	SettleWith(ctx context.Context, person, id, expenseID string, dueOn time.Time) (expenses.FixedCost, error)
 	MonthlyFixed(ctx context.Context, person, currency string, converter money.Converter) (expenses.MonthlyFixed, error)
+	NextInChange(ctx context.Context, shown expenses.FixedCost) (time.Time, error)
 	AskingFixed(ctx context.Context, person string) ([]expenses.FixedCost, error)
 	Habits(ctx context.Context, person string) ([]expenses.Habit, error)
 	AcceptHabit(ctx context.Context, person, id, language string) (expenses.FixedCost, error)
@@ -204,7 +206,11 @@ func (s *Server) ListFixedCosts(ctx context.Context, _ appapi.ListFixedCostsRequ
 	if err != nil {
 		return s.fixedCostProblem(ctx, "算固定支出一个月多少", err), nil
 	}
-	out := appapi.FixedCostList{FixedCosts: []appapi.FixedCost{}, Hints: []appapi.FixedCostHint{}, MonthlyNote: optional(writer.words.MonthlyFixed(writer.language, monthly))}
+	out := appapi.FixedCostList{FixedCosts: []appapi.FixedCost{}, Hints: []appapi.FixedCostHint{}, MonthlyNote: optional(writer.words.MonthlyFixed(writer.language, monthly)),
+		MonthlyRestNote: optional(writer.words.MonthlyRest(writer.language, monthly))}
+	if monthly.Known() {
+		out.MonthlyTotal = new(s.convertedTotal(ctx, monthly.Sum, monthly.Total))
+	}
 	for _, f := range list {
 		out.FixedCosts = append(out.FixedCosts, writer.fixedCost(f))
 	}
@@ -212,10 +218,15 @@ func (s *Server) ListFixedCosts(ctx context.Context, _ appapi.ListFixedCostsRequ
 		out.Hints = append(out.Hints, writer.hint(habit))
 	}
 	for _, rule := range expenses.FixedRules {
+		start, err := s.opts.FixedCosts.SuggestedStart(rule)
+		if err != nil {
+			return s.fixedCostProblem(ctx, "算建议的第一天", err), nil
+		}
 		out.Repeats = append(out.Repeats, struct {
-			Label string `json:"label"`
-			Rrule string `json:"rrule"`
-		}{s.opts.Phrases.ValueText(writer.language, changeview.FixedRepeat(rule)), rule})
+			Label          string             `json:"label"`
+			Rrule          string             `json:"rrule"`
+			SuggestedStart openapi_types.Date `json:"suggested_start"`
+		}{s.opts.Phrases.ValueText(writer.language, changeview.FixedRepeat(rule)), rule, openapi_types.Date{Time: start}})
 	}
 	return appapi.ListFixedCosts200JSONResponse(out), nil
 }
@@ -445,7 +456,7 @@ func (s *Server) comparison(ctx context.Context, person, currency string, summar
 		return appapi.ExpenseComparedRow{Spent: moneyOf(compared.Spent), Usual: moneyOf(compared.Usual), Over: compared.Over, Note: note, Biggest: biggest}
 	}
 	note := words.ComparedTotal(language, *found)
-	out := &appapi.ExpenseComparison{Months: found.Months, Through: openapi_types.Date{Time: found.Through}, Note: note, Total: row(found.Total, note), Categories: []appapi.ExpenseComparedRow{}}
+	out := &appapi.ExpenseComparison{Months: found.Months, Through: openapi_types.Date{Time: found.Through}, Note: note, ShortNote: words.ComparedShort(language, *found), Total: row(found.Total, note), Categories: []appapi.ExpenseComparedRow{}}
 	for _, compared := range found.Categories {
 		name := s.opts.Phrases.Say(language, brain.PhraseLedgerUncategorized, nil)
 		var category *appapi.ExpenseCategory

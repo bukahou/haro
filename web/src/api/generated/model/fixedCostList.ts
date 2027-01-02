@@ -20,11 +20,12 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.41.0
+ * OpenAPI spec version: 0.42.0
  */
 import type { FixedCost } from './fixedCost';
 import type { FixedCostHint } from './fixedCostHint';
 import type { FixedCostListRepeatsItem } from './fixedCostListRepeatsItem';
+import type { MoneyTotal } from './moneyTotal';
 
 export interface FixedCostList {
   fixed_costs: FixedCost[];
@@ -34,6 +35,16 @@ export interface FixedCostList {
      * @nullable
      */
   monthly_note: string | null;
+  /**
+     * `monthly_note` 里的那个合计，单独给（0.42.0）：标题写「一个月大约」、旁边用大字写它时用，没算进去的写在 `monthly_rest_note`。
+     * 是 null 时说不出来（一条在记的都没有、全是每次不一样的、全都没有汇率），别写成 0：会看成不用付钱
+     */
+  monthly_total: MoneyTotal | null;
+  /**
+     * `monthly_total` 里没有的，写好的（0.42.0）：「另有 2 项每次不一样」；没有合计时是「2 项每次不一样」。没有汇率、没算进来的币种也写在这里，另起一行。没有要写的为 null
+     * @nullable
+     */
+  monthly_rest_note: string | null;
   /** 新建、改的时候能选的多久一次（写进 `rrule`），名字都写好了；现在的不在里面的（对 haro 说的）照 `repeat_label` 显示 */
   repeats: FixedCostListRepeatsItem[];
 }

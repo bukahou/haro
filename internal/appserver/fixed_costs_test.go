@@ -2,6 +2,7 @@ package appserver
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,26 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 	if added := page["changes"].([]any)[0].(map[string]any); added["title"] != "加了固定支出" || added["item"].(map[string]any)["fixed_cost_id"] != id {
 		t.Errorf("加的那条的改动记录：%v", added)
 	}
+	// 卡片上的下一次和那一条的一样：今天的已经记过了，不是今天
+	cards := func() (items []any, next any) {
+		t.Helper()
+		_, page := f.owner(t, "GET", "/api/v1/changes?kind=fixed_cost", "")
+		for _, change := range page["changes"].([]any) {
+			item, before := change.(map[string]any)["item"].(map[string]any), change.(map[string]any)["before"]
+			if before != nil {
+				before = before.(map[string]any)["fixed_cost_next"]
+			}
+			items = append(items, item["fixed_cost_next"], before)
+		}
+		_, one := f.owner(t, "GET", path+"/"+id, "")
+		return items, one["next"]
+	}
+	if got, next := cards(); next == nil || next == localDay(0) || got[0] != next || got[1] != nil {
+		t.Errorf("卡片上的下一次：%v，那一条的：%v", got, next)
+	}
+	if card, ok := recorded["item"].(map[string]any)["fixed_cost_next"]; !ok || card != nil {
+		t.Errorf("账的卡片上没有下一次：%v", recorded["item"])
+	}
 	if _, page := f.owner(t, "GET", "/api/v1/changes", ""); len(page["changes"].([]any)) != 1 { // 没写明认得的客户端看不到固定支出的，只有那笔账
 		t.Errorf("没写 kind=fixed_cost：%v", page)
 	}
@@ -83,6 +104,9 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 	if status, body := f.owner(t, "PATCH", path+"/"+id, `{"paused":true}`); status != 200 || body["state"] != "paused" || body["next"] != nil || body["next_label"] != nil || body["can_resume"] != true {
 		t.Errorf("停：%d %v", status, body)
 	}
+	if got, _ := cards(); got[0] != nil || got[1] == nil {
+		t.Errorf("停了的没有下一次，停之前的有：%v", got)
+	}
 	if status, body := f.owner(t, "PATCH", path+"/"+id, `{"paused":false}`); status != 200 || body["state"] != "active" || body["next"] == localDay(0) {
 		t.Errorf("重开：%d %v", status, body)
 	}
@@ -98,6 +122,19 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 			t.Errorf("别人的 %s：%d", try[0], status)
 		}
 	}
+	// 每一种多久一次，拿建议的第一天原样去新建都建得成
+	_, options := f.call(t, "GET", path, f.guest, "")
+	for i, repeat := range options["repeats"].([]any) {
+		repeat := repeat.(map[string]any)
+		body := fmt.Sprintf(`{"name":"第 %d 样","rrule":%q,"start":%q}`, i, repeat["rrule"], repeat["suggested_start"])
+		status, added := f.call(t, "POST", path, f.guest, body)
+		if status != 201 || added["next"] != repeat["suggested_start"] || fmt.Sprint(repeat["suggested_start"]) < localDay(0) {
+			t.Errorf("%v：%d %v", repeat, status, added)
+		}
+		if status, _ := f.call(t, "DELETE", path+"/"+fmt.Sprint(added["fixed_cost_id"]), f.guest, ""); status != 204 {
+			t.Errorf("删掉试的那条：%d", status)
+		}
+	}
 	if _, theirs := f.call(t, "GET", path, f.guest, ""); len(theirs["fixed_costs"].([]any)) != 0 || len(theirs["repeats"].([]any)) == 0 {
 		t.Errorf("别人的清单：%v", theirs)
 	}
@@ -106,6 +143,9 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 	}
 	if status, _ := f.owner(t, "GET", path+"/"+id, ""); status != 404 {
 		t.Errorf("删了还看得到：%d", status)
+	}
+	if got, _ := cards(); slices.ContainsFunc(got, func(next any) bool { return next != nil }) {
+		t.Errorf("删了的哪张卡片上都没有下一次：%v", got)
 	}
 	_, page = f.owner(t, "GET", "/api/v1/changes?kind=fixed_cost", "")
 	if status, _ := f.owner(t, "POST", "/api/v1/changes/"+page["changes"].([]any)[0].(map[string]any)["change_id"].(string)+"/undo", ""); status != 200 {
@@ -383,7 +423,7 @@ func TestBudgetAndComparisonOverHTTP(t *testing.T) {
 	}
 	comparison, _ := this["comparison"].(map[string]any)
 	if comparison == nil || comparison["months"] != float64(3) || comparison["through"] != now.Format(time.DateOnly) || comparison["total"].(map[string]any)["usual"].(map[string]any)["amount"] != "30000" ||
-		!strings.Contains(fmt.Sprint(comparison["note"]), "一般是 30,000 日元") {
+		!strings.Contains(fmt.Sprint(comparison["note"]), "一般是 30,000 日元") || comparison["short_note"] != "比平时这时候多 60,000 日元" {
 		t.Errorf("和前三个月比：%v", this["comparison"])
 	}
 	if rows := comparison["categories"].([]any); len(rows) != 1 || rows[0].(map[string]any)["category"].(map[string]any)["key"] != "dining" ||
@@ -394,6 +434,13 @@ func TestBudgetAndComparisonOverHTTP(t *testing.T) {
 	if before["budget"] != nil || before["comparison"] == nil || before["comparison"].(map[string]any)["through"] != first.AddDate(0, 0, -1).Format(time.DateOnly) {
 		t.Errorf("以前的月：没有总额，比到月底：%v %v", before["budget"], before["comparison"])
 	}
+	if short := before["comparison"].(map[string]any)["short_note"]; short != "和平时差不多" {
+		t.Errorf("上个月和平时一样：%v", short)
+	}
+	spend(first.AddDate(0, 0, -1), "12000")
+	if short := month(first.AddDate(0, 0, -1))["comparison"].(map[string]any)["short_note"]; short != "比平时多 12,000 日元" {
+		t.Errorf("过完的月份不说「这时候」：%v", short)
+	}
 	if status, body := f.owner(t, "PATCH", path, `{"clear_monthly_total":true}`); status != 200 || body["monthly_total"] != nil {
 		t.Errorf("去掉：%d %v", status, body)
 	}
@@ -403,6 +450,54 @@ func TestBudgetAndComparisonOverHTTP(t *testing.T) {
 	if status, body := f.call(t, "GET", path, f.guest, ""); status != 200 || body["monthly_total"] != nil {
 		t.Errorf("别人的：%d %v", status, body)
 	}
+}
+
+// 一个月一共多少单独给：和 monthly_note 是同一个数，没算进去的写在旁边那句里；说不出来的是 null，不是 0。
+func TestMonthlyTotalOfFixedCosts(t *testing.T) {
+	f, _ := newExpensesFixture(t, func(options *Options) {
+		service := options.Expenses.(*expenses.Service)
+		options.FixedCosts, options.Rates = service, yenPer{"JPY": 1, "USD": 150}
+	})
+	key := f.adminKey.AccessToken
+	const path = "/api/v1/fixed-costs"
+	add := func(name, currency, amount string) string {
+		t.Helper()
+		body := fmt.Sprintf(`{"name":%q,"rrule":"FREQ=MONTHLY;BYMONTHDAY=1","start":"2099-01-01","currency":%q}`, name, currency)
+		if amount != "" {
+			body = fmt.Sprintf(`{"name":%q,"rrule":"FREQ=MONTHLY;BYMONTHDAY=1","start":"2099-01-01","amount":{"amount":%q,"currency":%q}}`, name, amount, currency)
+		}
+		status, added := f.call(t, "POST", path, key, body)
+		if status != 201 {
+			t.Fatalf("%s：%d %v", name, status, added)
+		}
+		return path + "/" + fmt.Sprint(added["fixed_cost_id"])
+	}
+	expect := func(what, total, byCurrency, note, rest string) {
+		t.Helper()
+		_, list := f.call(t, "GET", path, key, "", "Accept-Language", "zh")
+		got := [4]string{"null", "null", fmt.Sprint(list["monthly_note"]), fmt.Sprint(list["monthly_rest_note"])}
+		if monthly, ok := list["monthly_total"].(map[string]any); ok {
+			got[0], got[1] = mustJSON(monthly["total"]), mustJSON(monthly["by_currency"])
+		}
+		if want := [4]string{total, byCurrency, note, rest}; got != want {
+			t.Errorf("%s：\n%q\n应是\n%q", what, got, want)
+		}
+	}
+	expect("一条都没有", "null", "null", "<nil>", "<nil>")
+	power := add("电费", "JPY", "")
+	expect("全是每次不一样的", "null", "null", "有 1 项，每次不一样，到日子才知道多少", "1 项每次不一样")
+	cloud := add("云", "EUR", "20")
+	expect("算得出的全没有汇率", "null", "null", "一个月大约 0 日元，另有 1 项每次不一样\nEUR 没有汇率，没算进来。", "1 项每次不一样\nEUR 没有汇率，没算进来。")
+	add("房租", "JPY", "80000")
+	add("会员", "USD", "10")
+	expect("都有", `{"amount":"81500","currency":"JPY"}`, `[{"amount":"20.00","currency":"EUR"},{"amount":"80000","currency":"JPY"},{"amount":"10.00","currency":"USD"}]`,
+		"一个月大约 81,500 日元，另有 1 项每次不一样\nEUR 没有汇率，没算进来。", "另有 1 项每次不一样\nEUR 没有汇率，没算进来。")
+	for _, gone := range []string{power, cloud} {
+		if status, _ := f.call(t, "PATCH", gone, key, `{"paused":true}`); status != 200 {
+			t.Fatalf("停：%d", status)
+		}
+	}
+	expect("停了的不算", `{"amount":"81500","currency":"JPY"}`, `[{"amount":"80000","currency":"JPY"},{"amount":"10.00","currency":"USD"}]`, "一个月大约 81,500 日元", "<nil>")
 }
 
 // 没有记账的：501；库打不开的：503。

@@ -96,6 +96,7 @@ func openHouse(t *testing.T, path string, box *inbox) *house {
 		t.Fatal(err)
 	}
 	h := &house{t: t, inbox: box, now: time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC), revoked: map[string]bool{}}
+	phrases.Now = func() time.Time { return h.now }
 	h.service = NewService(Options{Store: store, Reach: box, Sources: h, Owner: owner, Phrases: phrases, Now: func() time.Time { return h.now },
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Tool: "list_service_alerts"})
 	t.Cleanup(func() { _ = h.service.Close() })

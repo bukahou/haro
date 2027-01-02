@@ -12,11 +12,14 @@ import (
 
 // MonthlyFixed 是在记的固定支出一个月合计大约多少：每年、每周这些的摊到每个月，外币换成要的币种。
 type MonthlyFixed struct {
-	Total   money.Amount
-	Counted int      // 算进来的有几条
-	Varying int      // 每次不一样、不知道多少的有几条
-	Missing []string // 没有汇率、没算进来的币种
+	Sum     money.Sum   // 换算前按币种分开的
+	Total   money.Total // Missing 是没有汇率、没算进来的币种
+	Counted int         // 知道多少的有几条
+	Varying int         // 每次不一样、不知道多少的有几条
 }
+
+// Known 是合计说不说得出来：一条知道多少的都没有、或者全都没有汇率的，合计是 0，不是一个月不用付钱。
+func (m MonthlyFixed) Known() bool { return m.Counted > 0 && len(m.Total.Missing) < len(m.Sum) }
 
 // monthsSampled：数这么多个月里一共几次，再摊到每个月。定值：十二年，每两年、每三年一次的也除得尽，每月 31 号的只算有 31 号的月份
 const monthsSampled = 144
@@ -27,7 +30,7 @@ func (s *Service) MonthlyFixed(ctx context.Context, person, currency string, con
 	if err != nil {
 		return MonthlyFixed{}, err
 	}
-	out, sum := MonthlyFixed{}, money.Sum{}
+	out := MonthlyFixed{Sum: money.Sum{}}
 	for _, f := range list {
 		switch {
 		case f.Paused || f.Ended():
@@ -39,11 +42,10 @@ func (s *Service) MonthlyFixed(ctx context.Context, person, currency string, con
 				return MonthlyFixed{}, err
 			}
 			out.Counted++
-			sum.Add(money.Amount{Micros: int64(float64(f.Amount.Micros) * float64(times) / monthsSampled), Currency: f.Currency})
+			out.Sum.Add(money.Amount{Micros: int64(float64(f.Amount.Micros) * float64(times) / monthsSampled), Currency: f.Currency})
 		}
 	}
-	total, err := money.ConvertWhatCan(converter, sum, currency)
-	out.Total, out.Missing = total.Amount, total.Missing
+	out.Total, err = money.ConvertWhatCan(converter, out.Sum, currency)
 	return out, err
 }
 

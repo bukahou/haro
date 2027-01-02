@@ -566,6 +566,14 @@ func phrasesOf(t *testing.T) brain.Phrases {
 	return phrases
 }
 
+// phrasesAt 同 phrasesOf，现在几点由 now 说（是不是今年的日子照它算）。
+func phrasesAt(t *testing.T, now func() time.Time) brain.Phrases {
+	t.Helper()
+	phrases := phrasesOf(t)
+	phrases.Now = now
+	return phrases
+}
+
 func (f *changesFixture) confirmation(t *testing.T, id string) (brain.ConfirmationRecord, bool) {
 	t.Helper()
 	action, found, err := f.conversations.LoadConfirmation("主人", brain.VoiceThread, id)

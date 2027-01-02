@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	openapi_types "github.com/oapi-codegen/runtime/types"
+
 	"github.com/bukahou/haro/internal/appapi"
 	"github.com/bukahou/haro/internal/attachments"
 	"github.com/bukahou/haro/internal/brain"
@@ -45,6 +47,7 @@ type Expenses interface {
 	CategoryUsed(ctx context.Context, person, key, except string) (bool, error)
 	AddCategory(ctx context.Context, person, name string) (expenses.Category, error)
 	DeleteCategory(ctx context.Context, person, key string) error
+	SpentOn(expense expenses.Expense) time.Time
 	KeepDeleted() time.Duration
 	ParseMonth(text string) (time.Time, error)
 	MonthFilter(month time.Time) expenses.Filter
@@ -138,10 +141,11 @@ type categoryNamer struct {
 	phrases brain.Phrases
 	texts   *texts
 	custom  map[string]string
+	spentOn func(expenses.Expense) time.Time // 这笔账算在哪一天，和每天的合计同一个算法
 }
 
 func (s *Server) categoryNamer(ctx context.Context, person string) (categoryNamer, error) {
-	namer := categoryNamer{lang: languageFrom(ctx), phrases: s.opts.Phrases, texts: s.texts, custom: map[string]string{}}
+	namer := categoryNamer{lang: languageFrom(ctx), phrases: s.opts.Phrases, texts: s.texts, custom: map[string]string{}, spentOn: s.opts.Expenses.SpentOn}
 	categories, err := s.opts.Expenses.Categories(ctx, person)
 	if err != nil {
 		return namer, err
@@ -187,7 +191,7 @@ func (n categoryNamer) fixedCostNote(expense expenses.Expense) *string {
 }
 
 func (n categoryNamer) expense(expense expenses.Expense) appapi.Expense {
-	reply := appapi.Expense{ExpenseId: expense.ID, Merchant: expense.Merchant, SpentAt: expense.SpentAt, Total: moneyOf(expense.Total),
+	reply := appapi.Expense{ExpenseId: expense.ID, Merchant: expense.Merchant, SpentAt: expense.SpentAt, SpentOn: openapi_types.Date{Time: n.spentOn(expense)}, Total: moneyOf(expense.Total),
 		ItemsIncludeTax: expense.ItemsIncludeTax, PaymentMethod: optional(expense.PaymentMethod), Note: optional(expense.Note), Items: []appapi.ExpenseItem{},
 		HasImage: len(expense.Images) > 0, Images: nonNil(expense.Images), FixedCostId: optional(expense.FixedCostID), FixedCostNote: n.fixedCostNote(expense), CreatedAt: expense.CreatedAt, UpdatedAt: expense.UpdatedAt}
 	if expense.Subtotal != nil {
@@ -506,7 +510,7 @@ func (s *Server) SummarizeExpenses(ctx context.Context, request appapi.Summarize
 		return s.convertedTotal(ctx, sum, converted), converted.Amount.Micros, err
 	}
 	reply := appapi.ExpenseSummary{Month: summary.Month, Count: summary.Count,
-		Categories: []appapi.ExpenseGroup{}, Merchants: []appapi.ExpenseGroup{}}
+		Days: []appapi.ExpenseDay{}, Categories: []appapi.ExpenseGroup{}, Merchants: []appapi.ExpenseGroup{}}
 	var monthMicros int64
 	if reply.Total, monthMicros, err = total(summary.Sum); err != nil {
 		return s.expensesProblem(ctx, "换算账目", err), nil
@@ -516,6 +520,13 @@ func (s *Server) SummarizeExpenses(ctx context.Context, request appapi.Summarize
 	}
 	if reply.FixedCosts, _, err = total(summary.Fixed); err != nil {
 		return s.expensesProblem(ctx, "换算账目", err), nil
+	}
+	for _, day := range summary.Days {
+		sum, _, err := total(day.Sum)
+		if err != nil {
+			return s.expensesProblem(ctx, "换算账目", err), nil
+		}
+		reply.Days = append(reply.Days, appapi.ExpenseDay{Date: openapi_types.Date{Time: day.Day}, Total: sum})
 	}
 	if s.opts.FixedCosts != nil {
 		if reply.Comparison, err = s.comparison(ctx, person, currency, summary, namer); err != nil {

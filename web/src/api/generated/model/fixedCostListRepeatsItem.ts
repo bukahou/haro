@@ -20,10 +20,15 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.41.0
+ * OpenAPI spec version: 0.42.0
  */
 
 export type FixedCostListRepeatsItem = {
   rrule: string;
   label: string;
+  /**
+     * 选了这一种时，第一天先填哪天（0.42.0）：今天或以后第一个落在规则里的日子（「每月最后一天」的是这个月月底，别的是今天）；从那天起会因为有的月份没有那一天而跳过的（29–31 号的「每月」、2 月 29 日的「每年」），是下个月 1 号。
+     * 原样写进 createFixedCost 的 `start`，不会因为「第一次的日子不是规则里的一次」被退回
+     */
+  suggested_start: string;
 };

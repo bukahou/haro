@@ -317,20 +317,23 @@ func (w *changeWriter) items(ctx context.Context, change changes.Change) (item, 
 		}
 		return item, w.item(changeview.WatchItem(was)), nil
 	case changes.KindFixedCost:
-		fixed, err := expenses.FixedInChange(change, main, now)
-		if err != nil {
+		show := func(state []byte) (*appapi.ChangeItem, error) {
+			fixed, err := expenses.FixedInChange(change, main, state)
+			if err != nil {
+				return nil, err
+			}
+			next, err := w.server.opts.FixedCosts.NextInChange(ctx, fixed)
+			shown := w.item(changeview.FixedCostItem(fixed))
+			shown.FixedCostNext = dateOrNil(next)
+			return shown, err
+		}
+		if item, err = show(now); err != nil {
 			return nil, nil, err
 		}
-		item = w.item(changeview.FixedCostItem(fixed))
-		item.FixedCostId = &fixed.ID
-		if !updated {
-			return item, nil, nil
+		if item.FixedCostId = &main.ID; updated {
+			before, err = show(main.Before)
 		}
-		was, err := expenses.FixedInChange(change, main, main.Before)
-		if err != nil {
-			return nil, nil, err
-		}
-		return item, w.item(changeview.FixedCostItem(was)), nil
+		return item, before, err
 	case changes.KindMemory:
 		show := func(state []byte) (*appapi.ChangeItem, error) {
 			note, err := notes.NoteInChange(change, main, state)

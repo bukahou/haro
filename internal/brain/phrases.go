@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bukahou/haro/internal/money"
 )
@@ -250,6 +251,11 @@ const (
 	PhraseLedgerCompared      = "ledger_compared"
 	PhraseLedgerComparedTotal = "ledger_compared_total"
 	PhraseLedgerMissing       = "ledger_missing"
+	PhraseLedgerAboutUsual    = "ledger_about_usual"
+	PhraseLedgerLessByNow     = "ledger_less_by_now"          // {difference}：这个月的，比平时到这一天
+	PhraseLedgerMoreByNow     = "ledger_more_by_now"          // {difference}
+	PhraseLedgerLessUsual     = "ledger_less_than_usual"      // {difference}：过完的月份，比平时一整个月
+	PhraseLedgerMoreUsual     = "ledger_more_than_usual"      // {difference}
 	PhraseLedgerBiggestFew    = "ledger_biggest_few"          // {items}
 	PhraseLedgerItemOn        = "ledger_item_on"              // {day} {amount}：不写店名的
 	PhraseLedgerUnrecorded    = "ledger_unrecorded"           // {items}
@@ -258,6 +264,8 @@ const (
 	PhraseLedgerMonthly       = "ledger_monthly"              // {total}
 	PhraseLedgerMonthlyVaries = "ledger_monthly_varying"      // {total} {count}
 	PhraseLedgerOnlyVarying   = "ledger_monthly_only_varying" // {count}
+	PhraseLedgerMonthlyRest   = "ledger_monthly_rest"         // {count}：合计旁边写的
+	PhraseLedgerMonthlyVary   = "ledger_monthly_vary"         // {count}：没有合计时
 	PhraseLedgerBudgetNear    = "ledger_budget_near"
 	PhraseLedgerBudgetUsed    = "ledger_budget_used"
 	PhraseLedgerBudgetNote    = "ledger_budget_note"
@@ -313,14 +321,14 @@ var phraseKeys = []string{PhraseOverMonthlyBudget, PhraseOverResearchDaily, Phra
 	PhraseItemScopeAll, PhraseItemService, PhraseItemServiceTool, PhraseItemArgument, PhraseItemCut, PhraseItemComma, PhraseItemSeparator,
 	PhraseItemBecomes, PhraseItemCleared, PhraseItemCount, PhraseItemEdited, PhraseListComma, PhraseRepeatNever, PhraseRepeatWeeklyOn, PhraseRepeatCount, PhraseRepeatUntil,
 	PhraseRepeatMonthDays, PhraseRepeatMonthDay, PhraseRepeatMonthLast, PhraseLedgerBiggestFew, PhraseLedgerItemOn, PhraseLedgerUnrecorded, PhraseLedgerMissedDays, PhraseLedgerMissedMore,
-	PhraseLedgerMonthly, PhraseLedgerMonthlyVaries, PhraseLedgerOnlyVarying, PhraseFixedNextSaid,
+	PhraseLedgerMonthly, PhraseLedgerMonthlyVaries, PhraseLedgerOnlyVarying, PhraseLedgerMonthlyRest, PhraseLedgerMonthlyVary, PhraseFixedNextSaid,
 	PhraseNoAlert, PhraseAlertAtStart, PhraseAlertBefore, PhraseAlertSameDay, PhraseAlertDayBefore, PhraseAlertDaysBefore,
 	PhraseImportant, PhraseNotImportant, PhraseReachRoute + "speak", PhraseReachRoute + "chime", PhraseReachRoute + "app", PhraseQuietNone, PhraseBriefingOff,
 	PhraseBriefingHeading, PhraseBriefingRow, PhraseBriefingSeparator, PhraseBriefingMore, PhraseBriefingAloud, PhraseBriefingAloudRow, PhraseBriefingAllDay,
 	PhraseBriefingAt, PhraseBriefingUntil, PhraseBriefingDueToday, PhraseBriefingDueTodayBy, PhraseBriefingOverdue, PhraseBriefingDueTomorrow, PhraseBriefingOutside,
 	PhraseBriefingUmbrella, PhraseBriefingUmbrellaAmount, PhraseBriefingDegrees, PhraseBriefingHighLow, PhraseBriefingHigh, PhraseBriefingLow, PhraseBriefingWeatherUnknown,
 	PhraseWatchNoneMet, PhraseWatchFact, PhraseWatchDay, PhraseWatchHome, PhraseWatchAny, PhraseWatchAll, PhraseWatchWeather, PhraseWatchTellNow, PhraseWatchTellDaily,
-	PhraseLedgerUncategorized, PhraseLedgerOver, PhraseLedgerOverTotal, PhraseLedgerCompared, PhraseLedgerComparedTotal, PhraseLedgerMissing, PhraseLedgerBudgetNear, PhraseLedgerBudgetUsed, PhraseLedgerBudgetNote, PhraseLedgerBudgetOver, PhraseLedgerMonth, PhraseLedgerStatement, PhraseLedgerMore, PhraseLedgerLess, PhraseLedgerSame,
+	PhraseLedgerUncategorized, PhraseLedgerOver, PhraseLedgerOverTotal, PhraseLedgerCompared, PhraseLedgerComparedTotal, PhraseLedgerMissing, PhraseLedgerAboutUsual, PhraseLedgerLessByNow, PhraseLedgerMoreByNow, PhraseLedgerLessUsual, PhraseLedgerMoreUsual, PhraseLedgerBudgetNear, PhraseLedgerBudgetUsed, PhraseLedgerBudgetNote, PhraseLedgerBudgetOver, PhraseLedgerMonth, PhraseLedgerStatement, PhraseLedgerMore, PhraseLedgerLess, PhraseLedgerSame,
 	PhraseLedgerItem, PhraseLedgerTop, PhraseLedgerBiggest, PhraseLedgerFixed, PhraseLedgerReady, PhraseLedgerReceipts, PhraseLedgerHabit, PhraseLedgerHabitUnnamed, PhraseLedgerHabits, PhraseLedgerHabitsUnnamed, PhraseLedgerHabitDays, PhraseFixedVaries, PhraseFixedNextRecords, PhraseFixedNextAsks, PhraseFixedAsking, PhraseFixedTwoMonths, PhraseFixedThreeMonths, PhraseFixedHalfYear, PhraseFixedTwoWeeks, PhraseFixedMonthEnd,
 	PhraseFixedOn, PhraseFixedNone, PhraseWatchOnce, PhraseWatchOngoing, PhraseWatchOn, PhraseWatchOff, PhraseWatchEveryHour, PhraseWatchEveryHours, PhraseWatchEveryDay, PhraseWatchStopped + "expired", PhraseWatchStopped + "unreadable",
 	PhraseWatchStopped + "blocked", PhraseWatchToldPassed, PhraseWatchToldDone, PhraseWatchToldNews, PhraseWatchToldMail, PhraseWatchTopic, PhraseWatchMail, PhraseWatchMailFrom, PhraseWatchMailSubject, PhraseWatchMailWords,
@@ -376,6 +384,15 @@ type Phrases struct {
 	// Money 是每种语言里金额怎么念：币种代码 → 写法（{amount} 换成数值）；"*" 是没列出的币种（{currency} 换成代码）。
 	// 话里写 {名字:money} 的地方按它念，币种取 values 里的 PhraseCurrency。
 	Money map[string]map[string]string `json:"money"`
+	// Now 是现在几点，用来判断一个日子是不是今年的（不是今年的写上年份）；nil = time.Now（测试用）。
+	Now func() time.Time `json:"-"`
+}
+
+func (p Phrases) now() time.Time {
+	if p.Now == nil {
+		return time.Now()
+	}
+	return p.Now()
 }
 
 // PhraseCurrency 是 values 里放币种代码（ISO 4217）的名字：话里 {名字:money} 的金额都按这个币种念。

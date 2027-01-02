@@ -30,6 +30,7 @@ const (
 	overLasting    = 5   // 连着几天都这样才说：刚好赶上一次大采购的，过几天就回到平常
 	biggestListed  = 3   // 说清是哪几笔时最多列几笔
 	fullFromDay    = 3   // 第一笔账在几号以前（含）的那个月算完整的月
+	aboutSame      = 10  // 相差不到平时的百分之几（含）算「差不多」
 	recordedShare  = 0.5 // 那一整个月记过账的天数，至少是这个月到现在的几成才算（固定支出自己记的不算）：再少的多半是没怎么记，拿来比什么都是花多了
 )
 
@@ -49,13 +50,40 @@ type Compared struct {
 	Biggest  []Expense    // 这个月花得最多的几笔（biggestListed 笔以内），多的在前；固定支出不在里面
 }
 
+// Leaning 是比平时多、少，还是差不多。
+type Leaning int
+
+const (
+	AboutUsual Leaning = iota // 相差不到平时的 aboutSame%（含）
+	LessThanUsual
+	MoreThanUsual
+)
+
+// Leaning 是比平时多还是少，差多少（不是负数），按显示出来的两个数算。平时是 0 的，花了的都算多出来的。
+func (c Compared) Leaning() (Leaning, money.Amount) {
+	leaning, usual := MoreThanUsual, c.Usual.AsShown().Micros
+	apart := c.Spent.AsShown().Micros - usual
+	if apart < 0 {
+		leaning, apart = LessThanUsual, -apart
+	}
+	if usual < 0 { // 退款比花的多
+		usual = -usual
+	}
+	if apart*100 <= usual*aboutSame {
+		leaning = AboutUsual
+	}
+	return leaning, money.Amount{Micros: apart, Currency: c.Spent.Currency}
+}
+
 // Comparison 是这个月和前几个月同期比。
 type Comparison struct {
 	Months     int
 	Through    time.Time // 比到哪一天（含，00:00 UTC）
+	Ended      bool      // 看的是已经过完的月份：比的是整个月，不是到现在为止
 	Total      Compared
 	Categories []Compared // 多出来最多的在前
 	Missing    []string   // 换算不了、没算进来的币种
+	OneSided   bool       // 这个月或者平时写着 0，是因为那些账换算不了：不能说多了少了
 }
 
 // dated 是换成默认货币的一笔。
@@ -78,12 +106,13 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 		return nil, err
 	}
 	rates := map[string]float64{}
-	out := Comparison{Through: through}
+	out := Comparison{Through: through, Ended: !s.today().Before(first.AddDate(0, 1, 0))}
 	var all []dated
+	uncounted := map[int]bool{}        // 哪几个月到那一号为止有换算不了的
 	recorded := map[int]map[int]bool{} // 哪几个月的哪几天记过账：一天没有、没怎么记的，不当成花得少
 	for i := range list {
 		expense := &list[i]
-		day := dayOf(expense.SpentAt.In(s.location))
+		day := s.SpentOn(*expense)
 		month := (first.Year()-day.Year())*12 + int(first.Month()) - int(day.Month())
 		if expense.FixedCostID != "" {
 			continue
@@ -101,6 +130,8 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 		}
 		if rate > 0 {
 			all = append(all, dated{month, day.Day(), expense.Category, int64(float64(expense.Total.Micros) * rate), expense})
+		} else if day.Day() <= through.Day() {
+			uncounted[month] = true
 		}
 	}
 	var months []int
@@ -134,6 +165,8 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 		return row
 	}
 	out.Total = compare(nil, total)
+	out.OneSided = out.Total.Spent.Micros == 0 && uncounted[0] ||
+		out.Total.Usual.Micros == 0 && slices.ContainsFunc(months, func(month int) bool { return uncounted[month] })
 	seen := map[string]bool{}
 	for _, one := range all {
 		if !seen[one.category] {

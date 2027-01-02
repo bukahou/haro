@@ -333,6 +333,9 @@ func TestSummaryLeavesOutDeleted(t *testing.T) {
 	if summary.Count != 1 || len(summary.Merchants) != 1 || summary.Merchants[0].Key != "在用的店" || summary.Categories[0].Count != 1 {
 		t.Errorf("这个月：%+v", summary)
 	}
+	if len(summary.Days) != 1 || summary.Days[0].Sum["JPY"] != summary.Sum["JPY"] {
+		t.Errorf("每天的也不算删了的：%+v", summary.Days)
+	}
 	next := must[Summary](t)(l.Summarize(t.Context(), "主人", november.AddDate(0, 1, 0), "JPY", converter))
 	if got := next.Previous["JPY"]; got != summary.Sum["JPY"] {
 		t.Errorf("上个月的合计：%v，应为 %v", got, summary.Sum["JPY"])

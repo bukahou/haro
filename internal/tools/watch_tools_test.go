@@ -88,6 +88,7 @@ func TestWatchTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	phrases.Now = func() time.Time { return now }
 	service := watches.NewService(store, watches.Options{Reader: page, Judge: firstLine{}, Home: weather.FixedHome{Place: weather.Place{Name: "家"}}, Forecaster: calmSky{now}, Reach: noReach{},
 		Phrases: phrases, Location: jstZone, Now: func() time.Time { return now }, Logger: quietLogger})
 	places := towns{"大阪市": {{Name: "大阪市", Region: "大阪府", Country: "日本"}}, "府中": {{Name: "府中市", Region: "东京都"}, {Name: "府中市", Region: "广岛县"}}}

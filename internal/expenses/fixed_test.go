@@ -147,6 +147,10 @@ func TestFixedCostIsRecordedOnTheDay(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.expect("房租", "12-27 80000", "01-27 80000")
+	if summary, err := l.Summarize(t.Context(), "主人", date(2026, 12, 15), "JPY", perDollar{}); err != nil || len(summary.Days) != 1 || !summary.Days[0].Day.Equal(date(2026, 12, 27)) ||
+		summary.Days[0].Sum.Amount("JPY").Decimal() != "80000" {
+		t.Errorf("固定支出也算在那天里：%+v %v", summary.Days, err)
+	}
 }
 
 // 日子怎么算：停机跨过几个月的照日子补；31 号的跳过没有 31 号的月份，月底的每月都有；跨年、闰年；从今天起记，以前的不补；到头了就不再记。
@@ -358,10 +362,10 @@ func TestMonthlyFixed(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := l.MonthlyFixed(t.Context(), "主人", "JPY", money.SameCurrencyOnly{})
-	if err != nil || got.Counted != 6 || got.Varying != 1 || !slices.Equal(got.Missing, []string{"USD"}) {
+	if err != nil || got.Counted != 6 || got.Varying != 1 || !slices.Equal(got.Total.Missing, []string{"USD"}) {
 		t.Fatalf("合计：%+v %v", got, err)
 	}
-	if yen := got.Total.Value(); yen < 80000+1000+3000+700+4340 || yen > 80000+1000+3000+700+4355 { // 每周的一个月 4.35 次上下
+	if yen := got.Total.Amount.Value(); yen < 80000+1000+3000+700+4340 || yen > 80000+1000+3000+700+4355 { // 每周的一个月 4.35 次上下
 		t.Errorf("合计 %v 日元", yen)
 	}
 }

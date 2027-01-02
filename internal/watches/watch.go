@@ -231,7 +231,7 @@ type Progress struct {
 	Stopped    Stopped
 	StoppedAt  time.Time
 	StopUnsaid bool      // 停了，还没告诉他
-	LetGo      bool      // 到期了，主人说不盯了：不再问（见 Service.AskToGoOn）
+	LetGo      bool      // 到期了，主人说不盯了：不再问（见 Service.CanLetGo）
 	HeldUntil  time.Time // 今天的钱用完了：到这时接着看
 	NextCheck  time.Time // 下一次什么时候看；停了的是零值
 	Failures   int       // 连着几次读不到

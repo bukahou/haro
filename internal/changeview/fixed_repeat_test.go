@@ -2,6 +2,7 @@ package changeview
 
 import (
 	"testing"
+	"time"
 
 	"github.com/bukahou/haro/internal/brain"
 )
@@ -12,6 +13,7 @@ func TestFixedRepeatNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	phrases.Now = func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
 	for rule, want := range map[string]string{
 		"FREQ=MONTHLY": "每月", "FREQ=MONTHLY;BYMONTHDAY=-1": "每月最后一天", "FREQ=MONTHLY;INTERVAL=2": "每两个月", "FREQ=MONTHLY;INTERVAL=4": "每 4 个月", "FREQ=YEARLY;INTERVAL=2": "每 2 年",
 		"FREQ=MONTHLY;BYMONTHDAY=15,25": "每月 15 号、25 号", "FREQ=MONTHLY;BYMONTHDAY=-1,15": "每月 15 号、最后一天", "FREQ=WEEKLY;INTERVAL=2;COUNT=5": "每两周，共 5 次", "FREQ=DAILY;INTERVAL=10": "每 10 天",

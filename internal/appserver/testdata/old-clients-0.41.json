@@ -1,0 +1,2420 @@
+{
+ "changes?kind=fixed_cost\u0026kind=expense": {
+  "changes": [
+   {
+    "action": "deleted",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "5.00 元",
+     "fixed_cost_id": "\u003c编号\u003e",
+     "label": "会员"
+    },
+    "kind": "fixed_cost",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "删了固定支出",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "updated",
+    "at": "\u003c时刻\u003e",
+    "before": {
+     "alerts": null,
+     "detail": "20.00 美元",
+     "label": "健身房"
+    },
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [
+     {
+      "after": "停了",
+      "before": "在记",
+      "label": "记不记"
+     }
+    ],
+    "item": {
+     "alerts": null,
+     "detail": "20.00 美元",
+     "fixed_cost_id": "\u003c编号\u003e",
+     "label": "健身房"
+    },
+    "kind": "fixed_cost",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "改了固定支出",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "updated",
+    "at": "\u003c时刻\u003e",
+    "before": {
+     "alerts": null,
+     "detail": "80,000 日元",
+     "label": "房租"
+    },
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [
+     {
+      "after": "85,000 日元",
+      "before": "80,000 日元",
+      "label": "每次多少"
+     }
+    ],
+    "item": {
+     "alerts": null,
+     "detail": "85,000 日元",
+     "fixed_cost_id": "\u003c编号\u003e",
+     "label": "房租"
+    },
+    "kind": "fixed_cost",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "改了固定支出",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": null,
+     "fixed_cost_id": "\u003c编号\u003e",
+     "label": "电费"
+    },
+    "kind": "fixed_cost",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "加了固定支出",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "5.00 元",
+     "fixed_cost_id": "\u003c编号\u003e",
+     "label": "会员"
+    },
+    "kind": "fixed_cost",
+    "scope": null,
+    "state": "deleted",
+    "state_note": "后来删掉了",
+    "title": "加了固定支出",
+    "unavailable": false,
+    "undo": {
+     "available": false,
+     "reason": "之后又动过，撤不了",
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "20.00 美元",
+     "fixed_cost_id": "\u003c编号\u003e",
+     "label": "健身房"
+    },
+    "kind": "fixed_cost",
+    "scope": null,
+    "state": "changed",
+    "state_note": "之后又改过",
+    "title": "加了固定支出",
+    "unavailable": false,
+    "undo": {
+     "available": false,
+     "reason": "之后又动过，撤不了",
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "85,000 日元",
+     "fixed_cost_id": "\u003c编号\u003e",
+     "label": "房租"
+    },
+    "kind": "fixed_cost",
+    "scope": null,
+    "state": "changed",
+    "state_note": "之后又改过",
+    "title": "加了固定支出",
+    "unavailable": false,
+    "undo": {
+     "available": false,
+     "reason": "之后又动过，撤不了",
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年11月20日 14:00，30.00 元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "daily",
+       "name": "日用品"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "30.00",
+         "currency": "CNY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "30.00",
+       "currency": "CNY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年11月17日 14:00，10.00 美元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "shopping",
+       "name": "购物"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "10.00",
+         "currency": "USD"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "10.00",
+       "currency": "USD"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年11月17日 12:00，1,500 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "1500",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "1500",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年11月9日 12:00，1,500 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "1500",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "1500",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年11月1日 12:00，1,500 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "1500",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "1500",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年10月17日 12:00，1,100 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "1100",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "1100",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年10月9日 12:00，1,100 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "1100",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "1100",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年10月1日 12:00，1,100 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "1100",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "1100",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年9月17日 12:00，1,000 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "1000",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "1000",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年9月9日 12:00，1,000 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "1000",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "1000",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年9月1日 12:00，1,000 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "1000",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "1000",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年8月17日 12:00，900 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "900",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "900",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": "2026年8月9日 12:00，900 日元",
+     "expense": {
+      "category": {
+       "builtin": true,
+       "key": "dining",
+       "name": "餐饮"
+      },
+      "created_at": "\u003c时刻\u003e",
+      "expense_id": "\u003c编号\u003e",
+      "fixed_cost_id": null,
+      "fixed_cost_note": null,
+      "has_image": false,
+      "images": [],
+      "items": [
+       {
+        "amount": {
+         "amount": "900",
+         "currency": "JPY"
+        },
+        "discount_of": null,
+        "name": "一样",
+        "plain_name": null,
+        "quantity": null,
+        "tax_rate": null,
+        "unit_price": null
+       }
+      ],
+      "items_include_tax": null,
+      "merchant": "店",
+      "note": null,
+      "payment_method": null,
+      "spent_at": "\u003c时刻\u003e",
+      "subtotal": null,
+      "tax": null,
+      "total": {
+       "amount": "900",
+       "currency": "JPY"
+      },
+      "updated_at": "\u003c时刻\u003e"
+     },
+     "label": "店"
+    },
+    "kind": "expense",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "记了一笔账",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   }
+  ],
+  "next_before": "\u003c编号\u003e",
+  "unavailable": []
+ },
+ "changes?kind=watch": {
+  "changes": [
+   {
+    "action": "updated",
+    "at": "\u003c时刻\u003e",
+    "before": {
+     "alerts": null,
+     "detail": null,
+     "label": "停了的"
+    },
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [
+     {
+      "after": "停了",
+      "before": "在盯",
+      "label": "盯不盯"
+     }
+    ],
+    "item": {
+     "alerts": null,
+     "detail": null,
+     "label": "停了的",
+     "watch_id": 3
+    },
+    "kind": "watch",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "改了盯着的",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": null,
+     "label": "停了的",
+     "watch_id": 3
+    },
+    "kind": "watch",
+    "scope": null,
+    "state": "changed",
+    "state_note": "之后又改过",
+    "title": "盯上了",
+    "unavailable": false,
+    "undo": {
+     "available": false,
+     "reason": "之后又动过，撤不了",
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": null,
+     "label": "到期的",
+     "watch_id": 2
+    },
+    "kind": "watch",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "盯上了",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   },
+   {
+    "action": "created",
+    "at": "\u003c时刻\u003e",
+    "before": null,
+    "change_id": "\u003c编号\u003e",
+    "conflicts": [],
+    "conflicts_note": null,
+    "fields": [],
+    "item": {
+     "alerts": null,
+     "detail": null,
+     "label": "在盯的",
+     "watch_id": 1
+    },
+    "kind": "watch",
+    "scope": null,
+    "state": "current",
+    "state_note": null,
+    "title": "盯上了",
+    "unavailable": false,
+    "undo": {
+     "available": true,
+     "reason": null,
+     "redo_available": false,
+     "until": null,
+     "until_note": null
+    }
+   }
+  ],
+  "next_before": null,
+  "unavailable": []
+ },
+ "expenses/\u003c编号\u003e": {
+  "category": {
+   "builtin": true,
+   "key": "dining",
+   "name": "餐饮"
+  },
+  "created_at": "\u003c时刻\u003e",
+  "expense_id": "\u003c编号\u003e",
+  "fixed_cost_id": null,
+  "fixed_cost_note": null,
+  "has_image": false,
+  "images": [],
+  "items": [
+   {
+    "amount": {
+     "amount": "900",
+     "currency": "JPY"
+    },
+    "discount_of": null,
+    "name": "一样",
+    "plain_name": null,
+    "quantity": null,
+    "tax_rate": null,
+    "unit_price": null
+   }
+  ],
+  "items_include_tax": null,
+  "merchant": "店",
+  "note": null,
+  "payment_method": null,
+  "spent_at": "\u003c时刻\u003e",
+  "subtotal": null,
+  "tax": null,
+  "total": {
+   "amount": "900",
+   "currency": "JPY"
+  },
+  "updated_at": "\u003c时刻\u003e"
+ },
+ "expenses/summary?month=2026-01": {
+  "budget": null,
+  "categories": [],
+  "comparison": null,
+  "count": 0,
+  "fixed_costs": {
+   "by_currency": [],
+   "conversion_note": null,
+   "rate_date": null,
+   "total": {
+    "amount": "0",
+    "currency": "JPY"
+   }
+  },
+  "merchants": [],
+  "month": "2026-01",
+  "other_categories": null,
+  "previous": {
+   "by_currency": [],
+   "conversion_note": null,
+   "rate_date": null,
+   "total": {
+    "amount": "0",
+    "currency": "JPY"
+   }
+  },
+  "total": {
+   "by_currency": [],
+   "conversion_note": null,
+   "rate_date": null,
+   "total": {
+    "amount": "0",
+    "currency": "JPY"
+   }
+  }
+ },
+ "expenses/summary?month=2026-11": {
+  "budget": null,
+  "categories": [
+   {
+    "count": 3,
+    "key": "dining",
+    "name": "餐饮",
+    "share": 0.75,
+    "total": {
+     "by_currency": [
+      {
+       "amount": "4500",
+       "currency": "JPY"
+      }
+     ],
+     "conversion_note": null,
+     "rate_date": null,
+     "total": {
+      "amount": "4500",
+      "currency": "JPY"
+     }
+    }
+   },
+   {
+    "count": 1,
+    "key": "shopping",
+    "name": "购物",
+    "share": 0.25,
+    "total": {
+     "by_currency": [
+      {
+       "amount": "10.00",
+       "currency": "USD"
+      }
+     ],
+     "conversion_note": "含 USD 的花费，按 2026-11-20 的参考汇率换算成 JPY",
+     "rate_date": "2026-11-20",
+     "total": {
+      "amount": "1500",
+      "currency": "JPY"
+     }
+    }
+   },
+   {
+    "count": 1,
+    "key": "daily",
+    "name": "日用品",
+    "share": 0,
+    "total": {
+     "by_currency": [
+      {
+       "amount": "30.00",
+       "currency": "CNY"
+      }
+     ],
+     "conversion_note": "CNY 没有汇率，没算进合计",
+     "rate_date": null,
+     "total": {
+      "amount": "0",
+      "currency": "JPY"
+     }
+    }
+   }
+  ],
+  "comparison": {
+   "categories": [
+    {
+     "biggest": [
+      {
+       "expense_id": "\u003c编号\u003e",
+       "merchant": "店",
+       "spent_at": "\u003c时刻\u003e",
+       "total": {
+        "amount": "1500",
+        "currency": "JPY"
+       }
+      },
+      {
+       "expense_id": "\u003c编号\u003e",
+       "merchant": "店",
+       "spent_at": "\u003c时刻\u003e",
+       "total": {
+        "amount": "1500",
+        "currency": "JPY"
+       }
+      },
+      {
+       "expense_id": "\u003c编号\u003e",
+       "merchant": "店",
+       "spent_at": "\u003c时刻\u003e",
+       "total": {
+        "amount": "1500",
+        "currency": "JPY"
+       }
+      }
+     ],
+     "category": {
+      "builtin": true,
+      "key": "dining",
+      "name": "餐饮"
+     },
+     "note": "餐饮 4,500 日元，前 3 个月同期一般是 3,000 日元",
+     "over": false,
+     "spent": {
+      "amount": "4500",
+      "currency": "JPY"
+     },
+     "usual": {
+      "amount": "3000",
+      "currency": "JPY"
+     }
+    },
+    {
+     "biggest": [
+      {
+       "expense_id": "\u003c编号\u003e",
+       "merchant": "店",
+       "spent_at": "\u003c时刻\u003e",
+       "total": {
+        "amount": "10.00",
+        "currency": "USD"
+       }
+      }
+     ],
+     "category": {
+      "builtin": true,
+      "key": "shopping",
+      "name": "购物"
+     },
+     "note": "购物 1,500 日元，前 3 个月同期一般是 0 日元",
+     "over": false,
+     "spent": {
+      "amount": "1500",
+      "currency": "JPY"
+     },
+     "usual": {
+      "amount": "0",
+      "currency": "JPY"
+     }
+    }
+   ],
+   "months": 3,
+   "note": "固定支出以外，到 30 号花了 6,000 日元，前 3 个月同期一般是 3,000 日元\nCNY 没有汇率，没算进来。",
+   "through": "2026-11-30",
+   "total": {
+    "biggest": [
+     {
+      "expense_id": "\u003c编号\u003e",
+      "merchant": "店",
+      "spent_at": "\u003c时刻\u003e",
+      "total": {
+       "amount": "10.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "expense_id": "\u003c编号\u003e",
+      "merchant": "店",
+      "spent_at": "\u003c时刻\u003e",
+      "total": {
+       "amount": "1500",
+       "currency": "JPY"
+      }
+     },
+     {
+      "expense_id": "\u003c编号\u003e",
+      "merchant": "店",
+      "spent_at": "\u003c时刻\u003e",
+      "total": {
+       "amount": "1500",
+       "currency": "JPY"
+      }
+     }
+    ],
+    "category": null,
+    "note": "固定支出以外，到 30 号花了 6,000 日元，前 3 个月同期一般是 3,000 日元\nCNY 没有汇率，没算进来。",
+    "over": false,
+    "spent": {
+     "amount": "6000",
+     "currency": "JPY"
+    },
+    "usual": {
+     "amount": "3000",
+     "currency": "JPY"
+    }
+   }
+  },
+  "count": 5,
+  "fixed_costs": {
+   "by_currency": [],
+   "conversion_note": null,
+   "rate_date": null,
+   "total": {
+    "amount": "0",
+    "currency": "JPY"
+   }
+  },
+  "merchants": [
+   {
+    "count": 5,
+    "key": null,
+    "name": "店",
+    "share": 1,
+    "total": {
+     "by_currency": [
+      {
+       "amount": "30.00",
+       "currency": "CNY"
+      },
+      {
+       "amount": "4500",
+       "currency": "JPY"
+      },
+      {
+       "amount": "10.00",
+       "currency": "USD"
+      }
+     ],
+     "conversion_note": "含 USD 的花费，按 2026-11-20 的参考汇率换算成 JPY CNY 没有汇率，没算进合计",
+     "rate_date": "2026-11-20",
+     "total": {
+      "amount": "6000",
+      "currency": "JPY"
+     }
+    }
+   }
+  ],
+  "month": "2026-11",
+  "other_categories": null,
+  "previous": {
+   "by_currency": [
+    {
+     "amount": "3300",
+     "currency": "JPY"
+    }
+   ],
+   "conversion_note": null,
+   "rate_date": null,
+   "total": {
+    "amount": "3300",
+    "currency": "JPY"
+   }
+  },
+  "total": {
+   "by_currency": [
+    {
+     "amount": "30.00",
+     "currency": "CNY"
+    },
+    {
+     "amount": "4500",
+     "currency": "JPY"
+    },
+    {
+     "amount": "10.00",
+     "currency": "USD"
+    }
+   ],
+   "conversion_note": "含 USD 的花费，按 2026-11-20 的参考汇率换算成 JPY CNY 没有汇率，没算进合计",
+   "rate_date": "2026-11-20",
+   "total": {
+    "amount": "6000",
+    "currency": "JPY"
+   }
+  }
+ },
+ "expenses/summary?month=2026-11\u0026category_limit=1": {
+  "budget": null,
+  "categories": [
+   {
+    "count": 3,
+    "key": "dining",
+    "name": "餐饮",
+    "share": 0.75,
+    "total": {
+     "by_currency": [
+      {
+       "amount": "4500",
+       "currency": "JPY"
+      }
+     ],
+     "conversion_note": null,
+     "rate_date": null,
+     "total": {
+      "amount": "4500",
+      "currency": "JPY"
+     }
+    }
+   },
+   {
+    "count": 1,
+    "key": "shopping",
+    "name": "购物",
+    "share": 0.25,
+    "total": {
+     "by_currency": [
+      {
+       "amount": "10.00",
+       "currency": "USD"
+      }
+     ],
+     "conversion_note": "含 USD 的花费，按 2026-11-20 的参考汇率换算成 JPY",
+     "rate_date": "2026-11-20",
+     "total": {
+      "amount": "1500",
+      "currency": "JPY"
+     }
+    }
+   },
+   {
+    "count": 1,
+    "key": "daily",
+    "name": "日用品",
+    "share": 0,
+    "total": {
+     "by_currency": [
+      {
+       "amount": "30.00",
+       "currency": "CNY"
+      }
+     ],
+     "conversion_note": "CNY 没有汇率，没算进合计",
+     "rate_date": null,
+     "total": {
+      "amount": "0",
+      "currency": "JPY"
+     }
+    }
+   }
+  ],
+  "comparison": {
+   "categories": [
+    {
+     "biggest": [
+      {
+       "expense_id": "\u003c编号\u003e",
+       "merchant": "店",
+       "spent_at": "\u003c时刻\u003e",
+       "total": {
+        "amount": "1500",
+        "currency": "JPY"
+       }
+      },
+      {
+       "expense_id": "\u003c编号\u003e",
+       "merchant": "店",
+       "spent_at": "\u003c时刻\u003e",
+       "total": {
+        "amount": "1500",
+        "currency": "JPY"
+       }
+      },
+      {
+       "expense_id": "\u003c编号\u003e",
+       "merchant": "店",
+       "spent_at": "\u003c时刻\u003e",
+       "total": {
+        "amount": "1500",
+        "currency": "JPY"
+       }
+      }
+     ],
+     "category": {
+      "builtin": true,
+      "key": "dining",
+      "name": "餐饮"
+     },
+     "note": "餐饮 4,500 日元，前 3 个月同期一般是 3,000 日元",
+     "over": false,
+     "spent": {
+      "amount": "4500",
+      "currency": "JPY"
+     },
+     "usual": {
+      "amount": "3000",
+      "currency": "JPY"
+     }
+    },
+    {
+     "biggest": [
+      {
+       "expense_id": "\u003c编号\u003e",
+       "merchant": "店",
+       "spent_at": "\u003c时刻\u003e",
+       "total": {
+        "amount": "10.00",
+        "currency": "USD"
+       }
+      }
+     ],
+     "category": {
+      "builtin": true,
+      "key": "shopping",
+      "name": "购物"
+     },
+     "note": "购物 1,500 日元，前 3 个月同期一般是 0 日元",
+     "over": false,
+     "spent": {
+      "amount": "1500",
+      "currency": "JPY"
+     },
+     "usual": {
+      "amount": "0",
+      "currency": "JPY"
+     }
+    }
+   ],
+   "months": 3,
+   "note": "固定支出以外，到 30 号花了 6,000 日元，前 3 个月同期一般是 3,000 日元\nCNY 没有汇率，没算进来。",
+   "through": "2026-11-30",
+   "total": {
+    "biggest": [
+     {
+      "expense_id": "\u003c编号\u003e",
+      "merchant": "店",
+      "spent_at": "\u003c时刻\u003e",
+      "total": {
+       "amount": "10.00",
+       "currency": "USD"
+      }
+     },
+     {
+      "expense_id": "\u003c编号\u003e",
+      "merchant": "店",
+      "spent_at": "\u003c时刻\u003e",
+      "total": {
+       "amount": "1500",
+       "currency": "JPY"
+      }
+     },
+     {
+      "expense_id": "\u003c编号\u003e",
+      "merchant": "店",
+      "spent_at": "\u003c时刻\u003e",
+      "total": {
+       "amount": "1500",
+       "currency": "JPY"
+      }
+     }
+    ],
+    "category": null,
+    "note": "固定支出以外，到 30 号花了 6,000 日元，前 3 个月同期一般是 3,000 日元\nCNY 没有汇率，没算进来。",
+    "over": false,
+    "spent": {
+     "amount": "6000",
+     "currency": "JPY"
+    },
+    "usual": {
+     "amount": "3000",
+     "currency": "JPY"
+    }
+   }
+  },
+  "count": 5,
+  "fixed_costs": {
+   "by_currency": [],
+   "conversion_note": null,
+   "rate_date": null,
+   "total": {
+    "amount": "0",
+    "currency": "JPY"
+   }
+  },
+  "merchants": [
+   {
+    "count": 5,
+    "key": null,
+    "name": "店",
+    "share": 1,
+    "total": {
+     "by_currency": [
+      {
+       "amount": "30.00",
+       "currency": "CNY"
+      },
+      {
+       "amount": "4500",
+       "currency": "JPY"
+      },
+      {
+       "amount": "10.00",
+       "currency": "USD"
+      }
+     ],
+     "conversion_note": "含 USD 的花费，按 2026-11-20 的参考汇率换算成 JPY CNY 没有汇率，没算进合计",
+     "rate_date": "2026-11-20",
+     "total": {
+      "amount": "6000",
+      "currency": "JPY"
+     }
+    }
+   }
+  ],
+  "month": "2026-11",
+  "other_categories": {
+   "count": 2,
+   "total": {
+    "by_currency": [
+     {
+      "amount": "30.00",
+      "currency": "CNY"
+     },
+     {
+      "amount": "10.00",
+      "currency": "USD"
+     }
+    ],
+    "conversion_note": "含 USD 的花费，按 2026-11-20 的参考汇率换算成 JPY CNY 没有汇率，没算进合计",
+    "rate_date": "2026-11-20",
+    "total": {
+     "amount": "1500",
+     "currency": "JPY"
+    }
+   }
+  },
+  "previous": {
+   "by_currency": [
+    {
+     "amount": "3300",
+     "currency": "JPY"
+    }
+   ],
+   "conversion_note": null,
+   "rate_date": null,
+   "total": {
+    "amount": "3300",
+    "currency": "JPY"
+   }
+  },
+  "total": {
+   "by_currency": [
+    {
+     "amount": "30.00",
+     "currency": "CNY"
+    },
+    {
+     "amount": "4500",
+     "currency": "JPY"
+    },
+    {
+     "amount": "10.00",
+     "currency": "USD"
+    }
+   ],
+   "conversion_note": "含 USD 的花费，按 2026-11-20 的参考汇率换算成 JPY CNY 没有汇率，没算进合计",
+   "rate_date": "2026-11-20",
+   "total": {
+    "amount": "6000",
+    "currency": "JPY"
+   }
+  }
+ },
+ "expenses?month=2026-11": [
+  {
+   "category": {
+    "builtin": true,
+    "key": "daily",
+    "name": "日用品"
+   },
+   "created_at": "\u003c时刻\u003e",
+   "expense_id": "\u003c编号\u003e",
+   "fixed_cost_id": null,
+   "fixed_cost_note": null,
+   "has_image": false,
+   "images": [],
+   "items": [
+    {
+     "amount": {
+      "amount": "30.00",
+      "currency": "CNY"
+     },
+     "discount_of": null,
+     "name": "一样",
+     "plain_name": null,
+     "quantity": null,
+     "tax_rate": null,
+     "unit_price": null
+    }
+   ],
+   "items_include_tax": null,
+   "merchant": "店",
+   "note": null,
+   "payment_method": null,
+   "spent_at": "\u003c时刻\u003e",
+   "subtotal": null,
+   "tax": null,
+   "total": {
+    "amount": "30.00",
+    "currency": "CNY"
+   },
+   "updated_at": "\u003c时刻\u003e"
+  },
+  {
+   "category": {
+    "builtin": true,
+    "key": "shopping",
+    "name": "购物"
+   },
+   "created_at": "\u003c时刻\u003e",
+   "expense_id": "\u003c编号\u003e",
+   "fixed_cost_id": null,
+   "fixed_cost_note": null,
+   "has_image": false,
+   "images": [],
+   "items": [
+    {
+     "amount": {
+      "amount": "10.00",
+      "currency": "USD"
+     },
+     "discount_of": null,
+     "name": "一样",
+     "plain_name": null,
+     "quantity": null,
+     "tax_rate": null,
+     "unit_price": null
+    }
+   ],
+   "items_include_tax": null,
+   "merchant": "店",
+   "note": null,
+   "payment_method": null,
+   "spent_at": "\u003c时刻\u003e",
+   "subtotal": null,
+   "tax": null,
+   "total": {
+    "amount": "10.00",
+    "currency": "USD"
+   },
+   "updated_at": "\u003c时刻\u003e"
+  },
+  {
+   "category": {
+    "builtin": true,
+    "key": "dining",
+    "name": "餐饮"
+   },
+   "created_at": "\u003c时刻\u003e",
+   "expense_id": "\u003c编号\u003e",
+   "fixed_cost_id": null,
+   "fixed_cost_note": null,
+   "has_image": false,
+   "images": [],
+   "items": [
+    {
+     "amount": {
+      "amount": "1500",
+      "currency": "JPY"
+     },
+     "discount_of": null,
+     "name": "一样",
+     "plain_name": null,
+     "quantity": null,
+     "tax_rate": null,
+     "unit_price": null
+    }
+   ],
+   "items_include_tax": null,
+   "merchant": "店",
+   "note": null,
+   "payment_method": null,
+   "spent_at": "\u003c时刻\u003e",
+   "subtotal": null,
+   "tax": null,
+   "total": {
+    "amount": "1500",
+    "currency": "JPY"
+   },
+   "updated_at": "\u003c时刻\u003e"
+  },
+  {
+   "category": {
+    "builtin": true,
+    "key": "dining",
+    "name": "餐饮"
+   },
+   "created_at": "\u003c时刻\u003e",
+   "expense_id": "\u003c编号\u003e",
+   "fixed_cost_id": null,
+   "fixed_cost_note": null,
+   "has_image": false,
+   "images": [],
+   "items": [
+    {
+     "amount": {
+      "amount": "1500",
+      "currency": "JPY"
+     },
+     "discount_of": null,
+     "name": "一样",
+     "plain_name": null,
+     "quantity": null,
+     "tax_rate": null,
+     "unit_price": null
+    }
+   ],
+   "items_include_tax": null,
+   "merchant": "店",
+   "note": null,
+   "payment_method": null,
+   "spent_at": "\u003c时刻\u003e",
+   "subtotal": null,
+   "tax": null,
+   "total": {
+    "amount": "1500",
+    "currency": "JPY"
+   },
+   "updated_at": "\u003c时刻\u003e"
+  },
+  {
+   "category": {
+    "builtin": true,
+    "key": "dining",
+    "name": "餐饮"
+   },
+   "created_at": "\u003c时刻\u003e",
+   "expense_id": "\u003c编号\u003e",
+   "fixed_cost_id": null,
+   "fixed_cost_note": null,
+   "has_image": false,
+   "images": [],
+   "items": [
+    {
+     "amount": {
+      "amount": "1500",
+      "currency": "JPY"
+     },
+     "discount_of": null,
+     "name": "一样",
+     "plain_name": null,
+     "quantity": null,
+     "tax_rate": null,
+     "unit_price": null
+    }
+   ],
+   "items_include_tax": null,
+   "merchant": "店",
+   "note": null,
+   "payment_method": null,
+   "spent_at": "\u003c时刻\u003e",
+   "subtotal": null,
+   "tax": null,
+   "total": {
+    "amount": "1500",
+    "currency": "JPY"
+   },
+   "updated_at": "\u003c时刻\u003e"
+  }
+ ],
+ "fixed-costs": {
+  "fixed_costs": [
+   {
+    "amount": {
+     "amount": "85000",
+     "currency": "JPY"
+    },
+    "amount_label": "85,000 日元",
+    "asking": [],
+    "can_pause": true,
+    "can_resume": false,
+    "category": null,
+    "created_at": "\u003c时刻\u003e",
+    "currency": "JPY",
+    "currency_symbol": "¥",
+    "fixed_cost_id": "\u003c编号\u003e",
+    "last": null,
+    "name": "房租",
+    "next": "2099-01-27",
+    "next_amount": null,
+    "next_label": "2099年1月27日自动记",
+    "note": null,
+    "payment_method": null,
+    "repeat_label": "每月",
+    "rrule": "FREQ=MONTHLY",
+    "start": "2099-01-27",
+    "state": "active",
+    "state_label": "在记",
+    "updated_at": "\u003c时刻\u003e"
+   },
+   {
+    "amount": null,
+    "amount_label": "每次不一样，到时候问你",
+    "asking": [],
+    "can_pause": true,
+    "can_resume": false,
+    "category": null,
+    "created_at": "\u003c时刻\u003e",
+    "currency": "JPY",
+    "currency_symbol": "¥",
+    "fixed_cost_id": "\u003c编号\u003e",
+    "last": null,
+    "name": "电费",
+    "next": "2099-01-27",
+    "next_amount": null,
+    "next_label": "2099年1月27日问你多少",
+    "note": null,
+    "payment_method": null,
+    "repeat_label": "每月",
+    "rrule": "FREQ=MONTHLY",
+    "start": "2099-01-27",
+    "state": "active",
+    "state_label": "在记",
+    "updated_at": "\u003c时刻\u003e"
+   },
+   {
+    "amount": {
+     "amount": "20.00",
+     "currency": "USD"
+    },
+    "amount_label": "20.00 美元",
+    "asking": [],
+    "can_pause": false,
+    "can_resume": true,
+    "category": null,
+    "created_at": "\u003c时刻\u003e",
+    "currency": "USD",
+    "currency_symbol": "$",
+    "fixed_cost_id": "\u003c编号\u003e",
+    "last": null,
+    "name": "健身房",
+    "next": null,
+    "next_amount": null,
+    "next_label": null,
+    "note": null,
+    "payment_method": null,
+    "repeat_label": "每月",
+    "rrule": "FREQ=MONTHLY",
+    "start": "2099-01-27",
+    "state": "paused",
+    "state_label": "停了",
+    "updated_at": "\u003c时刻\u003e"
+   }
+  ],
+  "hints": [],
+  "monthly_note": "一个月大约 85,000 日元，另有 1 项每次不一样",
+  "repeats": [
+   {
+    "label": "每月",
+    "rrule": "FREQ=MONTHLY"
+   },
+   {
+    "label": "每月最后一天",
+    "rrule": "FREQ=MONTHLY;BYMONTHDAY=-1"
+   },
+   {
+    "label": "每两个月",
+    "rrule": "FREQ=MONTHLY;INTERVAL=2"
+   },
+   {
+    "label": "每三个月",
+    "rrule": "FREQ=MONTHLY;INTERVAL=3"
+   },
+   {
+    "label": "每半年",
+    "rrule": "FREQ=MONTHLY;INTERVAL=6"
+   },
+   {
+    "label": "每年",
+    "rrule": "FREQ=YEARLY"
+   },
+   {
+    "label": "每周",
+    "rrule": "FREQ=WEEKLY"
+   },
+   {
+    "label": "每两周",
+    "rrule": "FREQ=WEEKLY;INTERVAL=2"
+   }
+  ]
+ },
+ "fixed-costs/\u003c编号\u003e": {
+  "amount": {
+   "amount": "85000",
+   "currency": "JPY"
+  },
+  "amount_label": "85,000 日元",
+  "asking": [],
+  "can_pause": true,
+  "can_resume": false,
+  "category": null,
+  "created_at": "\u003c时刻\u003e",
+  "currency": "JPY",
+  "currency_symbol": "¥",
+  "fixed_cost_id": "\u003c编号\u003e",
+  "last": null,
+  "name": "房租",
+  "next": "2099-01-27",
+  "next_amount": null,
+  "next_label": "2099年1月27日自动记",
+  "note": null,
+  "payment_method": null,
+  "repeat_label": "每月",
+  "rrule": "FREQ=MONTHLY",
+  "start": "2099-01-27",
+  "state": "active",
+  "state_label": "在记",
+  "updated_at": "\u003c时刻\u003e"
+ },
+ "pending": {
+  "items": [
+   {
+    "at": "\u003c时刻\u003e",
+    "detail": "到期的",
+    "expires_at": "\u003c时刻\u003e",
+    "kind": "watch",
+    "note": "最近看到的：12,800円",
+    "pending_id": "\u003c编号\u003e",
+    "target": {
+     "screen": "watch",
+     "watch_id": 2
+    },
+    "title": "盯到期了，还接着盯吗"
+   }
+  ],
+  "total": 1,
+  "unavailable": []
+ },
+ "watches": {
+  "options": {
+   "days": [
+    {
+     "days": 7,
+     "label": "7 天"
+    },
+    {
+     "days": 14,
+     "label": "14 天"
+    },
+    {
+     "days": 30,
+     "label": "30 天"
+    },
+    {
+     "days": 60,
+     "label": "60 天"
+    },
+    {
+     "days": 90,
+     "label": "90 天"
+    }
+   ],
+   "default_days": 30,
+   "default_every_hours": 24,
+   "every": [
+    {
+     "every_hours": 1,
+     "label": "每小时"
+    },
+    {
+     "every_hours": 3,
+     "label": "每 3 小时"
+    },
+    {
+     "every_hours": 6,
+     "label": "每 6 小时"
+    },
+    {
+     "every_hours": 12,
+     "label": "每 12 小时"
+    },
+    {
+     "every_hours": 24,
+     "label": "每天"
+    }
+   ],
+   "kinds": [
+    {
+     "available": true,
+     "default_every_hours": 24,
+     "fix_screen": null,
+     "kind": "page",
+     "label": "网页",
+     "min_every_hours": 1,
+     "note": null
+    },
+    {
+     "available": false,
+     "default_every_hours": 24,
+     "fix_screen": null,
+     "kind": "topic",
+     "label": "话题",
+     "min_every_hours": 6,
+     "note": "这个服务端没开联网搜索"
+    },
+    {
+     "available": false,
+     "default_every_hours": 24,
+     "fix_screen": null,
+     "kind": "weather",
+     "label": "天气",
+     "min_every_hours": 1,
+     "note": "这个服务端没开天气"
+    },
+    {
+     "available": false,
+     "default_every_hours": 3,
+     "fix_screen": null,
+     "kind": "mail",
+     "label": "邮箱来信",
+     "min_every_hours": 1,
+     "note": "这个服务端没开连接器，接不了邮箱"
+    }
+   ]
+  },
+  "watches": [
+   {
+    "can_pause": true,
+    "can_resume": false,
+    "change_label": null,
+    "changed_at": null,
+    "created_at": "\u003c时刻\u003e",
+    "every_hours": 24,
+    "every_label": "每天",
+    "fix_screen": null,
+    "kind": "page",
+    "last_problem": null,
+    "mail": null,
+    "next_check_at": "\u003c时刻\u003e",
+    "once": false,
+    "site": "shop.example.com",
+    "state": "watching",
+    "state_label": "在盯",
+    "state_note": null,
+    "target_label": "shop.example.com",
+    "tell_label": "有变化家里响一声，一天最多一次，一直盯到期",
+    "tell_now": false,
+    "topic": null,
+    "until": "\u003c时刻\u003e",
+    "until_label": "盯到2099年12月31日",
+    "updated_at": "\u003c时刻\u003e",
+    "url": "https://shop.example.com/",
+    "value": "12,800円",
+    "value_at": "\u003c时刻\u003e",
+    "watch_id": 1,
+    "weather": null,
+    "what": "在盯的"
+   },
+   {
+    "can_pause": false,
+    "can_resume": true,
+    "change_label": null,
+    "changed_at": null,
+    "created_at": "\u003c时刻\u003e",
+    "every_hours": 24,
+    "every_label": "每天",
+    "fix_screen": null,
+    "kind": "page",
+    "last_problem": null,
+    "mail": null,
+    "next_check_at": null,
+    "once": false,
+    "site": "shop.example.com",
+    "state": "paused",
+    "state_label": "停了",
+    "state_note": "你停的，要接着盯就重开",
+    "target_label": "shop.example.com",
+    "tell_label": "有变化家里响一声，一天最多一次，一直盯到期",
+    "tell_now": false,
+    "topic": null,
+    "until": "\u003c时刻\u003e",
+    "until_label": "盯到2099年12月31日",
+    "updated_at": "\u003c时刻\u003e",
+    "url": "https://shop.example.com/",
+    "value": "12,800円",
+    "value_at": "\u003c时刻\u003e",
+    "watch_id": 3,
+    "weather": null,
+    "what": "停了的"
+   },
+   {
+    "can_pause": false,
+    "can_resume": true,
+    "change_label": null,
+    "changed_at": null,
+    "created_at": "\u003c时刻\u003e",
+    "every_hours": 24,
+    "every_label": "每天",
+    "fix_screen": null,
+    "kind": "page",
+    "last_problem": null,
+    "mail": null,
+    "next_check_at": null,
+    "once": false,
+    "site": "shop.example.com",
+    "state": "expired",
+    "state_label": "到期了",
+    "state_note": "盯到期了，要接着盯就重开",
+    "target_label": "shop.example.com",
+    "tell_label": "有变化家里响一声，一天最多一次，一直盯到期",
+    "tell_now": false,
+    "topic": null,
+    "until": "\u003c时刻\u003e",
+    "until_label": "盯到2099年12月8日",
+    "updated_at": "\u003c时刻\u003e",
+    "url": "https://shop.example.com/",
+    "value": "12,800円",
+    "value_at": "\u003c时刻\u003e",
+    "watch_id": 2,
+    "weather": null,
+    "what": "到期的"
+   }
+  ]
+ },
+ "watches/2": {
+  "can_pause": false,
+  "can_resume": true,
+  "change_label": null,
+  "changed_at": null,
+  "created_at": "\u003c时刻\u003e",
+  "every_hours": 24,
+  "every_label": "每天",
+  "fix_screen": null,
+  "kind": "page",
+  "last_problem": null,
+  "mail": null,
+  "next_check_at": null,
+  "once": false,
+  "site": "shop.example.com",
+  "state": "expired",
+  "state_label": "到期了",
+  "state_note": "盯到期了，要接着盯就重开",
+  "target_label": "shop.example.com",
+  "tell_label": "有变化家里响一声，一天最多一次，一直盯到期",
+  "tell_now": false,
+  "topic": null,
+  "until": "\u003c时刻\u003e",
+  "until_label": "盯到2099年12月8日",
+  "updated_at": "\u003c时刻\u003e",
+  "url": "https://shop.example.com/",
+  "value": "12,800円",
+  "value_at": "\u003c时刻\u003e",
+  "watch_id": 2,
+  "weather": null,
+  "what": "到期的"
+ }
+}

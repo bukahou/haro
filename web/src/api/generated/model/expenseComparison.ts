@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.41.0
+ * OpenAPI spec version: 0.42.0
  */
 import type { ExpenseComparedRow } from './expenseComparedRow';
 
@@ -35,6 +35,11 @@ export interface ExpenseComparison {
   through: string;
   /** 写好的一句（「固定支出以外，这个月到 23 号花了 48,200 日元，前三个月同期一般是 39,000 日元」） */
   note: string;
+  /**
+     * 短的一句（0.42.0），写在大标题旁边：「比平时这时候少 8,300 日元」「比平时这时候多 8,300 日元」「和平时差不多」（相差在平时的 10% 以内）；过完的月份是「比平时少 8,300 日元」。
+     * 比的是 `total` 的 `spent` 和 `usual`。有没算进来的币种时写在 `note` 里，这里不写；这个月或者平时有一边全是没有汇率的币种时没得比，这里写是哪几种：「USD 没有汇率，没算进来。」
+     */
+  short_note: string;
   total: ExpenseComparedRow;
   /** 每个分类，多出来最多的在前；两边都没有的不列 */
   categories: ExpenseComparedRow[];
