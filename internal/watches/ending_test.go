@@ -125,6 +125,9 @@ func TestOnceWeather(t *testing.T) {
 		if ask, err := d.service.AskToGoOn(t.Context(), "主人"); len(ask) != 0 || err != nil {
 			t.Errorf("那几天过完了，没有东西可以接着盯，不问：%+v %v", ask, err)
 		}
+		if d.service.CanLetGo(d.get(w)) {
+			t.Error("那几天过完了，也就没有「不盯了」可点")
+		}
 		if told := len(d.messenger.texts()); stays && told != 1 || !stays && told != 3 {
 			t.Errorf("一共说了：%q", d.messenger.texts())
 		}
@@ -181,6 +184,15 @@ func TestExpiredAsksOnce(t *testing.T) {
 		}
 		for _, w := range list {
 			names = append(names, w.What)
+		}
+		all, err := d.service.List(t.Context(), "主人")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range all { // 一件一件看的和问的是同样的几件
+			if asked := slices.Contains(names, w.What); d.service.CanLetGo(w) != asked {
+				t.Errorf("「%s」能不能点「不盯了」：%v，问不问：%v", w.What, !asked, asked)
+			}
 		}
 		return names
 	}

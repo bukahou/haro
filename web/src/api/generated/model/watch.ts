@@ -20,7 +20,7 @@
  * - App 的接口都在 `/api/v1/` 下（公网只放行这一段）；`/v1/...` 是终端的语音连接，只在局域网。
  * - 网页版（另一个域名）从浏览器跨域调接口：服务端只放行网页版的那一个来源（CORS），令牌同样放在 `Authorization` 里，不用 cookie。
  *
- * OpenAPI spec version: 0.41.0
+ * OpenAPI spec version: 0.42.0
  */
 import type { WatchFixScreen } from './watchFixScreen';
 import type { WatchKind } from './watchKind';
@@ -104,6 +104,11 @@ export interface Watch {
   last_problem: string | null;
   can_pause: boolean;
   can_resume: boolean;
+  /**
+     * 还在等你说接不接着盯（0.42.0）：true 时给「继续盯」「不盯了」两个按钮，做法同「等你处理」里的那一条（见 listPending 的 watch），和那里列的一定是同样的几件。
+     * 到期停下的、没说过不盯了、没满 7 天的才是 true；那几天已经过完的天气是 false。别的时候看 `can_pause`、`can_resume`
+     */
+  can_let_go: boolean;
   created_at: string;
   updated_at: string;
 }

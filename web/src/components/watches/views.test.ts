@@ -18,7 +18,7 @@ after(() => browser.close());
 const watch: Watch = {
   watch_id: 7, kind: "page", what: "耳机的价格", url: "https://shop.example.com/x", site: "shop.example.com", topic: null, weather: null, mail: null, target_label: "shop.example.com", state: "watching", state_label: "在盯",
   state_note: null, fix_screen: null, value: "11,800円", value_at: "2026-12-24T00:00:00Z", change_label: "从「12,800円」变成「11,800円」", changed_at: "2026-12-24T00:00:00Z", every_hours: 24, every_label: "每天",
-  until: "2027-01-23T00:00:00Z", until_label: "盯到1月23日", once: false, tell_now: false, tell_label: "有变化家里响一声", next_check_at: null, last_problem: null, can_pause: true, can_resume: false, created_at: "2026-12-24T00:00:00Z", updated_at: "2026-12-24T00:00:00Z",
+  until: "2027-01-23T00:00:00Z", until_label: "盯到1月23日", once: false, tell_now: false, tell_label: "有变化家里响一声", next_check_at: null, last_problem: null, can_pause: true, can_resume: false, can_let_go: false, created_at: "2026-12-24T00:00:00Z", updated_at: "2026-12-24T00:00:00Z",
 };
 const row = (more: Partial<Watch>) => wordsOf(render(createElement(WatchRow, { watch: { ...watch, ...more } })));
 

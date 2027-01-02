@@ -384,14 +384,18 @@ func (s *Service) Get(ctx context.Context, person string, id int64) (Watch, erro
 // ExpiredAsk：到期了的问主人要不要接着盯，最多问这么久（用户在 App 的方案里定的），没理就算了，那一件停着。
 const ExpiredAsk = 7 * 24 * time.Hour
 
-// AskToGoOn 是 person 的到期了、等他说还盯不盯的几件，先到期的在前。那几天已经过完的天气不问：没有东西可以接着盯了。
-func (s *Service) AskToGoOn(ctx context.Context, person string) ([]Watch, error) {
+// CanLetGo 判断 w 是不是到期了、还在等主人说接不接着盯：到期停下的，他没说过不盯了，也没过 ExpiredAsk。那几天已经过完的天气不算：没有东西可以接着盯了。
+// 问不问（AskToGoOn）、给 App 的那一件能不能点「不盯了」都看这里。
+func (s *Service) CanLetGo(w Watch) bool {
 	now := s.opts.Now()
-	list, err := queryWatches(ctx, s.store.db, live+`w.person = ? AND w.paused = 0 AND w.stopped = ? AND w.let_go = 0 AND w.stopped_at > ? ORDER BY w.stopped_at, w.id`,
-		person, StoppedExpired, now.Add(-ExpiredAsk).Unix())
-	return slices.DeleteFunc(list, func(w Watch) bool {
-		return w.Target.Weather != nil && !w.Target.Weather.over(s.opts.Location).After(now)
-	}), err
+	return !w.Paused && w.Progress.Stopped == StoppedExpired && !w.Progress.LetGo && w.Progress.StoppedAt.After(now.Add(-ExpiredAsk)) &&
+		(w.Target.Weather == nil || w.Target.Weather.over(s.opts.Location).After(now))
+}
+
+// AskToGoOn 是 person 的到期了、等他说还盯不盯的几件（CanLetGo），先到期的在前。
+func (s *Service) AskToGoOn(ctx context.Context, person string) ([]Watch, error) {
+	list, err := queryWatches(ctx, s.store.db, live+`w.person = ? ORDER BY w.stopped_at, w.id`, person)
+	return slices.DeleteFunc(list, func(w Watch) bool { return !s.CanLetGo(w) }), err
 }
 
 // Checks 是 person 的一件每次看到了什么，新的在前；before 为 0 = 从最近一次开始。

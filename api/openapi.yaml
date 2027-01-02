@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: haro App API
-  version: 0.41.0
+  version: 0.42.0
   description: |
     haro 手机 App 和网页版用的接口（第一批：账号、登录、我、花费、终端、管理员）。
     服务端和 App 都从这份契约生成代码；⛔ 两边都不绕过契约私下约定字段。契约每改一次升版本号。
@@ -7288,7 +7288,7 @@ components:
       type: object
       description: 盯着的一件（0.35.0）。字都写好了，直接显示；网页上的、搜到的、信里的字是别人写的
       required: [watch_id, kind, what, url, site, topic, weather, mail, target_label, state, state_label, state_note, fix_screen, value, value_at, change_label, changed_at,
-        every_hours, every_label, until, until_label, once, tell_now, tell_label, next_check_at, last_problem, can_pause, can_resume, created_at, updated_at]
+        every_hours, every_label, until, until_label, once, tell_now, tell_label, next_check_at, last_problem, can_pause, can_resume, can_let_go, created_at, updated_at]
       properties:
         watch_id:
           type: integer
@@ -7386,6 +7386,11 @@ components:
           type: boolean
         can_resume:
           type: boolean
+        can_let_go:
+          type: boolean
+          description: |
+            还在等你说接不接着盯（0.42.0）：true 时给「继续盯」「不盯了」两个按钮，做法同「等你处理」里的那一条（见 listPending 的 watch），和那里列的一定是同样的几件。
+            到期停下的、没说过不盯了、没满 7 天的才是 true；那几天已经过完的天气是 false。别的时候看 `can_pause`、`can_resume`
         created_at:
           type: string
           format: date-time

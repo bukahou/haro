@@ -355,6 +355,29 @@ func TestWatchesThatEnd(t *testing.T) {
 		}
 		return items
 	}
+	// 能点「不盯了」的就是「等你处理」里列的那几件；清单里的和单独取的一样
+	askable := func(want ...string) {
+		t.Helper()
+		var listed, waiting []string
+		for _, watch := range asList(call("GET", "watches", "")["watches"]) {
+			path := fmt.Sprintf("watches/%.0f", watch.(map[string]any)["watch_id"])
+			if watch.(map[string]any)["can_let_go"] == true {
+				listed = append(listed, path)
+			}
+			if one := call("GET", path, ""); one["can_let_go"] != watch.(map[string]any)["can_let_go"] {
+				t.Errorf("%s：单独取的是 %v", path, one["can_let_go"])
+			}
+		}
+		for _, item := range pending(f.adminKey.AccessToken) {
+			waiting = append(waiting, fmt.Sprintf("watches/%.0f", item["target"].(map[string]any)["watch_id"]))
+		}
+		slices.Sort(listed)
+		slices.Sort(waiting)
+		if slices.Sort(want); !slices.Equal(listed, want) || !slices.Equal(waiting, want) {
+			t.Errorf("能点「不盯了」的 %v，等你处理里的 %v，应是 %v", listed, waiting, want)
+		}
+	}
+	askable() // 在盯的、等到了停下的都没有
 	if got := pending(f.adminKey.AccessToken); len(got) != 0 {
 		t.Errorf("等到了的、还在盯的不问：%v", got)
 	}
@@ -367,6 +390,7 @@ func TestWatchesThatEnd(t *testing.T) {
 		mustJSON(asked[0]["target"]) != fmt.Sprintf(`{"screen":"watch","watch_id":%s}`, strings.TrimPrefix(price, "watches/")) || asked[0]["expires_at"] == nil {
 		t.Fatalf("到期了的：%s", mustJSON(asked))
 	}
+	askable(price, other)
 	if got := pending(guest); len(got) != 0 {
 		t.Errorf("别的账号：%v", got)
 	}
@@ -379,6 +403,20 @@ func TestWatchesThatEnd(t *testing.T) {
 	if got := pending(f.adminKey.AccessToken); len(got) != 0 {
 		t.Errorf("都处理了：%v", got)
 	}
+	askable()
+	now.Add(int64(31 * 24 * time.Hour / time.Second))
+	service.Wake()
+	until(price, "expired")
+	askable(price)
+	if stopped := call("PATCH", price, `{"paused":true}`); stopped["state"] != "paused" || stopped["can_let_go"] != false {
+		t.Errorf("自己停了的：%v %v", stopped["state"], stopped["can_let_go"])
+	}
+	call("PATCH", price, `{"paused":false,"days":1}`)
+	now.Add(int64(25 * time.Hour / time.Second))
+	service.Wake()
+	until(price, "expired")
+	now.Add(int64(watches.ExpiredAsk / time.Second))
+	askable() // 七天没理
 }
 
 // 没开盯着的：接口 501，client-config、花费页里没有它的那几项。
