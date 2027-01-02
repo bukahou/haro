@@ -124,11 +124,22 @@ func TestAnthropicMessagesForCameraTurn(t *testing.T) {
 	wire := marshalMessages(t, messages)
 	want := `[{"content":[{"text":"桌上有什么","type":"text"}],"role":"user"},` +
 		`{"content":[{"id":"call_0","input":{},"name":"look_at_camera","type":"tool_use"}],"role":"assistant"},` +
-		`{"content":[{"content":[{"text":"已拿到画面，见下一条消息。","type":"text"}],"is_error":false,"tool_use_id":"call_0","type":"tool_result"},` +
+		`{"content":[{"content":[{"text":"已拿到画面，见下一条消息。","type":"text"}],"tool_use_id":"call_0","type":"tool_result"},` +
 		`{"text":"（摄像头画面）","type":"text"},` +
 		`{"source":{"data":"` + base64.StdEncoding.EncodeToString(frame) + `","media_type":"image/jpeg","type":"base64"},"type":"image"}],"role":"user"}]`
 	if wire != want {
 		t.Errorf("消息转换不对：\n得到 %s\n应为 %s", wire, want)
+	}
+}
+
+// 工具结果的 is_error：没失败的不写（接口的默认值就是 false），写明失败的一定要发出去，不然模型会把失败当成查到了。
+// 现在 haro 的工具失败时写在结果的文字里，没有用到 true；这里守住的是库的写法。
+func TestToolResultFailureFlagIsSent(t *testing.T) {
+	for failed, want := range map[bool]string{true: `"is_error":true`, false: ""} {
+		wire := marshalMessages(t, []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewToolResultBlock("call_0", "超时", failed))})
+		if want != "" && !strings.Contains(wire, want) || want == "" && strings.Contains(wire, "is_error") {
+			t.Errorf("失败 = %v 时发的是 %s", failed, wire)
+		}
 	}
 }
 
