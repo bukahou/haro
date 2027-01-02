@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bukahou/haro/internal/money"
 )
@@ -376,6 +377,15 @@ type Phrases struct {
 	// Money 是每种语言里金额怎么念：币种代码 → 写法（{amount} 换成数值）；"*" 是没列出的币种（{currency} 换成代码）。
 	// 话里写 {名字:money} 的地方按它念，币种取 values 里的 PhraseCurrency。
 	Money map[string]map[string]string `json:"money"`
+	// Now 是现在几点，用来判断一个日子是不是今年的（不是今年的写上年份）；nil = time.Now（测试用）。
+	Now func() time.Time `json:"-"`
+}
+
+func (p Phrases) now() time.Time {
+	if p.Now == nil {
+		return time.Now()
+	}
+	return p.Now()
 }
 
 // PhraseCurrency 是 values 里放币种代码（ISO 4217）的名字：话里 {名字:money} 的金额都按这个币种念。

@@ -92,6 +92,7 @@ func (h *home) open() {
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	phrases.Now = func() time.Time { return h.now }
 	h.t.Cleanup(func() { _ = store.Close(); _ = books.Close() })
 	clock, quiet := func() time.Time { return h.now }, slog.New(slog.DiscardHandler)
 	h.raw = store.db

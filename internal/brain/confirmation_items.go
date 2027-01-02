@@ -186,7 +186,7 @@ func (p Phrases) itemTime(language string, at time.Time, allDay bool) string {
 		at = at.Local()
 	}
 	key := PhraseItemDate
-	if at.Year() != time.Now().Year() {
+	if at.Year() != p.now().Year() {
 		key = PhraseItemDateYear
 	}
 	text := p.Say(language, key, map[string]string{"year": strconv.Itoa(at.Year()), "month": strconv.Itoa(int(at.Month())), "day": strconv.Itoa(at.Day())})

@@ -186,6 +186,7 @@ func (d *disk) start(t *testing.T, now time.Time, reach briefing.Reach) *house {
 	h.now.Store(now.Unix())
 	clock := func() time.Time { return time.Unix(h.now.Load(), 0) }
 	phrases := must[brain.Phrases](t)(brain.LoadPhrases(""))
+	phrases.Now = clock
 	accountOf := func(person string) (string, bool) { return "账号-" + person, person != "老大" }
 	h.settings = must[*outreach.Settings](t)(outreach.OpenSettings(ctx, d.settings, accountOf, quiethours.Hours{Start: 23 * time.Hour, End: 7 * time.Hour, Location: tokyo}, clock))
 	h.conversations = must[*conversationstore.SQLiteStore](t)(conversationstore.OpenSQLite(ctx, filepath.Join(d.dir, "conversations.db")))

@@ -95,8 +95,9 @@ func TestWatches(t *testing.T) {
 	window, reader := &shopWindow{text: "12,800円"}, &shopReader{}
 	clock := func() time.Time { return now }
 	service := watches.NewService(store, watches.Options{Reader: window, Judge: reader, Home: weather.FixedHome{Place: weather.Place{Name: "家"}}, Forecaster: mildSky{clock}, Reach: unreached{},
-		Phrases: phrasesOf(t), Location: tokyo, Now: clock, Logger: quietLogger})
+		Phrases: phrasesAt(t, clock), Location: tokyo, Now: clock, Logger: quietLogger})
 	f := newChatFixtureWith(t, echoModel{}, nil, func(options *Options) {
+		options.Phrases = phrasesAt(t, clock)
 		options.Watches, options.Changes, options.Places = service, changes.NewBook(service), oneTown{}
 	})
 	owner, guest := f.adminKey.AccessToken, f.member(t, "客人")
@@ -292,8 +293,10 @@ func TestWatchesThatEnd(t *testing.T) {
 	defer store.Close()
 	window, reader := &shopWindow{text: "没有货"}, &shopReader{ends: true}
 	service := watches.NewService(store, watches.Options{Reader: window, Judge: reader, Reach: intoConversation{book: brain.NewConversationBook(conversations, brain.Options{}, quietLogger), store: conversations},
-		Phrases: phrasesOf(t), Location: tokyo, Now: clock, SiteGap: -1, Logger: quietLogger})
-	f := newChatFixtureWith(t, echoModel{}, nil, func(options *Options) { options.Watches, options.Changes = service, changes.NewBook(service) })
+		Phrases: phrasesAt(t, clock), Location: tokyo, Now: clock, SiteGap: -1, Logger: quietLogger})
+	f := newChatFixtureWith(t, echoModel{}, nil, func(options *Options) {
+		options.Phrases, options.Watches, options.Changes = phrasesAt(t, clock), service, changes.NewBook(service)
+	})
 	guest := f.member(t, "客人")
 	call := func(method, path, body string) map[string]any {
 		t.Helper()
