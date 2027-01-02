@@ -2,6 +2,7 @@ package expenses
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -202,5 +203,47 @@ func TestMonthlyTotal(t *testing.T) {
 	}
 	if got, _ := l.BudgetOf(t.Context(), "主人", l.now, perDollar{}); got != nil {
 		t.Errorf("去掉了：%+v", got)
+	}
+}
+
+// 有一边的账都换算不了的（写着 0，不是没花）不比多少；没花的、只有一部分换算不了的照比；那几个月晚几天才有的不算。
+func TestOneSideWithoutRates(t *testing.T) {
+	months := []time.Month{9, 10, 11}
+	for _, c := range []struct {
+		name          string
+		usual, recent []string // 每个月 5 号记的几笔，写「金额 币种」
+		later         string   // 前几个月 25 号记的一笔
+		want          bool
+	}{
+		{"这个月全换算不了", []string{"3000 JPY"}, []string{"9000 EUR"}, "", true},
+		{"平时全换算不了", []string{"90 EUR"}, []string{"1000 JPY"}, "", true},
+		{"两边都换算不了", []string{"90 EUR"}, []string{"90 EUR"}, "", true},
+		{"各有一部分", []string{"3000 JPY", "90 EUR"}, []string{"1000 JPY", "90 EUR"}, "", false},
+		{"都换算得了", []string{"3000 JPY"}, []string{"10 USD"}, "", false},
+		{"这个月没花", []string{"3000 JPY", "90 EUR"}, nil, "", false},
+		{"平时晚几天才有", nil, []string{"1000 JPY"}, "90 EUR", false},
+	} {
+		l := newCashbook(t, on(2026, 12, 11, 9))
+		add := func(month time.Month, day int, texts ...string) {
+			for _, text := range texts {
+				amount, currency, _ := strings.Cut(text, " ")
+				spent := on(2026, month, day, 12)
+				if _, err := l.Create(t.Context(), "主人", Draft{Merchant: "店", SpentAt: &spent, Currency: currency, Total: amount}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		add(8, 1, "100 JPY") // 八月就开始记账了：后面三个月都是完整的
+		for _, month := range months {
+			add(month, 5, c.usual...)
+			if c.later != "" {
+				add(month, 25, c.later)
+			}
+		}
+		add(12, 5, c.recent...)
+		got := l.compare(date(2026, 12, 10))
+		if got == nil || got.OneSided != c.want {
+			t.Errorf("%s：%+v，应是 %v", c.name, got, c.want)
+		}
 	}
 }

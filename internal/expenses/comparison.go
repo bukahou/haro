@@ -83,6 +83,7 @@ type Comparison struct {
 	Total      Compared
 	Categories []Compared // 多出来最多的在前
 	Missing    []string   // 换算不了、没算进来的币种
+	OneSided   bool       // 这个月或者平时写着 0，是因为那些账换算不了：不能说多了少了
 }
 
 // dated 是换成默认货币的一笔。
@@ -107,6 +108,7 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 	rates := map[string]float64{}
 	out := Comparison{Through: through, Ended: !s.today().Before(first.AddDate(0, 1, 0))}
 	var all []dated
+	uncounted := map[int]bool{}        // 哪几个月到那一号为止有换算不了的
 	recorded := map[int]map[int]bool{} // 哪几个月的哪几天记过账：一天没有、没怎么记的，不当成花得少
 	for i := range list {
 		expense := &list[i]
@@ -128,6 +130,8 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 		}
 		if rate > 0 {
 			all = append(all, dated{month, day.Day(), expense.Category, int64(float64(expense.Total.Micros) * rate), expense})
+		} else if day.Day() <= through.Day() {
+			uncounted[month] = true
 		}
 	}
 	var months []int
@@ -161,6 +165,8 @@ func (s *Service) CompareMonth(ctx context.Context, person, currency string, con
 		return row
 	}
 	out.Total = compare(nil, total)
+	out.OneSided = out.Total.Spent.Micros == 0 && uncounted[0] ||
+		out.Total.Usual.Micros == 0 && slices.ContainsFunc(months, func(month int) bool { return uncounted[month] })
 	seen := map[string]bool{}
 	for _, one := range all {
 		if !seen[one.category] {

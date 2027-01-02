@@ -253,10 +253,26 @@ func (f FixedCost) upcoming(today time.Time) (time.Time, error) {
 	return next, nil
 }
 
-// SuggestedStart 是 rule 建议的第一次：今天或以后第一个落在规则里的日子。拿它去新建，不会说「第一次的日子不是规则里的一次」。
+// shortestMonth 是最短的月有几天：这一天和以前的日子每个月都有。
+const shortestMonth = 28
+
+// SuggestedStart 是 rule 建议的第一次：今天或以后第一个落在规则里的日子；从那天起会因为有的月份、年份没有那一天而跳过的，是下个月 1 号。
+// 拿它去新建，不会说「第一次的日子不是规则里的一次」。
 func (s *Service) SuggestedStart(rule string) (time.Time, error) {
 	today := s.today()
-	return FixedCost{Rule: rule, Start: today}.upcoming(today)
+	first, err := FixedCost{Rule: rule, Start: today}.upcoming(today)
+	if err != nil || first.Day() <= shortestMonth {
+		return first, err
+	}
+	next := time.Date(first.Year(), first.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+	times, err := FixedCost{Rule: rule, Next: first}.timesSampled()
+	if err != nil {
+		return time.Time{}, err
+	}
+	if regular, err := (FixedCost{Rule: rule, Next: next}).timesSampled(); err != nil || times >= regular {
+		return first, err
+	}
+	return next, nil
 }
 
 // CreateFixed 加一条。从今天起记，以前的不补。已经有一样的在记了的不加（AlreadyFixed）：不然每次都记两遍。
