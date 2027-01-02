@@ -34,6 +34,7 @@ type FixedCosts interface {
 	SkipFixed(ctx context.Context, person, id string, dueOn time.Time) (expenses.Answered, error)
 	SettleWith(ctx context.Context, person, id, expenseID string, dueOn time.Time) (expenses.FixedCost, error)
 	MonthlyFixed(ctx context.Context, person, currency string, converter money.Converter) (expenses.MonthlyFixed, error)
+	NextInChange(ctx context.Context, shown expenses.FixedCost) (time.Time, error)
 	AskingFixed(ctx context.Context, person string) ([]expenses.FixedCost, error)
 	Habits(ctx context.Context, person string) ([]expenses.Habit, error)
 	AcceptHabit(ctx context.Context, person, id, language string) (expenses.FixedCost, error)

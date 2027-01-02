@@ -53,4 +53,10 @@ export interface ChangeItem {
   watch_id?: number;
   /** kind = fixed_cost（0.36.0）：哪一条固定支出，点进去用 getFixedCost（可能已经删了，回 404） */
   fixed_cost_id?: string;
+  /**
+     * kind = fixed_cost（0.42.0）：下一次是哪天，和 `FixedCost.next` 一样；停了的、到头了的、已经删掉的是 null，别的 kind 也是 null。
+     * `before` 里的是改回那个样子的话，下一次是哪天
+     * @nullable
+     */
+  fixed_cost_next?: string | null;
 }

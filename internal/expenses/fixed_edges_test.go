@@ -1,6 +1,7 @@
 package expenses
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -20,6 +21,20 @@ func (l *cashbook) latest(kind changes.Kind) changes.Change {
 		l.t.Fatal(list, err)
 	}
 	return list[0]
+}
+
+// nextShown 是改动记录里的那个样子写的下一次。
+func (l *cashbook) nextShown(change changes.Change, state json.RawMessage) time.Time {
+	l.t.Helper()
+	shown, err := FixedInChange(change, change.Items[0], state)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	next, err := l.NextInChange(l.t.Context(), shown)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return next
 }
 
 func (l *cashbook) undo(change changes.Change) {
@@ -102,9 +117,12 @@ func TestNextTimeAfterChangingTheSchedule(t *testing.T) {
 		}
 		// 撤销、重做一遍，还是一样的下一次；原来的规则也回得去
 		change := l.latest(changes.KindFixedCost)
+		shown, before := l.nextShown(change, change.Items[0].Current), l.nextShown(change, change.Items[0].Before)
 		l.undo(change)
 		if back := l.fixed(f.ID); !back.Next.Equal(f.nextAfter(t, on20)) {
 			t.Errorf("%s：撤销以后下一次是 %s", name, dayText(back.Next))
+		} else if !shown.Equal(c.next) || !before.Equal(back.Next) { // 卡片上写的：现在的和那一条的一样，改之前的和撤销以后的一样
+			t.Errorf("%s：卡片上写的下一次是 %s，改之前的是 %s", name, dayText(shown), dayText(before))
 		}
 		if _, err := l.RedoChange(t.Context(), "主人", change.ID); err != nil || !l.fixed(f.ID).Next.Equal(c.next) {
 			t.Errorf("%s：重做以后下一次是 %s，%v", name, dayText(l.fixed(f.ID).Next), err)
@@ -139,6 +157,47 @@ func TestNextTimeAfterChangingTheSchedule(t *testing.T) {
 	}
 	l.goTo(on(2027, 6, 20, 9))
 	l.expect("Netflix", "12-20 1490", "06-20 1490")
+}
+
+// 卡片上的下一次：提前答了、跳过了的也跟着往后挪；停了、到头了、删了的没有，找回来又有了；改之前是停着的没有。
+func TestNextShownOnTheCard(t *testing.T) {
+	l := newCashbook(t, on(2026, 12, 1, 9))
+	f := l.add("房租", "80000", "FREQ=MONTHLY;COUNT=3", date(2026, 12, 20))
+	created := l.latest(changes.KindFixedCost)
+	expect := func(what string, change changes.Change, state json.RawMessage, want time.Time) {
+		t.Helper()
+		if got := l.nextShown(change, state); !got.Equal(want) {
+			t.Errorf("%s：%s，应是 %s", what, dayText(got), dayText(want))
+		}
+	}
+	after := created.Items[0].After
+	expect("刚加的", created, after, date(2026, 12, 20))
+	if _, err := l.SkipFixed(t.Context(), "主人", f.ID, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	expect("这次没有", created, after, date(2027, 1, 20))
+	yes, no := true, false
+	l.amend(f.ID, FixedPatch{Paused: &yes})
+	stopped := l.latest(changes.KindFixedCost)
+	expect("停了", stopped, stopped.Items[0].Current, time.Time{})
+	expect("停之前", stopped, stopped.Items[0].Before, date(2027, 1, 20))
+	l.amend(f.ID, FixedPatch{Paused: &no})
+	resumed := l.latest(changes.KindFixedCost)
+	expect("重开", resumed, resumed.Items[0].Current, date(2027, 1, 20))
+	expect("重开之前是停着的", resumed, resumed.Items[0].Before, time.Time{})
+	if _, err := l.DeleteFixed(t.Context(), "主人", f.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted := l.latest(changes.KindFixedCost)
+	expect("删了", deleted, deleted.Items[0].Before, time.Time{})
+	expect("删了以后看加的那张", created, after, time.Time{})
+	l.undo(deleted)
+	expect("找回来", deleted, deleted.Items[0].Before, date(2027, 1, 20))
+	l.goTo(on(2027, 2, 21, 9))
+	expect("到头了", created, after, time.Time{})
+	if !l.fixed(f.ID).Ended() {
+		t.Error("对照：真的到头了")
+	}
 }
 
 func (f FixedCost) nextAfter(t *testing.T, day time.Time) time.Time {

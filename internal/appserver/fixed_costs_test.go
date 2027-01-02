@@ -2,6 +2,7 @@ package appserver
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,26 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 	if added := page["changes"].([]any)[0].(map[string]any); added["title"] != "加了固定支出" || added["item"].(map[string]any)["fixed_cost_id"] != id {
 		t.Errorf("加的那条的改动记录：%v", added)
 	}
+	// 卡片上的下一次和那一条的一样：今天的已经记过了，不是今天
+	cards := func() (items []any, next any) {
+		t.Helper()
+		_, page := f.owner(t, "GET", "/api/v1/changes?kind=fixed_cost", "")
+		for _, change := range page["changes"].([]any) {
+			item, before := change.(map[string]any)["item"].(map[string]any), change.(map[string]any)["before"]
+			if before != nil {
+				before = before.(map[string]any)["fixed_cost_next"]
+			}
+			items = append(items, item["fixed_cost_next"], before)
+		}
+		_, one := f.owner(t, "GET", path+"/"+id, "")
+		return items, one["next"]
+	}
+	if got, next := cards(); next == nil || next == localDay(0) || got[0] != next || got[1] != nil {
+		t.Errorf("卡片上的下一次：%v，那一条的：%v", got, next)
+	}
+	if card, ok := recorded["item"].(map[string]any)["fixed_cost_next"]; !ok || card != nil {
+		t.Errorf("账的卡片上没有下一次：%v", recorded["item"])
+	}
 	if _, page := f.owner(t, "GET", "/api/v1/changes", ""); len(page["changes"].([]any)) != 1 { // 没写明认得的客户端看不到固定支出的，只有那笔账
 		t.Errorf("没写 kind=fixed_cost：%v", page)
 	}
@@ -83,6 +104,9 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 	if status, body := f.owner(t, "PATCH", path+"/"+id, `{"paused":true}`); status != 200 || body["state"] != "paused" || body["next"] != nil || body["next_label"] != nil || body["can_resume"] != true {
 		t.Errorf("停：%d %v", status, body)
 	}
+	if got, _ := cards(); got[0] != nil || got[1] == nil {
+		t.Errorf("停了的没有下一次，停之前的有：%v", got)
+	}
 	if status, body := f.owner(t, "PATCH", path+"/"+id, `{"paused":false}`); status != 200 || body["state"] != "active" || body["next"] == localDay(0) {
 		t.Errorf("重开：%d %v", status, body)
 	}
@@ -106,6 +130,9 @@ func TestFixedCostsOverHTTP(t *testing.T) {
 	}
 	if status, _ := f.owner(t, "GET", path+"/"+id, ""); status != 404 {
 		t.Errorf("删了还看得到：%d", status)
+	}
+	if got, _ := cards(); slices.ContainsFunc(got, func(next any) bool { return next != nil }) {
+		t.Errorf("删了的哪张卡片上都没有下一次：%v", got)
 	}
 	_, page = f.owner(t, "GET", "/api/v1/changes?kind=fixed_cost", "")
 	if status, _ := f.owner(t, "POST", "/api/v1/changes/"+page["changes"].([]any)[0].(map[string]any)["change_id"].(string)+"/undo", ""); status != 200 {
